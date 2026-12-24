@@ -154,6 +154,12 @@ export function sameSource(a: string, b: string): boolean {
 }
 
 /** A message a device sent, read. `value` is 0 to 1; `raw` the byte it came as. */
+/** The channel drum pads send on. */
+export const DRUM_CHANNEL = 10;
+
+/** Whether a device has pads that play drums, whatever its keys play. */
+export const hasDrumPads = (controls: readonly Control[]): boolean => controls.some(([type, , source]) => type === 'pad' && readSource(source)?.channel === DRUM_CHANNEL);
+
 export interface Heard {
     what: 'cc' | 'note' | 'bend';
     number: number;

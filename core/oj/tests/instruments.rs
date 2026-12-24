@@ -356,7 +356,8 @@ struct OldVoice {
 /// The old sampler with its envelope `adsr`, gain `gain`, playing `left`
 /// and `right` recorded at `rate` with root `root`, through `frames` frames
 /// at 48 kHz with these note events: `(frame, key, velocity)`, a velocity
-/// of 0 letting go.
+/// of 0 letting go. Between two samples it drew a line; `curved` reads them
+/// as `audio.sampler` does now, on a curve through four.
 #[allow(clippy::too_many_arguments)]
 fn old_sampler(
     left: &[f32],
@@ -367,6 +368,7 @@ fn old_sampler(
     gain: f32,
     notes: &[(usize, u8, f32)],
     frames: usize,
+    curved: bool,
 ) -> (Vec<f32>, Vec<f32>) {
     let sr = 48_000.0f32;
     let fresh = OldVoice {
@@ -385,7 +387,13 @@ fn old_sampler(
     let (mut out_l, mut out_r) = (vec![0.0f32; frames], vec![0.0f32; frames]);
     let n = left.len();
     let at = |pcm: &[f32], i: usize, frac: f32| {
-        if i + 1 < n {
+        if i + 1 < n && curved {
+            let near = |i: usize| pcm[i.min(n - 1)];
+            let (before, a, b, after) = (near(i.max(1) - 1), near(i), near(i + 1), near(i + 2));
+            let bend = 3.0 * (a - b) + after - before;
+            let turn = 2.0 * before - 5.0 * a + 4.0 * b - after;
+            a + 0.5 * frac * (b - before + frac * (turn + frac * bend))
+        } else if i + 1 < n {
             pcm[i] * (1.0 - frac) + pcm[i + 1] * frac
         } else if i < n {
             pcm[i]
@@ -506,6 +514,7 @@ fn a_sampler_plays_its_sample_at_the_root_as_the_old_one_did() {
         1.0,
         &[(0, 60, 1.0)],
         l.len(),
+        true,
     );
     assert!(apart(&l, &old) < 1e-6, "{}", apart(&l, &old));
 }
@@ -582,6 +591,7 @@ fn a_sampler_matches_the_old_one_note_for_note() {
             0.8,
             notes,
             out.len(),
+            true,
         );
         for (w, (l, r)) in want.iter_mut().zip(l.iter().zip(&r)) {
             *w += (l + r) * 0.5;
@@ -589,8 +599,9 @@ fn a_sampler_matches_the_old_one_note_for_note() {
     }
     let worst = apart(&out, &want);
     // The pitch ratio of the old one is an f32 from libm's powf, the new
-    // kind's an f64 from its own exp2: a few parts in ten million.
-    assert!(worst < 1e-5, "differs from the old sampler by {worst}");
+    // kind's an f64 from its own exp2: a few parts in ten million, which
+    // the curve between samples makes up to 2e-5 of.
+    assert!(worst < 3e-5, "differs from the old sampler by {worst}");
     assert!(peak(&out) > 0.2);
 }
 
@@ -632,6 +643,55 @@ fn a_sampler_pitches_from_the_root_and_chooses_the_nearest_zone() {
         "0.5",
     );
     assert!((pitch(&sides(&out).0[2_000..], 48_000.0) - 220.0).abs() < 0.5);
+}
+
+#[test]
+fn a_sound_played_faster_or_higher_gets_no_tones_of_its_own() {
+    // 1.5 kHz, once a tenth faster and once a tone higher.
+    let scratch = Scratch::new("pure");
+    let file = scratch.wav(
+        "tone.wav",
+        &Wav {
+            channels: 1,
+            rate: 48_000,
+            samples: sine(96_000, 1.0 / 32.0, 0.5),
+            float: true,
+            unity: Some((60, 0.0)),
+            looped: None,
+        },
+    );
+    let sample = "node go ctl.pulse rate=0.1\nnode it audio.sample speed=1.1\nnode out audio.out\n\
+                  wire go.tick -> it.play\nwire it.audio -> out.audio\n";
+    let sampler = "node keys test.notes key=62\nnode it audio.sampler\nnode out audio.out\n\
+                   wire keys.notes -> it.notes\nwire it.audio -> out.audio\n";
+    for (patch, port, faster) in [
+        (sample, "it.sample", 1.1),
+        (sampler, "it.zone1", 2f64.powf(2.0 / 12.0)),
+    ] {
+        let (out, _) = sides(&scratch.render(patch, &[(&file, port)], "1.3"));
+        let under = beside(&out[9_600..57_600], 1_500.0 * faster);
+        assert!(
+            under < -65.0,
+            "{port}: the rest is {under:.1} dB from the tone"
+        );
+    }
+}
+
+/// How loud everything but the tone of `hz` is, in decibels from that tone.
+fn beside(out: &[f32], hz: f64) -> f64 {
+    let step = std::f64::consts::TAU * hz / 48_000.0;
+    let (mut sine, mut cosine) = (0.0f64, 0.0f64);
+    for (i, s) in out.iter().enumerate() {
+        sine += *s as f64 * (step * i as f64).sin() * 2.0 / out.len() as f64;
+        cosine += *s as f64 * (step * i as f64).cos() * 2.0 / out.len() as f64;
+    }
+    let rest = out.iter().enumerate().map(|(i, s)| {
+        let at = step * i as f64;
+        (*s as f64 - sine * at.sin() - cosine * at.cos()).powi(2)
+    });
+    let rest = (rest.sum::<f64>() / out.len() as f64).sqrt();
+    let tone = (sine.hypot(cosine) / 2f64.sqrt()).max(1.0e-9);
+    20.0 * (rest / tone).log10()
 }
 
 #[test]
@@ -1143,6 +1203,32 @@ fn a_soundfont_loop_shorter_than_a_step_keeps_sounding_and_reads_only_its_frames
         held.iter().fold(f32::MAX, |m, s| m.min(*s)),
         peak(held)
     );
+}
+
+#[test]
+fn a_soundfont_adds_no_tones_to_a_high_one_between_its_samples() {
+    // 5 kHz at 32 kHz, 32 frames to 5 turns, a fifth up and round its loop
+    // some thousand times. What is not the tone itself was put there.
+    let scratch = Scratch::new("sf2pure");
+    let turn = std::f64::consts::TAU * 5.0 / 32.0;
+    let tone = FontSample {
+        frames: (0..320)
+            .map(|i| ((turn * i as f64).sin() * 16_000.0) as i16)
+            .collect(),
+        rate: 32_000,
+        root: 60,
+        looped: (160, 192),
+    };
+    let font = scratch.0.join("tone.sf2");
+    std::fs::write(
+        &font,
+        soundfont(&[tone], &[(0, 0, vec![], vec![vec![(54, 1), (53, 0)]])]),
+    )
+    .unwrap();
+    let (l, _) =
+        sides(&scratch.render(&soundfont_patch("", "key=67"), &[(&font, "sf.font")], "1.1"));
+    let under = beside(&l[4_800..52_800], 5_000.0 * 2f64.powf(7.0 / 12.0));
+    assert!(under < -45.0, "the rest is {under:.1} dB from the tone");
 }
 
 #[test]
@@ -2222,6 +2308,7 @@ fn every_voice_plays_as_the_old_sampler_played_the_old_voice() {
                 0.8,
                 pair,
                 out.len(),
+                false,
             );
             for (w, x) in want.iter_mut().zip(&l) {
                 *w += x;
@@ -2679,4 +2766,79 @@ fn a_range_lets_its_keys_through_and_moves_them() {
     // Moved, it plays the other key, and that key ends with the one that was pressed.
     assert_eq!(heard(45, "high=45 transpose=12"), whole);
     assert!(peak(&whole[43_200..]) < 0.01);
+}
+
+fn slicer_patch(slicer: &str, notes: &str) -> String {
+    format!(
+        "node keys test.notes {notes}\nnode chop audio.slicer {slicer}\nnode out audio.out\n\
+         wire keys.notes -> chop.notes\nwire chop.audio -> out.audio\n"
+    )
+}
+
+#[test]
+fn slices_played_in_time_are_the_sample_as_it_was() {
+    let scratch = Scratch::new("slices");
+    let pcm = sine(9_600, 200.3 / 48_000.0, 0.6);
+    let file = scratch.wav("tone.wav", &Wav::mono(48_000, pcm.clone()));
+    let play = |slicer: &str, notes: &str| {
+        let patch = slicer_patch(slicer, notes);
+        let (left, right) = sides(&scratch.render(&patch, &[(&file, "chop.sample")], "0.3"));
+        assert_eq!(left, right, "a mono sample is in the middle");
+        left
+    };
+    // The second half starts where the first ends, 0.1 s on.
+    let whole = play("slices=2", "key=36 key2=37 count2=1 on2=0.1");
+    assert!(
+        apart(&whole[48..9_600], &pcm[48..]) < 1e-4,
+        "{}",
+        apart(&whole[48..9_600], &pcm[48..])
+    );
+    assert_eq!(peak(&whole[9_600..]), 0.0);
+    // One key is its slice alone, and gone within a thousandth of a second.
+    let third = play("slices=4", "key=38");
+    assert!(apart(&third[48..2_400], &pcm[4_848..7_200]) < 1e-4);
+    assert_eq!(peak(&third[2_450..]), 0.0);
+    // Every key plays one: past the last slice, and under the first.
+    assert_eq!(play("slices=4", "key=42"), third);
+    assert_eq!(play("slices=4", "key=34"), third);
+    // The crop comes first: a quarter of the second half.
+    let cropped = play("slices=4 start=0.5 first=60", "key=61");
+    assert!(apart(&cropped[48..1_200], &pcm[6_048..7_200]) < 1e-4);
+    // Twice as fast is half as long.
+    assert_eq!(peak(&play("slices=4 speed=2", "key=36")[1_250..]), 0.0);
+}
+
+#[test]
+fn a_slice_stops_the_one_before_it_and_stops_with_its_key_when_asked() {
+    let scratch = Scratch::new("cut");
+    let file = scratch.wav("flat.wav", &Wav::mono(48_000, vec![0.25; 9_600]));
+    let play = |slicer: &str, notes: &str| {
+        let patch = slicer_patch(&format!("slices=2 {slicer}"), notes);
+        sides(&scratch.render(&patch, &[(&file, "chop.sample")], "0.2")).0
+    };
+    let two = "key=36 key2=37 count2=1 on2=0.05";
+    assert!(
+        (peak(&play("", two)) - 0.25).abs() < 1e-5,
+        "one at a time, and no louder where they meet"
+    );
+    assert!(
+        (peak(&play("cut=0", two)) - 0.5).abs() < 1e-5,
+        "both together"
+    );
+    let short = "key=36 off=0.02";
+    assert!(
+        (play("", short)[2_400] - 0.25).abs() < 1e-5,
+        "it plays to its end"
+    );
+    assert_eq!(
+        peak(&play("held=1", short)[1_020..]),
+        0.0,
+        "it stops with its key"
+    );
+    // It comes in and goes without a step.
+    let steps = play("held=1", short);
+    let most = steps
+        .windows(2)
+        .fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    assert!(most < 0.006, "{most}");
 }

@@ -109,9 +109,9 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
     const set = (wanted: Record<string, number>) => {
         const own: Record<string, number> = {};
         for (const [port, value] of Object.entries(wanted)) {
-            const { min = 0, max = 1 } = spec?.in.find((one) => one.name === port) ?? {};
+            const { min = 0, max = 1, step } = spec?.in.find((one) => one.name === port) ?? {};
             // Four figures are more than an ear or a hand can tell apart.
-            const next = Math.min(max, Math.max(min, Number(value.toPrecision(4))));
+            const next = Math.min(max, Math.max(min, step ? min + Math.round((value - min) / step) * step : Number(value.toPrecision(4))));
             const turner = turners[port]!;
             if (turner.driven || next === turner.value) continue;
             if (turner.turn) turner.turn(next);
@@ -201,6 +201,7 @@ function useTurners(node: string, ports: readonly string[], data: Record<string,
     const all: { length: typeof MOST_PORTS } & readonly ReturnType<typeof useDialled>[] = [
         useDialled(...of(ports[0])), useDialled(...of(ports[1])), useDialled(...of(ports[2])),
         useDialled(...of(ports[3])), useDialled(...of(ports[4])), useDialled(...of(ports[5])),
+        useDialled(...of(ports[6])),
     ];
     return Object.fromEntries(ports.map((port, i) => [port, all[i]!]));
 }

@@ -729,6 +729,112 @@
     "shipped": true
   },
   {
+    "id": "audio.eq",
+    "dir": "core/kinds/audio.eq",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "low",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -18,
+        "max": 18,
+        "unit": "dB"
+      },
+      {
+        "name": "low_freq",
+        "flow": "value",
+        "type": "number",
+        "default": 120,
+        "min": 20,
+        "max": 1000,
+        "unit": "Hz"
+      },
+      {
+        "name": "mid",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -18,
+        "max": 18,
+        "unit": "dB"
+      },
+      {
+        "name": "mid_freq",
+        "flow": "value",
+        "type": "number",
+        "default": 1000,
+        "min": 50,
+        "max": 15000,
+        "unit": "Hz"
+      },
+      {
+        "name": "mid_q",
+        "flow": "value",
+        "type": "number",
+        "default": 0.8,
+        "min": 0.2,
+        "max": 12,
+        "unit": "Q"
+      },
+      {
+        "name": "high",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -18,
+        "max": 18,
+        "unit": "dB"
+      },
+      {
+        "name": "high_freq",
+        "flow": "value",
+        "type": "number",
+        "default": 6000,
+        "min": 1000,
+        "max": 16000,
+        "unit": "Hz"
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true,
+    "switched": true,
+    "addon": "effects"
+  },
+  {
     "id": "audio.filter",
     "dir": "core/kinds/audio.filter",
     "in": [
@@ -989,6 +1095,63 @@
       }
     ],
     "shipped": true
+  },
+  {
+    "id": "audio.isolator",
+    "dir": "core/kinds/audio.isolator",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "low",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "unit": "x"
+      },
+      {
+        "name": "mid",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "unit": "x"
+      },
+      {
+        "name": "high",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "effects"
   },
   {
     "id": "audio.level",
@@ -1699,6 +1862,46 @@
     "addon": "instruments"
   },
   {
+    "id": "audio.noise",
+    "dir": "core/kinds/audio.noise",
+    "in": [
+      {
+        "name": "colour",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "choices": [
+          "white",
+          "pink",
+          "brown"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.2,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "synths"
+  },
+  {
     "id": "audio.organ",
     "dir": "core/kinds/audio.organ",
     "in": [
@@ -2071,6 +2274,76 @@
     ],
     "shipped": true,
     "switched": true
+  },
+  {
+    "id": "audio.pitch",
+    "dir": "core/kinds/audio.pitch",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "shift",
+        "flow": "value",
+        "type": "number",
+        "default": 12,
+        "min": -24,
+        "max": 24,
+        "unit": "semitones",
+        "step": 1
+      },
+      {
+        "name": "fine",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -100,
+        "max": 100,
+        "unit": "cents"
+      },
+      {
+        "name": "mix",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true,
+    "switched": true,
+    "addon": "effects"
   },
   {
     "id": "audio.pluck",
@@ -2703,6 +2976,113 @@
       }
     ],
     "shipped": true
+  },
+  {
+    "id": "audio.slicer",
+    "dir": "core/kinds/audio.slicer",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "sample",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "slices",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 1,
+        "max": 64,
+        "step": 1
+      },
+      {
+        "name": "start",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "end",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "first",
+        "flow": "value",
+        "type": "number",
+        "default": 36,
+        "min": 0,
+        "max": 127,
+        "step": 1
+      },
+      {
+        "name": "speed",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.0625,
+        "max": 16,
+        "unit": "x"
+      },
+      {
+        "name": "held",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      {
+        "name": "cut",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2",
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "samples"
   },
   {
     "id": "audio.soundfont",
@@ -4053,6 +4433,353 @@
       }
     ],
     "shipped": true
+  },
+  {
+    "id": "ctl.morph",
+    "dir": "core/kinds/ctl.morph",
+    "in": [
+      {
+        "name": "at",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "glide",
+        "flow": "value",
+        "type": "number",
+        "default": 0.05,
+        "min": 0,
+        "max": 60,
+        "unit": "s"
+      },
+      {
+        "name": "log",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 65535,
+        "step": 1
+      },
+      {
+        "name": "a1",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b1",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a2",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b2",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a3",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b3",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a4",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b4",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a5",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b5",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a6",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b6",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a7",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b7",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a8",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b8",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a9",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b9",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a10",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b10",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a11",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b11",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a12",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b12",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a13",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b13",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a14",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b14",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a15",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b15",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "a16",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b16",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      }
+    ],
+    "out": [
+      {
+        "name": "v1",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v2",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v3",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v4",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v5",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v6",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v7",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v8",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v9",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v10",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v11",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v12",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v13",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v14",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v15",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "v16",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "now",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true,
+    "addon": "modulation"
   },
   {
     "id": "ctl.multiply",
@@ -9910,6 +10637,12 @@
         "type": "number",
         "default": 0,
         "fail": "hold"
+      },
+      {
+        "name": "pads",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
       }
     ],
     "shipped": true,

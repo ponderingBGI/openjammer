@@ -9,7 +9,8 @@ import { TauriWebDriver, waitForDriver } from './webdriver';
 /**
  * The desktop app and its engine: it serves the last project, or the one `--core PATCH` names, with
  * `oj serve`, the page shows it, a crashed engine is started again and the page
- * follows it to the new door by itself, and a killed app leaves no engine behind.
+ * follows it to the new door by itself. The engine of an app that is killed plays
+ * on, and the app has it again when it is opened again. One that is closed ends it.
  *
  *   (cd core && cargo build -p oj -p oj-plughost)
  *   bun run build && cargo build -p oj-tauri --features custom-protocol
@@ -56,13 +57,22 @@ function childrenOf(pid: number): number[] {
     return children;
 }
 
+/** The app `driver` started, by way of WebKitWebDriver. */
+const appsOf = (driver: ReturnType<typeof Bun.spawn>) => childrenOf(driver.pid).flatMap(childrenOf);
+
+/** Close the app as the system does when it ends, and wait for its engine to end with it. */
+async function closeApp(driver: ReturnType<typeof Bun.spawn>, engine: number) {
+    for (const app of appsOf(driver)) process.kill(app, 'SIGTERM');
+    await until('the engine to go', () => (alive(engine) ? undefined : true), 10_000);
+}
+
 /**
  * End the session and then tauri-driver. WebKitWebDriver ends the app only after it has
  * answered the delete, and tauri-driver kills WebKitWebDriver outright: killed before
  * the app is gone, it leaves the app running, orphaned, with its engine.
  */
 async function endDriver(browser: TauriWebDriver, driver: ReturnType<typeof Bun.spawn> | null) {
-    const apps = driver ? childrenOf(driver.pid).flatMap(childrenOf) : [];
+    const apps = driver ? appsOf(driver) : [];
     try {
         await browser.quit();
         await until('the app to close with its session', () => (apps.some(alive) ? undefined : true), 10_000);
@@ -100,7 +110,7 @@ afterAll(async () => {
 // Under OJ_REQUIRED=1 (CI's "Desktop app" job), an enabled run without a
 // built `oj` fails instead of skipping.
 describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('the desktop app on the new core', () => {
-    test('serves the patch, survives an engine crash, and takes the engine with it when killed', async () => {
+    test('serves the patch, survives an engine crash, and has the engine again after a crash of its own', async () => {
         expect(existsSync(binary)).toBe(true);
         dir = await mkdtemp(join(tmpdir(), 'openjammer-core-mode-'));
         const patch = join(dir, 'wobble.oj');
@@ -148,10 +158,17 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
         });
         await browser.waitFor('css selector', '[data-canvas-node-root="lp"]');
 
-        // The app is killed outright: the kernel takes the engine with it.
+        // The app is killed outright: the engine plays on, and the next app has it at once.
         const app = parentOf(second.pid!);
         process.kill(app, 'SIGKILL');
-        await until('the engine to go', () => (alive(second.pid!) ? undefined : true), 10_000);
+        await until('the app to go', () => (alive(app) ? undefined : true), 10_000);
+        await browser.quit();
+        expect(alive(second.pid!)).toBe(true);
+        await browser.start(binary, undefined, ['--core', patch]);
+        await browser.waitFor('css selector', '[data-canvas-node-root="lp"]', 120_000);
+        const third = await browser.invoke<Status>('core_engine_status');
+        expect(third).toMatchObject({ state: 'running', pid: second.pid!, door: second.door! });
+        await closeApp(driver, second.pid!);
         await browser.quit();
     }, 240_000);
 
@@ -186,10 +203,9 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
             }, 180_000);
             expect(served.patch).toBe(join(home, 'Documents', 'OpenJammer', 'Untitled', 'Untitled.oj'));
             expect(await browser.execute<string>('return location.href')).toContain('core=1&desktop=1');
-            const pid = served.pid!;
+            await closeApp(driver, served.pid!);
             await endDriver(browser, driver);
             driver = null;
-            await until('the engine to go', () => (alive(pid) ? undefined : true), 10_000);
         } finally {
             await browser.quit();
             await rm(home, { recursive: true, force: true });

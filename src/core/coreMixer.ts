@@ -137,6 +137,17 @@ function soundPath(patch: CoreDoc, node: string, kinds?: ReadonlyMap<string, Kin
     return seen;
 }
 
+/** Whether the sound of `node` reaches one of `targets`, through the nodes on its way, tracks too. */
+export function soundReaches(patch: CoreDoc, node: string, targets: ReadonlySet<string>, kinds?: ReadonlyMap<string, Kind>): boolean {
+    const wires = readWires(patch);
+    const seen = new Set([node]);
+    for (const at of seen) {
+        if (targets.has(at)) return true;
+        for (const [output, target] of wires.out.get(at) ?? []) if (outputCarriesSound(patch, at, output, kinds)) seen.add(target);
+    }
+    return false;
+}
+
 /** Every node what a track node gives out reaches, along any wire, short of other track nodes. */
 function reach(patch: CoreDoc, node: string): Set<string> {
     const seen = new Set<string>();

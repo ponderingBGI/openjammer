@@ -8,7 +8,7 @@
  * Outputs have the same rule in `shownOutputs.ts` (`OUTPUTS_WHEN_WIRED`).
  */
 
-import { LOOPER_LAYERS, looperMute, STEPS_CLOCK } from './liveFaces';
+import { LOOPER_LAYERS, looperMute, MORPH_INPUTS, STEPS_CLOCK } from './liveFaces';
 import { generatorOf, generatorShowsInput } from './corePictures';
 import { SWITCH } from './passes';
 import type { Kind } from './protocol';
@@ -27,6 +27,7 @@ const HIDDEN: Readonly<Record<string, readonly string[]>> = {
     'audio.in': ['mute'],
     // It follows the song with no wire.
     'note.steps': STEPS_CLOCK,
+    'ctl.morph': MORPH_INPUTS,
     // A Photo's file is dropped, pasted or chosen on its picture.
     'picture.file': ['file'],
 };

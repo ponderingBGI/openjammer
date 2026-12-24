@@ -51,10 +51,12 @@ import { setSongTransportDriver, songTransportDriven, useArrangementStore, type 
 import type { Verb } from '../song/verbs';
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
-import type { CoreAnswer, CoreSession } from './CoreSession';
+import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
+import { goesAlong } from '../song/show';
+import { goneTo } from '../song/shiftTime';
 import { isGroup, removeTracks } from '../song/groups';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
@@ -279,6 +281,14 @@ function num(n: CoreNode, port: string, fallback: number): number {
 function text(n: CoreNode, port: string): string {
     const value = read(n, port);
     return value?.type === 'text' ? value.value : '';
+}
+
+/** The stretch the song loops, when it has one. */
+function loopIn(song: CoreDoc): { startTick: number; endTick: number } | undefined {
+    for (const node of song.nodes.values()) {
+        if (node.kind === 'location' && text(node, 'type') === 'loop' && num(node, 'end', -1) >= 0) return { startTick: num(node, 'at', 0), endTick: num(node, 'end', 0) };
+    }
+    return undefined;
 }
 
 /** What the arrangement needs from the patch and the transport, beside the song. */
@@ -1345,12 +1355,22 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     const sayAll = (lines: readonly string[]) => {
         for (const group of songOpGroups(lines)) sayGroup(group);
     };
-    const sayGroup = (ops: readonly string[]) => {
+    const sayGroup = (ops: readonly string[]) => ask(ops, () => session.songOps(ops));
+    /**
+     * A loop was laid out in the song, or that was taken back: heard as one
+     * change with the loop as it is now, and what plays goes on where it is
+     * in the music (`words`, for the transport `node`).
+     */
+    const sayAlong = (lines: readonly string[], words: string, node: string) => ask(lines, () => session.songAtOnce(songOpGroups(lines), () => {
+        tellLoop();
+        void session.transport(`along ${words}`, node);
+    }));
+    const ask = (ops: readonly string[], asking: () => Promise<CoreEditResult>) => {
         inflight += 1;
         const at = edits.queue();
         queue = queue.then(async () => {
             if (disposed) return;
-            const answer = await session.songOps(ops);
+            const answer = await asking();
             inflight = Math.max(0, inflight - 1);
             const why = answer.ok ? undefined : `The song refused an edit: ${answer.reasons.join('; ') || ops.join('; ')}`;
             edits.answer(at, why);
@@ -1463,6 +1483,13 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         }
     };
 
+    /** What plays goes on where it is in the music when time was put into the song before it, or taken out. */
+    const timeCame = (arr: Arrangement): { by: number } | null => {
+        const tick = store.getState().currentTick();
+        const by = goneTo(arr, tick) - tick;
+        return by ? { by } : null;
+    };
+
     /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs. */
     const send = (arr: Arrangement, before?: Arrangement | null) => {
         // What the arrangement does not show is kept as it is, not deleted.
@@ -1470,8 +1497,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const names = songNames(sent.nodes.keys(), followedNames());
         const want = keepGains(keepHidden(songFromArrangement(arr, names, songHeader(sent), hiddenNodes(sent).keys()), sent), sent);
         const lines = songOps(sent, want);
+        const beats = (ticks: number) => formatNumber(ticks / (arr.ppq ?? PPQ));
+        const along = before?.tracks !== arr.tracks && isRolling(status?.state) ? goesAlong(loopIn(sent), loopIn(want)) ?? timeCame(arr) : null;
+        const playing = transportNode();
         follow(want, names);
-        sayAll(lines);
+        if (along && playing) sayAlong(lines, 'by' in along ? beats(along.by) : `into ${beats(along.into.startTick)} ${beats(along.into.endTick)}`, playing);
+        else sayAll(lines);
         // A track taken out of the song leaves the patch as it was without it.
         const stay = new Set(arr.tracks.map((track) => track.id ?? track.ref));
         const left = (before?.tracks ?? []).filter((track) => !stay.has(trackOf(track)));

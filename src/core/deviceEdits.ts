@@ -5,15 +5,17 @@
  */
 
 import { entryFor, isMappedOutput, joined, outputsOf, readMap, writeMap, type Entry } from '../midi/controls';
-import { controlName, nameMatches, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
+import { controlName, hasDrumPads, nameMatches, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
 import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage';
 import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
-import { jointsOf } from './joins';
+import { padLines } from './drumPads';
+import { jointsOf, patchAfter } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
 import { folded, panelDraws, pictured } from './liveFaces';
 import { isSwitch } from './passes';
+import { playedByHand } from './playedByHand';
 import { addNodeLines, connectLines, moveLines, nodeSize, numberOf, positionOf, type CoreModel, type CoreOverlay } from './projection';
 import { applyOp, cloneDoc, formatNumber, parseConst, parseOp, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 
@@ -299,10 +301,18 @@ export type Known = ReadonlyMap<string, { face: Face | null; gone: boolean }>;
  * 6. On an empty canvas a keyboard brings the synth a new project starts with,
  *    and the speaker where there is none, or it would play for nobody.
  *
+ * Its drum pads play the one drum kit nothing plays (`drumPads.ts`).
+ *
  * Its knobs and faders take the dials of what it plays, each at the value it
  * has, so nothing sounds different until one is turned.
  */
 export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known = new Map()): { node: string; lines: string[] } | null {
+    const came = placedLines(model, overlay, name, face, chosen, reserved, known);
+    if (!came || !hasDrumPads(face?.controls ?? [])) return came;
+    return { ...came, lines: [...came.lines, ...padLines({ patch: patchAfter(model.patch, came.lines) }, came.node)] };
+}
+
+function placedLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known): { node: string; lines: string[] } | null {
     const nodes = [...model.patch.nodes];
     const own = cardOf(face);
     const devices = nodes.filter(([, node]) => node.kind === MIDI).map(([id]) => id);
@@ -326,7 +336,9 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
     const into = (id: string) => throughTrack(model.patch, `${id}.notes`);
     const picked = (id: string) => chosen.has(id) || chosen.has(splitRef(into(id))[0]);
     const instruments = nodes.filter(([id, node]) => played(model.kinds.get(node.kind)) && !model.patch.wires.has(into(id))).map(([id]) => id);
-    const free = instruments.find(picked) ?? instruments[0] ?? null;
+    // The drums are for its pads, where it has them, and something else for its keys.
+    const forKeys = hasDrumPads(has.controls) ? instruments.find((id) => !playedByHand(model.patch.nodes.get(id)!)) : undefined;
+    const free = instruments.find(picked) ?? forKeys ?? instruments[0] ?? null;
     const plays = [...known].filter(([id, { gone }]) => gone && playedFrom(model, id).length).map(([id]) => id);
     const place = plays.find((id) => chosen.has(id) || playedFrom(model, id).some(picked)) ?? plays[0];
     if (!free && place) {

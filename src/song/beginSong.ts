@@ -7,6 +7,7 @@ import type { GraphNode } from '../engine/types';
 import { newTints } from '../components/Arrangement/trackTint';
 import { emptySong } from './emptySong';
 import type { Arrangement, ArrangementTrack } from './types';
+import { PADS } from '../core/drumPads';
 import type { Verb } from './verbs';
 
 const PLAYED = new Set(['keys.in', 'midi.in']);
@@ -15,6 +16,8 @@ const PLAYED = new Set(['keys.in', 'midi.in']);
 export interface OpenLane {
     /** The keyboard, while it plays it. */
     keys?: string;
+    /** Its drum pads play it, not its keys. */
+    pads?: true;
     instrument: string;
     /** The other instruments under the same keys: one performance is one track. */
     also: string[];
@@ -63,7 +66,7 @@ export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
         const heard = sounding(to, graph);
         const name = nodeName(heard);
         const lane = lanes.get(output);
-        if (!lane) lanes.set(output, { keys: from.id, instrument: heard.id, also: [], name });
+        if (!lane) lanes.set(output, { keys: from.id, ...(wire.sourcePortId === PADS && { pads: true }), instrument: heard.id, also: [], name });
         else if (![lane.instrument, ...lane.also].includes(heard.id)) {
             lane.also.push(heard.id);
             if (!lane.name.split(' + ').includes(name)) lane.name += ` + ${name}`;
@@ -131,16 +134,16 @@ export function laneWithoutTrack(instrument: string, graph: Graph = useGraphStor
     return openLanes(graph).find((lane) => lane.instrument === instrument) ?? (node && { instrument, also: [], name: nodeName(sounding(node, graph)) });
 }
 
-/** The instrument the keyboard `keys` plays now, through a track or not; itself when it plays none. */
-export function instrumentPlayed(keys: string): string {
-    const track = useArrangementStore.getState().arrangement?.tracks.find((item) => playsTrack(keys, item.id ?? item.ref));
-    return track?.ref ?? openLanes().find((lane) => lane.keys === keys)?.instrument ?? keys;
+/** The instrument the keyboard `keys` plays now, or its drum pads, through a track or not; itself when it plays none. */
+export function instrumentPlayed(keys: string, pads = false): string {
+    const track = useArrangementStore.getState().arrangement?.tracks.find((item) => playsTrack(keys, item.id ?? item.ref, pads));
+    return track?.ref ?? openLanes().find((lane) => lane.keys === keys && Boolean(lane.pads) === pads)?.instrument ?? keys;
 }
 
-/** Whether `keys` is one of the keyboards that play the track `trackId`. */
-export function playsTrack(keys: string, trackId: string): boolean {
+/** Whether `keys` is one of the keyboards that play the track `trackId`, or its drum pads do. */
+export function playsTrack(keys: string, trackId: string, pads = false): boolean {
     const id = songId(trackId);
-    return [...useGraphStore.getState().connections.values()].some((wire) => wire.track === id && wire.sourceNodeId === keys);
+    return [...useGraphStore.getState().connections.values()].some((wire) => wire.track === id && wire.sourceNodeId === keys && (wire.sourcePortId === PADS) === pads);
 }
 
 /**

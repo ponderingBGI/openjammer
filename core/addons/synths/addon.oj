@@ -3,5 +3,6 @@ title Synths
 says  Make sound from waves and strings
 kind  audio.sine
 kind  audio.saw
+kind  audio.noise
 kind  audio.pluck
 kind  audio.string

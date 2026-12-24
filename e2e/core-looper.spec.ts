@@ -2,8 +2,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { keyboardOn } from './helpers/keyboardOn';
 import { openCard } from './helpers/openCard';
-import { loudness, showCanvas } from './journeys/coreSupport';
+import { clipCount, isRolling, loudness, showArrangement, showCanvas } from './journeys/coreSupport';
 
 /**
  * A looper as it is played (`src/components/Nodes/drawn/LoopTape.tsx`): one
@@ -97,4 +98,31 @@ test('an open looper keeps its tape near its top: only the sound and the pedal h
     const socket = (port: string) => page.locator(`[data-node-id="loop"][data-port-id="${port}"]`);
     for (const port of ['press', 'length', 'wet', 'dry']) await expect(socket(port)).toHaveCount(1);
     for (const port of ['record', 'stop', 'undo', 'mute1', 'state']) await expect(socket(port)).toHaveCount(0);
+});
+
+test('what is played into the looper is heard from it alone: Play does not take it into the song too', async ({ page }) => {
+    await withLooper(page);
+    expect(await edit(page, 'unwire loop.audio', 'wire synth.audio -> loop.audio')).toBe(true);
+    await keyboardOn(page);
+    const press = page.locator('[data-looper-press]');
+    const strike = async () => { await page.keyboard.down('z'); await page.waitForTimeout(150); await page.keyboard.up('z'); };
+    await press.click();
+    await state(page, '2');
+    await strike();
+    await press.click();
+    await state(page, '3');
+    await showArrangement(page);
+    const ink = page.getByTestId('ink');
+    await expect(ink).toBeVisible();
+    await expect(ink).toHaveClass(/is-looped/);
+    await page.keyboard.press('Space');
+    await expect.poll(() => isRolling(page)).toBe(true);
+    await expect(ink).toBeVisible();
+    expect(await clipCount(page)).toBe(0);
+    await page.keyboard.press('Space');
+    await expect.poll(() => isRolling(page)).toBe(false);
+    // Wanted in the song all the same, it is a press away.
+    await page.keyboard.press('Enter');
+    await expect.poll(() => clipCount(page)).toBe(1);
+    await expect(ink).toHaveCount(0);
 });

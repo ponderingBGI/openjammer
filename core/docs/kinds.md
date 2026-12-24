@@ -280,9 +280,10 @@ out audio  stream formats=as:audio   # gives what it was given
 
 | Kinds | What they do |
 |---|---|
-| `audio.sine`, `audio.saw`, `audio.pluck`, `audio.poly` | make sound; `audio.pluck` plays notes, `audio.poly` holds up to eight voices while their keys are down (see [Playing live](live.md#playing-live)) |
+| `audio.sine`, `audio.saw`, `audio.noise`, `audio.pluck`, `audio.poly` | make sound; `audio.noise` is white, pink or brown; `audio.pluck` plays notes, `audio.poly` holds up to eight voices while their keys are down (see [Playing live](live.md#playing-live)) |
 | `audio.sample` | plays a WAV kept as a blob, from `start` to `end` (a crop) on each trigger (see [Stored bytes](#stored-bytes-blob-constants)) |
 | `audio.sampler` | plays notes on up to eight WAV blobs spread across the keyboard: pitch from a root note, loops, an envelope, sixteen voices (the old app's Sampler) |
+| `audio.slicer` | chops a sample into pieces of the same length, one per key or pad |
 | `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
 | `instrument.piano`, `instrument.drums` and 26 more | recorded instruments with their sounds, ready to play: a grand piano, electric pianos, guitars, basses, strings, brass, winds, mallets and a drum kit ([where the recordings come from](../sounds/SOURCES.md)) |
 | `audio.multisample` | plays the recorded instrument it is given: strengths, turns, pedal, loops, what is heard as a key goes up ([its format](../kinds/audio.multisample/README.md)) |
@@ -295,7 +296,9 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.looper` | records a phrase and loops it, round after round, each a layer over the others, until `press` comes again; `drop` and `back` take one layer away and bring it back, beside `undo`, `stop`, `play`, `pause`, `clear` and a mute for each layer that fades; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
 | `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
-| `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room (Freeverb) |
+| `audio.eq` | an equalizer of three bands, low, middle and high, each with its place |
+| `audio.pitch` | the sound higher or lower as it is played: an octave under a guitar, or two voices out of one |
+| `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room |
 | `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
 | `audio.chorus`, `audio.flanger`, `audio.phaser` | one sound made into several, a jet, a swirl; the flanger is a kind made of a patch, around a chorus |
@@ -304,6 +307,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.tuner` | the key a sound is nearest to and how many cents off, to tune a string or a voice by |
 | `audio.switch` | sends a sound one way or the other without a click; the engine puts one before an effect that is taken out ([below](#taking-an-effect-out)) |
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
+| `audio.isolator` | a DJ mixer's three knobs, low, mid and high, each from gone to twice as loud |
 | `audio.vocoder` | a synth that speaks what is said into it, the robot voice |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.master` | the last thing a song goes through: turns all of it up without letting it past a ceiling, says how loud it is in LUFS, and plays a finished song beside it, as loud, to compare with |
@@ -313,6 +317,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.click` | a metronome: a click on each beat of the transport, louder and higher on the first of a bar, with no wire needed |
 | `note.trigger`, `ctl.trigger` | press a button: with each note that begins, or each time a number rises past a half, such as a pedal going down |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
+| `ctl.morph` | one fader that turns up to sixteen inputs from one mood of the patch to another |
 | `colour.hsv`, `colour.mix`, `colour.split`, `note.colour` | colours, described above; a colour for each chord |
 | `note.number` | a number from the last key that went down: by how high it is, or counted along the white keys to choose with |
 | `text.join`, `text.number` | texts, described above |

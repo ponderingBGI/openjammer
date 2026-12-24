@@ -209,6 +209,9 @@ fn a_scan_makes_kinds_of_plugins_and_survives_a_file_that_crashes() {
             "in  audio stream formats=2",
             "in  state value bytes",
             "in  ramp value default=0 min=0 max=1",
+            "in  song_playing value default=0 min=0 max=1 from=ctl.transport.playing",
+            "in  song_position value default=0 unit=beats from=ctl.transport.position",
+            "in  song_bpm value default=0 min=0 max=999 unit=BPM from=ctl.transport.bpm",
             "in  gain value default=1 min=0 max=2",
             "out audio stream formats=2 fail=bypass",
         ]
@@ -591,6 +594,38 @@ fn an_effect_renders_to_the_sample() {
     let plugin = std::fs::read_to_string(kept.join("plugin")).unwrap();
     assert!(plugin.contains("id org.openjammer.test.gain\n"), "{plugin}");
     assert!(!plugin.contains("file "), "{plugin}");
+}
+
+#[test]
+fn a_plugin_hears_where_the_song_is_with_no_wire() {
+    const SONG: &str = "clap.org.openjammer.test.song";
+    let s = Scratch::new("song");
+    s.scan();
+    // What it hears, as beats and tempo by frame.
+    let heard = |name: &str, clock: &str| {
+        let patch = s.write(
+            name,
+            &format!("{clock}node p {SONG}\nnode out audio.out\nwire p.audio -> out.audio\n"),
+        );
+        let (ok, said, got, channels) = s.render(&patch, "1");
+        assert!(ok, "{said}");
+        assert_eq!((got.len(), channels), (96_000, 2), "{said}");
+        got
+    };
+    let plays = heard("plays.oj", "node clock ctl.transport bpm=90\n");
+    for (frame, at) in plays.as_chunks::<2>().0.iter().enumerate() {
+        let beat = frame as f32 * 90.0 / 60.0 / 48_000.0;
+        assert!((at[0] * 100.0 - beat).abs() < 1e-4, "frame {frame}: {at:?}");
+        assert!((at[1] - 0.09).abs() < 1e-6, "frame {frame}: {at:?}");
+    }
+    let stands = heard("stands.oj", "node clock ctl.transport bpm=90 autoplay=0\n");
+    assert!(stands
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .all(|at| *at == [0.0, 0.09]));
+    // Nothing keeps time: no tempo is made up.
+    assert!(heard("none.oj", "").iter().all(|x| *x == -1.0));
 }
 
 #[test]
@@ -2998,7 +3033,7 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     );
     assert!(heard.iter().any(|l| l.starts_with(&left_out)), "{heard:#?}");
     assert!(
-        heard.contains(&"scanned kinds=9 probed=2 known=0 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=10 probed=2 known=0 left-out=1".to_string()),
         "{heard:#?}"
     );
     // The patch runs on the kinds the scan made, with their features.
@@ -3015,20 +3050,20 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     served.tell(&["scan"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=9 probed=0 known=2 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=10 probed=0 known=2 left-out=1".to_string()),
         "{heard:#?}"
     );
     let file = named.display().to_string();
     served.tell(&["scan", "retry", &file]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=9 probed=1 known=1 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=10 probed=1 known=1 left-out=1".to_string()),
         "{heard:#?}"
     );
     served.tell(&["scan", "retry", "all"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=9 probed=1 known=1 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=10 probed=1 known=1 left-out=1".to_string()),
         "{heard:#?}"
     );
     // A file that is fixed comes back on a retry.
@@ -3058,7 +3093,7 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     served.tell(&["scan"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=9 probed=0 known=2 left-out=0".to_string()),
+        heard.contains(&"scanned kinds=10 probed=0 known=2 left-out=0".to_string()),
         "{heard:#?}"
     );
 }
@@ -3117,6 +3152,75 @@ fn copy_all(from: &Path, to: &Path) {
     } else {
         std::fs::copy(from, to).unwrap();
     }
+}
+
+/// Free plugins people use, each as a node with nothing set: an instrument is
+/// heard when it is played, and an effect lets a sound through.
+/// `OJ_FREE_PLUGINS` names a folder with one folder for each project
+/// (`scripts/ci/fetch-plugins.sh` with `tests/fixtures/free-plugins.toml`),
+/// and `OJ_TEST_JUCE_HOST` the host for the VST3s among them. Without the
+/// first it says so and passes: no such plugin ships with the tests.
+#[test]
+fn a_free_plugin_with_nothing_set_is_heard() {
+    let Some(folder) = std::env::var_os("OJ_FREE_PLUGINS") else {
+        eprintln!("OJ_FREE_PLUGINS is not set: no free plugin to play");
+        return;
+    };
+    let host = std::env::var("OJ_TEST_JUCE_HOST").ok();
+    let env: Vec<(&str, &str)> = host.iter().map(|h| ("OJ_PLUGHOST", h.as_str())).collect();
+    let mut wrong = Vec::new();
+    let mut played = 0;
+    for project in std::fs::read_dir(&folder).unwrap() {
+        let project = project.unwrap().path();
+        let s = Scratch::new("free");
+        let (ok, said) = s.oj_with(
+            &["plugins", "scan", "--dir", &project.display().to_string()],
+            &env,
+        );
+        assert!(ok, "{said}");
+        let kinds: Vec<(&str, bool)> = said
+            .lines()
+            .filter(|line| line.starts_with("clap.") || line.starts_with("vst3."))
+            .map(|line| {
+                let kind = line.split_whitespace().next().unwrap();
+                (kind, line.ends_with(", an instrument"))
+            })
+            .collect();
+        if kinds.is_empty() {
+            wrong.push(format!("{}: no plugin in it: {said}", project.display()));
+        }
+        for (kind, instrument) in kinds {
+            let into = match instrument {
+                true => {
+                    "node beat ctl.pulse rate=4\nnode steps note.steps s1=57 s2=60 s3=64 s4=69\n\
+                     wire beat.tick -> steps.step\nwire steps.notes -> it.notes\n"
+                }
+                false => "node saw audio.saw freq=110 level=0.2\nwire saw.audio -> it.audio\n",
+            };
+            let patch = s.write(
+                "free.oj",
+                &format!("node it {kind}\nnode out audio.out\n{into}wire it.audio -> out.audio\n"),
+            );
+            let out = s.path("free.wav");
+            let (ok, said) = s.oj_with(&["render", &patch, "--seconds", "3", "--out", &out], &env);
+            if !ok || said.contains("stopped:") {
+                wrong.push(format!("{kind}: {said}"));
+                continue;
+            }
+            let (samples, _) = read_wav(Path::new(&out));
+            let loudest = samples.iter().fold(0.0f32, |most, s| most.max(s.abs()));
+            // NaN is no loudness either.
+            if !samples.iter().all(|s| s.is_finite()) || loudest < 0.01 {
+                wrong.push(format!(
+                    "{kind} is not heard: its loudest sample is {loudest}"
+                ));
+            }
+            played += 1;
+        }
+    }
+    eprintln!("{played} plugins played");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(played > 0, "no plugin in {}", folder.display());
 }
 
 /// A real VST3 instrument as a node, through a plugin host built with JUCE:

@@ -145,6 +145,8 @@ pub fn run() {
 
             let core = core_engine::setup(app, &launch);
             app.manage(core);
+            #[cfg(target_os = "linux")]
+            quit_when_asked(app.handle().clone());
             // The audio-safe update gate: the updater stages into it, and the
             // install is refused while audio plays.
             app.manage::<updater::UpdateGateState>(std::sync::Arc::new(
@@ -211,15 +213,38 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building OpenJammer tauri application")
         .run(move |app, event| {
-            // The engine never outlives the app: stopped politely here (it
-            // tidies its files up), and on Linux killed by the kernel if the
-            // app dies without getting here.
+            // The engine ends with the app: stopped politely here (it tidies
+            // its files up). Only an app that crashes never gets here, and
+            // on Linux the engine then plays on until the app is back.
             if let tauri::RunEvent::Exit = event {
                 if let Some(core) = app.try_state::<core_engine::CoreState>() {
                     core.stop();
                 }
             }
         });
+}
+
+/// Quit as File > Quit does when the system or a person asks the process to
+/// end (SIGTERM, SIGINT, SIGHUP): only a crash leaves the engine playing.
+#[cfg(target_os = "linux")]
+fn quit_when_asked(app: tauri::AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    extern "C" fn asked(_: libc::c_int) {
+        ASKED.store(true, Ordering::SeqCst);
+    }
+    let handler = asked as extern "C" fn(libc::c_int);
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: the handler only sets a flag, which is async-signal-safe.
+        unsafe { libc::signal(signal, handler as libc::sighandler_t) };
+    }
+    let waits = std::thread::Builder::new().name("oj-quit".into());
+    let _ = waits.spawn(move || {
+        while !ASKED.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        app.exit(0);
+    });
 }
 
 /// Open the main window from its `tauri.conf.json` entry (which has

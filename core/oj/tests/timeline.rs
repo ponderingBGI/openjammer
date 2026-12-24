@@ -599,6 +599,40 @@ fn a_save_read_while_an_op_of_the_song_waits_is_taken_in_with_it() {
     served.join().unwrap();
 }
 
+/// What plays goes along with a song that an edit moves, at the edit's `go`.
+#[test]
+fn the_playhead_goes_along_with_the_song_a_held_edit_moves() {
+    let scratch = Scratch::new("serve-along");
+    let path = scratch.write("p.oj", &PATCH.replace("bpm=120", "bpm=120 autoplay=0"));
+    scratch.write("p.oj.song", SONG);
+    let served = serving(&path);
+    let mut client = Client::new(&path);
+    let at = |client: &mut Client| -> f64 {
+        let (lines, _) = client.ask("transport t");
+        let line = lines.iter().find(|l| l.starts_with("transport t"));
+        let (_, rest) = line.unwrap().split_once("position=").unwrap();
+        rest.split(' ').next().unwrap().parse().unwrap()
+    };
+    assert!(client.ask("transport t play").1);
+    client.until("transport t playing");
+    assert!(client.ask("hold").1);
+    assert!(client.ask("song set c0.at 96960").1);
+    assert!(client.ask("transport t along 100").1);
+    assert!(at(&mut client) < 100.0, "not before the edit is whole");
+    assert!(client.ask("go").1);
+    // The next block takes it.
+    std::thread::sleep(Duration::from_millis(100));
+    let there = at(&mut client);
+    assert!((100.0..150.0).contains(&there), "{there}");
+    assert!(client.ask("transport t along into 0 100").1);
+    std::thread::sleep(Duration::from_millis(100));
+    let back = at(&mut client);
+    assert!((0.0..50.0).contains(&back), "{back}");
+    assert!(!client.ask("transport t along into 8 8").1);
+    client.ask("stop");
+    served.join().unwrap();
+}
+
 /// Serve `path` on a thread of its own, once it listens.
 fn serving(path: &Path) -> std::thread::JoinHandle<()> {
     let options = oj::serve::Options {

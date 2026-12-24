@@ -2,6 +2,7 @@ addon effects
 title Effects
 says  Filter, echo and shape a sound
 kind  audio.filter
+kind  audio.eq
 kind  audio.lowpass
 kind  audio.distortion
 kind  audio.delay
@@ -14,6 +15,8 @@ kind  audio.compressor
 kind  audio.duck
 kind  audio.convolution
 kind  audio.crossfade
+kind  audio.isolator
+kind  audio.pitch
 kind  audio.vocoder
 kind  audio.pan
 kind  audio.width

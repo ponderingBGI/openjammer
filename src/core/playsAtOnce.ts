@@ -11,7 +11,7 @@
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`). One that is played on its own card (`playedByHand.ts`)
- *   leaves the keyboard to what it plays.
+ *   leaves the keyboard to what it plays; a drum kit is played by the pads of a controller.
  * - A sound that waits to be started (a sample) goes to the speaker the same way.
  * - What changes notes on their way (a chord for each key, an arpeggio) goes
  *   right before the instrument, behind its track: what is kept is what the hand did.
@@ -30,10 +30,12 @@
 
 import { afterStrip, backstage, TRACK_KIND } from './backstage';
 import { mixesOf } from './faderLast';
+import { controllerWithPads, PADS } from './drumPads';
 import { jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
 import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
 import { heardThrough, MASTER, masterOf } from './master';
+import { MORPH_KIND } from './morph';
 import { playedByHand } from './playedByHand';
 import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
 import { connectLines, freeId, startSets, type CoreModel } from './projection';
@@ -62,6 +64,8 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
 
 /** What a new node of a kind is set to, so that it has something to play: `plays` is the kind of what it plays. */
 export function firstSets(kind: string, plays = ''): ReadonlyMap<string, number> {
+    // What is heard is the mood on its left: it stands on the right, where the other one is made.
+    if (kind === MORPH_KIND) return new Map([['at', 1]]);
     // As long as a new looper has always been: its tape shows how far a take has got.
     if (kind === 'audio.looper') return new Map([['length', 10]]);
     if (kind !== STEPS) return new Map();
@@ -245,7 +249,9 @@ function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: strin
     const chosen = chosenPlayer(model, beside);
     const keyboard = chosen ?? playerOf(model);
     const player = byHand && !chosen && keyboard !== undefined && plays(model, keyboard) ? undefined : keyboard;
-    const notes = player === undefined ? [] : handLines(model, player, id, true);
+    // A sampler's pads lie on keys of their own, not on a controller's drums.
+    const pads = PLAYED_BY_HAND.has(spec.id) && player === undefined ? controllerWithPads(model) : undefined;
+    const notes = pads !== undefined ? [`wire ${pads}.${PADS} -> ${notesInto(model, id)}`] : player === undefined ? [] : handLines(model, player, id, true);
     // Played by nobody, it would only seem to work.
     return notes.length || byHand ? [...notes, ...toSpeaker(model, id, spec)] : [];
 }

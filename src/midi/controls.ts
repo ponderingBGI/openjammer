@@ -8,7 +8,7 @@
  */
 
 import { formatNumber } from '../core/protocol';
-import { readSource, sameSource, type Control, type ControlType, type Heard } from './devices';
+import { readSource, sameSource, type Control, type ControlType } from './devices';
 
 const count = (letter: string, n: number) => Array.from({ length: n }, (_, i) => `${letter}${i + 1}`);
 
@@ -163,26 +163,9 @@ export function joined(options: {
     return { output: spare, map: next };
 }
 
-/** What an entry gives for a message, or null for an endless knob, whose value only the engine knows. */
-export function valueOf(entry: Entry, heard: Heard): number | null {
-    if (readSource(entry.source)?.steps) return null;
-    return entry.ratio ? entry.low * (entry.high / entry.low) ** heard.value : entry.low + (entry.high - entry.low) * heard.value;
-}
-
 /** Where a value is in the range of an entry, 0 to 1: how far its control is turned. */
 export function partOf(entry: Entry, value: number): number {
     if (entry.high === entry.low) return 0;
     const part = entry.ratio ? Math.log(value / entry.low) / Math.log(entry.high / entry.low) : (value - entry.low) / (entry.high - entry.low);
     return Math.min(1, Math.max(0, part));
-}
-
-/** The message that turns a control to a value, as its device would send it, or null where no message can. */
-export function messageFor(entry: Entry, value: number): number[] | null {
-    const source = readSource(entry.source);
-    if (!source || source.steps || source.what === 'note' || source.what === 'keys') return null;
-    const at = partOf(entry, value);
-    const channel = Math.max(0, source.channel - 1);
-    if (source.what === 'cc') return [0xb0 + channel, source.number, Math.round(at * 127)];
-    const bend = Math.round(at * 16383);
-    return [0xe0 + channel, bend & 0x7f, bend >> 7];
 }
