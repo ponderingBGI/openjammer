@@ -12,6 +12,7 @@ vi.mock('idb-keyval', () => ({
     getMany: async (all: string[]) => all.map((key) => kept.get(key)),
     keys: async () => [...kept.keys()],
     set: async (key: string, value: unknown) => void kept.set(key, value),
+    update: async (key: string, next: (was: unknown) => unknown) => void kept.set(key, next(kept.get(key))),
     delMany: async (all: string[]) => all.forEach((key) => kept.delete(key)),
 }));
 
@@ -154,6 +155,18 @@ describe('a folder the browser hands over', () => {
         await lookThrough(id);
         expect(paths(id)).toHaveLength(3);
         expect(await idOfFolder(picked(new Dir('Samples', {})))).not.toBe(id);
+    });
+
+    it('keeps what is said of one sound beside what another tab said of others', async () => {
+        const id = await add(picked(new Dir('Samples', tree())));
+        const [kick, song] = [soundId(id, 'Drums/Kick.wav'), soundId(id, 'Song.flac')];
+        const [here, there] = [{ more: ['dark'] }, { name: 'Theirs' }];
+        useFolderStore.setState({ said: { [kick]: here } });
+        kept.set('said', { ...kept.get('said') as object, [song]: there });
+        useFolderStore.setState({ said: { [kick]: { more: ['dark', 'long'] } } });
+        expect(kept.get('said')).toEqual({ [kick]: { more: ['dark', 'long'] }, [song]: there });
+        useFolderStore.setState({ said: {} });
+        expect(kept.get('said')).toEqual({ [song]: there });
     });
 
     it('takes a sound of the project under a name that is free, once the person allows it', async () => {

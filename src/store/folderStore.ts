@@ -12,7 +12,7 @@
  * its folder keeps it, when one file alone has its name and size.
  */
 
-import { createStore, delMany, get, getMany, keys, set } from 'idb-keyval';
+import { createStore, delMany, get, getMany, keys, set, update } from 'idb-keyval';
 import { create } from 'zustand';
 import { pickFolder, samePlace, sourceOf, type FolderSource, type Listed, type Picked, type Place } from '../folders/folderSource';
 import { readDetails, type Bytes, type SoundDetails } from '../core/soundFiles';
@@ -71,12 +71,29 @@ async function keepFolder(id: string): Promise<void> {
     if (folder) await keep(FOLDER + id, folder);
 }
 
+/** Keep what changed of what was said. Another tab says things of other sounds, which stay. */
+async function keepSaid(was: FolderState['said'], now: FolderState['said']): Promise<void> {
+    const changed = Object.keys({ ...was, ...now }).filter((id) => was[id] !== now[id]);
+    if (!changed.length) return;
+    await update<FolderState['said']>('said', (all) => {
+        const next = { ...all };
+        for (const id of changed) {
+            if (now[id]) next[id] = now[id];
+            else delete next[id];
+        }
+        return next;
+    }, kept).catch(lost);
+}
+
 /** The picture of a sound, as it was drawn once. */
 export const keptWave = async (sound: Listed) => get<Uint8Array>(waveKey(sound), kept).catch(() => undefined);
 export const keepWave = (sound: Listed, peaks: Uint8Array) => void keep(waveKey(sound), peaks);
 
+/** What earlier visits said is known: until then nothing said here is written over it. */
+let knowsSaid = false;
+
 useFolderStore.subscribe((now, was) => {
-    if (now.said !== was.said) void keep('said', now.said);
+    if (knowsSaid && now.said !== was.said) void keepSaid(was.said, now.said);
     if (now.folders === was.folders) return;
     for (const [id, folder] of Object.entries(now.folders)) {
         const had = was.folders[id];
@@ -98,6 +115,7 @@ export function loadFolders(): Promise<void> {
             folders: Object.fromEntries((folders as Folder[]).map((folder) => [folder.id, folder])),
             said: (said ?? {}) as FolderState['said'],
         });
+        knowsSaid = true;
     })().catch(lost);
     return loaded;
 }
