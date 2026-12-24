@@ -57,6 +57,7 @@ import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
+import { attachSetList } from './setList';
 import { attachCoreClock } from './coreClock';
 import { attachCoreLink } from './coreLink';
 import { followedNames } from './coreSongNotes';
@@ -689,6 +690,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
+        ...(inDesktopCore() ? [attachSetList(session)] : []),
         attachKeep(session),
         attachCoreLink(session),
         attachCoreClock(session),

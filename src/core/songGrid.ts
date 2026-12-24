@@ -92,6 +92,9 @@ export function nextLine(position: number, bar: number, parts: readonly { from: 
     return Math.min(from + (Math.floor((position - from) / long + 1e-6) + 1) * long, ...inside.map((part) => part.to));
 }
 
+/** The next line a phrase begins on, with half a beat to come there at least. */
+export const nextPhrase = (position: number, perBar: number) => phraseBegins(position + 0.5, perBar) + perBar * PHRASE_BARS;
+
 /** Whether a sound is a loop: as long as a whole number of beats, a bar of them at least. */
 export function isLoop(seconds: number, bpm: number): boolean {
     const beats = (seconds * bpm) / 60;

@@ -5,6 +5,7 @@
  * loop goes along to the part that comes next.
  */
 
+import { goToSong, useSetList } from '../core/setList';
 import { nextLine } from '../core/songGrid';
 import { useArrangementStore } from '../store/arrangementStore';
 import { sectionSpans, type SectionSpan } from './sections';
@@ -40,6 +41,9 @@ export function goTo(id: string, now = false): number | null {
     if (loop?.endTick !== undefined && loop.startTick <= at) parts.push({ from: loop.startTick, to: loop.endTick });
     const line = nextLine(at, timebase(arrangement).ticksPerBar, parts, now);
     bound = id;
+    // Of the next song and another part of this one, what was pressed last comes.
+    const { pressed } = useSetList.getState();
+    if (pressed) goToSong(pressed);
     goOn(span.fromTick, line);
     return line;
 }

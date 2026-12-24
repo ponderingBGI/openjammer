@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, onTestFinished } from 'vitest';
+import { useSetList } from '../../core/setList';
 import { nextLine } from '../../core/songGrid';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import { goTo, goToSection, goWhilePlaying, sectionNamed, stayHere, staying } from '../goTo';
@@ -99,4 +100,13 @@ it('a press on a name leaves a take alone', () => {
     useArrangementStore.setState({ isRecording: false });
     goWhilePlaying('chorus');
     expect(asked).toEqual([[12 * BAR, 8 * BAR]]);
+});
+
+it('calls off the next song that waits', () => {
+    const next = { id: '/next.oj', name: 'Next' };
+    useSetList.setState({ songs: [next], pressed: next });
+    onTestFinished(() => useSetList.setState({ songs: [], pressed: null }));
+    plays(3 * BAR);
+    goTo('chorus');
+    expect([useSetList.getState().pressed, asked]).toEqual([null, [[12 * BAR, 8 * BAR]]]);
 });

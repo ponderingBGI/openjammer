@@ -403,10 +403,10 @@ fn run(
             }
             let started = Engine::start(&now, &called_off);
             match started {
-                Ok(started) if called_off() => {
+                Ok(mut started) if called_off() => {
                     started.stop(policy.stop_patience);
                 }
-                Ok(started) => {
+                Ok(mut started) => {
                     started_at = Instant::now();
                     let running = EngineStatus::Running {
                         patch: patch_of(&spec),
@@ -438,9 +438,10 @@ fn run(
         }
         match rx.recv_timeout(TICK) {
             Ok(Ctl::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                if let Some(running) = engine.take() {
+                if let Some(mut running) = engine.take() {
                     let how = running.stop(policy.stop_patience);
                     tracing::info!(target: "core", "the engine stopped: {how}");
+                    spec.patch = running.plays().to_path_buf();
                 }
                 shared.set(EngineStatus::Stopped {
                     patch: patch_of(&spec),
@@ -450,16 +451,20 @@ fn run(
             Ok(Ctl::Restart(number, in_safe_mode)) => {
                 heard = number;
                 safe = in_safe_mode;
-                if let Some(running) = engine.take() {
+                if let Some(mut running) = engine.take() {
                     running.stop(policy.stop_patience);
+                    // It may have gone on to another just now.
+                    spec.patch = running.plays().to_path_buf();
                 }
                 backoff.reset();
                 next_start = Some(Instant::now());
             }
             Ok(Ctl::Renew(env, number)) => {
                 heard = number;
-                if let Some(running) = engine.take() {
+                if let Some(mut running) = engine.take() {
                     running.stop(policy.stop_patience);
+                    // It may have gone on to another just now.
+                    spec.patch = running.plays().to_path_buf();
                 }
                 spec.env = env;
                 backoff.reset();
@@ -467,7 +472,7 @@ fn run(
             }
             Ok(Ctl::Switch(patch, number)) => {
                 heard = number;
-                if let Some(running) = engine.take() {
+                if let Some(mut running) = engine.take() {
                     running.stop(policy.stop_patience);
                 }
                 spec.patch = patch;
@@ -478,11 +483,24 @@ fn run(
             Err(RecvTimeoutError::Timeout) => {}
         }
         if let Some(running) = engine.as_mut() {
+            // Before it is looked whether it still runs: one that crashes right
+            // after the change is started again with the patch it played.
+            if let Some(patch) = running.went_on() {
+                spec.patch = patch;
+                shared.set(EngineStatus::Running {
+                    patch: patch_of(&spec),
+                    door: running.door.clone(),
+                    pid: running.pid(),
+                    restarts: backoff.failures(),
+                    safe,
+                });
+            }
             if let Some(how) = running.exited() {
                 // Measured before `last_words`, which waits a little.
                 let ran_for = started_at.elapsed();
                 let reason = format!("the engine stopped ({how}){}", running.last_words());
                 tracing::warn!(target: "core", "{reason}");
+                spec.patch = running.plays().to_path_buf();
                 engine = None;
                 next_start = failed(&mut backoff, &policy, shared, &spec, reason, ran_for, safe);
             }
@@ -764,6 +782,76 @@ mod tests {
 
     // `kill` and `alive` are Unix fixtures; Windows CI only builds this crate.
     #[cfg(unix)]
+    /// From one song of a set to the next, at the word of a page or a pedal.
+    #[cfg(unix)]
+    #[test]
+    fn the_app_goes_on_with_its_engine_to_the_next_patch() {
+        use std::io::{BufRead, Write};
+        let Some(oj) = real_oj() else { return };
+        let dir = scratch("next");
+        let patch = |name: &str| {
+            let patch = dir.join(name);
+            // It sounds for ever, so it rings out as long as one may.
+            let text = "node osc audio.sine\nnode out audio.out\nwire osc.audio -> out.audio\n";
+            std::fs::write(&patch, text).unwrap();
+            std::fs::canonicalize(patch).unwrap()
+        };
+        let [one, two, three] = ["one.oj", "two.oj", "three.oj"].map(patch);
+        // Say `lines` to the engine at `patch`, each once the one before it
+        // was heard of in these words.
+        let say = |patch: &std::path::Path, lines: &[(&str, &str)]| {
+            let sock = super::super::process::beside(patch, ".sock");
+            let page = std::os::unix::net::UnixStream::connect(sock).unwrap();
+            let mut said = std::io::BufReader::new(page.try_clone().unwrap()).lines();
+            writeln!(&page, "hello oj 1").unwrap();
+            for (line, heard) in lines {
+                writeln!(&page, "{line}").unwrap();
+                let found = said.find(|l| l.as_ref().unwrap().starts_with(heard));
+                assert!(found.is_some(), "{line}");
+            }
+        };
+        let on = |supervisor: &Supervisor, patch: &std::path::Path, not: u32| {
+            let here = patch.display().to_string();
+            let found = supervisor.wait_for(Duration::from_secs(120), |s| {
+                matches!(s, EngineStatus::Running { patch, pid, .. } if *patch == here && *pid != not)
+            });
+            let (door, pid) = running(&found).expect("it serves");
+            let file = super::super::process::beside(patch, ".ws");
+            let said = std::fs::read_to_string(file).unwrap();
+            assert_eq!(said.trim(), format!("{} {}", door.url, door.word));
+            pid
+        };
+        let (_, notify) = recorder();
+        let supervisor = Supervisor::start(spec(oj.clone(), one.clone()), quick(), notify);
+        let first = on(&supervisor, &one, 0);
+        let go = |from, to: &std::path::Path| {
+            let next = format!("next \"{}\"", to.display());
+            say(from, &[(&next, "next ready"), ("next go", "next on")]);
+        };
+        go(&one, &two);
+        assert_eq!(on(&supervisor, &two, 0), first, "the same engine");
+        go(&two, &three);
+        assert_eq!(on(&supervisor, &three, 0), first, "and once more");
+        // One that crashes comes back with the patch that played.
+        unsafe_kill(first);
+        let second = on(&supervisor, &three, first);
+        // Started again right after a change, before the app looked: with the
+        // patch that plays, too.
+        go(&three, &two);
+        supervisor.restart();
+        let second = on(&supervisor, &two, second);
+        go(&two, &three);
+        assert_eq!(on(&supervisor, &three, 0), second);
+        // Closed right after a change, before the app looked: the song that
+        // rings out holds nothing up, and nothing is left.
+        go(&three, &one);
+        let asked = Instant::now();
+        supervisor.stop();
+        assert!(asked.elapsed() < quick().stop_patience, "{asked:?}");
+        assert!(!alive(second));
+        assert!(!super::super::process::beside(&one, ".sock").exists());
+    }
+
     #[test]
     fn a_crashed_engine_is_started_again_with_a_new_door() {
         let Some(oj) = real_oj() else { return };

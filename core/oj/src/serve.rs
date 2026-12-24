@@ -69,6 +69,8 @@
 //! device: the engine runs ahead of it by the latency asked for. Without
 //! one, it keeps time with the computer's clock and its sound is let go.
 
+mod next;
+
 use crate::card_watch::{Losses, Watch};
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
@@ -662,6 +664,11 @@ enum Said {
     Taken(String, usize, Result<([u8; 32], f64), String>),
     /// What a render on a thread of its own did: which render, and what.
     Render(u64, Box<RenderNews>),
+    /// The patch that comes after this one is ready, or cannot be played:
+    /// which one that was made ready, and why not.
+    Next(u64, Result<next::Ready, Vec<String>>),
+    /// This patch comes after another now, and has what is the card's.
+    Go(Box<next::Handed>),
 }
 
 /// What a render a client asked for has to say, from its thread.
@@ -1053,6 +1060,19 @@ struct Client {
 
 struct Service {
     path: PathBuf,
+    /// Where it was told to listen, over TCP and for pages.
+    doors: [Option<String>; 2],
+    /// The threads that serve other patches of this engine.
+    threads: next::Threads,
+    /// Makes the sound, while this patch has the card.
+    playing: Option<Playing>,
+    /// Another patch plays, and this one is ready to come after it.
+    wings: Option<next::Wings>,
+    /// The patch that comes after this one, how many were made ready, and
+    /// the one that came, with its door: this one only rings out then.
+    next: Option<next::Next>,
+    nexts: u64,
+    went_to: Option<(PathBuf, String)>,
     /// The text of the patch file as this service last read or wrote it.
     text: Arc<Mutex<String>>,
     /// How many saves of the patch file the watcher has read into the known
@@ -1512,7 +1532,29 @@ pub fn serve(
     options: &Options,
     ready: &mut dyn FnMut(&str, Option<&str>),
 ) -> Result<(), Vec<String>> {
+    let threads = next::Threads::default();
+    let first = serve_one(options, ready, None, &threads);
+    // A set goes on from patch to patch, each served by a thread of its own.
+    next::wait_for(&threads, first)
+}
+
+fn served_already(path: &Path) -> String {
+    format!(
+        "{}: an engine is already serving this patch",
+        path.display()
+    )
+}
+
+/// Serve one patch. In the `wings` it is made ready while another plays, and
+/// has the sound card once it is told to go on.
+fn serve_one(
+    options: &Options,
+    ready: &mut dyn FnMut(&str, Option<&str>),
+    wings: Option<next::Wings>,
+    threads: &next::Threads,
+) -> Result<(), Vec<String>> {
     let path = &options.patch;
+    let turn = wings.as_ref().map(|wings| wings.turn(path)).transpose()?;
     let text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let loaded = crate::parse(path, &text, &options.kinds)?;
@@ -1617,14 +1659,13 @@ pub fn serve(
     // One engine serves a patch: the turn is held before its journal is
     // read, so that no other engine takes a take still being recorded for
     // one that was killed.
-    let serving = match crate::try_serve(path) {
+    let turn = match turn {
+        Some(turn) => Ok(Some(turn)),
+        None => crate::try_serve(path),
+    };
+    let serving = match turn {
         Ok(Some(turn)) => turn,
-        Ok(None) => {
-            return Err(vec![format!(
-                "{}: an engine is already serving this patch",
-                path.display()
-            )])
-        }
+        Ok(None) => return Err(vec![served_already(path)]),
         Err(e) => return Err(vec![format!("{}.serving: {e}", path.display())]),
     };
     // A take that was being recorded when the engine was killed goes into
@@ -1676,6 +1717,7 @@ pub fn serve(
     // The doors are let in on once the sound has started: until then they
     // are this function's, so that a start that fails closes them as it
     // returns, and an address is free again for the next service.
+    let writing = Arc::new(AtomicUsize::new(0));
     let mut doors = vec![(door, secret.clone(), false)];
     if let Some(address) = &options.ws {
         // A page cannot read the file the word is in: whoever opens the
@@ -1733,25 +1775,13 @@ pub fn serve(
         running: specs.clone(),
         specs,
         looker: player.sandbox.looker.clone(),
-        stage: Hold::new(Stage {
+        stage: Hold::new(Stage::new(
             player,
             sound,
             input,
-            sides: crate::side::Sides::new(sample_rate),
-            midi: None,
-            link: None,
-            clock: Default::default(),
-            rate: sample_rate,
-            started: Instant::now(),
-            dropped: 0,
-            taken: Vec::new(),
-            played: None,
-            hears: false,
-            said: Vec::new(),
-            heard_midi: Vec::new(),
-            printed: Vec::new(),
-            first: false,
-        }),
+            sample_rate,
+            wings.is_some(),
+        )),
         clients: HashMap::new(),
         shown: HashMap::new(),
         editing: HashMap::new(),
@@ -1838,9 +1868,18 @@ pub fn serve(
         taking: Default::default(),
         renders: 0,
         rendered: Default::default(),
+        doors: [options.tcp.clone(), options.ws.clone()],
+        threads: threads.clone(),
+        playing: None,
+        wings,
+        next: None,
+        nexts: 0,
+        went_to: None,
         _serving: serving,
     };
-    service.want_midi();
+    if service.wings.is_none() {
+        service.want_midi();
+    }
     if let Some(chosen) = chosen {
         service.look_for(Arc::new(chosen));
     }
@@ -1852,25 +1891,31 @@ pub fn serve(
     for (node, device) in read_routes(path) {
         service.stage.sides.set(&node, Some(device));
     }
-    if service.stage.sides.in_use() {
-        service.follow_main();
-    }
-    sound::start_as_tests_ask();
-    // After an engine that ended without a word the song goes on where it
-    // would be now, from the first block on.
-    let player = &mut service.stage.player;
-    service.left_off = crate::left_off::go_on(path, player, &service.running);
-    // The ring is filled before the device starts, so that it starts with
-    // sound and not with an underrun.
-    service.stage.fill();
-    first::start();
-    let playing = match service.stage.sound.is_some() {
-        true => {
-            service.stage.leave();
-            Some(Playing::start(service.stage.other()).map_err(|e| vec![e])?)
+    if service.wings.is_some() {
+        // They have no device until this patch has the card: they are silent
+        // then, and not in its first moments on the main output.
+        let nodes = service.stage.sides.routes().keys();
+        let silent = nodes.map(|node| (node.clone(), 0)).collect();
+        service.stage.player.sandbox.route(silent, 1);
+    } else {
+        if service.stage.sides.in_use() {
+            service.follow_main();
         }
-        false => None,
-    };
+        sound::start_as_tests_ask();
+        // After an engine that ended without a word the song goes on where it
+        // would be now, from the first block on.
+        let player = &mut service.stage.player;
+        service.left_off = crate::left_off::go_on(path, player, &service.running);
+        // The ring is filled before the device starts, so that it starts with
+        // sound and not with an underrun.
+        service.stage.fill();
+        first::start();
+    }
+    if service.stage.sound.is_some() {
+        service.stage.leave();
+        let playing = Playing::start(service.stage.other()).map_err(|e| vec![e])?;
+        service.playing = Some(playing);
+    }
     // The input starts once that fill is made, just before the device
     // starts. The fill is made at once, far faster than any input takes,
     // so one started earlier would be read dry by it, a block short at
@@ -1906,18 +1951,36 @@ pub fn serve(
     // The card plays from here on, and no request held its sound yet.
     service.stage.forget();
     for (door, word, page) in doors {
-        greet_at(door, service.said.clone(), word, page);
+        greet_at(door, service.said.clone(), word, page, writing.clone());
     }
     let plays = service.stage.sound.is_some().then(|| service.audio_line());
     service.stage.started = Instant::now();
     service.stage.leave();
-    ready(&at.display().to_string(), plays.as_deref());
+    let door = at.display().to_string();
+    match &service.wings {
+        Some(wings) => wings.is_ready(service.stage.other(), service.said.clone(), door),
+        None => ready(&door, plays.as_deref()),
+    }
     service.run(&rx);
+    service.leaves_the_wings(&rx);
+    // What was to come after it does not, unless it just did.
+    if service.stage.gone {
+        service.went_on();
+    }
+    service.stage.going = None;
+    service.next = None;
     // From here on the service makes what blocks are left itself.
     service.stage.leave();
-    if let Some(playing) = playing {
+    if let Some(playing) = service.playing.take() {
         playing.stop();
     }
+    // Nor does the patch before ring on, or this one behind the next.
+    let tails = [service.stage.tail.take(), service.stage.spent.take()];
+    tails
+        .into_iter()
+        .flatten()
+        .for_each(crate::stage::Tail::end);
+    service.leaves_the_tail();
     service.save_last();
     service.left_off.ended(path, &mut service.journal);
     // What a person was doing in a plugin's window ends here, and what the
@@ -2039,7 +2102,7 @@ pub fn serve(
     // read is not waited for long.
     service.clients.clear();
     let patience = Instant::now() + Duration::from_secs(1);
-    while WRITING.load(std::sync::atomic::Ordering::SeqCst) > 0 && Instant::now() < patience {
+    while writing.load(Ordering::SeqCst) > 0 && Instant::now() < patience {
         std::thread::sleep(Duration::from_millis(1));
     }
     let _ = std::fs::remove_file(&at);
@@ -2232,12 +2295,10 @@ fn listen_web(at: &Path, address: &str, word: &str) -> std::io::Result<Door> {
     Ok(Door::Listening(listener))
 }
 
-/// How many clients still have a thread that writes to them.
-static WRITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// Let clients in on a thread of their own. Each gets a thread that reads
 /// its lines and one that writes to it, so a slow client holds up nobody.
-fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
+/// `writing` counts the clients that still have a thread that writes to them.
+fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool, writing: Arc<AtomicUsize>) {
     // Clients are numbered across every door.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let door = match door {
@@ -2264,7 +2325,8 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
             {
                 return;
             }
-            WRITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            writing.fetch_add(1, Ordering::SeqCst);
+            let writes = writing.clone();
             std::thread::spawn(move || {
                 for message in lines {
                     if writeln!(write, "{}", message.text)
@@ -2275,7 +2337,7 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
                     }
                     queued.fetch_sub(message.lines, Ordering::Relaxed);
                 }
-                WRITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                writes.fetch_sub(1, Ordering::SeqCst);
                 // The engine let this client go, or it stopped reading:
                 // either way the conversation is over for both halves.
                 end();
@@ -3925,11 +3987,23 @@ impl Service {
                 self.stage.catch_up();
             }
             self.stage.hears = self.clients.values().any(|c| c.hears);
+            if self.stage.gone {
+                self.went_on();
+            }
+            // One that has rung out behind the next patch is done, and so is
+            // one that was made ready for nothing.
+            if self.stage.over.load(Ordering::SeqCst)
+                || self.wings.as_ref().is_some_and(next::Wings::off)
+            {
+                self.stop = true;
+            }
+            let spent = self.stage.spent.take();
             let printed = std::mem::take(&mut self.stage.printed);
             let said = std::mem::take(&mut self.stage.said);
             let heard = std::mem::take(&mut self.stage.heard_midi);
             let faults = std::mem::take(&mut self.stage.player.sandbox.faults);
             self.stage.leave();
+            drop(spent);
             for line in said {
                 self.tell_all(&line);
             }
@@ -4025,13 +4099,16 @@ impl Service {
                 self.tell_all(&line);
             }
             let stage = &self.stage;
-            self.left_off.keep(
-                &self.path,
-                &stage.player,
-                &self.running,
-                &mut self.journal,
-                moved,
-            );
+            // Where the song that is heard is, and no other.
+            if !stage.waits {
+                self.left_off.keep(
+                    &self.path,
+                    &stage.player,
+                    &self.running,
+                    &mut self.journal,
+                    moved,
+                );
+            }
             if self.kept_by.done(|| stage.now()) {
                 self.stop = true;
             }
@@ -4342,6 +4419,10 @@ impl Service {
         at: Instant,
     ) -> Result<Vec<String>, Vec<String>> {
         let (node, play, when, row) = crate::notes::parse_row(words).map_err(|e| vec![e])?;
+        if self.stage.waits && matches!(play, Play::On(..)) {
+            // It would sound at some moment nobody played it at.
+            return Err(vec!["this patch does not play now".to_string()]);
+        }
         let takes = self.takes(&node).map_err(|e| vec![e])?;
         if takes == Takes::Keyboard {
             let frame = match when {
@@ -5383,6 +5464,8 @@ impl Service {
                 _ => self.line(client, &line, at),
             },
             Said::Back(looked) => self.chosen_back(&looked),
+            Said::Next(number, ready) => self.next_is(number, ready),
+            Said::Go(handed) => self.comes_on(*handed),
             Said::Listed(id, listed) => {
                 if self.discovering == Some(id) {
                     self.discovering = None;
@@ -6456,6 +6539,10 @@ impl Service {
     /// nodes' state, its notes and its clients are kept throughout. The
     /// answer is the `audio` lines, and every client hears `audio changed`.
     fn change_audio(&mut self, what: &str, value: &str) -> Result<Vec<String>, Vec<String>> {
+        self.undisturbed(|service| service.change_sound(what, value))
+    }
+
+    fn change_sound(&mut self, what: &str, value: &str) -> Result<Vec<String>, Vec<String>> {
         if what == "input" {
             let name = crate::sound::unquote(value);
             let latency_ms = match (&self.stage.sound, &self.stage.input) {
@@ -6615,6 +6702,10 @@ impl Service {
         }
         if rate_changes {
             self.stage.rate = format.rate;
+            // The patch before cannot ring on at another rate.
+            if let Some(tail) = self.stage.tail.take() {
+                tail.end();
+            }
             self.stage.player.set_sample_rate(format.rate);
             self.stage.player.sandbox.recorders.set_rate(format.rate);
             self.stage.player.sandbox.pasts.serve(format.rate);
@@ -6804,6 +6895,13 @@ impl Service {
     /// opened at the patch's rate before the input that was is let go, so
     /// one that cannot be opened changes nothing. The card plays on.
     fn change_input(
+        &mut self,
+        wanted: Option<crate::input::Settings>,
+    ) -> Result<Vec<String>, Vec<String>> {
+        self.undisturbed(|service| service.hear_from(wanted))
+    }
+
+    fn hear_from(
         &mut self,
         wanted: Option<crate::input::Settings>,
     ) -> Result<Vec<String>, Vec<String>> {
@@ -7216,6 +7314,7 @@ impl Service {
                 Ok(Vec::new())
             }
             ["go"] => self.go(client).map(|()| Vec::new()),
+            ["next", ask @ ..] => self.next(ask, rest_of(line, 1)),
             ["learn", node] => match self.stage.player.sandbox.plugins.plugin_of(node) {
                 Some(_) => {
                     self.learning.insert(node.to_string());
