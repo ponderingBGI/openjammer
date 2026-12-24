@@ -293,7 +293,12 @@ test('dark for a stage and light again', async ({ page }) => {
 
 test('what is recorded goes into the track of the instrument the keyboard plays, not over another part', async ({ page }) => {
     await bootCore(page, { project: 'example' });
+    type Drawn = { __openjammerE2E: { graphSnapshot(): { connections: { sourceNodeId: string; sourcePortId: string; targetNodeId: string }[] } } };
+    /** The keyboard goes to an instrument that was added once its sound is there. */
+    const inHand = (instrument: string) => expect.poll(() => page.evaluate(() => (window as unknown as Drawn).__openjammerE2E.graphSnapshot().connections
+        .filter((cable) => cable.sourceNodeId === 'keys' && cable.sourcePortId === 'notes').map((cable) => cable.targetNodeId)), { timeout: 30_000 }).toEqual([instrument]);
     await byName(page, 'piano');
+    await inHand('piano');
     await keyboardOn(page);
     for (const key of ['KeyZ', 'KeyV']) await page.keyboard.press(key, { delay: 180 });
     await page.keyboard.press('Escape');
@@ -302,10 +307,7 @@ test('what is recorded goes into the track of the instrument the keyboard plays,
     await expect(all).toHaveCount(1);
 
     await byName(page, 'strings');
-    // The keyboard goes to it once its sound is there.
-    type Drawn = { __openjammerE2E: { graphSnapshot(): { connections: { sourceNodeId: string; sourcePortId: string; targetNodeId: string }[] } } };
-    await expect.poll(() => page.evaluate(() => (window as unknown as Drawn).__openjammerE2E.graphSnapshot().connections
-        .filter((cable) => cable.sourceNodeId === 'keys' && cable.sourcePortId === 'notes').map((cable) => cable.targetNodeId)), { timeout: 30_000 }).toEqual(['strings']);
+    await inHand('strings');
     await byName(page, 'record');
     await expect(pill(page, 'Stop')).toBeVisible();
     await keyboardOn(page);
