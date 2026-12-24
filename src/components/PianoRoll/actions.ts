@@ -2,7 +2,7 @@ import { announce } from '../../a11y/announce';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { chosenInSong } from '../../song/chosen';
 import { chosenClips, stepBehind } from '../../song/editingActions';
-import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, transposeNotes } from '../../song/ops';
+import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, SWING_OF_THREE, swingGrid, transposeNotes } from '../../song/ops';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
@@ -230,6 +230,22 @@ function clipsInHand() {
 
 export const notesToQuantize = (): ArrangementClip[] => clipsInHand().flatMap(({ clip, source }) => (source?.kind === 'midi' ? [clip] : []));
 export const quantizeClips = (): void => editClips(notesToQuantize(), (arrangement, noteIds, clip) => quantizedNotes({ arrangement, noteIds, ...gridOf(arrangement, clip) }));
+
+/** Every second eighth late, or sixteenth: of the chosen notes, else of all that is meant, which swing together. */
+export function swingTunes(): void {
+    const hand = notesInHand();
+    const chosen = hand && hand.noteIds.length > 0 ? new Set(hand.noteIds) : null;
+    const { arrangement } = useArrangementStore.getState();
+    const clips = chosen ? [hand!.clip] : notesToQuantize();
+    if (!arrangement) return;
+    const places = clips.flatMap((clip) => {
+        const source = arrangement.sources?.[clip.sourceId];
+        const { shift } = gridOf(arrangement, clip);
+        return source?.kind === 'midi' ? source.notes.flatMap(({ id, tick }) => (!chosen || chosen.has(id!) ? [tick + shift] : [])) : [];
+    });
+    const startGrid = swingGrid(places, timebase(arrangement).ticksPerBeat);
+    editClips(clips, (song, noteIds, clip) => quantizeNotes(song, chosen ? [...chosen] : noteIds, { startGrid, position: gridOf(song, clip).shift, swing: SWING_OF_THREE }));
+}
 
 /**
  * What another key is meant for. Never drums: another key of a kit is another drum. A whole song only
