@@ -349,7 +349,7 @@ test('two songs that were played to lie on the timeline as the Decks brought the
 test('a dropped song begins the set in its own tempo, has its bars pulled right and goes round', async ({ page }) => {
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
-    expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['node clock ctl.transport autoplay=0', 'layout node clock place x=-900 y=-900']).then(({ ok }) => ok))).toBe(true);
+    expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['node clock ctl.transport autoplay=0', 'layout node clock place x=-400 y=-300']).then(({ ok }) => ok))).toBe(true);
     await letGo(page, clicks(30), 'Long_Way_Home.wav');
 
     // Its bytes as they are, wired to the speaker, in with a phrase.

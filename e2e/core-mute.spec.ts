@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { loadSound } from './helpers/loadSound';
+import { tone } from './helpers/shelf';
 
 /** What a hand presses on a card in a set: Mute on the Speaker and the Microphone, and Space after any of them. */
 
@@ -33,6 +35,7 @@ test('Space plays the song after a button on a card was pressed with the mouse',
     await page.goto('/');
     await expect(page.locator('[data-canvas-node-root="out"]')).toBeVisible({ timeout: 30_000 });
     await add(page, 'sample', 'sample');
+    await loadSound(page, 'sample', { name: 'tone.wav', mimeType: 'audio/wav', buffer: tone(440, 0.2) });
     await page.getByRole('button', { name: 'sample: fire play' }).click();
     await page.keyboard.press('Space');
     await expect(page.getByRole('button', { name: /^(Stop|Pause)$/ }).first()).toBeVisible();
