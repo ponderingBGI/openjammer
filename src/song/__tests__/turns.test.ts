@@ -1,4 +1,6 @@
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useSongValue } from '../../components/Nodes/useSongValue';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
@@ -157,6 +159,15 @@ describe('a dial the song moves', () => {
         passes(700);
         expect(store().isGestureOpen()).toBe(false);
         expect(undos()).toBe(1);
+    });
+
+    it('shows the hand to the last digit, so that small steps add up', () => {
+        song([{ id: 'c', ref: CUTOFF, param: 0, interp: 'Linear', points: [{ tick: 0, value: 1000 }, { tick: 8000, value: 2000 }] }]);
+        const shown = renderHook(() => useSongValue(CUTOFF));
+        for (const to of [1250.5, 1250.6, 1250.7]) {
+            act(() => { turnInSong(CUTOFF, to); });
+            expect(shown.result.current).toBe(to);
+        }
     });
 });
 

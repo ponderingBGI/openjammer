@@ -20,10 +20,16 @@ mod lead;
 #[cfg(not(feature = "lead"))]
 #[path = "alone.rs"]
 mod lead;
+#[cfg(feature = "lead")]
+mod pulses;
 pub mod tempo;
 
 #[cfg(feature = "lead")]
 pub use lead::Lead;
+#[cfg(not(feature = "lead"))]
+pub use lead::Pulses;
+#[cfg(feature = "lead")]
+pub use pulses::{Pulse, Pulses, PER_BEAT};
 
 use oj_core::{Blob, Event, Io, Slot, Step, EVENTS_PER_BLOCK};
 use std::collections::BTreeMap;
@@ -354,9 +360,11 @@ pub struct Transport {
     moved: bool,
     /// Requests waiting for the next block.
     pending: Vec<Command>,
-    /// Plays its song once, from the start to the end: no loop, no count-in
-    /// and no click.
-    once: bool,
+    /// Plays its song once, from the start to this beat, and pauses there:
+    /// no loop, no count-in and no click.
+    once: Option<f64>,
+    /// The frame of the block that ran last on which it got to that beat.
+    ended: Option<usize>,
     /// The clock it follows, and how it keeps up with it.
     led: Option<lead::Led>,
     /// Where it was on the first frame of the block that ran last.
@@ -394,7 +402,8 @@ impl Transport {
             held: false,
             moved: true,
             pending: Vec::with_capacity(PENDING),
-            once: false,
+            once: None,
+            ended: None,
             led: None,
             head: Head {
                 motion: Motion::Stopped,
@@ -506,6 +515,12 @@ impl Transport {
         )
     }
 
+    /// The frame of the block that ran last on which it got to the end of the
+    /// song it plays once.
+    pub fn ended(&self) -> Option<usize> {
+        self.ended
+    }
+
     /// Run one block of `frames` frames: take the inputs in, do what was
     /// asked on its frame, and give what fell in the block. `events` are
     /// the commands of the event inputs, each on its frame, in frame order.
@@ -519,6 +534,7 @@ impl Transport {
         self.room = EVENTS_PER_BLOCK;
         self.bunch = (usize::MAX, 0);
         self.held = false;
+        self.ended = None;
         self.take(settings);
         self.keep_up(frames);
         if !self.begun {
@@ -918,6 +934,11 @@ impl Transport {
         if let Some((_, on)) = jump {
             stop = on;
         }
+        let over = self.once.map(|beat| self.map.frame_at(beat));
+        if let Some(at) = over {
+            let room = (at - self.frame).clamp(0, (stop - t) as i64) as usize;
+            stop = t + room;
+        }
         if let Some((_, at)) = wrap {
             let room = (at - self.frame).min((stop - t) as i64) as usize;
             stop = t + room;
@@ -975,6 +996,11 @@ impl Transport {
             }
             _ => {}
         }
+        if over.is_some_and(|at| self.frame >= at) {
+            self.motion = Motion::Paused;
+            self.ended = Some(stop);
+            self.news = 2;
+        }
         stop
     }
 
@@ -1031,6 +1057,8 @@ pub struct Transports {
     news: BTreeMap<String, u8>,
     /// Problems to say once: a map that could not be read.
     pub problems: Vec<String>,
+    /// The first transport's pulses, while somebody plays to them.
+    pub pulses: Option<Pulses>,
 }
 
 impl Transports {
@@ -1059,6 +1087,9 @@ impl Transports {
     /// audio clock begins.
     pub fn begin(&mut self, start: u64, frames: usize) {
         self.start = start + frames as u64;
+        if let Some(pulses) = &mut self.pulses {
+            pulses.begin();
+        }
     }
 
     /// The transport nodes, by id.
@@ -1087,11 +1118,13 @@ impl Transports {
 
     /// Play a transport's song once, from the next block on, as a render of
     /// the song does: the loop, the count-in and the click a person
-    /// practises with are no part of the song.
-    pub fn play_once(&mut self, node: &str) -> Result<(), String> {
+    /// practises with are no part of the song. It pauses on the beat `end`,
+    /// so that what plays along with it (a step sequencer, an arpeggio) is
+    /// over with the song, and only what rings on is heard after it.
+    pub fn play_once(&mut self, node: &str, end: f64) -> Result<(), String> {
         self.ask(node, Command::Play)?;
         if let Some(transport) = self.nodes.get_mut(node) {
-            transport.once = true;
+            transport.once = Some(end);
         }
         Ok(())
     }
@@ -1162,10 +1195,11 @@ impl Transports {
             per_bar: whole(IN_PER_BAR),
             unit: whole(IN_UNIT),
             count_in: match transport.once {
-                true => 0,
-                false => value(IN_COUNT_IN).round().max(0.0) as u32,
+                Some(_) => 0,
+                None => value(IN_COUNT_IN).round().max(0.0) as u32,
             },
-            looped: (value(IN_LOOP) >= 0.5 && to > from && !transport.once).then_some((from, to)),
+            looped: (value(IN_LOOP) >= 0.5 && to > from && transport.once.is_none())
+                .then_some((from, to)),
             autoplay: value(IN_AUTOPLAY) >= 0.5,
             map: step.ins.get(IN_MAP).map(|input| io.blob(input).clone()),
         };
@@ -1181,18 +1215,30 @@ impl Transports {
         let events = &events[..count];
         // Each output's slot, by the manifest's order.
         let out = |i: usize| step.outs.get(i).copied();
+        let leads = self.first.as_deref() == Some(node);
         let mut sink = IoSink {
             io,
             beat: out(OUT_BEAT),
             bar: out(OUT_BAR),
-            click: out(OUT_CLICK).filter(|_| !transport.once),
+            click: out(OUT_CLICK).filter(|_| transport.once.is_none()),
             phase: out(OUT_PHASE),
             node,
             follower,
+            pulses: self.pulses.as_mut().filter(|_| leads),
+            looped: settings.looped,
         };
         let frames = sink.io.frames;
         transport.block(settings, events, frames, &mut sink);
-        let IoSink { io, follower, .. } = sink;
+        let IoSink {
+            io,
+            follower,
+            pulses,
+            ..
+        } = sink;
+        if let Some(pulses) = pulses {
+            let playing = transport.motion() == Motion::Playing;
+            pulses.ended(frames, playing, transport.bpm(), rate);
+        }
         if let Some(follower) = follower {
             follower.ended(node, frames, transport.motion() == Motion::Playing);
         }
@@ -1277,7 +1323,7 @@ fn commands(lists: [&[Event]; 4], out: &mut [(usize, Command); COMMANDS]) -> (us
 }
 
 /// A block's outputs in the engine's buffers, and who follows the playhead.
-struct IoSink<'a, 'b, 'c, 'd> {
+struct IoSink<'a, 'b, 'c, 'd, 'e> {
     io: &'a mut Io<'b>,
     beat: Option<Slot>,
     bar: Option<Slot>,
@@ -1285,9 +1331,11 @@ struct IoSink<'a, 'b, 'c, 'd> {
     phase: Option<Slot>,
     node: &'c str,
     follower: Option<&'d mut dyn Follower>,
+    pulses: Option<&'e mut Pulses>,
+    looped: Option<(f64, f64)>,
 }
 
-impl Sink for IoSink<'_, '_, '_, '_> {
+impl Sink for IoSink<'_, '_, '_, '_, '_> {
     fn trigger(&mut self, out: usize, frame: usize, value: f32) {
         let slot = match out {
             OUT_BEAT => self.beat,
@@ -1316,6 +1364,9 @@ impl Sink for IoSink<'_, '_, '_, '_> {
     fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool, between: f64) {
         if let Some(follower) = self.follower.as_deref_mut() {
             follower.ran(self.node, at, map, from, frames, moved, between);
+        }
+        if let Some(pulses) = self.pulses.as_deref_mut() {
+            pulses.ran(at, map, from, frames, moved, self.looped);
         }
     }
 }
@@ -1406,6 +1457,27 @@ mod tests {
         assert!(!next(&s, stood, Some(1.0)).0.unwrap().playing);
         // One that stands at its start has nothing to be gone on with.
         assert_eq!(Transport::new(RATE).left(), None);
+    }
+
+    #[test]
+    fn a_song_played_once_pauses_on_the_frame_of_its_end() {
+        // Beat 3 at 120 BPM is frame 72,000, which is no block's first.
+        let (block, end) = (448usize, 72_000u64);
+        let mut t = Transport::new(RATE);
+        t.once = Some(3.0);
+        let s = settings(120.0);
+        let mut heard = Heard::default();
+        run(&mut t, &s, &mut heard, end / 448 * 448, 448);
+        assert_eq!((t.motion(), t.ended()), (Motion::Playing, None));
+        t.block(s.clone(), &[], block, &mut heard);
+        assert_eq!(t.motion(), Motion::Paused);
+        assert_eq!(t.ended(), Some((end % 448) as usize));
+        assert_eq!(t.position(), 3.0);
+        // The beat on the end is the next one's, and it stands there.
+        assert_eq!(heard.beats.len(), 3);
+        run(&mut t, &s, &mut heard, 48_000, 448);
+        assert_eq!((t.position(), t.ended()), (3.0, None));
+        assert_eq!(heard.beats.len(), 3);
     }
 
     /// Run `frames` frames in blocks of `block`.

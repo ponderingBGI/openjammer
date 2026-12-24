@@ -100,6 +100,27 @@ describe('music lines', () => {
         expect(write('del beat', song).song.tracks).toEqual([]);
     });
 
+    it('set how loud a track is and its side, also of one the same edit makes', () => {
+        const { song } = write('set beat.gain -6 # softer\ntrack beat -> drums\nset beat.pan -0.35');
+        expect(song.tracks[0]).toMatchObject({ gainDb: -6, pan: -0.35 });
+        expect(print(song)).toEqual(['tempo 120', 'track beat -> drums', 'set beat.gain -6', 'set beat.pan -0.35']);
+        expect(write('unset beat.gain', song).song.tracks[0]!.gainDb).toBeUndefined();
+        expect(plan('set beat.gain 20', song)).toEqual({ refused: expect.stringContaining('-60 to 12 dB') });
+        expect(plan('set beat.pan left', song)).toEqual({ refused: expect.stringContaining('it is one number') });
+        const moved = write('automate beat.gain 1=-60 3=0', song).song;
+        expect(plan('set beat.gain -3', moved)).toEqual({ refused: expect.stringContaining('automate beat.gain off') });
+        expect(write('automate beat.gain off\nset beat.gain -3', moved).song.tracks[0]!.gainDb).toBe(-3);
+    });
+
+    it('leave the inputs of a node to the patch, though a track is called so', () => {
+        const { song } = write('track beat -> drums\nname beat amp');
+        const rest = (text: string, title?: string) => { const split = splitMusic(text, song, () => title); return 'refused' in split ? split : split.rest; };
+        expect(rest('set amp.gain 2', 'Amp')).toBe('set amp.gain 2');
+        expect(rest('node amp audio.gain\nset amp.gain 2')).toBe('node amp audio.gain\nset amp.gain 2');
+        expect(rest('set beat.cutoff 2')).toBe('set beat.cutoff 2');
+        expect(rest('set amp.gain 2')).toBe('');
+    });
+
     it('give a track another name when its own is taken, and go on under the one said', () => {
         const { song, said } = write('track piano -> piano\nnotes piano 1 C4');
         expect(song.tracks.map(({ id }) => id)).toEqual(['piano-2']);

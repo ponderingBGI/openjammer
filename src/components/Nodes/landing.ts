@@ -3,7 +3,8 @@
  * and asked again when it is let go, by the pointer and by the keyboard, so
  * what is seen is what happens.
  *
- * Let go on a socket that takes it, it goes there. Anywhere else on the card
+ * Let go on a socket that takes it, or on a dial that speaks what it carries,
+ * it goes there. Anywhere else on the card
  * it goes into the socket that fits what it carries (`fitIn`, `fitOut` in
  * `core/cables.ts`).
  */
@@ -107,6 +108,14 @@ function landOne(held: Held, node: GraphNode, portId: string | undefined, taken:
     const inputs = kind.in.filter((port) => !(params && PLUGIN_OWN.has(port.name)));
     const seen = (port: KindPort) => inputShown(kind.id, port.name, kind) && (!params || !isPluginParam(kind, port) || params.has(port.name));
     return fitIn(carriedAt(from), inputs, (name) => !wired.has(name), seen);
+}
+
+/** The dial of a card that `element` is part of, when the cable in the hand speaks what it holds: let go on it, it goes in there. */
+export function dialUnder(node: GraphNode, element: Element): string | undefined {
+    const dial = element.closest<HTMLElement>('[data-dial]')?.dataset.dial;
+    const port = node.ports.find(({ id, direction }) => direction === 'input' && id === dial);
+    const [held, another] = heldNow();
+    return port && held && !another && fits(held, node, port, true) ? port.id : undefined;
 }
 
 /** Where each cable in the hand goes, let go on `node`, or on its socket `portId`. */

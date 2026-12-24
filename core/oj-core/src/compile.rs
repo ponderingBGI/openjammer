@@ -643,7 +643,18 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
             .map(|(k, port)| {
                 let moves = |(from, out): &(usize, usize)| specs[*from].outs[*out].offset;
                 let offset = sources[i][k].filter(moves);
-                let slot = match (sources[i][k].xor(offset), port.flow) {
+                // What moves it may say too where it is. The kind between
+                // reads none of that: a hand on a device that turns this
+                // input is still alone with it.
+                let base = |(from, _): (usize, usize)| {
+                    let own = specs[from].ins.iter().position(|port| port.own)?;
+                    sources[from][own].filter(|source| !moves(source))
+                };
+                let source = match offset {
+                    Some(offset) => base(offset),
+                    None => sources[i][k].filter(|_| !port.own),
+                };
+                let slot = match (source, port.flow) {
                     (Some((from, out)), _) => out_slots[from][out],
                     (None, Flow::Stream) => Slot::Stream(SILENCE),
                     (None, Flow::Event) => Slot::Event(NO_EVENTS),
@@ -676,6 +687,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
                     min: port.min,
                     max: port.max,
                     offset: offset
+                        .filter(|_| !port.own)
                         .map(|(from, out)| Offset::new(out_slots[from][out], port.min, port.max)),
                     channels: match port.flow {
                         Flow::Stream => channels(&formats.ins[i][k]),

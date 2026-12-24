@@ -11,7 +11,7 @@ import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage
 import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
 import { padLines } from './drumPads';
-import { jointsOf, patchAfter } from './joins';
+import { holdOf, jointsOf, patchAfter } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
 import { DRAWBARS, folded, panelDraws, pictured } from './liveFaces';
 import { isSwitch } from './passes';
@@ -68,7 +68,7 @@ export function controlWire(model: CoreModel, controls: readonly Control[], firs
     const port = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '')?.in.find((p) => p.name === input);
     if (!port) return same;
     const map = readMap(textOf(model, source, 'map'));
-    const fit = joined({ controls, map, output, first, input: turnedOf(model, target, port), read: (other) => reads(model, `${source}.${other}`, to) });
+    const fit = joined({ controls, map, output, first, input: turnedOf(model, target, port), read: (other) => reads(model, `${source}.${other}`, holdOf(model.patch, to)) });
     if (!fit) return same;
     const written = writeMap(fit.map);
     return { from: `${source}.${fit.output}`, lines: written === writeMap(map) ? [] : [`set ${source}.map ${quoteText(written)}`] };
@@ -78,7 +78,7 @@ export function controlWire(model: CoreModel, controls: readonly Control[], firs
 function dialsOf(model: CoreModel, id: string, kind: Kind): KindPort[] {
     if (kind.plugin) return [];
     return kind.in.filter((port) => !isSwitch(kind, port.name) && port.flow === 'value' && port.type === 'number' && port.min !== undefined && port.max !== undefined
-        && (pictured(kind.id, port.name) || (!folded(kind.id, port.name) && !panelDraws(kind.id, port.name))) && !model.patch.wires.has(`${id}.${port.name}`));
+        && (pictured(kind.id, port.name) || (!folded(kind.id, port.name) && !panelDraws(kind.id, port.name))) && !model.patch.wires.has(holdOf(model.patch, `${id}.${port.name}`)));
 }
 
 /** What a hand slides on the real thing. */
@@ -102,7 +102,7 @@ function dialLines(model: CoreModel, source: string, map: ReturnType<typeof read
         const said = controls[at]![2];
         taken.add(said);
         map.set(output, entryFor(said, turnedOf(model, target, port)));
-        lines.push(`wire ${source}.${output} -> ${target}.${port.name}`);
+        lines.push(`wire ${source}.${output} -> ${holdOf(model.patch, `${target}.${port.name}`)}`);
     }
     return lines.length ? [`set ${source}.map ${quoteText(writeMap(map))}`, ...lines] : [];
 }
@@ -126,7 +126,8 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
         const output = outputsOf(controls, readMap(textOf(now, id, 'map')), at)[at]?.[0];
         if (!output) return { refused: `${id} has no output left for ${control}` };
         const wire = controlWire(now, controls, at, `${id}.${output}`, to);
-        const next = [...(patch.wires.has(to) ? [`unwire ${to}`] : []), ...wire.lines, `wire ${wire.from} -> ${to}`];
+        const hold = holdOf(patch, to);
+        const next = [...(patch.wires.has(hold) ? [`unwire ${hold}`] : []), ...wire.lines, `wire ${wire.from} -> ${hold}`];
         for (const line of next) applyOp(patch, parseOp(line)!);
         lines.push(...next);
     }

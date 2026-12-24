@@ -33,6 +33,8 @@ export const HINTS = {
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
     transportTempo: { hint: 'Tempo', explain: 'Drag sideways to change it, click to type, or tap T in time.' },
     transportLink: { hint: 'Play in time with other programs', explain: 'Shares tempo, beat, play and stop with every program on this network that has Ableton Link on, such as Live.' },
+    transportLeads: { hint: 'Play to its clock', explain: 'Its tempo is the song\'s, and its start and stop play and stop the song. Press again to have it play to the song instead.' },
+    transportFollows: { hint: 'Have it play to the song', explain: 'It is sent the tempo, start and stop as a MIDI clock. Its own clock has to be set to MIDI or external.' },
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────

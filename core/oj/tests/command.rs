@@ -885,6 +885,18 @@ fn steps_keep_time_with_the_song_unless_something_else_steps_them() {
     );
     near(&round, &[0.0, 0.25, 0.75, 1.0, 1.25, 1.75, 2.0]);
 
+    // Every second step is late by up to half a step, also behind a jump of the loop.
+    near(
+        &play(on, "beats=0.5 swing=0.5", ""),
+        &[0.0, 0.3125, 0.8125, 1.0, 1.3125, 1.8125, 2.0],
+    );
+    let swung = play(
+        "node clock ctl.transport bpm=120 loop=1 loop_from=0 loop_to=2\n",
+        "beats=0.5 swing=1",
+        "",
+    );
+    near(&swung, &[0.0, 0.375, 0.875, 1.0, 1.375, 1.875, 2.0]);
+
     // It is silent while the song stands, with none, and where no length of a step is given.
     let still = "node clock ctl.transport bpm=120 autoplay=0\n";
     assert_eq!(play(still, "beats=0.5", ""), []);

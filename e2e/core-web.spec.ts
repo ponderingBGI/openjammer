@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { openTestPatch } from './helpers/newFromExample';
+import { assertAudiblePeak, decodeWav } from './helpers/audio';
 import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
 import { showArrangement, touchPage } from './journeys/coreSupport';
@@ -601,7 +602,8 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
     const dial = node(page, 'synth').getByRole('slider', { name: /^level/i });
     await dial.focus();
     for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
-    await expect.poll(level).toBeGreaterThan(0.52);
+    // Five presses, each a step of 0.04.
+    await expect.poll(level).toBeCloseTo(64 / 127 + 0.2, 4);
     const left = await level();
     expect(await at('Fader 1')).toBeCloseTo(64 / 127, 2);
     const map = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('keys')!.sets.get('map')!);
@@ -812,6 +814,35 @@ test('the song and each of its tracks are one download, all files as long as the
         expect(new TextDecoder().decode(bytes.subarray(0, 4))).toBe('RIFF');
         expect(bytes.length).toBe(held[0]![1].length);
     }
+});
+
+test('a step sequencer is in the song that is exported, and is over with it', async ({ page }) => {
+    await page.goto('/?core=web');
+    await opened(page);
+    await quieten(page);
+    await paperSketch(page);
+    // The song is there once its last track is heard.
+    await expect.poll(async () => (await asked(page, 'patch')).some((l) => l.includes('-> t2-out.audio')), { timeout: 20_000 }).toBe(true);
+    // Only the steps reach the speakers, and they go round for as long as the transport plays.
+    expect(await page.evaluate(() => {
+        const { session } = (window as unknown as { __ojCore: { session: { edit: Session['edit']; patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> } } } }).__ojCore;
+        const { nodes, wires } = session.patch;
+        const heard = [...wires.keys()].filter((to) => nodes.get(to.split('.')[0]!)?.kind === 'audio.out');
+        return session.edit([
+            ...heard.map((to) => `unwire ${to}`),
+            'node steps note.steps beats=0.5 s1=60 s3=64 s5=67 s7=72', 'node lead audio.poly', 'node lead-out audio.out',
+            'wire steps.notes -> lead.notes', 'wire lead.audio -> lead-out.audio',
+        ]).then((answer) => answer.ok);
+    })).toBe(true);
+    const download = page.waitForEvent('download', { timeout: 60_000 });
+    await page.getByRole('button', { name: 'Export song' }).click();
+    const bytes = readFileSync(await (await download).path());
+    const wav = decodeWav(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    assertAudiblePeak(wav);
+    // The song is 64 beats at 84 BPM: what comes after is the last step ringing out, and a quarter of a second of quiet.
+    const song = (64 * 60) / 84;
+    expect(wav.durationSeconds).toBeGreaterThan(song);
+    expect(wav.durationSeconds).toBeLessThan(song + 1);
 });
 
 test('a sound the song plays is decoded in a worker of its own, and the audio thread is given it decoded', async ({ page }) => {

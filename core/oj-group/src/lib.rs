@@ -485,6 +485,19 @@ pub fn ungroup(
         let found = spec.outs.iter().find(|p| p.name == port)?;
         found.inner.first().map(rename)
     };
+    // What an input inside holds by itself.
+    let holds = |lead: &PortRef| {
+        let inside = inner.node(&lead.node)?;
+        let set = inside.sets.iter().find(|(k, _)| *k == lead.port);
+        let own = || {
+            kinds
+                .get(&inside.kind)?
+                .ins
+                .iter()
+                .find(|p| p.name == lead.port)
+        };
+        set.map(|(_, v)| v).or_else(|| own().map(|p| &p.default))
+    };
     let mut ops = vec![Op::Del { id: id.to_string() }];
     for inside in &inner.nodes {
         ops.push(Op::Node {
@@ -543,8 +556,12 @@ pub fn ungroup(
                     port: to.clone(),
                     value: value.clone(),
                 });
-            } else if port.flow == Flow::Value && port.default != Const::Nothing {
-                // The kind set the inputs it leads to to its default.
+            } else if port.flow == Flow::Value
+                && port.default != Const::Nothing
+                && holds(lead) != Some(&port.default)
+            {
+                // The kind set the inputs it leads to to its default. One that
+                // holds it anyway stays unset, as it was before it was grouped.
                 ops.push(Op::Set {
                     port: to.clone(),
                     value: port.default.clone(),
@@ -1377,9 +1394,12 @@ wire lp.audio -> out.audio
         let back = ungroup(&into, &none, &kinds, "g", None).unwrap();
         let back = applied(&into, &back.ops);
         assert_eq!(back.wires.len(), 3);
-        for (node, freq) in [("x", "220"), ("y", "220"), ("z", "110")] {
-            let set = back.node(node).unwrap().sets.first();
-            assert_eq!(set.unwrap().1.to_string(), freq);
+        // Each holds what it held, and what was never set is not set now.
+        for node in ["x", "y", "z"] {
+            assert_eq!(
+                back.node(node).unwrap().sets,
+                patch.node(node).unwrap().sets
+            );
         }
     }
 
