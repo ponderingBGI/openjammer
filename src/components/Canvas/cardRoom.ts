@@ -81,8 +81,11 @@ function closeTo(card: HTMLElement): View {
 
 const cardOf = (nodeId: string) => document.querySelector<HTMLElement>(`[data-canvas-node-root="${CSS.escape(nodeId)}"] > *`);
 
-/** The card that was come close to, until it is left. */
-export const cardClose = (): string | null => useCanvasStore.getState().roomNodeId;
+/** The card that was come close to, until it is left or taken off the canvas. */
+export const cardClose = (): string | null => {
+    const { roomNodeId } = useCanvasStore.getState();
+    return roomNodeId && cardOf(roomNodeId) ? roomNodeId : null;
+};
 
 /** Come close to this card, until {@link stepBack} or it is closed. */
 export function comeClose(nodeId: string): void {

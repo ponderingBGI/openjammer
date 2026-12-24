@@ -142,6 +142,13 @@ describe('room for an opened card', () => {
         expect(useCanvasStore.getState().zoom).toBeCloseTo(2);
     });
 
+    it('has nothing to step back from once the card is gone', () => {
+        const element = card('a', () => 100);
+        comeClose('a');
+        element.parentElement!.remove();
+        expect(stepBack()).toBe(false);
+    });
+
     it('spreads the card out as it unfolds, from how wide it was', () => {
         const element = card('a', () => 100);
         const animate = vi.fn();
