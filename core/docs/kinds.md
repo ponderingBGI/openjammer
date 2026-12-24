@@ -336,7 +336,7 @@ out audio  stream formats=as:audio   # gives what it was given
 
 ## Taking an effect out
 
-Every effect has an input `on` (1, or 0 to take it out) that its manifest does not have: every kind with one `audio` output that says `fail=bypass`, a hosted plugin too. It is a value like any other, so `set verb.on 0`, a wire, a pad or a line in the song can turn it.
+Every effect has an input `on` (1, or 0 to take it out) that its manifest does not have: every kind with one `audio` output that says `fail=bypass`, a hosted plugin too, and every kind made of a patch with one sound in and one out, which goes as a whole. It is a value like any other, so `set verb.on 0`, a wire, a pad or a line in the song can turn it.
 
 - The sound goes past the effect while it is off, over 10 ms, and what still rings in it rings out.
 - Past an effect that is late the sound is as late, so taking it out moves nothing, and there is no gap.

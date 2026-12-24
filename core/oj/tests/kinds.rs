@@ -748,6 +748,55 @@ fn an_effect_is_taken_out_and_put_back_without_a_click_and_rings_out() {
 }
 
 #[test]
+fn an_effect_made_of_a_patch_is_taken_out_and_put_back_as_a_whole() {
+    let scratch = Scratch::new("switch-inside");
+    let tone = "audio.sine freq=440 level=0.5";
+    let patch = |fx: &str, more: &str| format!("{}{more}", through(tone, fx));
+    let dry = format!("node src {tone}\nnode out audio.out\nwire src.audio -> out.audio\n");
+    let dry = scratch.render(&dry, "0.5");
+    let step = "node step test.step low=1 high=0 at=0.25\nwire step.value -> fx.on\n";
+    // It goes as a whole, also inside another such kind, and
+    // whether that other one lets its switch out or has it off.
+    let inside = |ins: &str, sets: &str| {
+        let kind = scratch.0.join("kinds/made.wide");
+        std::fs::create_dir_all(&kind).unwrap();
+        let ports = "in audio stream -> comb.audio\nout audio stream <- comb.audio";
+        std::fs::write(
+            kind.join("kind.oj"),
+            format!("kind made.wide\n{ports}\n{ins}"),
+        )
+        .unwrap();
+        std::fs::write(
+            kind.join("patch.oj"),
+            format!("node comb audio.flanger {sets}\n"),
+        )
+        .unwrap();
+        std::fs::write(kind.join("README.md"), "A flanger in a kind.\n").unwrap();
+    };
+    inside("", "");
+    let swept = scratch.render(&patch("audio.flanger", ""), "0.5");
+    let dry: Vec<f32> = dry.iter().flat_map(|s| [*s, *s]).collect();
+    assert!(swept[4_800..] != dry[4_800..]);
+    // What still goes round in it when it is taken out rings out.
+    let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+    let same = |fx: &str, more: &str, as_: &[f32]| {
+        let out = scratch.render(&patch(fx, more), "0.5");
+        assert!(near(&out[7_200..], &as_[7_200..]), "{fx}");
+    };
+    same("audio.flanger on=1", "", &swept);
+    same("audio.flanger on=0", "", &dry);
+    same("made.wide on=0", "", &dry);
+    same("made.wide", "", &swept);
+    let turned = scratch.render(&patch("audio.flanger", step), "0.5");
+    assert!(near(&turned[36_000..], &dry[36_000..]) && turned[..23_800] == swept[..23_800]);
+    inside("", "on=0");
+    same("made.wide", "", &dry);
+    inside("in through value default=1 min=0 max=1 -> comb.on\n", "");
+    same("made.wide", "", &swept);
+    same("made.wide through=0", "", &dry);
+}
+
+#[test]
 fn a_crossfader_goes_from_one_sound_to_the_other_at_equal_power() {
     let scratch = Scratch::new("crossfade");
     let at = |fade: &str| {
@@ -1026,6 +1075,7 @@ fn a_master_says_how_loud_a_song_is_as_the_standard_does() {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)] // Reads between the samples, as a converter does.
 fn a_master_holds_the_loudest_under_its_ceiling_and_leaves_the_rest() {
     let scratch = Scratch::new("master");
     let through = |tone: &str, master: &str| scratch.render(&mastered(tone, master), "1");

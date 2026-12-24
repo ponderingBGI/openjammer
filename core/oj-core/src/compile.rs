@@ -259,10 +259,10 @@ fn scheduled(
     let implied = crate::shared::implied(patch, kinds, made)?;
     let patch = implied.as_ref().unwrap_or(patch);
     // Effects that are taken out and put back in get a way past them.
-    let (switched, moved) = if crate::switch::needed(patch, kinds) {
+    let (switched, moved) = if crate::switch::needed(patch, kinds, &[]) {
         // A mistake is reported in the words its author used.
         build(patch, kinds, true)?;
-        let (patch, moved) = crate::switch::around(patch, kinds);
+        let (patch, moved) = crate::switch::around(patch, kinds, &[], false);
         (Some(patch), moved)
     } else {
         Default::default()
@@ -282,7 +282,7 @@ fn scheduled(
         },
         Built::Checked => return Err(Vec::new()),
     };
-    for (node, out) in moved {
+    for crate::switch::Moved { node, out, .. } in moved {
         let port = |port: &str| format!("{node}.{port}");
         let on = vec![crate::switch::on(&node)];
         program.reaches.insert(port(crate::kind::ON), on);

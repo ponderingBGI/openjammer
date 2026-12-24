@@ -10,7 +10,7 @@
 //! effect falls silent. A patch that says nothing of `on` runs as if there
 //! were no such thing.
 
-use crate::kind::{Fail, Kinds, ON};
+use crate::kind::{Fail, Kinds, PortSpec, ON};
 use crate::patch::{Node, Patch, PortRef, Wire};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -19,12 +19,22 @@ use alloc::vec::Vec;
 const SWITCH: &str = "audio.switch";
 const BOTH: &str = "audio.mix";
 
-/// An effect that got a switch: its name, and the output its sound came from.
-pub(crate) type Moved = (String, String);
+/// An effect that got a switch: its name, the input its sound goes in at, and
+/// the output it came from.
+pub(crate) struct Moved {
+    pub(crate) node: String,
+    pub(crate) ear: String,
+    pub(crate) out: String,
+}
 
 /// The input that says whether the effect `node` is on.
 pub(crate) fn on(node: &str) -> PortRef {
     port(node, "/~on", ON)
+}
+
+/// The input that the sound for the effect `node` goes to.
+pub(crate) fn ear(node: &str) -> PortRef {
+    port(node, "/~on", "audio")
 }
 
 /// The output that the sound of the effect `node` comes from.
@@ -39,9 +49,12 @@ fn says(patch: &Patch, node: Option<&str>) -> bool {
         || (patch.wires.iter()).any(|w| w.to.port == ON && this(&w.to.node))
 }
 
-/// Whether `patch` may have an effect to put a switch around.
-pub(crate) fn needed(patch: &Patch, kinds: &Kinds) -> bool {
-    kinds.contains_key(SWITCH) && kinds.contains_key(BOTH) && says(patch, None)
+/// Whether `patch` may have an effect to put a switch around. `open` are
+/// inputs that a patch around this one may set or wire.
+pub(crate) fn needed(patch: &Patch, kinds: &Kinds, open: &[PortRef]) -> bool {
+    kinds.contains_key(SWITCH)
+        && kinds.contains_key(BOTH)
+        && (says(patch, None) || open.iter().any(|p| p.port == ON))
 }
 
 fn port(node: &str, side: &str, port: &str) -> PortRef {
@@ -53,38 +66,45 @@ fn port(node: &str, side: &str, port: &str) -> PortRef {
 
 /// `patch`, known to fit `kinds`, with a way past every effect that it says
 /// of whether it is on. What is before `verb` is `verb/~on` and what is
-/// behind it `verb/~off`, names no patch can write.
-pub(crate) fn around(patch: &Patch, kinds: &Kinds) -> (Patch, Vec<Moved>) {
+/// behind it `verb/~off`, names no patch can write. `made`: only around those
+/// of a kind made of a patch, which are then replaced by what is inside
+/// (`inline.rs`), or only around the others.
+pub(crate) fn around(
+    patch: &Patch,
+    kinds: &Kinds,
+    open: &[PortRef],
+    made: bool,
+) -> (Patch, Vec<Moved>) {
     let mut with = patch.clone();
     let mut moved = Vec::new();
     for (at, node) in patch.nodes.iter().enumerate() {
         let id = node.id.as_str();
-        let effect = kinds.get(&node.kind).filter(|spec| spec.switched);
-        let Some(spec) = effect.filter(|_| says(patch, Some(id))) else {
+        let effect = kinds.get(&node.kind);
+        let effect = effect.filter(|spec| spec.switched && spec.patch.is_some() == made);
+        let asked = || says(patch, Some(id)) || open.iter().any(|p| p.node == id && p.port == ON);
+        let Some(spec) = effect.filter(|_| asked()) else {
             continue;
         };
-        let out = spec
-            .outs
-            .iter()
-            .find(|out| out.fail == Fail::Bypass && out.ty == "audio");
+        let passes = |out: &&PortSpec| out.ty == "audio" && (made || out.fail == Fail::Bypass);
+        let out = spec.outs.iter().find(passes);
         let Some((out, input)) = out.and_then(|out| Some((out, spec.passes(out)?))) else {
             continue;
         };
-        let ear = &spec.ins[input].name;
+        let heard = &spec.ins[input].name;
         for Wire { from, to } in &mut with.wires {
             // What hears the effect hears what is behind it.
             if from.node == id && from.port == out.name {
                 *from = sound(id);
             }
             // What it hears, and whether it is on, goes to what is before it.
-            if to.node == id && to.port == *ear {
-                *to = port(id, "/~on", "audio");
+            if to.node == id && to.port == *heard {
+                *to = ear(id);
             } else if to.node == id && to.port == ON {
                 *to = on(id);
             }
         }
         for (from, to) in [
-            (port(id, "/~on", "audio"), port(id, "", ear)),
+            (port(id, "/~on", "audio"), port(id, "", heard)),
             (port(id, "", &out.name), port(id, "/~off", "a")),
             (port(id, "/~on", "past"), port(id, "/~off", "b")),
         ] {
@@ -100,7 +120,11 @@ pub(crate) fn around(patch: &Patch, kinds: &Kinds) -> (Patch, Vec<Moved>) {
             let kind = kind.to_string();
             with.nodes.push(Node { id, kind, sets });
         }
-        moved.push((node.id.clone(), out.name.clone()));
+        moved.push(Moved {
+            node: node.id.clone(),
+            ear: heard.clone(),
+            out: out.name.clone(),
+        });
     }
     (with, moved)
 }

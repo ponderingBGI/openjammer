@@ -555,13 +555,22 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
         }
     }
     // An effect can be taken out and put back in, unless it has an input of
-    // that name for something of its own.
-    let passes = |p: &&PortSpec| p.fail == Fail::Bypass && p.ty == "audio";
-    let switched = !host
-        && outs.iter().filter(passes).count() == 1
-        && ins.iter().any(|p| p.flow == Flow::Stream)
-        && ins.iter().chain(&outs).all(|p| p.inner.is_empty())
-        && !ins.iter().any(|p| p.name.eq_ignore_ascii_case(ON));
+    // that name for something of its own. A kind made
+    // of a patch cannot say what passes it by: it is an effect with one sound
+    // in and one out.
+    let sound = |p: &&PortSpec| p.flow == Flow::Stream && p.ty == "audio";
+    let effect = match ins.iter().chain(&outs).all(|p| p.inner.is_empty()) {
+        true => {
+            let passes = |p: &&PortSpec| p.fail == Fail::Bypass && p.ty == "audio";
+            outs.iter().filter(passes).count() == 1 && ins.iter().any(|p| p.flow == Flow::Stream)
+        }
+        false => {
+            outs.iter().filter(sound).count() == 1
+                && ins.iter().filter(|p| p.flow != Flow::Value).count() == 1
+                && ins.iter().any(|p| sound(&p))
+        }
+    };
+    let switched = !host && effect && !ins.iter().any(|p| p.name.eq_ignore_ascii_case(ON));
     if switched {
         let mut on = number_port(ON, 1.0, Fail::Hold);
         on.choices = vec!["off".to_string(), "on".to_string()];
@@ -624,7 +633,9 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     }
     let ports = || ins.iter().chain(&outs);
     if ports().any(|p| !p.inner.is_empty()) {
-        for p in ports().filter(|p| p.inner.is_empty()) {
+        // The input that takes it out of its sound is of the whole of it.
+        let own = |p: &PortSpec| switched && p.name == ON;
+        for p in ports().filter(|p| p.inner.is_empty() && !own(p)) {
             errors.push(Error::new(format!(
                 "port '{}': in a kind made of a patch every port leads inside (-> node.port, or <- node.port for an output)",
                 p.name

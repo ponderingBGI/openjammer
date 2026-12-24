@@ -861,6 +861,18 @@
         "inside": [
           "copy.mix"
         ]
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -878,7 +890,8 @@
       }
     ],
     "patch": true,
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.gain",
@@ -2953,6 +2966,18 @@
         "inside": [
           "span.high"
         ]
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -2970,7 +2995,8 @@
       }
     ],
     "patch": true,
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.switch",

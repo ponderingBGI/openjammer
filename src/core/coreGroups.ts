@@ -28,6 +28,7 @@ import type { CoreInside } from './CoreSession';
 import { formatNumber, parseConst, printConst, splitRef, words, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { categoryOf, connectionTypeOf, drivenByNode, givenName, kindTitle, nodeSize, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
 import { corePortName } from './nodeKeys';
+import { isSwitch } from './passes';
 
 /** The Inputs panel's name inside a holder. */
 export const PANEL_IN = ':inputs';
@@ -472,7 +473,7 @@ function dressHolders(level: CoreModel, slice: GraphSlice, prefix: string, view:
             childIds: [],
             specialNodes: [],
         });
-        slice.nodes.set(panels[0]!, panel(PANEL_IN, 'input-panel', panelPorts(kind.in, 'output', EMPTY_IN), left));
+        slice.nodes.set(panels[0]!, panel(PANEL_IN, 'input-panel', panelPorts(kind.in.filter((port) => !isSwitch(kind, port.name)), 'output', EMPTY_IN), left));
         slice.nodes.set(panels[1]!, panel(PANEL_OUT, 'output-panel', panelPorts(kind.out, 'input', EMPTY_OUT), right));
         for (const port of kind.in) {
             for (const lead of port.inside ?? []) {
