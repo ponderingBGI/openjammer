@@ -8,7 +8,8 @@ import { useGraphStore } from '../../../store/graphStore';
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { LOOPING } from '../../../core/loopMemory';
-import { cardsTaking } from '../cardCommands';
+import { useCoreLive } from '../../../core/coreLiveStore';
+import { cardsTaking, newestTake } from '../cardCommands';
 import { commandNamed, fittingCommands } from '../commands';
 import { songCommands } from '../songCommands';
 
@@ -145,6 +146,27 @@ describe('a card, by its name', () => {
             expect(addWanted).toHaveBeenCalledTimes(2);
         } finally {
             useCoreRuntime.setState({ hub: null, binding: null });
+        }
+    });
+
+    it('gives its newest take to be heard or saved, once there is one', () => {
+        registerAll(songCommands());
+        const recorder = card('rec', 'audio.recorder', 'Recorder');
+        const late = card('rec2', 'audio.recorder', 'Recorder');
+        useGraphStore.setState({ getNodesAtLevel: () => [recorder[1], late[1]] });
+        expect(newestTake()).toBeNull();
+        expect(fitting('play the recording').map(([title]) => title)).not.toContain('Play the recording');
+        const take = (seconds: number) => ({ constant: `blob:${String(seconds).repeat(64)}:take.wav`, seconds });
+        try {
+            useCoreLive.setState({ takes: { rec: [take(1), take(2)], rec2: [take(3)] } });
+            for (const words of ['play the recording', 'listen to my set', 'play take']) expect(fitting(words)[0], words).toEqual(['Play the recording', true]);
+            for (const words of ['save the recording', 'export recording', 'download take']) expect(fitting(words)[0], words).toEqual(['Save the recording', true]);
+            expect(newestTake()).toEqual({ take: take(3), number: 1 });
+            // The chosen one is meant before the last.
+            useGraphStore.setState({ selectedNodeIds: new Set(['rec']) });
+            expect(newestTake()).toEqual({ take: take(2), number: 2 });
+        } finally {
+            useCoreLive.setState({ takes: {} });
         }
     });
 
