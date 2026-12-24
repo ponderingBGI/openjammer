@@ -8,7 +8,7 @@
  */
 
 import { dismissHint, IconDownload } from '@openjammer/oj-ui';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { subscribe, type ActionCtx } from '../../store/commandRegistry';
 import { firstCommands, fittingCommands, nameOf, pickCommand, type Fitting } from './commands';
 import { Picture, Shelf, SHELF_COLUMNS } from './Shelf';
@@ -129,7 +129,8 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
     const [room] = useState(() => Math.max(194, Math.min(404, canvasBox().height - 90)));
     const [plucked, setPlucked] = useState(0);
 
-    useEffect(() => {
+    // Before it is seen: what is typed at once is typed here.
+    useLayoutEffect(() => {
         input.current?.focus({ preventScroll: true });
     }, []);
     // The field is as tall as its words.
