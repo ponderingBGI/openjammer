@@ -1,0 +1,101 @@
+/* The set in the top bar: the song that plays, the next one, and their order. */
+
+.oj-set {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    transition: opacity var(--motion-fast);
+}
+
+/* A project by itself is named when a hand comes near; a set is always in sight. */
+@media (hover: hover) {
+    .oj-topbar__cluster--left:not(:hover, :focus-within, :has([aria-expanded="true"])) .oj-set:not(.has-songs, :has(.oj-set__next)) {
+        opacity: 0;
+    }
+}
+
+.oj-set__name,
+.oj-set__next {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 24ch;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    overflow: hidden;
+    color: var(--text-primary);
+    font: 600 var(--text-sm)/1.2 var(--font-sans);
+    cursor: pointer;
+    transition: background var(--motion-fast), opacity var(--motion-fast), transform var(--motion-spring);
+}
+
+.oj-set__name:hover,
+.oj-set__next:hover { background: var(--bg-tertiary); }
+.oj-set__name:active,
+.oj-set__next:active { transform: scale(var(--press-scale-btn)); }
+.oj-set__name:focus-visible,
+.oj-set__next:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.oj-set__title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.oj-set__next { color: var(--text-secondary); font-weight: 500; }
+.oj-set__next.is-ready,
+.oj-set__next.is-waits,
+.oj-set__next.is-pressed { color: var(--text-primary); }
+.oj-set__next.is-opens { opacity: 0.6; }
+.oj-set__next.is-failed { background: color-mix(in oklab, var(--accent-warning) 20%, transparent); color: var(--warning-ink); }
+.oj-set__next.is-waits,
+.oj-set__next.is-pressed { background: var(--bg-tertiary); }
+.oj-set__next > * { position: relative; }
+.oj-set__next svg { flex: none; }
+
+/* It fills up until its line, where the song begins. */
+.oj-set__next.is-waits::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--accent-primary) 38%, transparent);
+    transform-origin: left;
+    animation: oj-set-fills var(--oj-set-wait) linear both;
+}
+@keyframes oj-set-fills {
+    from { transform: scaleX(0); }
+}
+
+.oj-set__panel {
+    position: absolute;
+    top: calc(100% + var(--space-sm));
+    left: 0;
+    z-index: var(--z-popover);
+    width: min(280px, 90vw);
+    max-height: min(480px, calc(100vh - 96px));
+    overflow-y: auto;
+    padding: var(--space-xs);
+    color: var(--text-primary);
+}
+
+.oj-set__songs { gap: 2px; overflow: visible; }
+.oj-set__songs .oj-list-row { touch-action: none; }
+.oj-set__songs .oj-list-row.is-carried { background: var(--bg-tertiary); cursor: grabbing; }
+.oj-set__songs .oj-list-row__actions { transition: opacity var(--motion-fast); }
+@media (hover: hover) {
+    .oj-set__songs .oj-list-row:not(:hover, :focus-within) .oj-list-row__actions { opacity: 0; }
+}
+
+.oj-set__others { gap: 2px; overflow: visible; }
+.oj-set__songs + .oj-set__others {
+    margin-top: var(--space-xs);
+    padding-top: var(--space-xs);
+    border-top: 1px solid var(--border-subtle);
+}
+.oj-set__others .oj-list-row { color: var(--text-secondary); }
+.oj-set__others .oj-list-row:hover { color: var(--text-primary); }

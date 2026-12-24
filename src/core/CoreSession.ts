@@ -146,6 +146,8 @@ export interface CoreSessionEvents {
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
     problem: (reason: string) => void;
+    /** What comes after this patch: `off`, `opens|ready|waits "<patch>"`, `on "<patch>" <door>` or `failed "<patch>" "<why>"`. */
+    next: (rest: string) => void;
     /** `allowed <kind>`: the person allowed a worker or a written kind; the kinds are read again. */
     allowed: (kind: string) => void;
     reloaded: () => void;
@@ -410,7 +412,7 @@ export class CoreSession {
     private everLive = false;
     private readonly listeners: Listeners = {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
-        failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
+        failed: new Set(), print: new Set(), problem: new Set(), next: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
@@ -881,6 +883,11 @@ export class CoreSession {
                 if (gap > 0) this.emit('transport', rest.slice(0, gap), rest);
                 return;
             }
+            case 'next':
+                // What plays after this patch, said to everyone when it changes; also the answer to `next` alone.
+                if (this.waiting[0]?.line === 'next') this.waiting[0].lines.push(said);
+                this.emit('next', rest);
+                return;
             case 'link':
             case 'clock':
                 // Also the answer to such a request: kept for it.

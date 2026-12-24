@@ -79,6 +79,9 @@ export function closed(position: number, beats: number): number {
 /** The first beat of the phrase a transport is in: the song and the beat begin there together. */
 export const phraseBegins = (position: number, perBar: number) => Math.floor(position / (perBar * PHRASE_BARS) + 1e-6) * perBar * PHRASE_BARS;
 
+/** The next line a phrase begins on, with half a beat to come there at least. */
+export const nextPhrase = (position: number, perBar: number) => phraseBegins(position + 0.5, perBar) + perBar * PHRASE_BARS;
+
 /** Whether a sound is a loop: as long as a whole number of beats, a bar of them at least. */
 export function isLoop(seconds: number, bpm: number): boolean {
     const beats = (seconds * bpm) / 60;

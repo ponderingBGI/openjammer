@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { DESKTOP_STARTERS, desktopProjects, newDesktopStarter, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
+import { goesOnAlone, goToSong, type SetSong } from '../../core/setList';
 import { exampleTitle, useWebProject } from '../../core/web/webProjectStore';
 import { notOpened } from './newProjectDialog';
 
@@ -34,6 +35,12 @@ export function useDesktopProjects(): DesktopProjects | null {
     return list;
 }
 
+/** Open a project of this computer: without a silence, where an engine runs that can go on to it. */
+function openProject(project: SetSong): void {
+    if (goesOnAlone()) goToSong(project);
+    else openRecentDesktopProject(project.id).catch(notOpened);
+}
+
 /** The projects opened lately, the last first, without the one that is open. */
 export function useOtherProjects(): OtherProject[] {
     const desktop = useDesktopProjects();
@@ -45,7 +52,7 @@ export function useOtherProjects(): OtherProject[] {
         return (desktop?.recent ?? []).filter(({ patch }) => patch !== served).map(({ name, patch }) => ({
             id: patch,
             name,
-            open: () => { openRecentDesktopProject(patch).catch(notOpened); },
+            open: () => openProject({ id: patch, name }),
         }));
     }, [desktop, served, recent, actions]);
 }
