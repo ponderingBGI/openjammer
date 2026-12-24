@@ -19,11 +19,16 @@ const card = async (page: Page, id: string) => (await page.locator(`[data-canvas
 /** Synth, reverb and speaker in a row, and a second synth into a filter below them. */
 async function twoCables(page: Page): Promise<void> {
     await bootCore(page, { project: 'example' });
-    const places = { keys: [40, 60], synth: [340, 60], verb: [660, 60], out: [980, 60], two: [340, 270], tone: [980, 270] };
+    const places = { keys: [0, 60], synth: [350, 60], verb: [680, 60], out: [1010, 60], two: [350, 270], tone: [1010, 270] };
     expect(await edit(page, ['node verb audio.reverb', 'unwire out.audio', 'wire synth.audio -> verb.audio', 'wire verb.audio -> out.audio'])).toBe(true);
     expect(await edit(page, ['node two instrument.synth', 'node tone audio.filter', 'wire two.audio -> tone.audio'])).toBe(true);
     expect(await edit(page, Object.entries(places).map(([id, [x, y]]) => `layout node ${id} place x=${x} y=${y}`))).toBe(true);
-    await expect(page.locator('[data-canvas-node-root="tone"] .oj-node')).toBeVisible();
+    // Each stands where it was put, and none has to step aside.
+    const apart = async () => {
+        const [synth, verb] = [await card(page, 'synth'), await card(page, 'verb')];
+        return Math.round(verb.x - synth.x);
+    };
+    await expect.poll(apart).toBe(330);
 }
 
 /** Take a card by its head; the hand goes by so much from there each time. */
@@ -59,7 +64,8 @@ test('a shaken effect comes out of its cable, goes into another, and one undo pu
 
 test('a cable that is too short for it gets longer', async ({ page }) => {
     await twoCables(page);
-    expect(await edit(page, ['node wah audio.filter', 'layout node wah place x=660 y=290', 'layout node verb place x=580 y=60'])).toBe(true);
+    expect(await edit(page, ['node wah audio.filter', 'layout node wah place x=680 y=290'])).toBe(true);
+    expect(await edit(page, ['layout set verb.x 630'])).toBe(true);
     await expect.poll(async () => (await card(page, 'wah')).width).toBeGreaterThan(0);
     const [synth, verb, wah] = [await card(page, 'synth'), await card(page, 'verb'), await card(page, 'wah')];
     const hand = await take(page, 'wah');
@@ -83,6 +89,6 @@ test('a card that is moved, or no effect, keeps its cables', async ({ page }) =>
     for (const x of [50, -45, 50, -45, 0]) await hand(x, 0);
     await page.mouse.up();
     // The engine has answered everything there was to ask.
-    expect(await edit(page, ['layout node keys place x=40 y=61'])).toBe(true);
+    expect(await edit(page, ['layout set keys.y 61'])).toBe(true);
     expect((await wires(page)).sort()).toEqual(before);
 });
