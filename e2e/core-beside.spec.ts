@@ -33,10 +33,10 @@ test('the settings stand beside the canvas, which stays live, and make room for 
     const light = await ground();
     await settings.getByRole('radio', { name: 'Dark' }).click();
     await expect.poll(ground).not.toBe(light);
-    // The browser takes no press while the light spreads.
-    await page.evaluate(() => Promise.all(document.getAnimations().map((one) => one.finished)));
     const card = cards(page).first().locator('.oj-node__header');
     const before = (await card.boundingBox())!;
+    // The browser takes no press while the light spreads.
+    await expect.poll(() => page.evaluate(({ x, y }) => document.elementFromPoint(x + 60, y + 12) !== document.documentElement, before)).toBe(true);
     await page.mouse.move(before.x + 60, before.y + 12);
     await page.mouse.down();
     await page.mouse.move(before.x + 90, before.y + 52, { steps: 5 });
@@ -44,6 +44,7 @@ test('the settings stand beside the canvas, which stays live, and make room for 
     await expect.poll(async () => Math.round((await card.boundingBox())!.y - before.y)).toBeGreaterThan(20);
 
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:ask', { detail: { words: 'library' } })));
+    await expect(page.getByRole('option', { name: 'Library', exact: true })).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Enter');
     await expect(page.getByRole('region', { name: 'Library' })).toBeVisible();
     await expect(settings).toBeHidden();
