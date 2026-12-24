@@ -75,9 +75,10 @@ describe('the clock of what moves with the sound', () => {
     });
 
     it('lets what is drawn in cards rest while they are seen from far away, and go on from there', () => {
-        let [inCard, beside, longest] = [0, 0, 0];
+        let [inCard, beside] = [0, 0];
+        let steps: number[] = [];
         const stops = [
-            everyLiveInCard((seconds) => { inCard++; longest = Math.max(longest, seconds); return false; }),
+            everyLiveInCard((seconds) => { inCard++; steps.push(seconds); return false; }),
             everyLive(() => { beside++; return false; }),
         ];
         run(200);
@@ -87,11 +88,14 @@ describe('the clock of what moves with the sound', () => {
         run(3000);
         expect(inCard).toBe(before);
         expect(beside).toBeGreaterThan(was + 100);
+        steps = [];
         restCards(false);
         run(200);
         expect(inCard).toBeGreaterThan(before + 5);
-        // The time it rested is not made up for at once.
-        expect(longest).toBeLessThan(0.1);
+        // The first step is as long as it rested, and only that one.
+        expect(steps[0]).toBeGreaterThan(2.9);
+        expect(steps[0]).toBeLessThan(3.2);
+        expect(Math.max(...steps.slice(1))).toBeLessThan(0.1);
         for (const stop of stops) stop();
         expect(run(500)).toBe(0);
     });

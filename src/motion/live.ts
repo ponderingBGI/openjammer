@@ -107,18 +107,28 @@ export function restCards(rest: boolean): void {
     for (const goOn of all) goOn();
 }
 
-/** {@link everyLive} for what is drawn in a card: it rests while the cards do, and goes on from there. */
+/**
+ * {@link everyLive} for what is drawn in a card: it rests while the cards do. The first
+ * step after that is as long as it rested, so what was struck meanwhile has died away.
+ */
 export function everyLiveInCard(draw: Draw): () => void {
     let stop = () => {};
+    let since = 0;
+    const rest = () => {
+        since = performance.now();
+        resting.add(go);
+    };
     const go = () => {
+        let rested = since && (performance.now() - since) / 1000;
         stop = everyLive((seconds) => {
-            const said = draw(seconds);
+            const said = draw(seconds + rested);
+            rested = 0;
             if (said === true || !cardsRest) return said;
-            resting.add(go);
+            rest();
             return true;
         });
     };
-    if (cardsRest) resting.add(go);
+    if (cardsRest) rest();
     else go();
     return () => {
         resting.delete(go);

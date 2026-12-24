@@ -53,7 +53,7 @@ export function useClosing(waits: boolean, beats: number, show: (share: number) 
             hub.subscribe(tempo, () => {}),
             everyLiveInCard((seconds) => {
                 const rolls = transportRolling(useCoreTransport.getState());
-                show(closed(head.current.go(seconds, rolls ? (Number(hub.get(tempo)) || 0) / 60 : 0, null), beats));
+                show(closed(head.current.go(Math.min(0.1, seconds), rolls ? (Number(hub.get(tempo)) || 0) / 60 : 0, null), beats));
                 return false;
             }),
         ];

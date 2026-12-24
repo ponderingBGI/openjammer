@@ -211,6 +211,11 @@ function SoundRow({ from, colours, seen }: { from: string; colours: Colours | nu
                 heard.peak = Math.max(heard.peak, reading?.carries === 'sound' ? reading.peak : 0);
             }),
             everyLiveInCard((seconds) => {
+                // Nobody looked for a while: what is drawn is long over, and the peak is that of all the time since.
+                if (seconds > 1) {
+                    heard.bars.fill(0);
+                    heard.peak = 0;
+                }
                 heard.along += Math.min(0.2, seconds) / LASTS;
                 while (heard.along >= 1) {
                     heard.bars.push(heard.peak);

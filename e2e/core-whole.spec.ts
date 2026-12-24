@@ -65,6 +65,18 @@ test('Alt+0, the keys and a pinch all go out until the whole of a large song is 
     await expect(page.locator('.songs')).toHaveCount(0);
 });
 
+test('Tab still comes to a socket of each card when it is a tile', async ({ page }) => {
+    await largeSong(page);
+    await page.mouse.move(760, 300);
+    await page.keyboard.press('Alt+0');
+    await expect(page.locator('.node-canvas-content[data-tiles]')).toHaveCount(1);
+    for (const id of ['n0', 'n1']) {
+        const socket = card(page, id).locator('.oj-port[tabindex="0"]');
+        await socket.focus();
+        await expect(socket).toBeFocused();
+    }
+});
+
 test('from far away a card is a tile: it is carried by any part of it, pressed you fly to it, and Alt+0 twice comes back', async ({ page }) => {
     await largeSong(page);
     await page.mouse.move(760, 300);
