@@ -4,6 +4,8 @@
     position: relative;
     /* Not hidden: a box that hides can still be scrolled, by a button in it that is focused, and then every card lies beside where the hand finds it. */
     overflow: clip;
+    /* What lies over it: a list that opens on a card keeps clear of that. */
+    scroll-padding: 56px 0 var(--oj-dock-covers);
     background: var(--bg-primary);
     /* A drag here moves things and never marks text: WebKit paints the gaps
        between marked text too, which laid the accent over half the canvas. */

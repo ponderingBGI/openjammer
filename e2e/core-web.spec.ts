@@ -643,6 +643,9 @@ test('the page asks for MIDI only on a click, and then the device takes the midi
     await expect(node(page, 'm')).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { __midiAsked: number }).__midiAsked)).toBe(0);
 
+    // The two new cards lie under the timeline: the canvas is moved up from under it.
+    await page.mouse.move(640, 60);
+    await page.mouse.wheel(0, 300);
     // No device of the page's own to choose: no control for the inputs that would choose one.
     await openCard(page, 'm');
     await expect(node(page, 'm').getByRole('slider', { name: /^device/i })).toHaveCount(0);
