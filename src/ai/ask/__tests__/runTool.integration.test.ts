@@ -17,9 +17,11 @@ import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { wiresInto } from '../../../core/joins';
 import { attachCoreGraph, type CoreGraphBinding } from '../../../core/coreGraph';
+import { modeNode } from '../../../core/coreKeys';
 import { CoreSession } from '../../../core/CoreSession';
 import { songEditsSent } from '../../../core/coreSongQueue';
 import { attachCoreTransport, useCoreTransport } from '../../../core/coreTransport';
+import { keepFree } from '../../../core/keptFree';
 import { docFromLines } from '../../../core/protocol';
 import { NodeSocket } from '../../../core/__tests__/nodeSocket';
 import { OJ } from '../../../core/__tests__/ojBinary';
@@ -104,6 +106,8 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     beforeEach(() => {
         _forgetWritesForTests();
         history().clear();
+        // Each test has the plain names, as if no other had used them before it.
+        keepFree(new Set());
     });
 
     afterAll(async () => {
@@ -579,6 +583,16 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await binding.applyEdit(() => [...clocks().map((id) => `del ${id}`), 'node clock ctl.transport bpm=100 autoplay=0'], 'The clock', { record: false });
         history().clear();
     }, 30_000);
+
+    it('switches a keyboard on that came with the same edit, and off again', async () => {
+        const made = await edit('node lead_keys keys.in', 'node pluck audio.pluck', 'wire lead_keys.notes -> pluck.notes', 'keys on lead_keys');
+        expect(made).toMatchObject({ ok: true });
+        expect(modeNode()).toBe('lead_keys');
+        expect((await edit('keys off')).ok).toBe(true);
+        expect(modeNode()).toBeNull();
+        expect((await edit('del lead_keys', 'del pluck')).ok).toBe(true);
+        await binding.idle();
+    });
 
     it('records what is played on an instrument, and leaves nothing on the canvas once the track goes', async () => {
         expect((await edit('click on')).text).toContain('the click needs a song');

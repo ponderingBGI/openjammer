@@ -24,6 +24,7 @@
  */
 
 import { useInk } from '../song/ink';
+import { tempoNow } from '../store/arrangementStore';
 import { registerHistoryDriver, useHistoryStore, type HistoryEntry, type LooperVerb } from '../store/historyStore';
 import { keptBytes } from './audition';
 import type { CoreGraphBinding } from './coreGraph';
@@ -116,7 +117,8 @@ const newest = (): HistoryEntry | undefined => {
 /** The layers that have a file: a bit for each. */
 const named = (one: Followed) => [...one.files.keys()].reduce((bits, n) => bits | (1 << (n - 1)), 0);
 
-const records = (state: number) => state === LOOPING.waiting || state === LOOPING.firstTake || state === LOOPING.layer;
+/** Whether a take goes on, or waits for the beat to begin. */
+export const records = (state: number) => state === LOOPING.waiting || state === LOOPING.firstTake || state === LOOPING.layer;
 
 /** Play a looper as soon as it has something to play: a file is on its way into it. */
 export function playWhenLoaded(hub: CoreValueHub | null, node: string): void {
@@ -265,7 +267,7 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
         const bytes = await keptBytes(session, hash);
         const wav = bytes && readWav(bytes);
         if (!wav || typeof wav === 'string' || one.read.get(n) !== hash || one.memory.layers.get(n)) return;
-        one.memory.draw(n, alongLoop(wav, seconds, loudOf));
+        one.memory.draw(n, alongLoop(wav, seconds, loudOf, tempoNow()));
         for (const listener of one.listeners) listener();
     };
 

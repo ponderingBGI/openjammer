@@ -5,9 +5,9 @@
   "repo": "ponderingBGI/openjammer",
   "branch": "canari",
   "coverage": {
-    "components": 52,
-    "withStory": 52,
-    "withFigma": 52
+    "components": 48,
+    "withStory": 48,
+    "withFigma": 48
   },
   "components": [
     {
@@ -233,38 +233,6 @@
       "ladleStoryId": "primitives--marquee--default",
       "figmaNodeId": "10:9",
       "figmaUrl": "https://www.figma.com/design/ayHEMsJL1BPhvTYWi1CFJs/OpenJammer-oj-ui-Library?node-id=10-9"
-    },
-    {
-      "name": "Menu",
-      "codePath": "packages/oj-ui/src/components/Menu/Menu.tsx",
-      "githubUrl": "https://github.com/ponderingBGI/openjammer/blob/canari/packages/oj-ui/src/components/Menu/Menu.tsx",
-      "ladleStoryId": "composites--menu--context-menu",
-      "figmaNodeId": "22:69",
-      "figmaUrl": "https://www.figma.com/design/ayHEMsJL1BPhvTYWi1CFJs/OpenJammer-oj-ui-Library?node-id=22-69"
-    },
-    {
-      "name": "MenuCategory",
-      "codePath": "packages/oj-ui/src/components/Menu/Menu.tsx",
-      "githubUrl": "https://github.com/ponderingBGI/openjammer/blob/canari/packages/oj-ui/src/components/Menu/Menu.tsx",
-      "ladleStoryId": "composites--menu--context-menu",
-      "figmaNodeId": "23:30",
-      "figmaUrl": "https://www.figma.com/design/ayHEMsJL1BPhvTYWi1CFJs/OpenJammer-oj-ui-Library?node-id=23-30"
-    },
-    {
-      "name": "MenuItem",
-      "codePath": "packages/oj-ui/src/components/Menu/Menu.tsx",
-      "githubUrl": "https://github.com/ponderingBGI/openjammer/blob/canari/packages/oj-ui/src/components/Menu/Menu.tsx",
-      "ladleStoryId": "composites--menu--context-menu",
-      "figmaNodeId": "23:23",
-      "figmaUrl": "https://www.figma.com/design/ayHEMsJL1BPhvTYWi1CFJs/OpenJammer-oj-ui-Library?node-id=23-23"
-    },
-    {
-      "name": "MenuSeparator",
-      "codePath": "packages/oj-ui/src/components/Menu/Menu.tsx",
-      "githubUrl": "https://github.com/ponderingBGI/openjammer/blob/canari/packages/oj-ui/src/components/Menu/Menu.tsx",
-      "ladleStoryId": "composites--menu--context-menu",
-      "figmaNodeId": "23:31",
-      "figmaUrl": "https://www.figma.com/design/ayHEMsJL1BPhvTYWi1CFJs/OpenJammer-oj-ui-Library?node-id=23-31"
     },
     {
       "name": "NodeFrame",

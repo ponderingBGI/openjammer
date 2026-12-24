@@ -14,9 +14,11 @@
 
 import { useCanvasNavigationStore, pathTo } from '../../store/canvasNavigationStore';
 import { useCanvasStore } from '../../store/canvasStore';
+import { openSongs } from '../Songs/door';
 import { prefersReducedMotion, Spring } from '../../motion/spring';
 import { between, css, drawPaper, inverse, STILL, through, type Camera } from './camera';
-import { fitLevel, levelBounds } from './levelBounds';
+import { fitLevel, wholeZoom } from './levelBounds';
+import { AWAY } from './zoomBy';
 import { insideOf, miniatureCamera, rememberSizes, WINDOW } from './miniature';
 
 /** The parts of a level on screen: what cuts it off, its paper, and what the camera moves. */
@@ -298,11 +300,16 @@ export function pinchThrough(factor: number, target: EventTarget | null): boolea
         nav.enterNode(nodeId);
         return true;
     }
-    if (nav.currentViewNodeId === null) return false;
-    const { zoom, canvasRect } = useCanvasStore.getState();
-    const bounds = levelBounds();
-    const whole = bounds ? Math.min(1, canvasRect.width / (bounds.width + 80), canvasRect.height / (bounds.height + 80)) : 1;
-    if (zoom * factor > whole * FAR) return false;
+    const wanted = useCanvasStore.getState().zoom * factor;
+    const top = nav.currentViewNodeId === null;
+    // At the top it is a step back to all the songs. The cards are only measured from where it could come.
+    const out = top ? AWAY : FAR;
+    if (wanted > out || wanted > wholeZoom() * out) return false;
+    if (top) {
+        if (!openSongs()) return false;
+        fitLevel();
+        return true;
+    }
     hold(step);
     nav.exitToParent();
     return true;

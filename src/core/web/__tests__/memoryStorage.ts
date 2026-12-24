@@ -8,6 +8,7 @@ import { cleanName, newProjectId, type NoteName, type ProjectMeta, type ProjectS
 export function memory() {
     const metas = new Map<string, ProjectMeta>();
     const logs = new Map<string, string>();
+    const steps = new Map<string, string>();
     const versions = new Map<string, string>();
     const notes = new Map<string, string>();
     const blobs = new Map<string, Map<string, Uint8Array>>();
@@ -19,7 +20,16 @@ export function memory() {
         return found;
     };
     const storage: ProjectStorage = {
-        list: async () => [...metas.values()].sort((a, b) => b.opened - a.opened),
+        list: async () => [...metas.values()].filter((meta) => !meta.thrown).sort((a, b) => b.opened - a.opened),
+        thrown: async () => [...metas.values()].filter((meta) => meta.thrown).sort((a, b) => b.thrown! - a.thrown!),
+        async throwAway(id, away = true) {
+            const { thrown: _, ...meta } = metas.get(id)!;
+            metas.set(id, away ? { ...meta, thrown: ++clock } : meta);
+        },
+        async erase(id) {
+            metas.delete(id);
+            logs.delete(id);
+        },
         async create(name, fill) {
             const id = newProjectId();
             logs.set(id, '');
@@ -43,14 +53,15 @@ export function memory() {
             logs.set(id, text);
         },
         async rename(meta, name) {
-            const renamed = { ...meta, name: cleanName(name) };
+            const renamed: ProjectMeta = { ...meta, name: cleanName(name), named: true };
             metas.set(meta.id, renamed);
             return renamed;
         },
-        readVersions: async (id) => versions.get(id) ?? '',
-        async writeVersions(id, text) {
-            versions.set(id, text);
+        readSteps: async (id) => steps.get(id) ?? '',
+        async appendSteps(id, text) {
+            steps.set(id, (steps.get(id) ?? '') + text);
         },
+        readVersions: async (id) => versions.get(id) ?? '',
         readNote: async (id, name: NoteName) => notes.get(`${id}/${name}`) ?? '',
         async writeNote(id, name, text) {
             notes.set(`${id}/${name}`, text);
@@ -65,5 +76,5 @@ export function memory() {
             blobsOf(id).delete(hash);
         },
     };
-    return { storage, logs, versions, notes, metas, blobsOf, failWith: (f: typeof fail) => (fail = f) };
+    return { storage, logs, steps, versions, notes, metas, blobsOf, failWith: (f: typeof fail) => (fail = f) };
 }

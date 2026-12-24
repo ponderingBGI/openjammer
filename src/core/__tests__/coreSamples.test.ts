@@ -5,7 +5,7 @@ import type { CoreGraphBinding } from '../coreGraph';
 import { parseMissingLine, sha256Hex } from '../coreLive';
 import { refreshMissing, useCoreLive } from '../coreLiveStore';
 import type { CoreSession } from '../CoreSession';
-import { loadSample, readWav, shapeOf, writeWav, type SampleLoad } from '../coreSamples';
+import { in24Bits, loadSample, readWav, shapeOf, tunedWav, writeWav, type SampleLoad } from '../coreSamples';
 import { docFromLines } from '../protocol';
 
 describe('samples for audio.sample', () => {
@@ -35,6 +35,28 @@ describe('samples for audio.sample', () => {
         new DataView(eight.buffer).setUint16(34, 8, true);
         expect(readWav(eight)).toMatch(/8-bit samples/);
     });
+});
+
+describe('a recording that is too large as it is', () => {
+    it('is a quarter smaller in 24 bits, and sounds the same', () => {
+        const made = in24Bits(writeWav([Float32Array.of(0.5, -1, 1), Float32Array.of(-0.25, 0, 1e-7)], 44_100))!;
+        expect(made.length).toBe(44 + 18);
+        const view = new DataView(made.buffer);
+        expect([view.getUint16(20, true), view.getUint16(22, true), view.getUint32(24, true), view.getUint16(32, true), view.getUint16(34, true)]).toEqual([1, 2, 44_100, 6, 24]);
+        expect([...made.subarray(44)]).toEqual([0, 0, 0x40, 0, 0, 0xe0, 0, 0, 0x80, 0, 0, 0, 0xff, 0xff, 0x7f, 1, 0, 0]);
+        // What is louder than whole numbers can say would be cut, and is left.
+        expect(in24Bits(writeWav([Float32Array.of(1.5)], 44_100))).toBeNull();
+        expect(in24Bits(made)).toBeNull();
+    });
+});
+
+it('a sound tuned up an octave has the same frames, twice as fast', async () => {
+    const wav = writeWav([Float32Array.of(0.25, 0.5)], 48_000);
+    const made = await tunedWav(wav, 'Flute.wav', 12);
+    if (typeof made === 'string') throw new Error(made);
+    expect(made.name).toBe('Flute +12.wav');
+    expect(readWav(made.bytes)).toMatchObject({ rate: 96_000, frames: 2 });
+    expect([made.bytes.slice(44), made.bytes.length]).toEqual([wav.slice(44), wav.length]);
 });
 
 describe('loading a sample', () => {

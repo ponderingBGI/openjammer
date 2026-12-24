@@ -18,6 +18,7 @@ import { useBindingSet } from '../../keymap/useKeymap';
 import type { BindingSet } from '../../keymap/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { focusSurface } from '../../utils/focusSurface';
 import './ComfyInside.css';
 
 /** Which workflow ComfyUI is asked to show. */
@@ -31,7 +32,7 @@ const targetOf = (kind: Kind | undefined): Target | null => {
 
 const leave = () => {
     useUiViewStore.getState().setSurface('canvas');
-    document.querySelector<HTMLElement>('[data-surface-root="canvas"]')?.focus({ preventScroll: true });
+    focusSurface('canvas');
     return true;
 };
 

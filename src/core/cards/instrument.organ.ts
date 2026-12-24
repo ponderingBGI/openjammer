@@ -5,6 +5,6 @@ import { ORGAN_PICTURE } from '../kindPorts';
 export default {
     panel: { extraHeight: 130, width: 258 },
     panelDials: ORGAN_PICTURE,
-    panelInputs: ['pedal', 'bend', 'transpose', ...ORGAN_PICTURE],
+    panelInputs: ['pedal', 'bend', 'wheel', 'transpose', ...ORGAN_PICTURE],
     pictured: ORGAN_PICTURE,
 } satisfies Card;

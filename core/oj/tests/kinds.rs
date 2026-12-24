@@ -101,7 +101,13 @@ fn oj(args: &[&str]) -> (bool, String) {
     )
 }
 
-const SOURCES: [(&str, &str, &str); 9] = [
+const SOURCES: [(&str, &str, &str); 10] = [
+    // Which sample it is: every one another number.
+    (
+        "test.count",
+        "kind test.count\nout audio stream\n",
+        "pub struct State { n: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    for out in p.output(OUT_AUDIO).iter_mut() {\n        *out = s.n as f32 / 1048576.0;\n        s.n += 1;\n    }\n}\n",
+    ),
     // One sample of 1 at the very start, then silence.
     (
         "test.click",
@@ -378,6 +384,55 @@ fn a_crusher_stands_still_between_samples_and_on_its_steps() {
     }
 }
 
+/// A sound of numbers through `fx`, which is held from `from` to `to` seconds
+/// of a song at 120 beats a minute: which sample is heard at each place.
+fn held(scratch: &Scratch, fx: &str, from: f32, to: f32) -> Vec<f32> {
+    let patch = format!(
+        "node song ctl.transport bpm=120 autoplay=1\nnode src test.count\nnode down test.step low=0 high=1 at={from}\n\
+         node up test.step low=0 high=1 at={to}\nnode hand ctl.subtract\nnode fx {fx}\nnode out audio.out\n\
+         wire src.audio -> fx.audio\nwire down.value -> hand.a\nwire up.value -> hand.b\nwire hand.value -> fx.held\nwire fx.audio -> out.audio\n"
+    );
+    let out = scratch.render(&patch, "2");
+    out.iter().map(|s| s * 1_048_576.0).collect()
+}
+
+#[test]
+fn a_repeat_goes_round_on_the_beat_and_lets_go_where_the_song_is() {
+    let scratch = Scratch::new("repeat");
+    // Half a beat is 12000 samples. Pressed in the third half, it is that one.
+    let out = held(&scratch, "audio.repeat length=3", 0.6, 1.3);
+    let heard = |at: usize| out[at].round() as usize;
+    for at in [0, 20_000, 30_000, 35_999, 63_000, 90_000] {
+        assert_eq!(heard(at), at, "the sound itself");
+    }
+    for at in [36_200, 40_000, 47_999, 48_200, 52_000, 60_200, 62_000] {
+        assert_eq!(heard(at), 24_000 + at % 12_000, "at {at}");
+    }
+    // It goes over: from one sample to the next it is never far.
+    let step = out
+        .windows(2)
+        .fold(0.0f32, |most, w| most.max((w[1] - w[0]).abs()));
+    assert!(step < 38_000.0 / 100.0, "{step}");
+    // Pressed just before a line, that line is meant: the next piece goes round.
+    let early = held(&scratch, "audio.repeat length=3", 0.49, 1.3);
+    assert_eq!(early[30_000].round(), 30_000.0);
+    assert_eq!(early[40_000].round(), 28_000.0);
+}
+
+#[test]
+fn a_brake_slows_a_sound_to_a_stop_and_lets_go_at_once() {
+    let scratch = Scratch::new("brake");
+    let out = held(&scratch, "audio.brake time=0.5", 0.5, 1.5);
+    let speed = |at: usize| (out[at + 400] - out[at]) / 400.0;
+    assert_eq!(out[23_000].round(), 23_000.0);
+    // From full speed to none in 24000 samples: half of it half way.
+    assert!((speed(36_000) - 0.5).abs() < 0.02, "{}", speed(36_000));
+    assert!(out[49_000..71_000].iter().all(|s| *s == 0.0), "it stands");
+    for at in [73_000, 90_000] {
+        assert_eq!(out[at].round() as usize, at, "the sound itself");
+    }
+}
+
 #[test]
 fn a_reverb_tail_is_stereo_bounded_and_dies_away() {
     let scratch = Scratch::new("reverb");
@@ -443,24 +498,32 @@ fn a_reverb_soon_has_too_many_echoes_to_tell_apart() {
 }
 
 #[test]
-fn a_reverb_that_has_rested_sounds_as_it_did_at_first() {
+fn a_reverb_that_has_rested_sounds_as_one_that_never_did() {
     let scratch = Scratch::new("reverb-rest");
     // A click at the start and one 20 s later, long after the first one's
-    // tail has died away.
-    let out = scratch.render(
-        "node beat ctl.pulse rate=0.05\nnode steps note.steps s1=60 s2=60\n\
-         node voice audio.pluck decay=0.05\nnode fx audio.reverb size=0 damping=1 mix=1\n\
-         node out audio.out\nwire beat.tick -> steps.step\nwire steps.notes -> voice.notes\n\
-         wire voice.audio -> fx.audio\nwire fx.audio -> out.audio\n",
-        "40",
-    );
+    // tail has died away; `under` it a tone far too quiet to be heard, which
+    // keeps the room awake.
+    let clicks = |under: &str| {
+        scratch.render(
+            &format!(
+                "node beat ctl.pulse rate=0.05\nnode steps note.steps s1=60 s2=60\n\
+                 node voice audio.pluck decay=0.05\nnode fx audio.reverb size=0 damping=1 mix=1\n\
+                 node hum audio.sine\nnode under audio.gain gain={under}\nnode both audio.mix\n\
+                 node out audio.out\nwire beat.tick -> steps.step\nwire steps.notes -> voice.notes\n\
+                 wire hum.audio -> under.audio\nwire under.audio -> both.a\n\
+                 wire voice.audio -> both.b\nwire both.audio -> fx.audio\n\
+                 wire fx.audio -> out.audio\n"
+            ),
+            "40",
+        )
+    };
+    let (rested, awake) = (clicks("0"), clicks("0.0000001"));
     let again = 20 * 48_000 * 2;
-    assert!(peak(&out[..again]) > 1e-3, "the first is heard");
-    assert_eq!(peak(&out[again - 48_000..again]), 0.0, "its tail ends");
-    assert!(
-        out[..again] == out[again..],
-        "the second sounds as the first did, sample for sample"
-    );
+    assert!(peak(&rested[..again]) > 1e-3, "the first is heard");
+    assert_eq!(peak(&rested[again - 48_000..again]), 0.0, "its tail ends");
+    assert!(peak(&awake[again - 48_000..again]) > 0.0, "it never rests");
+    let off = (rested.iter().zip(&awake)).fold(0.0f32, |most, (a, b)| most.max((a - b).abs()));
+    assert!(off < 1e-5, "the second is off by {off}");
 }
 
 /// One side of a stereo sound: 0 is the left.
@@ -735,6 +798,8 @@ fn every_effect_gives_finite_sound_whatever_it_is_given() {
         "audio.pitch shift=24 fine=100 mix=1",
         "audio.pitch shift=-24 fine=-100 mix=0.5",
         "audio.crush rate=200 bits=1",
+        "audio.repeat held=1 length=5",
+        "audio.brake held=1 time=0.1",
         "audio.crush rate=48000 bits=16 mix=0.5",
         "audio.distortion drive=1 level=2",
         "audio.distortion drive=0 level=2",
@@ -847,6 +912,25 @@ fn a_sway_moves_an_input_around_what_it_is_set_to() {
     assert_eq!(read(0.5, "depth=-0.25"), 0.125);
     // The input's own ends hold.
     assert_eq!(read(1.0, "depth=1"), 1.0);
+}
+
+#[test]
+fn the_modulation_wheel_adds_a_vibrato_to_the_bend() {
+    let scratch = Scratch::new("vibrato");
+    // A quarter and three quarters of a wave of 5 Hz in: its top and its bottom.
+    let read = |sets: &str, seconds: &str| {
+        let patch = format!(
+            "node hands ctl.vibrato rate=5 {sets}\nnode look ctl.probe\nwire hands.bend -> look.a\n"
+        );
+        scratch.probe_after(&patch, seconds)[0]
+    };
+    let near = |value: f32, to: f32| assert!((value - to).abs() < 0.02, "{value} for {to}");
+    assert_eq!(read("bend=0.3 wheel=0", "0.05"), 0.3);
+    near(read("wheel=1", "0.05"), 0.25);
+    near(read("wheel=1", "0.15"), -0.25);
+    near(read("wheel=0.5 bend=0.3", "0.05"), 0.425);
+    // A bend all the way up stays there.
+    assert_eq!(read("wheel=1 bend=1", "0.05"), 1.0);
 }
 
 #[test]
@@ -1080,6 +1164,54 @@ fn an_effect_made_of_a_patch_is_taken_out_and_put_back_as_a_whole() {
     inside("in through value default=1 min=0 max=1 -> comb.on\n", "");
     same("made.wide", "", &swept);
     same("made.wide through=0", "", &dry);
+}
+
+#[test]
+fn what_makes_a_sound_is_silenced_and_heard_again_without_a_click_while_it_plays_on() {
+    let scratch = Scratch::new("silent");
+    let kind = scratch.0.join("kinds/made.tone");
+    std::fs::create_dir_all(&kind).unwrap();
+    std::fs::write(
+        kind.join("kind.oj"),
+        "kind made.tone\nout audio stream <- src.audio\n",
+    )
+    .unwrap();
+    std::fs::write(
+        kind.join("patch.oj"),
+        "node src audio.sine freq=440 level=0.5\n",
+    )
+    .unwrap();
+    std::fs::write(kind.join("README.md"), "A tone in a kind.\n").unwrap();
+    for tone in ["audio.sine freq=440 level=0.5", "made.tone"] {
+        let render = |sets: &str, more: &str| {
+            scratch.render(
+                &format!("node src {tone} {sets}\nnode out audio.out\nwire src.audio -> out.audio\n{more}"),
+                "0.5",
+            )
+        };
+        let heard = render("", "");
+        assert!(render("on=1", "") == heard);
+        assert!(render("on=0", "").iter().all(|s| *s == 0.0), "{tone}");
+        let step = |low: u32| {
+            format!(
+                "node step test.step low={low} high={} at=0.25\nwire step.value -> src.on\n",
+                1 - low
+            )
+        };
+        let ended = render("", &step(1));
+        assert!(ended[..11_900] == heard[..11_900]);
+        assert!(ended[12_600..].iter().all(|s| *s == 0.0));
+        // It is where it would have been.
+        let begun = render("", &step(0));
+        assert!(begun[..11_900].iter().all(|s| *s == 0.0));
+        assert!(begun[12_600..] == heard[12_600..]);
+        for turned in [ended, begun] {
+            let jump = turned
+                .windows(2)
+                .fold(0.0f32, |most, w| most.max((w[1] - w[0]).abs()));
+            assert!(jump < 0.03, "{tone}: {jump}");
+        }
+    }
 }
 
 #[test]

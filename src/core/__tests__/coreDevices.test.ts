@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreGraphBinding } from '../coreGraph';
-import { attachDevices, turnedBy } from '../coreDevices';
+import { attachDevices, settleKnobs, turnedBy } from '../coreDevices';
 import { useCoreLive } from '../coreLiveStore';
 import { docFromLines } from '../protocol';
 import { loadLibrary, useDevices } from '../../midi/deviceStore';
@@ -26,7 +26,7 @@ function engine(level: readonly string[] = ['wire m.k1 -> synth.level'], does = 
     };
     const model = () => ({ patch: session.patch, kinds: new Map() });
     const listening = new Map<string, (value: string) => void>();
-    const hub = { subscribe: (ref: string, listener: (value: string) => void) => (listening.set(ref, listener), () => listening.delete(ref)), turned: (ref: string, value: number) => listening.get(ref)?.(String(value)) };
+    const hub = { heed: (ref: string, listener: (value: string) => void) => (listening.set(ref, listener), () => listening.delete(ref)), turned: (ref: string, value: number) => listening.get(ref)?.(String(value)) };
     const written: string[] = [];
     const applyEdit = (lines: (model: unknown) => string[] | null) => (written.push(...lines(model()) ?? []), Promise.resolve({ ok: true }));
     const binding = { session, model, hub, applyEdit } as unknown as CoreGraphBinding;
@@ -56,6 +56,16 @@ describe('a device the engine hears', () => {
         made.say('midi', 'closed', PORT);
         expect(lit()).toEqual([]);
         expect(made.note).not.toHaveBeenCalled();
+    });
+
+    it('lights nothing for another port of the same device, which the engine does not play from', () => {
+        const made = engine();
+        detach = made.detach;
+        useDevices.setState({ here: ['Minilab3 ALV', PORT] });
+        made.say('heard', 'Minilab3 ALV', [0x90, 60, 100]);
+        expect(lit()).toEqual([]);
+        made.say('heard', PORT, [0x90, 60, 100]);
+        expect(lit()).toEqual([60]);
     });
 
     it('presses the button on the screen that a pad or its own transport is for, once, and as it goes down', async () => {
@@ -126,6 +136,13 @@ describe('a device the engine hears', () => {
         vi.advanceTimersByTime(1000);
         expect(made.written.slice(1)).toEqual(['set m.map "k1=74~0.8"']);
         expect(made.listening.size).toBe(0);
+        // An edit that comes before the hand rests finds where it is; nothing is written after it.
+        made.written.length = 0;
+        turnedBy(made.binding, 'synth', 'm.k1')!.turn(0.3);
+        settleKnobs(made.binding);
+        expect(made.written).toEqual(['set m.map "k1=74~0.3"']);
+        vi.advanceTimersByTime(1000);
+        expect(made.written).toHaveLength(1);
         turned.mockRestore();
         vi.useRealTimers();
     });

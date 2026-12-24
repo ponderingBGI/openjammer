@@ -23,6 +23,7 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
+import { useCoreLibraryPanel } from '../coreLibraryPanel';
 import { useCoreLive } from '../coreLiveStore';
 import { _resetCoreAudioSettings, useCoreAudioSettings } from '../coreAudioSettings';
 import { useCoreRuntime } from '../coreRuntime';
@@ -149,21 +150,35 @@ describe('the Sampler card on an audio.sampler', () => {
         expect(set(engine, 'smp.zone1')).toBeUndefined();
     });
 
-    it('chooses a sample from what the project keeps (blobs), WAV files only', async () => {
-        const { engine } = await served(['node smp audio.sampler'], {
-            blobs: [
-                `stored ${B} 1000 here "kick.wav" -`,
-                `stored ${C} 1000 here "font.sf2" -`,
-                `stored ${A} 0 missing "gone.wav" -`,
-            ],
-        });
+    it('takes a sound out of the library, which opens for it and shows where it goes', async () => {
+        const { engine } = await served(['node smp audio.sampler']);
         render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Library…' }));
-        await settle();
-        const menu = screen.getByRole('menu', { name: 'Samples in the library' });
-        expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['kick.wav']);
-        fireEvent.click(within(menu).getByRole('menuitem', { name: 'kick.wav' }));
+        const library = useCoreLibraryPanel.getState;
+        const button = screen.getByRole('button', { name: 'Library…' });
+        const slot = document.querySelector('.sampler-slot')!;
+        fireEvent.click(button);
+        expect([library().open, library().waits?.node, slot.classList.contains('is-drop-target')]).toEqual([true, 'smp', true]);
+        // Pressed again, nothing waits, and the library that was opened for it goes.
+        fireEvent.click(button);
+        expect([library().open, library().waits, slot.classList.contains('is-drop-target')]).toEqual([false, null, false]);
+        // One that stood there before stays.
+        act(() => library().show());
+        fireEvent.click(button);
+        act(() => {
+            library().waits!.take({ constant: `blob:${B}:kick.wav` });
+            library().waitedFor('smp');
+        });
         await waitFor(() => expect(set(engine, 'smp.zone1')).toBe(`blob:${B}:kick.wav`));
+        expect([library().open, library().waits]).toEqual([true, null]);
+        act(() => library().close());
+    });
+
+    it('waits for no sound once its card is gone', async () => {
+        await served(['node smp audio.sampler']);
+        const { unmount } = render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Library…' }));
+        unmount();
+        expect(useCoreLibraryPanel.getState()).toMatchObject({ open: false, waits: null });
     });
 
     it('lists more zones, maps each key to the nearest root, and offers the next free zone', async () => {
@@ -212,24 +227,6 @@ describe('the Sampler card on an audio.sampler', () => {
         expect(heard(engine, 'set smp.zone1')).toEqual([]);
     });
 
-    it('scrolls the library list under the wheel without passing the wheel to the canvas', async () => {
-        await served(['node smp audio.sampler'], { blobs: [`stored ${B} 1000 here "kick.wav" -`] });
-        render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Library…' }));
-        await settle();
-        let reached = 0;
-        const canvas = () => reached++;
-        document.addEventListener('wheel', canvas);
-        try {
-            const wheel = new WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true });
-            screen.getByRole('menu', { name: 'Samples in the library' }).dispatchEvent(wheel);
-            expect(reached).toBe(0);
-            expect(wheel.defaultPrevented).toBe(false);
-        } finally {
-            document.removeEventListener('wheel', canvas);
-        }
-    });
-
     it('spans and marks the map from the transposed roots, a shared root marked by the zone that plays it', async () => {
         await served([`node smp audio.sampler zone1=blob:${A}:a.wav root1=60 zone2=blob:${B}:b.wav root2=60 transpose=48`]);
         render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
@@ -272,7 +269,7 @@ describe('the Sampler card on an audio.sampler', () => {
 
     it('has a socket for each input once: at its dial, or in the list, where a panel\'s wait until wired', () => {
         // What a card lists above its face at first: the inputs no control of it draws.
-        const listed = (id: string) => kindOf(id).in.map((port) => port.name).filter((name) => !faceInputs(kindOf(id)).has(name) && inputShown(id, name));
+        const listed = (id: string) => kindOf(id).in.map((port) => port.name).filter((name) => !faceInputs(kindOf(id)).has(name) && inputShown(id, name, kindOf(id)));
         for (const id of ['audio.sampler', 'audio.voice', 'audio.soundfont', 'audio.poly', 'audio.string', 'instrument.piano', 'instrument.drums']) expect(listed(id)).toEqual(['notes']);
         expect(listed('audio.recorder')).toEqual(['audio']);
         expect(listed('audio.in')).toEqual([]);
@@ -284,10 +281,11 @@ describe('the Sampler card on an audio.sampler', () => {
         const sampler = kindOf('audio.sampler');
         expect(hiddenInputCount('audio.sampler', ['zone1', 'root1', 'notes'])).toBe(14);
         const wires = sampler.in.map((port) => `wire lfo.value -> a.${port.name}`);
-        const model = { kinds: new Map(KINDS.map((kind) => [kind.id, kind])), patch: docFromLines(['node lfo ctl.lfo', 'node a audio.sampler', 'node b audio.sampler', 'wire lfo.value -> b.notes', ...wires]), layout: docFromLines([]) };
+        const modelOf = (...more: string[]) => ({ kinds: new Map(KINDS.map((kind) => [kind.id, kind])), patch: docFromLines(['node lfo ctl.lfo', 'node a audio.sampler', ...wires, ...more]), layout: docFromLines([]) });
         const auto = new Map<string, { x: number; y: number }>();
-        placeLoose(model, auto);
-        // a and b share a column, a first: b starts below a's sockets and its panel.
+        placeLoose(modelOf(), auto);
+        // What comes later goes under everything: b starts below a's sockets and its panel.
+        placeLoose(modelOf('node b audio.sampler'), auto);
         expect(auto.get('b')!.y - auto.get('a')!.y).toBeGreaterThan(32 * (sampler.in.length - faceInputs(sampler).size) + 560);
     });
 

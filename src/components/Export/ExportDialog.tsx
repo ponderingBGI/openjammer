@@ -136,7 +136,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         void (async () => {
             const session = useCoreRuntime.getState().binding?.session;
             const file = song.made.file ?? (session && (await fileOf(session, song.made.rendered)));
-            const lufs = file instanceof Blob ? await fileLoudness(await file.arrayBuffer(), song.made.rendered) : null;
+            const lufs = file instanceof Blob ? await fileLoudness(await file.arrayBuffer()) : null;
             if (!gone) setLoud({ of: song, lufs });
         })();
         return () => { gone = true; };

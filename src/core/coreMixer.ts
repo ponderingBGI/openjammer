@@ -34,6 +34,7 @@
 
 import { songId, type SongNames } from './coreSongNotes';
 import { holdOf } from './joins';
+import { isKeptFree } from './keptFree';
 import { mixesOf, wayTo } from './faderLast';
 import { BESIDE, MASTER } from './master';
 import { playedBy } from './passes';
@@ -112,7 +113,7 @@ function carriesSound(patch: CoreDoc, from: string, kinds?: ReadonlyMap<string, 
 }
 
 /** {@link carriesSound}, for the output `port` of the node `source`. */
-function outputCarriesSound(patch: CoreDoc, source: string, port: string, kinds?: ReadonlyMap<string, Kind>): boolean {
+export function outputCarriesSound(patch: CoreDoc, source: string, port: string, kinds?: ReadonlyMap<string, Kind>): boolean {
     const kind = patch.nodes.get(source)?.kind;
     if (kind === TRACK_KIND) return port === 'audio';
     const spec = kind ? kinds?.get(kind) : undefined;
@@ -229,7 +230,7 @@ export function sharedOut(patch: CoreDoc, node: string, out: string, kinds?: Rea
 
 function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
     let id = base;
-    for (let n = 2; patch.nodes.has(id) || taken.has(id); n++) id = `${base}-${n}`;
+    for (let n = 2; patch.nodes.has(id) || taken.has(id) || isKeptFree(id); n++) id = `${base}-${n}`;
     taken.add(id);
     return id;
 }

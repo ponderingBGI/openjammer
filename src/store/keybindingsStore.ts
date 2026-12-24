@@ -55,10 +55,10 @@ export const keybindingActions: KeybindingAction[] = [
     ...(inDesktopCore() ? [
         { id: 'file.new', label: 'New Project', category: 'File', defaultBinding: { key: 'n', ctrl: true, shift: true }, scope: 'global' },
         { id: 'file.open', label: 'Open Project Folder', category: 'File', defaultBinding: { key: 'o', ctrl: true, shift: true }, scope: 'global' },
-        // What a pedal that turns pages sends.
-        { id: 'set.next', label: 'Next Song', category: 'File', defaultBinding: { key: 'PageDown' }, scope: 'global' },
-        { id: 'set.back', label: 'Song Before', category: 'File', defaultBinding: { key: 'PageUp' }, scope: 'global' },
     ] satisfies KeybindingAction[] : []),
+    // What a pedal that turns pages sends.
+    { id: 'set.next', label: 'Next Song', category: 'File', defaultBinding: { key: 'PageDown' }, scope: 'global' },
+    { id: 'set.back', label: 'Song Before', category: 'File', defaultBinding: { key: 'PageUp' }, scope: 'global' },
     {
         id: 'file.export',
         label: 'Export Song',
@@ -97,21 +97,21 @@ export const keybindingActions: KeybindingAction[] = [
         category: 'View',
         // Alt is cancellable by Chromium; Ctrl/Cmd +/-/0 are reserved browser zoom.
         defaultBinding: { key: '=', alt: true },
-        scope: 'surface', surface: 'canvas',
+        scope: 'global',
     },
     {
         id: 'view.zoomOut',
         label: 'Zoom Out',
         category: 'View',
         defaultBinding: { key: '-', alt: true },
-        scope: 'surface', surface: 'canvas',
+        scope: 'global',
     },
     {
         id: 'view.resetView',
         label: 'Show Everything',
         category: 'View',
         defaultBinding: { key: '0', alt: true },
-        scope: 'surface', surface: 'canvas',
+        scope: 'global',
     },
     {
         id: 'view.ghostMode',
@@ -148,6 +148,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'window.focusHost', label: 'Return to OpenJammer', category: 'View', defaultBinding: { key: 'F6' }, scope: 'global' },
     { id: 'commandBar.toggle', label: 'Open Command Bar', category: 'View', defaultBinding: { key: 'k', ctrl: true }, scope: 'global' },
     { id: 'panel.library', label: 'Library', category: 'View', defaultBinding: { key: 'b', ctrl: true }, scope: 'global' },
+    { id: 'panel.steps', label: 'History', category: 'View', defaultBinding: { key: 'h' }, scope: 'global' },
     // The character is typed with Shift on every layout that has it there.
     { id: 'panel.help', label: 'Help', category: 'View', defaultBinding: { key: '?', shift: true }, scope: 'global' },
     { id: 'panel.devLog', label: 'Toggle Developer Log', category: 'View', defaultBinding: { key: 'l', ctrl: true, shift: true }, scope: 'global' },

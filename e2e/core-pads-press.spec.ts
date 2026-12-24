@@ -119,9 +119,8 @@ test('pads close the loop of a beat, start the metronome and tap the tempo', asy
     await expect(loop).toHaveAttribute('aria-pressed', 'true');
     await expect(tempo).toHaveText('120');
 
-    // Held long, the metronome opens its count-in: with a pad on it that goes again, and the click stays off.
-    await hold(click, 42, 700);
-    await expect(page.getByRole('menu', { name: 'Count-in' })).toBeHidden();
+    // Held for a pad, the metronome itself does nothing.
+    await hold(click, 42);
     await expect(click).toHaveAttribute('aria-pressed', 'false');
     await pad(42);
     await expect(click).toHaveAttribute('aria-pressed', 'true');

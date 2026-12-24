@@ -120,6 +120,16 @@ fn person() -> Option<PathBuf> {
     Some(PathBuf::from(home))
 }
 
+/// A home that lasts, and what the host may do there.
+#[derive(Clone, Copy)]
+pub struct Lasting<'a> {
+    /// The folder with the homes of all plugins.
+    pub homes: &'a Path,
+    /// The host only looks: it changes nothing in the home, nor in the
+    /// person's folders that are linked into it.
+    pub looks: bool,
+}
+
 /// The home of the plugin in `file`, inside `homes`: the stem of its file
 /// with every character that is not a letter, a digit, `_`, `-` or `.` made
 /// a dash. It is always a folder in `homes`, never `homes` itself or one
@@ -196,10 +206,11 @@ pub fn has_things(homes: &Path, file: &Path) -> bool {
 /// the one in `homes` that lasts, with the person's folders the plugin may
 /// use, or without `homes` one in the host's `scratch` folder, which goes
 /// with it. Comes before the helper's `--`.
-pub fn give(run: &mut Command, file: &Path, scratch: &Path, homes: Option<&Path>) {
+pub fn give(run: &mut Command, file: &Path, scratch: &Path, homes: Option<Lasting>) {
     let throwaway = scratch.join("home");
+    let looks = homes.is_some_and(|homes| homes.looks);
     let lasting = homes.and_then(|homes| {
-        let home = std::path::absolute(home_in(homes, file)).ok()?;
+        let home = std::path::absolute(home_in(homes.homes, file)).ok()?;
         match std::fs::create_dir_all(&home) {
             Ok(()) => Some(home),
             Err(e) => {
@@ -216,8 +227,12 @@ pub fn give(run: &mut Command, file: &Path, scratch: &Path, homes: Option<&Path>
             run.arg("--link").arg(place).arg(real);
         }
     }
+    let word = match looks && lasting.is_some() {
+        true => "--home-read",
+        false => "--home",
+    };
     let home = lasting.unwrap_or(throwaway);
-    run.arg("--home").arg(&home).env("HOME", &home);
+    run.arg(word).arg(&home).env("HOME", &home);
     for name in XDG {
         run.env_remove(name);
     }
@@ -288,6 +303,8 @@ mod tests {
         let homes = dir.join("homes");
         let env = |homes: Option<&Path>| {
             let mut run = Command::new("oj");
+            let looks = false;
+            let homes = homes.map(|homes| Lasting { homes, looks });
             give(&mut run, Path::new("/a/Mine.clap"), &dir, homes);
             run.get_envs()
                 .map(|(k, v)| (k.to_os_string(), v.map(PathBuf::from)))

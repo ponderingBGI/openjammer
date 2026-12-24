@@ -114,7 +114,7 @@ pub fn recover(patch: &Path) -> Vec<String> {
                 };
                 let whole = seconds as u32;
                 said.push(format!(
-                    "problem the recording of {node} was cut short, and its first {}:{:02} are kept",
+                    "problem the recording of node '{node}' was cut short: the first {}:{:02} is kept",
                     whole / 60,
                     whole % 60
                 ));
@@ -183,6 +183,7 @@ mod tests {
         }
         let said = recover(&patch);
         assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].contains("of node 'band/rec' was"), "{said:?}");
         assert!(said[1].starts_with("recorded band/rec blob:"), "{said:?}");
         assert!(said[1].ends_with(":rec.wav 0.050"), "{said:?}");
         let hash = said[1].split(':').nth(1).unwrap();

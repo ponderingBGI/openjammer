@@ -386,6 +386,41 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(second.reduce((most, sample, i) => (i < 400 || i > loop.length - 400 ? most : Math.max(most, Math.abs(sample - loop[i]!))), 0)).toBeLessThan(1e-6);
     });
 
+    it('takes a loop along to another tempo, and its file says how many beats it has', async () => {
+        const patch = 'node osc audio.sine freq=220\nnode song ctl.transport map="tempo 0 120; tempo 8 90"\nnode loop audio.looper dry=0 wet=1\nnode out audio.out\nwire osc.audio -> loop.audio\nwire loop.audio -> out.audio\n';
+        const { engine, hub, session } = await start({ patch });
+        let done = 0;
+        const until = (seconds: number) => {
+            const from = done;
+            for (; done < seconds * RATE; done += 128) engine.block(128);
+            hub.tick(done - from, RATE);
+        };
+        until(0.1);
+        await session.fire('loop.record');
+        until(2.4);
+        await session.fire('loop.stop');
+        until(3);
+        await session.fire('loop.play');
+        await session.watch('loop.loop');
+        const seconds = () => Number(session.values.get('loop.loop'));
+        until(3.9);
+        await expect.poll(seconds).toBeCloseTo(2, 3);
+        until(6);
+        await expect.poll(seconds).toBeCloseTo((4 * 60) / 90, 3);
+        const whole: MadeSound[] = [];
+        const made = new MadeSounds(async (sound) => void whole.push(sound));
+        expect((await session.request('take loop 1')).ok).toBe(true);
+        for (let i = 0; i < 40; i++) {
+            engine.block(128);
+            for (let piece = engine.made(); piece; piece = engine.made()) made.take(piece);
+        }
+        await expect.poll(() => whole.length).toBe(1);
+        // As it was recorded, not as it is played now.
+        const wav = readWav(whole[0]!.bytes);
+        if (typeof wav === 'string') throw new Error(wav);
+        expect([wav.beats, Math.abs(wav.frames - 2 * RATE) < 200]).toEqual([4, true]);
+    });
+
     it('reads a kept song that does not load whole in requests of many, leaving out only the op it refuses', async () => {
         const bundle = await (staged ??= loadBundle('staged:/', 'wobble', files));
         const engine = new WebEngine(bundle.engine);
@@ -456,29 +491,12 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(states.size).toBeGreaterThan(3);
     });
 
-    it('goes back to a snapshot as one edit, keeps it, and tells everyone to read the patch again', async () => {
-        const { engine, hub, session, kept } = await start();
-        const before = snapshotOf(engine);
-        await session.edit(['set osc.level 0']);
-        await session.edit(['layout node osc place x=500 y=500']);
-        let reloaded = 0;
-        session.on('reloaded', () => reloaded++);
-        expect(hub.restore(before.patch, before.layout, before.song)).toBeNull();
-        expect(snapshotOf(engine)).toEqual(before);
-        await expect.poll(() => reloaded).toBe(1);
-        await expect.poll(() => session.patch.nodes.get('osc')?.sets.get('level')).toBe('0.4');
-        // The step back is in the log: a new engine reading it is back too.
-        const again = await bootEngine({ log: readLog(logOf(kept)) }, 'page-d');
-        expect(snapshotOf(again.engine)).toEqual(before);
-    });
-
-    it('refuses every edit and every step back in a project open in another tab', async () => {
-        const { engine, hub, session, kept } = await start(null, { readOnly: true });
+    it('refuses every edit in a project open in another tab', async () => {
+        const { engine, session, kept } = await start(null, { readOnly: true });
         const was = snapshotOf(engine);
         const edit = await session.edit(['set osc.level 0']);
         expect(edit.ok).toBe(false);
         expect(edit.reasons.join(' ')).toMatch(/read only/);
-        expect(hub.restore('', '')).toMatch(/read only/);
         expect(snapshotOf(engine)).toEqual(was);
         expect(kept.slice(1)).toEqual([]);
     });
@@ -538,7 +556,7 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect(lackingOf(again.engine).lacking).toEqual([]);
     });
 
-    it('takes a sample kept for the library, not named by the patch, and lets go of none a version names', async () => {
+    it('takes a sample kept for the library, not named by the patch, and lets go of no such one', async () => {
         let current: WebEngine | null = null;
         const kept = await sounds(() => current);
         const { engine, session } = await start(null, kept.options);
@@ -548,7 +566,7 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect((await session.keepBlob(hash, bytes)).ok).toBe(true);
         expect(kept.world.blobsOf(kept.meta.id).has(hash)).toBe(true);
         expect((await session.blobs())?.map((b) => b.hash)).toEqual([hash]);
-        // Opened again: kept for the library, so not let go though no version names it.
+        // Opened again: kept for the library, so not let go though nothing names it.
         const reopened = new BlobDesk(kept.world.storage, kept.meta.id, true, () => {});
         await reopened.open();
         expect(await reopened.collect([])).toEqual([]);
@@ -681,7 +699,6 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
             remember: () => {},
             lock: async () => true,
         });
-        expect(choice.firstSummary).toBe('Imported');
         const { engine, booted } = await bootEngine(choice.start, 'page-f');
         // What the page cannot run (kinds that reach the network, plugins) is said, the rest runs.
         expect(booted.running).toBe(true);

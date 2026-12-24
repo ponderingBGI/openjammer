@@ -9,7 +9,7 @@ import type { Position } from '../../engine/types';
 /** How finely a cable is walked, in its own pixels. */
 const STEP = 6;
 
-function pointsAlong(path: SVGPathElement): Position[] {
+export function pointsAlong(path: SVGPathElement): Position[] {
     const long = path.getTotalLength();
     const steps = Math.max(1, Math.ceil(long / STEP));
     return Array.from({ length: steps + 1 }, (_, i) => path.getPointAtLength((long * i) / steps));

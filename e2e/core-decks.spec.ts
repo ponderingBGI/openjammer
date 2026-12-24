@@ -62,6 +62,46 @@ async function set(page: Page, songs: Record<string, number>): Promise<void> {
     await expect.poll(() => said(page, `${first}.position`)).toBeGreaterThan(1);
 }
 
+test('a tempo set by hand stays at every Play, and the song on the Decks follows it', async ({ page }) => {
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    expect(await page.evaluate((lines) => (window as unknown as Core).__ojCore.session.edit(lines).then(({ ok }) => ok), [
+        'node clock ctl.transport autoplay=0', 'node song audio.player start=1', 'node decks audio.decks', 'unwire out.audio', 'wire song.audio -> decks.in1', 'wire decks.audio -> out.audio',
+        'layout node clock place x=-900 y=-900', 'layout node decks place x=-900 y=-500', 'layout node song place x=0 y=300',
+    ])).toBe(true);
+    await page.locator('[data-core-song-input="song"]').setInputFiles({ name: 'song.wav', mimeType: 'audio/wav', buffer: madeSong(100, 60, 200) });
+    const deck = node(page, 'song').locator('.song-deck');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await touchPage(page);
+    await hideTimeline(page);
+    const press = node(page, 'song').locator('[data-player-press]');
+    const tempo = async () => Number(/ bpm=(\S+)/.exec((await askEngine(page, 'transport')).join())?.[1]);
+    const plays = async (bpm: number) => {
+        await press.click();
+        await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+        await expect.poll(() => said(page, 'song.position')).toBeGreaterThan(1);
+        expect(await tempo()).toBeCloseTo(bpm, 1);
+    };
+    const stops = async () => {
+        await page.keyboard.press('Space');
+        await expect(deck).toHaveAttribute('data-player-state', 'ready');
+        // The beat with it: Space began a song of its own here, and the next Play waited for its phrase.
+        await expect.poll(async () => (await askEngine(page, 'transport')).join()).toMatch(/ (paused|stopped) /);
+    };
+    // The first song of a set in which nobody chose a tempo brings its own.
+    await plays(100);
+    await stops();
+
+    await page.getByRole('button', { name: /^Tempo 100/ }).click();
+    const field = page.getByRole('spinbutton', { name: 'Tempo in BPM' });
+    await field.fill('120');
+    await field.press('Enter');
+    await expect.poll(tempo).toBe(120);
+    await plays(120);
+    await stops();
+    await plays(120);
+});
+
 test('a pad brings a row in, and its song plays and stops with it, in a page that draws nothing', async ({ page }) => {
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
@@ -184,9 +224,11 @@ test('a beat gives way to a song, in time and without a gap', async ({ page }) =
 
     // Undo in the middle of a change, once it has moved the tempo.
     await pull(9);
-    await expect(rows.nth(1)).toHaveAttribute('data-deck-state', 'coming', { timeout: 30_000 });
+    // Other Decks than those undone, which can still come back.
+    const again = node(page, 'decks2').locator('[data-deck-row]');
+    await expect(again.nth(1)).toHaveAttribute('data-deck-state', 'coming', { timeout: 30_000 });
     await expect.poll(() => said(page, 'clock.bpm'), { timeout: 30_000 }).toBeGreaterThan(120.5);
-    await expect(rows.nth(1)).toHaveAttribute('data-deck-state', 'coming');
+    await expect(again.nth(1)).toHaveAttribute('data-deck-state', 'coming');
     await alone();
     // Nothing of the change that was called off comes after it.
     await page.waitForTimeout(1500);
@@ -219,6 +261,11 @@ test('the button of a song on a row brings the row in, both cards say so, and a 
     await press();
     await expect(deck).toHaveAttribute('data-player-state', 'ready');
     await expect(row).toHaveAttribute('data-deck-state', 'front');
+    // Its row begins it too, though it is in front already.
+    await row.locator('.deck-rows__press').click();
+    await expect(deck).toHaveAttribute('data-player-state', 'playing');
+    await press();
+    await expect(deck).toHaveAttribute('data-player-state', 'ready');
 
     await editsSaved(page);
     await page.reload();
@@ -296,6 +343,91 @@ test('a song called again while it is being put to rest is heard, however late t
     await expect.poll(() => said(page, 'decks.coming')).toBe(1);
     await expect.poll(() => said(page, 'decks.front'), { timeout: 20_000 }).toBe(1);
     expect(await said(page, 'two.playing')).toBe(1);
+});
+
+test('a song called again in the moment it is put to rest is heard, before the Decks says it was called', async ({ page }) => {
+    test.setTimeout(120_000);
+    await set(page, { one: 176, two: 180 });
+    // The engine says where the song is just when it is called.
+    await page.evaluate(() => {
+        const { session } = (window as unknown as { __ojCore: { session: { watch(ref: string): Promise<unknown>; fire(ref: string, value?: number): Promise<unknown> } } }).__ojCore;
+        const [watch, fire] = [session.watch.bind(session), session.fire.bind(session)];
+        const held = ((window as unknown as { __held: (() => void)[] }).__held = [] as (() => void)[]);
+        session.watch = async (ref) => {
+            const answer = await watch(ref);
+            if (ref === 'two.position') await new Promise<void>((resolve) => { held.push(resolve); });
+            return answer;
+        };
+        // A stop that comes then reaches it in one block with the play that follows from what the Decks says.
+        let [called, stop] = [false, false];
+        session.fire = (ref, value) => {
+            if (ref === 'two.stop' && called) {
+                stop = true;
+                return Promise.resolve({ ok: true, lines: [], reasons: [] });
+            }
+            if (ref === 'two.play' && stop) void fire('two.stop');
+            const answer = fire(ref, value);
+            if (ref === 'two.play' && held.length) called = true;
+            if (ref === 'two.play') for (const answered of held.splice(0)) answered();
+            return answer;
+        };
+    });
+    const asked = () => page.evaluate(() => (window as unknown as { __held: unknown[] }).__held.length);
+    await bring(page, 'two');
+    await expect.poll(() => said(page, 'decks.coming'), { timeout: 20_000 }).toBe(1);
+    await node(page, 'two').locator('[data-player-press]').click();
+    await expect.poll(() => said(page, 'decks.coming')).toBe(0);
+    await expect.poll(asked).toBeGreaterThan(0);
+    await node(page, 'two').locator('[data-player-press]').click();
+    await expect.poll(() => said(page, 'decks.front'), { timeout: 20_000 }).toBe(1);
+    expect(await said(page, 'two.playing')).toBe(1);
+});
+
+test('a song called, called off and taken back by an undo in one breath does not play on', async ({ page }) => {
+    test.setTimeout(120_000);
+    await set(page, { one: 176, two: 180 });
+    const press = node(page, 'two').locator('[data-player-press]');
+    await bring(page, 'two');
+    await expect.poll(async () => (await said(page, 'decks.waiting')) || (await said(page, 'decks.coming')), { intervals: [20] }).toBe(1);
+    await press.click();
+    await expect.poll(async () => (await said(page, 'decks.waiting')) || (await said(page, 'decks.coming')), { intervals: [20] }).toBe(0);
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await askEngine(page, 'patch')).some((line) => line.includes('two.audio -> decks'))).toBe(false);
+    // Longer than a phrase, on which it would begin.
+    await page.waitForTimeout(3000);
+    expect(await said(page, 'two.playing')).toBe(0);
+    expect(await said(page, 'decks.front')).toBe(2);
+    expect(await said(page, 'one.playing')).toBe(1);
+});
+
+test('the song before comes back on its own beat on a page that hears late where the beat is', async ({ page }) => {
+    test.setTimeout(120_000);
+    await set(page, { one: 176, two: 180 });
+    const ahead = async () => {
+        const [at, beat] = [await said(page, 'one.position'), await said(page, 'clock.position')];
+        return beat - (at * 176) / 60;
+    };
+    const was = await ahead();
+    await bring(page, 'two');
+    await expect.poll(() => said(page, 'decks.front'), { timeout: 20_000 }).toBe(1);
+    await expect.poll(() => said(page, 'one.playing')).toBe(0);
+    // It is asked before the middle of a beat, and heard after it, when the next one is the nearest.
+    await page.evaluate(() => {
+        const { session } = (window as unknown as { __ojCore: { session: { transport(what: string, node: string): Promise<{ lines: { rest: string }[] }> } } }).__ojCore;
+        const transport = session.transport.bind(session);
+        session.transport = async (what, node) => {
+            let answer = await transport(what, node);
+            if (what) return answer;
+            const part = () => Number(/ position=(\S+)/.exec(answer.lines[0]!.rest)![1]) % 1;
+            while (part() < 0.2 || part() > 0.36) answer = await transport(what, node);
+            await new Promise((resolve) => { setTimeout(resolve, ((0.62 - part()) * 60_000) / 176); });
+            return answer;
+        };
+    });
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => said(page, 'decks.front')).toBe(2);
+    expect(await said(page, 'one.playing')).toBe(1);
+    expect(Math.abs((await ahead()) - was)).toBeLessThan(0.5);
 });
 
 test('undo and redo as fast as a hand goes leave the right song playing, and none where none played', async ({ page }) => {

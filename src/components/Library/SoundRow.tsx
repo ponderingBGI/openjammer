@@ -21,11 +21,16 @@ const FLAT = `M0 11.4H${WAVE.width}V12.6H0Z`;
 /** A sound this long is judged by its middle too: a press along its wave starts there. In seconds. */
 const LONG = 10;
 
+/** Into the card that waits. */
+const INTO = <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M8 2v7.5M4.8 6.6 8 9.8l3.2-3.2M2.5 10v3.5h11V10" /></svg>;
+
 interface SoundRowProps {
     session: CoreSession;
     row: ShelfRow;
     current: boolean;
     chosen: boolean;
+    /** The name of a card that waits for a sound, on the row it would get. */
+    into: string | null;
     /** Said in place of its length: why it stays, or why it is not heard. */
     said: string | null;
     style: CSSProperties;
@@ -37,7 +42,7 @@ interface SoundRowProps {
     onKeep: (row: ShelfRow) => void;
 }
 
-export const SoundRow = memo(function SoundRow({ session, row, current, chosen, said, style, onPress, onUse, onHold, onKeep }: SoundRowProps) {
+export const SoundRow = memo(function SoundRow({ session, row, current, chosen, into, said, style, onPress, onUse, onHold, onKeep }: SoundRowProps) {
     const { kept, file, web, licence, lacks } = row;
     const missing = kept?.blob.where === 'missing';
     const hash = missing ? undefined : kept?.blob.hash;
@@ -108,6 +113,10 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
                     {row.bpm && <span className="sound-row__tempo" aria-label={`${Math.round(row.bpm)} BPM`}>{Math.round(row.bpm)}</span>}
                     {row.key && <span className="sound-row__key">{row.key}</span>}
                     <span className="sound-row__length">{seconds ? (seconds < 60 ? formatSampleDuration(seconds) : formatClock(seconds)) : null}</span>
+                    {into && <IconButton className="sound-row__into" tabIndex={-1} label={`Into ${into}`} icon={INTO} onClick={(event) => {
+                        event.stopPropagation();
+                        onUse(row);
+                    }} />}
                     {web && <IconButton className="sound-row__keep" tabIndex={-1} label={`Keep ${row.name}`} hint={HINTS.freeSongKeep} disabled={here !== undefined} icon={<IconDownload size={15} />} onClick={(event) => { event.stopPropagation(); onKeep(row); }} onDoubleClick={(event) => event.stopPropagation()} />}
                 </>}
     </ListRow>;

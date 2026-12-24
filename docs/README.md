@@ -20,6 +20,7 @@
 ## The interface
 
 - [shell.md](shell.md): the app around the canvas.
+- [history.md](history.md): every step of a project, and going back to any of them.
 - [node-standards.md](node-standards.md): the face of a node.
 - [bundled-cables.md](bundled-cables.md): several wires drawn as one.
 - [timeline.md](timeline.md): the song.

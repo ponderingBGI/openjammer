@@ -12,6 +12,7 @@ import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
+import { openSongs } from '../Songs/door';
 import { attachTouch } from './touch';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
@@ -35,13 +36,15 @@ import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
 import { farness } from './farness';
-import { drawnSize } from './levelBounds';
+import { drawnSizes } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
+import { zoomBy } from './zoomBy';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import { cardsDrawn, waysAround, type CableRun, type CableWay, type WaysFound } from './cableWays';
 import type { CableFeed } from './cableSignal';
 import { stepBack } from './cardRoom';
+import { useIntoCable } from './intoCable';
 import { leanWhileCarried, tilt, useLean } from './leanIn';
 import { feelPresses } from './pressed';
 import { stepAside } from './stepAside';
@@ -60,6 +63,7 @@ import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 /** A take dragged out of a Picture card (`core/corePhotos.ts`, where it is made). */
 const TAKE_DRAG_TYPE = 'application/x-oj-take';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { useSteps } from '../../steps/view';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { whenKept } from '../../core/keptDrag';
@@ -156,7 +160,6 @@ export function NodeCanvas() {
     const setPanning = useCanvasStore((s) => s.setPanning);
     const setDragging = useCanvasStore((s) => s.setDragging);
     const panBy = useCanvasStore((s) => s.panBy);
-    const zoomTo = useCanvasStore((s) => s.zoomTo);
     const screenToCanvas = useCanvasStore((s) => s.screenToCanvas);
     const isConnecting = useCanvasStore((s) => s.isConnecting);
     const connectingFrom = useCanvasStore((s) => s.connectingFrom);
@@ -416,7 +419,7 @@ export function NodeCanvas() {
                     y: Math.min(newBox.startY, newBox.currentY),
                     width: Math.abs(width),
                     height: Math.abs(height)
-                }, drawnSize);
+                }, drawnSizes());
             }
         }
     }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, isConnecting, connectingFrom, collabActive, publishCursor, zoom]);
@@ -495,7 +498,7 @@ export function NodeCanvas() {
                     y: rect.minY,
                     width: Math.abs(width),
                     height: Math.abs(height)
-                }, drawnSize);
+                }, drawnSizes());
             }
 
             setSelectionBox(null);
@@ -591,7 +594,7 @@ export function NodeCanvas() {
             // As much as the fingers moved; a notch of a wheel is one tenth.
             const factor = Math.exp(-Math.max(-10, Math.min(10, data.deltaY)) / 100);
             if (pinchThrough(factor, data.target)) return;
-            zoomTo(zoom * factor, {
+            zoomBy(factor, {
                 x: data.clientX - liveRect.left,
                 y: data.clientY - liveRect.top,
             });
@@ -601,7 +604,7 @@ export function NodeCanvas() {
         // Two-finger trackpad pan - pans in all directions (horizontal, vertical, diagonal)
         // This allows natural panning with two fingers on laptop trackpads
         panBy({ x: -data.deltaX, y: -data.deltaY });
-    }, [zoom, zoomTo, panBy, refreshCanvasRect]);
+    }, [panBy, refreshCanvasRect]);
 
     // Attach scroll capture to canvas
     const { ref: scrollCaptureRef } = useScrollCapture<HTMLDivElement>({
@@ -653,8 +656,8 @@ export function NodeCanvas() {
                     return;
                 }
 
-                // Priority 5: the library, if it is open, then the help panel
-                if (taken) return;
+                // Priority 5: the line of steps, the library, whichever is open, then the help panel
+                if (taken || useSteps.getState().stepOut()) return;
                 if (useCoreLibraryPanel.getState().open) useCoreLibraryPanel.getState().close();
                 else if (getHintState().explain) window.dispatchEvent(new CustomEvent('openjammer:toggle-help'));
                 return;
@@ -738,7 +741,8 @@ export function NodeCanvas() {
                     exitToParent();
                     return;
                 }
-                // At the root there is nowhere to go, silently.
+                // One step further back is all the songs.
+                openSongs();
                 e.preventDefault();
                 return;
             }
@@ -792,11 +796,7 @@ export function NodeCanvas() {
 
             if (actionId === 'view.zoomIn' || actionId === 'view.zoomOut') {
                 e.preventDefault();
-                const state = useCanvasStore.getState();
-                state.zoomTo(state.zoom * (actionId === 'view.zoomIn' ? 1.1 : 0.9), {
-                    x: state.canvasRect.width / 2,
-                    y: state.canvasRect.height / 2,
-                });
+                zoomBy(actionId === 'view.zoomIn' ? 1.1 : 0.9);
                 return;
             }
 
@@ -935,23 +935,21 @@ export function NodeCanvas() {
             'canvas.escape', 'canvas.tools', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',
-            'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup', 'view.zoomIn', 'view.zoomOut', 'view.resetView',
+            'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup',
         ];
-        const unregister = registerBindingSet({
-            id: 'node-canvas',
-            scope: 'surface',
-            surface: 'canvas',
-            entries: [
-                ...actions.map((actionId) => ({
-                    actionId,
-                    run: (event: KeyboardEvent) => {
-                        handleKeyDown(event, actionId);
-                        return event.defaultPrevented;
-                    },
-                })),
-            ],
-        });
-        return unregister;
+        const answers = (ids: readonly string[]) => ids.map((actionId) => ({
+            actionId,
+            run: (event: KeyboardEvent) => {
+                handleKeyDown(event, actionId);
+                return event.defaultPrevented;
+            },
+        }));
+        const unregister = [
+            registerBindingSet({ id: 'node-canvas', scope: 'surface', surface: 'canvas', entries: answers(actions) }),
+            // The canvas is there beside whatever has the keys: from the timeline it is seen whole as well.
+            registerBindingSet({ id: 'node-canvas-view', scope: 'global', entries: answers(['view.zoomIn', 'view.zoomOut', 'view.resetView']) }),
+        ];
+        return () => unregister.forEach((off) => off());
         // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
     }, [toggleGhostMode, startConnecting, exitToParent, allNodes, currentViewNodeId, openRing]);
 
@@ -1350,13 +1348,24 @@ export function NodeCanvas() {
         // At once: a press may follow in the same frame.
         if (nearest !== undefined && nearest !== raised) flushSync(() => setRaised(nearest));
     }, [raised]);
+    // A cable under an effect in the hand parts, and runs through it (`intoCable.ts`).
+    const into = useIntoCable((s) => s.into);
+    const renderParted = () => {
+        if (!into) return null;
+        // What goes into the card is seen behind it as well: it will, once this is let go.
+        const { card, wire } = into;
+        return ([[wire.sourceNodeId, wire.sourcePortId, card, into.input], [card, into.output, wire.targetNodeId, wire.targetPortId]] as const).map(([from, output, to, input]) => {
+            const [start, end] = [getPortPosition(from, output), getPortPosition(to, input)];
+            return start && end && <LiveCable key={to} temp start={start} end={end} kind={wire.type} feeds={feedsOf([wire], start, end)} />;
+        });
+    };
     const renderCables = () => {
         const all = cableLayout
             ? [...cableLayout.single.map((wire) => ({ key: wire.id, drawn: renderConnection(wire) })), ...cableLayout.ropes.map((rope) => ({ key: rope.key, drawn: renderRope(rope) }))]
             : Array.from(connections.values(), (wire) => ({ key: wire.id, drawn: renderConnection(wire) }));
         const top = raised === null ? -1 : all.findIndex(({ key }) => key === raised);
         if (top >= 0) all.push(...all.splice(top, 1));
-        return all.map(({ key, drawn }) => drawn && <g key={key} data-cable={key}>{drawn}</g>);
+        return all.map(({ key, drawn }) => drawn && <g key={key} data-cable={key} className={into?.cable === key ? 'is-parted' : undefined}>{drawn}</g>);
     };
 
     // The bundle in hand: from its sockets (a cable being moved) or its handle, to the pointer.
@@ -1790,6 +1799,7 @@ export function NodeCanvas() {
                             {renderTempConnection()}
                             {renderBundleInHand()}
                             {renderReach()}
+                            {renderParted()}
                             {loose && <LooseCable key={`${[...loose.ids].join()} ${loose.end.x} ${loose.end.y}`} start={loose.start} end={loose.end} kind={loose.kind} onGone={() => setLoose(null)} />}
                         </svg>
                     </div>

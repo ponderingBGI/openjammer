@@ -145,10 +145,11 @@ clip yet it begins at the first bar, at its own tempo and meter, with every chan
 other it goes where it was let go, the notes on that song's beat and the sounds at their own speed. A
 sound that was stretched to the tempo there follows it here too, and the line of a clip's gain comes
 along. All of it is one step of undo.
-What stays behind is said on the timeline: a sound that was stretched more in one place than in
+What stays behind is listed beside the song, each missing sound by its name and with why: a sound that was stretched more in one place than in
 another is stretched evenly, one that is played at two paces keeps the one most of it has,
 and a sound that is not in the file is missing. Plugins,
-sends, the clip launcher and tracks with nothing on them are left out. Pro Tools does not write a
+sends, the clip launcher and tracks with nothing on them are left out; an empty track that somebody
+named is listed too. Pro Tools does not write a
 format others read: bring its songs as one sound file per track and a MIDI file.
 
 A set of Live (`src/song/files/readLiveSet.ts`) is said again as a DAWproject and read as one, so both
@@ -254,7 +255,7 @@ line says.
 
 ### An old project's song (on the core)
 
-File, Import Workflow brings an old project's song into the song beside the patch
+"Bring in an old project" in the field brings an old project's song into the song beside the patch
 (`src/core/importOldSong.ts`), in the same step of undo as its nodes. Each track becomes a
 `timeline.track` node with its name, colour, order, mute, solo, gain and pan; its instrument
 takes the track's notes, and its sound goes through a strip of its own (`audio.pan` into
@@ -312,6 +313,10 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
   tempo that was set, or to 105. The song goes on from where the hand is, however long the engine
   took. More than two seconds after the last stroke L is no beat: the loop is laid down in whole bars
   of the song's tempo, and nothing starts by itself. All of it is one step of undo.
+- **What the keys play at once is kept at once.** Each instrument under the keys gets what it was heard
+  playing: both of a layer the same notes, each hand of a split keyboard its own (`playedFrom` in
+  `src/song/beginSong.ts`). They go to one place, also where only one of their lanes is full there, and
+  `Enter` keeps them all as one step of undo.
 - **What a looper records is the looper's.** Played while a looper behind the instrument records, it
   is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
   would be heard twice. A press or `Enter` still makes it a clip.
@@ -370,7 +375,13 @@ the lane of the microphone, an `audio.in`.
   and the voice in the song go through one mix and the same effects. A microphone that was wired to
   nothing heard is not heard live either, since in a room with its speakers it would howl.
   **Hear yourself** on its opened card turns that on.
-- A microphone that hears the speakers draws the song as ink. Headphones keep it to the voice.
+- **A microphone that hears the loudspeakers does not put the song into the song.** What it hears is
+  drawn, but Play and a loop's next round leave out a phrase that is only the song again
+  (`src/song/songAgain.ts`). It finds how the room changes the song and how late it comes back, from
+  the sound alone, and looks at what is left over: a voice, also one that sings the same line as an
+  instrument. Where that can't be told, as when the sound broke off on a busy computer, the phrase is
+  kept. A press, `Enter` and Record keep anything.
+  What is sung over the loudspeakers has the song in it; headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed. With none armed by hand, a take goes where the
@@ -720,7 +731,8 @@ reported in the transport status and in the next `describe_arrangement` result.
   round is there and any of its notes can be taken: what is done to one is done in all, a note that
   leaves at the end comes in at the start, and what is played over it joins the round. For a fill,
   split the clip: what is cut off a loop gets notes of its own.
-- Move is Slide by default (BC-09); Ripple is explicit (BC-10). Trim and split preserve
+- Move is Slide by default (BC-09); Ripple is explicit (BC-10): what comes later on the clip's track goes
+  along in time and stays on that track, also when the clip itself is pulled to another. Trim and split preserve
   source-window meaning (BC-17/20); slip moves content under the clip (BC-19).
 - Nudge is grid-aware (BC-21). Object and range selection are exclusive (BC-23), and
   range delete/split preserve material outside the range (BC-25).
@@ -1095,6 +1107,7 @@ one that would come out of the speaker as it is sung is not opened by it. In the
 take is what the ink heard (`docs/browser-core.md`, "Recording"): it is on the beat it was sung on,
 with the way through the sound card taken off, and a breath or a pickup before the first beat is in
 its lead, where the clip's edge finds it. All of it is kept from there to Stop, however quiet.
+Sung again over the same bars it is the next take, a layer above, as the engine makes one.
 
 ### Choosing the best take
 
@@ -1108,7 +1121,8 @@ nothing new.
   for where the chosen clips lie. A stretch stays chosen, and in place of a clip the one that is
   heard now is, so the keys go on while a loop plays and the ring is that of a clip. Chosen
   tracks go together: the microphones of one drum kit. Sounds that are heard at once become takes
-  this way, one heard after the other.
+  this way, one heard after the other. The passes of one loop go as far as the longest of them, also when the
+  last was stopped early: behind a shorter one, what was heard there before goes on.
 - **The badge** at the end of a clip says which take of how many it is. Press it (or the ring, down and left) and
   the takes lie open under the lane, the oldest first: swipe over one and it is heard there, press
   one and it is heard as far as the choice under the hand reaches. What is not heard is veiled.
@@ -1160,7 +1174,7 @@ batch of the same operations the interface uses: track and clip edits, grid and 
 editing, notes, mixer and automation, loop and punch, and recording controls.
 `addMarker { atTick, name? }` is the marker operation shared with Ctrl+M and ruler
 double-click. One bad operation lands none of the batch, and a batch is one Ctrl+Z step.
-`export_song` renders the song as File, Export does.
+`export_song` renders the song as Export does.
 
 ## Honest gaps
 

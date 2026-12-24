@@ -5,8 +5,8 @@
  */
 
 import { PEDAL, readDoes, writeDoes } from '../midi/does';
-import { entryFor, isMappedOutput, joined, outputsOf, readMap, writeMap, type Entry } from '../midi/controls';
-import { controlName, hasDrumPads, nameMatches, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
+import { entryFor, isMappedOutput, joined, mapBack, outputsOf, outputWithoutMap, readMap, writeMap, type Entry } from '../midi/controls';
+import { controlName, hasDrumPads, nameMatches, portNamed, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
 import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage';
 import { inputNameFor } from './cables';
@@ -17,9 +17,10 @@ import { dialOf, holdOf, jointsOf, patchAfter, tidyLines } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
 import { DRAWBARS } from './kindPorts';
 import { folded, panelDraws, pictured } from './liveFaces';
+import { heardThrough } from './master';
 import { isSwitch } from './passes';
 import { playedByHand } from './playedByHand';
-import { addNodeLines, connectLines, moveLines, nodeSize, numberOf, positionOf, type CoreModel, type CoreOverlay } from './projection';
+import { addNodeLines, connectLines, freeId, moveLines, nodeSize, numberOf, positionOf, type CoreModel, type CoreOverlay } from './projection';
 import { applyOp, cloneDoc, formatNumber, parseConst, parseOp, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 
 const MIDI = 'midi.in';
@@ -158,7 +159,7 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
     return lines;
 }
 
-/** The lines by which a control lets go of all it turns or presses with a cable, each where it stood, if that was kept, but for what goes `to` it next. */
+/** The lines by which a control lets go of all it turns, plays or presses with a cable, each where it stood, if that was kept, but for what goes `to` it next. */
 export function letGo(model: CoreModel, id: string, source: string, to?: string): string[] {
     const map = readMap(textOf(model, id, 'map'));
     const joints = jointsOf(model.patch);
@@ -174,6 +175,9 @@ export function letGo(model: CoreModel, id: string, source: string, to?: string)
         }
         map.delete(output);
     }
+    // A wheel that turns a dial no longer moves what is played as well.
+    const played = outputWithoutMap(source);
+    for (const [input, from] of model.patch.wires) if (from === `${id}.${played}` && input !== to) lines.push(`unwire ${input}`);
     return lines.length ? [...lines, ...tidyLines(model.patch, lines), `set ${id}.map ${quoteText(writeMap(map))}`] : [];
 }
 
@@ -210,11 +214,11 @@ function playedFrom(model: CoreModel, id: string): string[] {
     return [...played];
 }
 
-/** Wires from a device's pitch wheel and pedal to what it plays, where nothing else is wired. */
+/** Wires from a device's wheels and pedal to what it plays, where nothing else is wired. */
 function bendLines(model: CoreModel, id: string, targets = playedFrom(model, id)): string[] {
     return targets.flatMap((target) => {
         const inputs = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '')?.in ?? [];
-        return ['bend', 'sustain'].flatMap((output) => {
+        return ['bend', 'sustain', 'wheel'].flatMap((output) => {
             const input = inputNameFor(output, inputs);
             return inputs.some((port) => port.name === input) && !model.patch.wires.has(`${target}.${input}`) ? [`wire ${id}.${output} -> ${target}.${input}`] : [];
         });
@@ -224,9 +228,10 @@ function bendLines(model: CoreModel, id: string, targets = playedFrom(model, id)
 /** An input of the computer: its number, as the engine lists it, and its name. */
 export interface MidiInput { n: number; name: string }
 
-/** The input of the computer a name chooses, as the engine does (`named`): the whole name first, then a part of it. */
+/** The input of the computer a name chooses, as the engine does. */
 export function inputNamed(inputs: readonly MidiInput[], name: string): MidiInput | undefined {
-    return inputs.find((input) => input.name.toLowerCase() === name.trim().toLowerCase()) ?? inputs.find((input) => nameMatches(name, input.name));
+    const port = portNamed(name, inputs.map((input) => input.name));
+    return inputs.find((input) => input.name === port);
 }
 
 /** The `midi.in` nodes at the top of the patch that hear the computer's input `n`, on `channel` (1 to 16). */
@@ -249,6 +254,44 @@ export function takeDials(model: CoreModel, id: string, face: Pick<Face, 'contro
     return plays.length === 1 ? dialLines(model, id, readMap(textOf(model, id, 'map')), face, plays[0]!) : [];
 }
 
+/**
+ * A device's knobs and faders go on with its keys, from the instruments `left`
+ * to another: only those the app gave them. What somebody gave a knob to by
+ * hand it goes on turning, and each dial that is let go of stays where it is.
+ */
+export function dialsAlong(model: CoreModel, id: string, face: Pick<Face, 'controls' | 'guessed'>, left: ReadonlySet<string>, to: string): string[] {
+    const written = textOf(model, id, 'map');
+    const map = readMap(written);
+    const lines: string[] = [];
+    for (const [input, from] of model.patch.wires) {
+        const [node, output] = splitRef(from);
+        const entry = node === id ? map.get(output) : undefined;
+        const dial = dialOf(model.patch, input);
+        if (!entry || entry.byHand || !left.has(splitRef(dial)[0])) continue;
+        lines.push(`unwire ${input}`, ...(entry.start === null ? [] : [`set ${dial} ${formatNumber(entry.start)}`]));
+    }
+    const now = { ...model, patch: patchAfter(model.patch, lines) };
+    for (const [output, { byHand }] of [...map]) if (!byHand && !reads(now, `${id}.${output}`)) map.delete(output);
+    const taken = dialLines(now, id, map, face, to);
+    return [...lines, ...(taken.length || writeMap(map) === written ? taken : [`set ${id}.map ${quoteText(writeMap(map))}`])];
+}
+
+/** The lines of a step back, its maps with what became of their other controls since: `after` is what the step did (`mapBack`). */
+export function mapsBack(patch: CoreDoc, lines: readonly string[], after: readonly string[]): string[] {
+    const mapIn = (line: string) => {
+        const op = /^set \S+\.map /.test(line) ? parseOp(line) : null;
+        const value = op?.op === 'set' ? parseConst(op.value) : null;
+        return op?.op === 'set' && value?.type === 'text' ? { ref: op.ref, text: value.value } : null;
+    };
+    return lines.map((line) => {
+        const back = mapIn(line);
+        const node = back && splitRef(back.ref)[0];
+        if (!back || !node || patch.nodes.get(node)?.kind !== MIDI) return line;
+        const left = after.map(mapIn).filter((one) => one?.ref === back.ref).at(-1);
+        return left ? `set ${back.ref} ${quoteText(mapBack(textOf({ patch }, node, 'map'), left.text, back.text))}` : line;
+    });
+}
+
 /** Whether a kind is played: notes go into it. */
 const played = (kind: Kind | undefined) => kind?.in.some((port) => port.name === 'notes' && port.flow === 'event') ?? false;
 
@@ -258,7 +301,7 @@ const AROUND = { width: 30, height: 112 };
 const BARE = { width: 0, height: 0 };
 
 /** The size of a device's card. */
-function cardOf(face: Face | null): { width: number; height: number } {
+export function cardOf(face: Face | null): { width: number; height: number } {
     const drawn = face ? drawnSize(face) : { width: 272, height: 72 };
     const around = face?.look ? BARE : AROUND;
     return { width: drawn.width + around.width, height: drawn.height + around.height };
@@ -340,22 +383,30 @@ function swapLines(model: CoreModel, id: string, was: readonly Control[], has: r
 const SYNTH = 'instrument.synth';
 const SPEAKER = 'audio.out';
 
-/** The lines that give the keyboard `id` a synth to play and a speaker, where the canvas holds nothing but a speaker at most. */
-function firstSynth(model: CoreModel, overlay: CoreOverlay, id: string, own: { width: number; height: number }, face: Pick<Face, 'controls' | 'guessed'>, reserved: ReadonlySet<string>): string[] {
+/**
+ * The device `name` with a synth of its own, where there is nothing for it to
+ * play: heard at the speaker there is, or at a new one on an empty canvas.
+ * Null where nothing makes a sound at all, for pictures want no synth.
+ */
+function withSynth(model: CoreModel, overlay: CoreOverlay, name: string, face: Pick<Face, 'controls' | 'guessed'>, own: { width: number; height: number }, reserved: ReadonlySet<string>, known: Known): { node: string; lines: string[] } | null {
     const hidden = backstage(model.patch);
     const cards = [...model.patch.nodes].filter(([node, { kind }]) => !hidden.has(node) && kind !== TRACK_KIND && kind !== TRANSPORT_KIND);
-    const [speaker, ...more] = cards.filter(([, { kind }]) => kind === SPEAKER).map(([node]) => node);
-    if (more.length || cards.length > (speaker ? 1 : 0) || !model.kinds.has(SYNTH) || !model.kinds.has(SPEAKER)) return [];
-    // The device stands left of the speaker, if there is one: the synth goes between them, and the speaker makes room.
+    const speaker = cards.find(([, { kind }]) => kind === SPEAKER)?.[0];
+    if ((cards.length && !speaker) || !model.kinds.has(SYNTH) || !model.kinds.has(SPEAKER)) return null;
+    const id = freeId(model, MIDI, reserved);
     const taken = new Set([...reserved, id]);
-    const at = speaker ? positionOf(model, overlay, speaker) : { x: own.width + 90, y: Math.max(0, own.height - cardOf(null).height) / 2 };
+    // With the speaker alone on the canvas the synth takes its place, and it makes room.
+    const alone = cards.length <= 1;
+    const size = nodeSize(model, SYNTH, '');
+    const at = speaker === undefined ? { x: own.width + 90, y: Math.max(0, own.height - cardOf(null).height) / 2 } : alone ? positionOf(model, overlay, speaker) : placeBeside(model, overlay, size, speaker, known);
+    const beyond = { x: at.x + size.width + 90, y: at.y };
     const synth = addNodeLines(model, SYNTH, at, new Map(), taken);
-    const beyond = { x: at.x + nodeSize(model, SYNTH, synth.id).width + 90, y: at.y };
-    const out = speaker ? { id: speaker, lines: moveLines(model, overlay, new Map([[speaker, beyond]])) } : addNodeLines(model, SPEAKER, beyond, new Map(), taken);
-    const patch = cloneDoc(model.patch);
-    for (const line of [`node ${id} ${MIDI}`, ...synth.lines, ...out.lines]) if (!line.startsWith('layout ')) applyOp(patch, parseOp(line)!);
-    const now = { ...model, patch };
-    return [...synth.lines, ...out.lines, `wire ${id}.notes -> ${synth.id}.notes`, ...connectLines(now, `${synth.id}.audio`, `${out.id}.audio`, taken), ...bendLines(now, id, [synth.id]), ...dialLines(now, id, new Map(), face, synth.id)];
+    const out = speaker === undefined ? addNodeLines(model, SPEAKER, beyond, new Map(), taken) : { id: speaker, lines: moveLines(model, overlay, new Map(alone ? [[speaker, beyond]] : [])) };
+    const cardsNow = [...synth.lines, ...out.lines];
+    const placed = { ...overlay, positions: new Map([...overlay.positions, [synth.id, at], ...(alone ? [[out.id, beyond] as const] : [])]) };
+    const device = addNodeLines(model, MIDI, placeBeside({ ...model, patch: patchAfter(model.patch, cardsNow) }, placed, own, synth.id, known), new Map(), reserved, new Map([['name', name]]));
+    const now = { ...model, patch: patchAfter(model.patch, [...cardsNow, ...device.lines]) };
+    return { node: id, lines: [...cardsNow, ...device.lines, `wire ${id}.notes -> ${synth.id}.notes`, ...connectLines(now, `${synth.id}.audio`, heardThrough(now.patch, out.id), taken), ...bendLines(now, id, [synth.id]), ...dialLines(now, id, new Map(), face, synth.id)] };
 }
 
 /** What is known of the device each `midi.in` hears, and whether it is `gone`: not plugged in. */
@@ -366,8 +417,8 @@ export type Known = ReadonlyMap<string, { face: Face | null; gone: boolean }>;
  * null when a node hears it already.
  *
  * 1. A `midi.in` that hears whatever there is becomes this device.
- * 2. The Keyboard card gives it its seat when it is all that plays: the card
- *    stays where it is and its cables stay in.
+ * 2. The Keyboard card gives it its seat when it is all that plays, and plays
+ *    something: the card stays where it is and its cables stay in.
  * 3. With no instrument free, it takes the place of a device that is gone
  *    (`known`), and its controls turn what that one's turned.
  * 4. Else it gets a card of its own, beside the chosen instrument or the first
@@ -376,23 +427,24 @@ export type Known = ReadonlyMap<string, { face: Face | null; gone: boolean }>;
  *    instrument or its track.
  * 5. With every instrument played already, that card plays the chosen one or
  *    the first together with what plays it, and takes the dials still free.
- * 6. On an empty canvas a keyboard brings the synth a new project starts with,
- *    and the speaker where there is none, or it would play for nobody.
+ * 6. With nothing it could play, a keyboard brings the synth a new project
+ *    starts with, and on an empty canvas the speaker too, or it would play for
+ *    nobody. What no one knows is a keyboard when a key of it came (`byKey`).
  *
  * Its drum pads play the one drum kit nothing plays (`drumPads.ts`).
  *
  * Its knobs and faders take the dials of what it plays, each at the value it
  * has, so nothing sounds different until one is turned.
  */
-export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known = new Map()): { node: string; lines: string[] } | null {
-    const came = placedLines(model, overlay, name, face, chosen, reserved, known);
+export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known = new Map(), byKey = false): { node: string; lines: string[] } | null {
+    const came = placedLines(model, overlay, name, face, chosen, reserved, known, byKey);
     if (!came) return came;
     const lines = [...came.lines, ...doesLine(model, came.node, face, known.get(came.node)?.face)];
     if (!hasDrumPads(face?.controls ?? [])) return { ...came, lines };
     return { ...came, lines: [...lines, ...padLines({ patch: patchAfter(model.patch, lines) }, came.node)] };
 }
 
-function placedLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known): { node: string; lines: string[] } | null {
+function placedLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known, byKey: boolean): { node: string; lines: string[] } | null {
     const nodes = [...model.patch.nodes];
     const own = cardOf(face);
     const devices = nodes.filter(([, node]) => node.kind === MIDI).map(([id]) => id);
@@ -410,7 +462,7 @@ function placedLines(model: CoreModel, overlay: CoreOverlay, name: string, face:
     };
     const keyboards = nodes.filter(([, node]) => node.kind === KEYS).map(([id]) => id);
     const [seat] = keyboards;
-    if (!devices.length && keyboards.length === 1 && seat && !ROW_OUTPUTS.some((row) => reads(model, `${seat}.${row}`))) {
+    if (!devices.length && keyboards.length === 1 && seat && playedFrom(model, seat).length && !ROW_OUTPUTS.some((row) => reads(model, `${seat}.${row}`))) {
         return { node: seat, lines: [...grown(seat, { width: nodeSize(model, KEYS, seat).width, height: cardOf(null).height }), `kind ${seat} ${MIDI}`, `set ${seat}.name ${named}`, ...keep(seat)] };
     }
     const into = (id: string) => throughTrack(model.patch, `${id}.notes`);
@@ -432,9 +484,11 @@ function placedLines(model: CoreModel, overlay: CoreOverlay, name: string, face:
     }
     const shared = [...devices, ...keyboards].flatMap((one) => playedFrom(model, one));
     const target = free ?? shared.find(picked) ?? shared[0] ?? null;
+    const heard = !target && (byKey || has.controls.some(([type]) => type === 'keys')) ? withSynth(model, overlay, name, has, own, reserved, known) : null;
+    if (heard) return heard;
     const { id, lines } = addNodeLines(model, MIDI, placeBeside(model, overlay, own, target, known), new Map(), reserved, new Map([['name', name]]));
     // The others keep the places they are seen at.
     const places = moveLines(model, overlay, new Map());
-    if (!target) return { node: id, lines: [...places, ...lines, ...(has.controls.some(([type]) => type === 'keys') ? firstSynth(model, overlay, id, own, has, reserved) : [])] };
+    if (!target) return { node: id, lines: [...places, ...lines] };
     return { node: id, lines: [...places, ...lines, ...connectLines(model, `${id}.notes`, into(target), new Set([...reserved, id])), ...bendLines(model, id, [target]), ...dialLines(model, id, new Map(), has, target)] };
 }

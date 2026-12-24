@@ -3,6 +3,7 @@
 import { Spring } from '../../motion/spring';
 import { canvasCovered, useCanvasStore } from '../../store/canvasStore';
 import { canvasInSight } from '../../utils/canvasInSight';
+import { between } from './camera';
 import { fitLevel, levelBounds } from './levelBounds';
 
 export function showWhole(): void {
@@ -16,18 +17,19 @@ export function showWhole(): void {
 /** Glide to where every card is seen, from wherever the canvas was left. With no card, to where it began. */
 export function showAll(): void {
     if (!levelBounds()) return useCanvasStore.getState().resetView();
-    const { pan: from, zoom } = useCanvasStore.getState();
+    const before = useCanvasStore.getState();
     fitLevel();
-    const { pan: to, zoom: whole } = useCanvasStore.getState();
-    let mine = from;
+    const whole = useCanvasStore.getState();
+    const [from, to] = [before, whole].map(({ pan, zoom }) => ({ ...pan, k: zoom }));
+    let mine = before.pan;
     const draw = (part: number) => {
         // A hand that moves the canvas meanwhile has it.
         if (useCanvasStore.getState().pan !== mine) return spring.stop();
-        mine = { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part };
-        useCanvasStore.setState({ pan: mine, zoom: zoom + (whole - zoom) * part });
+        const { x, y, k } = part === 1 ? to! : between(from!, to!, part);
+        useCanvasStore.setState({ pan: (mine = { x, y }), zoom: k });
     };
     const spring = new Spring(0, { response: 0.5, rest: 0.001, onFrame: draw });
-    useCanvasStore.setState({ pan: from, zoom });
+    useCanvasStore.setState({ pan: before.pan, zoom: before.zoom });
     spring.to(1);
 }
 

@@ -207,13 +207,16 @@ export function cardsOn(patch: CoreDoc, to: string): [from: string, to: string] 
     return [splitRef(source.from)[0], hears];
 }
 
+/** An input that only listens: what goes in there turns the sound down, and is not in it. */
+const listensIn = (port: KindPort): boolean => port.flow === 'stream' && port.name === 'by';
+
 /** The nodes whose signal reaches the output `from`, along wires of the flow it has. */
 function feeding(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, from: string, flow: string): Set<string> {
     const found = new Set<string>();
     const left = [splitRef(from)[0]];
     for (let id = left.pop(); id !== undefined; id = left.pop()) {
         for (const port of kinds.get(patch.nodes.get(id)?.kind ?? '')?.in ?? []) {
-            const wire = port.flow === flow ? patch.wires.get(`${id}.${port.name}`) : undefined;
+            const wire = port.flow === flow && !listensIn(port) ? patch.wires.get(`${id}.${port.name}`) : undefined;
             const source = wire && splitRef(wire)[0];
             if (!source || found.has(source)) continue;
             found.add(source);

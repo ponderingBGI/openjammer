@@ -53,6 +53,22 @@ describe('MadeSounds', () => {
         expect([...whole[0]!.bytes]).toEqual(words.map((word) => (typeof word === 'string' ? word.charCodeAt(0) : word)));
     });
 
+    it('says how many beats a layer has, in the bytes of `oj_render::wav::with_beats`, and reads them again', async () => {
+        const { whole, made, settled } = joiner();
+        const second = Array.from({ length: 8000 }, () => 1);
+        made.take(piece('loop held1 1 8000 end 3 2', second));
+        made.take(piece('loop held2 1 8000 end 1 0', second));
+        made.take(piece('loop held3 1 8000 end 1 1.5', second));
+        await settled();
+        const [two, none, half] = whole.map(({ bytes }) => bytes);
+        expect(whole.map(({ held }) => held)).toEqual([3, 1, 1]);
+        const words = [...'acid', 24, 0, 0, 0, 4, 0, 0, 0, 60, 0, 0, 0x80, 0, 0, 0, 0, 2, 0, 0, 0, 4, 0, 4, 0, 0, 0, 0xf0, 0x42];
+        expect([...two!.subarray(32044)]).toEqual(words.map((word) => (typeof word === 'string' ? word.charCodeAt(0) : word)));
+        expect(new DataView(two!.buffer).getUint32(4, true)).toBe(two!.length - 8);
+        expect(none).toHaveLength(32044);
+        expect([two, none, half].map((bytes) => readWav(bytes!)).map((wav) => (typeof wav === 'string' ? wav : [wav.frames, wav.beats]))).toEqual([[8000, 2], [8000, undefined], [8000, 1.5]]);
+    });
+
     it('keeps two recorders apart, lets go of one whose node went, and hands on in the order they ended', async () => {
         const { whole, made, settled } = joiner();
         made.take(piece('a 1 1 8000 more', [1]));

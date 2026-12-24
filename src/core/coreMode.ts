@@ -23,7 +23,8 @@ import { playOrStop } from './playOrStop';
 import { keepLast, keepLoop, keepSound } from './keepHeard';
 import { hush } from './audition';
 import { stopAllSound } from './stopAllSound';
-import { bundleColour, bundleOutputs, cablesOf, joinOf, speaks } from './cables';
+import { bundleColour, bundleOutputs, cablesOf, joinOf, ropeKey, speaks } from './cables';
+import { looseLines, spliceLines, throughOf } from './takeOut';
 import { bundleAims, dropBundle, movable, ropeInHand } from './coreCables';
 import { cableFeed } from './cableFeed';
 import { corePortName } from './projection';
@@ -40,6 +41,6 @@ export { keepWindowPaper } from './windowPaper';
 const transport = { usePillTransport, usePatchAlone, toggleCoreTransport: playOrStop, stopAllSound, hush };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
-export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, TrackFace, CoreLibraryHost, placeSound, keepLoop, keepLast, keepSound, dropTakeOnCanvas, dropFiles, AddonAsks, transport, cables: { cablesOf, bundleOutputs, bundleColour, bundleAims, dropBundle, movable, ropeInHand, cableFeed, joinOf, speaks, portName: corePortName, BundleHandle } };
+export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, TrackFace, CoreLibraryHost, placeSound, keepLoop, keepLast, keepSound, dropTakeOnCanvas, dropFiles, AddonAsks, transport, cables: { cablesOf, ropeKey, throughOf, looseLines, spliceLines, bundleOutputs, bundleColour, bundleAims, dropBundle, movable, ropeInHand, cableFeed, joinOf, speaks, portName: corePortName, BundleHandle } };
 
 export type CoreParts = typeof CORE_PARTS;

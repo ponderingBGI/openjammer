@@ -1,5 +1,4 @@
 import { announce } from '../../a11y/announce';
-import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { chosenInSong } from '../../song/chosen';
 import { chosenClips, stepBehind } from '../../song/editingActions';
 import { emptySong } from '../../song/emptySong';
@@ -10,46 +9,14 @@ import { heardOf, lengthOfRound, roundsOf, tickInSource } from '../../song/round
 import { ticksPerMsAt } from '../../song/tempoMap';
 import { barStart, meterAt, timebase } from '../../song/time';
 import { loopTurnedRound, notesTurnedRound } from '../../song/turnedRound';
-import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
+import type { Arrangement, ArrangementClip, ArrangementNote } from '../../song/types';
 import type { OpResult } from '../../song/ops';
+import type { Verb } from '../../song/verbs';
 import { songTransportAudition, useArrangementStore } from '../../store/arrangementStore';
 import { gridAt, useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
-import { findKey, invertChord, nextChord, readKey, type Key } from '../../music/key';
-import { PLAYED_BY_HAND } from '../../core/liveFaces';
-import { CORE_KIND_KEY } from '../../core/nodeKeys';
-import { useGraphStore } from '../../store/graphStore';
-import { shouldAutoDetectDrums } from './geometry';
-
-/** Whether a clip's rows are those of a kit: its instrument, its names and its notes tell. */
-export function playsDrums(arrangement: Arrangement, track: ArrangementTrack, notes: readonly ArrangementNote[]): boolean {
-    const card = useGraphStore.getState().nodes.get(track.ref);
-    if (PLAYED_BY_HAND.has(String(card?.data[CORE_KIND_KEY]))) return true;
-    const instrument = arrangement.graph.nodes.find((node) => node.ref === track.ref)?.data?.instrumentId;
-    const instrumentId = typeof instrument === 'string' ? instrument : undefined;
-    return shouldAutoDetectDrums(notes, {
-        instrumentIsPercussion: instrumentId !== undefined && InstrumentLoader.getDefinition(instrumentId)?.category === 'percussion',
-        trackName: track.name,
-        instrumentId,
-        ppq: arrangement.ppq,
-    });
-}
-
-let found: { sources: Arrangement['sources']; key: Key | null } | null = null;
-
-/** The key the song is set to, else the one its notes are in. `null` while there are too few of them to say. */
-export function songKey(arrangement: Arrangement): Key | null {
-    const set = readKey(arrangement.key);
-    if (set) return set;
-    if (!found || found.sources !== arrangement.sources) {
-        const heard = new Set(arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => {
-            const source = arrangement.sources?.[clip.sourceId];
-            return source?.kind === 'midi' && !playsDrums(arrangement, track, source.notes) ? [source] : [];
-        })));
-        found = { sources: arrangement.sources, key: findKey([...heard].flatMap((source) => source.notes), found?.key) };
-    }
-    return found.key;
-}
+import { invertChord, keyName, nextChord, readKey, type Key } from '../../music/key';
+import { playsDrums, songKey } from './songKey';
 
 /** The clip one is inside of, with what it is made of. */
 function clipInside() {
@@ -215,7 +182,7 @@ export function quantizeChosenNotes(): void {
 }
 
 /** Do something to every note of the chosen clips, in one step; what several of them play is changed once. */
-function editClips(clips: ArrangementClip[], edit: (arrangement: Arrangement, noteIds: string[], clip: ArrangementClip) => OpResult): void {
+function editClips(clips: ArrangementClip[], edit: (arrangement: Arrangement, noteIds: string[], clip: ArrangementClip) => OpResult, also: readonly Verb[] = []): void {
     const { arrangement, apply } = useArrangementStore.getState();
     if (!arrangement) return;
     const played = new Map(clips.map((clip) => [clip.sourceId, clip]));
@@ -225,7 +192,7 @@ function editClips(clips: ArrangementClip[], edit: (arrangement: Arrangement, no
     });
     // One that cannot come along holds the others back: half a song in another key is no song.
     const verbs = edits.some(({ rejected }) => rejected) ? [] : edits.flatMap((done) => done.verbs);
-    if (verbs.length) apply(verbs);
+    if (verbs.length) apply([...verbs, ...also]);
 }
 
 /** What the clips that are meant play: the chosen ones, else the one a person is inside of, else all of the song. */
@@ -314,7 +281,11 @@ export const tunesJustPlayed = (): boolean => {
     return shownNotes().some(({ name, notes }) => !playsDrums(song, { ref: '', name, clips: [] }, notes));
 };
 
-export const transposeTunes = (semitones: number): void => editClips(tunesInHand(), (arrangement, noteIds) => transposeNotes(arrangement, noteIds, semitones));
+/** Up or down by semitones. With all of the song goes the key it is set to. */
+export function transposeTunes(semitones: number): void {
+    const key = chosenInSong() ? null : readKey(useArrangementStore.getState().arrangement?.key);
+    editClips(tunesInHand(), (arrangement, noteIds) => transposeNotes(arrangement, noteIds, semitones), key ? [{ kind: 'setKey', key: keyName({ ...key, root: key.root + semitones }) }] : []);
+}
 
 export function transposeChosenNotes(semitones: number): void {
     const hand = notesInHand();

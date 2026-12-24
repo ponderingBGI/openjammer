@@ -40,6 +40,8 @@ pub fn process(state: &mut State, p: &Ports) {
 
 `oj` generates the `IN_*` and `OUT_*` constants from `kind.oj` and supplies `Ports` (`oj/src/kind_prelude.rs`). `State` starts as all zero bytes and is one per node.
 
+A source that names `stretch::` also has the files that `audio.player` is stretched with, as they are: `stretch::Reader` reads a sound at another tempo in its own key, through a `Wave` the kind writes for it, and `attacks` finds the attacks that stay whole. `audio.looper` shows how. There is one such code, so a loop, a song and a clip are stretched alike.
+
 ## A kind written in kind.sig
 
 In place of `kind.rs`, a folder may hold `kind.sig`: a program in a small signal language that `oj` compiles itself, in its own process, straight to the kind's module (`oj/src/sig.rs`). It needs no Rust compiler, so it builds on any computer that has `oj`. A folder with both is refused. Its `README.md` is welcome but not needed: the desktop app writes a written kind as `kind.oj` and `kind.sig` alone. Its id starts with `made.` (`kinds/made.wobble/`), so that a kind someone wrote never takes the place of a shipped one, and it is a **written kind**: it runs only once this version of it is allowed (see [Written kinds](trust.md#written-kinds)). A `kind.rs` whose id starts with `made.` is a written kind too.
@@ -297,7 +299,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.voice` | drawn instrument voices in sixteen families, played across the keyboard with no sample file, in older songs: the `instrument.*` kinds took their place |
 | `audio.drums` | a drum kit drawn from sines, squares and noise, played by the General MIDI drum keys (36 kick, 38 snare, 42 closed hat, ...), in older songs: `instrument.drums` is the recorded one |
 | `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
-| `audio.player` | plays a whole song or a loop from an MP3, FLAC, WAV, AIFF, M4A or Ogg Vorbis file, in time with the patch's `ctl.transport` with no wire, in its own key at another tempo; a host kind whose code is the `oj-player` crate (`oj/host/audio.player/README.md`, `examples/deck.oj`) |
+| `audio.player` | plays a whole song or a loop from an MP3, FLAC, WAV, AIFF, M4A, Ogg Vorbis or Opus file, in time with the patch's `ctl.transport` with no wire, in its own key at another tempo; a host kind whose code is the `oj-player` crate (`oj/host/audio.player/README.md`, `examples/deck.oj`) |
 | `audio.looper` | records a phrase and loops it, round after round, each a layer over the others, until `press` comes again; `drop` and `back` take one layer away and bring it back, beside `undo`, `stop`, `play`, `pause`, `clear` and a mute for each layer that fades; `layer1` to `layer8` hold layers as files, so a loop is kept with the patch and a file is laid over one; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
 | `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
@@ -305,6 +307,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.pitch` | the sound higher or lower as it is played: an octave under a guitar, or two voices out of one |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room |
 | `audio.crush` | a bitcrusher: fewer samples a second, on coarser steps |
+| `audio.repeat`, `audio.brake` | held down, the last piece of the sound goes round in time with the song; held down, the sound slows to a stop as a tape does |
 | `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
 | `audio.send` | lets a part of a sound go somewhere else too: how much of a track goes into a reverb that several share ([The song](timeline.md)) |
@@ -328,6 +331,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
 | `ctl.morph` | one fader that turns up to sixteen inputs from one mood of the patch to another |
 | `ctl.sway` | moves an input around what it is set to: by a slow wave, an envelope or how loud a sound is |
+| `ctl.vibrato` | a keyboard's two wheels as one: the pitch wheel as it is, and a vibrato as far as the modulation wheel is up; in every shipped instrument with a pitch |
 | `colour.hsv`, `colour.mix`, `colour.split`, `note.colour` | colours, described above; a colour for each chord |
 | `note.number` | a number from the last key that went down: by how high it is, or counted along the white keys to choose with |
 | `text.join`, `text.number` | texts, described above |
@@ -358,8 +362,9 @@ Every effect has an input `on` (1, or 0 to take it out) that its manifest does n
 - The sound goes past the effect while it is off, over 10 ms, and what still rings in it rings out.
 - Past an effect that is late the sound is as late, so taking it out moves nothing, and there is no gap.
 - The effect keeps running while it is off, on silence.
-- A kind that has an input `on` of its own, a host kind and a kind made of a patch get none. `kind.rs` and `kind.sig` never see it. `oj kinds --json` says `"switched":true`.
-- A patch that neither sets nor wires it runs as if there were no such thing: the engine puts `audio.switch` and `audio.mix` around an effect only when it is asked for (`oj-core/src/switch.rs`).
+- A kind that has an input `on` of its own and a host kind get none. `kind.rs` and `kind.sig` never see it. `oj kinds --json` says `"switched":true`.
+- What makes a sound out of none has it too: every kind with one stream out, called `audio`, and no stream in, an instrument, a player, a hosted instrument, a group of them. At 0 it is silent, over the same 10 ms, and it plays on unheard, so it comes back where it would have been.
+- A patch that neither sets nor wires it runs as if there were no such thing: the engine puts `audio.switch` and `audio.mix` around an effect, and `audio.switch` behind a sound, only when it is asked for (`oj-core/src/switch.rs`).
 
 ## The transport
 

@@ -269,22 +269,20 @@ export class BlobDesk {
     }
 
     /**
-     * Let go of every blob the project held when it was opened that no kept
-     * version names, nor the library: `names` is every kept version's patch,
-     * the newest of which is the patch as it opened.
+     * Let go of every blob the project held when it was opened that is not in
+     * `named` (what the project and every step it came by name) nor the library.
      */
-    collect(names: readonly string[]): Promise<string[]> {
-        const run = this.letGo(names);
+    collect(named: readonly string[]): Promise<string[]> {
+        const run = this.letGo(named);
         // Requests about blobs wait for it: a sound kept while one is being let go would be said kept, then gone.
         this.collecting = run.catch(() => undefined);
         return run;
     }
 
-    private async letGo(names: readonly string[]): Promise<string[]> {
+    private async letGo(named: readonly string[]): Promise<string[]> {
         if (!this.storage || !this.id || !this.writes || !this.libraryRead) return [];
         await this.storage.tidyBlobs(this.id).catch(() => undefined);
-        const wanted = new Set<string>(this.library);
-        for (const text of names) for (const hash of namedBlobs(text).keys()) wanted.add(hash);
+        const wanted = new Set<string>([...this.library, ...named]);
         const gone: string[] = [];
         for (const hash of [...this.found]) {
             if (wanted.has(hash) || this.library.has(hash) || this.keeping.has(hash) || !this.stored.has(hash)) continue;

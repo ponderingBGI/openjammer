@@ -1534,7 +1534,8 @@ impl Sandbox {
             .collect();
         let recorders = program.all_steps().filter_map(|step| {
             let recorder = matches!(targets[step.kind as usize], Target::Recorder);
-            recorder.then(|| program.nodes[step.node as usize].as_str())
+            let hears_input = || crate::recorder::hears_input(program, step);
+            recorder.then(|| (program.nodes[step.node as usize].as_str(), hears_input()))
         });
         self.recorders.prepare(recorders);
         self.inlets.retain(|node, _| ins.contains(&node.as_str()));
@@ -1936,6 +1937,11 @@ impl Sandbox {
     /// counted from 0.
     pub fn sound(&mut self, node: &str, number: usize) -> Option<crate::wasm::Held> {
         self.wasm.sound(node, number)
+    }
+
+    /// How many beats it has (see [`crate::wasm::Wasm::beats`]).
+    pub fn beats(&mut self, node: &str, number: usize) -> f32 {
+        self.wasm.beats(node, number)
     }
 
     /// Read on in it (see [`crate::wasm::Wasm::read_sound`]).

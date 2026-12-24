@@ -156,11 +156,13 @@ export interface CoreSessionEvents {
     /** No {@link CoreSession.edit} is under way any more. */
     settled: () => void;
     /** An op on the song beside the patch, from anyone (ourselves included). */
-    song: (op: CoreOp, line: string) => void;
+    song: (op: CoreOp, line: string, echo: boolean) => void;
     /** The song file was changed by something else and taken over (`song reloaded`): read it again. */
     songReloaded: () => void;
     /** The song was read ({@link CoreSession.loadSong}). */
     songRead: () => void;
+    /** The client that wrote the project's steps down is gone (`steps free`): `steps pen` asks to do it from now on. */
+    stepsFree: () => void;
     value: (ref: string, value: string) => void;
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
@@ -261,8 +263,8 @@ export interface CoreSessionEvents {
     scanned: (result: CoreScan) => void;
     /** The sounds of the plugins on the engine's computer were read again (`sounds changed`). */
     soundsRead: () => void;
-    /** A plugin node's plugin took the sound it was told to load (`sounded <node>`). */
-    sounded: (node: string) => void;
+    /** A plugin node's plugin took the sound it was told to load, by its file and key (`sounded <node> "<file>" "<key>"`). */
+    sounded: (node: string, file: string, key: string) => void;
     /** A file a scan was to read first is read (`scan first "<file>"`), and the scan goes on: its kinds, which the session has read by now. */
     found: (file: string, kinds: readonly string[]) => void;
     /**
@@ -386,6 +388,8 @@ const OPEN = 1;
 /** Answer lines: what belongs to the request being answered, never an event. */
 const ANSWER_HEADS = new Set([
     'addon', 'always',
+    // `steps` answers a `steps-line` for each, where the next ones begin, and whether this client writes them down.
+    'steps-line', 'steps-next', 'steps-pen',
     'undo', 'undos', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob',
     // `audio` answers a second line for the sound input; `plugins`, `params` and `learn` their own.
     'input', 'plugin', 'latency', 'param', 'learning', 'scanning',
@@ -460,12 +464,14 @@ export class CoreSession {
     private socket: SocketLike | null = null;
     private waiting: Waiting[] = [];
     private greeting: ((ok: boolean, line: string) => void) | null = null;
+    /** The node whose plugin's state the next op names by itself. */
+    private naming = '';
     private tries = 0;
     private retryTimer: ReturnType<typeof setTimeout> | null = null;
     private closedByUs = false;
     private everLive = false;
     private readonly listeners: Listeners = {
-        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
+        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), stepsFree: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), next: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
@@ -687,6 +693,7 @@ export class CoreSession {
         // What was read inside kinds may have changed while the engine was away.
         this.insides.clear();
         this.arriving.clear();
+        this.naming = '';
         if (this.autoLoad) await this.load();
     }
 
@@ -761,6 +768,9 @@ export class CoreSession {
                 if (!op) return;
                 applyOp(this.patch, op);
                 this.emit('op', op, rest, this.isEcho(rest));
+                const named = this.naming;
+                this.naming = '';
+                if (named) this.emit('named', named);
                 return;
             }
             case 'layout': {
@@ -784,7 +794,7 @@ export class CoreSession {
                 const op = safeOp(rest);
                 if (!op) return;
                 applyOp(this.song, op);
-                this.emit('song', op, rest);
+                this.emit('song', op, rest, this.isEcho(`song ${rest}`));
                 return;
             }
             case 'value': {
@@ -797,6 +807,9 @@ export class CoreSession {
             case 'stamped':
                 this.attachToSync(said);
                 this.emit('stamped', rest);
+                return;
+            case 'steps':
+                if (rest === 'free') this.emit('stepsFree');
                 return;
             case 'failed':
                 this.emit('failed', rest);
@@ -938,7 +951,9 @@ export class CoreSession {
                 return;
             }
             case 'named':
-                if (rest) this.emit('named', rest);
+                // Told with the op that comes right after it, so that nothing done here comes between the two.
+                if (rest.endsWith(' next')) this.naming = rest.slice(0, -' next'.length);
+                else if (rest) this.emit('named', rest);
                 return;
             case 'edited': {
                 const gap = rest.indexOf(' ');
@@ -996,9 +1011,11 @@ export class CoreSession {
             case 'sounds':
                 this.emit('soundsRead');
                 return;
-            case 'sounded':
-                this.emit('sounded', rest);
+            case 'sounded': {
+                const [node, file = '', key = ''] = words(rest);
+                if (node) this.emit('sounded', node, unquoteText(file), unquoteText(key));
                 return;
+            }
             case 'exposed':
             case 'hidden':
             case 'learned':
@@ -1272,14 +1289,16 @@ export class CoreSession {
                 end = from;
             }
         });
-        void answer.then(() => {
-            for (const line of asked) {
-                const left = (this.editing.get(line) ?? 1) - 1;
-                if (left > 0) this.editing.set(line, left);
-                else this.editing.delete(line);
-            }
-        });
+        void answer.then(() => this.answered(asked));
         return answer;
+    }
+
+    private answered(asked: readonly string[]): void {
+        for (const line of asked) {
+            const left = (this.editing.get(line) ?? 1) - 1;
+            if (left > 0) this.editing.set(line, left);
+            else this.editing.delete(line);
+        }
     }
 
     /**
@@ -1297,12 +1316,15 @@ export class CoreSession {
         if (!ops.length) return { ok: true, undo: [], reasons: [] };
         if (ops.some((op) => !isOpLine(op))) return { ok: false, undo: [], reasons: [`not an op: ${ops.find((op) => !isOpLine(op))}`] };
         const undoOf = (answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => `song ${l.rest}`);
+        const asked = ops.map((op) => `song ${op.trim()}`);
+        for (const line of asked) this.editing.set(line, (this.editing.get(line) ?? 0) + 1);
         const answer = await this.ask(songOpsRequest(ops), (heard) => {
             if (!heard.ok || !taken) return;
             const undo = undoOf(heard);
             const each = undo.length === ops.length;
             ops.forEach((op, at) => taken(`song ${op}`, each ? [undo[ops.length - 1 - at]!] : []));
         });
+        this.answered(asked);
         if (answer.gone && !answer.unsent) return { ok: false, undo: [], reasons: ['the connection to the engine went away while the song ops were being asked for'], gone: true, unknown: true, took: [] };
         if (!answer.ok) return { ok: false, undo: [], reasons: answer.reasons.length ? answer.reasons : ['the engine refused the song ops'], gone: answer.gone };
         return { ok: true, undo: undoOf(answer), reasons: [] };

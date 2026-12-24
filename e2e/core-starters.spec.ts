@@ -6,7 +6,7 @@ import { keyboardOn } from './helpers/keyboardOn';
 import { newFromExample } from './helpers/newFromExample';
 import { loudness } from './journeys/coreSupport';
 
-/** The starter sets (`core/examples`), each opened from the File menu: tidy, all in sight, and music once Play is pressed. */
+/** The starter sets (`core/examples`), each opened from among the songs: tidy, all in sight, and music once Play is pressed. */
 
 const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
 test.skip(!existsSync(STAGED), 'the engine for a page is not staged: run `bun run build:core-web`');
@@ -56,8 +56,7 @@ test('New Project is a page of its own, under a name of its own, with keys, a sy
     await newFromExample(page, 'Lofi');
     await expect(cards).toHaveCount(9, { timeout: 30_000 });
     const second = await name.textContent();
-    await page.locator('.oj-topbar').getByText('File', { exact: true }).click();
-    await page.getByRole('menuitem', { name: /^New Project/ }).click();
+    await newFromExample(page, 'New');
     await expect(cards).toHaveCount(3, { timeout: 30_000 });
     expect(new Set([first, second, await name.textContent()]).size).toBe(3);
 });

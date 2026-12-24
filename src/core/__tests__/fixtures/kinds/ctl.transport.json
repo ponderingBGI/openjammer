@@ -115,6 +115,15 @@
       "flow": "value",
       "type": "text",
       "default": ""
+    },
+    {
+      "name": "given",
+      "flow": "value",
+      "type": "number",
+      "default": 120,
+      "min": 0,
+      "max": 999,
+      "unit": "BPM"
     }
   ],
   "out": [

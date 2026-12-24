@@ -18,7 +18,7 @@ import { trackParamsRevision } from '../../song/automation';
 import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { backstage } from '../backstage';
 import { toggleCoreTransport } from '../coreTransport';
-import { attachCoreSong, songBeingRead, songFromArrangement } from '../coreSong';
+import { attachCoreSong, songFromArrangement } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
 import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitOps, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds';
@@ -461,24 +461,6 @@ describe('the arrangement following a core session', () => {
         expect(useArrangementStore.getState().arrangement?.tracks.map((t) => [t.id, t.ref])).toEqual([['bass_1~2', 'three']]);
     });
 
-    it('says the song read on open is a read, and a song started by hand is not', async () => {
-        const seen: boolean[] = [];
-        const stop = useArrangementStore.subscribe((state, before) => {
-            if (!before.arrangement && state.arrangement) seen.push(songBeingRead());
-        });
-        const session = new HeldSession();
-        attach(session);
-        session.giveSong(SONG);
-        await flush();
-        expect(useArrangementStore.getState().arrangement).not.toBeNull();
-        useArrangementStore.getState().setArrangement(null);
-        // A starter: a song made here, where there was none.
-        useArrangementStore.getState().setArrangement(normalizeArrangement({ name: 'New', tempoBpm: 120, ppq: 960, graph: { nodes: [], connections: [] }, tracks: [{ id: 'n', ref: 'n', clips: [] }] }));
-        stop();
-        expect(seen).toEqual([true, false]);
-        expect(songBeingRead()).toBe(false);
-    });
-
     describe('what is written before the song is read', () => {
         const track = (id: string) => ({ id, ref: id, name: id, clips: [{ id: `${id}-c`, trackId: id, sourceId: `${id}-m`, startTick: 0, lengthTick: 3840 }] });
         const made = (id: string) => normalizeArrangement({ name: 'S', ppq: 960, tempoBpm: 120, tracks: [track(id)], sources: { [`${id}-m`]: { id: `${id}-m`, kind: 'midi', name: id, lengthTick: 3840, notes: [{ id: 'n0', tick: 0, durTick: 480, pitch: 60, velocity: 100 }] } } } as unknown as Arrangement);
@@ -599,6 +581,20 @@ describe('the arrangement following a core session', () => {
         expect(session.transports.map((t) => t.words)).toEqual(['seek 0']);
         expect(useArrangementStore.getState().transportError).toBeNull();
         expect(backstage(session.patch).has('transport')).toBe(true);
+    });
+
+    it('asks a transport that was just made again until it runs, and only then to play', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node t audio.poly']);
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().play();
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ["'transport' is neither a request nor a node of the kind ctl.transport"] });
+        await vi.waitFor(() => expect(session.transports).toHaveLength(2));
+        session.transports[1]!.answer({ ok: true, lines: [], reasons: [] });
+        await vi.waitFor(() => expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'seek 0', 'play']));
     });
 
     it('makes that transport at the tempo the song has by then', async () => {
@@ -1014,6 +1010,21 @@ describe('recording on a core session', () => {
         expect(session.transports.map((t) => t.words)).not.toContain('play');
     });
 
+    it('records with a transport that was only just made: it is asked again until it runs', async () => {
+        const session = armed();
+        session.patch = docFromLines(['node t timeline.track arm=1']);
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ["'transport' is neither a request nor a node of the kind ctl.transport"] });
+        await vi.waitFor(() => expect(session.transports).toHaveLength(2));
+        session.transports[1]!.answer(OK);
+        await vi.waitFor(() => expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'seek 0', 'play']));
+        expect(useArrangementStore.getState().recordError).toBeNull();
+    });
+
     it('ends a recording whose seek the transport refused, and says so', async () => {
         const session = armed();
         await opened(session);
@@ -1118,6 +1129,41 @@ describe('recording on a core session', () => {
         useArrangementStore.getState().undo();
         const arr = useArrangementStore.getState().arrangement!;
         expect(Object.keys(arr.sources ?? {}).some((id) => id.startsWith('src:audio:'))).toBe(false);
+    });
+
+    it('holds what a hand switched until the engine answered it, whatever else changes meanwhile', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.patchOp('node t timeline.track');
+        session.giveSong(SONG);
+        await flush();
+        const answers: Array<() => void> = [];
+        const edit = session.edit.bind(session);
+        vi.spyOn(session, 'edit').mockImplementation(async (...asked) => {
+            await new Promise<void>((resolve) => answers.push(resolve));
+            return edit(...asked);
+        });
+        const store = () => useArrangementStore.getState();
+        const seen = () => [store().clickEnabled, store().armedTrackIds];
+        store().setClick(true);
+        store().armTrack('t', true);
+        // Another client's edit makes the page read the patch, which has neither yet.
+        session.patchOp('node osc audio.sine');
+        session.patchOp('node u timeline.track');
+        await flush();
+        expect(seen()).toEqual([true, ['t']]);
+        // The next press goes by what is shown, and so switches off.
+        store().setClick(!store().clickEnabled);
+        for (let i = 0; i < 3; i++) {
+            answers.shift()?.();
+            await flush();
+            expect(seen()).toEqual([false, ['t']]);
+        }
+        expect(answers).toEqual([]);
+        // From then on the patch is what counts again.
+        session.patchOp('unset t.arm');
+        await flush();
+        expect(seen()).toEqual([false, []]);
     });
 
     it('arms a track whose node came during an edit before Record asks the engine to record', async () => {
