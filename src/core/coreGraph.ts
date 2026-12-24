@@ -49,6 +49,7 @@ import { addonActions } from './addonActions';
 import { tauriBridge } from './desktopBridge';
 import { fetchPlugin, morePluginActions, offeredPlugins, useMorePlugins } from './morePlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
+import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
 import { followedNames } from './coreSongNotes';
@@ -1101,6 +1102,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
     const moveHistory = (move: 'undo' | 'redo') => {
         if (detached) return;
+        // A take that is being recorded is the newest thing done, though it is no step yet.
+        if (move === 'undo' && loopers.stopTake()) return;
         waitingMoves.push(move);
         moveHistoryWhenRecorded();
     };
@@ -1562,6 +1565,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     });
 
     const hub = new CoreValueHub(session);
+    const loopers = attachLooperTakes(session, hub);
     const binding: CoreGraphBinding = {
         session,
         model,
@@ -1868,6 +1872,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 selectedNodeIds: new Set(),
                 selectedConnectionIds: new Set(),
             });
+            loopers.detach();
             hub.detach();
             useCanvasNavigationStore.setState({ currentViewNodeId: null });
             const waiters = idleWaiters;

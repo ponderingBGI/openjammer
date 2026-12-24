@@ -1,7 +1,8 @@
 /**
- * A looper on the core: its face has a ring for each layer, a press on which is
- * an edit of its `mute<n>` input, and one pedal, and "Pause loopers" fires `pause` on every
- * looper and `play` on the ones held.
+ * A looper on the core: its card has a row for each layer, a press on which is
+ * an edit of its `mute<n>` input, one button that records and one that plays and
+ * stops; each layer that comes or goes is a step of the history; and "Pause
+ * loopers" fires `pause` on every looper and `play` on the ones held.
  */
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -10,9 +11,11 @@ import { CoreFace } from '../../components/Nodes/CoreFace';
 import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
+import { useHistoryStore } from '../../store/historyStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import { heldLoopers, loopersIn, readAllInsides, toggleLoopers, unreadInsides } from '../coreLoopers';
+import { attachLooperTakes } from '../looperTakes';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -47,8 +50,8 @@ function attach(model: CoreModel) {
         values,
         patch: model.patch,
         kinds: KINDS,
-        on: (_event: string, listener: (ref: string, value: string) => void) => {
-            listeners.add(listener);
+        on: (event: string, listener: (ref: string, value: string) => void) => {
+            if (event === 'value') listeners.add(listener);
             return () => listeners.delete(listener);
         },
         watch: async () => ({ ok: true, lines: [], reasons: [] }),
@@ -88,84 +91,185 @@ afterEach(() => {
     useCoreRuntime.setState({ hub: null, binding: null, status: 'idle' });
 });
 
-describe('the looper face on the core', () => {
-    const model = modelOf(['node loop audio.looper mute2=1', 'node pad ctl.lfo', 'node wired audio.looper', 'wire pad.value -> wired.mute1']);
+describe('the looper card on the core', () => {
+    const model = modelOf(['node loop audio.looper mute2=1 length=10', 'node pad ctl.lfo', 'node wired audio.looper', 'wire pad.value -> wired.mute1']);
     const nodes = projectGraph(model, emptyOverlay()).nodes;
-    const layers = () => screen.queryAllByRole('button', { name: /^Layer/ }).map((ring) => ring.getAttribute('aria-label'));
+    const layers = () => screen.queryAllByRole('button', { name: /^Layer/ }).map((row) => row.getAttribute('aria-label'));
+    const show = (id = 'loop') => render(<CoreLivePanel kind="audio.looper" node={nodes.get(id)!} />);
 
-    it('has a ring for each layer, and a press on it is an edit of its mute', () => {
+    it('has a row for each layer there is, and a press on it is an edit of its mute', () => {
         attach(model);
-        render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
+        show();
         expect(layers()).toEqual([]);
-        tell({ 'loop.layers': '3', 'loop.state': '3' });
+        tell({ 'loop.kept': '7', 'loop.state': '3' });
         expect(layers()).toEqual(['Layer 1', 'Layer 2, muted', 'Layer 3']);
         fireEvent.click(screen.getByRole('button', { name: 'Layer 2, muted' }));
         expect(updateNodeData).toHaveBeenLastCalledWith('loop', { mute2: 0 });
-        fireEvent.keyDown(screen.getByRole('button', { name: 'Layer 3' }), { key: 'Enter' });
+        // One taken away leaves the others their places.
+        tell({ 'loop.kept': '5' });
+        expect(layers()).toEqual(['Layer 1', 'Layer 3']);
+        fireEvent.click(screen.getByRole('button', { name: 'Layer 3' }));
         expect(updateNodeData).toHaveBeenLastCalledWith('loop', { mute3: 1 });
     });
 
     it('leaves a layer that a wire mutes to the wire', () => {
         attach(model);
-        render(<CoreLivePanel kind="audio.looper" node={nodes.get('wired')!} />);
-        tell({ 'wired.layers': '1', 'wired.state': '3', 'pad.value': '1' });
+        show('wired');
+        tell({ 'wired.kept': '1', 'wired.state': '3', 'pad.value': '1' });
         fireEvent.click(screen.getByRole('button', { name: 'Layer 1, muted, by pad.value' }));
         expect(updateNodeData).not.toHaveBeenCalled();
-        expect(screen.getByRole('button', { name: 'wired: Silence every layer' })).toBeDisabled();
     });
 
-    it('silences every layer in one edit, and lets them all be heard again', () => {
+    it('takes a layer away by its number, with the cross or the Delete key', () => {
         attach(model);
-        const { rerender } = render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
-        expect(screen.getByRole('button', { name: 'loop: Silence every layer' })).toBeDisabled();
-        tell({ 'loop.layers': '2' });
-        fireEvent.click(screen.getByRole('button', { name: 'loop: Silence every layer' }));
-        expect(updateNodeData).toHaveBeenLastCalledWith('loop', { mute1: 1, mute2: 1 });
-        rerender(<CoreLivePanel kind="audio.looper" node={projectGraph(modelOf(['node loop audio.looper mute1=1 mute2=1']), emptyOverlay()).nodes.get('loop')!} />);
-        fireEvent.click(screen.getByRole('button', { name: 'loop: Hear every layer' }));
-        expect(updateNodeData).toHaveBeenLastCalledWith('loop', { mute1: 0, mute2: 0 });
+        show();
+        tell({ 'loop.kept': '5', 'loop.state': '3' });
+        fireEvent.click(screen.getByRole('button', { name: 'loop: Take this layer away, 3' }));
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Layer 1' }), { key: 'Delete' });
+        expect(fire.mock.calls).toEqual([['loop.drop', 3], ['loop.drop', 1]]);
     });
 
-    it('fires the one pedal as the finger comes down, and says what it does next', () => {
+    it('records as the finger comes down, and plainly shows that it does', async () => {
         attach(model);
-        render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
-        const pedal = screen.getByRole('button', { name: 'loop: Record a loop' });
-        fireEvent.pointerDown(pedal, { button: 0 });
-        fireEvent.click(pedal, { detail: 1 });
+        const { container } = show();
+        const card = container.querySelector('.loop-tape')!;
+        const record = screen.getByRole('button', { name: 'loop: Record' });
+        fireEvent.pointerDown(record, { button: 0 });
+        fireEvent.click(record, { detail: 1 });
         expect(fire.mock.calls).toEqual([['loop.press']]);
-        for (const [state, says] of [['1', 'Waiting for the beat'], ['2', 'Close the loop'], ['3', 'Record a layer'], ['4', 'Keep it and play on'], ['5', 'Play the loop'], ['6', 'Play the loop']]) {
-            tell({ 'loop.state': state! });
-            expect(pedal.getAttribute('aria-label')).toBe(`loop: ${says}`);
+        for (const [state, says, red] of [['1', 'Waiting for the beat', true], ['2', 'Stop recording', true], ['3', 'Record', false], ['4', 'Stop recording', true], ['5', 'Record', false]] as const) {
+            tell({ 'loop.state': state });
+            expect(record.getAttribute('aria-label')).toBe(`loop: ${says}`);
+            expect(card.classList.contains('is-recording')).toBe(red);
         }
+        // From a loop that stands, one press plays it and records over it.
+        fire.mockClear();
+        await act(async () => void fireEvent.pointerDown(record, { button: 0 }));
+        expect(fire.mock.calls).toEqual([['loop.play'], ['loop.press']]);
     });
 
-    it('clears only when held', () => {
-        vi.useFakeTimers();
-        try {
-            attach(model);
-            render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
-            tell({ 'loop.layers': '1', 'loop.state': '3' });
-            const clear = screen.getByRole('button', { name: 'loop: Hold to clear' });
-            fireEvent.pointerDown(clear, { button: 0 });
-            vi.advanceTimersByTime(300);
-            fireEvent.pointerUp(clear);
-            fireEvent.click(clear, { detail: 1 });
-            vi.advanceTimersByTime(1000);
-            expect(fire).not.toHaveBeenCalled();
-            fireEvent.pointerDown(clear, { button: 0 });
-            act(() => void vi.advanceTimersByTime(600));
-            expect(fire.mock.calls).toEqual([['loop.clear']]);
-        } finally {
-            vi.useRealTimers();
-        }
+    it('has one button that plays and stops, and none for undo', () => {
+        attach(model);
+        show();
+        expect(screen.getByRole('button', { name: 'loop: Play the loop' })).toBeDisabled();
+        tell({ 'loop.kept': '1', 'loop.state': '3' });
+        fireEvent.pointerDown(screen.getByRole('button', { name: 'loop: Stop the loop' }), { button: 0 });
+        tell({ 'loop.state': '5' });
+        fireEvent.pointerDown(screen.getByRole('button', { name: 'loop: Play the loop' }), { button: 0 });
+        expect(fire.mock.calls).toEqual([['loop.stop'], ['loop.play']]);
+        expect(screen.queryByRole('button', { name: /undo|last layer|pause/i })).toBeNull();
     });
 
-    it('has its dials below, and no second buttons', () => {
+    it('sets how long a loop is by keys and by typing, until there is a loop', () => {
+        attach(model);
+        show();
+        const length = screen.getByRole('slider', { name: 'loop length' });
+        expect(length).toHaveTextContent('10s');
+        fireEvent.keyDown(length, { key: 'ArrowUp' });
+        expect(updateNodeData).toHaveBeenLastCalledWith('loop', { length: 11 });
+        const type = (text: string) => {
+            fireEvent.keyDown(screen.getByRole('slider', { name: 'loop length' }), { key: 'Enter' });
+            const field = screen.getByRole('textbox', { name: 'loop length in seconds' });
+            fireEvent.change(field, { target: { value: text } });
+            fireEvent.keyDown(field, { key: 'Enter' });
+        };
+        type('7,5');
+        expect(updateNodeData).toHaveBeenLastCalledWith('loop', { length: 7.5 });
+        // Past the longest it is as long as what is played.
+        type('90');
+        expect(updateNodeData).toHaveBeenLastCalledWith('loop', { length: 0 });
+        tell({ 'loop.kept': '1', 'loop.state': '3', 'loop.loop': '4' });
+        expect(screen.queryByRole('slider', { name: 'loop length' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'loop: Clear' }), { detail: 1 });
+        expect(fire).toHaveBeenLastCalledWith('loop.clear');
+    });
+
+    it('has its two levels below, and no second buttons', () => {
         attach(model);
         const kind = KINDS.get('audio.looper')!;
         render(<CoreFace node={nodes.get('loop')!} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
-        expect(screen.getAllByRole('slider')).toHaveLength(3);
+        expect(screen.getAllByRole('slider').map((dial) => dial.getAttribute('aria-label'))).toEqual(['Wet', 'Dry']);
         expect(screen.queryByRole('button', { name: /fire/ })).toBeNull();
+    });
+});
+
+describe('the takes of a looper in the history', () => {
+    const model = modelOf(['node loop audio.looper']);
+    let takes: ReturnType<typeof attachLooperTakes> | null = null;
+    const follow = () => {
+        const session = attach(model);
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!);
+        tell({ 'loop.state': '0', 'loop.kept': '0', 'loop.loop': '0', 'loop.position': '0', 'loop.level': '0' });
+    };
+    const steps = () => useHistoryStore.getState().entries.length;
+    const undo = () => act(() => void useHistoryStore.getState().undo());
+    const redo = () => act(() => void useHistoryStore.getState().redo());
+
+    beforeEach(() => useHistoryStore.getState().clear());
+    afterEach(() => {
+        takes?.detach();
+        takes = null;
+    });
+
+    it('makes a step of each layer: undo takes it away, redo brings it back, and neither makes another', () => {
+        follow();
+        tell({ 'loop.state': '2' });
+        tell({ 'loop.state': '3', 'loop.kept': '1' });
+        tell({ 'loop.state': '4' });
+        tell({ 'loop.state': '3', 'loop.kept': '3' });
+        expect(steps()).toBe(2);
+        undo();
+        expect(fire).toHaveBeenLastCalledWith('loop.drop', 2);
+        tell({ 'loop.kept': '1' });
+        redo();
+        expect(fire).toHaveBeenLastCalledWith('loop.back', 2);
+        tell({ 'loop.kept': '3' });
+        expect(steps()).toBe(2);
+    });
+
+    it('brings a layer back that was taken away, and all of a loop that was cleared', () => {
+        follow();
+        tell({ 'loop.state': '3', 'loop.kept': '7' });
+        tell({ 'loop.kept': '5' });
+        undo();
+        expect(fire.mock.calls).toEqual([['loop.back', 2]]);
+        tell({ 'loop.kept': '7' });
+        fire.mockClear();
+        tell({ 'loop.state': '0', 'loop.kept': '0' });
+        undo();
+        expect(fire.mock.calls).toEqual([['loop.back', 1], ['loop.back', 2], ['loop.back', 3]]);
+    });
+
+    it('leaves alone a place that another take was recorded into', () => {
+        follow();
+        tell({ 'loop.state': '3', 'loop.kept': '1' });
+        tell({ 'loop.kept': '3' });
+        undo();
+        tell({ 'loop.kept': '1' });
+        // A pedal lays another one there; the first is gone for good.
+        tell({ 'loop.kept': '3' });
+        undo();
+        tell({ 'loop.kept': '1' });
+        fire.mockClear();
+        undo();
+        expect(fire.mock.calls).toEqual([['loop.drop', 1]]);
+    });
+
+    it('calls off what is being recorded first, unless something was done since', () => {
+        follow();
+        expect(takes!.stopTake()).toBe(false);
+        tell({ 'loop.state': '2' });
+        expect(takes!.stopTake()).toBe(true);
+        expect(fire.mock.calls).toEqual([['loop.undo']]);
+        act(() => useHistoryStore.getState().record([{ domain: 'looper', verb: { node: 'other', back: [], drop: [] } }], [{ domain: 'looper', verb: { node: 'other', back: [], drop: [] } }], 'Something else', 'graph'));
+        expect(takes!.stopTake()).toBe(false);
+    });
+
+    it('makes no step of the layers that were there before', () => {
+        const session = attach(model);
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!);
+        tell({ 'loop.state': '3', 'loop.kept': '3' });
+        expect(steps()).toBe(0);
     });
 });
 

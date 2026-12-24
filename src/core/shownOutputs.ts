@@ -13,10 +13,10 @@ import { JOB_OUTPUTS } from './corePictures';
  */
 export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
     'keys.in': ROW_OUTPUTS,
-    // The ring shows them.
-    'audio.looper': ['state', 'layers', 'position', 'loop'],
     // A dial that has joined is a line on its card.
     'ctl.morph': ['now', ...MORPH_OUTPUTS],
+    // The tape shows them.
+    'audio.looper': ['state', 'layers', 'kept', 'position', 'loop', 'level'],
 };
 
 /** Whether an output of a kind shows on the card with no wire on it and none being dragged. How far a job is (`job`) does not. */

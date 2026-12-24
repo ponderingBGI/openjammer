@@ -59,6 +59,8 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
 export function firstSets(kind: string, plays = ''): ReadonlyMap<string, number> {
     // What is heard is the mood on its left: it stands on the right, where the other one is made.
     if (kind === MORPH_KIND) return new Map([['at', 1]]);
+    // As long as a new looper has always been: its tape shows how far a take has got.
+    if (kind === 'audio.looper') return new Map([['length', 10]]);
     if (kind !== STEPS) return new Map();
     const pattern = PLAYED_BY_HAND.has(plays) ? BEAT : MELODY;
     return new Map([...pattern.map((key, i): [string, number] => [stepInput(i + 1), key]), ['beats', 0.25]]);
