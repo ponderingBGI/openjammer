@@ -765,6 +765,16 @@ pub fn prebuilt_root() -> PathBuf {
     }
 }
 
+/// Where the sounds of the shipped instruments lie, each file named by the
+/// SHA-256 of its bytes: `OJ_SOUNDS`, or `sounds` beside the shipped `kinds`
+/// folder.
+pub fn shipped_sounds() -> PathBuf {
+    match std::env::var_os("OJ_SOUNDS") {
+        Some(dir) => PathBuf::from(dir),
+        None => shipped_root().with_file_name("sounds"),
+    }
+}
+
 /// What the folder of prebuilt modules has for one kind.
 pub(crate) enum Ahead {
     /// A module built from exactly this source, checked against the index.
@@ -830,8 +840,8 @@ pub fn shipped_root() -> PathBuf {
 /// The shipped kinds for `OJ_HOME` and the program that runs: `kinds` in
 /// `OJ_HOME`; else `share/kinds` beside the folder that holds the program,
 /// as an unpacked `oj-<version>/bin/oj` has them, when it is there; else the
-/// source tree `oj` was built from. The prebuilt modules follow, as
-/// `prebuilt` beside the folder found.
+/// source tree `oj` was built from. The prebuilt modules and the shipped
+/// sounds follow, as `prebuilt` and `sounds` beside the folder found.
 fn shipped_in(home: Option<std::ffi::OsString>, exe: Option<&Path>) -> PathBuf {
     if let Some(home) = home {
         return Path::new(&home).join("kinds");

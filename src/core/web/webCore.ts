@@ -31,13 +31,16 @@ import { SongStart } from './webSongStart';
 import { songBeingRead } from '../coreSong';
 import { songEditsSent } from '../coreSongQueue';
 import { setPageSound } from '../audition';
-import { setRenderSource } from './webRender';
+import { insidesOf, setRenderSource } from './webRender';
+import { ShippedSounds } from './shippedSounds';
+import { useSoundsComing } from './soundsComing';
 import { engineKinds, soundDecoder } from './webDecode';
 import { WebPictures } from './webPictures';
 import { WebInputs } from './webInputs';
 import { soundDelay, watchDelay } from './webDelay';
 import { INPUT } from './webDoor';
 import { unquoteDevice } from '../coreLive';
+import type { WebKind } from './webEngine';
 import type { Kind } from '../protocol';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 
@@ -158,14 +161,27 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         spilled: spilledProject,
         unspill: unspillProject,
     });
-    const { writer, desk, saving } = projectSavers(project, setSave, decoder.decode);
+    // The sounds of the instruments that ship: fetched once the patch has one, and no project's own.
+    useSoundsComing.setState({ coming: {}, ofKind: soundsOfKinds(kindsKept) });
+    const shipped = new ShippedSounds(folder(), bundle.sounds, (hash, now) => {
+        const { [hash]: _, ...others } = useSoundsComing.getState().coming;
+        useSoundsComing.setState({ coming: now ? { ...others, [hash]: now } : others });
+    });
+    const { writer, desk, saving } = projectSavers(project, setSave, decoder.decode, shipped);
     await desk.open().catch((error: unknown) => console.warn('[core] the project’s sounds could not be read:', error));
+    // A copy goes: the desk may hold these bytes in memory.
+    const held = async (hash: string) => (await desk.bytes(hash))?.slice() ?? (await shipped.kept(hash));
+    const hand = (hash: string, bytes: Uint8Array) => node.port.postMessage({ type: 'give', hash, bytes }, [bytes.buffer]);
+    /** Being read: the engine may say again that it lacks them, and gets them once. */
+    const giving = new Set<string>();
     const give = async (hashes: Iterable<string>) => {
         for (const hash of hashes) {
-            const bytes = await desk.bytes(hash);
-            // A copy goes: the desk may hold these bytes in memory.
-            const copy = bytes?.slice();
-            if (copy) node.port.postMessage({ type: 'give', hash, bytes: copy }, [copy.buffer]);
+            if (giving.has(hash)) continue;
+            giving.add(hash);
+            const bytes = await held(hash).finally(() => giving.delete(hash));
+            if (bytes) hand(hash, bytes);
+            // Not waited for: the app opens and plays the rest, and this one is heard once it is here.
+            else shipped.bring(hash, (came) => hand(hash, came));
         }
     };
     // The patch's pictures are made in a worker of their own, once it has any.
@@ -300,7 +316,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     });
     const modules = bundle.kinds.flatMap((kind) => (kind.module ? [kind.module] : []));
     node.port.postMessage(
-        { type: 'boot', engine: bundle.engine, addons: bundle.addons, chosen: chosenAddons(), kinds: bundle.kinds, start: project.start, peer: `page-${makeWord().slice(0, 12)}`, readOnly: project.readOnly, word, latencyMs: latencyMs() },
+        { type: 'boot', engine: bundle.engine, addons: bundle.addons, chosen: chosenAddons(), shipped: bundle.sounds, kinds: bundle.kinds, start: project.start, peer: `page-${makeWord().slice(0, 12)}`, readOnly: project.readOnly, word, latencyMs: latencyMs() },
         [bundle.engine, ...modules],
     );
 
@@ -329,7 +345,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             if (said.patch === undefined) throw new Error(said.why ?? 'the engine gave no snapshot');
             return { patch: said.patch, song: said.song ?? '', own: said.own ?? '' };
         },
-        bytes: (hash) => desk.bytes(hash),
+        bytes: async (hash) => (await desk.bytes(hash)) ?? shipped.bytes(hash),
     });
     setPageSound({ context, bytes: (hash) => desk.bytes(hash) });
     // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
@@ -359,12 +375,19 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             setRenderSource(null);
             setPageSound(null);
             decoder.close();
+            shipped.close();
             pictures.close();
             inputs.end();
             node.disconnect();
             void context.close();
         },
     };
+}
+
+/** The sounds each kind made of a patch plays, those of the kinds inside it too. */
+function soundsOfKinds(kinds: readonly WebKind[]): Record<string, readonly string[]> {
+    const played = kinds.map(({ id, inside = '' }) => [id, [...namedBlobs([inside, ...insidesOf(inside, kinds)].join('\n')).keys()]] as const);
+    return Object.fromEntries(played.filter(([, hashes]) => hashes.length));
 }
 
 /**
@@ -375,11 +398,11 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
  * project `Not saved` until it is written: each log write that goes tries the
  * sounds again. Nothing writes in a read-only tab. Exported for its tests.
  */
-export function projectSavers(project: ProjectChoice, said: (state: SaveState, why?: string) => void, decode: SoundDecoder | null = null): { writer: ProjectWriter | null; desk: BlobDesk; saving: ProjectSaving } {
+export function projectSavers(project: ProjectChoice, said: (state: SaveState, why?: string) => void, decode: SoundDecoder | null = null, shipped: ShippedSounds | null = null): { writer: ProjectWriter | null; desk: BlobDesk; saving: ProjectSaving } {
     const saving = new ProjectSaving(said);
     const { storage, meta } = project;
     const writes = !!storage && !!meta && !project.readOnly;
-    const desk = new BlobDesk(storage, meta?.id ?? null, writes, (why) => saving.set('blobs', 'unsaved', why), () => saving.set('blobs', 'saved'), decode);
+    const desk = new BlobDesk(storage, meta?.id ?? null, writes, (why) => saving.set('blobs', 'unsaved', why), () => saving.set('blobs', 'saved'), decode, shipped);
     const writer =
         storage && meta && writes
             ? new ProjectWriter(

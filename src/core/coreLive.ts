@@ -500,13 +500,13 @@ export function blobLines(hash: string, bytes: Uint8Array): string[] {
     return lines;
 }
 
-/** Where the bytes of a stored blob lie: beside the patch, in the shared folder, or nowhere here. */
-export type StoredWhere = 'here' | 'shared' | 'missing';
+/** Where the bytes of a stored blob lie: beside the patch, in the shared folder, with Openjammer itself, or nowhere here. */
+export type StoredWhere = 'here' | 'shared' | 'shipped' | 'missing';
 
 /** One blob of the project's library, as `blobs` lists it. */
 export interface StoredBlob {
     hash: string;
-    /** Bytes of its file; 0 when it is missing. */
+    /** Bytes of its file; 0 when it is missing, and for a shipped sound in a page, whose size is known once it is fetched. */
     size: number;
     where: StoredWhere;
     /** The name the patch gives it (`kick.wav`), or `''` when nothing names it. */
@@ -515,11 +515,11 @@ export interface StoredBlob {
     readers: string[];
 }
 
-/** Read a `stored <hash> <size> here|shared|missing "<name>" <readers|->` line (after `stored `). */
+/** Read a `stored <hash> <size> here|shared|shipped|missing "<name>" <readers|->` line (after `stored `). */
 export function parseStoredLine(rest: string): StoredBlob | null {
     const [hash, size, where, name, readers] = words(rest);
     if (!hash || !/^[0-9a-f]{64}$/.test(hash) || !name) return null;
-    if (where !== 'here' && where !== 'shared' && where !== 'missing') return null;
+    if (where !== 'here' && where !== 'shared' && where !== 'shipped' && where !== 'missing') return null;
     const bytes = Number(size);
     if (!Number.isFinite(bytes) || bytes < 0) return null;
     return {

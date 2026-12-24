@@ -32,7 +32,7 @@ describe('a MIDI file let go on the timeline', () => {
         expect(problems).toEqual([]);
         expect(clipIds).toHaveLength(2);
         expect([song().tempoBpm, song().timeSignature]).toEqual([150, [3, 4]]);
-        expect(song().tracks.map(({ name, voice }) => [name, voice])).toEqual([['Low end', 'audio.voice family=7'], ['Drums', 'audio.drums']]);
+        expect(song().tracks.map(({ name, voice }) => [name, voice])).toEqual([['Low end', 'instrument.bass'], ['Drums', 'instrument.drums']]);
         expect([clipsOf(0), clipsOf(1)]).toEqual([[[0, 2880]], [[2880, 2880]]]);
         expect(notesOf(1)).toEqual([[1440, 38]]);
     });
@@ -83,9 +83,20 @@ describe('a MIDI file let go on the timeline', () => {
         expect(song().tracks[0]!.name).toBe('Riff');
     });
 
-    it('knows the instruments of General MIDI', () => {
-        const played = (program: number) => instrumentOf({ drums: false, program }).name;
-        expect([0, 4, 25, 33, 40, 52, 56, 73, 127].map(played)).toEqual(['Piano', 'Electric piano', 'Guitar', 'Bass', 'Strings', 'Choir', 'Brass', 'Flute', 'Effects']);
-        for (let program = 0; program < 128; program++) expect(instrumentOf({ drums: false, program }).voice).toMatch(/^audio\.voice family=\d+$/);
+    it('is played by recordings, and by a synth where it asks for one', () => {
+        const played = (program: number, pitch = 72, drums = false) => instrumentOf({ drums, program, notes: [{ tick: 0, durTick: 1, pitch, vel: 1 }] });
+        expect([0, 4, 25, 33, 40, 52, 56, 73, 81, 89, 118, 127].map((program) => played(program).name)).toEqual([
+            'Piano', 'Electric piano', 'Acoustic guitar', 'Bass', 'Violin', 'Strings', 'Trumpet', 'Flute', 'Lead', 'Pad', 'Drum machine', 'Drums',
+        ]);
+        expect([played(0).voice, played(81).voice, played(0, 36, true).voice]).toEqual(['instrument.piano', 'instrument.synth-lead', 'instrument.drums']);
+    });
+
+    it('has a sound for every note a part plays, by the octave if need be', () => {
+        const heard = (program: number, ...pitches: number[]) => instrumentOf({ drums: false, program, notes: pitches.map((pitch) => ({ tick: 0, durTick: 1, pitch, vel: 1 })) }).voice;
+        expect(heard(73, 60, 72)).toBe('instrument.flute');
+        expect(heard(73, 50, 60, 72)).toBe('instrument.flute transpose=12');
+        // General MIDI writes a glockenspiel where it is heard.
+        expect(heard(9, 84, 96)).toBe('instrument.glockenspiel');
+        expect(heard(9, 60, 72)).toBe('instrument.glockenspiel transpose=24');
     });
 });

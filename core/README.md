@@ -96,7 +96,7 @@ An instrument asks first whether it has anything to do: with no events in the bl
 - In rendering: a stretch of the song between two locations, normalising, metadata (a title, an ISRC) in the file, linear prediction and stereo decorrelation in FLAC (it is about half a WAV, where a full encoder gets a little more), and a lower priority for the render's thread than the engine's.
 - In the transport: punch in and out, a declick on stop and on a jump (the old engine's), a transport that follows another (MIDI clock, Ableton Link), swing, and `transport` requests to a page that runs the module (a page runs the transport, but has no requests for it yet). A tempo map's glides are straight in beats per frame against beats, as in the old engine; other curves are not built.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
-- Stored bytes: a kind reads a whole blob from its own memory, so a large one counts in full against the kind's limit. A read-only view handed over in pieces, so that a 1 GB soundfont needs only the part that plays, would need an import and is not built. Kinds made of a patch hold no stored bytes of their own. A page fetches bytes for itself; the module does not ask for them.
+- Stored bytes: a kind reads a whole blob from its own memory, so a large one counts in full against the kind's limit. A read-only view handed over in pieces, so that a 1 GB soundfont needs only the part that plays, would need an import and is not built. A page fetches bytes for itself; the module does not ask for them.
 
 ## The name
 

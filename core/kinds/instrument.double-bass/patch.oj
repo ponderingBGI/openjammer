@@ -1,0 +1,5 @@
+# A double bass, plucked, in a room.
+node player audio.multisample sound=blob:83c968dc8e3e5fb2f2939c74783f99b03426dc536879cb1422fc6af61d7d278c:upright
+node space  audio.reverb size=0.4 damping=0.55
+
+wire player.audio -> space.audio

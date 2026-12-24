@@ -145,7 +145,7 @@ oj tell song.oj layout set lp.y 200        # or through the engine, which tells 
 - The patch keeps playing the same while its kinds are edited further. Kinds are found in `<patch>.frozen` before anywhere else.
 - A module that is swapped afterwards does not run: the pin of a frozen kind is the hash of its manifest, its source and its module.
 
-Give someone the patch, its `.pins` file, its `.frozen` folder and its `.blobs` folder, and it plays there as it does here, in every trust mode. `oj freeze` copies into `song.oj.blobs` the stored bytes the patch names that lie only in the shared folder, and notes those that are nowhere. A frozen module is still sandboxed: it imports nothing and is held to its time and memory like any other kind. Only a folder whose name ends in `.frozen` may hold built modules; a `kind.wasm` in any other kinds folder is ignored.
+Give someone the patch, its `.pins` file, its `.frozen` folder and its `.blobs` folder, and it plays there as it does here, in every trust mode. `oj freeze` copies into `song.oj.blobs` the stored bytes the patch and its kinds name that lie only in the shared folder or among the [shipped sounds](#shipped-sounds), and notes those that are nowhere. A frozen module is still sandboxed: it imports nothing and is held to its time and memory like any other kind. Only a folder whose name ends in `.frozen` may hold built modules; a `kind.wasm` in any other kinds folder is ignored.
 
 ```sh
 oj freeze song.oj      # build, keep and pin; again after an edit, to take the edit in
