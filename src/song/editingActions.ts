@@ -1,6 +1,6 @@
 import { loopTempo, useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
-import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
+import { gridTicks, useEditingContextStore, type TimeRangeSelection } from '../store/editingContextStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { removeTracks } from './groups';
@@ -8,7 +8,7 @@ import { closeLoop } from './loopInk';
 import { again, carried, lanesDown, movedBy, silenced, type Stretch } from './stretch';
 import { addSection, deleteRange, deleteTime, duplicateClips, insertTime, moveTime, nudge, pasteCutBuffer, songTracks, splitAt, splitRange } from './ops';
 import { sectionSpans } from './sections';
-import { keepHeard, stepTake, takeHeard, takesIn } from './takes';
+import { keepHeard, picksOf, stepTake, takeHeard, takesIn } from './takes';
 import { buildTempoMap, sampleToTick } from './tempoMap';
 import { arrangementLengthTicks, timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource } from './types';
@@ -429,12 +429,17 @@ export async function toggleFollowsTempo(): Promise<void> {
     if (verbs.length) apply(verbs);
 }
 
+/** Where the keys went from take to take last, and the clips they chose there: a take may be shorter or longer than that. */
+let going: { chosen: string; stretch: TimeRangeSelection } | null = null;
+const whereTheyLie = (clips: readonly ArrangementClip[]): string => clips.map((clip) => `${clip.id} ${clip.startTick} ${clip.lengthTick}`).sort().join();
+
 /** The stretch of time takes are chosen for: the one that is chosen, or where the chosen clips lie. */
-function takeStretch(): { fromTick: number; toTick: number; trackIds: string[] } | null {
+function takeStretch(): TimeRangeSelection | null {
     const { timeRange } = useEditingContextStore.getState().viewports.arrangement.selection;
     if (timeRange) return timeRange;
     const clips = chosenClips();
     if (!clips.length) return null;
+    if (going?.chosen === whereTheyLie(clips)) return going.stretch;
     return {
         fromTick: Math.min(...clips.map((clip) => clip.startTick)),
         toTick: Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)),
@@ -448,9 +453,10 @@ function tracksOfChosenClips(): ArrangementTrack[] {
 }
 
 /**
- * Hear the next take of what is chosen, or with -1 the one before. Its stretch
- * stays chosen, so the key goes on from take to take while a loop plays.
- * Undefined: there is no other take.
+ * Hear the next take of what is chosen, or with -1 the one before. A stretch of
+ * time stays chosen, and in place of a clip the one that is heard now is, so the
+ * key goes on from take to take while a loop plays. Undefined: there is no other
+ * take.
  */
 export function hearTake(way: 1 | -1): { take: number; of: number } | undefined {
     const store = useArrangementStore.getState();
@@ -460,13 +466,24 @@ export function hearTake(way: 1 | -1): { take: number; of: number } | undefined 
     const verbs = stepTake(store.arrangement, trackIds, fromTick, toTick, way, store.mintId);
     if (!verbs.length) return undefined;
     store.apply(verbs);
-    useEditingContextStore.getState().setSelection('arrangement', { timeRange: { fromTick, toTick, trackIds: [...trackIds] } });
-    for (const track of useArrangementStore.getState().arrangement!.tracks) {
+    const song = useArrangementStore.getState().arrangement!;
+    const heard: ArrangementClip[] = [];
+    let first: { take: number; of: number } | undefined;
+    for (const track of song.tracks) {
         if (!trackIds.includes(track.id ?? track.ref)) continue;
-        const { takes, at } = takeHeard(useArrangementStore.getState().arrangement!, track, fromTick, toTick);
-        if (takes.length > 1 && at !== undefined) return { take: at + 1, of: takes.length };
+        const { takes, at } = takeHeard(song, track, fromTick, toTick);
+        if (takes.length < 2 || at === undefined) continue;
+        first ??= { take: at + 1, of: takes.length };
+        const picks = picksOf(song, track);
+        const those = track.clips.filter((clip) => picks.get(clip) === takes[at] && clip.startTick < toTick && clip.startTick + clip.lengthTick > fromTick);
+        heard.push(...(those.length ? those : [takes[at]!]));
     }
-    return undefined;
+    const { viewports, setSelection } = useEditingContextStore.getState();
+    if (!viewports.arrangement.selection.timeRange && heard.length) {
+        going = { chosen: whereTheyLie(heard), stretch };
+        setSelection('arrangement', { clipIds: heard.map((clip) => clip.id!) });
+    }
+    return first;
 }
 
 /** The tracks of the chosen clips that have takes where those lie. */

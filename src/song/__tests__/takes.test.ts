@@ -1,6 +1,9 @@
 /** Takes over each other on a track: which is heard, choosing one for a stretch, and what is left of it all. */
 
 import { describe, expect, it } from 'vitest';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { useEditingContextStore } from '../../store/editingContextStore';
+import { hearTake } from '../editingActions';
 import { moveClips } from '../ops';
 import { heardOfTakes, isCovered, keepHeard, picksOf, pickTake, stepTake, takeHeard, takeRows, takesIn, withTakes } from '../takes';
 import type { Arrangement, ArrangementClip } from '../types';
@@ -117,5 +120,32 @@ describe('takes that were chosen from', () => {
             ['c', 0, 960, 0, undefined], ['a', 960, 960, 24_000, undefined], ['c', 1920, 1920, 48_000, undefined], ['b', 7680, 960, 0, undefined],
         ]);
         expect(clipIds).toHaveLength(3);
+    });
+});
+
+describe('going from take to take by key', () => {
+    const chosen = () => useEditingContextStore.getState().viewports.arrangement.selection;
+    const now = () => useArrangementStore.getState().arrangement!;
+    const choose = (selection: Parameters<ReturnType<typeof useEditingContextStore.getState>['setSelection']>[1]) => useEditingContextStore.getState().setSelection('arrangement', selection);
+
+    it('leaves a clip chosen where one was: the one that is heard, for as long as it began', () => {
+        // The middle one is shorter than the others: behind it, what was heard is.
+        useArrangementStore.setState({ arrangement: song(clip('a', 0, 3840), clip('b', 0, 2880, 1), clip('c', 0, 3840, 2)) });
+        choose({ clipIds: ['c'] });
+        for (const [take, sounds] of [[1, 'a0-3840'], [2, 'b0-2880 a2880-3840'], [3, 'c0-3840'], [1, 'a0-3840']] as const) {
+            expect(hearTake(1)).toEqual({ take, of: 3 });
+            expect(heard(now())).toBe(sounds);
+            expect(chosen().timeRange).toBeNull();
+            const on = now().tracks[0]!.clips.filter(({ id }) => chosen().clipIds.includes(id!));
+            expect(on.map(({ sourceId }) => sourceId)).toEqual([sounds[0]]);
+        }
+    });
+
+    it('leaves a stretch of time marked where one was', () => {
+        const timeRange = { fromTick: 960, toTick: 1920, trackIds: ['t'] };
+        useArrangementStore.setState({ arrangement: THREE });
+        choose({ timeRange });
+        expect(hearTake(-1)).toEqual({ take: 2, of: 3 });
+        expect(chosen()).toMatchObject({ timeRange, clipIds: [] });
     });
 });
