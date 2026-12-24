@@ -909,6 +909,20 @@ function quantizeCandidate(tick: number, grid: number, offset: number, swing: nu
     return Math.abs(tick - previous) < Math.abs(tick - current) ? previous : current;
 }
 
+/** A swing of three: the first of a pair is twice as long as the second. */
+export const SWING_OF_THREE = 100;
+
+/**
+ * What swings in notes at these places of the song: eighths, or sixteenths where they are played.
+ * It is the one they lie closest to, straight or swung already, so asking twice changes nothing.
+ */
+export function swingGrid(ticks: readonly number[], ticksPerBeat: number): number {
+    const off = (grid: number) => Math.min(...[0, SWING_OF_THREE].map((swing) =>
+        ticks.reduce((sum, tick) => sum + Math.abs(quantizeCandidate(tick, grid, 0, swing) - tick), 0))) / grid;
+    const [eighth, sixteenth] = [ticksPerBeat / 2, ticksPerBeat / 4];
+    return off(sixteenth) < off(eighth) ? sixteenth : eighth;
+}
+
 /** BC-37, re-derived from Ardour: length uses fully quantized edges, never strength. */
 export function quantizeNotes(
     arrangement: Arrangement,
@@ -924,7 +938,9 @@ export function quantizeNotes(
     const swing = request.swing ?? 0;
     const threshold = request.threshold ?? 0;
     const position = request.position ?? 0;
-    const roundPos = Math.round(position / request.startGrid) * request.startGrid;
+    // Swing is about pairs, counted in the song: a clip that begins on the second of one keeps it the late one.
+    const whole = request.startGrid * (swing ? 2 : 1);
+    const roundPos = Math.round(position / whole) * whole;
     const offset = roundPos - position;
     const verbs: Verb[] = [];
     for (const id of noteIds) {

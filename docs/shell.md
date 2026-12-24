@@ -191,7 +191,9 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "metronome", "90 bpm", "half time", "3/4", "mute drums", "solo bass", "marker", "import",
   "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
-  "mute", "fade in" and "fade out", a chosen card to "rename". It is done at once, and no AI is asked.
+  "mute", "fade in" and "fade out", a chosen card to "rename". "Swing" makes every second eighth of the
+  notes late, or every second sixteenth where they are played; "quantize" makes them straight again.
+  It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
   hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
 - **The chosen cards become one** (`Ctrl+G`, or "group"), and a group its cards again (`Ctrl+Shift+G`).
