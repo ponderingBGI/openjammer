@@ -28,6 +28,7 @@ import { canvasActions, canvasVerbs, unplugWires } from './canvasVerbs';
 import { announce } from '../../a11y/announce';
 import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
+import { switchEffects } from '../Nodes/switchEffects';
 import { landings } from '../Nodes/landing';
 import { bundleGeometry, getHintState, Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
@@ -751,6 +752,11 @@ export function NodeCanvas() {
                 return;
             }
 
+            if (actionId === 'canvas.switchEffect') {
+                if (switchEffects(useGraphStore.getState().selectedNodeIds)) e.preventDefault();
+                return;
+            }
+
             if (actionId === 'canvas.renameNode') {
                 const [chosen, another] = useGraphStore.getState().selectedNodeIds;
                 if (!chosen || another) return;
@@ -930,7 +936,7 @@ export function NodeCanvas() {
         }
 
         const actions = [
-            'canvas.enterNode', 'canvas.exitLevel', 'canvas.confirmNode', 'canvas.renameNode',
+            'canvas.enterNode', 'canvas.exitLevel', 'canvas.confirmNode', 'canvas.renameNode', 'canvas.switchEffect',
             'canvas.escape', 'canvas.tools', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',

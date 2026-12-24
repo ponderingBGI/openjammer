@@ -157,6 +157,28 @@ export function shiftMeters(arrangement: Pick<Arrangement, 'ppq' | 'meters'>, at
     return tidyMeters([...ahead, { ...there, tick: behind + by }, ...after], ppq);
 }
 
+/** The meters of the song in a new order: each piece keeps those it had. */
+export function moveMeters({ ppq, meters }: Pick<Arrangement, 'ppq' | 'meters'>, pieces: readonly { from: number; to: number; at: number }[]): SongMeter[] | undefined {
+    if (!meters) return undefined;
+    return tidyMeters(pieces.flatMap(({ from, to, at }) => [
+        { ...(meters.filter(({ tick }) => tick <= from).at(-1) ?? meters[0]!), tick: at },
+        ...meters.filter(({ tick }) => tick > from && tick < to).map((meter) => ({ ...meter, tick: meter.tick - from + at })),
+    ]), ppq);
+}
+
+/** The tempos of the song in a new order: each piece has those it had, and steps to the one of the next. */
+export function moveTempos(arrangement: TempoMapArrangement, pieces: readonly { from: number; to: number; at: number }[]): SongTempo[] | undefined {
+    const { tempos } = arrangement;
+    if (!tempos) return undefined;
+    return tidyTempos(pieces.flatMap(({ from, to, at }) => {
+        const inside = tempos.filter(({ tick }) => tick > from && tick < to).map((point) => ({ ...point, tick: point.tick - from + at }));
+        const begins: SongTempo = { tick: at, bpm: tempoAt(arrangement, from), ...(tempos.filter(({ tick }) => tick <= from).at(-1)?.glide ? { glide: true } : {}) };
+        // A glide the piece ends in goes as far as it had come there.
+        const cut = (inside.at(-1) ?? begins).glide && Number.isFinite(to) ? [{ tick: to - 1 - from + at, bpm: tempoAt(arrangement, to - 1) }] : [];
+        return [begins, ...inside.filter(({ tick }) => !cut.length || tick < cut[0]!.tick), ...cut];
+    }));
+}
+
 /** Validate and defensively clone a complete authored map before publication. */
 function normalizeTempoMap(map: TempoMap): TempoMap {
     requirePositiveInteger(map.ppq, 'ppq');

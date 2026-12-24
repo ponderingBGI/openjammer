@@ -21,6 +21,7 @@ import { outputStageRefs, trackOutputParams, type AddressableParam } from '../so
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from '../song/types';
 import { isMappedOutput } from '../midi/controls';
 import { kindParams } from './projection';
+import { SEND_KIND, socketOf } from './joins';
 import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { songId, type SongNames } from './coreSongNotes';
 import type { CoreInside } from './CoreSession';
@@ -195,7 +196,7 @@ function turning(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, nodes: readon
 }
 
 /** A value input of a node as a parameter a lane can move: `ref` = `node.port`, `id` = 0. */
-function inputParam(node: string, kindId: string, kind: Kind | undefined, port: string, status?: string): AddressableParam {
+function inputParam(patch: CoreDoc, node: string, kindId: string, kind: Kind | undefined, port: string, status?: string): AddressableParam {
     const spec = kind?.in.find((p) => p.name === port);
     const min = typeof spec?.min === 'number' ? spec.min : 0;
     const max = typeof spec?.max === 'number' && spec.max > min ? spec.max : min + 1;
@@ -209,7 +210,8 @@ function inputParam(node: string, kindId: string, kind: Kind | undefined, port: 
         min,
         max,
         default: Math.max(min, Math.min(max, fallback)),
-        label: { group: `${node} (${kindId})`, name: spec?.unit ? `${port} (${spec.unit})` : port },
+        // A send stands in a cable, so it is told by where that leads.
+        label: { group: kindId === SEND_KIND ? `to ${splitRef(socketOf(patch, `${node}.audio`))[0]}` : `${node} (${kindId})`, name: spec?.unit ? `${port} (${spec.unit})` : port },
     };
     if (status) param.status = status;
     return param;
@@ -252,7 +254,7 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
             const ref = `${id}.${port.name}`;
             if (patch.wires.has(ref) && !leftToLane(patch, kinds, ref)) continue;
             listed.add(ref);
-            params.push(inputParam(id, kind.id, kind, port.name));
+            params.push(inputParam(patch, id, kind.id, kind, port.name));
         }
     };
     for (const id of reached) offer(id, false);
@@ -263,7 +265,7 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
         listed.add(target);
         const [id, port] = splitRef(target);
         const kindId = patch.nodes.get(id)?.kind ?? '';
-        params.push(inputParam(id, kindId || 'gone', kinds.get(kindId), port, laneTrouble(patch, kinds, target) ?? undefined));
+        params.push(inputParam(patch, id, kindId || 'gone', kinds.get(kindId), port, laneTrouble(patch, kinds, target) ?? undefined));
     }
     return params;
 }

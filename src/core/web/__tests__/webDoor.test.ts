@@ -819,7 +819,7 @@ describe('WebHub', () => {
         };
         const line = `sound ${hash} frames=2 rate=44100 channels=1 peaks="00"`;
         const hub = new WebHub(table, 'w', () => SOUND, {
-            aside: async () => ({ text: `${line}\nok`, sound: { hash, sound: { rate: 44100, channels: 1, samples: new Float32Array(2) } } }),
+            aside: async () => ({ text: `${line}\nok`, sound: { hash, sound: { rate: 44100, channels: 1, samples: new Float32Array(2), attacks: new Uint32Array(0) } } }),
         });
         const a = client(hub);
         a.say(`song sound ${hash}`);

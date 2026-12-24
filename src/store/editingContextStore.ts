@@ -192,6 +192,8 @@ interface EditingContextState {
     activeClipDragIds: string[];
     clipDragPreview: ClipDragPreview | null;
     snapIndicatorTick: number | null;
+    /** The section or mark whose name is being written. */
+    namingLocationId: string | null;
     followPlayhead: boolean;
     viewports: Record<SurfaceId, SurfaceViewport>;
     setGridUnit: (gridUnit: GridUnit) => void;
@@ -236,6 +238,7 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     activeClipDragIds: [],
     clipDragPreview: null,
     snapIndicatorTick: null,
+    namingLocationId: null,
     followPlayhead: true,
     viewports: { canvas: makeViewport(), arrangement: makeViewport() },
     setGridUnit: (gridUnit) => set({ gridUnit }),
@@ -248,7 +251,8 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     setSelection: (surface, patch) => set((state) => {
         const selection = { ...state.viewports[surface].selection, ...patch };
         // One kind of thing is in the hand at a time, so Delete never takes along what was chosen before and is out of sight.
-        if (patch.timeRange) for (const kind of CHOSEN) selection[kind] = [];
+        // A section is the exception: its name, and all the time it goes on for.
+        if (patch.timeRange) for (const kind of CHOSEN) selection[kind] = kind === 'sectionIds' ? patch.sectionIds ?? [] : [];
         else if (CHOSEN.some((kind) => patch[kind]?.length)) {
             selection.timeRange = null;
             for (const kind of CHOSEN) if (!patch[kind]) selection[kind] = [];

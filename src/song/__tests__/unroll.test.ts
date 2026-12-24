@@ -48,6 +48,15 @@ describe('a loop unrolled', () => {
         expect(unrolled(song(), LOOP, [round(song())], mint)).toEqual([]);
     });
 
+    it('leaves a finished song beside it where it is, and the loop still goes along', () => {
+        const beside = song({ tracks: [...song().tracks, track('done', [clip('whole', 'outro', 0, 8 * BAR)], { aside: true })] });
+        const alone = change(beside, 'drums', { solo: true });
+        const out = unroll(alone, [round(beside), round(alone)]);
+        expect(trackOf(out, 'done')).toEqual(trackOf(beside, 'done'));
+        expect(silentIn(alone)).toEqual(new Set(['bass']));
+        expect(out.locations![0]).toMatchObject({ endTick: 5 * BAR });
+    });
+
     it('keeps what came the same each time one clip that repeats, and what stood behind goes along', () => {
         const out = unroll(song(), [round(song()), round(song()), round(song())]);
         expect(bars(out, 'drums')).toEqual([[1, 6]]);
@@ -56,6 +65,14 @@ describe('a loop unrolled', () => {
         expect(heard(out, 'bass')).toEqual([[40, 1], [47, 2], [40, 3], [47, 4], [40, 5], [47, 6], [50, 7]]);
         expect(out.locations).toEqual([expect.objectContaining({ kind: 'loop', startTick: BAR, endTick: 7 * BAR })]);
         expect(Object.keys(out.sources!).sort()).toEqual(['bass', 'beat', 'outro']);
+    });
+
+    it('leaves the line of a clip\'s gain where it was in the music, in every round', () => {
+        const envelope = [{ tick: 0, gain: 1 }, { tick: BAR, gain: 0 }];
+        const now = song();
+        const swells = change(now, 'drums', { clips: trackOf(now, 'drums').clips.map((item) => ({ ...item, envelope })) });
+        const out = unroll(swells, [round(swells), round(swells)]);
+        expect(trackOf(out, 'drums').clips.map(({ startTick, lengthTick, envelope: line }) => [startTick, lengthTick, line]).sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([[BAR, LONG, envelope], [BAR + LONG, LONG, envelope]]);
     });
 
     it('leaves a gap where a track was silent, also from the middle of a round on', () => {

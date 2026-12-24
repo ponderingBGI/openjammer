@@ -891,17 +891,90 @@ fn a_round_in_which_nothing_is_played_is_not_kept() {
 #[test]
 fn a_press_a_little_late_ends_the_round_before_and_keeps_nothing_of_the_next() {
     let scratch = Scratch::new("late-press");
-    let cues = "t1=0.1 t2=0.9 t3=1.0 t4=1.85";
+    let cues = "t1=0.1 t2=0.9 t3=1.35 t4=2.2";
     let text = patch("wet=1 dry=0", &[("press", cues)]);
     let mut p = Playing::new(&scratch, &text, noise(3 * RATE));
-    p.until(1.7);
+    p.until(2.05);
     assert_eq!((p.value("layers"), p.value("state")), (1.0, 4.0));
-    // The layer went once round and ended at 1.8 s, 50 ms before the press.
-    p.until(2.0);
+    // The layer went once round and ended at 2.15 s, 50 ms before the press.
+    p.until(2.35);
     assert_eq!((p.value("layers"), p.value("state")), (2.0, 3.0));
     // The next press is a new layer.
-    p.edit(&patch("wet=1 dry=0", &[("press", "t1=2.05")]));
+    p.edit(&patch("wet=1 dry=0", &[("press", "t1=2.65")]));
+    p.until(2.8);
+    assert_eq!(p.value("state"), 4.0);
+}
+
+#[test]
+fn two_presses_stop_the_loop_and_keep_nothing_of_the_layer_the_first_began() {
+    let scratch = Scratch::new("twice");
+    let first = "t1=0.1 t2=1.1 t3=1.7 t4=2.0";
+    let x = noise(6 * RATE);
+    let mut p = Playing::new(
+        &scratch,
+        &patch("wet=1 dry=0", &[("press", first)]),
+        x.clone(),
+    );
+    p.until(1.9);
+    assert_eq!(p.value("state"), 4.0, "the first of the two begins a layer");
     p.until(2.2);
+    assert_eq!((p.value("layers"), p.value("state")), (1.0, 5.0), "stopped");
+    assert!(p.heard(2.1, 2.2).iter().all(|&s| s == 0.0));
+    // One press plays it from its beginning, and a quick one after that lays over it.
+    let mut then = |cues: &str, until: f64| {
+        p.edit(&patch("wet=1 dry=0", &[("press", cues)]));
+        p.until(until);
+        (p.value("layers"), p.value("state"))
+    };
+    assert_eq!(then("t1=2.3 t2=2.6", 2.7), (1.0, 4.0));
+    // A press that ends a layer keeps it, and a quick one after it stops the loop.
+    assert_eq!(then("t1=3.2", 3.3), (2.0, 3.0));
+    assert_eq!(then("t1=3.5", 3.6), (2.0, 5.0));
+}
+
+#[test]
+fn the_first_of_two_presses_may_end_a_round_or_wait_for_the_beat() {
+    // The first take ended at 0.9 s: the press at 0.95 s was meant for it,
+    // and the next one stops the loop.
+    let scratch = Scratch::new("twice-late");
+    let text = patch(
+        "length=0.8 wet=1 dry=0",
+        &[("press", "t1=0.1 t2=0.95 t3=1.2")],
+    );
+    let mut p = Playing::new(&scratch, &text, noise(3 * RATE));
+    p.until(1.1);
+    assert_eq!((p.value("layers"), p.value("state")), (1.0, 3.0));
+    p.until(1.3);
+    assert_eq!((p.value("layers"), p.value("state")), (1.0, 5.0));
+    // Beats every half second: the take asked for at 0.1 s goes from 0.5 s
+    // to the beat at 1.5 s, and the loop stops there.
+    let scratch = Scratch::new("twice-beat");
+    let mut text = patch("wet=1 dry=0", &[("press", "t1=0.1 t2=1.1 t3=1.3")]);
+    text.push_str("node beat ctl.pulse rate=2\nwire beat.tick -> loop.beat\n");
+    let mut p = Playing::new(&scratch, &text, noise(3 * RATE));
+    p.until(1.45);
+    assert_eq!(p.value("state"), 2.0, "until the beat");
+    p.until(1.6);
+    assert_eq!((p.value("layers"), p.value("state")), (1.0, 5.0));
+    assert_eq!(p.value("loop"), 1.0);
+}
+
+#[test]
+fn two_presses_on_a_held_loop_let_it_go_on_and_lay_over_it() {
+    let scratch = Scratch::new("twice-held");
+    let text = patch(
+        "wet=1 dry=0",
+        &[
+            ("press", "t1=0.1 t2=1.1 t3=2.0 t4=2.2"),
+            ("pause", "t1=1.7"),
+        ],
+    );
+    let mut p = Playing::new(&scratch, &text, noise(3 * RATE));
+    p.until(1.9);
+    assert_eq!(p.value("state"), 6.0);
+    p.until(2.1);
+    assert_eq!(p.value("state"), 3.0);
+    p.until(2.3);
     assert_eq!(p.value("state"), 4.0);
 }
 

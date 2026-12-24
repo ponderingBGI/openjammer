@@ -8,8 +8,9 @@
  * cuts it or writes notes into it asks here.
  */
 
+import { partOfLine } from './envelope';
 import { sourceDelta } from './time';
-import type { Arrangement, ArrangementClip, ArrangementNote } from './types';
+import type { Arrangement, ArrangementClip, ArrangementNote, ClipFade } from './types';
 
 type Window = Pick<ArrangementClip, 'startTick' | 'lengthTick' | 'sourceStart' | 'round' | 'into'>;
 
@@ -76,13 +77,17 @@ export function heardOf(note: Pick<ArrangementNote, 'tick' | 'durTick'>, clip: W
     return heard;
 }
 
+/** A fade that fits in a clip of `lengthTick`. */
+export const shorter = (fade: ClipFade, lengthTick: number): ClipFade => (fade.lengthTick > lengthTick ? { ...fade, lengthTick } : fade);
+
 /**
  * The part of a clip between two ticks of the song, as a clip of its own. It
  * may be longer than the clip too: a loop goes on, and another shows more of
- * its source. What lies inside one round does not repeat any more.
+ * its source. What lies inside one round does not repeat any more. The line of its
+ * gain is cut with it, and a fade is where the clip itself begins or ends.
  */
 export function partOf(arrangement: Arrangement, clip: ArrangementClip, from: number, to: number): ArrangementClip {
-    const { sourceStart = 0, round, into: _, ...rest } = clip;
+    const { sourceStart = 0, round, into: _, envelope, fadeIn, fadeOut, ...rest } = clip;
     const part: ArrangementClip = { ...rest, startTick: from, lengthTick: to - from };
     const origin = roundAt(clip, from).origin;
     const loops = round !== undefined && to > origin + round;
@@ -92,6 +97,10 @@ export function partOf(arrangement: Arrangement, clip: ArrangementClip, from: nu
         part.round = round;
         if (from > origin) part.into = from - origin;
     }
+    const line = partOfLine(envelope, from - clip.startTick, to - clip.startTick);
+    if (line) part.envelope = line;
+    if (fadeIn && from <= clip.startTick) part.fadeIn = shorter(fadeIn, part.lengthTick);
+    if (fadeOut && to >= clip.startTick + clip.lengthTick) part.fadeOut = shorter(fadeOut, part.lengthTick);
     return part;
 }
 

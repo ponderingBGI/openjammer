@@ -1,7 +1,7 @@
 /** Tracks put together: the lanes of a group lie under it, whatever is done to them, and every step can be taken back. */
 
 import { describe, expect, it } from 'vitest';
-import { groupsOf, groupTracks, membersOf, placeTrack, removeTracks, ungroupTracks } from '../groups';
+import { groupsOf, groupTracks, hearsOthers, membersOf, placeTrack, removeTracks, ungroupTracks } from '../groups';
 import type { Arrangement } from '../types';
 import { applyVerbs, type Verb } from '../verbs';
 
@@ -36,6 +36,20 @@ describe('a group of tracks', () => {
         // One in a group and one that is not: the new one is in neither, and what is left empty goes.
         const one = song(['drums'], ['kick', 'drums'], ['bass']);
         expect(after(one, groupTracks(one, ['kick', 'bass'], NEW))).toBe('new kick<new bass<new');
+    });
+
+    it('takes in nothing that stands beside the song', () => {
+        const beside: Arrangement = { ...DRUMS, tracks: [...DRUMS.tracks, { id: 'done', ref: 'done', clips: [], aside: true }] };
+        expect(groupTracks(beside, ['keys', 'done'], NEW)).toEqual([]);
+        expect(after(beside, groupTracks(beside, ['bass', 'keys', 'done'], NEW))).toBe('new bass<new keys<new drums kick<drums snare<drums done');
+        expect(after(beside, placeTrack(beside, 'done', 'snare', 'drums'))).toBe('bass drums kick<drums done snare<drums keys');
+    });
+
+    it('leaves out an effect the tracks share, which plays nothing of its own', () => {
+        const wet: Arrangement = { ...DRUMS, tracks: [...DRUMS.tracks, { id: 'room', ref: 'room', clips: [], shared: true }] };
+        expect(groupTracks(wet, ['keys', 'room'], NEW)).toEqual([]);
+        expect(after(wet, placeTrack(wet, 'room', 'snare', 'drums'))).toBe('bass drums kick<drums room snare<drums keys');
+        expect(['drums', 'room', 'kick'].map((id) => hearsOthers(wet.tracks, id))).toEqual([true, true, false]);
     });
 
     it('is taken apart where it is', () => {

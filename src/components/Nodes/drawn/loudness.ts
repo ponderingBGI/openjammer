@@ -1,7 +1,8 @@
 /**
  * The effects that listen for how loud a sound is, drawn over time: a
  * compressor as what it makes of one loud sound among soft ones, a duck as
- * the sound that steps back for a hit.
+ * the sound that steps back for a hit. The master as a song turned up until it
+ * is held at its ceiling.
  */
 
 import { EDGE, HEIGHT, MIDDLE, RIGHT, WIDTH, clamp, percent, round, seconds, steps, through, type Drawing, type Point, type Way } from './drawing';
@@ -120,4 +121,39 @@ const duck: Drawing = {
     ],
 };
 
-export const LOUDNESS: Readonly<Record<string, Drawing>> = { 'audio.compressor': compressor, 'audio.duck': duck };
+// ── Master ──────────────────────────────────────────────────────────────────
+
+/** From 42 decibels under the loudest a file can hold to 18 over it, from the middle up. */
+const [UNDER, OVER] = [42, 18];
+const REACH = MIDDLE - EDGE;
+const standsAt = (decibels: number) => clamp((decibels + UNDER) / (UNDER + OVER), 0, 1) * REACH;
+const standing = (y: number) => ((MIDDLE - y) / REACH) * (UNDER + OVER) - UNDER;
+/** A song before it is turned up, its verse and its chorus, in decibels. */
+const [VERSE, CHORUS] = [-14, -6];
+const TURNS = 23;
+/** How loud it is on its way. */
+const part = (t: number) => VERSE + (CHORUS - VERSE) * clamp((t - 0.3) / 0.12, 0, 1) * clamp((0.86 - t) / 0.12, 0, 1);
+/** The place of the bead of the gain: in the middle of the chorus. */
+const LOUD = 0.58 * WIDTH;
+
+const master: Drawing = {
+    ports: ['gain', 'ceiling'],
+    pose: ({ gain, ceiling }) => [MIDDLE - standsAt(CHORUS + gain!), MIDDLE - standsAt(ceiling!)],
+    paths: ([loud = 0, ceiling = 0]) => {
+        const gain = standing(loud) - CHORUS;
+        const wave = (most: number) => through(steps(24 * TURNS).map((t): Point => [t * WIDTH, MIDDLE - clamp(standsAt(part(t) + gain) * Math.sin(t * TURNS * 2 * Math.PI), -most, most)]));
+        const held = MIDDLE - ceiling;
+        const edge = (side: 1 | -1) => steps(60).map((t): Point => [t * WIDTH, MIDDLE - side * Math.min(held, standsAt(part(t) + gain))]);
+        return {
+            before: `M0 ${round(ceiling)}H${WIDTH}M0 ${round(HEIGHT - ceiling)}H${WIDTH}`,
+            line: wave(held),
+            body: `${through([...edge(1), ...edge(-1).reverse()])}Z`,
+        };
+    },
+    beads: [
+        { at: ([loud = 0]) => [LOUD, loud], y: { port: 'gain', value: (y) => standing(y) - CHORUS }, reads: ({ gain }) => `${gain! > 0 ? '+' : ''}${gain!.toFixed(1)} dB` },
+        { at: ([, ceiling = 0]) => [RIGHT, ceiling], y: { port: 'ceiling', value: standing }, reads: ({ ceiling }) => `${ceiling!.toFixed(1)} dB` },
+    ],
+};
+
+export const LOUDNESS: Readonly<Record<string, Drawing>> = { 'audio.compressor': compressor, 'audio.duck': duck, 'audio.master': master };

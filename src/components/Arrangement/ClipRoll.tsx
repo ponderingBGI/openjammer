@@ -2,7 +2,8 @@ import { useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } 
 import { Hint } from '@openjammer/oj-ui';
 import { announce } from '../../a11y/announce';
 import { HINTS } from '../../hints';
-import { pulledTo, seamNear, timesOf, windowOf } from '../../song/rounds';
+import { windowed } from '../../song/ops';
+import { pulledTo, seamNear, timesOf } from '../../song/rounds';
 import { timebase } from '../../song/time';
 import type { ArrangementClip } from '../../song/types';
 import type { Verb } from '../../song/verbs';
@@ -45,7 +46,7 @@ export function ClipRoll({ clip, left, y, height, until, pxPerTick, selected, na
     const show = (on: boolean) => { setPulling(on); onPull(on); };
     const to = (base: ArrangementClip, tick: number): Verb[] => {
         const { arrangement } = useArrangementStore.getState();
-        return arrangement ? [{ kind: 'setClipWindow', clipId, ...windowOf(pulledTo(arrangement, base, Math.min(tick, until))) }] : [];
+        return arrangement ? windowed(base, pulledTo(arrangement, base, Math.min(tick, until))) : [];
     };
     const say = () => {
         const now = useArrangementStore.getState().arrangement?.tracks.flatMap((track) => track.clips).find((item) => item.id === clipId);

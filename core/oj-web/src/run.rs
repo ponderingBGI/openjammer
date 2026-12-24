@@ -1450,6 +1450,7 @@ impl Stage {
                 samples: room.into(),
                 channels,
                 rate,
+                attacks: Vec::new(),
             };
             self.said_missing.remove(&hash);
             self.said_unplayable.remove(&hash);
@@ -1458,6 +1459,15 @@ impl Stage {
         match self.timeline.more_sound(&hash, from, samples) {
             Some(_) => Ok(()),
             None => Err("the song no longer plays it, or lacks what comes before".into()),
+        }
+    }
+
+    /// All samples of a sound are here, and its strong attacks begin on these
+    /// frames.
+    pub fn end_sound(&mut self, hash: &[u8; 32], attacks: Vec<u32>) -> Result<(), String> {
+        match self.timeline.end_sound(hash, attacks) {
+            true => Ok(()),
+            false => Err("the song no longer plays it".into()),
         }
     }
 
@@ -1483,6 +1493,14 @@ impl Stage {
     /// Whether the patch runs (`run` was said).
     pub fn running(&self) -> bool {
         self.going.is_some()
+    }
+
+    /// How many frames late the sound comes out, for the kinds in the patch
+    /// that are late.
+    pub fn latency(&self) -> u32 {
+        self.going
+            .as_ref()
+            .map_or(0, |going| going.engine.latency())
     }
 
     /// Record from now on (inside `punch`, in beats, when one is given), or

@@ -33,8 +33,8 @@ function Wave({ arrangement, track }: { arrangement: Arrangement; track: Arrange
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const playheadTick = useArrangementStore((state) => state.playheadTick);
     const head = useRef<HTMLSpanElement>(null);
-    const { sources, tempoBpm, ppq } = arrangement;
-    const peaks = useMemo(() => trackPeaks({ sources, tempoBpm, ppq }, track, WIDTH), [sources, tempoBpm, ppq, track]);
+    const { sources, tempoBpm, tempos, ppq } = arrangement;
+    const peaks = useMemo(() => trackPeaks({ sources, tempoBpm, tempos, ppq }, track, WIDTH), [sources, tempoBpm, tempos, ppq, track]);
     const { start, end } = reach(track);
     const heard = !track.mute && (track.solo || !arrangement.tracks.some((other) => other.solo));
 

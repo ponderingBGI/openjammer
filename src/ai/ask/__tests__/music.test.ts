@@ -40,6 +40,14 @@ describe('music lines', () => {
         expect(notesOf(song)).toEqual([[1920, 1920, 45, 96], [1920, 1920, 60, 96], [4800, 480, 54, 120], [5280, 480, 58, 96]]);
     });
 
+    it('say of an effect the tracks share what goes there, and write no notes on it', () => {
+        const song: Arrangement = { ...EMPTY, tracks: [{ id: 'room', ref: 'room', clips: [], shared: true }] };
+        const sends = new Map([['room', new Map([['bass', [{ node: 'bass-send', amount: 0.25 }]], ['keys', [{ node: 'keys-send', amount: 0, by: 'wave.value' }]]])]]);
+        expect(printMusic(song, false, kindOf, sends)).toContain('# room is an effect the tracks share, 0 to 1 of each: bass 0.25 (bass-send.amount), keys as wave.value turns it (keys-send.amount)');
+        expect(print(song)).toContain('# room is an effect the tracks share, 0 to 1 of each: nothing goes there yet');
+        expect(plan('notes room 1 C4', song)).toMatchObject({ refused: expect.stringContaining('plays no notes') });
+    });
+
     it('repeat a bar, name drums, and set tempo, meter and loop', () => {
         const { song, loop, then } = write('tempo 92\nmeter 3/4\ntrack beat -> drums\nnotes beat 1 x2 kick+hat hat:0.5 hat snare:1\nloop 1 2\nplay');
         expect(song).toMatchObject({ tempoBpm: 92, timeSignature: [3, 4], locations: [{ kind: 'loop', startTick: 0, endTick: 5760 }] });

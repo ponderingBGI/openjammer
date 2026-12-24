@@ -3,7 +3,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useGraphStore } from '../../store/graphStore';
-import { chosenInSong, chosenLane } from '../chosen';
+import { chosenClipIds, chosenInSong, chosenLane } from '../chosen';
 
 const start = useEditingContextStore.getState();
 const choose = (selection: Partial<(typeof start)['viewports']['arrangement']['selection']>) => {
@@ -71,5 +71,20 @@ describe('the lane that is chosen', () => {
         choose({ clipIds: ['one-a'] });
         useGraphStore.setState({ selectedNodeIds: new Set(['synth']) });
         expect(chosenLane()).toBeUndefined();
+    });
+
+    it('takes a new effect unless whole clips are chosen, which take it alone', () => {
+        const clipIds = ['a', 'b'];
+        choose({ clipIds });
+        expect(chosenClipIds()).toEqual(clipIds);
+        useTrackLaneViewStore.setState({ inside: { trackId: 't', clipId: 'a' } });
+        expect(chosenClipIds()).toEqual([]);
+        useTrackLaneViewStore.setState({ inside: null });
+        choose({ trackIds: ['t'] });
+        expect([chosenClipIds(), chosenLane()]).toEqual([[], 't']);
+        choose({ clipIds });
+        useGraphStore.setState({ selectedNodeIds: new Set(['synth']) });
+        expect(chosenClipIds()).toEqual([]);
+        useGraphStore.setState({ selectedNodeIds: new Set() });
     });
 });
