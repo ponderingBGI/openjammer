@@ -121,10 +121,13 @@ function wholeVoice({ context, into, ended }: Hearing, buffer: AudioBuffer): Voi
     };
 }
 
-/** A song, read as it plays. */
-function streamVoice({ context, into, ended }: Hearing, file: Blob): Voice {
-    const url = URL.createObjectURL(file);
-    const element = new Audio(url);
+/** A song, read as it plays: a file, or one on the web by its address. */
+function streamVoice({ context, into, ended }: Hearing, song: Blob | string): Voice {
+    const url = typeof song === 'string' ? song : URL.createObjectURL(song);
+    const element = new Audio();
+    // Without it what comes from another site is silent here.
+    element.crossOrigin = 'anonymous';
+    element.src = url;
     element.onended = ended;
     const known = new Promise<void>((done, failed) => {
         element.onloadedmetadata = () => done();
@@ -142,7 +145,7 @@ function streamVoice({ context, into, ended }: Hearing, file: Blob): Voice {
             element.onended = element.onerror = null;
             element.pause();
             element.removeAttribute('src');
-            URL.revokeObjectURL(url);
+            if (typeof song !== 'string') URL.revokeObjectURL(url);
         },
     };
 }
@@ -214,6 +217,9 @@ export const hearFile = (id: string, short: boolean, read: () => Promise<File>, 
         const buffer = await readyFile(id, async () => file);
         return buffer && wholeVoice(hearing, buffer);
     });
+
+/** Play a song on the web, read as it plays. False when it cannot be had. */
+export const hearAddress = (id: string, address: string, part = 0): Promise<boolean> => begin(id, part, async (hearing) => streamVoice(hearing, address));
 
 /** Go on from another place in the sound that is heard. */
 export function hearFrom(part: number): void {
