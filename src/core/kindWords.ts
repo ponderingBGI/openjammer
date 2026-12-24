@@ -19,6 +19,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.compressor': 'compression, compress, punch, glue, leveler, sustain pedal, dynamics',
     'audio.duck': 'sidechain, side chain, ducking, pump, pumping, ducker',
     'audio.limiter': 'maximizer, loud, dynamics',
+    'audio.master': 'mastering, loudness, lufs, limiter, maximizer, loud, reference, finish',
     'audio.multiply': 'ring modulator, vca',
     'audio.looper': 'loop pedal, loop station, loops, overdub, live looping',
     'audio.sampler': 'mpc, pads',

@@ -50,6 +50,7 @@ const REMARKS: Record<string, string> = {
     ...fromCards((card) => card.remark),
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second. The letters are shortcuts until the person presses its number, 2 for the first: say so when they are to play',
     'audio.duck': 'the sidechain: wire the sound that steps back through audio, and the kick or voice it makes room for into by, which also keeps its own wire to the speaker',
+    'audio.master': 'what the whole song goes through last, once, right before the speaker: gain makes the song louder and ceiling is what it never gets past, so put no limiter beside it',
     'audio.compressor': 'makes up for the loudness it takes by itself, so put no gain behind it',
 };
 

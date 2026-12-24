@@ -462,6 +462,16 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect((await tool('look', { what: 'node', of: 'tuner' })).text).toMatch(/^tuner makes no sound, it reads key \S+, cents \S+\./);
     });
 
+    it('presses a button of a card, and says what the card reads after it', async () => {
+        await edit('node hum audio.sine freq=110', 'node pedal audio.looper', 'wire hum.audio -> pedal.audio');
+        expect((await edit('set pedal.record 1')).text).toContain('`transport` with do "press"');
+        expect(await tool('transport', { do: 'press', input: 'pedal.record' })).toMatchObject({ ok: true, text: expect.stringMatching(/^Pressed pedal\.record\. pedal reads state [12],/) });
+        expect((await tool('look', { what: 'node', of: 'pedal' })).text).toMatch(/"reads":\{"state":"[12]"/);
+        expect((await tool('transport', { do: 'press', input: 'pedal.wet' })).text).toMatch(/^press: wet is no button of pedal, which has press, record/);
+        expect((await tool('transport', { do: 'press', input: 'nobody.record' })).text).toBe('press: there is no node nobody.');
+        await edit('del pedal', 'del hum');
+    });
+
     it('wires what a new track of any name gives, in the order it was asked', async () => {
         const start = ['node kit audio.drums', 'node box audio.out', 'node light colour.hsv', 'wire kit.audio -> box.audio', 'track kick_line -> kit', 'notes kick_line 1 kick'];
         const both = await edit(...start, 'wire kick_line.notes -> light.hue', 'automate light.hue 1=0 2=1');

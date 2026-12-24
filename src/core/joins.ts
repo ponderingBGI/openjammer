@@ -361,8 +361,8 @@ export function leftToDo(patch: CoreDoc, lines: readonly string[]): string[] {
         const wire = /^wire (\S+) -> (\S+)$/.exec(line);
         const from = wire?.[1];
         const to = wire?.[2] ?? /^unwire (\S+)$/.exec(line)?.[1];
-        if (to === undefined || fresh(from)) return true;
-        if (wires.get(to) === from && (from === undefined || !fresh(to))) return false;
+        if (to === undefined) return true;
+        if (!fresh(from) && wires.get(to) === from && (from === undefined || !fresh(to))) return false;
         if (from === undefined) wires.delete(to);
         else wires.set(to, from);
         return true;
