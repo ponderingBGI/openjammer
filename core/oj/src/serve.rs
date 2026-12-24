@@ -4341,10 +4341,10 @@ impl Service {
         Ok(vec![format!("past {node} {}", past.say(since))])
     }
 
-    /// Open the MIDI devices once the patch has a `midi.in` node.
+    /// Open the MIDI devices once the patch has a `midi.in` or a `midi.out`.
     fn want_midi(&mut self) {
         let program = self.stage.player.engine().program();
-        if program.kinds.iter().any(|k| k == "midi.in") {
+        if program.kinds.iter().any(|k| k == "midi.in" || k == "midi.out") {
             self.open_midi();
         }
     }

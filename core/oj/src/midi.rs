@@ -12,8 +12,8 @@
 //! takes them off before it makes each block.
 //!
 //! The same thread lists the outputs, and opens those that are to play in
-//! time with the engine ([`crate::clock`]): what is sent there is sent by a
-//! thread of its own.
+//! time with the engine or that a `midi.out` node plays ([`crate::clock`]):
+//! what is sent there is sent by a thread of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -153,12 +153,15 @@ struct Asked {
 }
 
 /// What is told to the thread that sends: an output was opened, or is to be
-/// closed, by its id.
+/// closed, by its id; or who is sent the clock.
 pub enum Opened {
-    /// It can be sent to.
-    Out(String, Out),
+    /// It can be sent to: its id and its plain name.
+    Out(String, String, Out),
     /// It went away, or is wanted no more.
     Gone(String),
+    /// The machines that are sent the clock and those that are sent notes, by
+    /// their plain names.
+    For(BTreeSet<String>, BTreeSet<String>),
 }
 
 impl Midi {
@@ -380,7 +383,8 @@ impl Outs {
             }
             match backend.open(&out.id) {
                 Ok(open) => {
-                    let _ = to.send(Opened::Out(out.id.clone(), open));
+                    let name = plain(&out.name).to_string();
+                    let _ = to.send(Opened::Out(out.id.clone(), name, open));
                     self.open.insert(out.id);
                 }
                 Err(e) => {
