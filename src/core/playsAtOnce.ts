@@ -10,7 +10,7 @@
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`). One that is played on its own card, a drum kit,
- *   leaves the keyboard to what it plays.
+ *   leaves the keyboard to what it plays, and is played by the pads of a controller.
  * - A sound that waits to be started (a sample) goes to the speaker the same way.
  * - What changes notes on their way (a chord for each key, an arpeggio) goes
  *   right before the instrument, behind its track: what is kept is what the hand did.
@@ -29,6 +29,7 @@
 
 import { afterStrip, backstage, TRACK_KIND } from './backstage';
 import { mixesOf } from './faderLast';
+import { controllerWithPads, PADS } from './drumPads';
 import { jointsOf, patchAfter, wiresInto } from './joins';
 import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
@@ -226,7 +227,8 @@ function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: strin
     const chosen = chosenPlayer(model, beside);
     const keyboard = chosen ?? playerOf(model);
     const player = byHand && !chosen && keyboard !== undefined && plays(model, keyboard) ? undefined : keyboard;
-    const notes = player === undefined ? [] : handLines(model, player, id, true);
+    const pads = byHand && player === undefined ? controllerWithPads(model) : undefined;
+    const notes = pads !== undefined ? [`wire ${pads}.${PADS} -> ${notesInto(model, id)}`] : player === undefined ? [] : handLines(model, player, id, true);
     // Played by nobody, it would only seem to work.
     return notes.length || byHand ? [...notes, ...toSpeaker(model, id, spec)] : [];
 }

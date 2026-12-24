@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { openTestPatch } from './helpers/newFromExample';
 import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
-import { touchPage } from './journeys/coreSupport';
+import { showArrangement, touchPage } from './journeys/coreSupport';
 import { keyboardOn } from './helpers/keyboardOn';
 
 /**
@@ -532,6 +532,35 @@ test('a keyboard plugged into an empty project is heard at the first key', async
     await send([0x90, 60, 100], [0x80, 60, 0]);
     await page.waitForTimeout(500);
     await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
+});
+
+test('the pads of a controller play the drums, and its keys the instrument', async ({ page }) => {
+    const { plug, send } = await fakeMidi(page);
+    await page.goto('/?core=web');
+    await opened(page);
+    await page.mouse.click(5, 450);
+    await plug('Minilab3 MIDI');
+    const card = node(page, 'keys');
+    await expect(card.locator('[data-device]')).toBeVisible();
+    await expect(card.locator('[data-port-id="pads"]')).toHaveCount(0);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('drums');
+    await page.keyboard.press('Enter');
+    await expect(node(page, 'drums')).toBeVisible();
+    await expect(card.locator('[data-port-id="pads"]')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    const wires = () => page.evaluate(() => [...(window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires].map(([to, from]) => `${from} -> ${to}`));
+    await expect.poll(wires).toEqual(expect.arrayContaining(['keys.pads -> drums.notes', 'keys.notes -> synth.notes']));
+
+    // Each is written into a lane of its own.
+    await send([0x99, 36, 110], [0x89, 36, 0]);
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
+    await send([0x90, 60, 100], [0x80, 60, 0]);
+    await showArrangement(page);
+    await expect(page.getByTestId('ink')).toHaveCount(2);
+    await page.keyboard.press('Space');
+    await expect.poll(wires).toEqual(expect.arrayContaining([expect.stringMatching(/^keys\.pads -> track-\d+\.input$/), expect.stringMatching(/^keys\.notes -> track-\d+\.input$/)]));
+    await page.keyboard.press('Space');
 });
 
 test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in both of its modes', async ({ page }) => {

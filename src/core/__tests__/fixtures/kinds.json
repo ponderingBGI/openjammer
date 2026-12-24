@@ -3855,6 +3855,12 @@
         "type": "number",
         "default": 0,
         "fail": "hold"
+      },
+      {
+        "name": "pads",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
       }
     ],
     "shipped": true,

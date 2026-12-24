@@ -877,6 +877,68 @@ fn a_release_of_more_keys_than_a_block_holds_lets_every_one_go() {
 }
 
 #[test]
+fn pads_play_the_drums_while_the_keys_play_the_synth() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = quiet::alone();
+    let scratch = Scratch::new("pads");
+    let keys = To::Node("m".into());
+    let (one, two) = (
+        from_midi(""),
+        "node kit audio.poly release=0.01 attack=0.001 level=0\n",
+    );
+    let split = format!("{one}{two}wire m.pads -> kit.notes\n");
+    // Nothing takes the pads: they play what the keys play.
+    let mut patch = Offline::new(&scratch, &one);
+    patch.put(keys.clone(), Play::On(9, 36, 1.0));
+    assert!(!patch.falls_silent(), "a pad plays the synth");
+    // They get a kit of their own, which is silent here. The pad that is
+    // down still comes up where it went down.
+    patch.edit(&split);
+    patch.put(keys.clone(), Play::Off(9, 36));
+    assert!(patch.falls_silent(), "no note is left on the synth");
+    patch.put(keys.clone(), Play::On(9, 38, 1.0));
+    assert!(patch.falls_silent(), "a pad is not heard on the synth");
+    patch.put(keys.clone(), Play::On(0, 38, 1.0));
+    assert!(!patch.falls_silent(), "a key is");
+    patch.put(keys.clone(), Play::Release);
+    assert!(patch.falls_silent());
+    // The kit goes with a pad down: the next one plays the synth again.
+    patch.put(keys.clone(), Play::On(9, 38, 1.0));
+    patch.run(1);
+    patch.edit(&one);
+    patch.put(keys.clone(), Play::Off(9, 38));
+    patch.put(keys.clone(), Play::On(9, 40, 1.0));
+    assert!(!patch.falls_silent());
+    patch.put(keys, Play::Off(9, 40));
+    assert!(patch.falls_silent());
+}
+
+#[test]
+fn a_pad_with_a_job_of_its_own_plays_no_note() {
+    // It keeps a core busy: the tests that time the sound wait for it.
+    let _alone = quiet::alone();
+    let scratch = Scratch::new("pad-job");
+    let keys = To::Node("m".into());
+    let mapped = from_midi("map=\"p1=n36|44@10 p2=n37@10\"");
+    let mut patch = Offline::new(
+        &scratch,
+        &format!("{mapped}node job ctl.scale\nwire m.p1 -> job.value\n"),
+    );
+    for key in [36, 44] {
+        patch.put(keys.clone(), Play::On(9, key, 1.0));
+        assert!(patch.falls_silent(), "pad {key} has a job");
+        patch.put(keys.clone(), Play::Off(9, key));
+    }
+    // The next pad has none, and the same key of the keyboard is no pad.
+    for (c, key) in [(9, 37), (0, 36)] {
+        patch.put(keys.clone(), Play::On(c, key, 1.0));
+        assert!(!patch.falls_silent(), "key {key} plays");
+        patch.put(keys.clone(), Play::Off(c, key));
+        assert!(patch.falls_silent());
+    }
+}
+
+#[test]
 fn a_device_pulled_out_with_its_pedal_down_lifts_it() {
     // It keeps a core busy: the tests that time the sound wait for it.
     let _alone = quiet::alone();
