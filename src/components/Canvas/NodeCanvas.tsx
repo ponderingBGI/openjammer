@@ -6,7 +6,7 @@ import { Fragment, useCallback, useReducer, useRef, useState, useEffect, useLayo
 import { flushSync } from 'react-dom';
 import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
-import { useCanvasStore } from '../../store/canvasStore';
+import { useCanvasStore, type Flight } from '../../store/canvasStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
@@ -180,7 +180,7 @@ export function NodeCanvas() {
     const startConnecting = useCanvasStore((s) => s.startConnecting);
     const stopConnecting = useCanvasStore((s) => s.stopConnecting);
     const ghostMode = useCanvasStore((s) => s.ghostMode);
-    const far = useCanvasStore((s) => isFar(s.zoom));
+    const far = useCanvasStore((s) => s.flight !== null || isFar(s.zoom));
     const toggleGhostMode = useCanvasStore((s) => s.toggleGhostMode);
     const followDock = useFollowsDock<HTMLButtonElement>();
     const setCanvasRect = useCanvasStore((s) => s.setCanvasRect);
@@ -989,17 +989,28 @@ export function NodeCanvas() {
      */
     useLayoutEffect(() => {
         const content = contentRef.current!;
-        const put = ({ pan, zoom }: { pan: Position; zoom: number }) => {
+        const put = ({ pan, zoom, flight }: { pan: Position; zoom: number; flight: Flight | null }) => {
             content.style.transform = css({ ...pan, k: zoom });
-            const far = farness(zoom);
+            const tiles = isFar(zoom);
+            // In flight nothing changes with the way but once, half way: all cards painted anew with each step would be all there is to see of it.
+            const far = farness(flight ? (tiles ? flight.far : flight.near) : zoom);
             if (far) content.dataset.far = `${far}`;
             else delete content.dataset.far;
-            content.toggleAttribute('data-tiles', isFar(zoom));
-            restCards(isFar(zoom));
+            content.toggleAttribute('data-tiles', tiles || flight !== null);
+            content.toggleAttribute('data-flying', flight !== null);
+            content.toggleAttribute('data-arriving', !tiles && flight !== null);
+            restCards(tiles || flight !== null);
+        };
+        const opening = (flight: Flight | null, now: boolean) => {
+            for (const id of flight?.ids ?? []) content.querySelector(`[data-canvas-node-root="${CSS.escape(id)}"]`)?.toggleAttribute('data-opening', now);
         };
         put(useCanvasStore.getState());
         const off = useCanvasStore.subscribe((state, before) => {
-            if (state.pan !== before.pan || state.zoom !== before.zoom) put(state);
+            if (state.flight !== before.flight) {
+                opening(before.flight, false);
+                opening(state.flight, true);
+            }
+            if (state.pan !== before.pan || state.zoom !== before.zoom || state.flight !== before.flight) put(state);
         });
         return () => { off(); restCards(false); };
     }, []);

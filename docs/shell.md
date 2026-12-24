@@ -616,6 +616,12 @@ colour of its lane, and its name wherever that lies on nothing else, those with 
 handle, and pressed the canvas flies to it. The card itself is still there, only not seen, so a cable
 finds it. A device drawn by hand, a picture and a video are seen as they are.
 
+**The way from the tiles to a card is one movement** (`flight` in `canvasStore.ts`, `glideTo` in
+`showWhole.ts`). The cards that will be in sight at its near end are drawn before it begins, behind their
+tiles, and it begins once they are on the screen (`oncePainted`); half way the tiles let them be seen. All
+others stay tiles until it ends, where nobody sees them turn. So nothing that costs time to draw happens
+while it moves, and the way back is the same the other way round.
+
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
 side by side in its socket (`sharedSocket.ts`), so each can be seen and taken on its own. Where

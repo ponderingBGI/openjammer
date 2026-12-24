@@ -18,10 +18,14 @@ interface HoverTarget {
     portDirection?: 'input' | 'output';
 }
 
+/** On the way between near by, where a card is a card, and far away, where it is a tile: the zoom at either end, and the cards that are in sight near by. */
+export interface Flight { near: number; far: number; ids: ReadonlySet<string> }
+
 interface CanvasStore {
     // Transform State
     pan: Position;
     zoom: number;
+    flight: Flight | null;
     canvasRect: { left: number; top: number; width: number; height: number };
 
     // Interaction State
@@ -99,6 +103,7 @@ export function wholeView(bounds: NodeBounds, viewportWidth: number, viewportHei
 
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
     // Initial State
+    flight: null,
     pan: { ...HOME },
     zoom: DEFAULT_ZOOM,
     canvasRect: { left: 0, top: 0, width: 0, height: 0 },

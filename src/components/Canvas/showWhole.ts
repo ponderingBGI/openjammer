@@ -1,8 +1,8 @@
 /** Every card of the level in view: asked for, or because something that was just put on it is not seen. */
 
-import { Spring } from '../../motion/spring';
+import { oncePainted, Spring } from '../../motion/spring';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
-import { canvasCovered, useCanvasStore, wholeView } from '../../store/canvasStore';
+import { canvasCovered, useCanvasStore, wholeView, type Flight } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { canvasInSight } from '../../utils/canvasInSight';
 import type { CardBox } from '../../utils/spawnPlacement';
@@ -23,16 +23,42 @@ const viewNow = (): Camera => {
     return { ...pan, k: zoom };
 };
 
+/** The way between these two, where it goes from tiles to cards or back. */
+function flightOf(from: Camera, to: Camera): Flight | null {
+    if (isFar(from.k) === isFar(to.k)) return null;
+    const [near, far] = isFar(from.k) ? [to, from] : [from, to];
+    const level = useCanvasNavigationStore.getState().currentViewNodeId;
+    const sizeOf = drawnSizes();
+    const seen = [...useGraphStore.getState().nodes.values()].filter((node) => {
+        if ((node.parentId ?? null) !== level) return false;
+        const { width, height } = sizeOf(node);
+        const [x, y] = [near.k * node.position.x + near.x, near.k * node.position.y + near.y];
+        return x < window.innerWidth && y < window.innerHeight && x + near.k * width > 0 && y + near.k * height > 0;
+    });
+    return { near: near.k, far: far.k, ids: new Set(seen.map(({ id }) => id)) };
+}
+
 /** Glide to where the canvas is seen like this. A hand that moves it meanwhile has it. */
 function glideTo(to: Camera): void {
     const from = viewNow();
-    let mine = useCanvasStore.getState().pan;
+    const flight = flightOf(from, to);
+    // Another glide begun before this one was seen to begin finds this pan its own, and this one does not.
+    let mine = { x: from.x, y: from.y };
+    useCanvasStore.setState({ flight, pan: mine });
+    /** Whether something else has the canvas. */
+    const taken = () => {
+        const now = useCanvasStore.getState();
+        if (now.pan === mine) return false;
+        if (flight && now.flight === flight) useCanvasStore.setState({ flight: null });
+        return true;
+    };
     const spring = new Spring(0, { response: 0.5, rest: 0.001, onFrame: (part) => {
-        if (useCanvasStore.getState().pan !== mine) return spring.stop();
+        if (taken()) return spring.stop();
         const { x, y, k } = part === 1 ? to : between(from, to, part);
-        useCanvasStore.setState({ pan: (mine = { x, y }), zoom: k });
+        useCanvasStore.setState({ pan: (mine = { x, y }), zoom: k, ...(part === 1 ? { flight: null } : {}) });
     } });
-    spring.to(1);
+    if (flight) oncePainted(() => { if (!taken()) spring.to(1); });
+    else spring.to(1);
 }
 
 /** Where the canvas was before all of it was shown, on its level. */

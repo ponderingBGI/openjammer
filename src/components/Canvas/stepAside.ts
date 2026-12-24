@@ -13,7 +13,7 @@
  * cables with it: tidied up, moved on for a new one, put back by undo.
  */
 
-import { everyFrame, prefersReducedMotion, stepSpring } from '../../motion/spring';
+import { everyFrame, oncePainted, prefersReducedMotion, stepSpring } from '../../motion/spring';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
@@ -290,11 +290,14 @@ export function stepAside(follow: () => void, arrived: () => void): () => void {
             pushed.set(id, one);
             draw(id, one);
         }
-        if (went.size >= FLOCK) {
-            flies(true);
-            keepInSight(cards, went);
-        }
-        if (pushed.size) stop ??= everyFrame(step);
+        const begin = () => { if (pushed.size) stop ??= everyFrame(step); };
+        if (went.size < FLOCK) return begin();
+        flies(true);
+        keepInSight(cards, went);
+        stop ??= oncePainted(() => {
+            stop = null;
+            begin();
+        });
     };
     const aimed = () => aim();
     /** At once while a card is carried: it is in the hand, and the others are not. */

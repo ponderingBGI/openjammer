@@ -109,9 +109,23 @@ test('from far away a card is a tile: it is carried by any part of it, pressed y
     expect((await box())!.x - at.x).toBeCloseTo(60, 0);
     expect(await zoom(page)).toBeCloseTo(whole, 4);
 
+    // On the way there the card itself is drawn from the beginning, and all others stay tiles.
+    const flight = await page.evaluateHandle(() => {
+        const content = document.querySelector<HTMLElement>('.node-canvas-content')!;
+        const seen: Array<{ far?: string; tiles: number; opens: boolean }> = [];
+        new MutationObserver(() => {
+            if (content.hasAttribute('data-flying')) seen.push({ far: content.dataset.far, tiles: document.querySelectorAll('.far-card').length, opens: document.querySelector('[data-canvas-node-root="n77"]')!.hasAttribute('data-opening') });
+        }).observe(content, { attributes: true, attributeFilter: ['style'] });
+        return seen;
+    });
     await page.mouse.click(x + 60, y);
     await expect.poll(() => zoom(page)).toBe(1);
     await expect(tiles).toHaveCount(0);
+    const seen = await flight.jsonValue();
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen.every((one) => one.opens && one.tiles > 150)).toBe(true);
+    expect(new Set(seen.map((one) => one.far)).size).toBeLessThanOrEqual(2);
+    await expect(page.locator('.node-canvas-content[data-flying], [data-opening]')).toHaveCount(0);
     await expect(card(page, 'n77').locator('.oj-node__header')).toBeInViewport({ ratio: 1 });
 
     const here = await page.locator('.node-canvas-content').evaluate((el) => getComputedStyle(el).transform);

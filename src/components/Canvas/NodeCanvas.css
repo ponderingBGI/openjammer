@@ -63,7 +63,8 @@
 }
 
 /* Many cards on their way somewhere have let go of their cables and of their names (`stepAside.ts`). */
-.node-canvas-content[data-flock] :is(.connections-layer, .far-card__name) { opacity: 0; }
+.node-canvas-content[data-flock] :is(.connections-layer, .far-card__name),
+.node-canvas-content[data-flying] .far-card__name { opacity: 0; }
 
 /*
  * While a cable is in the air, the wire is drawn OVER the cards so the loose end
