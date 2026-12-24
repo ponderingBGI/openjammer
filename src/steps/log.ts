@@ -57,7 +57,7 @@ export class StepLog {
             if (!answer.ok) return null;
             from = null;
             for (const { head, rest } of answer.lines) {
-                if (head === 'step') lines.push(rest);
+                if (head === 'steps-line') lines.push(rest);
                 if (head === 'steps-next') from = rest;
                 if (head === 'steps-pen') this.pen = rest === 'yes';
             }

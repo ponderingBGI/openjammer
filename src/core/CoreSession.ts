@@ -388,8 +388,8 @@ const OPEN = 1;
 /** Answer lines: what belongs to the request being answered, never an event. */
 const ANSWER_HEADS = new Set([
     'addon', 'always',
-    // `steps` answers a `step` line for each, where the next ones begin, and whether this client writes them down.
-    'step', 'steps-next', 'steps-pen',
+    // `steps` answers a `steps-line` for each, where the next ones begin, and whether this client writes them down.
+    'steps-line', 'steps-next', 'steps-pen',
     'undo', 'undos', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob',
     // `audio` answers a second line for the sound input; `plugins`, `params` and `learn` their own.
     'input', 'plugin', 'latency', 'param', 'learning', 'scanning',

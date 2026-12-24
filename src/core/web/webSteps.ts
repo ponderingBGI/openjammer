@@ -49,7 +49,7 @@ export class WebSteps {
         if (from[1] === 'pen') return { text: `${pen}\nok` };
         const start = Number(from[1] ?? 0);
         const end = this.kept.indexOf('\n', start + PIECE) + 1 || this.kept.length;
-        const lines = this.kept.slice(start, end).split('\n').filter((said) => said.startsWith('{')).map((said) => `step ${said}`);
+        const lines = this.kept.slice(start, end).split('\n').filter((said) => said.startsWith('{')).map((said) => `steps-line ${said}`);
         return { text: [...lines, ...(end < this.kept.length ? [`steps-next ${end}`] : []), pen, 'ok'].join('\n') };
     }
 }

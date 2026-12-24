@@ -167,7 +167,10 @@ fn steps_are_kept_by_the_client_with_the_pen_and_outlive_the_engine() {
     assert!(!ann.ask("steps add not json").0);
     assert!(!ann.ask("steps what").0);
     let (_, said) = bob.ask("steps");
-    assert_eq!(said, [format!("step {step}"), "steps-pen no".to_string()]);
+    assert_eq!(
+        said,
+        [format!("steps-line {step}"), "steps-pen no".to_string()]
+    );
 
     // Many are read in pieces that follow each other.
     for n in 0..40 {
@@ -179,7 +182,10 @@ fn steps_are_kept_by_the_client_with_the_pen_and_outlive_the_engine() {
     loop {
         let (ok, said) = ann.ask(&format!("steps {from}"));
         assert!(ok);
-        found += said.iter().filter(|line| line.starts_with("step ")).count();
+        found += said
+            .iter()
+            .filter(|line| line.starts_with("steps-line "))
+            .count();
         let next = said
             .iter()
             .find_map(|line| line.strip_prefix("steps-next "));
@@ -203,5 +209,5 @@ fn steps_are_kept_by_the_client_with_the_pen_and_outlive_the_engine() {
     let _serving = Serving::start(&patch);
     let mut cat = Client::new(&patch);
     let (_, said) = cat.ask("steps");
-    assert_eq!(said[0], format!("step {step}"));
+    assert_eq!(said[0], format!("steps-line {step}"));
 }

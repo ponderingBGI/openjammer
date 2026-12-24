@@ -5541,7 +5541,10 @@ impl Service {
             None => Default::default(),
         };
         let mine = *self.pen.get_or_insert(client) == client;
-        let mut said: Vec<String> = lines.iter().map(|line| format!("step {line}")).collect();
+        let mut said: Vec<String> = lines
+            .iter()
+            .map(|line| format!("steps-line {line}"))
+            .collect();
         said.extend(next.map(|next| format!("steps-next {next}")));
         said.push(format!("steps-pen {}", if mine { "yes" } else { "no" }));
         Ok(said)

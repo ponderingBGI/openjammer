@@ -26,7 +26,7 @@ function engine() {
                 cut();
                 return { ok: false, gone: true, lines: [], reasons: [] };
             }
-            const lines = add || line === 'steps pen' ? [] : file.map((rest) => ({ head: 'step', rest }));
+            const lines = add || line === 'steps pen' ? [] : file.map((rest) => ({ head: 'steps-line', rest }));
             return { ok: true, gone: false, reasons: [], lines: [...lines, { head: 'steps-pen', rest: 'yes' }] };
         },
     } as unknown as CoreSession;

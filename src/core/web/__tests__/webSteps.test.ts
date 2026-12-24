@@ -21,7 +21,7 @@ describe('WebSteps', () => {
         while (from !== undefined) {
             const { text }: { text: string } = again.answer(`steps ${from}`);
             expect(text.length).toBeLessThan(80_000);
-            said.push(...text.split('\n').flatMap((line) => (line.startsWith('step ') ? [line.slice(5)] : [])));
+            said.push(...text.split('\n').flatMap((line) => (line.startsWith('steps-line ') ? [line.slice(11)] : [])));
             from = /^steps-next (\d+)$/m.exec(text)?.[1];
         }
         expect(said).toEqual(notes);
@@ -29,7 +29,7 @@ describe('WebSteps', () => {
 
     it('lets a tab that only reads look, and write nothing', () => {
         const kept = new WebSteps('{"k":"base"}\n', null, true);
-        expect(kept.answer('steps').text).toBe('step {"k":"base"}\nsteps-pen no\nok');
+        expect(kept.answer('steps').text).toBe('steps-line {"k":"base"}\nsteps-pen no\nok');
         expect(kept.answer('steps pen').text).toBe('steps-pen no\nok');
         expect(kept.answer('steps add {"k":"at"}').text).toMatch(/refused$/);
         expect(kept.answer('steps').text).not.toContain('"at"');
