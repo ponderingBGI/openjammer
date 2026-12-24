@@ -237,6 +237,55 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
         await expect(clips).toHaveCount(1);
     });
 
+    test('a marked part has a level of its own, and the arrows move it over what is there', async ({ page }) => {
+        await openPaperSketch(page);
+        const first = page.locator('.arrangement-track').first();
+        const clips = first.locator('.arrangement-clip');
+        const whole = (await clips.first().boundingBox())!;
+        await page.mouse.move(whole.x + whole.width * 0.25, whole.y + 8);
+        await page.mouse.down();
+        await page.mouse.move(whole.x + whole.width * 0.5, whole.y + 10, { steps: 6 });
+        await page.mouse.up();
+        const [marked, line] = [first.locator('.arrangement-marked'), first.locator('.arrangement-marked__level')];
+        const gains = async () => (await askEngine(page, 'song')).filter((one) => / clip /.test(one)).map((one) => Number(/\bgain=([\d.]+)/.exec(one)?.[1] ?? 1)).filter((gain) => gain !== 1);
+
+        // Pulled down, only the part is quieter; Escape takes a pull back and leaves it marked.
+        const at = (await line.boundingBox())!;
+        const x = at.x + at.width / 2;
+        await page.mouse.move(x, at.y + at.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x, at.y + at.height / 2 + 12, { steps: 5 });
+        await page.mouse.up();
+        await expect(clips).toHaveCount(3);
+        await expect.poll(async () => (await gains()).length).toBe(1);
+        const [quiet] = await gains();
+        expect(quiet).toBeLessThan(0.8);
+        const lower = (await line.boundingBox())!;
+        await page.mouse.move(x, lower.y + lower.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x, lower.y - 8, { steps: 4 });
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await expect(marked).toHaveCount(1);
+        await expect.poll(gains).toEqual([quiet]);
+        await page.mouse.dblclick(x, lower.y + lower.height / 2);
+        await expect.poll(gains).toEqual([]);
+        await page.keyboard.press('Control+z');
+        await page.keyboard.press('Control+z');
+        await expect(clips).toHaveCount(1);
+
+        // Two steps along and two back: what it passed over is as it was.
+        const before = (await marked.boundingBox())!;
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowRight');
+        await expect.poll(async () => (await marked.boundingBox())!.x).toBeGreaterThan(before.x + 1);
+        await expect(clips).not.toHaveCount(1);
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowLeft');
+        await expect(clips).toHaveCount(1);
+        await expect.poll(async () => Math.abs((await marked.boundingBox())!.x - before.x)).toBeLessThan(1);
+    });
+
     test('close to the song, all of it lies in a strip at the foot, and its frame is pulled along', async ({ page }) => {
         await openPaperSketch(page);
         const strip = page.getByRole('scrollbar', { name: 'Where in the song' });

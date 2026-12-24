@@ -3,7 +3,7 @@ import type { Card } from './card';
 export default {
     words: 'song, track, deck, dj, playback, backing track, play along, music file, loop, turntable, cdj, mp3, flac',
     panel: { extraHeight: 216, width: 384 },
-    tallAtRest: 296,
+    tallAtRest: 218,
     panelInputs: ['song', 'press', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first', 'resume'],
     panelOutputs: ['playing', 'waiting', 'position', 'length', 'rate', 'resume'],
     folded: ['speed', 'follow', 'keylock', 'start', 'repeat', 'level'],

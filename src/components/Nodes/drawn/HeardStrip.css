@@ -1,0 +1,29 @@
+/* What was just heard, going by. */
+
+.heard {
+    height: 38px;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+}
+.heard:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+.heard svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.heard__wave { fill: color-mix(in oklab, var(--text-primary) 34%, transparent); }
+.heard__bar {
+    stroke: color-mix(in oklab, var(--text-primary) 16%, transparent);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+.heard__stretch { fill: color-mix(in oklab, var(--audio-connection) 20%, transparent); }
+.heard__chosen { fill: var(--audio-connection); }
+.heard.is-keeping .heard__stretch { fill: color-mix(in oklab, var(--audio-connection) 42%, transparent); }

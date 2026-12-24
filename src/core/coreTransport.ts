@@ -25,8 +25,8 @@ import { useCoreRuntime } from './coreRuntime';
 import { useCoreValue } from './useCoreValue';
 import { PLAYABLE_KINDS } from './coreKeys';
 import { formatNumber, splitRef, type CoreDoc, type Kind } from './protocol';
-import { silentAlone, waitsForSong } from './playsAtOnce';
-import { TRANSPORT_KIND } from './backstage';
+import { PLAYER, silentAlone, waitsForSong } from './playsAtOnce';
+import { TRACK_KIND, TRANSPORT_KIND } from './backstage';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { settledOps } from './settledOps';
 import { HINTS } from '../hints';
@@ -89,6 +89,14 @@ export function parseTransportLine(rest: string): CoreTransportStatus | null {
     };
 }
 
+/** Where the patch's transport is, as the engine says now. Null without one. */
+export async function transportNow(session: CoreSession): Promise<CoreTransportStatus | null> {
+    const { node } = useCoreTransport.getState();
+    const answer = node ? await session.transport('', node) : null;
+    const line = answer?.lines.find((l) => l.head === 'transport');
+    return line ? parseTransportLine(line.rest) : null;
+}
+
 /** Whether the transport moves: playing, or about to: counting in, or waiting for the bar of those it plays in time with. */
 export function isRolling(state: CoreTransportState | undefined): boolean {
     return state === 'playing' || state === 'counting' || state === 'waiting';
@@ -105,8 +113,10 @@ export function firstTransport(patch: CoreDoc): string | null {
  * not played by a person. A keyboard into a synth is silent until a key is
  * pressed, a drum kit until it is hit, a sample until it is started and a
  * microphone until someone sings; an oscillator or a clock is not. A slow wave
- * on a dial, like all that only moves values, starts nothing. With a sequencer that waits for the song, and that nothing
- * else steps, it is Play that starts it, whatever else sounds.
+ * on a dial, like all that only moves values, starts nothing, nor does what
+ * presses a speaker's `keep`, nor a track that counts along. With a sequencer
+ * that waits for the song, and that nothing else steps, it is Play that starts
+ * it, whatever else sounds.
  */
 export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): boolean {
     const movesValues = (id: string) => Boolean(kinds.get(patch.nodes.get(id)?.kind ?? '')?.out.every((port) => port.flow === 'value'));
@@ -114,8 +124,9 @@ export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>)
     const feeding = new Set<string>();
     for (const [to, from] of patch.wires) {
         const source = splitRef(from)[0];
-        if (movesValues(source)) continue;
-        fed.add(splitRef(to)[0]);
+        const [into, port] = splitRef(to);
+        if (movesValues(source) || (patch.nodes.get(into)?.kind === 'audio.out' && port !== 'audio') || (patch.nodes.get(into)?.kind === TRACK_KIND && port === 'clock')) continue;
+        fed.add(into);
         feeding.add(source);
     }
     const waits = (id: string) => {
@@ -125,8 +136,20 @@ export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>)
     if ([...feeding].some(waits)) return false;
     return [...feeding].some((id) => {
         const kind = patch.nodes.get(id)?.kind ?? '';
-        return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && kind !== AUDIO_IN_KIND && !silentAlone(kinds.get(kind));
+        return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && kind !== AUDIO_IN_KIND && kind !== TRACK_KIND && !silentAlone(kinds.get(kind));
     });
+}
+
+/** Whether something is heard now with no hand on it: the patch goes on by itself, the song or a sequencer plays, or a player or a looper goes round. */
+export async function playsByItself(session: CoreSession): Promise<boolean> {
+    const { patch, kinds } = session;
+    if (soundsByItself(patch, kinds)) return true;
+    const inSong = useArrangementStore.getState().arrangement?.tracks.some(({ clips }) => clips.length) || [...patch.nodes.values()].some(({ kind }) => waitsForSong(kinds.get(kind)));
+    if (inSong && transportRolling(useCoreTransport.getState())) return true;
+    // A looper that plays says 3, and 4 while a layer is played over it.
+    const going = [...patch.nodes].flatMap(([id, { kind }]) => (kind === PLAYER ? [`${id}.playing 1`] : kind === 'audio.looper' ? [`${id}.state 3`, `${id}.state 4`] : []));
+    const said = await Promise.all(going.map((one) => session.watch(one.split(' ')[0]!)));
+    return said.some(({ lines }, n) => lines.some(({ rest }) => rest === going[n]));
 }
 
 /** `bar.beat`, as the old pill shows a song's position. */

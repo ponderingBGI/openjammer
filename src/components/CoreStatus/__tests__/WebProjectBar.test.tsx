@@ -10,7 +10,9 @@ vi.mock('../../../core/coreSwitch', () => ({ inWebCore: () => true }));
 
 import { WebProjectBar } from '../WebProjectBar';
 import { useWebProject, type WebProjectActions } from '../../../core/web/webProjectStore';
+import { buildPaletteCtx } from '../../../store/actionContext';
 import { useArrangementStore } from '../../../store/arrangementStore';
+import { getCommand } from '../../../store/commandRegistry';
 
 const refuse = () => Promise.reject(new Error('not in this test'));
 const actions: WebProjectActions = { create: refuse, open: refuse, rename: vi.fn(refuse), nameVersion: refuse, back: refuse, importOld: refuse, createFrom: refuse };
@@ -64,6 +66,13 @@ describe('WebProjectBar', () => {
         fireEvent.keyDown(older!, { key: 'Enter' });
         expect(screen.queryByLabelText('Version name')).toBeNull();
         expect(nameVersion).not.toHaveBeenCalled();
+    });
+
+    it('opens its versions by name, with the keys in the list', () => {
+        useWebProject.setState({ name: 'Wobble', save: 'saved', actions, versions: [{ id: 'a', time: 1_000, summary: 'Moved', more: 0 }] });
+        render(<WebProjectBar />);
+        act(() => { getCommand('app.project.versions')!.run(buildPaletteCtx()); });
+        expect(document.activeElement).toBe(screen.getByTestId('web-version'));
     });
 
     it('does not go back to a version while the song records', () => {

@@ -14,15 +14,15 @@ export function cardsOnScreen(): Map<string, CardSize> {
 
 /**
  * The part of the canvas the person sees, in canvas units: what of it is in
- * the window, between the controls at the top and the dock. Nothing before the
- * canvas has been measured.
+ * the window, between the controls at the top and the dock, beside the open
+ * library. Nothing before the canvas has been measured.
  */
 export function canvasInSight(): SpawnBounds | undefined {
     const { canvasRect: rect, screenToCanvas } = useCanvasStore.getState();
     if (!rect.width || !rect.height) return undefined;
     const covered = canvasCovered();
     const from = { x: Math.max(rect.left, 0), y: Math.max(rect.top, 0) + covered.top };
-    const to = { x: Math.min(rect.left + rect.width, window.innerWidth), y: Math.min(rect.top + rect.height, window.innerHeight) - covered.bottom };
+    const to = { x: Math.min(rect.left + rect.width, window.innerWidth) - covered.right, y: Math.min(rect.top + rect.height, window.innerHeight) - covered.bottom };
     if (to.x <= from.x || to.y <= from.y) return undefined;
     const start = screenToCanvas(from);
     const end = screenToCanvas(to);

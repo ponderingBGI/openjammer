@@ -71,14 +71,16 @@ impl Found {
     /// drawing in `bands` lines of at most 48 KiB of it each.
     pub fn lines(&self, key: &Key) -> Vec<String> {
         let mut lines = vec![format!(
-            "wave {} frames={} rate={} channels={} bpm={} first={} sure={:.3}",
+            "wave {} frames={} rate={} channels={} bpm={} first={} sure={:.3} loud={:.2} peak={:.4}",
             oj_core::hash::hex(key),
             self.frames,
             self.rate,
             self.channels,
             self.grid.bpm,
             self.grid.first,
-            self.sure
+            self.sure,
+            self.loud,
+            self.peak
         )];
         const PIECE: usize = 48 * 1024;
         for (n, piece) in self.bands.chunks(PIECE).enumerate() {
