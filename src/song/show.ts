@@ -176,7 +176,8 @@ export function followShow(): () => void {
             const { playheadTick: tick } = state;
             if (!of || !settled || tick === playheadTick || tick < of.startTick || tick >= of.endTick) return;
             const at = tick - of.startTick;
-            const isRound = round !== null && tick < playheadTick;
+            // A frame of the engine may say a place a hair before the one drawn last: that is no round.
+            const isRound = round !== null && playheadTick - tick > (of.endTick - of.startTick) / 2;
             if (isRound) end();
             // One that is heard from its middle is none: the next one is.
             if (isRound || (!round && at < ticks(LATE_MS, settled) / 2)) begin();
@@ -198,12 +199,30 @@ export function followShow(): () => void {
     };
 }
 
+type Stretch = Pick<Loop, 'startTick' | 'endTick'>;
+
+/** The loops that were pulled out here and what they became, as an undo and a redo find them again. */
+const pulledOut = new Set<string>();
+const asPulled = (short: Stretch, long: Stretch) => `${short.startTick} ${short.endTick} ${long.endTick}`;
+
+/**
+ * Where what plays goes on when an edit made the loop `was` the loop `is`:
+ * so many ticks further on when a show was pulled out of it, into the loop
+ * again when that was taken back, and `null` when it was something else.
+ */
+export function goesAlong(was: Stretch | undefined, is: Stretch | undefined): { by: number } | { into: Stretch } | null {
+    if (!was || !is || was.startTick !== is.startTick) return null;
+    if (pulledOut.has(asPulled(was, is))) return { by: is.endTick - was.endTick };
+    return pulledOut.has(asPulled(is, was)) ? { into: is } : null;
+}
+
 /** The edit that pulls the show out of its loop: its last `count` rounds, or as many as a press does. */
 export function pullOut(arrangement: Arrangement, count?: number): Verb[] {
     const loop = loopOf(arrangement);
     if (!loop || !isOf(show, loop)) return [];
     const all = rounds();
     const pulled = count === undefined ? all : all.slice(-Math.max(1, count));
+    if (pulled.length > 1) pulledOut.add(asPulled(loop, { ...loop, endTick: loop.startTick + pulled.length * (loop.endTick - loop.startTick) }));
     // The last is the loop as it is now, with all that was done to it since.
     return unrolled(arrangement, loop, pulled.map((round, i) => (i === pulled.length - 1 ? { ...round, song: arrangement } : round)), useArrangementStore.getState().mintId);
 }

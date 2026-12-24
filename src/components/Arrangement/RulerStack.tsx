@@ -37,6 +37,8 @@ interface RulerStackProps {
     onZoom: (pointer: number, factor: number, pan: number) => void;
     /** A double click on the bars: the whole song, and back. */
     onFit?: () => void;
+    /** The loop was laid out in the song, and this is where it lies now. */
+    onUnrolled?: (from: number, to: number) => void;
     /** What stands left of the bars, above the track names. */
     corner?: ReactNode;
 }
@@ -229,7 +231,7 @@ export function RulerStack(props: RulerStackProps) {
                             const on = kind === 'loop' ? loopEnabled : punchEnabled;
                             return <div key={location.id ?? kind} className={`arrangement-${kind}-brace${on ? ' is-on' : ''}`} style={{ left: location.startTick * props.pxPerTick, width: (location.endTick! - location.startTick) * props.pxPerTick }} onPointerDown={(event) => beginRange(event, kind, 'move', location)}><button type="button" aria-label={`${location.name} start`} onPointerDown={(event) => beginRange(event, kind, 'start', location)} /><button type="button" aria-label={`${location.name} end`} onPointerDown={(event) => beginRange(event, kind, 'end', location)} /></div>;
                         })}
-                        {props.loop?.endTick !== undefined && <LoopRoll loop={props.loop as Location & { endTick: number }} pxPerTick={props.pxPerTick} onOut={props.onFit} />}
+                        {props.loop?.endTick !== undefined && <LoopRoll loop={props.loop as Location & { endTick: number }} pxPerTick={props.pxPerTick} onOut={props.onUnrolled} />}
                     </div>
                 </div>
             </div>

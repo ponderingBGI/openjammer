@@ -18,8 +18,8 @@ import { dragEdit } from '../PianoRoll/dragEdit';
 export function LoopRoll({ loop, pxPerTick, onOut }: {
     loop: Location & { endTick: number };
     pxPerTick: number;
-    /** After a press: show the whole song. */
-    onOut?: () => void;
+    /** After a press: from where to where the rounds lie now. */
+    onOut?: (from: number, to: number) => void;
 }) {
     const show = useShow((state) => state.show);
     /** While a hand pulls: how many rounds are out. */
@@ -29,20 +29,14 @@ export function LoopRoll({ loop, pxPerTick, onOut }: {
     const isHere = show?.startTick === loop.startTick && show.endTick === loop.endTick;
     if (!show || (!isHere && out === null)) return null;
 
-    /** The song goes on where it is, in the last round now. */
-    const goOn = (count: number, long: number) => {
-        const { isPlaying, currentTick, seek } = useArrangementStore.getState();
-        if (isPlaying && count > 1) seek(Math.round(currentTick() + (count - 1) * long));
-    };
     const all = () => {
         keepShown();
         const { arrangement, apply } = useArrangementStore.getState();
         const verbs = arrangement ? pullOut(arrangement) : [];
         if (!verbs.length) return;
         apply([{ kind: 'compound', verbs }]);
-        goOn(show.rounds, loop.endTick - loop.startTick);
         announce(`${show.rounds} rounds are in the song.`);
-        onOut?.();
+        onOut?.(loop.startTick, loop.startTick + show.rounds * (loop.endTick - loop.startTick));
     };
     const pull = (event: ReactPointerEvent<HTMLElement>) => {
         event.stopPropagation();
@@ -72,7 +66,6 @@ export function LoopRoll({ loop, pxPerTick, onOut }: {
                 roll.blur();
                 if (!kept) return;
                 if (!dragged) return all();
-                goOn(count, long);
                 if (count > 1) announce(`${count} rounds are in the song.`);
             },
         });

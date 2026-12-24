@@ -133,7 +133,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const lengthTicks = arrangementLengthTicks(arrangement);
     const sections = (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch');
     const ruler = rulerHeight(sections);
-    const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
+    const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
     // Ref'd for the key bindings, which are registered once and not on every zoom.
     const isBlank = song === null;
     const fitAll = () => fit(arrangement.tracks.some((track) => track.clips.length) ? lengthTicks : FIRST_BARS * tb.ticksPerBar);
@@ -424,7 +424,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         fieldWidth={field} contentWidth={contentWidth} scrollLeft={view.left} scrollRef={scrollRef} pxPerTick={viewport.pxPerTick}
                         ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'}
                         sections={sections} songEnd={lengthTicks} loop={loop} punch={punch}
-                        onZoom={zoomBy} onFit={fitAll}
+                        onZoom={zoomBy} onFit={fitAll} onUnrolled={seeAll}
                         corner={<>
                             <HandMarks />
                             {hasClips && <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}><IconDownload size={15} /></button></Hint>}

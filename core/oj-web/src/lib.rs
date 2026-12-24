@@ -139,6 +139,8 @@ pub struct Session {
     held: bool,
     /// The song as such an edit leaves it so far, played with the rest of it.
     owed: Option<oj_timeline::Song>,
+    /// The transports it moves along with that song.
+    along: Vec<(String, oj_transport::Command)>,
 }
 
 /// What the patch as it is now compiles to.
@@ -317,6 +319,10 @@ impl Session {
     fn settle(&mut self) {
         if self.held {
             return;
+        }
+        for (node, command) in std::mem::take(&mut self.along) {
+            // A transport that is gone, or has no room for it, stays where it is.
+            let _ = self.stage.along(&node, command);
         }
         if let Some(song) = self.owed.take() {
             self.stage.set_song(song);
@@ -884,8 +890,8 @@ impl Session {
     /// `edit <op>` lines for the page to make, so that they are kept and
     /// undone like any other.
     fn transport(&mut self, words: &[&str]) -> Answer {
-        const VERBS: [&str; 9] = [
-            "play", "continue", "pause", "stop", "seek", "tempo", "meter", "loop", "count",
+        const VERBS: [&str; 10] = [
+            "play", "continue", "pause", "stop", "seek", "along", "tempo", "meter", "loop", "count",
         ];
         let transports = self.stage.transports();
         let nodes: Vec<String> = transports.nodes().map(|(node, _)| node.clone()).collect();
@@ -919,7 +925,7 @@ impl Session {
                 }
             },
         };
-        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
+        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|along <beats>|along into <from> <to>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
         if !nodes.contains(&node) {
             return Err(vec![format!(
                 "'{node}' is neither a request nor a node of the kind ctl.transport: expected {USAGE}"
@@ -951,6 +957,13 @@ impl Session {
                 let command = oj_transport::Command::parse(rest)
                     .ok_or_else(|| vec![format!("expected {USAGE}, not '{}'", rest.join(" "))])?
                     .map_err(|e| vec![e])?;
+                use oj_transport::Command::{Along, Into};
+                if matches!(command, Along(..) | Into(..)) {
+                    // With the song that has it there, when an edit is held.
+                    self.along.push((node, command));
+                    self.settle();
+                    return Ok(Vec::new());
+                }
                 transports.ask(&node, command).map_err(|e| vec![e])?;
                 Vec::new()
             }
@@ -2778,6 +2791,47 @@ mod tests {
         assert!(held(&mut s));
         assert_eq!(s.say("go", 0), "ok");
         assert!(!held(&mut s));
+    }
+
+    #[test]
+    fn what_plays_goes_along_with_the_song_an_edit_moves() {
+        let mut s = song_session();
+        assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
+        let wired = "node clock ctl.transport autoplay=0\nnode bass timeline.track\n\
+                     node synth synth\nwire clock.beat -> bass.clock\n\
+                     wire bass.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        let held = "song load\nnode song song ppq=960\nnode bass track\nnode m0 midi len=3840\n\
+                    node m0.n0 note of=\"m0\" at=0 len=3840 key=60\n\
+                    node c0 clip track=\"bass\" source=\"m0\" at=0 start=0 len=3840";
+        assert!(s.say(held, 0).ends_with("ok"));
+        assert_eq!(s.say("transport play", 0), "ok");
+        for _ in 0..40 {
+            block(&mut s);
+        }
+        let at = |s: &mut Session| s.stage().transports().get("clock").unwrap().position();
+        let sounds = |s: &mut Session| {
+            block(s);
+            assert!(s.stage().due("synth", 0).is_empty(), "nobody is told of it");
+        };
+        let was = at(&mut s);
+        // Until the edit is whole, it plays on where it was.
+        assert_eq!(s.say("hold", 0), "ok");
+        assert!(s.say("song set c0.at 7680", 0).ends_with("ok"));
+        assert_eq!(s.say("transport clock along 8", 0), "ok");
+        sounds(&mut s);
+        assert!(at(&mut s) < was + 1.0);
+        assert_eq!(s.say("go", 0), "ok");
+        sounds(&mut s);
+        sounds(&mut s);
+        assert!((at(&mut s) - was - 8.0).abs() < 0.1);
+        // And back.
+        assert_eq!(s.say("hold", 0), "ok");
+        assert!(s.say("song set c0.at 0", 0).ends_with("ok"));
+        assert_eq!(s.say("transport clock along into 0 4", 0), "ok");
+        assert_eq!(s.say("go", 0), "ok");
+        sounds(&mut s);
+        assert!((at(&mut s) - was).abs() < 0.1);
     }
 
     #[test]

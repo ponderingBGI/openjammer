@@ -84,6 +84,20 @@ describe('a loop that is played', () => {
         expect(bars('bass')).toEqual([[0, 2], [2, 1]]);
     });
 
+    it('has no more rounds for a playhead that is told a hair back', () => {
+        round();
+        mute('bass', true);
+        for (let at = 0; at < 2; at++) {
+            roll(0, BAR);
+            say(BAR - 68);
+            roll(BAR, 2 * BAR);
+        }
+        say(60);
+        say(52);
+        roll(120, 1.5 * BAR);
+        expect(rounds()).toBe(4);
+    });
+
     it('puts a mute that came a moment late on the beat', () => {
         round();
         roll(0, 960 + 180);

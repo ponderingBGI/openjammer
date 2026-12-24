@@ -1847,6 +1847,19 @@ impl Runner for Sandbox {
 pub type Running = (f32, Option<String>);
 
 impl Sandbox {
+    /// The song moves along under the transport `node`, and what plays goes
+    /// on where `command` has it: said before that song is given. Not
+    /// called while a block runs.
+    pub fn along(&mut self, node: &str, command: crate::transport::Command) -> Result<(), String> {
+        let found = self.transports.get(node);
+        if let Some(beats) = found.and_then(|transport| transport.along(command)) {
+            self.transports
+                .ask(node, crate::transport::Command::Along(beats))?;
+            self.timeline.along(node, beats);
+        }
+        Ok(())
+    }
+
     /// Play another song from the next block on, its lanes moving the
     /// inputs they name. Not called while a block runs.
     pub fn set_song(&mut self, song: crate::timeline::Song) {

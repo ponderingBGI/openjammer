@@ -1331,6 +1331,18 @@ impl Stage {
         self.given.get(hash)
     }
 
+    /// The song moves along under the transport `node`, and what plays goes
+    /// on where `command` has it: said before that song is given.
+    pub fn along(&mut self, node: &str, command: oj_transport::Command) -> Result<(), String> {
+        let found = self.transports.get(node);
+        if let Some(beats) = found.and_then(|transport| transport.along(command)) {
+            self.transports
+                .ask(node, oj_transport::Command::Along(beats))?;
+            self.timeline.along(node, beats);
+        }
+        Ok(())
+    }
+
     /// Play `song` from the next block on, its lanes moving the inputs they
     /// name, as the `oj` host plays a song.
     pub fn set_song(&mut self, song: oj_timeline::Song) {

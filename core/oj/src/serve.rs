@@ -1140,6 +1140,8 @@ struct Service {
     owed: bool,
     /// The song changed meanwhile, and is this now.
     owed_song: Option<crate::timeline::Song>,
+    /// The transports that edit moves along with the song.
+    owed_along: Vec<(String, crate::transport::Command)>,
     /// Where a thread that worked for a client off the engine's thread
     /// hands its answer back.
     back: Sender<Said>,
@@ -1736,6 +1738,7 @@ pub fn serve(
         held_since: Instant::now(),
         owed: false,
         owed_song: None,
+        owed_along: Vec::new(),
         unsaid: Vec::new(),
         back,
         gave_way,
@@ -4160,8 +4163,8 @@ impl Service {
     /// like any other; the first are not edits, and everyone hears the
     /// `transport` line that says what changed once a block has run.
     fn transport(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
-        const VERBS: [&str; 9] = [
-            "play", "continue", "pause", "stop", "seek", "tempo", "meter", "loop", "count",
+        const VERBS: [&str; 10] = [
+            "play", "continue", "pause", "stop", "seek", "along", "tempo", "meter", "loop", "count",
         ];
         let transports = &self.stage.player.sandbox.transports;
         let nodes: Vec<String> = transports.nodes().map(|(node, _)| node.clone()).collect();
@@ -4195,7 +4198,7 @@ impl Service {
                 }
             },
         };
-        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
+        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|along <beats>|along into <from> <to>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
         if !nodes.contains(&node) {
             return Err(vec![format!(
                 "'{node}' is neither a request nor a node of the kind ctl.transport: expected {USAGE}"
@@ -4227,6 +4230,15 @@ impl Service {
                 let command = crate::transport::Command::parse(rest)
                     .ok_or_else(|| vec![format!("expected {USAGE}, not '{}'", rest.join(" "))])?
                     .map_err(|e| vec![e])?;
+                use crate::transport::Command::{Along, Into};
+                if matches!(command, Along(..) | Into(..)) {
+                    self.owed_along.push((node, command));
+                    // With the song that has it there, when an edit is held.
+                    if self.holding.is_empty() {
+                        self.go_along();
+                    }
+                    return Ok(Vec::new());
+                }
                 let transports = &mut self.stage.player.sandbox.transports;
                 transports.ask(&node, command).map_err(|e| vec![e])?;
                 return Ok(Vec::new());
@@ -5270,7 +5282,16 @@ impl Service {
         self.sounds_due = true;
     }
 
+    /// Transports go along with the song that is about to be played. One
+    /// that is gone, or has no room for it, stays where it is.
+    fn go_along(&mut self) {
+        for (node, command) in std::mem::take(&mut self.owed_along) {
+            let _ = self.stage.player.sandbox.along(&node, command);
+        }
+    }
+
     fn play_owed(&mut self) -> Result<(), Vec<String>> {
+        self.go_along();
         if let Some(song) = self.owed_song.take() {
             self.play_song(song);
         }
