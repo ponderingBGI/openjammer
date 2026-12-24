@@ -363,3 +363,20 @@ fn it_keeps_time_with_a_tempo_that_glides_and_without_a_transport() {
     let stands = patch.replace("bpm=120", "bpm=90 autoplay=0");
     assert_eq!(arrives(&stands), 100 + 4 * BAR);
 }
+
+#[test]
+fn a_cut_comes_whole_on_the_next_bar_and_the_same_sound_goes_on_unbroken() {
+    let scratch = Scratch::new("cut");
+    // Asked for in bar 3 of a phrase, by the trigger for a cut.
+    let cut = |one: &str, two: &str| {
+        let patch = set(one, two, "bars=8", "t1=230000 r1=2");
+        let patch = patch.replace("ask.go -> decks.go", "ask.go -> decks.cut");
+        scratch.hear(&patch, 6.0).1
+    };
+    let same = cut("test.dc v=0.5", "test.dc v=0.5");
+    assert!(same.iter().all(|x| (x - 0.5).abs() < 1e-6));
+    let other = cut("test.dc v=0.5", "test.dc v=0.25");
+    let fade = RATE * 4 / 1000 + 128;
+    assert!(other[..3 * BAR].iter().all(|x| *x == 0.5));
+    assert!(other[3 * BAR + fade..].iter().all(|x| *x == 0.25));
+}

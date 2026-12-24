@@ -18,7 +18,7 @@ const HIDDEN: Readonly<Record<string, readonly string[]>> = {
     // As a looper's.
     'audio.player': ['song', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first', 'clock', 'tempo', 'beats', 'bar'],
     // The strips have what each row is for.
-    'audio.decks': ['go', 'bars', 'first', ...Array.from({ length: 8 }, (_, i) => `level${i + 1}`), 'clock', 'tempo', 'beats', 'bar'],
+    'audio.decks': ['go', 'cut', 'bars', 'first', ...Array.from({ length: 8 }, (_, i) => `level${i + 1}`), 'clock', 'tempo', 'beats', 'bar'],
     'audio.sampler': Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat(),
     // The picker sets the family.
     'audio.voice': ['family'],

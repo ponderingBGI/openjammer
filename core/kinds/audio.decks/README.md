@@ -33,6 +33,7 @@ wire decks.audio -> out.audio
 | `in1` to `in8` | the rows, mono or stereo; a mono one is as loud on both sides |
 | `go` | a trigger whose number is the row to bring in, 1 to 8 |
 | `go1` to `go8` | the same with a trigger for each row, for a pad each |
+| `cut` | a trigger whose number is the row to bring in at once and whole, on the next bar, whatever `bars` and `start` say: a loop in place of what it was kept from |
 | `bars` | how long a change is, in bars of the transport; 0 cuts on the line |
 | `start` | the line a change waits for while the transport plays: none, the next beat, bar, or phrase of 8 bars, counted from the transport's first. Up to a beat after a bar or a phrase (half a beat for `beat`) is not too late, the same as in `audio.player` |
 | `first` | the row in front when it begins, 1 unless set; 0 is none |

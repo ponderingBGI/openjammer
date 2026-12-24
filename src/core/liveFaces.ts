@@ -140,7 +140,7 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))]),
     'audio.player': new Set(['song', 'press', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first']),
-    'audio.decks': new Set([...DECK_PORTS.flat(), 'go', 'bars', 'first']),
+    'audio.decks': new Set([...DECK_PORTS.flat(), 'go', 'cut', 'bars', 'first']),
     'audio.in': new Set(['mute']),
     'audio.sample': new Set(['sample', 'start', 'end']),
     'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),

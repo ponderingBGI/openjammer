@@ -16,6 +16,7 @@ in  go5     event trigger
 in  go6     event trigger
 in  go7     event trigger
 in  go8     event trigger
+in  cut     event trigger
 in  bars    value default=16 min=0 max=128 step=1 unit=bars
 in  start   value default=3 min=0 max=3 choices=now,beat,bar,phrase
 in  first   value default=1 min=0 max=8 step=1

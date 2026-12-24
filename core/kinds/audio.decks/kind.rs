@@ -19,6 +19,8 @@ const MOVED: f64 = 0.002;
 const STEP: usize = 32;
 /// The loudest sample a filter takes.
 const LOUDEST: f32 = 1.0e6;
+/// `start` for the next bar.
+const BAR: f32 = 2.0;
 /// No line came yet, in beats.
 const LONG_AGO: f64 = 1.0e9;
 
@@ -48,6 +50,8 @@ struct Row {
     lows: f32,
     /// Its filters hold something.
     split: u32,
+    /// It comes or goes with a cut: as it is, through no filter.
+    cut: u32,
 }
 
 /// The transport's time, as its values and its bars tell it.
@@ -80,6 +84,8 @@ pub struct State {
     front: usize,
     coming: usize,
     waiting: usize,
+    /// The one that waits comes with no change, on the next bar.
+    cuts: u32,
     change: Change,
     clock: Clock,
     rows: [Row; ROWS],
@@ -202,14 +208,18 @@ impl State {
         let half = if from < 0.5 { long * (0.5 - from) / (1.0 - from) } else { 0.0 };
         let (bar, since) = (self.clock.long, self.clock.bar - late);
         let on_line = since < 1024.0 && long >= 2.0 * bar;
+        for row in &mut self.rows {
+            let whole = row.loud == row.lows && (row.loud == 0.0 || row.loud == 1.0);
+            row.cut = (whole && long == 0.0) as u32;
+        }
         let swap = if on_line { nearest((since + half) / bar) * bar - since } else { half };
         let least = if long < SWAP { long } else { SWAP };
         self.change = Change { at: late, long, swap: swap.clamp(least, long), from };
         (self.coming, self.waiting) = (row, 0);
     }
 
-    /// Someone asks for a row.
-    fn go(&mut self, number: f32) {
+    /// Someone asks for a row, to come over `bars` or with a cut.
+    fn go(&mut self, number: f32, cuts: bool) {
         let row = (number + 0.5) as usize;
         if number < 0.5 || row > ROWS {
             return;
@@ -217,7 +227,7 @@ impl State {
         if row == self.coming {
             self.waiting = 0;
         } else if row != self.front {
-            self.waiting = row;
+            (self.waiting, self.cuts) = (row, cuts as u32);
         } else {
             self.waiting = 0;
             if self.coming > 0 {
@@ -260,12 +270,12 @@ pub fn process(state: &mut State, p: &Ports) {
         }
     }
     state.change.at += state.clock.begin(p);
-    let (start, bars) = (p.value(IN_START), p.value(IN_BARS) as f64);
+    let (set, bars) = (p.value(IN_START), p.value(IN_BARS) as f64);
     let split = cut(p.sample_rate);
     let lines = p.events(IN_BAR);
     let mut line = 0;
-    // `go`, and a trigger of its own for each row.
-    let mut asked = [0; 1 + ROWS];
+    // `go`, a trigger of its own for each row, and `cut`.
+    let mut asked = [0; 2 + ROWS];
     let mut frame = 0;
     while frame < p.frames {
         let per = state.clock.per;
@@ -283,21 +293,24 @@ pub fn process(state: &mut State, p: &Ports) {
                 if ask.frame as usize > frame {
                     break;
                 }
-                state.go(if n == 0 { ask.value() } else { n as f32 });
+                let own = n > 0 && n <= ROWS;
+                state.go(if own { n as f32 } else { ask.value() }, n > ROWS);
                 *asked += 1;
             }
         }
+        let start = if state.cuts != 0 { BAR } else { set };
         if state.waiting > 0 {
             if let Some(late) = state.clock.due(start) {
                 if state.coming > 0 && state.progress() >= 0.5 {
                     state.front = state.coming;
                 }
+                let bars = if state.cuts != 0 { 0.0 } else { bars };
                 state.begin(state.waiting, late, bars * state.clock.long, 0.0);
                 continue;
             }
         }
         let mut to = (frame + STEP).min(p.frames);
-        let asks = (0..=ROWS).map(|n| p.events(IN_GO + n).get(asked[n]));
+        let asks = (0..asked.len()).map(|n| p.events(IN_GO + n).get(asked[n]));
         for next in asks.chain([lines.get(line)]).flatten() {
             to = to.min((next.frame as usize).max(frame + 1));
         }
@@ -334,10 +347,17 @@ fn play(state: &mut State, p: &Ports, cut: Cut, frames: core::ops::Range<usize>,
         // By hand it is held up beside the others: never softer than that.
         let held = p.value(IN_LEVEL1 + n);
         let loud = if share >= 1.0 { 1.0 } else { root(held * held + (1.0 - held * held) * share) };
+        if held > 0.0 {
+            row.cut = 0;
+        }
+        let parts = if row.cut != 0 { |loud, _| [0.0, loud, 0.0] } else { parts };
         let was = parts(row.loud, row.lows);
         row.loud += (loud - row.loud).clamp(-pace, pace);
         row.lows += (lows - row.lows).clamp(-pace, pace);
         let is = parts(row.loud, row.lows);
+        if row.loud == loud && row.lows == lows {
+            row.cut = 0;
+        }
         if was == [0.0; 3] && is == [0.0; 3] {
             continue;
         }

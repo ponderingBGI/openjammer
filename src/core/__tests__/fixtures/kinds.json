@@ -421,6 +421,11 @@
         "type": "trigger"
       },
       {
+        "name": "cut",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
         "name": "bars",
         "flow": "value",
         "type": "number",
