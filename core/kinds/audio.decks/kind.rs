@@ -269,7 +269,12 @@ pub fn process(state: &mut State, p: &Ports) {
             (row.loud, row.lows) = (1.0, 1.0);
         }
     }
+    let ran = state.clock.on != 0;
     state.change.at += state.clock.begin(p);
+    if ran && state.clock.on == 0 {
+        // The line it waits for does not come: a stop calls it off.
+        state.waiting = 0;
+    }
     let (set, bars) = (p.value(IN_START), p.value(IN_BARS) as f64);
     let split = cut(p.sample_rate);
     let lines = p.events(IN_BAR);

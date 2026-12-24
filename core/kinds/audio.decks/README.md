@@ -40,7 +40,7 @@ wire decks.audio -> out.audio
 | `level1` to `level8` | see above |
 | `clock`, `tempo`, `beats`, `bar` | the transport, followed by themselves; wire them when the patch has more than one |
 
-A change is counted on the transport's beats, through a glide of the tempo too. Where the transport is moved, the change goes on from where it was. With no transport that plays it begins at once and counts at 120 BPM in bars of four.
+A change is counted on the transport's beats, through a glide of the tempo too. Where the transport is moved, the change goes on from where it was. With no transport that plays it begins at once and counts at 120 BPM in bars of four. A row that waits when the transport stops is called off.
 
 ## Outputs
 

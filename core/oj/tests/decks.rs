@@ -380,3 +380,17 @@ fn a_cut_comes_whole_on_the_next_bar_and_the_same_sound_goes_on_unbroken() {
     assert!(other[..3 * BAR].iter().all(|x| *x == 0.5));
     assert!(other[3 * BAR + fade..].iter().all(|x| *x == 0.25));
 }
+
+#[test]
+fn a_stop_of_the_transport_calls_off_a_row_that_waits() {
+    let scratch = Scratch::new("stop");
+    // Asked for in bar 3, and stopped in bar 4: the phrase never comes.
+    let patch = set(
+        "test.dc v=0.5",
+        "test.dc v=0.25",
+        "bars=8",
+        "t1=230000 r1=2",
+    ) + "node halt test.ask t1=300000 r1=1\nwire halt.go -> t.stop\n";
+    let heard = scratch.hear(&patch, 12.0).1;
+    assert!(heard.iter().all(|x| *x == 0.5));
+}
