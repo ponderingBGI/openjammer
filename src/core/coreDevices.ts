@@ -321,7 +321,16 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         if (moved.times !== (hit ? 1 : 3)) return;
         const outputs = outputsOf(controls, readMap(map), control)[control]!;
         const now = level.model.patch.wires.get(holdOf(level.model.patch, `${splitStoreId(dial.node).local}.${dial.port}`));
-        if (!outputs.length || outputs.some((output) => now === `${local}.${output}`)) return;
+        if (outputs.some((output) => now === `${local}.${output}`)) {
+            // The pad that switches it already lets go of it, as one does of a button.
+            const { connections, removeConnection } = useGraphStore.getState();
+            const wire = hit && [...connections].find(([, { targetNodeId, targetPortId }]) => targetNodeId === dial.node && targetPortId === dial.port);
+            if (!wire) return;
+            removeConnection(wire[0]);
+            heldIsJoined();
+            return;
+        }
+        if (!outputs.length) return;
         useDevices.setState((state) => ({ first: { ...state.first, [id]: control } }));
         useGraphStore.getState().addConnection(id, outputs[0]!, dial.node, dial.port);
         if (hit) heldIsJoined();

@@ -68,6 +68,14 @@ test('the MiniLab plays and stops the song, and a pad presses the button it was 
     await pad(39);
     await expect(speaker.getByRole('button', { name: 'Mute speaker' })).toBeVisible();
 
+    // Hit under it once more, the pad lets go of it, and an undo gives it back.
+    await hold(speaker.getByRole('button', { name: 'Mute speaker' }), 39);
+    const wired = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires.get('out.mute'));
+    await expect.poll(wired).toBeUndefined();
+    await expect(speaker.getByRole('button', { name: 'Mute speaker' })).toBeVisible();
+    await page.keyboard.press('Control+z');
+    await expect.poll(wired).toBe('keys.p4');
+
     // One undo takes the pad off the mute, one more off Play.
     const does = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('keys')?.sets.get('does'));
     await page.keyboard.press('Control+z');
