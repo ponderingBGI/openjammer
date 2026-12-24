@@ -78,6 +78,8 @@ describe('reading a transport', () => {
         expect(alone(steps)).toBe(false);
         expect(alone([...steps, 'node osc audio.saw', 'node out2 audio.out', 'wire osc.audio -> out2.audio'])).toBe(false);
         expect(alone([...steps, 'node beat ctl.pulse', 'wire beat.tick -> steps.step'])).toBe(true);
+        // Decks with no song on them yet are silent.
+        expect(alone(['node decks audio.decks', 'node out audio.out', 'wire decks.audio -> out.audio'])).toBe(false);
         // A looper plays on what it holds.
         expect(alone(['node loop audio.looper', 'node out audio.out', 'wire loop.audio -> out.audio'])).toBe(true);
     });
