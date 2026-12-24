@@ -71,8 +71,9 @@ export function freePlace(at: Position, size: CardSize, taken: readonly CardBox[
             return null;
         };
         const seen = sticking(Math.max(size.width, size.height) + (start > -Infinity ? 3 * STICKS_OUT : 0), covered);
-        // Rather than have a cable behind a card it goes further out, over the others or under them.
-        if (seen) return behind(seen, 1) ? sticking(2 * (size.width + size.height), (place) => covered(place) || behind(place, 1), 1) ?? seen : seen;
+        // Rather than have a cable behind a card it goes further out, over the others or under them, but only as far as the canvas can step back and show them all.
+        const further = Math.min(2 * (size.width + size.height), view ? (view.bottom - view.top) / 2 : 0);
+        if (seen) return behind(seen, 1) ? sticking(further, (place) => covered(place) || behind(place, 1), 1) ?? seen : seen;
     }
     const place = { x: at.x, y: at.y };
     for (let other = covered(place); other; other = covered(place)) place.y = other.y + other.height + BELOW;

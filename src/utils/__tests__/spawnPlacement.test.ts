@@ -72,6 +72,16 @@ describe('the placement rule', () => {
         expect(placed.x + placed.width, 'left of the speaker').toBeLessThanOrEqual(speaker.x);
     });
 
+    it('takes a cable behind a card before it goes further out than the canvas can step back for', () => {
+        const at = { x: 300, y: 300 };
+        const [looper, speaker] = [{ x: 600, y: 300, ...CARD }, { x: 1100, y: 300, ...CARD }];
+        // Only far above is it clear.
+        const clearAt = (y: number) => freePlace(at, CARD, [looper, speaker], VIEW, { before: 1100 }, [], (place) => Number(place.y > y));
+        const near = VIEW.top - (VIEW.bottom - VIEW.top) / 4;
+        expect(clearAt(near).y).toBeLessThanOrEqual(near);
+        expect(clearAt(VIEW.top - (VIEW.bottom - VIEW.top) * 0.6)).toEqual(at);
+    });
+
     it('stands right of what it hears, though that goes out of sight and there is room on the left', () => {
         const source = { x: 1200, y: 200, ...CARD };
         const heard = { ...freePlace({ x: 1424, y: 200 }, CARD, [source], VIEW, { after: 1400 }), ...CARD };
