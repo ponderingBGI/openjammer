@@ -41,7 +41,7 @@
  */
 
 import type { CoreDoc, Kind } from './protocol';
-import { parseOp, splitRef } from './protocol';
+import { aimOf, parseOp, splitRef } from './protocol';
 
 /** How much was told of a kind's inside or ports: all of it, and what was not this page's own (`CoreSession.toldOf`). */
 export interface Told {
@@ -394,11 +394,12 @@ export function notePassed(model: GuardModel, noted: Map<string, string>, line: 
 
 /** Whether a step expects the input `line` sets to hold `was`, as the patch writes it. */
 export function expects(noted: ReadonlyMap<string, string>, line: string, was: string | undefined): boolean {
-    const input = line.split(' ', 2)[1]!;
+    const within = /^inside (\S+) /.exec(line)?.[1] ?? '';
+    const input = aimOf(line).split(' ').at(-1)!;
     const held = was === undefined ? undefined : heldIn(input.slice(nodeOf(input).length + 1), was);
     for (const [thing, then] of noted) {
         const [scope, doc, what, name] = thing.split(SEP) as [string, string, string, string?];
-        if (scope || doc !== 'patch') continue;
+        if (scope !== within || doc !== 'patch') continue;
         if (what === 'set' && name === input && (then.slice(then.indexOf('|') + 1) || undefined) !== held) return false;
         if (what === 'node' && name === nodeOf(input) && readParts(then).get(`s:${input}`) !== held) return false;
     }

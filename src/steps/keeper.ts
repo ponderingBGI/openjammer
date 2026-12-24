@@ -24,7 +24,7 @@ import type { CoreGraphBinding } from '../core/coreGraph';
 import { keepFree } from '../core/keptFree';
 import { kindAfter, portLine } from '../core/coreGroups';
 import { songEditsSent, songEditsWait } from '../core/coreSongQueue';
-import { cloneDoc, emptyDoc, splitRef, words, type CoreDoc, type Kind } from '../core/protocol';
+import { aimOf, cloneDoc, emptyDoc, splitRef, words, type CoreDoc, type Kind } from '../core/protocol';
 import { nodeName } from '../engine/registry';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
@@ -54,11 +54,11 @@ const nameOf = (id: string) => {
 };
 const inWords = (lines: string[]) => songWords(lines) ?? describeHistoryEntry({ verbs: [{ domain: 'core', verb: { lines } }], inverse: [], label: 'Edit patch', scope: 'graph' }, nameOf).name;
 
-/** What a line is about: the input it sets, or all of it. Two that set the same input are about one thing. */
-const aimOf = (line: string): string => /^((?:inside \S+ |song |layout )?)(?:un)?set (\S+)/.exec(line)?.slice(1).join('') ?? line;
-
-/** The card at the top of the patch that a line gives a value, a kind or a name, or makes. */
-const cardOf = (line: string): string | undefined => /^(?:layout )?(?:(?:un)?set ([^\s.]+)\.|(?:node|kind) (\S+))/.exec(line)?.slice(1).find(Boolean);
+/** The card that a line gives a value, a kind or a name, or makes, with the group it is inside. */
+const cardOf = (line: string): string | undefined => {
+    const [, within = '', set, made] = /^(inside \S+ )?(?:layout )?(?:(?:un)?set ([^\s.]+)\.|(?:node|kind) (\S+))/.exec(line) ?? [];
+    return set || made ? within + (set || made) : undefined;
+};
 
 /** Lines, and more that came after them: of two that set the same input the later one holds. */
 const joined = (lines: readonly string[], more: readonly string[]): string[] => {
@@ -395,7 +395,7 @@ export class StepKeeper {
         const found = [...back].flatMap(([aim, was]) => {
             const first = instead.find((step) => step.lines.some((line) => aimOf(line) === aim));
             const then = first ? this.recipe.before(first.id) : this.recipe.now();
-            return was.startsWith('set ') && heldBy(then, was) === undefined ? [was] : [];
+            return /^(?:inside \S+ )?set /.test(was) && heldBy(then, was) === undefined ? [was] : [];
         });
         this.follow(found, instead);
         const ids = instead.map((step) => step.id);

@@ -90,6 +90,19 @@ export function scopeOf(root: CoreModel, insides: ReadonlyMap<string, CoreInside
     return found;
 }
 
+/** Where a node of this store id is written: the document, its name there, and what a line on it begins with. Null while that is not read. */
+export function writtenAt({ patch, insides }: { patch: CoreDoc; insides: ReadonlyMap<string, CoreInside> }, node: string): { doc: CoreDoc; local: string; within: string } | null {
+    const { holder, local } = splitStoreId(node);
+    let [doc, within] = [patch, ''];
+    for (const name of holder?.split('/') ?? []) {
+        const kind = doc.nodes.get(name)?.kind;
+        const inside = kind === undefined ? undefined : insides.get(kind);
+        if (!inside) return null;
+        [doc, within] = [inside.patch, `inside ${kind} `];
+    }
+    return { doc, local, within };
+}
+
 /** Op lines of a level as the engine is asked for them: inside a kind they go through `inside <kind>`. */
 export function scopedLines(kind: string | null, lines: readonly string[]): string[] {
     if (kind === null) return [...lines];

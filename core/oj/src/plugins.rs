@@ -2758,6 +2758,11 @@ impl Hosts {
             || (self.nodes.values()).any(|n| n.plugin.file.as_deref() == Some(file))
     }
 
+    /// The nodes of plugin kinds, those inside groups too.
+    pub fn names(&self) -> Vec<String> {
+        self.nodes.keys().cloned().collect()
+    }
+
     /// Take the hosts started for the swap that comes now.
     pub fn take_ahead(&mut self, ahead: Ahead) {
         self.ahead = ahead.0;

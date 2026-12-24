@@ -3390,7 +3390,8 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
     let listener = Listener::join(&patch);
     let said = served.tell(&["editor-open", "w/p"]);
     assert!(said.trim_end().ends_with("ok"), "{said}");
-    let word = "inside wrap set p.state blob:";
+    // Said right after the op that names what it holds.
+    let word = "named w/p";
     let heard = listener.until(word, Duration::from_secs(20));
     assert!(
         heard.contains(&"inside wrap set p.gain 0.25".to_string()),
@@ -3412,7 +3413,8 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
     std::thread::sleep(Duration::from_millis(200));
     served.tell(&["editor-close", "w/p"]);
     listener.until(word, Duration::from_secs(20));
-    assert_eq!(stored(&patch).len(), 2);
+    // Both, and what it held before anything was done, to go back to.
+    assert_eq!(stored(&patch).len(), 3);
     // The plugin starts anew while its preset's value waits for someone
     // else's turn at the patch: neither the restart nor the sound, which
     // the same thread makes, waits with it. The value is set after.
@@ -3438,6 +3440,108 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
     // The bytes are the patch's to keep, though only the kind names them.
     let (ok, said) = s.oj(&["blob", "gc", &patch]);
     assert!(ok && said.contains("0 file(s) removed"), "{said}");
+}
+
+/// A patch with a plugin of `kind` as `p` inside the group `w`, of its kind.
+fn wrapped(s: &Scratch, wrap: &str, kind: &str) -> String {
+    std::fs::create_dir_all(s.0.join("kinds").join(wrap)).unwrap();
+    s.write(
+        &format!("kinds/{wrap}/kind.oj"),
+        &format!("kind {wrap}\nin audio stream -> p.audio\nout audio stream <- p.audio\n"),
+    );
+    s.write(
+        &format!("kinds/{wrap}/patch.oj"),
+        &format!("node p {kind}\n"),
+    );
+    s.write(
+        &format!("kinds/{wrap}/README.md"),
+        "A plugin, wrapped, for a test.\n",
+    );
+    s.write(
+        &format!("{wrap}.oj"),
+        &format!(
+            "node osc audio.sine\nnode w {wrap}\nnode out audio.out\n\
+             wire osc.audio -> w.audio\nwire w.audio -> out.audio\n"
+        ),
+    )
+}
+
+#[test]
+fn what_is_done_to_a_plugin_inside_a_group_is_a_step_too() {
+    let s = Scratch::new("group-steps");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    let edited = |heard: &[String]| -> Vec<String> {
+        (heard.iter())
+            .filter_map(|l| l.strip_prefix("edited w/p "))
+            .map(String::from)
+            .collect()
+    };
+
+    // A knob turned in its window, one that is an input and one that is not.
+    for (wrap, kind, port, set) in [
+        ("knob", GAIN, "gain", "0.25"),
+        ("many", MANY, "more", "\"level_150=0.75\""),
+    ] {
+        let patch = wrapped(&s, wrap, kind);
+        let served = Serving::start(&s, &patch, &[]);
+        served.wait_for("plugins", "running", patience);
+        let mut mine = Listener::join(&patch);
+        mine.ask("editor-open w/p");
+        let heard = mine.until("edited w/p ", patience);
+        assert!(
+            heard.contains(&format!("inside {wrap} set p.{port} {set}")),
+            "{heard:#?}"
+        );
+        assert!(
+            heard.contains(&format!("step w/p 1 bare={port}")),
+            "{heard:#?}"
+        );
+        let undo = edited(&heard);
+        assert_eq!(undo.len(), 1, "{heard:#?}");
+        assert!(
+            undo[0].starts_with(&format!("inside {wrap} set p.{port} ")),
+            "{undo:?}"
+        );
+        // What it holds is named by itself, and is nobody's step.
+        let later = mine.until("named w/p", patience);
+        assert!(edited(&later).is_empty(), "{later:#?}");
+        mine.ask(&undo[0]);
+        mine.until(&undo[0], patience);
+    }
+
+    // A sound asked for, and another right after it: each goes back to what
+    // was there before it.
+    let patch = wrapped(&s, "sound", GAIN);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", patience);
+    let mut mine = Listener::join(&patch);
+    let state = |line: &str| {
+        let hash = line.split("blob:").nth(1).unwrap().split(':').next();
+        let file = Path::new(&format!("{patch}.blobs")).join(hash.unwrap());
+        std::fs::read_to_string(file).unwrap()
+    };
+    let word = "edited w/p inside sound set p.state blob:";
+    mine.ask("sound w/p \"\" \"warm\"");
+    let first = mine.until(word, patience);
+    let before = edited(&first).pop().unwrap();
+    assert!(state(&before).contains(" shape=0 "), "{first:#?}");
+    mine.ask("sound w/p \"\" \"wide\"");
+    let second = mine.until(word, patience);
+    let warm = edited(&second).pop().unwrap();
+    assert!(state(&warm).contains(" shape=1 "), "{second:#?}");
+    assert!(!second.iter().any(|l| l.contains(" more")), "{second:#?}");
+    mine.until("named w/p", patience);
+    for undo in [&warm, &before] {
+        mine.ask(undo);
+        mine.until(undo, patience);
+        mine.during(Duration::from_millis(1500));
+        let inner = std::fs::read_to_string(s.0.join("kinds/sound/patch.oj")).unwrap();
+        assert!(
+            inner.trim_end().ends_with(undo.rsplit(' ').next().unwrap()),
+            "{undo}: {inner}"
+        );
+    }
 }
 
 #[test]
