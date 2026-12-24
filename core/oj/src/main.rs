@@ -367,7 +367,27 @@ fn parse_args() -> Result<Args, String> {
     Ok(args)
 }
 
+/// Whoever read what is printed can leave before the end, as `oj kinds | head`
+/// does. That ends the command as it ends any other: with nothing said, and no
+/// crash for the desktop to report.
+fn end_with_the_reader() {
+    let tell = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        // On Unix, and on Windows.
+        let gone = ["(os error 32)", "(os error 232)"];
+        let said = panic.payload().downcast_ref::<String>();
+        if said.is_some_and(|said| {
+            said.starts_with("failed printing to std") && gone.iter().any(|how| said.ends_with(how))
+        }) {
+            // What a shell calls a command that a closed pipe ended.
+            std::process::exit(141);
+        }
+        tell(panic);
+    }));
+}
+
 fn main() -> ExitCode {
+    end_with_the_reader();
     let mut raw = std::env::args_os().skip(1);
     match raw.next() {
         Some(word) if word == oj::confine::HELPER_WORD => {

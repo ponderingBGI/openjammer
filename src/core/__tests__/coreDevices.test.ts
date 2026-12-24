@@ -58,6 +58,16 @@ describe('a device the engine hears', () => {
         expect(made.note).not.toHaveBeenCalled();
     });
 
+    it('lights nothing for another port of the same device, which the engine does not play from', () => {
+        const made = engine();
+        detach = made.detach;
+        useDevices.setState({ here: ['Minilab3 ALV', PORT] });
+        made.say('heard', 'Minilab3 ALV', [0x90, 60, 100]);
+        expect(lit()).toEqual([]);
+        made.say('heard', PORT, [0x90, 60, 100]);
+        expect(lit()).toEqual([60]);
+    });
+
     it('presses the button on the screen that a pad or its own transport is for, once, and as it goes down', async () => {
         await loadLibrary();
         const press = vi.spyOn(presses, 'press').mockImplementation(() => {});

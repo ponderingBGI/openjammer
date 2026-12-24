@@ -98,6 +98,8 @@ export const HINTS = {
     cardAsk: { hint: 'Ask about it', explain: 'Type or say what it should do.' },
     effectOnClips: { hint: 'On for all of the track', keys: '0', explain: 'Now only the clips that name it go through it.' },
     effectSwitch: { hint: 'Switch it off or on', keys: '0', explain: 'Off, the sound goes past it.' },
+    soundMute: { hint: 'Mute', keys: '0', explain: 'It plays on, unheard.' },
+    soundUnmute: { hint: 'Let it be heard', keys: '0' },
     cardDuplicate: { hint: 'Duplicate' },
     cardRemove: { hint: 'Remove', explain: 'Undo brings it back.' },
     cardUnplug: { hint: 'Unplug', explain: 'Pulls all of its cables out.' },

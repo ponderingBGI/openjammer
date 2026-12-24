@@ -320,7 +320,7 @@ fn scheduled(
     // Inputs that follow the patch's one node of a kind get their wire.
     let implied = crate::shared::implied(patch, kinds, made)?;
     let patch = implied.as_ref().unwrap_or(patch);
-    // Effects that are taken out and put back in get a way past them.
+    // Effects that are taken out and put back in get a way past them, and what is silent a gate.
     let (switched, moved) = if crate::switch::needed(patch, kinds, &[]) {
         // A mistake is reported in the words its author used.
         build(patch, kinds, true)?;
@@ -344,13 +344,14 @@ fn scheduled(
         },
         Built::Checked => return Err(Vec::new()),
     };
-    for crate::switch::Moved { node, out, .. } in moved {
+    for crate::switch::Moved {
+        node, out, sound, ..
+    } in moved
+    {
         let port = |port: &str| format!("{node}.{port}");
         let on = vec![crate::switch::on(&node)];
         program.reaches.insert(port(crate::kind::ON), on);
-        program
-            .leads
-            .insert(port(&out), crate::switch::sound(&node));
+        program.leads.insert(port(&out), sound);
     }
     Ok(program)
 }

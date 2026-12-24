@@ -340,8 +340,30 @@ fn read_does(text: &[u8]) -> ([u128; 16], bool) {
     (keys, pedal)
 }
 
+/// Words that name a port nobody plays from: one of a driver, or the one a
+/// controller keeps for a program that draws on it or for its other sockets.
+/// `src/midi/devices.ts` has the same.
+const NOT_PLAYED: [&str; 8] = ["thru", "through", "din", "mcu", "hui", "alv", "daw", "ctrl"];
+
+/// How many words of a port's name say that nobody plays from it.
+fn not_played(name: &str) -> usize {
+    let words = name.split(|c: char| !c.is_ascii_alphanumeric());
+    let more = |word: &str| {
+        // Windows calls a device's further ports `MIDIIN2 (<name>)`.
+        let bytes = word.as_bytes();
+        bytes.len() == 7
+            && bytes[..6].eq_ignore_ascii_case(b"midiin")
+            && matches!(bytes[6], b'2'..=b'9')
+    };
+    words
+        .filter(|word| more(word) || NOT_PLAYED.iter().any(|not| word.eq_ignore_ascii_case(not)))
+        .count()
+}
+
 /// The open input a `midi.in` node's `name` chooses: the one with that
-/// name, letters' case aside, else the first listed whose name holds it.
+/// name, letters' case aside, else one whose name holds it. A controller
+/// often has several ports of nearly one name: of those the one that is
+/// played from, and of several such the first listed.
 /// Makes no memory, so it can run in a block.
 pub fn named(names: &[(u16, String)], want: &[u8]) -> Option<u16> {
     let want = want.trim_ascii();
@@ -355,7 +377,10 @@ pub fn named(names: &[(u16, String)], want: &[u8]) -> Option<u16> {
     };
     let found = names.iter().find(|(_, name)| same(name));
     found
-        .or_else(|| names.iter().find(|(_, name)| holds(name)))
+        .or_else(|| {
+            let some = names.iter().filter(|(_, name)| holds(name));
+            some.min_by_key(|(_, name)| not_played(name))
+        })
         .map(|(device, _)| *device)
 }
 
@@ -2067,5 +2092,31 @@ mod tests {
             "else a part, case aside"
         );
         assert_eq!(named(&names, b"Keystep"), None);
+    }
+
+    #[test]
+    fn of_a_devices_ports_a_part_of_the_name_finds_the_one_that_is_played() {
+        let ports = |names: &[&str]| -> Vec<(u16, String)> {
+            (0..).zip(names.iter().map(|n| n.to_string())).collect()
+        };
+        // As Linux lists them: the one with the keys comes last.
+        let linux = ports(&[
+            "Minilab3:Minilab3 ALV 28:3",
+            "Minilab3:Minilab3 MCU/HUI 28:2",
+            "Minilab3:Minilab3 DIN THRU 28:1",
+            "Minilab3:Minilab3 MIDI 28:0",
+        ]);
+        assert_eq!(named(&linux, b"Minilab3"), Some(3));
+        assert_eq!(named(&linux, b"minilab3 alv"), Some(0), "asked for by name");
+        let windows = ports(&["MIDIIN2 (Launchkey)", "Launchkey"]);
+        assert_eq!(named(&windows, b"launch"), Some(1));
+        // A word in the device's own name is in each of its ports.
+        let din = ports(&["DIN Box DAW", "DIN Box A", "DIN Box B"]);
+        assert_eq!(named(&din, b"din box"), Some(1), "the first of equals");
+        assert_eq!(
+            named(&ports(&["Keys DAW"]), b"keys"),
+            Some(0),
+            "the only one"
+        );
     }
 }

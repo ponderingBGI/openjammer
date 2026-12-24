@@ -202,15 +202,21 @@ fn replace(
         flat.patch.wires.extend(wires);
     }
     // From outside its sound goes into the switch and comes from behind it.
-    for crate::switch::Moved { node, ear, out } in moved {
-        let sound = crate::switch::sound(&node);
+    for crate::switch::Moved {
+        node,
+        ear,
+        out,
+        sound,
+    } in moved
+    {
         if let Some(made) = flat.made.iter_mut().find(|made| made.id == node) {
             made.outs.insert(out.clone(), sound.clone());
         }
-        for (input, to) in [
-            (ON.into(), crate::switch::on(&node)),
-            (ear, crate::switch::ear(&node)),
-        ] {
+        let heard = ear.map(|ear| (ear, crate::switch::ear(&node)));
+        for (input, to) in [(ON.into(), crate::switch::on(&node))]
+            .into_iter()
+            .chain(heard)
+        {
             flat.ins.insert((node.clone(), input), vec![to]);
         }
         flat.outs.insert((node, out), sound);

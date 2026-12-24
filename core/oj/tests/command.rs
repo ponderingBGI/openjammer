@@ -98,6 +98,27 @@ fn uses_a_worker(patch: &Path) -> bool {
 const TONE: &str = "node osc audio.sine freq=440\nnode amp audio.gain\nnode out audio.out\n\
                     wire osc.audio -> amp.audio\nwire amp.audio -> out.audio\n";
 
+#[cfg(unix)]
+#[test]
+fn a_list_that_is_cut_off_ends_without_a_word() {
+    use std::io::Read;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["kinds", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The reader leaves, as `head` does.
+    drop(child.stdout.take());
+    let mut said = String::new();
+    let mut err = child.stderr.take().unwrap();
+    err.read_to_string(&mut said).unwrap();
+    assert_eq!(
+        (child.wait().unwrap().code(), said.as_str()),
+        (Some(141), "")
+    );
+}
+
 #[test]
 fn every_example_checks_and_renders_the_same_audio_twice() {
     let scratch = Scratch::new("examples");
