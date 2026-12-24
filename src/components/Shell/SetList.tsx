@@ -52,7 +52,7 @@ function NextSong({ song }: { song: SetSong }) {
         <Hint {...(failed ? { ...HINTS.setNext, explain: failed.why } : HINTS.setNext)}>
             <button
                 type="button"
-                className={`oj-set__next is-${is}`}
+                className={`oj-setlist__next is-${is}`}
                 style={waits && pressed ? ({ '--oj-set-wait': `${Math.max(0, waits.until - waits.from)}ms` } as CSSProperties) : undefined}
                 aria-label={`Next song: ${song.name}`}
                 aria-pressed={pressed}
@@ -60,7 +60,7 @@ function NextSong({ song }: { song: SetSong }) {
                 onClick={() => goToSong(song)}
             >
                 <Arrow />
-                <span className="oj-set__title">{song.name}</span>
+                <span className="oj-setlist__title">{song.name}</span>
             </button>
         </Hint>
     );
@@ -116,7 +116,7 @@ function Songs({ now, done }: { now: SetSong; done: () => void }) {
     return (
         <>
             {songs.length > 0 && (
-                <div ref={rows} role="list" aria-label="Songs of the set" className="oj-list oj-set__songs">
+                <div ref={rows} role="list" aria-label="Songs of the set" className="oj-list oj-setlist__songs">
                     {songs.map((song, at) => (
                         <ListRow
                             key={song.id}
@@ -148,7 +148,7 @@ function Songs({ now, done }: { now: SetSong; done: () => void }) {
                 </div>
             )}
             {others.length > 0 && (
-                <List aria-label="Add to the set" className="oj-set__others">
+                <List aria-label="Add to the set" className="oj-setlist__others">
                     {others.slice(0, OFFERED).map(({ id, name }) => (
                         <ListRow
                             key={id}
@@ -193,15 +193,15 @@ export function SetList() {
     const now = songs.find((song) => isPatch(song, patch)) ?? { id: patch, name: nameOf(patch) };
     const next = pressed ?? songBeside(songs, patch, last, 1);
     return (
-        <div className={`oj-set${songs.length ? ' has-songs' : ''}`} ref={wrap}>
+        <div className={`oj-setlist${songs.length ? ' has-songs' : ''}`} ref={wrap}>
             <Hint {...HINTS.set}>
-                <button type="button" className="oj-set__name" data-testid="set-name" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)}>
-                    <span className="oj-set__title">{now.name}</span>
+                <button type="button" className="oj-setlist__name" data-testid="set-name" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)}>
+                    <span className="oj-setlist__title">{now.name}</span>
                 </button>
             </Hint>
             {next && <NextSong key={next.id} song={next} />}
             {open && (
-                <Surface elevation="overlay" radius="lg" className="oj-set__panel" role="dialog" aria-label="Set">
+                <Surface elevation="overlay" radius="lg" className="oj-setlist__panel" role="dialog" aria-label="Set">
                     <Songs now={now} done={() => setOpen(false)} />
                 </Surface>
             )}
