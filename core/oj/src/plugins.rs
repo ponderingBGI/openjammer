@@ -826,10 +826,10 @@ pub fn file_hash(file: &Path) -> Result<[u8; 32], String> {
     static SEEN: std::sync::OnceLock<std::sync::Mutex<Seen>> = std::sync::OnceLock::new();
     let seen = SEEN.get_or_init(Default::default);
     let now = stamp(file);
-    if let Some((was, hash)) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(file) {
-        if *was == now {
-            return Ok(*hash);
-        }
+    if let Some((was, hash)) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(file)
+        && *was == now
+    {
+        return Ok(*hash);
     }
     let cannot = |e: std::io::Error| format!("{}: {e}", file.display());
     let mut hash = crate::hash::Sha256::default();
@@ -1723,11 +1723,11 @@ pub fn scan_retrying(
                     None => {
                         for kind in &known.kinds {
                             let dir = index.join(kind);
-                            if let Ok((_, _, plugin)) = read_kind(&dir) {
-                                if !keep.contains(kind) {
-                                    keep.push(kind.clone());
-                                    scanned.kinds.push((kind.clone(), plugin));
-                                }
+                            if let Ok((_, _, plugin)) = read_kind(&dir)
+                                && !keep.contains(kind)
+                            {
+                                keep.push(kind.clone());
+                                scanned.kinds.push((kind.clone(), plugin));
                             }
                         }
                     }
@@ -2758,6 +2758,11 @@ impl Hosts {
             || (self.nodes.values()).any(|n| n.plugin.file.as_deref() == Some(file))
     }
 
+    /// The nodes of plugin kinds, those inside groups too.
+    pub fn names(&self) -> Vec<String> {
+        self.nodes.keys().cloned().collect()
+    }
+
     /// Take the hosts started for the swap that comes now.
     pub fn take_ahead(&mut self, ahead: Ahead) {
         self.ahead = ahead.0;
@@ -3055,9 +3060,11 @@ impl Hosts {
                             (None, Param::Index(i)) => n.more_sent.insert(*i, new),
                             _ => None,
                         };
-                        let was = match sent.is_some_and(|sent| !sent.is_nan()) {
-                            true => None,
-                            false => was.first().and_then(|was| was.parse().ok()),
+                        let was = match sent.filter(|sent| !sent.is_nan()) {
+                            // The patch says what it gave an input. A
+                            // parameter with none may have it from a preset.
+                            Some(sent) => port.is_none().then_some(f64::from(sent)),
+                            None => was.first().and_then(|was| was.parse().ok()),
                         };
                         Edited::Value(param, value, was)
                     }
@@ -3322,11 +3329,12 @@ impl Hosts {
     /// The patch is about to name `state`, which this instance gave of its
     /// own: it is not given it back, which would cut the sound it makes.
     pub fn holds(&mut self, node: &str, instance: u32, state: Blob) {
-        if let Some(n) = self.nodes.get_mut(node) {
-            if n.instance == instance && n.status == Status::Running {
-                n.own = Some(state);
-                n.refused = false;
-            }
+        if let Some(n) = self.nodes.get_mut(node)
+            && n.instance == instance
+            && n.status == Status::Running
+        {
+            n.own = Some(state);
+            n.refused = false;
         }
     }
 
@@ -3579,12 +3587,12 @@ impl Hosts {
     /// A block an open plugin does not run: it is quiet, and is told of the
     /// keys let go of meanwhile with its next one.
     fn sit_out(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) {
-        if let Some(n) = self.nodes.get_mut(node) {
-            if let Some(input) = n.ports.notes.and_then(|at| step.ins.get(at)) {
-                for event in io.events(input) {
-                    if let Some((false, key, channel)) = key_of(event) {
-                        n.let_go[channel as usize] |= 1 << key;
-                    }
+        if let Some(n) = self.nodes.get_mut(node)
+            && let Some(input) = n.ports.notes.and_then(|at| step.ins.get(at))
+        {
+            for event in io.events(input) {
+                if let Some((false, key, channel)) = key_of(event) {
+                    n.let_go[channel as usize] |= 1 << key;
                 }
             }
         }
@@ -3711,10 +3719,10 @@ impl Hosts {
             let Some(answer) = self.answered(node, Asked::Given(instance)) else {
                 return Post::SatOut;
             };
-            if let Err(why) = self.gave(node, answer) {
-                if !self.not_given(node, &why) {
-                    return Post::Quiet;
-                }
+            if let Err(why) = self.gave(node, answer)
+                && !self.not_given(node, &why)
+            {
+                return Post::Quiet;
             }
         }
         // The state the patch gives the plugin, when it changed.
@@ -3733,10 +3741,10 @@ impl Hosts {
                 n.first = false;
             }
             if let Some(gave) = gave {
-                if let Err(why) = gave {
-                    if !self.not_given(node, &why) {
-                        return Post::Quiet;
-                    }
+                if let Err(why) = gave
+                    && !self.not_given(node, &why)
+                {
+                    return Post::Quiet;
                 }
                 if self.nodes[node].since.is_some() {
                     return Post::SatOut;

@@ -424,10 +424,10 @@ impl Outbox {
                 Follows::Bend => fourteen(place),
                 _ => seven(place),
             };
-            if sent.moves(now, seconds) {
-                if let Some(said) = turned(mapped, own, now) {
-                    pile.say(&to, 0, said);
-                }
+            if sent.moves(now, seconds)
+                && let Some(said) = turned(mapped, own, now)
+            {
+                pile.say(&to, 0, said);
             }
         }
 

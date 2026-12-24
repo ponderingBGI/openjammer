@@ -7,7 +7,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { canvasInSight } from '../../utils/canvasInSight';
 import { between, type Camera } from './camera';
 import { isFar } from './farness';
-import { drawnSizes, levelBounds } from './levelBounds';
+import { drawnSizes, levelBounds, seenAt } from './levelBounds';
 
 export function showWhole(): void {
     const bounds = levelBounds();
@@ -58,7 +58,7 @@ export function flyTo(nodeId: string): void {
     const node = useGraphStore.getState().nodes.get(nodeId);
     if (!node) return;
     const { width, height } = drawnSizes()(node);
-    const { x, y } = node.position;
+    const { x, y } = seenAt(node);
     const { pan, zoom } = wholeView({ x, y, width, height, centerX: x + width / 2, centerY: y + height / 2 }, window.innerWidth, window.innerHeight);
     glideTo({ ...pan, k: zoom });
 }

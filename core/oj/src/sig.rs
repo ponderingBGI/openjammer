@@ -156,8 +156,8 @@ fn fail<T>(pos: Pos, message: impl Into<String>) -> Result<T, Error> {
 pub fn compile(spec: &KindSpec, manifest: &str, source: &str) -> Result<Vec<u8>, String> {
     check_manifest(spec, manifest)?;
     let program = parse(source).map_err(|e| e.to_string())?;
-    let gen = Gen::new(spec);
-    let module = gen.program(&program).map_err(|e| e.to_string())?;
+    let made = Gen::new(spec);
+    let module = made.program(&program).map_err(|e| e.to_string())?;
     Ok(module)
 }
 
@@ -1298,10 +1298,10 @@ impl<'a> Gen<'a> {
     fn statement(&mut self, stmt: &Stmt) -> Result<(), Error> {
         match stmt {
             Stmt::Let(name, value, pos) => {
-                if let Expr::Call(call, args) = &value.expr {
-                    if call == "table" {
-                        return self.make_table(name, args, value.pos, *pos);
-                    }
+                if let Expr::Call(call, args) = &value.expr
+                    && call == "table"
+                {
+                    return self.make_table(name, args, value.pos, *pos);
                 }
                 self.bindable(name, *pos)?;
                 self.expr(value)?;
@@ -1543,19 +1543,19 @@ impl<'a> Gen<'a> {
             }
         };
         // A loop's count that never leaves the table needs no wrapping.
-        if let Expr::Name(n) = &index.expr {
-            if let Some(&Var::Count(c, from, to)) = self.names.get(n.as_str()) {
-                if from >= 0 && to as i64 <= len as i64 {
-                    self.emits([
-                        I::LocalGet(c),
-                        I::I32Const(2),
-                        I::I32Shl,
-                        I::LocalGet(P_STATE),
-                        I::I32Add,
-                    ]);
-                    return Ok(slot);
-                }
-            }
+        if let Expr::Name(n) = &index.expr
+            && let Some(&Var::Count(c, from, to)) = self.names.get(n.as_str())
+            && from >= 0
+            && to as i64 <= len as i64
+        {
+            self.emits([
+                I::LocalGet(c),
+                I::I32Const(2),
+                I::I32Shl,
+                I::LocalGet(P_STATE),
+                I::I32Add,
+            ]);
+            return Ok(slot);
         }
         self.expr(index)?;
         let k = self.local(ValType::I32);
