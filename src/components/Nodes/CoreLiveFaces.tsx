@@ -36,7 +36,7 @@ import { parseBlobRef } from '../../core/coreLive';
 import { whenKept } from '../../core/keptDrag';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { formatClock } from '../../utils/audioMetadata';
-import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, type MicTrack } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, CORE_MIC_UNHEARD_KEY, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
 import { asSample } from '../../core/playerSongs';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
@@ -44,7 +44,8 @@ import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
 import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
-import { chooseInput, openInput } from '../../core/coreInput';
+import { chooseInput, openInput, openInputFor } from '../../core/coreInput';
+import { hearYourself } from '../../core/hearYourself';
 import { InputString } from './drawn/InputString';
 import { MuteButton } from './MuteButton';
 import { Piano } from './Piano';
@@ -331,6 +332,11 @@ function InputPanel({ node }: { node: GraphNode }) {
     // What the engine hears now, as it said it: the device list is for the choices, and may be older.
     const heard = input?.device;
     const track = node.data[CORE_MIC_TRACK_KEY] as MicTrack | undefined;
+    const hear = async () => {
+        setAsked(true);
+        const { binding } = useCoreRuntime.getState();
+        if (binding && await openInput(binding.session)) await hearYourself(binding, node.id);
+    };
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const items = useMemo<DeviceSelectItem[]>(() => [
         { id: 'off', label: 'No input' },
@@ -368,6 +374,9 @@ function InputPanel({ node }: { node: GraphNode }) {
         {track && <div onMouseDown={(event) => event.stopPropagation()}>
             <Toggle label="Hear yourself" hint={HINTS.inputLive} checked={track.live} disabled={!session} onChange={(live) => void useCoreRuntime.getState().binding?.setInput(track.id, 'monitor', live ? '1' : '0', live ? 'Hear yourself' : 'Stop hearing yourself')} />
         </div>}
+        {node.data[CORE_MIC_UNHEARD_KEY] === true && <div onMouseDown={(event) => event.stopPropagation()}>
+            <Hint {...HINTS.inputLive}><Button variant="node" disabled={!session} onClick={() => void hear()}>Hear yourself</Button></Hint>
+        </div>}
         </NodeFold>
     </div>;
 }
@@ -389,13 +398,15 @@ function RecorderPanel({ node }: { node: GraphNode }) {
     const takes = useCoreLive((state) => state.takes[node.id] ?? EMPTY_TAKES);
     const [said, setSaid] = useState<string | null>(null);
     const fed = 'audio' in driven;
-    const press = () => {
+    const press = async () => {
         if (!session) return;
         setSaid(null);
         const port = recording ? 'stop' : 'start';
-        void session.fire(`${node.id}.${port}`).then((answer) => {
-            if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
-        });
+        const shut = recording ? null : await openInputFor(session, node.id);
+        if (shut) setSaid(shut.why);
+        if (shut?.silent) return;
+        const answer = await session.fire(`${node.id}.${port}`);
+        if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
     };
     return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
@@ -409,7 +420,7 @@ function RecorderPanel({ node }: { node: GraphNode }) {
             aria-pressed={recording}
             disabled={!session}
             title={recording ? 'End the take' : fed ? `Record what reaches ${node.id} until Stop, or until its seconds run out` : 'Wire sound into its audio input, then Record'}
-            onClick={press}
+            onClick={() => void press()}
         >
             {recording ? 'Stop' : 'Record'}
         </Button>
@@ -632,6 +643,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.eq':
         case 'audio.pitch':
         case 'audio.distortion':
+        case 'audio.crush':
         case 'audio.delay':
         case 'audio.reverb':
         case 'audio.chorus':

@@ -1,21 +1,20 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
-import { TimeRuler, type TimeRulerMark, Hint } from '@openjammer/oj-ui';
+import { TimeRuler, type TimeRulerMark } from '@openjammer/oj-ui';
 import type { Location } from '../../song/types';
-import { HINTS } from '../../hints';
 import { getGridLadder } from '../../song/rulerMarks';
 import { shiftSong } from '../../song/editingActions';
-import { goWhilePlaying } from '../../song/goTo';
 import { addMarker } from '../../song/ops';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore, gridTicks, snapTimeline, type GridUnit } from '../../store/editingContextStore';
 import { scrollAtEdge } from './edgeScroll';
-import { ComesNext } from './ComesNext';
 import { LoopRoll } from './LoopRoll';
 import type { Opening } from './Seam';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { PlayheadCap } from './PlayheadLayer';
 import { rulerHeight } from './rulerHeight';
+import { SectionsRow } from './SectionsRow';
+import { TempoLine } from './TempoLine';
 
 /** So long a hand holds still on the bars before the song opens under it. */
 export const HOLD_MS = 320;
@@ -65,20 +64,17 @@ export function RulerStack(props: RulerStackProps) {
     const cancelScrub = useRef<(() => void) | null>(null);
     /** The hand on the ruler zooms or opens: the strip of the loop under it has no say. */
     const busy = useRef(false);
+    const viewport = useRef<HTMLDivElement>(null);
     /**
      * Pointer capture retargets the synthesized double click to the capturing
      * element, so what was pressed is remembered.
      */
     const pressTarget = useRef<HTMLElement | null>(null);
-    /** A name that was pulled along is let go with a click, which is no press on it. */
-    const pulled = useRef(false);
     /** Where the playhead was before a double click: its two presses are not a place for it. */
     const placedFrom = useRef(0);
-    const [renamingId, setRenamingId] = useState<string | null>(null);
-    const [nameDraft, setNameDraft] = useState('');
-    const selectedSectionIds = useEditingContextStore((state) => state.viewports.arrangement.selection.sectionIds);
     const loopEnabled = useArrangementStore((state) => state.loopEnabled);
     const punchEnabled = useArrangementStore((state) => state.punchEnabled);
+    const tempos = useArrangementStore((state) => state.arrangement?.tempos);
     const height = rulerHeight(props.sections);
 
     const pxPerBar = props.pxPerTick * props.ticksPerBar;
@@ -105,6 +101,8 @@ export function RulerStack(props: RulerStackProps) {
         // A tick is a whole number in the song; snapping gives a fraction where it declines to snap.
         return Math.round(result.tick);
     };
+    /** The tick under a pointer, off the grid. */
+    const tickUnder = (clientX: number) => (clientX - viewport.current!.getBoundingClientRect().left + (props.scrollRef?.current?.scrollLeft ?? props.scrollLeft)) / props.pxPerTick;
     const clearGuide = () => useEditingContextStore.getState().setSnapIndicatorTick(null);
 
     const beginRange = (event: ReactPointerEvent, kind: 'loop' | 'punch', mode: 'create' | 'move' | 'start' | 'end', current?: Location) => {
@@ -239,8 +237,7 @@ export function RulerStack(props: RulerStackProps) {
         const chip = source.closest<HTMLElement>('.arrangement-section-chip');
         // Alt, because parts that fill the row leave no empty place in it.
         if (!event.altKey && chip && source.closest('.arrangement-section-chip__label')) {
-            const section = props.sections.find((item) => item.id && item.id === chip.dataset.locationId);
-            if (section?.id) { setRenamingId(section.id); setNameDraft(section.name); }
+            useEditingContextStore.setState({ namingLocationId: chip.dataset.locationId ?? null });
             return;
         }
         const store = useArrangementStore.getState();
@@ -259,6 +256,7 @@ export function RulerStack(props: RulerStackProps) {
         <div className="arrangement-ruler-shell" style={{ height }}>
             <div className="arrangement-corner">{props.corner}</div>
             <div
+                ref={viewport}
                 className="arrangement-ruler-viewport"
                 onPointerDownCapture={(event) => { pressTarget.current = event.target as HTMLElement; }}
                 onPointerDown={press}
@@ -271,18 +269,9 @@ export function RulerStack(props: RulerStackProps) {
                   */}
                 <PlayheadCap pxPerTick={props.pxPerTick} offsetX={capOffsetX} />
                 <div className="arrangement-ruler-content" style={{ width: props.contentWidth, height, transform: `translateX(${-props.scrollLeft}px)`, clipPath: `inset(0 0 0 ${props.scrollLeft}px)` }}>
-                    {props.sections.length > 0 && <Hint {...HINTS.arrangementSections}><div className="arrangement-sections-row">
-                        {props.sections.map((section, index) => {
-                            const next = props.sections[index + 1];
-                            // A section goes on to the next one; a mark is a point in time, as wide as its name.
-                            const isMark = section.kind === 'mark';
-                            const width = isMark ? undefined : ((section.endTick ?? next?.startTick ?? props.songEnd) - section.startTick) * props.pxPerTick;
-                            const selected = section.id ? selectedSectionIds.includes(section.id) : false;
-                            if (renamingId === section.id) return <input key={section.id} className="arrangement-section-chip" style={{ left: section.startTick * props.pxPerTick, width: width ?? 120 }} aria-label={`Rename ${section.name}`} autoFocus value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onBlur={() => { if (section.id && nameDraft.trim() && nameDraft.trim() !== section.name) useArrangementStore.getState().apply({ kind: 'setLocationName', locationId: section.id, name: nameDraft.trim() }); setRenamingId(null); }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); else if (event.key === 'Escape') setRenamingId(null); }} />;
-                            return <button type="button" key={section.id ?? section.name} className={`arrangement-section-chip${isMark ? ' arrangement-section-chip--mark' : ''}${selected ? ' is-selected' : ''}`} data-location-id={section.id} data-press={isMark ? undefined : `section.${section.id}`} style={{ left: section.startTick * props.pxPerTick, width }} onPointerDown={(event) => { event.stopPropagation(); if (!section.id || event.button !== 0) return; const pointerId = event.pointerId; const element = event.currentTarget; const startX = event.clientX; let active = false; pulled.current = false; const cleanup = ownPointerGesture(pointerId, { move: (move) => { if (!active && Math.abs(move.clientX - startX) >= 4) { active = pulled.current = true; useArrangementStore.getState().beginGesture('Move marker'); } if (!active) return; const tick = locationTick(move, element); useArrangementStore.getState().previewGesture({ kind: 'moveLocation', locationId: section.id!, startTick: tick, ...(section.endTick == null ? {} : { endTick: tick + section.endTick - section.startTick }) }); }, commit: () => { cleanup(); clearGuide(); if (active) useArrangementStore.getState().commitGesture(); }, abort: () => { cleanup(); clearGuide(); if (active) useArrangementStore.getState().abortGesture(); } }, 'arrangement', scrollAtEdge(event, 'x')); try { element.setPointerCapture(pointerId); } catch { /* Window listeners own completion. */ } }} onClick={(event) => { if (!section.id) return; if (!pulled.current && !event.ctrlKey && !event.metaKey) goWhilePlaying(section.id); const context = useEditingContextStore.getState(); const ids = context.viewports.arrangement.selection.sectionIds; context.setSelection('arrangement', { sectionIds: event.ctrlKey || event.metaKey ? ids.includes(section.id) ? ids.filter((id) => id !== section.id) : [...ids, section.id] : [section.id] }); }}><ComesNext startTick={section.startTick} /><span className="arrangement-section-chip__label">{section.name}</span></button>;
-                        })}
-                    </div></Hint>}
+                    {props.sections.length > 0 && <SectionsRow locations={props.sections} songEnd={props.songEnd} ticksPerBar={props.ticksPerBar} pxPerTick={props.pxPerTick} tickUnder={tickUnder} tickOnGrid={locationTick} clearGuide={clearGuide} />}
                     <div className="arrangement-bars-row"><TimeRuler marks={marks} width={props.contentWidth} /></div>
+                    <TempoLine tempos={tempos} width={props.contentWidth} pxPerTick={props.pxPerTick} tickAt={locationTick} sayPlace={(tick) => `bar ${Math.floor(tick / props.ticksPerBar) + 1}`} />
                     <div className="arrangement-braces-row" onPointerDown={(event) => { if (event.target === event.currentTarget) beginRange(event, event.altKey ? 'punch' : 'loop', 'create'); }}>
                         {[props.loop, props.punch].filter((location): location is Location => Boolean(location?.endTick)).map((location) => {
                             const kind = location.kind as 'loop' | 'punch';

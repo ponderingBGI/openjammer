@@ -392,7 +392,7 @@ describe('what a song cannot hold is said', () => {
             graph: { nodes: [{ ref: 'out', type: 'speaker' }], connections: [] },
             tracks: [{
                 id: 'a', name: 'Odd', ref: 'nowhere', color: 'tomato', gainDb: 20, pan: 3,
-                clips: [{ id: 'c', sourceId: 'src:midi:a', startTick: 0, lengthTick: 960, gain: 9, locked: true, envelope: [{ tick: 0, gain: 1 }], fadeIn: { lengthTick: 5000 } }],
+                clips: [{ id: 'c', sourceId: 'src:midi:a', startTick: 0, lengthTick: 960, gain: 9, locked: true, envelope: [{ tick: 0, gain: 1 }, { tick: 480, gain: 0.5 }], fadeIn: { lengthTick: 5000 } }],
             }],
             codeNodes: [{ id: 'fx', faustSource: 'process = _;', onTrack: 'a' }],
         }), KINDS);
@@ -409,13 +409,13 @@ describe('what a song cannot hold is said', () => {
             expect.stringMatching(/^song: track "Odd": the colour tomato/),
             expect.stringMatching(/^song: track "Odd": the gain of a clip was 9; a clip's gain is 0 to 4, so it is 4$/),
             expect.stringMatching(/^song: track "Odd": the fade in of a clip was 5000 ticks; a fade lasts at most its clip, 960 whole ticks/),
-            expect.stringMatching(/^song: track "Odd": the gain envelope drawn inside a clip: not on the core yet/),
             expect.stringMatching(/^song: track "Odd": a clip was locked/),
             'song: code node fx: a node of Faust code on a track: Faust is not on the core',
         ]));
         expect(song.nodes.get('hi')?.sets.get('key')).toBe('127');
         expect(song.nodes.has('far')).toBe(false);
         expect(song.nodes.get('c')?.sets.get('gain')).toBe('4');
+        expect(song.nodes.get('c')?.sets.get('gain_points')).toBe('"0:1 480:0.5"');
         expect(song.nodes.get('c')?.sets.get('fade_in')).toBe('960');
         // A track with no instrument still comes, as its own node, silent until wired.
         expect(docFromLines(made.patch).nodes.get('odd')?.kind).toBe('timeline.track');

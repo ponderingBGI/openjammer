@@ -9,7 +9,7 @@ import type { Arrangement } from '../../song/types';
 import { editPoint } from '../../song/editingActions';
 import { pointBack } from '../../song/pointed';
 import { timebase } from '../../song/time';
-import { useArrangementStore } from '../../store/arrangementStore';
+import { gestureOver, useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore, type InsideClip, type OpenLaneClip } from '../../store/trackLaneViewStore';
 import { INSIDE_SIZE, useUiViewStore } from '../../store/uiViewStore';
@@ -35,6 +35,21 @@ export function useClipFlight({ arrangement, topOf, field, glideTo }: {
 
     const clip = inside && arrangement?.tracks.find((track) => (track.id ?? track.ref) === inside.trackId)?.clips.find((item) => item.id === inside.clipId);
     const gone = inside !== null && (!clip || arrangement?.sources?.[clip.sourceId]?.kind !== 'midi');
+    // Grown while one writes in it, the clip is in sight again as a whole.
+    const end = clip ? clip.startTick + clip.lengthTick : 0;
+    const was = useRef({ clipId: inside?.clipId, end });
+    useEffect(() => {
+        const before = was.current;
+        was.current = { clipId: inside?.clipId, end };
+        if (!inside || !clip || before.clipId !== inside.clipId || end <= before.end || !before.end) return;
+        const show = () => {
+            const { arrangement: song, field: width, glideTo: fly } = live.current;
+            const { leftTick, pxPerTick } = useEditingContextStore.getState().viewports.arrangement;
+            if (!song || (end - leftTick) * pxPerTick <= width || useTrackLaneViewStore.getState().inside !== inside) return;
+            fly(clipTimeView(clip, { leftTick, pxPerTick: 0 }, { field: width, ...timebase(song), atTick: end }));
+        };
+        void gestureOver().then(show);
+    }, [inside, clip, end]);
     useEffect(() => { if (gone) useTrackLaneViewStore.getState().leaveClip(); }, [gone]);
 
     useEffect(() => {

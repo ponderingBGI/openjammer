@@ -7,17 +7,20 @@ import { chosenInSong } from '../../song/chosen';
 import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
 import { playedOn, useInk } from '../../song/ink';
-import { addMarker } from '../../song/ops';
+import { addMarker, duplicateClips } from '../../song/ops';
 import { goTo, plainName, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
+import { slowedAtEnd, steady, tempoFrom } from '../../song/tempoChanges';
 import { barToTick, tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
-import { songClock, useArrangementStore } from '../../store/arrangementStore';
+import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import type { Action } from '../../store/commandRegistry';
+import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
+import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
 import { turnUp } from '../Arrangement/laneLevel';
@@ -41,12 +44,24 @@ const justPlayed = () => !chosenInSong() && shownNotes().length > 0;
 const hasNotes = () => notesChosen() || notesToQuantize().length > 0 || justPlayed();
 /** The tempos that can be said, in beats a minute. */
 const [SLOWEST, FASTEST] = [20, 300];
-const bpm = () => song().arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120;
+const bpm = () => tempoNow() ?? 120;
 const tempo = (bpm?: number) => window.dispatchEvent(new CustomEvent('openjammer:tempo', { detail: bpm }));
 
 /** Put the playhead at the beginning of `bar`: the first is 1. */
 const goToBar = (bar: number) => song().seek(barToTick(timebase(song().arrangement ?? { tempoBpm: bpm() }), bar));
 const barNow = () => tickToBarBeat(timebase(song().arrangement ?? { tempoBpm: bpm() }), song().currentTick()).bar;
+const endOfSong = () => Math.max(0, ...(song().arrangement?.tracks ?? []).flatMap(({ clips }) => clips.map((clip) => clip.startTick + clip.lengthTick)));
+/** All of the song once more behind it, from the next bar line on: the copy is chosen, so that the next word is about it. */
+const repeatSong = () => {
+    const { arrangement, mintId, apply } = song();
+    const clips = (arrangement?.tracks ?? []).flatMap((track) => track.clips);
+    if (!arrangement || !clips.length) return;
+    const { ticksPerBar } = timebase(arrangement);
+    const from = Math.floor(Math.min(...clips.map((clip) => clip.startTick)) / ticksPerBar) * ticksPerBar;
+    const result = duplicateClips(arrangement, clips.flatMap(({ id }) => id ?? []), Math.ceil((endOfSong() - from) / ticksPerBar) * ticksPerBar, mintId);
+    apply(result.verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+};
 /** A step nearer or further away, about the middle of the canvas. */
 const zoomBy = (times: number) => {
     const { zoom, zoomTo, canvasRect } = useCanvasStore.getState();
@@ -67,6 +82,7 @@ export function songCommands(): Action[] {
             if (!song().isPlaying) toggleTransport();
         }, { aka: ['from the top', 'play from the top', 'from the beginning', 'start over', 'start again'], enabled: () => song().arrangement !== null || showsInk() }),
         command('transport.to-start', 'Go to the start', () => song().returnToStart(), { aka: ['rewind', 'go to start', 'back to the start', 'back to the top'], enabled: () => song().arrangement !== null }),
+        command('transport.to-end', 'Go to the end', () => song().seek(endOfSong()), { aka: ['go to end', 'end of the song', 'to the end', 'last bar'], enabled: () => endOfSong() > 0 }),
         command('transport.next-bar', 'Next bar', () => goToBar(barNow() + 1), { aka: ['forward', 'skip ahead', 'go forward'] }),
         command('transport.previous-bar', 'Previous bar', () => goToBar(barNow() - 1), { aka: ['back a bar', 'go back a bar'] }),
         command('transport.record', 'Record', recordNow, { aka: ['start recording'], enabled: () => !song().isRecording }),
@@ -75,7 +91,7 @@ export function songCommands(): Action[] {
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
             song().setClick(true);
-        }, { aka: ['click track', 'metronome on', 'click on'], enabled: () => !song().clickEnabled }),
+        }, { aka: ['click track', 'metronome on', 'click on', 'count in'], enabled: () => !song().clickEnabled }),
         command('transport.metronome-off', 'Metronome off', () => song().setClick(false), { aka: ['metronome', 'click off', 'click track', 'no click'], enabled: () => song().clickEnabled }),
         command('transport.loop', 'Loop', () => {
             const now = performance.now();
@@ -88,7 +104,12 @@ export function songCommands(): Action[] {
             aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part'],
             enabled: () => song().arrangement?.locations?.some(({ kind }) => kind === 'section') ?? false,
         }),
-        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up'] }),
+        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up', 'play slower', 'play faster'] }),
+        command('song.slow-end', 'Slow down at the end', () => {
+            const slowed = slowedAtEnd(song().arrangement!);
+            if (slowed) song().apply(slowed);
+        }, { aka: ['ritardando', 'rit', 'slow the end down', 'slow down to the end', 'slower at the end', 'slow ending'], enabled: () => song().arrangement?.tracks.some(({ clips }) => clips.length) ?? false }),
+        command('song.steady', 'One tempo all through', () => song().apply(steady(song().arrangement!)), { aka: ['steady tempo', 'same tempo', 'no tempo changes', 'one tempo', 'keep the tempo'], enabled: () => song().arrangement?.tempos !== undefined }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
         ...[1, 2, 4, 8].map((bars) => command(`heard.bars${bars}`, bars === 1 ? 'Keep the last bar' : `Keep the last ${bars} bars`, () => void coreParts()?.keepLast(bars), { aka: [`loop ${bars === 1 ? 'that bar' : `the last ${bars} bars`}`], keywords: ['loop', 'heard', 'resample', 'skip back'] })),
@@ -121,6 +142,7 @@ export function songCommands(): Action[] {
             command(`clip.${id}`, `${does} clip`, clips, { aka: aka.flatMap((word) => [word, `${word} clip`]), enabled: clipsChosen }),
             command(`note.${id}`, `${does} notes`, notes, { aka: aka.flatMap((word) => [word, `${word} notes`]), enabled: notesChosen }),
         ]),
+        command('song.repeat', 'Repeat the song', onAll(repeatSong), { aka: ['repeat', 'duplicate', 'twice', 'repeat it', 'again', 'repeat everything', 'duplicate song', 'double the song'], enabled: () => !chosenInSong() && (endOfSong() > 0 || justPlayed()) }),
         command('song.quantize', 'Quantize', onAll(quantizeClips), { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && hasNotes() }),
         command('song.swing', 'Swing notes', onAll(swingTunes), { aka: ['swing', 'shuffle', 'groove'], enabled: hasNotes }),
         command('song.humanize', 'Humanize', onAll(loosenTunes), { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: hasNotes }),
@@ -136,6 +158,11 @@ export function songCommands(): Action[] {
         ...(['in', 'out'] as const).map((edge) =>
             command(`clip.fade-${edge}`, `Fade ${edge}`, () => fadeSelection(edge), { enabled: () => clipsChosen() && chosenSounds().length > 0 })),
         command('clip.mute', 'Mute clip', muteSelection, { aka: ['silence'], enabled: clipsChosen }),
+        // By what other programs call it too.
+        ...SHARED.map((one) => {
+            const what = one.name.toLowerCase();
+            return command(`track.share.${what}`, `${one.name} for all`, () => share(one), { aka: [`shared ${what}`, `${what} send`, `${what} bus`], keywords: ['send', 'aux', 'return', 'bus'], enabled: () => Boolean(song().arrangement?.tracks.length) });
+        }),
     ];
 }
 
@@ -154,7 +181,7 @@ export function trackCommands(tracks: Arrangement['tracks']): Action[] {
         };
         return [
             command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute'] : ['silence'] }),
-            command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })), { aka: track.solo ? ['solo'] : ['only', 'alone'] }),
+            ...(track.shared ? [] : [command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })), { aka: track.solo ? ['solo'] : ['only', 'alone'] })]),
             ...([['Turn up', LOUDER_DB, 'louder'], ['Turn down', -LOUDER_DB, 'quieter']] as const).map(([does, by, word]) =>
                 command(`track.${word}.${trackId}`, `${does} ${track.name}`, on((trackId) => turnUp(trackId, by)), { aka: [word, `${word} ${track.name}`, `${track.name} ${word}`, `${by > 0 ? 'more' : 'less'} ${track.name}`] })),
             command(`track.remove.${trackId}`, `Remove track ${track.name}`, on((trackId) => song().apply(removeTracks(song().arrangement!, [trackId]))), { aka: ['delete track', `delete track ${track.name}`, `delete ${track.name} track`] }),
@@ -194,7 +221,23 @@ export function timeSaid(words: string): Action | undefined {
     if (Number(beats) > 0 && Number(beats) <= 32) return { ...meter(Number(beats), Number(unit)), aka: [said] };
     const bar = Number(/^(?:(?:go to |jump to |from )?(?:bar|measure)) (\d{1,4})$/.exec(said)?.[1]);
     if (bar > 0) return command('transport.bar-said', `Go to bar ${bar}`, () => goToBar(bar), { aka: [said] });
+    // "90 bpm from here", "tempo 90 from bar 9": the song changes it there.
+    const [, told, place, at] = /^(.+?) (?:from |at )?(here|(?:from |at )bar (\d{1,4})|now on)$/.exec(said) ?? [];
+    const there = place && song().arrangement ? bpmSaid(told!) : undefined;
+    if (there) {
+        const bar = Number(at ?? barNow());
+        return command('song.tempo-from', `Tempo ${there} from bar ${bar}`, () => {
+            const { arrangement, apply } = song();
+            if (arrangement) apply(tempoFrom(arrangement, barToTick(timebase(arrangement), bar), there));
+        }, { aka: [said] });
+    }
+    const bpm = bpmSaid(said);
+    return bpm ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+}
+
+/** The tempo that "90 bpm" or "set the tempo to 90" says. */
+function bpmSaid(said: string): number | undefined {
     const [, after, before] = /^(?:(?:set )?(?:the )?(?:tempo|bpm)(?: to)? (\d{2,3})(?: bpm)?|(\d{2,3}) ?bpm)$/.exec(said) ?? [];
     const bpm = Number(after ?? before);
-    return bpm >= SLOWEST && bpm <= FASTEST ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+    return bpm >= SLOWEST && bpm <= FASTEST ? bpm : undefined;
 }

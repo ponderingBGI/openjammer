@@ -1,7 +1,10 @@
 import { useRef, useState } from 'react';
+import { Hint } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
 import type { ArrangementClip, Source } from '../../song/types';
-import type { PitchRange } from '../../store/trackLaneViewStore';
+import { useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneViewStore';
 import { clipBarSpan, clipStands, partInSight, type Part, type Share } from './geometry';
+import { ClipEffects } from './ClipEffects';
 import { ClipPicture } from './ClipPicture';
 import { useClipGesture } from './useClipGesture';
 import { clipEdgeZone } from './pointerGestureLifetime';
@@ -12,12 +15,16 @@ import { ClipRoll } from './ClipRoll';
 import { ClipSeams } from './ClipSeams';
 import { ClipShapeView } from './ClipShapeView';
 import { gainHeight } from './clipShape';
-import { LevelLine } from './LevelLine';
+import { LevelCurve, LevelLine } from './LevelLine';
+import { pullPoint } from './levelPoint';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 
 /** The roll at the end of a clip shows only where there is room to pull it out. */
 const ROLL_ROOM_PX = 20;
+/** The least a clip is for the names of its effects, and what they leave of it to the badge of its takes. */
+const EFFECTS_ROOM_PX = 56;
+const TAKE_PX = 52;
 
 export function ClipView({
     clip,
@@ -28,7 +35,7 @@ export function ClipView({
     laneHeight,
     selected,
     faulted = false,
-    takeCount = 1,
+    take,
     onSelect,
     trackId,
     onEnter,
@@ -49,7 +56,8 @@ export function ClipView({
     selected: boolean;
     /** The plugin that plays this track stopped: the clip says so. */
     faulted?: boolean;
-    takeCount?: number;
+    /** Which of how many takes it is, where there are others. */
+    take?: { at: number; of: number };
     onSelect: (event: React.PointerEvent, phase: 'press' | 'release') => void;
     trackId: string;
     /** Go inside, where the hand is; not for a sound. */
@@ -68,6 +76,7 @@ export function ClipView({
     share?: Share;
 }) {
     const [pulling, setPulling] = useState(false);
+    const takesOpen = useTrackLaneViewStore((state) => state.takesByTrack[trackId] === true);
     const noteCount = source.kind === 'midi' ? source.notes.length : 0;
     const { startBar, endBar } = clipBarSpan(timebase, clip.startTick, clip.lengthTick);
     // A stopped plugin is said in the strip of the name.
@@ -79,6 +88,9 @@ export function ClipView({
     const levelled = !beside && geometry.levelled;
     // Asked at the press: the clip holds the pointer after it, so a click is the clip's own wherever it was.
     const pressedLevel = useRef(false);
+    /** The point of its line that the hand has. */
+    const [heldPoint, setHeldPoint] = useState<number | null>(null);
+    const bends = (event: React.PointerEvent) => pressedLevel.current && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && useEditingContextStore.getState().viewports.arrangement.tool === 'select';
     /** The hand that marks a stretch of time is the surface's: it goes on over other lanes. With Ctrl or Alt a press is for the clip wherever it is. */
     const marksTime = (event: React.PointerEvent) => {
         const { tool, selection } = useEditingContextStore.getState().viewports.arrangement;
@@ -97,7 +109,11 @@ export function ClipView({
             data-shares={share?.of}
             onPointerDown={(event) => {
                 pressedLevel.current = (event.target as Element).closest('.arrangement-clip__level') !== null;
-                if (beside) event.stopPropagation(); else if (!marksTime(event)) gesture.onPointerDown(event);
+                if (beside) event.stopPropagation();
+                else if (bends(event)) {
+                    const tick = gesture.tickUnderPointer({ clientX: event.clientX, ctrlKey: false, metaKey: false }, event.currentTarget) - clip.startTick;
+                    pullPoint(event, clip, { added: Math.max(0, Math.min(clip.lengthTick, tick)) }, height - strip, pxPerTick, setHeldPoint);
+                } else if (!marksTime(event)) gesture.onPointerDown(event);
             }}
             onPointerCancel={gesture.onPointerCancel}
             onClick={(event) => {
@@ -119,17 +135,26 @@ export function ClipView({
             aria-label={`${trackName} — bars ${startBar} to ${endBar}, ${noteCount} notes${clip.mute ? ', muted' : ''}`}
         >
             {named && <span className="arrangement-clip__name">{faulted && <i className="arrangement-clip__fault" aria-hidden="true">⚠</i>}<span>{name}</span></span>}
-            {takeCount > 1 && <span className="arrangement-clip__take" aria-label={`${takeCount} stacked takes`}>×{takeCount}</span>}
             <ClipPicture clip={clip} source={source} width={geometry.width} height={height} part={partInSight(geometry, sight)} range={range} above={above} below={below} named={named} timebase={timebase} name={name ?? trackName} />
             <ClipSeams clip={clip} pxPerTick={pxPerTick} pulling={pulling} />
             {levelled && <span className="arrangement-clip__time" style={{ top: strip, height: (height - strip) * (1 - gainHeight(1)) }} onPointerMove={(event) => {
                 const at = (gesture.tickUnderPointer(event, event.currentTarget.parentElement!) - clip.startTick) * pxPerTick;
                 event.currentTarget.style.setProperty('--at', `${at}px`);
             }} />}
-            {levelled && <LevelLine gain={clip.gain} style={{ top: strip + (height - strip) * (1 - gainHeight(clip.gain)) }} />}
+            {levelled && clip.envelope && <LevelCurve clip={clip} top={strip} height={height - strip} pxPerTick={pxPerTick} />}
+            {levelled && !clip.envelope && <LevelLine gain={clip.gain} style={{ top: strip + (height - strip) * (1 - gainHeight(clip.gain)) }} />}
             {!clip.locked && !beside && <><span className="arrangement-clip__edge is-left" style={{ width: zone }} /><span className="arrangement-clip__edge is-right" style={{ width: zone }} /></>}
         </button>
-        {(shaped || levelled) && gesture.dragging !== 'move' && <ClipShapeView fades={shaped} levelled={levelled} clip={clip} left={geometry.left} width={geometry.width} height={height} y={top} top={strip} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} />}
+        {(shaped || levelled) && gesture.dragging !== 'move' && <ClipShapeView fades={shaped} levelled={levelled} clip={clip} left={geometry.left} width={geometry.width} height={height} y={top} top={strip} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} heldPoint={heldPoint} onHoldPoint={setHeldPoint} />}
+        {take && !beside && gesture.dragging !== 'move' && <Hint {...HINTS.clipTakes}>
+            <button
+                type="button" className="arrangement-clip-take" style={{ left: geometry.left + geometry.width, top: top + height }}
+                aria-label={`Take ${take.at} of ${take.of}`} aria-expanded={takesOpen}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => { useTrackLaneViewStore.getState().showTakes(trackId, !takesOpen); if (event.detail > 0) event.currentTarget.blur(); }}
+            >{take.at}/{take.of}</button>
+        </Hint>}
+        {clip.through && !beside && gesture.dragging !== 'move' && geometry.width >= EFFECTS_ROOM_PX && <ClipEffects clip={clip} left={geometry.left} bottom={top + height} width={geometry.width - (take ? TAKE_PX : 0)} />}
         {rolls && <ClipRoll clip={clip} left={geometry.left + geometry.width} y={top} height={height} until={until} pxPerTick={pxPerTick} selected={selected} name={name ?? trackName} onPull={setPulling} />}
         </>
     );

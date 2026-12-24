@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { unzipSync } from 'fflate';
 import { openTestPatch } from './helpers/newFromExample';
 import { assertAudiblePeak, decodeWav } from './helpers/audio';
 import { openCard } from './helpers/openCard';
@@ -844,10 +845,35 @@ test('a song in a page is exported as sound in a worker of its own, and download
     const report = dialog.getByLabel('Export statistics');
     await expect(report).toBeVisible();
     await expect(report.getByText(file.suggestedFilename())).toBeVisible();
+    await expect(report.getByText(/^-\d+\.\d LUFS$/)).toBeVisible({ timeout: 15_000 });
     // The engine that plays is still there, and nothing went anywhere.
     expect((await asked(page, 'song')).length).toBeGreaterThan(0);
     expect(away).toEqual([]);
     expect(errors).toEqual([]);
+});
+
+test('the song and each of its tracks are one download, all files as long as the song', async ({ page }) => {
+    await page.goto('/?core=web');
+    await opened(page);
+    await quieten(page);
+    await paperSketch(page);
+    await expect.poll(async () => (await asked(page, 'song')).filter((l) => / clip /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-as')));
+    const dialog = page.getByRole('dialog', { name: 'Export song as' });
+    await dialog.getByRole('tab', { name: 'The song and each track' }).click();
+    const download = page.waitForEvent('download', { timeout: 60_000 });
+    await dialog.getByRole('button', { name: 'Export song' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/\.zip$/);
+    const held = Object.entries(unzipSync(readFileSync(await file.path())));
+    const folder = file.suggestedFilename().slice(0, -'.zip'.length);
+    expect(held.length).toBeGreaterThan(1);
+    expect(held[0]![0]).toBe(`${folder}/${folder}.wav`);
+    for (const [name] of held.slice(1)) expect(name).toMatch(/\/\d\d .+\.wav$/);
+    for (const [, bytes] of held) {
+        expect(new TextDecoder().decode(bytes.subarray(0, 4))).toBe('RIFF');
+        expect(bytes.length).toBe(held[0]![1].length);
+    }
 });
 
 test('a step sequencer is in the song that is exported, and is over with it', async ({ page }) => {
@@ -903,6 +929,11 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
     const track = /\bnode (\S+) track( |$)/.exec((await asked(page, 'song')).find((l) => /\bnode \S+ track( |$)/.test(l))!)![1]!;
     const gone = 'e'.repeat(64);
+    await page.evaluate(() => {
+        const core = window as unknown as { __ojCore: { session: { on(event: 'problem', told: (text: string) => void): void } }; __problems: string[] };
+        core.__problems = [];
+        core.__ojCore.session.on('problem', (text) => core.__problems.push(text));
+    });
     for (const line of [
         `song node tonea audio sound=blob:${hash}:tone.wav`,
         `song node tonec clip track="${track}" source="tonea"`,
@@ -910,8 +941,10 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
         `song node gonec clip track="${track}" source="gonea"`,
     ])
         expect((await asked(page, line)).some((l) => l.startsWith('undo '))).toBe(true);
-    // The engine that plays is given the kept one decoded; the other stays missing, said once.
-    await expect.poll(async () => (await asked(page, 'missing')).filter((l) => l.startsWith('missing sound:')), { timeout: 20_000 }).toEqual([`missing sound:${gone}`]);
+    // The engine that plays is given the kept one decoded, and told that nobody holds the other: said once, and neither is asked for again.
+    await expect.poll(async () => (await asked(page, 'missing')).filter((l) => l.startsWith('missing sound:')), { timeout: 20_000 }).toEqual([]);
+    const unplayable = () => page.evaluate(() => (window as unknown as { __problems: string[] }).__problems.filter((text) => text.includes('cannot be played')));
+    await expect.poll(unplayable).toEqual([`the song plays blob:${gone}, which cannot be played: this page does not hold its bytes`]);
     expect(errors).toEqual([]);
 });
 

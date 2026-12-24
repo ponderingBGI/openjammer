@@ -15,6 +15,11 @@
  * step of its own. A layer that follows the input instead (a file let go on the
  * looper, the project opened, an undo of either) makes no step here: the edit is
  * the step.
+ *
+ * An engine that has just started holds nothing yet: the loops of one that
+ * crashed are still being read. That is no news of what became of them, so an
+ * input is only let go of when the engine that says a layer is gone, or a loop
+ * stopped, has itself had it.
  */
 
 import { useInk } from '../song/ink';
@@ -49,7 +54,12 @@ class Followed {
     readonly listeners = new Set<() => void>();
     /** Which layers there were, once the engine has said so on this connection. */
     kept: number | null = null;
-    said = false;
+    /** The outputs the engine has said on this connection: what stands there of the others is of the one before. */
+    readonly said = new Set<string>();
+    /** The layers the engine on this connection has had, or has recorded over: a bit for each. */
+    had = 0;
+    /** Whether the engine on this connection has had the loop run, or wait to. */
+    ran = false;
     /** Which take each layer is: a place that was recorded over holds another. */
     readonly takes = new Map<number, number>();
     /** The newest step of the history when what is being recorded began. */
@@ -97,6 +107,9 @@ const newest = (): HistoryEntry | undefined => {
     const { entries, cursor } = useHistoryStore.getState();
     return entries[cursor - 1];
 };
+
+/** The layers that have a file: a bit for each. */
+const named = (one: Followed) => [...one.files.keys()].reduce((bits, n) => bits | (1 << (n - 1)), 0);
 
 const records = (state: number) => state === LOOPING.waiting || state === LOOPING.firstTake || state === LOOPING.layer;
 
@@ -155,15 +168,20 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
     followed.set(hub, all);
 
     const look = (node: string, one: Followed) => {
-        if (!one.said) return;
+        if (!one.said.has('kept') || !one.said.has('state')) return;
         const now = looperNow(hub, node);
+        one.had |= now.kept;
+        one.ran ||= records(now.state) || now.state === LOOPING.playing || now.state === LOOPING.held;
         one.memory.see(now, loudOf(Number(hub.get(`${node}.level`) ?? 0)));
         const begins = records(now.state) && !records(one.state);
         if (now.state !== one.state) one.began = newest();
         one.state = now.state;
         if (begins) takesAlong(session);
         // What a first take is recorded over is gone, files and all.
-        if (now.state === LOOPING.firstTake) one.byFile = 0;
+        if (now.state === LOOPING.firstTake) {
+            one.byFile = 0;
+            one.had |= named(one);
+        }
         if (one.kept === null) one.byFile &= ~now.kept;
         else if (now.kept !== one.kept) changed(node, one, now.kept);
         one.kept = now.kept;
@@ -184,7 +202,7 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
         // Its files are still on their way.
         if (!one.alone || (!one.kept && one.files.size)) return;
         const plays = one.state === LOOPING.playing || one.state === LOOPING.layer;
-        if (!plays && one.state !== LOOPING.stopped && one.state !== LOOPING.empty) return;
+        if (!plays && ((one.state !== LOOPING.stopped && one.state !== LOOPING.empty) || !one.ran)) return;
         const { holder, local } = splitStoreId(node);
         const build = () => {
             const waits = plays && nodesOf(session, (kind) => kind === 'ctl.transport').length > 0;
@@ -210,7 +228,7 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
             } else {
                 one.keeping.delete(n);
                 one.read.delete(n);
-                if (file && one.alone && !(one.byFile & bit)) name(node, one, n, null);
+                if (file && one.alone && one.had & bit && !(one.byFile & bit)) name(node, one, n, null);
             }
         }
     };
@@ -256,10 +274,10 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
         const mine = performance.now() < one.asked.until ? one.asked.layers : 0;
         one.asked.layers &= ~(kept ^ one.kept!);
         const own = (n: number) => ((mine | one.byFile) & (1 << (n - 1))) !== 0;
-        const named = (layers: number[]) => layers.filter((n) => !own(n)).map((n) => ({ layer: n, take: one.takes.get(n)! }));
+        const steps = (layers: number[]) => layers.filter((n) => !own(n)).map((n) => ({ layer: n, take: one.takes.get(n)! }));
         for (const n of came) if (!own(n) || !one.takes.has(n)) one.takes.set(n, ++takes);
         for (const n of went) if (!one.takes.has(n)) one.takes.set(n, ++takes);
-        const [back, drop] = [named(came), named(went)];
+        const [back, drop] = [steps(came), steps(went)];
         // What went for another file is still to come.
         for (const n of [...came, ...went.filter((n) => !one.files.has(n))]) one.byFile &= ~(1 << (n - 1));
         if (!back.length && !drop.length) return;
@@ -308,7 +326,7 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
             all.set(node, one);
             readFiles(node, one);
             const offs = PORTS.map((port) => hub.subscribe(`${node}.${port}`, () => {
-                if (port === 'kept') one.said = true;
+                one.said.add(port);
                 look(node, one);
             }));
             one.off = () => { for (const off of offs) off(); };
@@ -338,9 +356,11 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
             one.read.set(n, parseBlobRef(constant)?.hash ?? '');
             if (one.files.get(n) !== constant) name(node, one, n, constant);
         }),
-        // What was there when the connection went is no news when it is back.
+        // What was there when the connection went is no news when it is back, and its files are read again.
         session.on('status', (status) => { if (status !== 'live') for (const one of all.values()) {
-            [one.kept, one.said] = [null, false];
+            [one.kept, one.had, one.ran, one.byFile] = [null, 0, false, named(one)];
+            one.asked = { layers: 0, until: 0 };
+            one.said.clear();
             one.keeping.clear();
         } }),
         registerHistoryDriver((verbs) => { for (const item of verbs) if (item.domain === 'looper') apply(item.verb); }),

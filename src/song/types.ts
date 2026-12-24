@@ -29,6 +29,7 @@ export interface AudioSource {
     frames: number;
     sampleRate: number;
     channels: number;
+    /** The beats a minute of what is played in it, where they are known. */
     naturalBpm?: number;
     derivedFrom?: SourceAncestry;
     /** On the core: the song's `blob:<hash>:<name>` constant that names the bytes. */
@@ -80,6 +81,8 @@ export interface ArrangementClip {
     envelope?: ClipEnvelopePoint[];
     fadeIn?: ClipFade;
     fadeOut?: ClipFade;
+    /** Effects of the patch it alone goes through, by their nodes (`through.ts`). */
+    through?: string[];
     name?: string;
 }
 
@@ -108,7 +111,7 @@ export interface ArrangementTrack {
     ref: string;
     /** Other instruments the same keys play, for a track being made: it plays them all. The patch holds it after that. */
     also?: string[];
-    /** The instrument to make with a track being made, as the patch writes one (`instrument.bass`), named after the track. It goes and comes back with the track. */
+    /** The instrument, or the effect it shares, to make with a track being made, as the patch writes one (`instrument.bass`), named after the track. It goes and comes back with the track. */
     voice?: string;
     /** The track a track being made was taken from: it is heard where that one is, behind the same effects, and what turns its instrument turns this one's too. */
     beside?: string;
@@ -125,6 +128,12 @@ export interface ArrangementTrack {
     pan?: number;
     /** The group it is in: the id of the track its sound goes through (`groups.ts`). */
     into?: string;
+    /** An effect stands on it that other tracks share: each lets a part of its sound go there (`core/sends.ts`), and it has no clips. */
+    shared?: boolean;
+    /** The tracks that let some of their sound go there from the start, for a shared one being made. The patch holds it after that. */
+    hears?: string[];
+    /** It stands beside the song, a finished one to compare with (`finishedSong.ts`): no part of it, and heard only when asked for. */
+    aside?: boolean;
 }
 
 export type LocationKind = 'mark' | 'range' | 'section' | 'loop' | 'punch' | 'songRange';
@@ -152,12 +161,23 @@ export interface HistoryLog {
     baseHash: string;
 }
 
+/** A place in the song from which it goes at another tempo. */
+export interface SongTempo {
+    tick: number;
+    bpm: number;
+    /** It goes little by little to the tempo of the next one, and does not hold. */
+    glide?: boolean;
+}
+
 export interface Arrangement {
     name: string;
     schemaVersion?: number;
     /** Next in-band minted-id counter. */
     idCounter?: number;
+    /** The tempo it begins at. */
     tempoBpm: number;
+    /** Where its tempo changes, from the beginning on. Absent, it keeps the one it begins at. */
+    tempos?: SongTempo[];
     ppq?: number;
     /** The key it is set to, such as `C minor` (`music/key.ts`). Absent, it is found from the notes. */
     key?: string;

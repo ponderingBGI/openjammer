@@ -26,7 +26,7 @@ There are two ways in, and one toolbox behind both.
 | --- | --- |
 | `edit` | change the patch and write music on the timeline: lines, taken whole or refused whole |
 | `look` | read the patch, the kinds, one node (with how loud it is), how loud everything is in the mix, or the sound card and whether the letters of the computer play |
-| `transport` | play, stop, go to a place, set the tempo |
+| `transport` | play, stop, go to a place, set the tempo, press a button of a card (`looper.record`) and read what it says then; never one whose run costs something |
 | `devices` | the MIDI devices plugged in: what each control turns, join controls to dials, draw a device no one has drawn ([devices.md](devices.md)); a drawing is not part of undo |
 | `read_song`, `edit_song` | the clips of the timeline, by id and tick ([timeline.md](timeline.md)) |
 | `export_song` | render the song to a file beside the patch, or as a download when the page runs its own engine |
@@ -54,9 +54,12 @@ outside reads what is chosen now at the end of `look patch`.
 ```
 track beat -> drums
 notes beat 1 x4 kick:1 snare kick snare
-tempo 96
+tempo 1=96 31=96 33=70
 loop 1 4
 ```
+
+`tempo 96` alone is one tempo for the whole song; places after it change it on the way, as above for
+one that slows down over its last two bars.
 
 A track plays the `notes` input of the instrument it names. The nodes the
 timeline works with (the track itself, its pan and level, the transport) are

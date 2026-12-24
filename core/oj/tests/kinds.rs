@@ -101,7 +101,7 @@ fn oj(args: &[&str]) -> (bool, String) {
     )
 }
 
-const SOURCES: [(&str, &str, &str); 7] = [
+const SOURCES: [(&str, &str, &str); 9] = [
     // One sample of 1 at the very start, then silence.
     (
         "test.click",
@@ -113,6 +113,18 @@ const SOURCES: [(&str, &str, &str); 7] = [
         "test.wild",
         "kind test.wild\nout audio stream\n",
         "pub struct State { n: u32 }\nconst WILD: [f32; 10] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, -f32::MAX, 1.0e-40, -1.0e-40, 1.0e30, -1.0e30, 0.0];\npub fn process(s: &mut State, p: &Ports) {\n    for out in p.output(OUT_AUDIO).iter_mut() {\n        *out = WILD[(s.n / 7) as usize % 10];\n        s.n += 1;\n    }\n}\n",
+    ),
+    // A hit eight times a second, all noise, as bright as a cymbal.
+    (
+        "test.cymbal",
+        "kind test.cymbal\nout audio stream\n",
+        "pub struct State { n: u32, seed: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    for out in p.output(OUT_AUDIO).iter_mut() {\n        s.seed = s.seed.wrapping_mul(1664525).wrapping_add(1013904223);\n        let left = 1.0 - (s.n % 6000) as f32 / 6000.0;\n        *out = (s.seed >> 8) as f32 / 8388608.0 * left * left - left * left;\n        s.n += 1;\n    }\n}\n",
+    ),
+    // An effect that does nothing but come 50 ms late.
+    (
+        "test.late",
+        "kind test.late\nlatency 2400\nin audio stream\nout audio stream fail=bypass\n",
+        "pub struct State { held: [f32; 2400], at: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    for (out, sound) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {\n        *out = core::mem::replace(&mut s.held[s.at as usize], *sound);\n        s.at = (s.at + 1) % 2400;\n    }\n}\n",
     ),
     // A value that is `low` until `at` seconds, then `high`.
     (
@@ -333,6 +345,40 @@ fn distortion_bounds_the_level_and_is_clean_at_drive_zero() {
 }
 
 #[test]
+fn a_crusher_stands_still_between_samples_and_on_its_steps() {
+    let scratch = Scratch::new("crush");
+    let out = scratch.render(
+        &through(
+            "audio.sine freq=440 level=0.9",
+            "audio.crush rate=6000 bits=3",
+        ),
+        "0.2",
+    );
+    // At 48 kHz each of 6000 samples a second stands for eight.
+    for held in out.as_chunks::<8>().0 {
+        assert!(held.iter().all(|s| *s == held[0]), "{held:?}");
+        assert_eq!(held[0] * 4.0, (held[0] * 4.0).round());
+    }
+    assert!((peak(&out) - 1.0).abs() < 1e-6, "{}", peak(&out));
+    // All of its samples on the finest steps, or none of it, is the sound.
+    let dry = scratch.render(
+        "node src audio.sine freq=440 level=0.5\nnode out audio.out\nwire src.audio -> out.audio\n",
+        "0.2",
+    );
+    for (fx, most) in [
+        ("audio.crush rate=48000 bits=16", 1.6e-5),
+        ("audio.crush rate=200 bits=1 mix=0", 1e-7),
+    ] {
+        let out = scratch.render(&through("audio.sine freq=440 level=0.5", fx), "0.2");
+        let apart = dry
+            .iter()
+            .zip(&out)
+            .fold(0.0f32, |most, (a, b)| most.max((a - b).abs()));
+        assert!(apart <= most, "{fx}: {apart}");
+    }
+}
+
+#[test]
 fn a_reverb_tail_is_stereo_bounded_and_dies_away() {
     let scratch = Scratch::new("reverb");
     for (size, damping) in [("0.5", "0.5"), ("1", "0")] {
@@ -472,6 +518,7 @@ fn an_effect_is_as_loud_as_the_sound_and_wide_where_it_moves() {
         ("audio.phaser", true),
         ("audio.tremolo", false),
         ("audio.tremolo depth=1 shape=1 spread=1", true),
+        ("audio.crush", false),
         ("audio.compressor", false),
         ("audio.eq", false),
         ("audio.pitch", false),
@@ -484,7 +531,7 @@ fn an_effect_is_as_loud_as_the_sound_and_wide_where_it_moves() {
         let change = decibels(dry, rms(&out));
         assert!(change.abs() < 2.0, "{fx} changes it by {change} dB");
         // What gives as many sides as it got has one here.
-        if !["audio.compressor", "audio.eq", "audio.pitch"]
+        if !["audio.compressor", "audio.crush", "audio.eq", "audio.pitch"]
             .iter()
             .any(|one| fx.starts_with(one))
         {
@@ -687,6 +734,8 @@ fn every_effect_gives_finite_sound_whatever_it_is_given() {
         "audio.eq low=-18 low_freq=20 mid=-18 mid_freq=15000 mid_q=0.2 high=-18 high_freq=16000",
         "audio.pitch shift=24 fine=100 mix=1",
         "audio.pitch shift=-24 fine=-100 mix=0.5",
+        "audio.crush rate=200 bits=1",
+        "audio.crush rate=48000 bits=16 mix=0.5",
         "audio.distortion drive=1 level=2",
         "audio.distortion drive=0 level=2",
         "audio.reverb size=1 damping=0 mix=0.5",
@@ -934,6 +983,106 @@ fn a_chord_has_a_colour_of_its_own_in_any_octave() {
 }
 
 #[test]
+fn an_effect_is_taken_out_and_put_back_without_a_click_and_rings_out() {
+    let scratch = Scratch::new("switch");
+    let tone = "audio.sine freq=440 level=0.5";
+    let patch = |fx: &str, more: &str| format!("{}{more}", through(tone, fx));
+    let dry =
+        "node src audio.sine freq=440 level=0.5\nnode out audio.out\nwire src.audio -> out.audio\n";
+    let dry = scratch.render(dry, "0.5");
+    let fx = "audio.filter cutoff=200";
+    let wet = scratch.render(&patch(fx, ""), "0.5");
+    // On it is the effect, to the bit; off it is the sound as it came, from
+    // the first frame on: nothing of it goes into the effect.
+    assert!(scratch.render(&patch(&format!("{fx} on=1"), ""), "0.5") == wet);
+    let off = scratch.render(&patch(&format!("{fx} on=0"), ""), "0.5");
+    assert!(off == dry);
+    // Taken out and put back by a wire, as a pad or a clip does.
+    let step = "node step test.step low=1 high=0 at=0.25\nwire step.value -> fx.on\n";
+    let turned = scratch.render(&patch(fx, step), "0.5");
+    assert!(turned[..11_900] == wet[..11_900]);
+    assert!(turned[14_400..] == dry[14_400..]);
+    let jump = |out: &[f32]| {
+        out.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
+    };
+    assert!(jump(&turned) < jump(&dry) * 1.1, "{}", jump(&turned));
+    // An echo of what went in before it was taken out still comes.
+    let echo = patch("audio.delay time=0.1 feedback=0.5 mix=1", step);
+    let echo = scratch.render(
+        &echo
+            .replace(tone, "test.click")
+            .replace("at=0.25", "at=0.05"),
+        "0.35",
+    );
+    assert!((echo[4_800] - 1.0).abs() < 1e-6 && (echo[9_600] - 0.5).abs() < 1e-6);
+    // The sound that goes past one that is late is as late.
+    let late = scratch.render(&patch("audio.master gain=12 on=0", ""), "0.5");
+    assert!(late[4_800..] == dry[4_800..]);
+    // One that is late falls silent later than it was taken out, and that is
+    // when the sound past it is heard: never both, and never neither.
+    let slow = scratch.render(&patch("test.late", ""), "0.6");
+    for (low, high) in [(1, 0), (0, 1)] {
+        let step = format!(
+            "node step test.step low={low} high={high} at=0.25\nwire step.value -> fx.on\n"
+        );
+        let turned = scratch.render(&patch("test.late", &step), "0.6");
+        let off = (turned.iter().zip(&slow)).map(|(a, b)| (a - b).abs());
+        assert!(off.fold(0.0, f32::max) < 1e-6);
+    }
+}
+
+#[test]
+fn an_effect_made_of_a_patch_is_taken_out_and_put_back_as_a_whole() {
+    let scratch = Scratch::new("switch-inside");
+    let tone = "audio.sine freq=440 level=0.5";
+    let patch = |fx: &str, more: &str| format!("{}{more}", through(tone, fx));
+    let dry = format!("node src {tone}\nnode out audio.out\nwire src.audio -> out.audio\n");
+    let dry = scratch.render(&dry, "0.5");
+    let step = "node step test.step low=1 high=0 at=0.25\nwire step.value -> fx.on\n";
+    // It goes as a whole, also inside another such kind, and
+    // whether that other one lets its switch out or has it off.
+    let inside = |ins: &str, sets: &str| {
+        let kind = scratch.0.join("kinds/made.wide");
+        std::fs::create_dir_all(&kind).unwrap();
+        let ports = "in audio stream -> comb.audio\nout audio stream <- comb.audio";
+        std::fs::write(
+            kind.join("kind.oj"),
+            format!("kind made.wide\n{ports}\n{ins}"),
+        )
+        .unwrap();
+        std::fs::write(
+            kind.join("patch.oj"),
+            format!("node comb audio.flanger {sets}\n"),
+        )
+        .unwrap();
+        std::fs::write(kind.join("README.md"), "A flanger in a kind.\n").unwrap();
+    };
+    inside("", "");
+    let swept = scratch.render(&patch("audio.flanger", ""), "0.5");
+    let dry: Vec<f32> = dry.iter().flat_map(|s| [*s, *s]).collect();
+    assert!(swept[4_800..] != dry[4_800..]);
+    // What still goes round in it when it is taken out rings out.
+    let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+    let same = |fx: &str, more: &str, as_: &[f32]| {
+        let out = scratch.render(&patch(fx, more), "0.5");
+        assert!(near(&out[7_200..], &as_[7_200..]), "{fx}");
+    };
+    same("audio.flanger on=1", "", &swept);
+    same("audio.flanger on=0", "", &dry);
+    same("made.wide on=0", "", &dry);
+    same("made.wide", "", &swept);
+    let turned = scratch.render(&patch("audio.flanger", step), "0.5");
+    assert!(near(&turned[36_000..], &dry[36_000..]) && turned[..23_800] == swept[..23_800]);
+    inside("", "on=0");
+    same("made.wide", "", &dry);
+    inside("in through value default=1 min=0 max=1 -> comb.on\n", "");
+    same("made.wide", "", &swept);
+    same("made.wide through=0", "", &dry);
+}
+
+#[test]
 fn a_crossfader_goes_from_one_sound_to_the_other_at_equal_power() {
     let scratch = Scratch::new("crossfade");
     let at = |fade: &str| {
@@ -955,6 +1104,37 @@ fn a_crossfader_goes_from_one_sound_to_the_other_at_equal_power() {
     let (left, right) = sides(&out);
     assert!(left.last().unwrap() > &(right.last().unwrap() * 2.5));
     assert!(right.last().unwrap() > &0.1);
+}
+
+#[test]
+fn a_send_lets_a_part_of_a_sound_go_on_and_never_jumps() {
+    let scratch = Scratch::new("send");
+    let render = |amount: &str| {
+        scratch.render(
+            &format!(
+                "node src test.dc v=0.5\nnode left audio.pan pan=-1\nnode part audio.send {amount}\nnode out audio.out\n\
+                 wire src.audio -> left.audio\nwire left.audio -> part.audio\nwire part.audio -> out.audio\n"
+            ),
+            "0.1",
+        )
+    };
+    // Nothing goes there until it is told how much.
+    assert!(render("").iter().all(|x| *x == 0.0));
+    let (all, _) = sides(&render("amount=1"));
+    let (half, right) = sides(&render("amount=0.5"));
+    let end = *half.last().unwrap();
+    assert!(
+        (end * 2.0 - all.last().unwrap()).abs() < 0.001 && end > 0.1,
+        "{end}"
+    );
+    // What is on one side stays there.
+    assert!(right.iter().all(|x| x.abs() < 0.001));
+    // Put in under a held sound, it comes in step by step.
+    let step = all
+        .windows(2)
+        .map(|two| (two[1] - two[0]).abs())
+        .fold(0.0, f32::max);
+    assert!(step < 0.01, "{step}");
 }
 
 #[test]
@@ -1212,6 +1392,7 @@ fn a_master_says_how_loud_a_song_is_as_the_standard_does() {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)] // Reads between the samples, as a converter does.
 fn a_master_holds_the_loudest_under_its_ceiling_and_leaves_the_rest() {
     let scratch = Scratch::new("master");
     let through = |tone: &str, master: &str| scratch.render(&mastered(tone, master), "1");
@@ -1244,6 +1425,17 @@ fn a_master_holds_the_loudest_under_its_ceiling_and_leaves_the_rest() {
     // A tone whose peaks lie between two samples is held under it there too.
     let between = through("audio.sine freq=12000 level=1", "gain=6 ceiling=-1");
     assert!(peak(&between[24_000..]) <= ceiling);
+    // And so is a cymbal, read half way between its samples.
+    let bright = through("test.cymbal", "gain=6");
+    let half_way = bright.windows(128).step_by(7).map(|near| {
+        let part = |(n, s): (usize, &f32)| {
+            let x = std::f32::consts::PI * (n as f32 - 63.5);
+            s * x.sin() / x * (x / 128.0).cos().powi(2)
+        };
+        near.iter().enumerate().map(part).sum::<f32>()
+    });
+    let most = half_way.fold(0.0, |most: f32, s| most.max(s.abs()));
+    assert!(most <= ceiling * 1.09, "{most}");
     // Whatever comes in, what comes out is a sound.
     let wild = through("test.wild", "gain=24");
     assert!(wild.iter().all(|s| s.is_finite() && s.abs() <= ceiling));
@@ -1271,6 +1463,24 @@ fn a_song_beside_the_master_is_heard_as_loud_as_the_own() {
     // The way over is no step.
     let step = (heard.windows(2)).map(|w| (w[1] - w[0]).abs());
     assert!(step.fold(0.0, f32::max) < 0.02);
+    // A soft one with high peaks is made louder only as far as it fits.
+    let tight = turned
+        .replace("level=0.1", "level=1")
+        .replace("level=0.8", "level=0.5");
+    let peaky = tight.replace("wire b.audio -> fx.against", "node p audio.sine freq=1 level=0.4\nnode m audio.mix\nwire b.audio -> m.a\nwire p.audio -> m.b\nwire m.audio -> fx.against");
+    assert!(peak(&scratch.render(&peaky, "4")[100_000..]) <= 1.001);
+    // With none beside, and half a second past its end, the own song is heard.
+    let none = patch("set fx.compare 1\n").replace("wire b.audio -> fx.against\n", "");
+    assert!(
+        scratch.render(&none, "1") == alone,
+        "the song was taken away"
+    );
+    let ends =
+        "set fx.compare 1\nnode end test.step low=0.8 high=0 at=1\nwire end.value -> b.level\n";
+    let heard = scratch.render(&patch(ends), "2");
+    assert!(peak(&heard[50_000..70_000]) < 1.0e-4);
+    let after = peak(&heard[76_000..]);
+    assert!((after - 0.1).abs() < 0.01, "{after}");
 }
 
 #[test]

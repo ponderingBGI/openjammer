@@ -42,6 +42,18 @@
       "min": 0.1,
       "max": 20,
       "unit": "Q"
+    },
+    {
+      "name": "on",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
     }
   ],
   "out": [
@@ -57,6 +69,7 @@
       "fail": "bypass"
     }
   ],
+  "switched": true,
   "shipped": true,
   "addon": "effects"
 }

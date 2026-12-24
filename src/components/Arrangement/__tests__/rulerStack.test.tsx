@@ -319,6 +319,7 @@ describe('section chip: rename vs marker', () => {
         useTrackLaneViewStore.setState({ laneHeights: {}, headerWidth: 200, automationLaneByTrack: {} });
         useUiViewStore.getState().setSurface('arrangement');
         useEditingContextStore.getState().setSelection('arrangement', { sectionIds: [] });
+        useEditingContextStore.setState({ namingLocationId: null });
     });
 
     const markerCount = () => useArrangementStore.getState().arrangement!.locations?.filter((location) => location.kind === 'mark').length ?? 0;
@@ -414,7 +415,7 @@ describe('section chip: rename vs marker', () => {
     it('says out loud that Alt is what drops a marker on a covered row', () => {
         const { container } = mount();
         const row = container.querySelector<HTMLElement>('.arrangement-sections-row')!;
-        expect(row).toHaveAccessibleDescription('Double-click to rename. Alt+double-click to add a marker.');
+        expect(row).toHaveAccessibleDescription('With Ctrl it leaves a copy. Double-click to rename. Alt+double-click to add a marker.');
         // A chip has no title of its own, so hovering one inherits the row's —
         // the affordance has to be there where the sections actually are.
         expect(container.querySelector<HTMLElement>('.arrangement-section-chip')!.title).toBe('');
@@ -428,5 +429,87 @@ describe('section chip: rename vs marker', () => {
         const before = markerCount();
         doublePress(bars, ruler, 560);
         expect(markerCount()).toBe(before);
+    });
+});
+
+describe('the tempo of a song that changes it', () => {
+    const BAR = 3840;
+    const store = () => useArrangementStore.getState();
+    const tempos = () => store().arrangement!.tempos?.map(({ tick, bpm, glide }) => [tick / BAR + 1, bpm, ...(glide ? ['glides'] : [])]);
+    const point = (view: ReturnType<typeof render>, name: string) => view.getByRole('button', { name });
+    const pull = (from: HTMLElement, x: number, y: number, let_go = true) => {
+        fireEvent.pointerDown(from, { button: 0, pointerId: 7, clientX: 3000, clientY: 130 });
+        fireEvent.pointerMove(window, { pointerId: 7, clientX: 3000 + x, clientY: 130 + y });
+        if (let_go) fireEvent.pointerUp(window, { pointerId: 7, clientX: 3000 + x, clientY: 130 + y });
+    };
+    const mount = (list?: { tick: number; bpm: number; glide?: true }[]) => {
+        store().setArrangement(buildPaperSketch());
+        store().apply({ kind: 'setTempos', tempos: list ?? [{ tick: 0, bpm: 120 }] });
+        useHistoryStore.getState().clear();
+        useEditingContextStore.setState({ snapMode: 'off' });
+        return render(<ArrangementSurface active songNodeId="song-1" />);
+    };
+    const perBar = () => useEditingContextStore.getState().viewports.arrangement.pxPerTick * BAR;
+    const slows = [{ tick: 0, bpm: 120 }, { tick: 2 * BAR, bpm: 120, glide: true as const }, { tick: 4 * BAR, bpm: 80 }];
+
+    it('is not drawn for a song of one', () => {
+        expect(mount().container.querySelector('.arrangement-tempo')).toBeNull();
+    });
+
+    it('shows as many points as there is room for where the tempo was played by hand', () => {
+        const view = mount(Array.from({ length: 400 }, (_, at) => ({ tick: at * 60, bpm: 100 + (at % 7) })));
+        const shown = view.container.querySelectorAll('.arrangement-tempo__point').length;
+        expect(shown).toBeGreaterThan(2);
+        expect(shown).toBeLessThan(2 + (2 * 400 * 60 * (perBar() / BAR)) / 8);
+    });
+
+    it('goes up and down with a point, as one step of undo, and is no press on the ruler', () => {
+        const view = mount(slows);
+        const before = store().playheadTick;
+        pull(point(view, 'Tempo 80 at bar 5'), 0, -20);
+        expect(tempos()).toEqual([[1, 120], [3, 120, 'glides'], [5, 90]]);
+        expect(store().playheadTick).toBe(before);
+        expect(useHistoryStore.getState().cursor).toBe(1);
+        act(() => store().undo());
+        expect(tempos()).toEqual([[1, 120], [3, 120, 'glides'], [5, 80]]);
+        // Taken back with Escape, nothing was done.
+        pull(point(view, 'Tempo 80 at bar 5'), 0, -20, false);
+        fireEvent.keyDown(window, { key: 'Escape' });
+        expect(tempos()).toEqual([[1, 120], [3, 120, 'glides'], [5, 80]]);
+    });
+
+    it('goes along the song with it, and never past the one beside it', () => {
+        const view = mount(slows);
+        pull(point(view, 'Tempo 80 at bar 5'), perBar(), 0);
+        expect(tempos()!.at(-1)).toEqual([6, 80]);
+        pull(point(view, 'Tempo 80 at bar 6'), -9 * perBar(), 0);
+        expect(store().arrangement!.tempos!.at(-1)).toEqual({ tick: 2 * BAR + 1, bpm: 80 });
+        // It begins where the song does.
+        pull(point(view, 'Tempo 120 at bar 1'), perBar(), 0);
+        expect(tempos()![0]).toEqual([1, 120]);
+    });
+
+    it('takes both sides of a jump along', () => {
+        const view = mount([{ tick: 0, bpm: 90 }, { tick: 4 * BAR, bpm: 140 }]);
+        pull(point(view, 'Tempo 140 at bar 5'), -perBar(), 0);
+        expect(tempos()).toEqual([[1, 90], [4, 140]]);
+        pull(point(view, 'Tempo 90 at bar 4'), perBar(), 0);
+        expect(tempos()).toEqual([[1, 90], [5, 140]]);
+    });
+
+    it('is gone when it is pulled level, and so is a point that says nothing', () => {
+        const view = mount(slows);
+        pull(point(view, 'Tempo 80 at bar 5'), 0, -79);
+        expect(tempos()).toBeUndefined();
+        expect(view.container.querySelector('.arrangement-tempo')).toBeNull();
+        expect(store().arrangement!.tempoBpm).toBe(120);
+    });
+
+    it('goes by the keys', () => {
+        const view = mount(slows);
+        fireEvent.keyDown(point(view, 'Tempo 80 at bar 5'), { key: 'ArrowUp' });
+        expect(tempos()!.at(-1)).toEqual([5, 81]);
+        fireEvent.keyDown(point(view, 'Tempo 81 at bar 5'), { key: 'Delete' });
+        expect(tempos()).toBeUndefined();
     });
 });

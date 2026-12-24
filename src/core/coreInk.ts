@@ -5,7 +5,7 @@
  */
 
 import { DRUM_CHANNEL } from '../midi/devices';
-import { songClock, useArrangementStore } from '../store/arrangementStore';
+import { tempoNow, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
@@ -35,7 +35,7 @@ const EARLY = PPQ / 2;
 /** Where the song is at `now`, for a note that sounds then. `countedFrom` is when it began to count in. */
 export function inkPlace(now: number, countedFrom: number): InkPlace {
     const { arrangement, isPlaying, isRecording, transportPending, transportMotion, playheadTick, playOriginTick, currentTick, countInBars } = useArrangementStore.getState();
-    const ticksPerMs = ((arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120) * (arrangement?.ppq ?? PPQ)) / 60000;
+    const ticksPerMs = ((tempoNow() ?? 120) * (arrangement?.ppq ?? PPQ)) / 60000;
     if (arrangement && isPlaying && transportPending !== 'play') {
         if (transportMotion !== COUNTING_IN) return { rolling: true, tick: currentTick(), ticksPerMs };
         // The song stands where it will begin: a pick-up is as long before that as there is left to count.

@@ -11,7 +11,9 @@
  * A track of sound is an instrument of its own: it has a card, to be cabled
  * into effects. So has a track that plays nothing, to be wired to an instrument,
  * unless its mix leads nowhere either. What a microphone's track holds is that
- * microphone's, whose card is there already.
+ * microphone's, whose card is there already. An effect that tracks share is
+ * seen, and the track it stands on is not, also while none sends it anything:
+ * the `song` says which those are.
  */
 
 import { jointsOf, wiresInto } from './joins';
@@ -23,7 +25,7 @@ export const TRACK_KIND = 'timeline.track';
 /** The kind that is a patch's clock of beats. */
 export const TRANSPORT_KIND = 'ctl.transport';
 
-export function backstage(patch: CoreDoc, layout?: CoreDoc): Set<string> {
+export function backstage(patch: CoreDoc, layout?: CoreDoc, song?: CoreDoc): Set<string> {
     const plays = new Set<string>();
     const sounds = new Set<string>();
     const readers = new Map<string, string[]>();
@@ -42,7 +44,7 @@ export function backstage(patch: CoreDoc, layout?: CoreDoc): Set<string> {
     };
     const hidden = new Set<string>(jointsOf(patch).keys());
     for (const [id, node] of patch.nodes) {
-        if (node.kind === TRACK_KIND ? plays.has(id) || patch.wires.has(`${id}.sound`) || (!sounds.has(id) && leadsNowhere(id)) : isStrip(patch, id)) hidden.add(id);
+        if (node.kind === TRACK_KIND ? plays.has(id) || patch.wires.has(`${id}.sound`) || (!sounds.has(id) && leadsNowhere(id)) || isShared(song, id) : isStrip(patch, id)) hidden.add(id);
         if (node.kind === 'audio.click' && isMetronome(patch, id)) for (const one of [id, ...(readers.get(id) ?? [])]) hidden.add(one);
     }
     const keepsTime = (reader: string) => hidden.has(reader) || (sounds.has(reader) && patch.nodes.get(reader)?.kind === TRACK_KIND);
@@ -54,6 +56,9 @@ export function backstage(patch: CoreDoc, layout?: CoreDoc): Set<string> {
     }
     return hidden;
 }
+
+/** Whether the song says that `id` is a track whose effect others share. */
+const isShared = (song: CoreDoc | undefined, id: string): boolean => Number(song?.nodes.get(id)?.sets.get('shared') ?? 0) >= 0.5;
 
 /** Whether the click `id` is the song's metronome or its count-in: it keeps the transport's time, into an output of its own that the page mutes (`clickLines`). */
 function isMetronome(patch: CoreDoc, id: string): boolean {

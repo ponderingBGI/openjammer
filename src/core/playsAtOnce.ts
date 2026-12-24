@@ -7,6 +7,9 @@
  *   With the head of a lane chosen it goes on that track, behind what is on it
  *   already, and on a group's for all that is in it.
  *   One that listens to a second sound, a duck, hears the drum kit there is.
+ *   A looper behind a microphone nobody hears goes to the speaker with what it
+ *   recorded, and leaves out the voice as it is sung: that would howl. An input
+ *   that is called something else, a guitar, is heard as it is played.
  * - The master goes last, right before the speaker, and all else before it (`master.ts`).
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
@@ -34,14 +37,14 @@
 import { afterStrip, backstage, TRACK_KIND } from './backstage';
 import { mixesOf } from './faderLast';
 import { controllerWithPads, PADS } from './drumPads';
-import { jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
+import { hears as hearing, jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
 import { handLines, isEmptySampler, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
 import { heardThrough, MASTER, masterOf } from './master';
 import { MORPH_KIND } from './morph';
 import { leavesKeys, playedByHand } from './playedByHand';
 import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
-import { connectLines, freeId, freeName, startSets, type CoreModel } from './projection';
+import { chosenName, connectLines, freeId, freeName, givenName, startSets, type CoreModel } from './projection';
 import { parseOp, splitRef, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
@@ -51,6 +54,7 @@ export const PLAYER = 'audio.player';
 const STEPS = 'note.steps';
 const TUNER = 'audio.tuner';
 const MICROPHONE = 'audio.in';
+const LOOPER = 'audio.looper';
 
 /** What a new sequencer plays, in sixteenths, a rest where there is none: a melody on white keys, or a beat where it plays drums. */
 const MELODY = [57, -1, 64, 60, -1, 67, 64, 60];
@@ -63,7 +67,8 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
     if (!joins.length) return null;
     const first = parseOp(joins[0]!);
     const player = first?.op === 'wire' ? kindOf(model, splitRef(first.to)[0])?.id : undefined;
-    const set = startSets(kind, new Map([...firstSets(kind, player), ...sets]));
+    const quiet: [string, number][] = kind === LOOPER && unheardInputs(model, beside).some((input) => isVoice(model, input)) ? [['dry', 0]] : [];
+    const set = startSets(kind, new Map([...firstSets(kind, player), ...quiet, ...sets]));
     return [[`node ${id} ${kind}`, ...[...set].map(([port, value]) => `${port}=${value}`)].join(' '), ...joins];
 }
 
@@ -72,7 +77,7 @@ export function firstSets(kind: string, plays = ''): ReadonlyMap<string, number>
     // What is heard is the mood on its left: it stands on the right, where the other one is made.
     if (kind === MORPH_KIND) return new Map([['at', 1]]);
     // As long as a new looper has always been: its tape shows how far a take has got.
-    if (kind === 'audio.looper') return new Map([['length', 10]]);
+    if (kind === LOOPER) return new Map([['length', 10]]);
     if (kind !== STEPS) return new Map();
     const pattern = PLAYED_BY_HAND.has(plays) ? BEAT : MELODY;
     return new Map([...pattern.map((key, i): [string, number] => [stepInput(i + 1), key]), ['beats', 0.25]]);
@@ -131,9 +136,12 @@ export function copyBehind(model: CoreModel, claimed: ReadonlySet<string>, node:
 }
 
 /** The lines that join a node of the patch, which nothing is wired to yet, to what plays there. None when nobody can say where. */
-export function joinLines(model: CoreModel, claimed: ReadonlySet<string>, id: string): string[] {
+export const joinLines = (model: CoreModel, claimed: ReadonlySet<string>, id: string): string[] => cabled(model, claimed, joinsOf(model, id));
+
+/** The same lines, with every cable beside those that are in its socket already. */
+export function cabled(model: CoreModel, claimed: ReadonlySet<string>, wanted: readonly string[]): string[] {
     let patch = model.patch;
-    return joinsOf(model, id).flatMap((line) => {
+    return wanted.flatMap((line) => {
         const op = parseOp(line);
         const lines = op?.op === 'wire' ? connectLines({ ...model, patch }, op.from, op.to, claimed) : [line];
         patch = patchAfter(patch, lines);
@@ -166,8 +174,10 @@ export const silentAlone = (kind: Kind | undefined): boolean => Boolean(kind && 
 
 function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
     const { in: into, out } = effectOf(spec)!;
-    const place = soundAt(model, beside);
-    if (!place.from) return [];
+    const heardAt = soundAt(model, beside);
+    if (!heardAt.from) return [];
+    const speaker = spec.id === LOOPER && unheardInputs(model, beside).length ? speakerIn(model) : undefined;
+    const place = speaker ? { ...heardAt, to: [speaker] } : heardAt;
     const ears = spec.in.filter((port) => isSound(port) && port !== into);
     const drums = ears.length ? only([...model.patch.nodes].filter(([, { kind }]) => PLAYED_BY_HAND.has(kind)).map(([node]) => node)) : undefined;
     const beat = drums === undefined ? undefined : kindOf(model, drums)?.out.find(isSound);
@@ -176,6 +186,15 @@ function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | 
     const heard = beat && !comesFrom(model, splitRef(from!)[0], drums!) ? [`wire ${drums}.${beat.name} -> ${id}.${ears[0]!.name}`] : [];
     return [`wire ${from} -> ${id}.${into.name}`, ...to.map((input) => `wire ${id}.${out.name} -> ${input}`), ...heard];
 }
+
+/** The sound inputs in what the card pointed at gives, where that goes nowhere yet. */
+function unheardInputs(model: CoreModel, beside: string | undefined): string[] {
+    if (beside === undefined || soundAt(model, beside).to.some((input) => model.patch.wires.has(input))) return [];
+    return [...model.patch.nodes].flatMap(([node, { kind }]) => (kind === MICROPHONE && comesFrom(model, beside, node) ? [node] : []));
+}
+
+/** An input is a microphone until it is called something else. */
+const isVoice = (model: CoreModel, input: string) => /mic|voice|vocal|sing/i.test(givenName(model.layout, input) ?? chosenName(model.kinds, kindOf(model, input), input) ?? 'mic');
 
 /** Last of all, once. A speaker that is one track's own becomes everyone's: the track's level goes before the master, or it would turn what comes after too. */
 function masterJoins(model: CoreModel, id: string): string[] {
@@ -229,10 +248,9 @@ interface SoundPlace {
 
 /** Behind all that is on the sound of the track `node`: where its mix ends, or before the pan of an output that is its own. */
 function onTrack({ patch }: CoreModel, node: string): SoundPlace {
-    const heard = (from: string) => [...patch.wires].flatMap(([to, source]) => (source === from ? [to] : []));
     const [mix] = mixesOf(patch, node);
-    if (mix) return { from: `${mix.gain}.audio`, to: heard(`${mix.gain}.audio`) };
-    const pan = heard(`${node}.pan`)[0];
+    if (mix) return { from: `${mix.gain}.audio`, to: hearing(patch, `${mix.gain}.audio`) };
+    const pan = hearing(patch, `${node}.pan`)[0];
     const from = pan && patch.wires.get(`${splitRef(pan)[0]}.audio`);
     return from ? { from, to: [`${splitRef(pan)[0]}.audio`] } : { to: [] };
 }
@@ -246,7 +264,7 @@ function soundAt(model: CoreModel, beside: string | undefined): SoundPlace {
     if (out) {
         // Behind the fader of its track, as a cable drawn from the card.
         const from = afterStrip(model.patch, `${beside}.${out.name}`);
-        const heard = [...model.patch.wires].flatMap(([to, source]) => (source === from ? [to] : []));
+        const heard = hearing(model.patch, from);
         const free = speakerIn(model);
         return { from, to: heard.length || !free || model.patch.wires.has(free) ? heard : [free] };
     }
@@ -378,7 +396,7 @@ function speakerOf({ patch }: CoreModel): string | undefined {
 }
 
 /** Where a sound goes to be heard from that speaker. */
-function speakerIn(model: CoreModel): string | undefined {
+export function speakerIn(model: CoreModel): string | undefined {
     const speaker = speakerOf(model);
     return speaker && heardThrough(model.patch, speaker);
 }

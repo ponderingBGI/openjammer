@@ -21,7 +21,7 @@
  */
 
 import { tempoIsShared } from '../core/coreClock';
-import { songClock, useArrangementStore } from '../store/arrangementStore';
+import { songClock, tempoNow, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore } from '../store/historyStore';
 import { laneOf, type OpenLane } from './beginSong';
@@ -215,7 +215,7 @@ function strokesOf(all: readonly Played[], at: number): { ms: number; pitch: num
 export function roundHeard(all: readonly Played[], at: number): { bpm: number; bars: number } | null {
     const { arrangement } = useArrangementStore.getState();
     if (tempoIsShared() || arrangement?.tracks.some((track) => track.clips.length)) return null;
-    const tempo = arrangement?.tempoBpm ?? (60_000 * all[0]!.phrase.ticksPerMs) / DEFAULT_PPQ;
+    const tempo = tempoNow() ?? (60_000 * all[0]!.phrase.ticksPerMs) / DEFAULT_PPQ;
     const { ticksPerBar, ppq } = timebase(arrangement ?? { ...songClock(), tempoBpm: tempo });
     return beatHeard(strokesOf(all, at), ticksPerBar / ppq, tempo);
 }
@@ -242,7 +242,7 @@ export function roundByHand(at = performance.now()): RoundByHand | null {
     const { ticksPerBar, ppq } = timebase(arrangement ?? { tempoBpm: 120, ...songClock() });
     const beats = ticksPerBar / ppq;
     const last = Math.max(...strokesOf(all, at).map(({ ms }) => ms));
-    const set = tempoIsShared() || arrangement?.tracks.some((track) => track.clips.length) ? arrangement?.tempoBpm : undefined;
+    const set = tempoIsShared() || arrangement?.tracks.some((track) => track.clips.length) ? tempoNow() : undefined;
     const heard = set ? { bpm: set, bars: barsOf(last, set, beats) } : roundHeard(all, at);
     return heard && { ...heard, played: barsOf(last, heard.bpm, beats), beats, since: Math.min(...all.map(({ phrase }) => phrase.startedAt)), phrases: all.map(({ phrase }) => phrase.id) };
 }
@@ -250,7 +250,8 @@ export function roundByHand(at = performance.now()): RoundByHand | null {
 /** Close the loop around what was played while the song stands: the first beat there is sets the tempo. */
 function closeFree(all: readonly Played[], at: number, said: boolean): boolean {
     const { arrangement } = useArrangementStore.getState();
-    const { ppq = DEFAULT_PPQ, tempoBpm = 60_000 * all[0]!.phrase.ticksPerMs / DEFAULT_PPQ } = arrangement ?? {};
+    const { ppq = DEFAULT_PPQ } = arrangement ?? {};
+    const tempoBpm = tempoNow() ?? (60_000 * all[0]!.phrase.ticksPerMs) / DEFAULT_PPQ;
     const { ticksPerBar } = timebase(arrangement ?? { tempoBpm });
     const zero = Math.min(...all.map(({ phrase }) => phrase.startedAt));
     const strokes = strokesOf(all, at);

@@ -1,0 +1,73 @@
+/* Behind the bar numbers, which are read first. Only its points take a hand; every other press is the ruler's. */
+.arrangement-tempo {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 4;
+    height: 30px;
+    pointer-events: none;
+}
+.arrangement-tempo__line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.arrangement-tempo__line path { fill: none; stroke: var(--text-muted); stroke-width: 1.25px; stroke-linejoin: round; opacity: 0.6; transition: opacity var(--motion-fast); }
+.arrangement-ruler-viewport:is(:hover, :focus-within) .arrangement-tempo__line path { opacity: 1; }
+
+/* The hand gets more than is drawn. */
+.arrangement-tempo__point {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 0;
+    background: none;
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    cursor: grab;
+    pointer-events: auto;
+    touch-action: none;
+    transition: opacity var(--motion-fast);
+}
+.arrangement-tempo__point::before {
+    content: '';
+    position: absolute;
+    inset: 3.5px;
+    border: 1px solid var(--text-muted);
+    border-radius: 50%;
+    background: var(--bg-node);
+    transition: inset var(--motion-fast), background var(--motion-fast);
+}
+.arrangement-ruler-viewport:is(:hover, :focus-within) .arrangement-tempo__point,
+.arrangement-tempo__point.is-pulled { opacity: 1; }
+@media (hover: none) { .arrangement-tempo__point { opacity: 1; } }
+.arrangement-tempo__point:hover::before,
+.arrangement-tempo__point.is-pulled::before { inset: 2px; background: var(--text-secondary); }
+.arrangement-tempo__point.is-pulled { z-index: 1; cursor: grabbing; }
+.arrangement-tempo__point:focus-visible { outline: none; }
+.arrangement-tempo__point:focus-visible::before { inset: 2px; background: var(--accent-primary); box-shadow: var(--focus-ring); }
+
+/* How fast it is there, while the hand is on it. */
+.arrangement-tempo__bpm {
+    position: absolute;
+    top: 50%;
+    left: 100%;
+    padding: 0 4px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-node);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+    line-height: 14px;
+    transform: translateY(-50%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-fast);
+}
+.arrangement-tempo__point:is(:hover, :focus-visible, .is-pulled) .arrangement-tempo__bpm { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+    .arrangement-tempo__line path,
+    .arrangement-tempo__point,
+    .arrangement-tempo__point::before,
+    .arrangement-tempo__bpm { transition: none; }
+}

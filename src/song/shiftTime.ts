@@ -7,6 +7,7 @@
 
 import { evaluateAutomation } from './automation';
 import { partOf } from './rounds';
+import { shiftTempos, tempoAt } from './tempoMap';
 import type { Arrangement, ArrangementClip, AutomationLane, AutomationPoint, Location } from './types';
 
 /** Time that came in at `at`, or went from there on where `by` is less than none. */
@@ -15,31 +16,59 @@ export interface Shift {
     by: number;
 }
 
+/** A piece of the song and where it begins now. */
+export interface Piece {
+    from: number;
+    to: number;
+    at: number;
+    /** It is there once more: what was heard in it stays with the other. */
+    again?: boolean;
+}
+
+/** What became of the times in a song. */
+export type Moved = Shift | { pieces: Piece[] };
+
+/** The way back. */
+export const undone = (moved: Moved): Moved => ('pieces' in moved
+    ? { pieces: moved.pieces.map(({ from, to, at }) => ({ from: at, to: at + to - from, at: from })) }
+    : { at: moved.at, by: -moved.by });
+
 /** The songs that came of one, for as long as someone holds them. */
-const shifts = new WeakMap<Arrangement, Shift>();
-export function markShift(song: Arrangement, shift: Shift): Arrangement {
+const shifts = new WeakMap<Arrangement, Moved>();
+export function markShift(song: Arrangement, shift: Moved): Arrangement {
     shifts.set(song, shift);
     return song;
 }
 
-/** Where what was heard at `tick` lies in `song`, when time was put into it or taken out to make it. */
+export const movedIn = (song: Arrangement): Moved | undefined => shifts.get(song);
+
+/** Where what was heard at `tick` lies in `song`, when time was put into it, taken out or carried elsewhere to make it. */
 export function goneTo(song: Arrangement, tick: number): number {
     const shift = shifts.get(song);
+    if (shift && 'pieces' in shift) {
+        const piece = shift.pieces.find(({ from, to }) => tick >= from && tick < to);
+        return piece ? tick - piece.from + piece.at : tick;
+    }
     if (!shift || tick <= shift.at) return tick;
     return Math.max(shift.at, tick + shift.by);
+}
+
+/** Names for clips that came of cutting one, each used once. */
+export function freshClipIds(arr: Arrangement): (id: string | undefined) => string {
+    const clipIds = new Set(arr.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+    return (id) => {
+        let next = `${id}.split`;
+        for (let n = 2; clipIds.has(next); n++) next = `${id}.split#${n}`;
+        clipIds.add(next);
+        return next;
+    };
 }
 
 /** `by` ticks of room at `at`; fewer than none take out as many from there on. */
 export function shiftTime(arr: Arrangement, at: number, by: number, trackIds: ReadonlySet<string>, moveLocations: boolean): Arrangement {
     /** From here on it is moved. What lies between goes. */
     const behind = at + Math.max(0, -by);
-    const clipIds = new Set(arr.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
-    const newId = (id: string | undefined) => {
-        let next = `${id}.split`;
-        for (let n = 2; clipIds.has(next); n++) next = `${id}.split#${n}`;
-        clipIds.add(next);
-        return next;
-    };
+    const newId = freshClipIds(arr);
 
     const tracks = arr.tracks.map((track) => {
         if (!track.id || !trackIds.has(track.id)) return track;
@@ -55,6 +84,12 @@ export function shiftTime(arr: Arrangement, at: number, by: number, trackIds: Re
         return { ...track, clips, ...(track.automation && { automation: track.automation.map((lane) => shiftLane(lane, at, behind, by)) }) };
     });
     const next: Arrangement = { ...arr, tracks };
+    if (moveLocations && arr.tempos) {
+        const tempos = shiftTempos(arr, at, behind, by);
+        if (tempos) next.tempos = tempos;
+        else delete next.tempos;
+        next.tempoBpm = tempos?.[0]!.bpm ?? tempoAt(arr, at ? 0 : behind);
+    }
     if (moveLocations && arr.locations) {
         const goesOn = sectionAcross(arr.locations, at, behind);
         next.locations = arr.locations.flatMap((location) => (location === goesOn ? [{ ...location, startTick: at }] : shiftLocation(location, at, behind, by)));

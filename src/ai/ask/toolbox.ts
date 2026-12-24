@@ -50,6 +50,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'clear <track> [<first bar> <last bar>]',
             'del <track>',
             'tempo <bpm>',
+            'tempo <bar.beat>=<bpm> <bar.beat>=<bpm> ...   (a song that changes its tempo: straight from one to the next, and it holds the last. A song of 32 bars that slows down over its last two: tempo 1=120 31=120 33=80. Two at one place are a jump: tempo 1=90 9=90 9=140, and with `steps` at the end all of them are. The line takes the place of the old one; `tempo 100` alone makes the whole song faster or slower with its changes, and `tempo 1=100` is one tempo again. Never stretch notes to slow a song down)',
             'meter 3/4',
             'loop <first bar> <last bar>   (or: loop off)',
             'section <first bar> <last bar> <Name>   (names a part of the song: section 9 16 Chorus. Give a whole song its sections, for they can jump between them live; or: section <Name> off)',
@@ -89,10 +90,10 @@ export const ASK_TOOLS: readonly AskTool[] = [
     },
     {
         name: 'transport',
-        description: 'Play, pause, or go to a place in the song. `at` is bar.beat, like 5.1; `bpm` sets the tempo.',
+        description: 'Play, pause, or go to a place in the song. `at` is bar.beat, like 5.1; `bpm` sets the tempo. `press` presses a button of a card once, any input that takes a trigger, like `looper.record`, and answers with what the card says then.',
         parameters: {
             type: 'object',
-            properties: { do: { type: 'string', enum: ['play', 'pause', 'seek', 'tempo'] }, at: text('For seek: bar.beat.'), bpm: { type: 'number' } },
+            properties: { do: { type: 'string', enum: ['play', 'pause', 'seek', 'tempo', 'press'] }, at: text('For seek: bar.beat.'), bpm: { type: 'number' }, input: text('For press: <node>.<input>.'), value: { type: 'number', description: 'For press: the number it carries, where it needs one, like the layer for `looper.drop`.' } },
             required: ['do'],
             additionalProperties: false,
         },
@@ -125,7 +126,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
         description: [
             'Work on the clips of the timeline, one step of undo, `verbs` before `ops`: recordings, moves, cuts, mute, automation. To write notes, tracks, tempo or a loop use `edit`. Read the ids first with read_song; times are ticks.',
             '`verbs` are {kind, ...}: setTrackMute {trackId, mute}; setTrackSolo {trackId, solo}; setTrackName {trackId, name}; moveClip {clipId, startTick}; removeClip {clipId}; editNote {noteId, patch}; removeNote {noteId}.',
-            '`ops` are {op, ...}: setTrackGain {trackId, gainDb}; setTrackPan {trackId, pan}; addMarker {atTick, name}; moveClips {clipIds, deltaTick}; duplicateClips {clipIds, deltaTick}; deleteClips {clipIds}; splitAt {clipIds, atTick}; trimClip {clipIds, edge, atTick}; transposeNotes {noteIds, semitones}; quantizeNotes {targets, grid}; insertTime {atTick, durationTick}; deleteTime {fromTick, toTick}; armTrack {trackId, armed}; setCountIn {bars}.',
+            '`ops` are {op, ...}: setTrackGain {trackId, gainDb}; setTrackPan {trackId, pan}; addMarker {atTick, name}; moveClips {clipIds, deltaTick}; duplicateClips {clipIds, deltaTick}; deleteClips {clipIds}; splitAt {clipIds, atTick}; trimClip {clipIds, edge, atTick}; transposeNotes {noteIds, semitones}; quantizeNotes {targets, grid}; insertTime {atTick, durationTick}; deleteTime {fromTick, toTick}; addSection {fromTick, toTick, name}; moveTime {fromTick, toTick, atTick, copy}, which takes a section with all its music to atTick, or puts it in there once more; armTrack {trackId, armed}; setCountIn {bars}.',
         ].join('\n'),
         parameters: {
             type: 'object',

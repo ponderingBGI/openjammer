@@ -1,0 +1,55 @@
+{
+  "id": "audio.crush",
+  "dir": "core/kinds/audio.crush",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "rate",
+      "flow": "value",
+      "type": "number",
+      "default": 8000,
+      "min": 200,
+      "max": 48000,
+      "unit": "Hz"
+    },
+    {
+      "name": "bits",
+      "flow": "value",
+      "type": "number",
+      "default": 8,
+      "min": 1,
+      "max": 16
+    },
+    {
+      "name": "mix",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "bypass"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

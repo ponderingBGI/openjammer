@@ -6,6 +6,7 @@
 
 import type { Arrangement } from './types';
 import { PPQ } from '../core/wire';
+import { framesPerTick } from './loopTempo';
 import { buildTempoMap, tickToSample, tickToSeconds as mapTickToSeconds } from './tempoMap';
 
 /** Resolved timing constants for an arrangement (defaults applied). */
@@ -17,22 +18,24 @@ export interface Timebase {
     /** Ticks in one bar. */
     ticksPerBar: number;
     tempoBpm: number;
+    /** Its tempos, where they change. */
+    tempos?: Arrangement['tempos'];
 }
 
 export { PPQ as DEFAULT_PPQ };
 const DEFAULT_TIME_SIGNATURE: [number, number] = [4, 4];
 
 /** Resolve an arrangement's timebase (PPQ + time signature → ticks per beat/bar). */
-export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'tempoBpm'>): Timebase {
+export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'tempoBpm' | 'tempos'>): Timebase {
     const ppq = arr.ppq ?? PPQ;
     const [beatsPerBar, beatUnit] = arr.timeSignature ?? DEFAULT_TIME_SIGNATURE;
     // PPQ counts quarter notes; a beat of 1/beatUnit is (4/beatUnit) quarter notes.
     const ticksPerBeat = Math.round((ppq * 4) / beatUnit);
-    return { ppq, beatsPerBar, ticksPerBeat, ticksPerBar: ticksPerBeat * beatsPerBar, tempoBpm: arr.tempoBpm };
+    return { ppq, beatsPerBar, ticksPerBeat, ticksPerBar: ticksPerBeat * beatsPerBar, tempoBpm: arr.tempoBpm, ...(arr.tempos && { tempos: arr.tempos }) };
 }
 
 /** Convert a tick to seconds at the arrangement's tempo. */
-export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>, tick: number): number {
+export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm' | 'tempos'>, tick: number): number {
     return mapTickToSeconds(buildTempoMap(arr), tick);
 }
 
@@ -71,10 +74,11 @@ export function formatBarBeat(tb: Timebase, tick: number): string {
     return tickInBeat === 0 ? `${bar}.${beat}` : `${bar}.${beat}.${tickInBeat}`;
 }
 
-/** Total length of the arrangement in ticks (last clip/automation end), >= one bar. */
+/** Total length of the arrangement in ticks (last clip/automation end), >= one bar. What stands beside the song is no part of it. */
 export function arrangementLengthTicks(arr: Arrangement): number {
     let last = 0;
     for (const track of arr.tracks) {
+        if (track.aside) continue;
         for (const clip of track.clips) {
             last = Math.max(last, clip.startTick + Math.max(0, clip.lengthTick));
         }
@@ -91,11 +95,13 @@ export function arrangementLengthTicks(arr: Arrangement): number {
  * How far into its source a clip's window moves when the window's start
  * moves `deltaTick` from `fromTick`, in the unit `sourceStart` holds: ticks
  * for MIDI, the sound's own frames for audio (as the conductor and the core
- * read it), through the tempo map between the two places.
+ * read it), through the tempo map between the two places, or by its own beats
+ * where it follows the song's tempo.
  */
 export function sourceDelta(arr: Arrangement, sourceId: string, fromTick: number, deltaTick: number): number {
     const source = arr.sources?.[sourceId];
     if (source?.kind !== 'audio' || deltaTick === 0) return deltaTick;
+    if (source.naturalBpm) return Math.round(deltaTick * framesPerTick(source, arr));
     const map = buildTempoMap(arr);
     const seconds = (tickToSample(map, fromTick + deltaTick) - tickToSample(map, fromTick)) / map.sample_rate;
     return Math.round(seconds * source.sampleRate);

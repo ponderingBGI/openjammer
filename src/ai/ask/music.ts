@@ -16,11 +16,14 @@ import { addSection, drawNotes, writtenOut } from '../../song/ops';
 import { sectionSpans } from '../../song/sections';
 import { tickInSource } from '../../song/rounds';
 import { arrangementLengthTicks, barStart, barToTick, timebase, type Timebase } from '../../song/time';
+import { linePoints, tempoLine } from '../../song/tempoChanges';
 import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationLane } from '../../song/types';
 import { toldApart } from '../../components/Arrangement/trackTint';
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
+import type { sendsOf } from '../../core/sends';
+import { hearsOthers } from '../../song/groups';
 import { DRUM_KITS } from '../../core/recorded';
 import type { ChosenInSong } from '../../song/chosen';
 import { NAME_LINE, withoutRemark } from './patchText';
@@ -52,6 +55,7 @@ export const MUSIC_LINES = [
     'notes <track> <bar.beat> [x<times>] <note> <note> ...',
     'clear <track> [<first bar> <last bar>]',
     'tempo <bpm>',
+    'tempo <bar.beat>=<bpm> <bar.beat>=<bpm> ... [steps]',
     'meter <beats>/<unit>',
     'loop <first bar> <last bar>',
     'loop off',
@@ -80,11 +84,19 @@ interface Struck {
     vel: number;
 }
 
+/** A number at a place in the song. */
+interface Placed {
+    bar: number;
+    beat: number;
+    value: number;
+}
+
 export type MusicOp =
     | { op: 'track'; id: string; to: string }
     | { op: 'notes'; track: string; bar: number; beat: number; times: number; struck: Struck[] }
     | { op: 'clear'; track: string; from?: number; to?: number }
     | { op: 'tempo'; bpm: number }
+    | { op: 'tempos'; steps: boolean; points: Placed[] }
     | { op: 'meter'; meter: [number, number] }
     | { op: 'loop'; bars: [number, number] | null }
     | { op: 'play'; bar?: number }
@@ -94,7 +106,7 @@ export type MusicOp =
     | { op: 'stay' }
     | { op: 'record'; track: string; countIn: 0 | 1 | 2 }
     | { op: 'click'; on: boolean }
-    | { op: 'automate'; node: string; port: string; steps: boolean; points: { bar: number; beat: number; value: number }[] }
+    | { op: 'automate'; node: string; port: string; steps: boolean; points: Placed[] }
     | { op: 'level'; track: string; port: 'gain' | 'pan'; value: number }
     | { op: 'del'; track: string }
     | { op: 'name'; track: string; name: string }
@@ -218,8 +230,12 @@ export function parseMusic(line: string): MusicOp | string {
             return words[0] && words.length <= 3 && from && to && from <= to ? { op, track: words[0], from, to } : shape;
         }
         case 'tempo': {
-            const bpm = Number(words[0]);
-            return words.length === 1 && bpm >= 10 && bpm <= 999 ? { op, bpm } : 'tempo is a number of beats a minute, 10 to 999';
+            const isTempo = (bpm: number) => bpm >= 10 && bpm <= 999;
+            const wrong = 'tempo is a number of beats a minute, 10 to 999, for the whole song, or places and tempos: tempo 1=120 31=120 33=80 slows down over bars 31 and 32';
+            if (!words[0]?.includes('=')) return words.length === 1 && isTempo(Number(words[0])) ? { op, bpm: Number(words[0]) } : wrong;
+            const steps = words.at(-1) === 'steps';
+            const points = placedOf(words.slice(0, steps ? -1 : undefined));
+            return typeof points === 'string' ? points : points.every(({ value }) => isTempo(value)) ? { op: 'tempos', steps, points } : wrong;
         }
         case 'meter': {
             const meter = /^(\d{1,2})\/(1|2|4|8|16|32)$/.exec(words.join(''));
@@ -260,13 +276,8 @@ export function parseMusic(line: string): MusicOp | string {
             const rest = words.slice(1, steps ? -1 : undefined);
             if (!node || !port || !rest.length) return shape;
             if (rest.join() === 'off') return { op, node, port, steps, points: [] };
-            const points = rest.map((word) => {
-                const [at, value, more] = word.split('=');
-                const place = PLACE.exec(at!);
-                return { bar: Number(place?.[1]), beat: Number(place?.[2] ?? 1), value: value && more === undefined ? Number(value) : NaN };
-            });
-            const wrong = points.findIndex(({ bar, beat, value }) => !(bar > 0 && beat >= 1 && Number.isFinite(value)));
-            return wrong < 0 ? { op, node, port, steps, points } : `${rest[wrong]} is no place and value: 5=0.8 is 0.8 at the start of bar 5, 5.3=1 is 1 on its third beat`;
+            const points = placedOf(rest);
+            return typeof points === 'string' ? points : { op, node, port, steps, points };
         }
         case 'chosen':
             return chosenOf(words) ?? shape;
@@ -281,6 +292,17 @@ export function parseMusic(line: string): MusicOp | string {
         default:
             return shape;
     }
+}
+
+/** Values at their places, as `5=0.8 5.3=1`, or why one is none. */
+function placedOf(words: readonly string[]): Placed[] | string {
+    const points = words.map((word) => {
+        const [at, value, more] = word.split('=');
+        const place = PLACE.exec(at!);
+        return { bar: Number(place?.[1]), beat: Number(place?.[2] ?? 1), value: value && more === undefined ? Number(value) : NaN };
+    });
+    const wrong = points.findIndex(({ bar, beat, value }) => !(bar > 0 && beat >= 1 && Number.isFinite(value)));
+    return wrong < 0 ? points : `${words[wrong]} is no place and value: 5=0.8 is 0.8 at the start of bar 5, 5.3=1 is 1 on its third beat`;
 }
 
 function chosenOf(words: readonly string[]): ChosenOp | string | null {
@@ -393,6 +415,11 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             case 'tempo':
                 if (op.bpm !== now.tempoBpm) put({ kind: 'setTempo', tempoBpm: op.bpm });
                 break;
+            case 'tempos': {
+                const points = op.points.map((point) => ({ tick: tickOf(tb, point), bpm: point.value }));
+                put({ kind: 'setTempos', tempos: op.steps ? points : tempoLine(points) });
+                break;
+            }
             case 'meter':
                 if (op.meter.join('/') !== (now.timeSignature ?? [4, 4]).join('/')) put({ kind: 'setTimeSignature', timeSignature: op.meter });
                 break;
@@ -420,6 +447,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             case 'notes': {
                 const track = find(op.track);
                 if (!track) return lacks(op.track);
+                if (hearsOthers(now.tracks, nameOf(track))) return { refused: `${op.track} plays no notes: it is what the sound of other tracks goes through` };
                 const { notes, end } = laidOut(tb, op);
                 if ((count += notes.length) > MOST_NOTES) return { refused: `that is more than ${MOST_NOTES} notes: write fewer bars and loop them` };
                 // One clip holds what the whole edit writes, not one for each line.
@@ -565,7 +593,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         put(...old.map(({ lane }): Verb => ({ kind: 'removeAutomationLane', laneId: lane.id! })));
         plan.gone.push(...old.map(({ lane }) => lane.id!));
         if (!points.length) return null;
-        const placed = points.map(({ bar, beat, value }) => ({ tick: Math.round(barToTick(tb, bar) + (beat - 1) * tb.ticksPerBeat), value })).sort((a, b) => a.tick - b.tick);
+        const placed = points.map((point) => ({ tick: tickOf(tb, point), value: point.value })).sort((a, b) => a.tick - b.tick);
         const lane: AutomationLane = { id: mint('lane'), ref, param: 0, points: placed, ...(steps ? {} : { interp: 'Linear' as const }) };
         put({ kind: 'addAutomationLane', trackId: nameOf(holder), index: now.tracks.find((track) => nameOf(track) === nameOf(holder))!.automation?.length ?? 0, lane });
         plan.lanes.set(nameOf(holder), lane.id!);
@@ -647,12 +675,14 @@ function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: 
     return verbs;
 }
 
+const tickOf = (tb: Timebase, { bar, beat }: Placed) => Math.round(barToTick(tb, bar) + (beat - 1) * tb.ticksPerBeat);
+
 const short = (value: number) => String(Math.round(value * 1000) / 1000);
 
-/** The timeline in the lines that write it. `kindOf` tells drums from pitches. */
-export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: string) => string | undefined): string {
+/** The timeline in the lines that write it. `kindOf` tells drums from pitches, and `sends` how much of which track goes to an effect they share. */
+export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: string) => string | undefined, sends: ReturnType<typeof sendsOf> = new Map()): string {
     const tb = timebase(song);
-    const lines = [`tempo ${short(song.tempoBpm)}`];
+    const lines = [song.tempos ? `tempo ${linePoints(song.tempos).map(({ tick, bpm }) => `${placeOf(tb, tick)}=${short(bpm)}`).join(' ')}` : `tempo ${short(song.tempoBpm)}`];
     const meter = (song.timeSignature ?? [4, 4]).join('/');
     if (meter !== '4/4') lines.push(`meter ${meter}`);
     const loop = song.locations?.find((location) => location.kind === 'loop' && location.endTick !== undefined);
@@ -660,6 +690,11 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
     for (const { location, fromTick, toTick } of sectionSpans(song.locations ?? [], arrangementLengthTicks(song))) lines.push(`section ${Math.floor(fromTick / tb.ticksPerBar) + 1} ${Math.ceil(toTick / tb.ticksPerBar)} ${location.name}`);
     for (const track of song.tracks) {
         const id = songId(nameOf(track));
+        if (track.shared) {
+            const parts = [...sends.get(id) ?? []].flatMap(([from, all]) => all.map(({ node, amount, by }) => `${from} ${by ? `as ${by} turns it` : short(amount)} (${node}.amount)`));
+            lines.push(`# ${id} is an effect the tracks share, 0 to 1 of each: ${parts.join(', ') || 'nothing goes there yet'}`);
+            continue;
+        }
         lines.push(`track ${id} -> ${track.ref}${track.name && track.name.toLowerCase() !== id.toLowerCase() ? ` # ${track.name}` : ''}${track.mute ? ' # muted' : ''}`);
         if (track.gainDb) lines.push(`set ${id}.gain ${short(track.gainDb)}`);
         if (track.pan) lines.push(`set ${id}.pan ${short(track.pan)}`);

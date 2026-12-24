@@ -41,7 +41,8 @@ import { PLAYER } from './playsAtOnce';
 import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { mixesOf, wayTo } from './faderLast';
 import { holdOf, jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
-import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type Sway } from './nodeKeys';
+import { hearLines } from './hearYourself';
+import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_MIC_UNHEARD_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type Sway } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
@@ -420,7 +421,7 @@ function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
     const params = kind.plugin ? pluginFaceParams(kind, [], {}) : null;
     const drawn = faceInputs(kind, params);
     // Of the others a fresh node hides those its kind shows only once they are of use (`shownInputs.ts`); a wired one shows.
-    const more = params ? kind.in.filter((port) => isPluginParam(port) && !params.has(port.name)).length : 0;
+    const more = params ? kind.in.filter((port) => isPluginParam(kind, port) && !params.has(port.name)).length : 0;
     const sockets = kind.in.length - more - drawn.size - hiddenInputCount(kind.id, wired, kind);
     const face = kind.in.filter((port) => onGenericFace(kind, port, params));
     const dials = (inFold: boolean) => paramsHeight(face.filter((port) => isDial(port) && folded(kind.id, port.name) === inFold).length);
@@ -697,6 +698,7 @@ function projectNode(
     }
     const track = node.kind === AUDIO_IN_KIND ? trackHearing(model.patch, id) : null;
     if (track) data[CORE_MIC_TRACK_KEY] = track;
+    else if (node.kind === AUDIO_IN_KIND && hearLines(model, new Set(), id)) data[CORE_MIC_UNHEARD_KEY] = true;
     Object.assign(data, overlay.ui.get(id));
     const projected: GraphNode = {
         id,
@@ -722,7 +724,7 @@ function projectNode(
 
 /** The whole store slice for a patch and its layout, without what is shown elsewhere ({@link backstage}). */
 export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice {
-    const hidden = backstage(model.patch, model.layout);
+    const hidden = backstage(model.patch, model.layout, model.song);
     settle(model, overlay.auto, hidden);
     const nodes = new Map<string, GraphNode>();
     const driven = drivenByNode(model);
@@ -1000,7 +1002,7 @@ export function moveLines(model: CoreModel, overlay: CoreOverlay, positions: Rea
         return n === undefined ? '' : ` key=${n}`;
     };
     // A transport that is not shown gets none: its place would say that the person put it there.
-    const hidden = backstage(model.patch, model.layout);
+    const hidden = backstage(model.patch, model.layout, model.song);
     for (const [id, { kind }] of model.patch.nodes) {
         if (positions.has(id) || hasPlace(model, id) || (kind === 'ctl.transport' && hidden.has(id))) continue;
         const at = positionOf(model, overlay, id);

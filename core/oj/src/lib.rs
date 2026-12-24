@@ -682,7 +682,16 @@ pub fn render_as(
     }
     // When it ends, as in a page (`oj-render`).
     let mut course = render::course::Course::new(settings, render::BLOCK)?;
-    let program = compile(&loaded.patch, &loaded.library.specs())
+    // The song beside the patch, which its `timeline.track` nodes play.
+    let (mut song, problems) = match song {
+        Some(text) => timeline::load_text(&loaded.path, text),
+        None => timeline::load_file(&loaded.path),
+    };
+    let mut patch = std::borrow::Cow::Borrowed(&loaded.patch);
+    if let Some(track) = &settings.only {
+        oj_timeline::song::only(patch.to_mut(), &mut song, track)?;
+    }
+    let program = compile(&patch, &loaded.library.specs())
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     let nodes = program.nodes.clone();
     let hears = program.kinds.iter().any(|kind| kind == "audio.in");
@@ -692,11 +701,6 @@ pub fn render_as(
             "audio.in hears silence in a render: give it a sound with --input-file FILE.wav".into(),
         );
     }
-    // The song beside the patch, which its `timeline.track` nodes play.
-    let (song, problems) = match song {
-        Some(text) => timeline::load_text(&loaded.path, text),
-        None => timeline::load_file(&loaded.path),
-    };
     // A render of the song follows the transport its tracks follow. A song
     // that cannot be read has no length: that is why it is refused. A render
     // of seconds plays the patch without it, and says so.

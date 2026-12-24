@@ -40,11 +40,35 @@ describe('music lines', () => {
         expect(notesOf(song)).toEqual([[1920, 1920, 45, 96], [1920, 1920, 60, 96], [4800, 480, 54, 120], [5280, 480, 58, 96]]);
     });
 
+    it('say of an effect the tracks share what goes there, and write no notes on it', () => {
+        const song: Arrangement = { ...EMPTY, tracks: [{ id: 'room', ref: 'room', clips: [], shared: true }] };
+        const sends = new Map([['room', new Map([['bass', [{ node: 'bass-send', amount: 0.25 }]], ['keys', [{ node: 'keys-send', amount: 0, by: 'wave.value' }]]])]]);
+        expect(printMusic(song, false, kindOf, sends)).toContain('# room is an effect the tracks share, 0 to 1 of each: bass 0.25 (bass-send.amount), keys as wave.value turns it (keys-send.amount)');
+        expect(print(song)).toContain('# room is an effect the tracks share, 0 to 1 of each: nothing goes there yet');
+        expect(plan('notes room 1 C4', song)).toMatchObject({ refused: expect.stringContaining('plays no notes') });
+    });
+
     it('repeat a bar, name drums, and set tempo, meter and loop', () => {
         const { song, loop, then } = write('tempo 92\nmeter 3/4\ntrack beat -> drums\nnotes beat 1 x2 kick+hat hat:0.5 hat snare:1\nloop 1 2\nplay');
         expect(song).toMatchObject({ tempoBpm: 92, timeSignature: [3, 4], locations: [{ kind: 'loop', startTick: 0, endTick: 5760 }] });
         expect(notesOf(song).filter(([, , pitch]) => pitch === 36).map(([tick]) => tick)).toEqual([0, 2880]);
         expect([loop, then]).toEqual([true, { play: true }]);
+    });
+
+    it('changes the tempo along the song, and reads back as it was written', () => {
+        const bar = 3840;
+        const { song } = write('tempo 1=120 31=120 33=80');
+        expect(song).toMatchObject({ tempoBpm: 120, tempos: [{ tick: 0, bpm: 120 }, { tick: 30 * bar, bpm: 120, glide: true }, { tick: 32 * bar, bpm: 80 }] });
+        for (const line of ['tempo 1=120 31=120 33=80', 'tempo 1=90 9=90 9=140', 'tempo 1=90 5.3=100', 'tempo 1=120 5=140 5=100', 'tempo 1=60 9=120 17=120 17=90 25=70']) {
+            expect(print(write(line).song)[0]).toBe(line);
+        }
+        expect(write('tempo 1=90 9=140 steps').song.tempos).toEqual([{ tick: 0, bpm: 90 }, { tick: 8 * bar, bpm: 140 }]);
+        // The song begins at the first there is.
+        expect(write('tempo 5=100 9=50').song).toMatchObject({ tempoBpm: 100, tempos: [{ tick: 0, bpm: 100 }, { tick: 4 * bar, glide: true }, { tick: 8 * bar }] });
+        // Faster as a whole, one tempo again, and nothing that is no tempo.
+        expect(print(write('tempo 60', song).song)[0]).toBe('tempo 1=60 31=60 33=40');
+        expect(print(write('tempo 1=100', song).song)[0]).toBe('tempo 100');
+        for (const line of ['tempo 1=120 3', 'tempo 1=5', 'tempo 0=120', 'tempo 90 100', 'tempo steps']) expect(plan(line), line).toHaveProperty('refused');
     });
 
     it('gives the song its parts, and goes from one to another by name', () => {
