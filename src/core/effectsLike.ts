@@ -36,7 +36,7 @@ export function effectsAlone(model: Wired, from: string): { effects: string[]; t
     const effects: string[] = [];
     for (let at = from; ;) {
         const inputs = hears(patch, afterStrip(patch, at)).filter((input) => patch.nodes.get(splitRef(input)[0])?.kind !== SEND_KIND && isHeard(model, input));
-        const [node, port] = splitRef(inputs[0] ?? '');
+        const [node, port] = inputs.length === 1 ? splitRef(inputs[0]!) : ['', ''];
         const kind = kindOf(model, node);
         const passes = effectOf(kind);
         if (inputs.length !== 1 || passes?.in.name !== port || kind?.id === MASTER || kind?.id === LOOPER || effects.includes(node)) {

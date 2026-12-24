@@ -43,8 +43,8 @@ const choose = (storage: ProjectStorage) =>
 
 /** The page with a project open, as `startWebCore` shows it. */
 function show(storage: ProjectStorage, meta: ProjectMeta) {
-    const project: ProjectChoice = { storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [], versions: '', logBytes: 0 };
-    showProject(project, null, null, [], []);
+    const project: ProjectChoice = { storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [], steps: '' };
+    showProject(project, new Map(), []);
 }
 
 let reload: ReturnType<typeof vi.fn>;
@@ -71,7 +71,6 @@ describe('the old song, before the page opens a project', () => {
         expect(await carryOldSong(kinds, never, parts(store.storage))).toBe('opened');
         const choice = await choose(store.storage);
         expect(choice.meta?.name).toBe('Old song');
-        expect(choice.firstSummary).toBe('Imported');
         // The only project: the example was never made for this visitor, so it is in no list.
         expect((await store.storage.list()).map((p) => p.name)).toEqual(['Old song']);
         expect(reload).not.toHaveBeenCalled();
@@ -413,7 +412,7 @@ describe('two tabs', () => {
         vi.resetModules();
         const tabB = { core: await import('../webCore'), store: await import('../webProjectStore'), runtime: await import('../../coreRuntime') };
         tabB.runtime.useCoreRuntime.setState({ binding: { session: { kinds: KINDS } } as unknown as CoreGraphBinding });
-        tabB.core.showProject({ storage: store.storage, meta: first.meta!, start: { log: { patch: [], layout: [] } }, readOnly: true, recent: [], versions: '', logBytes: 0 }, null, null, [], []);
+        tabB.core.showProject({ storage: store.storage, meta: first.meta!, start: { log: { patch: [], layout: [] } }, readOnly: true, recent: [], steps: '' }, new Map(), []);
         expect(tabB.store.useWebProject.getState().oldSong).toBe(true);
         const click = tabB.store.useWebProject.getState().actions!.importOld();
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -433,8 +432,8 @@ describe('two tabs', () => {
 
 /** The page with a project open and its edits written by `writer`, as `startWebCore` shows it. */
 function showWriting(storage: ProjectStorage, meta: ProjectMeta, writer: Pick<ProjectWriter, 'flush' | 'unwritten'>) {
-    const project: ProjectChoice = { storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [], versions: '', logBytes: 0 };
-    showProject(project, writer as ProjectWriter, null, [], []);
+    const project: ProjectChoice = { storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [], steps: '' };
+    showProject(project, new Map([[meta.id, writer as ProjectWriter]]), []);
 }
 
 /** A late import held until `go()`, the page opened on the example. */
@@ -558,7 +557,7 @@ describe('the chip, while another import is making the project', () => {
         // Tab B opens now and asks whether the song waits.
         vi.resetModules();
         const tabB = { core: await import('../webCore'), store: await import('../webProjectStore') };
-        tabB.core.showProject({ storage: store.storage, meta: first.meta!, start: { log: { patch: [], layout: [] } }, readOnly: true, recent: [], versions: '', logBytes: 0 }, null, null, [], []);
+        tabB.core.showProject({ storage: store.storage, meta: first.meta!, start: { log: { patch: [], layout: [] } }, readOnly: true, recent: [], steps: '' }, new Map(), []);
         await new Promise((resolve) => setTimeout(resolve, 10));
         go();
         await vi.waitFor(() => expect(localStorage.getItem(CARRIED)).not.toBeNull());

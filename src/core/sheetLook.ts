@@ -8,7 +8,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { inDesktopCore, inWebCore } from './coreSwitch';
 import { arrangementFromSong } from './coreSong';
 import { lookAtDesktopProject, lookAtDesktopStarter } from './desktopBridge';
-import { docFromLines, type Kind } from './protocol';
+import { docFromLines, type CoreDoc, type Kind } from './protocol';
 import { CORE_KIND_KEY } from './nodeKeys';
 import { emptyOverlay, projectGraph, restingSize } from './projection';
 import { useWebProject } from './web/webProjectStore';
@@ -17,9 +17,21 @@ import type { Arrangement } from '../song/types';
 
 /** A project as it is kept: its patch, where the cards stand, and the song beside them. */
 export interface KeptSong {
+    patch: CoreDoc;
+    layout: CoreDoc;
+    song?: CoreDoc;
+}
+
+/** The same as the text of its files. */
+export interface KeptFiles {
     patch: string;
     layout: string;
     song?: string;
+}
+
+export function keptIn({ patch, layout, song }: KeptFiles): KeptSong {
+    const doc = (text: string) => docFromLines(text.split('\n'));
+    return { patch: doc(patch), layout: doc(layout), ...(song ? { song: doc(song) } : {}) };
 }
 
 /** A card where it stands, as large as it is at rest. */
@@ -33,9 +45,7 @@ export interface SongLook {
 }
 
 export function lookOf({ patch, layout, song }: KeptSong, kinds: ReadonlyMap<string, Kind>): SongLook {
-    const own = docFromLines(patch.split('\n'));
-    const kept = song ? docFromLines(song.split('\n')) : undefined;
-    const model = { kinds, patch: own, layout: docFromLines(layout.split('\n')), ...(kept ? { song: kept } : {}) };
+    const model = { kinds, patch, layout, ...(song ? { song } : {}) };
     const { nodes, connections } = projectGraph(model, emptyOverlay());
     const cards = [...nodes.values()].filter((node) => !node.parentId).map((node): CardLook => {
         const kind = (node.data as Record<string, unknown>)[CORE_KIND_KEY] as string;
@@ -44,7 +54,7 @@ export function lookOf({ patch, layout, song }: KeptSong, kinds: ReadonlyMap<str
     return {
         cards,
         cables: [...connections.values()].map(({ id, sourceNodeId, targetNodeId, type }) => ({ id, from: sourceNodeId, to: targetNodeId, sound: type === 'audio' })),
-        song: kept ? arrangementFromSong(kept, { patch: own }) : null,
+        song: song?.nodes.size ? arrangementFromSong(song, { patch }) : null,
     };
 }
 
@@ -52,10 +62,13 @@ export function lookOf({ patch, layout, song }: KeptSong, kinds: ReadonlyMap<str
 export type LookedAt = { project: string } | { example: string };
 
 async function keptOf(at: LookedAt): Promise<KeptSong | null> {
-    if (inDesktopCore()) return 'project' in at ? lookAtDesktopProject(at.project) : lookAtDesktopStarter(at.example);
+    if (inDesktopCore()) {
+        const files = await ('project' in at ? lookAtDesktopProject(at.project) : lookAtDesktopStarter(at.example));
+        return keptIn(files);
+    }
     const actions = inWebCore() ? useWebProject.getState().actions : null;
     if (!actions) return null;
-    return 'project' in at ? actions.look(at.project) : actions.lookAtExample(at.example);
+    return 'project' in at ? actions.look(at.project) : keptIn(await actions.lookAtExample(at.example));
 }
 
 const looks = new Map<string, Promise<SongLook | null>>();

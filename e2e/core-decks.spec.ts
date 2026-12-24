@@ -184,9 +184,11 @@ test('a beat gives way to a song, in time and without a gap', async ({ page }) =
 
     // Undo in the middle of a change, once it has moved the tempo.
     await pull(9);
-    await expect(rows.nth(1)).toHaveAttribute('data-deck-state', 'coming', { timeout: 30_000 });
+    // Other Decks than those undone, which can still come back.
+    const again = node(page, 'decks2').locator('[data-deck-row]');
+    await expect(again.nth(1)).toHaveAttribute('data-deck-state', 'coming', { timeout: 30_000 });
     await expect.poll(() => said(page, 'clock.bpm'), { timeout: 30_000 }).toBeGreaterThan(120.5);
-    await expect(rows.nth(1)).toHaveAttribute('data-deck-state', 'coming');
+    await expect(again.nth(1)).toHaveAttribute('data-deck-state', 'coming');
     await alone();
     // Nothing of the change that was called off comes after it.
     await page.waitForTimeout(1500);

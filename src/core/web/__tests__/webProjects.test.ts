@@ -6,9 +6,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { namedBlobs } from '../webBlobs';
-import type { Version } from '../../versions';
+import { Recipe, writeNotes, type Note } from '../../../steps/recipe';
 import { insidesText, logText, readLog, stampsOf, wholeLog } from '../webLog';
-import { KEPT_THROWN_MS, ProjectSaving, ProjectWriter, byteLength, chooseProject, exampleProjectName, forgetThrown, isUntouched, projectFromExample, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
+import { KEPT_THROWN_MS, ProjectSaving, ProjectWriter, chooseProject, exampleProjectName, forgetThrown, isUntouched, lookAtProject, projectFromExample, readStart, startText, stepsOf, type ChooseOptions, type SaveState } from '../webProjects';
 import { cleanName, isProjectId, newProjectId, type ProjectStorage } from '../webStorage';
 import { memory } from './memoryStorage';
 
@@ -58,10 +58,6 @@ describe('the log', () => {
         expect(insidesText(own)).toBe(`node group.1/s audio.sample sample=blob:${hash}:kick.wav\n`);
         expect([...namedBlobs(insidesText(own)).keys()]).toEqual([hash]);
     });
-
-    it('counts bytes as UTF-8', () => {
-        for (const text of ['', 'abc', 'é', '€', '🎹', 'a🎹é€\n']) expect(byteLength(text)).toBe(new TextEncoder().encode(text).length);
-    });
 });
 
 describe('names and ids', () => {
@@ -104,14 +100,12 @@ describe('chooseProject', () => {
     it('starts a project made from an old one from its start note, until its log holds it', async () => {
         const { storage, logs } = memory();
         const a = await storage.create('Old');
-        await storage.writeNote(a.id, 'start.json', startText({ patch: 'node out audio.out\n', layout: 'node out place x=1 y=1\n', summary: 'Imported' }));
+        await storage.writeNote(a.id, 'start.json', startText({ patch: 'node out audio.out\n', layout: 'node out place x=1 y=1\n' }));
         const choice = await chooseProject(options(storage, { remembered: () => a.id }));
         expect(choice.start).toEqual({ patch: 'node out audio.out\n', layout: 'node out place x=1 y=1\n', lenient: true });
-        expect(choice.firstSummary).toBe('Imported');
         logs.set(a.id, 'p 1@x node out audio.out\n');
         const again = await chooseProject(options(storage, { remembered: () => a.id }));
         expect(again.start).toEqual({ log: { patch: ['1@x node out audio.out'], layout: [] } });
-        expect(again.firstSummary).toBeUndefined();
     });
 
     it('makes a project of an example that starts from its patch, with the bytes it names', async () => {
@@ -123,7 +117,6 @@ describe('chooseProject', () => {
         expect(blobsOf(meta.id).get('a'.repeat(64))).toEqual(bytes);
         const choice = await chooseProject(options(storage, { remembered: () => meta.id }));
         expect(choice.start).toEqual({ patch: 'node smp audio.sampler\n', layout: 'node smp place x=0 y=0\n', song: 'node song song\n', lenient: true });
-        expect(choice.firstSummary).toBe('New');
         expect(exampleProjectName('loop-station', [])).toBe('Loop station');
     });
 
@@ -131,10 +124,9 @@ describe('chooseProject', () => {
         expect(readStart('')).toBeNull();
         expect(readStart('{"patch":1}')).toBeNull();
         expect(readStart('not json')).toBeNull();
-        expect(readStart(startText({ patch: '', layout: '', summary: 'x'.repeat(99) }))?.summary).toHaveLength(40);
         // Of the groups, only requests that make them.
         const groups = ['group group.1 g a b', 'layout set g.x 4', 'own load', 'group group.2 h\nload'];
-        expect(readStart(startText({ patch: '', layout: '', summary: 'Imported', groups }))?.groups).toEqual(groups.slice(0, 2));
+        expect(readStart(startText({ patch: '', layout: '', groups }))?.groups).toEqual(groups.slice(0, 2));
     });
 
     it('makes a first project of the example, and remembers it', async () => {
@@ -147,18 +139,42 @@ describe('chooseProject', () => {
         expect(metas.size).toBe(1);
     });
 
-    it('opens the remembered project from its log and versions, the others listed', async () => {
-        const { storage, logs, versions } = memory();
+    it('opens the remembered project from its log and steps, the others listed', async () => {
+        const { storage, logs, steps } = memory();
         const a = await storage.create('A');
         const b = await storage.create('B');
         logs.set(a.id, 'p 1@x node out audio.out\nl 2@x node out place x=1 y=1\np 3@x set ou');
-        versions.set(a.id, '{"v":1,"versions":[]}');
+        steps.set(a.id, '{"k":"base"}\n');
         const choice = await chooseProject(options(storage, { remembered: () => a.id }));
         expect(choice.meta?.id).toBe(a.id);
         expect(choice.start.log).toEqual({ patch: ['1@x node out audio.out'], layout: ['2@x node out place x=1 y=1'] });
-        expect(choice.versions).toBe('{"v":1,"versions":[]}');
-        expect(choice.logBytes).toBe(logs.get(a.id)!.length);
+        expect(choice.steps).toBe('{"k":"base"}\n');
         expect(choice.recent.map((p) => p.id)).toEqual([b.id]);
+    });
+
+    it('makes the versions kept before there were steps the first ones, once', async () => {
+        const { storage, logs, steps, versions } = memory();
+        const a = await storage.create('A');
+        logs.set(a.id, 'p 1@x node out audio.out\n');
+        const version = (id: string, summary: string, patch: string) => ({ id, time: 1, why: 'edit', summary, more: 0, patch, layout: '', at: 0 });
+        versions.set(a.id, JSON.stringify({ v: 1, versions: [version('a', 'New', ''), version('b', 'Add Out', 'node out audio.out\n')] }));
+        const choice = await chooseProject(options(storage, { remembered: () => a.id }));
+        expect(choice.steps).toContain('"says":"Add Out"');
+        expect(steps.get(a.id)).toBe(choice.steps);
+        const again = await chooseProject(options(storage, { remembered: () => a.id }));
+        expect(again.steps).toBe(choice.steps);
+    });
+
+    it('opens a project whose steps cannot be read or kept, without them', async () => {
+        const { storage, logs, versions } = memory();
+        const a = await storage.create('A');
+        logs.set(a.id, 'p 1@x node out audio.out\n');
+        versions.set(a.id, JSON.stringify({ v: 1, versions: [{ id: 'a', time: 1, summary: 'New', patch: '', layout: '' }] }));
+        const full = { ...storage, appendSteps: async () => { throw new Error('no room'); } };
+        const choice = await chooseProject(options(full, { remembered: () => a.id }));
+        expect([choice.meta?.id, choice.steps, choice.start.log?.patch]).toEqual([a.id, null, ['1@x node out audio.out']]);
+        // The next time there is room the versions are its first steps after all.
+        expect((await chooseProject(options(storage, { remembered: () => a.id }))).steps).toContain('"k":"base"');
     });
 
     it('drops a torn last line, then writes what a tab that went left unwritten', async () => {
@@ -166,10 +182,20 @@ describe('chooseProject', () => {
         const a = await storage.create('A');
         logs.set(a.id, 'p 1@x node out audio.out\np 2@x set ou');
         const unspilled: string[] = [];
-        const choice = await chooseProject(options(storage, { spilled: () => 'p 3@x set out.level 1\n', unspill: (id) => unspilled.push(id) }));
+        const choice = await chooseProject(options(storage, { spilled: (id) => (id === a.id ? 'p 3@x set out.level 1\n' : null), unspill: (id) => unspilled.push(id) }));
         expect(logs.get(a.id)).toBe('p 1@x node out audio.out\np 3@x set out.level 1\n');
         expect(choice.start.log?.patch).toEqual(['1@x node out audio.out', '3@x set out.level 1']);
         expect(unspilled).toEqual([a.id]);
+    });
+
+    it('goes on a line of its own after a step cut short', async () => {
+        const { storage, logs, steps } = memory();
+        const a = await storage.create('A');
+        logs.set(a.id, 'p 1@x node out audio.out\n');
+        steps.set(a.id, '{"k":"base"}\n{"k":"st');
+        const choice = await chooseProject(options(storage, { spilled: (id) => (id === stepsOf(a.id) ? '{"k":"at"}\n' : null) }));
+        expect(choice.steps).toBe('{"k":"base"}\n{"k":"st\n{"k":"at"}\n');
+        expect(steps.get(a.id)).toBe(choice.steps);
     });
 
     it('leaves what a tab left unwritten to the tab that holds the project', async () => {
@@ -208,7 +234,6 @@ describe('ProjectWriter', () => {
         await writer.drained();
         expect(logs.get(meta.id)).toBe('p 1@p set a.b 1\nl 2@p node a place x=1 y=1\np 3@p set a.b 3\n');
         expect(said[said.length - 1]).toBe('saved');
-        expect(writer.accepted).toBe(byteLength(logs.get(meta.id)!));
     });
 
     it('keeps what a failed write held and writes it, in order and with no gap, with the next edit', async () => {
@@ -261,7 +286,7 @@ describe('the save state of a project', () => {
         saving.set('blobs', 'unsaved', 'the disk is full');
         saving.set('log', 'saving');
         saving.set('log', 'saved');
-        saving.set('versions', 'saved');
+        saving.set('steps', 'saved');
         expect(said).toEqual([
             ['unsaved', 'the disk is full'],
             ['unsaved', 'the disk is full'],
@@ -273,9 +298,9 @@ describe('the save state of a project', () => {
         expect(said[said.length - 1]).toEqual(['saving', undefined]);
         saving.set('log', 'saved');
         expect(said[said.length - 1]).toEqual(['saved', undefined]);
-        saving.set('versions', 'unsaved', 'no room for versions');
+        saving.set('steps', 'unsaved', 'no room for steps');
         saving.set('log', 'saved');
-        expect(said[said.length - 1]).toEqual(['unsaved', 'no room for versions']);
+        expect(said[said.length - 1]).toEqual(['unsaved', 'no room for steps']);
     });
 });
 
@@ -300,20 +325,44 @@ describe('a project that was thrown away', () => {
     });
 });
 
-describe('a new project that was only looked at', () => {
+describe('a project that is not open', () => {
     const hash = 'a'.repeat(64);
-    const first: Version = { id: 'v1', time: 1, why: 'open', summary: 'New', patch: `node s audio.sample sample=blob:${hash}:kick.wav\n`, layout: '', at: 0, more: 0 };
+    const patch = `node s audio.sample sample=blob:${hash}:kick.wav`;
+    const start = { patch, layout: 'node s place x=1 y=2' };
+    const step = (id: number, line: string, more: { quiet?: true } = {}): Note => ({ k: 'step', id, t: id, says: 'Move Kick', lines: [line], ...more });
+    const by = (...notes: Note[]) => {
+        const recipe = new Recipe();
+        for (const note of notes) recipe.add(note);
+        return recipe;
+    };
 
-    it('is untouched as long as it is as it was made', async () => {
+    it('is untouched as long as it is as it was made of an example', async () => {
         const { storage } = memory();
         const meta = await storage.create('Beat', (id) => storage.writeBlob(id, hash, new Uint8Array(1)));
-        expect(await isUntouched(storage, meta, [first])).toBe(true);
-        expect(await isUntouched(storage, meta, [first, { ...first, id: 'v2', why: 'edit', summary: 'Moved Keys' }])).toBe(false);
-        expect(await isUntouched(storage, meta, [{ ...first, name: 'the good one' }])).toBe(false);
-        expect(await isUntouched(storage, meta, [{ ...first, summary: 'Rain' }])).toBe(false);
-        expect(await isUntouched(storage, await storage.rename(meta, 'Beat'), [first])).toBe(false);
+        // One that was brought in is a person's own.
+        await storage.writeNote(meta.id, 'start.json', startText(start));
+        expect(await isUntouched(storage, meta, by())).toBe(false);
+        await storage.writeNote(meta.id, 'start.json', startText({ ...start, example: true }));
+        expect(await isUntouched(storage, meta, by())).toBe(true);
+        const base: Note = { k: 'base', t: 1, lines: [patch] };
+        expect(await isUntouched(storage, meta, by(base, step(1, 'layout set s.x 3', { quiet: true })))).toBe(true);
+        expect(await isUntouched(storage, meta, by(base, step(1, 'layout set s.x 3')))).toBe(false);
+        expect(await isUntouched(storage, meta, by(base, { k: 'name', id: 0, name: 'the good one' }))).toBe(false);
+        expect(await isUntouched(storage, await storage.rename(meta, 'Beat'), by())).toBe(false);
         // What a looper recorded is a sound of the project, in no line of it.
         await storage.writeBlob(meta.id, 'b'.repeat(64), new Uint8Array(1));
-        expect(await isUntouched(storage, meta, [first])).toBe(false);
+        expect(await isUntouched(storage, meta, by())).toBe(false);
+    });
+
+    it('is drawn as it was left: from its steps, else from what it was made of', async () => {
+        const { storage } = memory();
+        const meta = await storage.create('Beat');
+        const x = async () => (await lookAtProject(storage, meta.id))?.layout.nodes.get('s')?.sets.get('x');
+        expect(await lookAtProject(storage, meta.id)).toBeNull();
+        await storage.writeNote(meta.id, 'start.json', startText(start));
+        expect(await x()).toBe('1');
+        const notes: Note[] = [{ k: 'base', t: 1, lines: [patch, 'layout node s place x=1 y=2'] }, step(1, 'layout set s.x 3'), step(2, 'layout set s.x 9'), { k: 'off', ids: [2] }];
+        await storage.appendSteps(meta.id, `${writeNotes(notes, 1).join('\n')}\n`);
+        expect(await x()).toBe('3');
     });
 });

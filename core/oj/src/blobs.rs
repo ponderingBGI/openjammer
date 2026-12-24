@@ -392,6 +392,8 @@ pub fn used(path: &Path, patch: &Patch) -> Result<BTreeSet<[u8; 32]>, String> {
     // The files the history's results were made from: going back to a
     // result sets a `picture.file` to one of them again.
     all.extend(crate::history::sources(path)?);
+    // An earlier moment of the project may be gone back to at any time.
+    all.extend(crate::steps::blobs(path)?);
     let file = crate::sync::log_file(path);
     let log = match std::fs::read_to_string(&file) {
         Ok(log) => log,

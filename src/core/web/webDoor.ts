@@ -74,9 +74,6 @@ export const TOLD_HZ = 10;
 /** What a project open in another tab answers to an edit. */
 export const READ_ONLY = 'read only: this project is open in another tab';
 
-/** What a step back answers while the song records, or a pass it recorded is still open. */
-export const RECORDING = 'recording: stop recording first';
-
 /** How a hub keeps its project. */
 export interface HubOptions {
     /** The project is open in another tab: every edit is refused. */
@@ -85,8 +82,6 @@ export interface HubOptions {
     keep?: (stamped: Stamped) => void;
     /** Runs after each edit taken. */
     edited?: () => void;
-    /** Runs before an edit of the patch that takes something away (a node deleted, a kind changed). */
-    before?: () => void;
     /**
      * Answers the requests about blobs (`blobs`, `keep`, `blob`, `fetch`)
      * away from the audio thread (`webBlobs.ts`), `pixels` of a picture
@@ -123,6 +118,9 @@ const ASIDE = /^(blobs|keep|blob|fetch|song\s+sound)(\s|$)/;
 /** What was found in a song, asked of the page's {@link SongReader}. */
 export const WAVE = /^wave\s/;
 
+/** The steps of the project, which the page keeps (`webSteps.ts`). */
+export const STEPS = /^steps(\s|$)/;
+
 /** The page opens its sound input itself (`webInputs.ts`): which one, as `quoteDevice` wrote it. */
 export const INPUT = /^audio\s+input\s+(.+)$/;
 
@@ -142,9 +140,6 @@ export function lackingOf(engine: Engine): { lacking: string[]; sounds: string[]
     const missing = engine.say('missing');
     return { lacking: missingIn(missing, 'blob'), sounds: missingIn(missing, 'sound'), songs: missingIn(missing, 'wave') };
 }
-
-/** An edit that takes something away, in the patch or inside a group, which the version history keeps the project from before. */
-const DESTRUCTIVE = /^(inside \S+ )?(del|kind|remove) /;
 
 /** The patch, its layout, its song and the project's own kinds as text the engine loads: its `is`, `at` and `own` lines with their word taken off. */
 export function snapshotOf(engine: Engine): { patch: string; layout: string; song: string; own: string } {
@@ -304,27 +299,12 @@ export class WebHub {
         // A pass of another transport ends in a block after the stop: asked for until it is in the song.
         const pending = lines.some((l) => l.startsWith('pending '));
         if (this.stopping && !pending) this.recording = this.stopping = false;
-        if (ops.length) this.landed = true;
         return pending;
     }
 
-    /** Whether a take went into the song since the last snapshot was asked for: that snapshot does not hold it. */
-    private landed = false;
-
-    /**
-     * Put what the armed tracks recorded into the song now, so a snapshot
-     * taken next holds it. `kept` is false for a snapshot no version keeps
-     * (a render's): a take that went in is then still in no version.
-     */
-    settle(kept = true): void {
+    /** Put what the armed tracks recorded into the song now, so a snapshot taken next holds it. */
+    settle(): void {
         this.collectTakes();
-        if (kept) this.landed = false;
-    }
-
-    /** Whether the song records, or a pass it recorded is still open; what ended goes into the song first. */
-    private taking(): boolean {
-        const { lines } = body(this.engine.say('record'));
-        return lines.some((l) => l.startsWith('record on')) || this.collectTakes();
     }
 
     /** What the nodes said that the page's other engine runs, for every client. */
@@ -374,7 +354,7 @@ export class WebHub {
             client.send(refusal('a request is one line, with no carriage return inside it'));
             return;
         }
-        if (this.options.aside && (ASIDE.test(request) || INPUT.test(request) || WAVE.test(request))) {
+        if (this.options.aside && (ASIDE.test(request) || INPUT.test(request) || WAVE.test(request) || STEPS.test(request))) {
             this.answerAside(client, request, this.options.aside);
             return;
         }
@@ -547,7 +527,6 @@ export class WebHub {
      */
     private edit(line: string, layout: boolean): string {
         if (this.options.readOnly) return refusal(READ_ONLY);
-        if (!layout && DESTRUCTIVE.test(line)) this.options.before?.();
         const { lines, ok } = body(this.engine.say(line));
         if (!ok) return [...lines, 'refused'].join('\n');
         const head = layout ? 'layout' : 'op';
@@ -585,7 +564,6 @@ export class WebHub {
      */
     private regroup(line: string): string {
         if (this.options.readOnly) return refusal(READ_ONLY);
-        if (DESTRUCTIVE.test(line)) this.options.before?.();
         const { lines, ok } = body(this.engine.say(line));
         if (!ok) return [...lines, 'refused'].join('\n');
         for (const said of lines) if (!isStamp(said) && GROUPED.test(said)) this.tellAll(said);
@@ -602,7 +580,6 @@ export class WebHub {
     private edits(line: string): string {
         if (this.options.readOnly) return refusal(READ_ONLY);
         const ops = splitOps(line.replace(/^ops\s*/, ''));
-        if (ops.some((op) => DESTRUCTIVE.test(op))) this.options.before?.();
         const { lines, ok } = body(this.engine.say(line));
         if (!ok) return [...lines, 'refused'].join('\n');
         this.tellAll(lines.filter((l) => !isStamp(l) && GROUPED.test(l)).join('\n'));
@@ -706,45 +683,6 @@ export class WebHub {
         for (const said of lines) if (said.startsWith('layout ') && !isStamp(said)) this.tellAll(said);
         this.took(lines);
         return 'ok';
-    }
-
-    /**
-     * Put the patch, its layout, its song and the groups it uses back as a
-     * version holds them, as one edit: the engine stamps what changed, and
-     * every client is told to read the patch again (`reloaded`). A group the
-     * version does not know stays among the kinds, as `ungroup` leaves it. Returns why it could not, or null: refused
-     * while the song records, a pass it recorded is still open, or one went
-     * into the song after the last snapshot was asked for.
-     */
-    restore(patch: string, layout: string, song = '', own = ''): string | null {
-        if (this.options.readOnly) return READ_ONLY;
-        // A pass still open would go into the song put back, as notes it never had;
-        // one that went in after the last snapshot is in no version yet, so the step back is asked again.
-        if (this.taking() || this.landed) return RECORDING;
-        // The groups before the nodes of them, and as they were again when the patch does not load.
-        const held = own ? snapshotOf(this.engine).own : '';
-        const grouped = own ? body(this.engine.say(`own load\n${own}`)).lines : [];
-        const loaded = this.engine.say(`load\n${patch}`);
-        const lines = loaded.split('\n');
-        if (lines[lines.length - 1] !== 'ok') {
-            // Nothing of the step stays, so there is nothing to keep either.
-            if (own) this.engine.say(`own only\n${held ?? ''}`);
-            return lines.filter((l) => l.startsWith('why ')).map((l) => l.slice(4)).join('; ') || 'the engine refused it';
-        }
-        lines.push(...grouped);
-        const placed = this.engine.say(`layout load\n${layout}`).split('\n');
-        // A layout that no longer fits is left as it is: the canvas places what has no place.
-        if (placed[placed.length - 1] === 'ok') lines.push(...placed);
-        // The song as the version holds it; what changed is kept as ops of the song.
-        const sung = body(this.engine.say(`song load\n${song}`));
-        const ops = sung.ok ? sung.lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length)) : [];
-        this.took(lines, ops);
-        this.lookForLacking();
-        // The kinds are read again before the nodes of them.
-        for (const said of grouped) if (said.startsWith('kinds changed ')) this.tellAll(said);
-        this.tellAll('reloaded');
-        if (ops.length) this.tellAll('song reloaded');
-        return null;
     }
 
     /** An edit was taken: its stamps go to be kept, and whoever follows edits hears of it. */

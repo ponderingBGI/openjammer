@@ -8,15 +8,21 @@ import { create } from 'zustand';
 
 interface CoreLibraryPanelState {
     open: boolean;
+    /** The list of songs it shows (`listStore`), or null for everything. */
+    list: string | null;
     show: () => void;
     close: () => void;
     toggle: () => void;
+    /** Show a list, or everything, and open the library for it. */
+    showList: (id: string | null) => void;
 }
 
 /** The core library panel's open state. */
 export const useCoreLibraryPanel = create<CoreLibraryPanelState>((set) => ({
     open: false,
+    list: null,
     show: () => set({ open: true }),
     close: () => set({ open: false }),
     toggle: () => set((state) => ({ open: !state.open })),
+    showList: (list) => set({ open: true, list }),
 }));
