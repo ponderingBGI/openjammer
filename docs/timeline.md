@@ -103,8 +103,14 @@ begins the song, and a file that is no sound goes to the canvas as its card.
 **A loop goes with the song** (`src/song/loopTempo.ts`). A sound of up to a minute that is whole bars
 long, at the tempo in its name or the one the engine hears in it, lands on its bars and follows the
 song's tempo in its own key; in a song with nothing in it yet, the song takes the loop's tempo. The ring
-on a clip gives any sound its own speed back, or lets it follow: a take from the tempo it was played
-to. What was sung or played here is as it was played until then.
+on a clip gives any sound its own speed back, or lets it follow, from the tempo the song has now.
+
+**A take goes with the song too**, when it was played to something: the click, a sequencer on the
+canvas, or a clip on another track that goes with the tempo itself (`playedTo` in the same file). It
+remembers the tempo it was played to, also when it is kept only later, sounds exactly as it was played at
+it, and keeps its place on the beat when the song gets another. What was played with nothing to keep
+time, or while the tempo moved, keeps its own speed. So do free takes played one over the other: they
+stay together, and the song can be given their tempo afterwards.
 
 **A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
 go like a sound, on a bar line unless another grid was chosen; a file of several parts let go on
@@ -757,8 +763,11 @@ what is chosen afterwards.
 
 **Below the last lane** a clip, or a copy of one, gets a track of its own, which rolls out under the hand
 before it lets go (`LanesToBe`). It sounds as it did: the track brings a copy of its instrument as it is
-set now, turned by what turns that one, and is heard where the track it comes from is, behind the same
-effects (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`). Clips of several tracks get one each.
+set now, turned by what turns that one, and is heard where the track it comes from is, behind effects of
+its own, set and turned alike (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`,
+`src/core/effectsLike.ts`), as is a track doubled with **Ctrl/Cmd+D**: the two are two channels, and the
+fader of one moves nothing of the other. What more than one sound goes through stays shared, and as much
+of the new track goes to the effects that tracks share. Clips of several tracks get one each.
 
 **At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
 timeline along for as long as it is held there: a clip, a note, a frame, a stretch of time,
