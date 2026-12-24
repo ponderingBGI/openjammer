@@ -152,6 +152,11 @@ over the paper, until a word is typed.
   the canvas goes back to where it stood (`cardRoom.ts`). `.is-room` in `NodeShell.css` lays out any
   card made of a face and a fold; a kind does nothing for it. A MIDI device keeps its own drawing and
   only comes close.
+- **Another instrument is chosen in there, by its picture.** A press on the name brings the card close,
+  and small pictures of all it could be take the place of the dials (`CoreVoicePicker.tsx`). One that is
+  pressed says how it sounds with a short note (`src/core/tryOut.ts`), which is not kept in the timeline;
+  while the song plays or a key is held, that is what it is heard by. The pictures stay until the name
+  is pressed again, with `Escape`, or with the way out.
 - **It never makes you wait.** The level you go to is live at once: only the one you leave is a
   still picture (`[data-ghost]`, `inert`). Turning round half way takes the speed along. A pinch
   holds the way in the hand, and let go early it falls back.
