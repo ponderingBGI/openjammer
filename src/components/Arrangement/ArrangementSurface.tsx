@@ -36,7 +36,7 @@ import { HINTS } from '../../hints';
 import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
-import { DragGhostLayer } from './DragGhost';
+import { DragGhostLayer, LanesToBe } from './DragGhost';
 import { Seam, type Opening } from './Seam';
 import { AUTOMATION_LANE_HEIGHT } from './automationLine';
 import { chosenSpans } from '../PianoRoll/actions';
@@ -416,6 +416,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                     <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(topLane), height: lanesEnd }}>
                         {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} />)}
                         {more.map(({ lane, track }, at) => <TrackLaneView key={lane.instrument} track={track} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={LANE_HEIGHT} openHeight={openHeight} blank lane={lane} />)}
+                        <LanesToBe top={lanesEnd} />
                         <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />
                     </div>
                 </div>

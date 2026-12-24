@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, type CSSProperties } from 'react';
-import type { Arrangement } from '../../song/types';
+import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { LANE_HEIGHT } from '../../store/trackLaneViewStore';
 import { clipName } from '../../song/clipName';
 import { formatBarBeat, timebase, type Timebase } from '../../song/time';
 import { CLIP_NAME_HEIGHT, NAMED_LANE, partInSight } from './geometry';
@@ -55,6 +56,14 @@ function locateClip(arrangement: Arrangement | null, clipId: string | undefined)
  * pane rather than cropped.
  */
 interface FieldBounds { left: number; top: number; right: number; bottom: number }
+
+const NONE: readonly ArrangementTrack[] = [];
+
+/** The lanes a clip gets when it is let go below them all, in the colours they will wear. */
+export function LanesToBe({ top }: { top: number }) {
+    const below = useEditingContextStore((state) => state.clipDragPreview?.below ?? NONE);
+    return below.map((track, at) => <div key={track.id} className="arrangement-lane-to-be" aria-hidden="true" style={{ '--track-tint': trackTint(track), top: top + at * LANE_HEIGHT, height: LANE_HEIGHT } as CSSProperties} />);
+}
 
 export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
     const preview = useEditingContextStore((state) => state.clipDragPreview);
