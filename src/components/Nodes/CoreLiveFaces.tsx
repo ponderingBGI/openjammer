@@ -189,9 +189,18 @@ function RowChoice({ node, rows }: { node: string; rows: string }) {
     })}</>;
 }
 
-/** The number that switches a keyboard on, nudged by each letter played while none is on. */
+/** How long the letters stay on the keys of a keyboard that is off, after one was pressed. */
+const ASKED = 2400;
+
+/**
+ * A letter played while no keyboard is on: the number that switches one on
+ * goes down by itself, and for a moment the letters stand on the keys they
+ * would play (`asked`).
+ */
 function useNudge() {
     const button = useRef<HTMLButtonElement>(null);
+    const [asked, setAsked] = useState(false);
+    const over = useRef<ReturnType<typeof setTimeout>>(undefined);
     const missed = useCoreKeys((state) => state.missed);
     const seen = useRef(missed);
     useEffect(() => {
@@ -200,12 +209,17 @@ function useNudge() {
         seen.current = missed;
         if (!more) return;
         const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const on = { background: 'var(--accent-primary)', color: 'var(--text-on-accent)' };
         button.current?.animate?.(
-            still ? [{ opacity: 1 }, { opacity: 0.4, offset: 0.3 }, { opacity: 1 }] : [{ scale: 1 }, { scale: 1.3, offset: 0.3 }, { scale: 1 }],
-            { duration: 260, easing: 'ease-out' },
+            [{}, { ...on, offset: 0.25, ...(!still && { scale: 0.86 }) }, { ...on, offset: 0.6, ...(!still && { scale: 1.12 }) }, {}],
+            { duration: 620, easing: 'ease-out' },
         );
+        setAsked(true);
+        clearTimeout(over.current);
+        over.current = setTimeout(() => setAsked(false), ASKED);
     }, [missed]);
-    return button;
+    useEffect(() => () => clearTimeout(over.current), []);
+    return { button, asked };
 }
 
 /**
@@ -223,7 +237,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     /** The letters stand on the drums it hits. */
     const onDrums = useCoreKeys((state) => state.drums.has(node.id));
     const device = useDeviceFace(node);
-    const nudged = useNudge();
+    const { button, asked } = useNudge();
     const keyboard = kind === 'keys.in';
     // A page has to ask for the devices once; where that was allowed, or on the desktop, there is nothing to press.
     const ask = (access === 'unasked' || access === 'refused') && <Button variant="secondary" onClick={() => void openWebMidi()} {...HINTS.allowMidi}>MIDI</Button>;
@@ -233,7 +247,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         {keyboard && <div className="core-play__bar">
             <Button
-                ref={nudged}
+                ref={button}
                 variant={live ? 'primary' : 'secondary'}
                 aria-pressed={live}
                 aria-label={`Play ${node.id} with the keys of the computer`}
@@ -246,7 +260,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
         </div>}
         {keyboard && <NodeFold><div className="core-play__bar"><RowChoice node={node.id} rows={rows} /></div></NodeFold>}
         {!keyboard && (ask || none) && <div className="core-play__bar">{ask || none}</div>}
-        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} rows={rows} /> : <Piano node={node.id} live={live && !onDrums} />}
+        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} rows={rows} /> : <Piano node={node.id} live={live && !onDrums} asked={asked && !live && !onDrums} />}
     </div>;
 }
 
