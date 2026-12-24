@@ -5,7 +5,7 @@
  * is shown is what happens (`e2e/core-shown.spec.ts` does each with the mouse).
  */
 
-import { cablePath, type CablePoint } from '@openjammer/oj-ui';
+import { cableHang, cablePath, type CablePoint } from '@openjammer/oj-ui';
 import { keysNow, modeNode, useCoreKeys } from '../../core/coreKeys';
 import { useGraphStore } from '../../store/graphStore';
 import { landsFrom } from '../Nodes/landing';
@@ -34,6 +34,8 @@ export interface Shown {
     press?: 'twice' | 'long';
     /** What the cable carries that it pulls along its way. */
     cable?: string;
+    /** This one comes out of its input with the hand: how it hangs before, when it is taken, and after. */
+    loose?: { cable: string; plugged: string; taken: string; pulled: string };
     /** This goes along with the hand. */
     carries?: HTMLElement;
     /** This turns with the hand, one way or the other. */
@@ -90,6 +92,22 @@ function wire(socket: HTMLElement): Shown[] {
     });
     const goal = goals.sort((a, b) => a.far - b.far)[0];
     return goal ? [{ says: 'shownWire', at, to: goal.to, way: cablePath(at, goal.to), cable: portType }] : [];
+}
+
+/** A cable that is taken anywhere, and hangs from the hand by its output then. */
+function pullOut(cable: Element, at: Point): Shown[] {
+    // Onto the free paper: let go on a card it could go in again.
+    const goals = [24, -24, 0].map((aside) => ({ x: at.x + aside, y: at.y + PULL }));
+    const to = goals.find(({ x, y }) => !document.elementFromPoint(x, y)?.closest('[data-canvas-node-root]')) ?? goals[0]!;
+    const line = cable.querySelector<SVGPathElement>('.oj-cable__hit');
+    const screen = line?.getScreenCTM?.();
+    const kind = /oj-cable--(\w+)/.exec(cable.querySelector('.oj-cable')?.getAttribute('class') ?? '')?.[1];
+    if (!line || !screen || !kind) return [{ says: 'shownOut', at, to }];
+    const [out, into] = [0, line.getTotalLength()].map((along) => line.getPointAtLength(along).matrixTransform(screen));
+    // One curve each, so that the one turns into the other.
+    const from = { x: out!.x, y: out!.y };
+    const hangs = (end: Point) => cablePath(from, end, { ...cableHang(from, end), along: undefined });
+    return [{ says: 'shownOut', at, to, loose: { cable: kind, plugged: hangs({ x: into!.x, y: into!.y }), taken: hangs(at), pulled: hangs(to) } }];
 }
 
 /** A dial, a fader, a line: along the way it moves, and back into its range from either end. */
@@ -206,7 +224,7 @@ const THINGS: ReadonlyArray<readonly [selector: string, shows: (element: HTMLEle
     }],
     ['.oj-dock-edge__grip', dock],
     ['[data-core-key]', (element) => keys(element.closest<HTMLElement>('[data-canvas-node-root]')!, element)],
-    ['[data-cable]', (_, pointer) => [{ says: 'shownOut', at: pointer, to: { x: pointer.x + 24, y: pointer.y + PULL } }]],
+    ['[data-cable]', pullOut],
     ['button, input, select, textarea, a', () => []],
     ['[data-canvas-node-root]', (element, pointer) => [...keys(element, null), ...card(element, pointer)]],
     ['.node-canvas', (_, pointer) => [{ says: 'shownAdd', at: pointer, press: 'twice', brings: pointer }]],

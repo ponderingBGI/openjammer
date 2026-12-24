@@ -74,6 +74,19 @@ describe('what the hand shows', () => {
         expect(shows('#it')).toMatchObject([{ says: 'shownLevel', at: AT, to: { x: 100, y: 78 } }]);
     });
 
+    it('pulls a cable out of its input onto free paper, and it hangs from the hand by its output', () => {
+        stand('<svg><g data-cable="out.audio" id="it"><path class="oj-cable__hit"></path><path class="oj-cable oj-cable--audio"></path></g></svg><div data-canvas-node-root="out"></div>');
+        const line = document.querySelector('.oj-cable__hit')!;
+        // On the screen it is twice as large as in the canvas.
+        const point = (x: number) => ({ matrixTransform: () => ({ x: x * 2, y: 40 }) });
+        Object.assign(line, { getScreenCTM: () => ({}), getTotalLength: () => 100, getPointAtLength: (along: number) => point(along) });
+        document.elementFromPoint = (x) => document.querySelector(x > 100 ? '[data-canvas-node-root]' : 'svg');
+        const [out] = shows('#it');
+        expect(out).toMatchObject({ says: 'shownOut', at: AT, to: { x: 76, y: 132 }, loose: { cable: 'audio' } });
+        const ends = [out!.loose!.plugged, out!.loose!.taken, out!.loose!.pulled].map((way) => [/^M 0 40 C /.test(way), way.split(', ').at(-1)]);
+        expect(ends).toEqual([[true, '200 40'], [true, '100 60'], [true, '76 132']]);
+    });
+
     it('shows on empty paper that two presses bring something', () => {
         stand('<div class="node-canvas"><div id="it"></div></div>');
         expect(shows('#it')).toEqual([{ says: 'shownAdd', at: AT, press: 'twice', brings: AT }]);

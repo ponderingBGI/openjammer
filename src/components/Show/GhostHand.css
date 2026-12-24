@@ -84,6 +84,11 @@
     animation: oj-shown-cable var(--shown-time) linear both;
 }
 
+.oj-shown__loose {
+    stroke-width: 2.5px;
+    animation: oj-shown-loose var(--shown-time) linear both;
+}
+
 .oj-shown__carries {
     animation-name: oj-shown-carry;
 }
@@ -212,6 +217,15 @@
     0%, 20% { stroke-dashoffset: 1; opacity: 1; animation-timing-function: var(--shown-pull); }
     62%, 84% { stroke-dashoffset: 0; opacity: 1; }
     100% { stroke-dashoffset: 0; opacity: 0; }
+}
+
+/* It comes out of its input to the hand that presses, and hangs from it then. */
+@keyframes oj-shown-loose {
+    0%, 13% { d: var(--shown-plugged); opacity: 0; }
+    14% { d: var(--shown-plugged); opacity: 1; animation-timing-function: ease-in; }
+    20% { d: var(--shown-taken); opacity: 1; animation-timing-function: var(--shown-pull); }
+    62%, 80% { d: var(--shown-pulled); opacity: 1; }
+    100% { d: var(--shown-pulled); opacity: 0; }
 }
 
 @keyframes oj-shown-carry {

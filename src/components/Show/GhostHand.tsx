@@ -55,7 +55,7 @@ function into({ card, room }: NonNullable<Shown['opens']>): CSSProperties {
 
 /** One gesture, once. */
 function Drawing({ shown }: { shown: Shown }) {
-    const { at, to, key, press, opens, turns, brings } = shown;
+    const { at, to, key, press, opens, turns, brings, loose } = shown;
     const way = shown.way ?? (at && `M ${at.x} ${at.y} L ${to?.x ?? at.x} ${to?.y ?? at.y}`);
     const by = { '--shown-time': `${TURN_MS}ms`, '--shown-x': `${at && to ? to.x - at.x : 0}px`, '--shown-y': `${at && to ? to.y - at.y : 0}px` } as CSSProperties;
     return (
@@ -70,6 +70,13 @@ function Drawing({ shown }: { shown: Shown }) {
             {turns && <Twin of={turns.dial} className="oj-shown__turns" style={{ '--shown-by': `${turns.by * 60}deg` } as CSSProperties} />}
             {brings && <div className="oj-shown__brings" style={{ left: brings.x, top: brings.y }}>{Array.from({ length: THINGS }, (_, i) => <span key={i} />)}</div>}
             {shown.cable && <svg><path className={`oj-shown__cable oj-cable oj-cable--${shown.cable}`} d={way} pathLength={1} /></svg>}
+            {loose && (
+                <svg><path
+                    className={`oj-shown__loose oj-cable oj-cable--${loose.cable}`}
+                    d={loose.pulled}
+                    style={{ '--shown-plugged': `path("${loose.plugged}")`, '--shown-taken': `path("${loose.taken}")`, '--shown-pulled': `path("${loose.pulled}")` } as CSSProperties}
+                /></svg>
+            )}
             {key && <Kbd className="oj-shown__key" style={{ left: key.on.x + key.on.width / 2, top: key.on.y + key.on.height / 2 }}>{key.cap}</Kbd>}
             {at && (
                 <div className="oj-shown__hand" style={{ offsetPath: `path("${way}")` }}>
