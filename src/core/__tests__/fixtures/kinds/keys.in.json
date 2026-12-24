@@ -1,0 +1,80 @@
+{
+  "id": "keys.in",
+  "dir": null,
+  "in": [
+    {
+      "name": "channel",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 16,
+      "step": 1
+    },
+    {
+      "name": "cc",
+      "flow": "value",
+      "type": "number",
+      "default": 74,
+      "min": 0,
+      "max": 127,
+      "step": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note",
+      "fail": "zero"
+    },
+    {
+      "name": "bend",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "wheel",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "sustain",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "control",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "row1",
+      "flow": "event",
+      "type": "note",
+      "fail": "zero"
+    },
+    {
+      "name": "row2",
+      "flow": "event",
+      "type": "note",
+      "fail": "zero"
+    },
+    {
+      "name": "row3",
+      "flow": "event",
+      "type": "note",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "core"
+}

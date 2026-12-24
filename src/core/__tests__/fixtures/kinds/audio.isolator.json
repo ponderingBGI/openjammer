@@ -1,0 +1,57 @@
+{
+  "id": "audio.isolator",
+  "dir": "core/kinds/audio.isolator",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "low",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "unit": "x"
+    },
+    {
+      "name": "mid",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "unit": "x"
+    },
+    {
+      "name": "high",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "unit": "x"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

@@ -1,0 +1,43 @@
+{
+  "id": "audio.envelope",
+  "dir": "core/kinds/audio.envelope",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    },
+    {
+      "name": "attack",
+      "flow": "value",
+      "type": "number",
+      "default": 0.005,
+      "min": 0.0005,
+      "max": 1,
+      "unit": "s"
+    },
+    {
+      "name": "release",
+      "flow": "value",
+      "type": "number",
+      "default": 0.12,
+      "min": 0.005,
+      "max": 5,
+      "unit": "s"
+    }
+  ],
+  "out": [
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "modulation"
+}

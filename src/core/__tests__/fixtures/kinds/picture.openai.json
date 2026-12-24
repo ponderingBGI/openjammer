@@ -1,0 +1,161 @@
+{
+  "id": "picture.openai",
+  "dir": "core/kinds/picture.openai",
+  "in": [
+    {
+      "name": "prompt",
+      "flow": "value",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "name": "image",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "image2",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "image3",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "image4",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "shape",
+      "flow": "value",
+      "type": "text",
+      "default": "square",
+      "choices": [
+        "square",
+        "wide",
+        "tall"
+      ]
+    },
+    {
+      "name": "take",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 16777215,
+      "step": 1
+    },
+    {
+      "name": "model",
+      "flow": "value",
+      "type": "text",
+      "default": "gpt-image-2"
+    },
+    {
+      "name": "url",
+      "flow": "value",
+      "type": "text",
+      "default": "https://api.openai.com/v1"
+    },
+    {
+      "name": "wait",
+      "flow": "value",
+      "type": "number",
+      "default": 300,
+      "min": 1,
+      "max": 590,
+      "unit": "s"
+    },
+    {
+      "name": "width",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 4096,
+      "unit": "px",
+      "step": 1
+    },
+    {
+      "name": "height",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 4096,
+      "unit": "px",
+      "step": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "picture",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ],
+      "fail": "hold"
+    },
+    {
+      "name": "said",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    },
+    {
+      "name": "busy",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "zero"
+    },
+    {
+      "name": "progress",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "zero"
+    }
+  ],
+  "clock": "job",
+  "sends": [
+    "openai"
+  ],
+  "costs": "attempt",
+  "worker": "python3 -B -E -s worker.py",
+  "needs": [
+    "net",
+    "env OPENAI_API_KEY",
+    "env OJ_IMAGES_KEY",
+    "env OJ_IMAGES_URL"
+  ],
+  "allowed": false,
+  "shipped": true,
+  "addon": "openai"
+}

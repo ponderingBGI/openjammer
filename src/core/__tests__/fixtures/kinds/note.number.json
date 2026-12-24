@@ -1,0 +1,52 @@
+{
+  "id": "note.number",
+  "dir": "core/kinds/note.number",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note"
+    },
+    {
+      "name": "low",
+      "flow": "value",
+      "type": "number",
+      "default": 0
+    },
+    {
+      "name": "high",
+      "flow": "value",
+      "type": "number",
+      "default": 1
+    },
+    {
+      "name": "first",
+      "flow": "value",
+      "type": "number",
+      "default": 0
+    },
+    {
+      "name": "whole",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "value",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "core"
+}

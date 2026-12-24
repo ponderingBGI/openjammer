@@ -9,7 +9,7 @@ import { closedLines } from '../passes';
 import { playsAtOnce } from '../playsAtOnce';
 import { deleteLines } from '../projection';
 import { docFromLines, emptyDoc, type CoreDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const kinds = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
 /** A synth on a track, and a second sound at the same speaker, so that the track's mix stands on its own sound. */

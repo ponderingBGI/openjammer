@@ -1,0 +1,70 @@
+{
+  "id": "audio.sweep",
+  "dir": "core/kinds/audio.sweep",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "inside": [
+        "lp.audio"
+      ]
+    },
+    {
+      "name": "rate",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0.001,
+      "max": 100,
+      "unit": "Hz",
+      "inside": [
+        "lfo.rate"
+      ]
+    },
+    {
+      "name": "low",
+      "flow": "value",
+      "type": "number",
+      "default": 200,
+      "min": 20,
+      "max": 20000,
+      "unit": "Hz",
+      "inside": [
+        "span.low"
+      ]
+    },
+    {
+      "name": "high",
+      "flow": "value",
+      "type": "number",
+      "default": 2400,
+      "min": 20,
+      "max": 20000,
+      "unit": "Hz",
+      "inside": [
+        "span.high"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "inside": [
+        "lp.audio"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "patch": true,
+  "shipped": true,
+  "addon": "effects"
+}

@@ -1,0 +1,35 @@
+{
+  "id": "text.join",
+  "dir": "core/kinds/text.join",
+  "in": [
+    {
+      "name": "a",
+      "flow": "value",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "name": "b",
+      "flow": "value",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "name": "between",
+      "flow": "value",
+      "type": "text",
+      "default": " "
+    }
+  ],
+  "out": [
+    {
+      "name": "text",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "colour"
+}

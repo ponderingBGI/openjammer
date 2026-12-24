@@ -1,0 +1,37 @@
+{
+  "id": "audio.level",
+  "dir": "core/kinds/audio.level",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    },
+    {
+      "name": "low",
+      "flow": "value",
+      "type": "number",
+      "default": 0
+    },
+    {
+      "name": "high",
+      "flow": "value",
+      "type": "number",
+      "default": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "core"
+}
