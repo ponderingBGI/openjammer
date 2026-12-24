@@ -8,7 +8,7 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import { PEDAL, readDoes } from './does';
-import { controlName, deviceOf, keptName, nameMatches, playedPorts, sameSource, shownName, type Control, type Device, type Drawing, type Heard } from './devices';
+import { controlName, deviceOf, keptName, nameMatches, playedPorts, portNamed, sameSource, shownName, type Control, type Device, type Drawing, type Heard } from './devices';
 import { GAME_CONTROLLER } from './gamepads';
 import { MINILAB_3 } from './minilab3';
 import { faceOf, type Face } from './learn';
@@ -206,6 +206,9 @@ export function followButtons(): () => void {
 
 type Listener = (port: string, heard: Heard) => void;
 const listeners = new Set<Listener>();
+
+/** Whether a `midi.in` of this name hears a port that just spoke, of all that are plugged in. */
+export const hearsPort = (name: string, port: string): boolean => portNamed(name, [...new Set([...useDevices.getState().here, port])]) === port;
 
 /** Hear every control and key touched on any device. */
 export function onHeard(listener: Listener): () => void {

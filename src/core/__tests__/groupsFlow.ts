@@ -74,7 +74,8 @@ export function groupsFlow(home: GroupsHome): void {
 
         const card = await until('the group card', () => (store().nodes.get('group')?.childIds.includes('group/osc') ? store().nodes.get('group') : undefined));
         expect(card.type).toBe('container');
-        expect(card.ports.map((port) => `${port.direction}:${port.id}`)).toEqual(['input:cutoff', 'output:audio']);
+        // It makes a sound, so it has a switch, which its card shows as a button.
+        expect(card.ports.map((port) => `${port.direction}:${port.id}`)).toEqual(['input:cutoff', 'input:on', 'output:audio']);
         expect(card.childIds).toEqual(expect.arrayContaining(['group/:inputs', 'group/:outputs', 'group/osc', 'group/lp']));
         expect(card.specialNodes).toEqual(['group/:inputs', 'group/:outputs']);
         expect(store().nodes.get('group/osc')).toMatchObject({ parentId: 'group', data: { freq: 110, level: 0.4 } });
@@ -235,7 +236,7 @@ export function groupsFlow(home: GroupsHome): void {
         await settle();
         expect(home.manifest('group.2')).toContain('out audio stream audio <- saw.audio');
         // The kinds read again after the port is made may come after the edit's answer.
-        expect(await until('the new port on the card', () => (store().nodes.get('group')?.ports.length ? store().nodes.get('group')!.ports.map((p) => p.id) : undefined))).toEqual(['audio']);
+        expect(await until('the new port on the card', () => (store().nodes.get('group')?.ports.length ? store().nodes.get('group')!.ports.map((p) => p.id) : undefined))).toEqual(['on', 'audio']);
         expect(notices.filter((n) => n.level === 'refused')).toEqual([]);
         useCanvasNavigationStore.setState({ currentViewNodeId: null });
     });

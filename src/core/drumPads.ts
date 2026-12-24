@@ -11,7 +11,7 @@ import { DRUM_CHANNEL, hasDrumPads, readSource } from '../midi/devices';
 import { useGraphStore } from '../store/graphStore';
 import { throughTrack } from './backstage';
 import type { CoreSession } from './CoreSession';
-import { flips } from './flips';
+import { isOnOff } from './flips';
 import { PADS } from './kindPorts';
 import { PLAYED_BY_HAND } from './liveFaces';
 import { CORE_KIND_KEY } from './nodeKeys';
@@ -49,7 +49,7 @@ export function padIsJoining(session: Pick<CoreSession, 'kinds'>): boolean {
     const dial = heldDial();
     const kind = dial && session.kinds.get(String(useGraphStore.getState().nodes.get(dial.node)?.data[CORE_KIND_KEY]));
     const input = kind?.in.find(({ name }) => name === dial?.port);
-    return heldButton() !== null || (input !== undefined && flips(input));
+    return heldButton() !== null || (input !== undefined && isOnOff(input));
 }
 
 /** The cable from the pads of `id` to the one drum kit nothing plays. */

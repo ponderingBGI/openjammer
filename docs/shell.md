@@ -188,6 +188,7 @@ There are no menus. One step further out than the top of a song lie all the song
   "Bring back" and its name in the field do. In the page a thrown song is kept for 30 days
   ([browser-core.md](browser-core.md)). On the desktop only its sheet goes (`src/core/putAway.ts`): the folder is
   yours and stays, and opening it puts the song on the table again.
+  Songs on a drive that is not plugged in are not on the table, and are there again with it.
 - **The set lies on this table** (`setCables.ts`, `glide.ts`): the songs played one after another come first, in
   their order, with a cable from each to the next. Carry a sheet beside another one and they are a set; carry it
   beside one of the set and it comes in there, or changes its place. The place is free, and the others have made

@@ -27,15 +27,17 @@ it('takes all of them out, and puts them in once all are out', async () => {
     expect(switchEffects(['s', 'f', 'v'])).toBe(true);
     await settled();
     expect(on()).toEqual([false, false]);
+    // What makes the sound goes along: silent.
+    expect(isOn(shown('s'))).toBe(false);
     expect(engine.heard.map(({ line }) => line).join('\n')).toMatch(/set f\.on 0/);
     expect(switchEffects(['f', 'v'])).toBe(true);
     await settled();
     expect(on()).toEqual([true, true]);
 });
 
-it('leaves alone what is no effect, and one that something else switches', async () => {
+it('leaves alone what has no switch, and one that something else switches', async () => {
     await play([...LINES, 'node lfo ctl.lfo', 'wire lfo.value -> f.on']);
-    expect(switchEffects(['s', 'o', 'f'])).toBe(false);
+    expect(switchEffects(['o', 'f'])).toBe(false);
 });
 
 it('is a button of its own and no dial', async () => {

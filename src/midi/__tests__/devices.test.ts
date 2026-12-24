@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import library from '../library.json';
 import { entryFor, joined, mapBack, outputsOf, readMap, widened, writeMap } from '../controls';
-import { controlFor, deviceOf, keptName, nameMatches, playedPorts, readMessage, readSource, shownName, type Control, type Device, type Drawing } from '../devices';
+import { controlFor, deviceOf, keptName, nameMatches, portNamed, playedPorts, readMessage, readSource, shownName, type Control, type Device, type Drawing } from '../devices';
 import { MINILAB_3 } from '../minilab3';
 import { drawnSize, faceOf, learn, touched, type Sent } from '../learn';
 
@@ -42,6 +42,16 @@ describe('the library', () => {
         expect(keptName('Minilab3:Minilab3 MIDI 24:0')).toBe('Minilab3 MIDI');
         expect(nameMatches(keptName('Minilab3:Minilab3 MIDI 24:0'), 'Minilab3:Minilab3 MIDI 20:0')).toBe(true);
         expect(nameMatches('', 'Minilab3 MIDI')).toBe(false);
+    });
+
+    it('takes the port that is played from when a name fits several, as the engine does', () => {
+        const linux = ['Minilab3:Minilab3 ALV 28:3', 'Minilab3:Minilab3 MCU/HUI 28:2', 'Minilab3:Minilab3 DIN THRU 28:1', 'Minilab3:Minilab3 MIDI 28:0'];
+        expect(portNamed('Minilab3', linux)).toBe(linux[3]);
+        expect(portNamed('minilab3 alv', linux)).toBe(linux[0]);
+        expect(portNamed('launch', ['MIDIIN2 (Launchkey)', 'Launchkey'])).toBe('Launchkey');
+        expect(portNamed('din box', ['DIN Box DAW', 'DIN Box A', 'DIN Box B'])).toBe('DIN Box A');
+        expect(portNamed('keys', ['Keys DAW'])).toBe('Keys DAW');
+        expect(portNamed('Keystep', linux)).toBeUndefined();
         expect(shownName('Weird Box:Weird Box MIDI 1 28:0')).toBe('Weird Box');
         expect(shownName('TR-8S MIDI OUT')).toBe('TR-8S');
     });

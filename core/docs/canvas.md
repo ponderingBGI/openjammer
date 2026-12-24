@@ -17,7 +17,7 @@ Open the link in a browser on the same computer. The engine hands out the page a
 - **Keyboard.** Everything is reachable with Tab: `Enter` on a port picks a wire up and `Enter` on another puts it down, the arrow keys move the chosen node or drawing, and the arrow keys in a number step it. `Keys` on the page lists them all.
 - **The transport.** When the patch has a `ctl.transport`, a bar beside the tools plays it and stops it (back to where play started), sets its tempo (an edit, which undo takes back), and shows the bar and beat it is at.
 - **Several at once.** What `oj tell`, an agent, an editor or a second canvas changes shows on the page as it happens. A refusal is said in the line at the foot with the engine's reason, and `failed` and `print` lines are kept under `Told`.
-- **Places.** A patch with no layout is laid out by the page in columns along the wires, and nothing is written. The first time you move a node, every place is written to `song.oj.layout`.
+- **Places.** A patch with no layout is laid out by the page in columns along the wires, wider than tall as a screen is, and nothing is written. The first time you move a node, every place is written to `song.oj.layout`.
 - **What it may do.** The link holds the word of the door after the `#`, where a browser keeps it to itself. The page may load its own files and talk to the door it came from, and nothing else. It is handed out to a browser on this computer only.
 
 Turning a value or dragging a node asks for many `set` ops in a row. The engine keeps the last one of each input in the file, so a turn leaves one line; a line you wrote yourself with a comment is never replaced.
