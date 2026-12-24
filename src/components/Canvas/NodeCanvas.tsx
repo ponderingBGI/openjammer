@@ -36,8 +36,9 @@ import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
 import { farness } from './farness';
-import { drawnSize } from './levelBounds';
+import { drawnSizes } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
+import { zoomBy } from './zoomBy';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import { cardsDrawn, waysAround, type CableRun, type CableWay, type WaysFound } from './cableWays';
@@ -159,7 +160,6 @@ export function NodeCanvas() {
     const setPanning = useCanvasStore((s) => s.setPanning);
     const setDragging = useCanvasStore((s) => s.setDragging);
     const panBy = useCanvasStore((s) => s.panBy);
-    const zoomTo = useCanvasStore((s) => s.zoomTo);
     const screenToCanvas = useCanvasStore((s) => s.screenToCanvas);
     const isConnecting = useCanvasStore((s) => s.isConnecting);
     const connectingFrom = useCanvasStore((s) => s.connectingFrom);
@@ -419,7 +419,7 @@ export function NodeCanvas() {
                     y: Math.min(newBox.startY, newBox.currentY),
                     width: Math.abs(width),
                     height: Math.abs(height)
-                }, drawnSize);
+                }, drawnSizes());
             }
         }
     }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, isConnecting, connectingFrom, collabActive, publishCursor, zoom]);
@@ -498,7 +498,7 @@ export function NodeCanvas() {
                     y: rect.minY,
                     width: Math.abs(width),
                     height: Math.abs(height)
-                }, drawnSize);
+                }, drawnSizes());
             }
 
             setSelectionBox(null);
@@ -594,7 +594,7 @@ export function NodeCanvas() {
             // As much as the fingers moved; a notch of a wheel is one tenth.
             const factor = Math.exp(-Math.max(-10, Math.min(10, data.deltaY)) / 100);
             if (pinchThrough(factor, data.target)) return;
-            zoomTo(zoom * factor, {
+            zoomBy(factor, {
                 x: data.clientX - liveRect.left,
                 y: data.clientY - liveRect.top,
             });
@@ -604,7 +604,7 @@ export function NodeCanvas() {
         // Two-finger trackpad pan - pans in all directions (horizontal, vertical, diagonal)
         // This allows natural panning with two fingers on laptop trackpads
         panBy({ x: -data.deltaX, y: -data.deltaY });
-    }, [zoom, zoomTo, panBy, refreshCanvasRect]);
+    }, [panBy, refreshCanvasRect]);
 
     // Attach scroll capture to canvas
     const { ref: scrollCaptureRef } = useScrollCapture<HTMLDivElement>({
@@ -796,11 +796,7 @@ export function NodeCanvas() {
 
             if (actionId === 'view.zoomIn' || actionId === 'view.zoomOut') {
                 e.preventDefault();
-                const state = useCanvasStore.getState();
-                state.zoomTo(state.zoom * (actionId === 'view.zoomIn' ? 1.1 : 0.9), {
-                    x: state.canvasRect.width / 2,
-                    y: state.canvasRect.height / 2,
-                });
+                zoomBy(actionId === 'view.zoomIn' ? 1.1 : 0.9);
                 return;
             }
 
@@ -939,23 +935,21 @@ export function NodeCanvas() {
             'canvas.escape', 'canvas.tools', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',
-            'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup', 'view.zoomIn', 'view.zoomOut', 'view.resetView',
+            'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup',
         ];
-        const unregister = registerBindingSet({
-            id: 'node-canvas',
-            scope: 'surface',
-            surface: 'canvas',
-            entries: [
-                ...actions.map((actionId) => ({
-                    actionId,
-                    run: (event: KeyboardEvent) => {
-                        handleKeyDown(event, actionId);
-                        return event.defaultPrevented;
-                    },
-                })),
-            ],
-        });
-        return unregister;
+        const answers = (ids: readonly string[]) => ids.map((actionId) => ({
+            actionId,
+            run: (event: KeyboardEvent) => {
+                handleKeyDown(event, actionId);
+                return event.defaultPrevented;
+            },
+        }));
+        const unregister = [
+            registerBindingSet({ id: 'node-canvas', scope: 'surface', surface: 'canvas', entries: answers(actions) }),
+            // The canvas is there beside whatever has the keys: from the timeline it is seen whole as well.
+            registerBindingSet({ id: 'node-canvas-view', scope: 'global', entries: answers(['view.zoomIn', 'view.zoomOut', 'view.resetView']) }),
+        ];
+        return () => unregister.forEach((off) => off());
         // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
     }, [toggleGhostMode, startConnecting, exitToParent, allNodes, currentViewNodeId, openRing]);
 
