@@ -127,7 +127,7 @@ export const HINTS = {
     speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
     speakerLatency: { hint: 'Output delay', explain: 'How much later this output is heard than the patch is made.' },
     aboutKinds: { hint: 'Kinds', explain: 'The building blocks you can add to the canvas.' },
-    loopRecord: { hint: 'Record', explain: 'Round after round, each a layer of its own, until you press again. A round in which you play nothing is not kept.' },
+    loopRecord: { hint: 'Record', explain: 'Round after round, each a layer of its own, until you press again. A round in which you play nothing is not kept. Two quick presses stop the loop.' },
     loopWaiting: { hint: 'Waiting for the beat', explain: 'It begins on the next beat of the song. Press again to call it off.' },
     loopClose: { hint: 'Stop recording', explain: 'What was played goes round from here.' },
     loopFull: { hint: 'No room for another layer', explain: 'Take one away to record again.' },
