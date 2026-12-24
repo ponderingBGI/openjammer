@@ -1,0 +1,16 @@
+# A loop from a sound file, played in time with the patch's transport: made
+# at 124 BPM, it is heard at 128 in the key it was made in. The player finds
+# the tempo by itself and follows the patch's one ctl.transport with no wire.
+# In a served patch, 'oj tell <patch> fire deck.press' starts and stops it.
+# Render it:  oj render examples/deck.oj --seconds 16 --out deck.wav
+node clock ctl.transport bpm=128
+node go    ctl.pulse     rate=0.01
+node deck  audio.player  song=blob:63d1b91bc90933e2c58d79b2bcccbe602581d7c71bfb5804be82c6bc165a9e3d:loop.flac repeat=1 start=1 level=0.8
+node click audio.click   level=0.2
+node mix   audio.mix
+node out   audio.out
+
+wire go.tick     -> deck.play
+wire deck.audio  -> mix.a
+wire click.audio -> mix.b
+wire mix.audio   -> out.audio

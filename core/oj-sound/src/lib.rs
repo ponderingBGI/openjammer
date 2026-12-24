@@ -79,6 +79,10 @@ impl Reader {
             .probe(&Hint::new(), source, Default::default(), Default::default())
             .map_err(|why| match why {
                 Error::Unsupported(_) => unknown.clone(),
+                // What symphonia says of a WAV file with none, or over 26.
+                Error::DecodeError("riff: invalid channel count") => {
+                    "it has no channels, or more than the 26 that are read".to_string()
+                }
                 _ => damaged(),
             })?;
         let track = format

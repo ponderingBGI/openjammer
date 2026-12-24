@@ -207,8 +207,12 @@ fn a_served_song_is_read_beside_the_engine_and_drawn() {
     if !lines.contains(&"value p.length 2".into()) {
         client.until("value p.length 2", |_| true);
     }
-    // What was found while it was read for the player is there at once.
-    let (lines, ok) = client.ask(&format!("wave {hash}"));
+    // It is looked at while it is read for the player, and said once it is.
+    let (mut lines, mut ok) = client.ask(&format!("wave {hash}"));
+    if lines == [format!("wave {hash} waits")] {
+        client.until(&format!("waved {hash}"), |_| true);
+        (lines, ok) = client.ask(&format!("wave {hash}"));
+    }
     assert!(ok, "{lines:?}");
     let found = format!("wave {hash} frames=96000 rate=48000 channels=2 bpm=120 first=0 sure=");
     assert!(lines[0].starts_with(&found), "{}", lines[0]);
