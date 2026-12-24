@@ -940,7 +940,7 @@ fn candidates(
 
 /// How plugins are read. A part of every stamp: count it up when a probe
 /// finds more or other things in the same file, and all are read once more.
-const PROBE: u64 = 1;
+const PROBE: u64 = 2;
 
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time

@@ -6,6 +6,8 @@
  *
  * Only while the timeline is open. What nobody sees is not put into the song:
  * on a stage, with the canvas alone, a loop stays as it is under any solo.
+ * And not what a looper recorded, which is heard from there: a press still
+ * puts it into the song.
  */
 
 import { useArrangementStore } from '../store/arrangementStore';
@@ -38,10 +40,16 @@ function shownInk(at: number): Shown[] {
     const { ticksPerBar } = timebase(arrangement ?? { tempoBpm: 120 });
     return [...new Set(ink.phrases.map((phrase) => phrase.on))].flatMap((instrument) => {
         const phrase = shownPhrase(ink, instrument);
-        const on = phrase && !phrase.keeping ? laneOf(instrument) : undefined;
+        const on = phrase && !phrase.keeping && !phrase.looped ? laneOf(instrument) : undefined;
         const track = arrangement?.tracks.find((item) => (item.id ?? item.ref) === on);
         return phrase && on ? [{ phrase, on, lies: phraseLies(phrase, track, ticksPerBar, at) }] : [];
     });
+}
+
+/** Put all that the lanes show into the song. */
+export function keepShown(): void {
+    const at = performance.now();
+    for (const { phrase, on } of shownInk(at)) void keepPhrase(phrase, on, { at, choose: false });
 }
 
 /** Whether the timeline shows something played that is not in the song yet. */

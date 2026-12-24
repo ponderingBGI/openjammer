@@ -32,6 +32,7 @@ import { mixesOf } from './faderLast';
 import { jointsOf, patchAfter, wiresInto } from './joins';
 import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
+import { MORPH_KIND } from './morph';
 import { playedByHand } from './playedByHand';
 import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
 import { connectLines, freeId, startSets, type CoreModel } from './projection';
@@ -60,6 +61,8 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
 
 /** What a new node of a kind is set to, so that it has something to play: `plays` is the kind of what it plays. */
 export function firstSets(kind: string, plays = ''): ReadonlyMap<string, number> {
+    // What is heard is the mood on its left: it stands on the right, where the other one is made.
+    if (kind === MORPH_KIND) return new Map([['at', 1]]);
     // As long as a new looper has always been: its tape shows how far a take has got.
     if (kind === 'audio.looper') return new Map([['length', 10]]);
     if (kind !== STEPS) return new Map();

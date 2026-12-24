@@ -31,7 +31,7 @@ import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
 import { drawnSize } from './levelBounds';
-import { showAll } from './showWhole';
+import { showAll, showFocused } from './showWhole';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
@@ -1704,6 +1704,7 @@ export function NodeCanvas() {
         <div
             ref={mergedCanvasRef}
             className={`node-canvas ${ghostMode ? 'ghost-mode' : ''} ${isConnecting ? 'is-connecting' : ''}`}
+            onFocus={(event) => showFocused(event.currentTarget, event.target)}
             onContextMenu={handleContextMenu}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}

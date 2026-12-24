@@ -1,0 +1,104 @@
+/**
+ * Room in the middle of a song, or time taken out of it. All that lies behind
+ * goes along: clips, the lines of dials and levels, marks, sections and the
+ * loop. A clip that is cut goes on behind the room where it was, a line keeps
+ * its value across it, and at a fold it has the value of either side.
+ */
+
+import { evaluateAutomation } from './automation';
+import { partOf } from './rounds';
+import type { Arrangement, ArrangementClip, AutomationLane, AutomationPoint, Location } from './types';
+
+/** Time that came in at `at`, or went from there on where `by` is less than none. */
+export interface Shift {
+    at: number;
+    by: number;
+}
+
+/** The songs that came of one, for as long as someone holds them. */
+const shifts = new WeakMap<Arrangement, Shift>();
+export function markShift(song: Arrangement, shift: Shift): Arrangement {
+    shifts.set(song, shift);
+    return song;
+}
+
+/** Where what was heard at `tick` lies in `song`, when time was put into it or taken out to make it. */
+export function goneTo(song: Arrangement, tick: number): number {
+    const shift = shifts.get(song);
+    if (!shift || tick <= shift.at) return tick;
+    return Math.max(shift.at, tick + shift.by);
+}
+
+/** `by` ticks of room at `at`; fewer than none take out as many from there on. */
+export function shiftTime(arr: Arrangement, at: number, by: number, trackIds: ReadonlySet<string>, moveLocations: boolean): Arrangement {
+    /** From here on it is moved. What lies between goes. */
+    const behind = at + Math.max(0, -by);
+    const clipIds = new Set(arr.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+    const newId = (id: string | undefined) => {
+        let next = `${id}.split`;
+        for (let n = 2; clipIds.has(next); n++) next = `${id}.split#${n}`;
+        clipIds.add(next);
+        return next;
+    };
+
+    const tracks = arr.tracks.map((track) => {
+        if (!track.id || !trackIds.has(track.id)) return track;
+        const clips = track.clips.flatMap((clip): ArrangementClip[] => {
+            const end = clip.startTick + clip.lengthTick;
+            if (clip.startTick >= behind) return [{ ...clip, startTick: clip.startTick + by }];
+            if (end <= at) return [clip];
+            const ahead = clip.startTick < at ? [partOf(arr, clip, clip.startTick, at)] : [];
+            if (end <= behind) return ahead;
+            const rest = partOf(arr, clip, behind, end);
+            return [...ahead, { ...rest, startTick: behind + by, ...(ahead.length && { id: newId(clip.id) }) }];
+        }).sort((a, b) => a.startTick - b.startTick);
+        return { ...track, clips, ...(track.automation && { automation: track.automation.map((lane) => shiftLane(lane, at, behind, by)) }) };
+    });
+    const next: Arrangement = { ...arr, tracks };
+    if (moveLocations && arr.locations) {
+        const goesOn = sectionAcross(arr.locations, at, behind);
+        next.locations = arr.locations.flatMap((location) => (location === goesOn ? [{ ...location, startTick: at }] : shiftLocation(location, at, behind, by)));
+    }
+    return markShift(next, { at, by });
+}
+
+function shiftLane(lane: AutomationLane, at: number, behind: number, by: number): AutomationLane {
+    const ahead = lane.points.filter(({ tick }) => tick < at);
+    const after = lane.points.filter(({ tick }) => tick >= behind).map((point) => ({ ...point, tick: point.tick + by }));
+    // All of it lies on one side.
+    if (ahead.length === lane.points.length) return lane;
+    if (after.length === lane.points.length && at === behind && !ahead.length) return { ...lane, points: after };
+    const value = (tick: number) => evaluateAutomation(lane.points, tick, lane.interp)!;
+    const slopes = lane.interp === 'Linear';
+    const [before, there] = [value(at), value(behind)];
+    const last = ahead.at(-1);
+    const seam: AutomationPoint[] = [];
+    const put = (tick: number, held: number) => { if (seam.at(-1)?.tick !== tick) seam.push({ tick, value: held }); };
+    if (at === behind) {
+        // The room holds the value the line has at its edge.
+        if (slopes) put(at, before);
+        if (slopes && after[0]?.tick !== at + by) put(at + by, before);
+    } else {
+        // It goes from the one side to the other in one step.
+        if (slopes && at > 0 && before !== there && last?.tick !== at - 1) put(at - 1, before);
+        if (after[0]?.tick !== at && (slopes || last?.value !== there)) put(at, there);
+    }
+    return { ...lane, points: [...ahead, ...seam, ...after] };
+}
+
+/** The section that begins in what is taken out and goes on behind it, to the next one: what is left of it begins at the fold. */
+function sectionAcross(locations: readonly Location[], at: number, behind: number): Location | undefined {
+    const open = locations.filter(({ kind, endTick, locked }) => kind === 'section' && endTick === undefined && !locked).sort((a, b) => a.startTick - b.startTick);
+    return open.some(({ startTick }) => startTick === behind) ? undefined : open.filter(({ startTick }) => startTick >= at && startTick < behind).at(-1);
+}
+
+/** A mark in what is taken out goes with it, and so does a stretch that lies in it as a whole. */
+function shiftLocation(location: Location, at: number, behind: number, by: number): Location[] {
+    if (location.locked) return [location];
+    const { startTick, endTick } = location;
+    if (startTick >= behind) return [{ ...location, startTick: startTick + by, ...(endTick !== undefined && { endTick: endTick + by }) }];
+    // Room at the very end of a stretch is behind it.
+    const end = endTick === undefined || endTick <= at ? endTick : endTick > behind ? endTick + by : at;
+    if (startTick < at) return end === endTick ? [location] : [{ ...location, endTick: end }];
+    return end !== undefined && end > at ? [{ ...location, startTick: at, endTick: end }] : location.kind === 'songRange' ? [location] : [];
+}

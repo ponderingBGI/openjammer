@@ -58,8 +58,10 @@ const cases: Verb[] = [
     { kind: 'setLoopRange', location: { id: 'loop', name: 'Loop 2', kind: 'loop', startTick: 240, endTick: 1440 } },
     { kind: 'setPunchRange', location: { id: 'punch', name: 'Punch', kind: 'punch', startTick: 240, endTick: 480 } },
     { kind: 'rippleTracks', atTick: 0, deltaTick: 240, trackIds: ['keys-track'], includeLocations: false },
-    { kind: 'insertTime', atTick: 960, durationTick: 240, trackIds: ['keys-track'], splitIntersected: true, moveLocations: false },
+    { kind: 'insertTime', atTick: 960, durationTick: 240, trackIds: ['keys-track'], moveLocations: false },
+    { kind: 'insertTime', atTick: 0, durationTick: 240, trackIds: ['keys-track', 'bass-track'], moveLocations: true },
     { kind: 'removeTime', atTick: 480, durationTick: 240, trackIds: ['keys-track'], moveLocations: false },
+    { kind: 'removeTime', atTick: 0, durationTick: 2400, trackIds: ['keys-track', 'bass-track'], moveLocations: true },
     { kind: 'stretchClip', clipId: 'clip', timeRatio: 2, pitchRatio: 1, anchor: 'start', newSource: { id: 'src:audio:cafe', kind: 'audio', name: 'render', assetId: 'cafe', frames: 100, sampleRate: 48000, channels: 1, derivedFrom: { of: 'src:midi:m0', timeRatio: 2, pitchRatio: 1 } }, newClip: { id: 'stretched', sourceId: 'src:audio:cafe', startTick: 0, lengthTick: 3840 } },
     { kind: 'bounceClips', trackId: 'keys-track', fromTick: 0, toTick: 1920, newSource: { id: 'src:audio:beef', kind: 'audio', name: 'bounce', assetId: 'beef', frames: 100, sampleRate: 48000, channels: 1 }, newClip: { id: 'bounce', sourceId: 'src:audio:beef', startTick: 0, lengthTick: 1920 } },
     { kind: 'setTempo', tempoBpm: 140 },
@@ -124,7 +126,7 @@ describe('the window of an audio clip in its sound', () => {
         expect(clip(edited([{ kind: 'trimClipStart', clipId: 'take', startTick: 960 }]), 'take').sourceStart).toBe(25000);
         const cut = edited([{ kind: 'removeTime', atTick: 960, durationTick: 960, trackIds: ['a'], moveLocations: false }]);
         expect(cut.tracks[0]!.clips.map((item) => item.sourceStart)).toEqual([1000, 49000]);
-        const inserted = edited([{ kind: 'insertTime', atTick: 960, durationTick: 960, trackIds: ['a'], moveLocations: false, splitIntersected: true }]);
+        const inserted = edited([{ kind: 'insertTime', atTick: 960, durationTick: 960, trackIds: ['a'], moveLocations: false }]);
         expect(inserted.tracks[0]!.clips.map((item) => item.sourceStart)).toEqual([1000, 25000]);
     });
 
