@@ -20,6 +20,7 @@ import { timebase } from '../time';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, MidiSource } from '../types';
 import { clipsAsHeard, velocityWith } from './asHeard';
 import { gainsOf, swellsOf } from './level';
+import { escaped, tag } from './xml';
 
 /** A track's sound as it is heard before the master, with its effects, its level and place, and those of every group it is in, from the first bar on. */
 export interface Stem<T> {
@@ -42,20 +43,6 @@ export interface SongFiles<T> {
 
 /** One file in it: the words of one, or a sound as it was given. A DAWproject is a zip of them. */
 export type Packed<T> = { path: string; words: string } | { path: string; sound: T };
-
-type Said = string | number | boolean | undefined;
-
-const SPELLED: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\n': ' ', '\t': ' ' };
-const escaped = (words: string): string => words.replace(/[&<>"\n\t]/g, (sign) => SPELLED[sign]!).replace(/\p{Cc}/gu, '');
-/** A number as XML has it: never `1e-7`, and no longer than it says something. */
-const plain = (value: number): string => String(Number(value.toFixed(9)));
-
-/** One element: what is undefined is left out, of its attributes as of what is in it. */
-function tag(name: string, attributes: Readonly<Record<string, Said>>, ...inside: Array<string | undefined>): string {
-    const words = Object.entries(attributes).flatMap(([key, value]) => (value === undefined ? [] : [` ${key}="${typeof value === 'number' ? plain(value) : escaped(String(value))}"`])).join('');
-    const within = inside.filter((one) => one !== undefined).join('');
-    return within ? `<${name}${words}>${within}</${name}>` : `<${name}${words}/>`;
-}
 
 const idOf = (track: ArrangementTrack): string => track.id ?? track.ref;
 
