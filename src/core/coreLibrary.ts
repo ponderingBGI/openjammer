@@ -20,7 +20,7 @@ import { useGraphStore } from '../store/graphStore';
 import { TRASH, useLibraryStore, type LibraryItem } from '../store/libraryStore';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
-import { BLOB_MAX, blobName, sha256Hex, type StoredBlob } from './coreLive';
+import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type StoredBlob } from './coreLive';
 import { asWav, SOUND_FILE } from './coreSamples';
 import { splitRef } from './protocol';
 
@@ -90,6 +90,15 @@ export function syncCoreLibrary(list: readonly StoredBlob[], now = Date.now()): 
     if (changed) useLibraryStore.setState({ items });
 }
 
+/** A take of a recorder and a layer of a looper have their name from the first, and keep it when nothing in the patch names them. Returns what stops listening. */
+export function attachTakeNames(session: CoreSession): () => void {
+    const name = (constant: string) => {
+        const take = parseBlobRef(constant);
+        if (take) syncCoreLibrary([{ hash: take.hash, size: 0, where: 'here', name: take.name, readers: [] }]);
+    };
+    const offs = [session.on('recorded', (_node, constant) => name(constant)), session.on('taken', (_node, _number, constant) => name(constant))];
+    return () => { for (const off of offs) off(); };
+}
 /** What a sound is called on the shelf: its name, without the ending of its file. */
 export const shownName = (item: LibraryItem): string => item.fileName.replace(SOUND_FILE, '');
 

@@ -33,6 +33,7 @@ import { songEditsSent } from '../coreSongQueue';
 import { setPageSound } from '../audition';
 import { setRenderSource } from './webRender';
 import { engineKinds, soundDecoder } from './webDecode';
+import { MadeSounds } from './webMade';
 import { WebPictures } from './webPictures';
 import { WebInputs } from './webInputs';
 import { INPUT } from './webDoor';
@@ -165,6 +166,11 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             if (copy) node.port.postMessage({ type: 'give', hash, bytes: copy }, [copy.buffer]);
         }
     };
+    // What the patch records is put together and kept here, off the audio thread.
+    const made = new MadeSounds(async ({ node: by, bytes, seconds }) => {
+        const hash = await desk.make(bytes);
+        node.port.postMessage({ type: 'kept', node: by, hash, seconds });
+    });
     // The patch's pictures are made in a worker of their own, once it has any.
     const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
     pictures.named = (names) => node.port.postMessage({ type: 'videos', names });
@@ -262,6 +268,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             } else if (said.type === 'snapshot' && said.patch !== undefined && said.layout !== undefined) {
                 // The project just before a destructive edit.
                 void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', own: said.own ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
+            } else if (said.type === 'made' && said.piece) {
+                made.take(said.piece);
             } else if (said.type === 'lacking' && said.hashes) {
                 void give(said.hashes);
             } else if (said.type === 'pictures') {
@@ -406,6 +414,7 @@ interface Said {
     line?: string;
     context?: BlobContext;
     hashes?: string[];
+    piece?: Uint8Array;
     lacking?: string[];
     sounds?: string[];
     text?: string;

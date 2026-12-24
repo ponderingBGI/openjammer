@@ -16,10 +16,16 @@ use oj_core::abi::{self, Layout, Placed, Shelf, PICTURE_HEAD, RGBA8};
 use oj_core::{Beat, Blob, Const, Engine, Io, Kinds, Program, Slot, Step, AUDIO};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+#[path = "arriving.rs"]
+mod arriving;
 #[path = "camera.rs"]
 mod camera;
 #[path = "photo.rs"]
 mod photo;
+#[path = "pieces.rs"]
+mod pieces;
+#[path = "recorder.rs"]
+mod recorder;
 #[path = "split.rs"]
 mod split;
 pub use split::Half;
@@ -128,6 +134,8 @@ enum Target {
     Photo,
     /// `video.in`: gives what a camera of the page sees.
     Camera,
+    /// `audio.recorder`: hands what it records to the page.
+    Recorder,
     /// `ctl.probe`, which a page reads with `watch`.
     Quiet,
     /// `ctl.transport`: plays, and gives beats, as on the `oj` host.
@@ -271,6 +279,8 @@ pub struct Stage {
     got: Vec<(usize, Vec<u8>)>,
     /// The bytes of `blob:` constants the page gave, checked, by hash.
     given: BTreeMap<[u8; 32], Blob>,
+    /// Such bytes that come a piece at a time.
+    arriving: BTreeMap<[u8; 32], arriving::Arriving>,
     /// The hashes whose bytes the page was told are missing.
     said_missing: BTreeSet<[u8; 32]>,
     /// The transports of the patch, by node, which go on across an edit.
@@ -304,6 +314,9 @@ pub struct Stage {
     photos: photo::Photos,
     /// What the page's cameras see, for the nodes that take it.
     cameras: camera::Cameras,
+    recorders: recorder::Recorders,
+    /// Sound its nodes made, for the page to take away and keep.
+    pieces: pieces::Pieces,
 }
 
 /// A picture of so many pixels, four bytes each, as the engine holds one.
@@ -441,6 +454,7 @@ impl Stage {
         // An output starts again at its volume, with its meter at rest.
         self.outlets.clear();
         self.inlets.clear();
+        self.drop_recorders(|_| false);
         self.pending = None;
         for module in self.modules.held.values_mut() {
             module.next_state = module.layout.end;
@@ -601,9 +615,7 @@ impl Stage {
                 ("picture.out", _) => Target::Picture,
                 ("ctl.probe", _) => Target::Quiet,
                 ("audio.in", _) => Target::In,
-                // A take is made by an engine, which keeps it beside the
-                // patch: a page records nothing.
-                ("audio.recorder", _) => Target::Silent,
+                (recorder::KIND, _) => Target::Recorder,
                 // A page has no way to other programs.
                 ("video.out", _) => Target::Silent,
                 ("video.in", _) => Target::Camera,
@@ -697,6 +709,7 @@ impl Stage {
             .collect();
         let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.timeline.prepare(&followed);
+        self.prepare_recorders(&program);
         let lanes = self.timeline.lanes();
         // What a hand or a lane gives the pictures comes with their numbers.
         if self.half != Half::Pictures {
@@ -748,6 +761,8 @@ impl Stage {
                 }));
             }
         }
+        // One of its recorders may be read now that was not.
+        self.want_takes();
     }
 
     /// The address of a node's state, or nothing when it does not fit.
@@ -1013,6 +1028,10 @@ impl Stage {
                 self.run_camera(step, io);
                 return false;
             }
+            Target::Recorder => {
+                self.run_recorder(step, io);
+                return false;
+            }
             Target::Quiet => return false,
             Target::Transport => {
                 let node = self.node(step);
@@ -1237,7 +1256,7 @@ impl Stage {
             }
             match self.given.get(&hash) {
                 Some(blob) => drop(engine.give(&hash, blob)),
-                None if !given && self.said_missing.insert(hash) => {
+                None if !given && !self.holds(&hash) && self.said_missing.insert(hash) => {
                     self.tell(format!("missing blob:{}", oj_core::hash::hex(&hash)));
                 }
                 None => {}
@@ -1424,7 +1443,7 @@ impl Stage {
         let split = self.going.as_ref().map(|going| &going.split);
         let left = split.is_some_and(|split| !split.needs(self.half, hash));
         let there = self.half == Half::Pictures || self.elsewhere.contains(hash);
-        self.given.contains_key(hash) || (left && there)
+        self.holds(hash) || (left && there)
     }
 
     fn tell(&mut self, line: String) {

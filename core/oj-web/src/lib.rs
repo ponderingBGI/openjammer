@@ -46,6 +46,8 @@
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`]; `pixels <what> elsewhere` when another engine makes it |
 //! | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is the one of that number |
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
+//! | `blob <hash> <size> <offset>` with some of the bytes as its body | the same a piece at a time, in order from 0: a page that sounds gives one after each block. `missing` names no blob that is on its way |
+//! | `made <node> <hash>` | the sound the node handed over ([`oj_made`]) is kept under this hash. `told` says `missing take:<hash>` once something reads it from the node, and `blob` gives it |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 //! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
 //! | `ops <op>; <op>; ...` | the ops applied to the patch as one edit, all or none, checked once, as on `oj serve`: `undo <op>` lines for them all, last first, then `undos <n> <n> ...`, how many of those each op has, and each op as `op <op>` |
@@ -207,6 +209,24 @@ impl Session {
         }
         self.stage.give(hash, oj_core::Blob::from(bytes));
         "ok".to_string()
+    }
+
+    /// Take a piece of the bytes of a `blob:` constant, said as the request
+    /// `blob <hash> <size> <offset>` with the piece as its body.
+    fn give_piece(&mut self, hex: &str, size: &str, offset: &str, piece: &[u8]) -> String {
+        let took = self.parse_hash(hex).and_then(|hash| {
+            let size = size.parse::<usize>().ok();
+            let size = size.filter(|size| *size <= oj_core::abi::MAX_FILE);
+            let (Some(size), Ok(offset)) = (size, offset.parse::<usize>()) else {
+                return Err(vec!["expected: blob <hash> <size> <offset>".to_string()]);
+            };
+            let took = self.stage.give_piece(hash, size, offset, piece);
+            took.map_err(|why| vec![format!("blob {hex}: {why}")])
+        });
+        match took {
+            Ok(()) => "ok".to_string(),
+            Err(why) => format!("why {}\nrefused", why.join("; ")),
+        }
     }
 
     /// A request whose body is bytes, `sound <hash>` and the ways it goes on
@@ -568,6 +588,11 @@ impl Session {
             },
             ["photo"] if !layout => {
                 self.bytes = self.stage.photo_wanted();
+                Ok(Vec::new())
+            }
+            ["made", node, hex] if !layout => {
+                let hash = self.parse_hash(hex)?;
+                self.stage.kept(node, hash);
                 Ok(Vec::new())
             }
             ["cameras"] if !layout => {
@@ -1148,8 +1173,11 @@ pub extern "C" fn oj_say(now: f64) -> usize {
         let head = std::str::from_utf8(&request[..end]).ok()?.trim();
         let body = &request[end + 1..];
         if let Some(hex) = head.strip_prefix("blob ") {
-            let hex = hex.trim().to_string();
-            return Some(SESSION.with_borrow_mut(|session| session.give(&hex, body)));
+            let words: Vec<&str> = hex.split_whitespace().collect();
+            return Some(SESSION.with_borrow_mut(|session| match words[..] {
+                [hex, size, offset] => session.give_piece(hex, size, offset, body),
+                _ => session.give(hex.trim(), body),
+            }));
         }
         if let Some(said) = head.strip_prefix("photo ") {
             let took = SESSION.with_borrow_mut(|s| s.stage.photo_read(said.trim(), body));
@@ -1193,7 +1221,7 @@ pub extern "C" fn oj_run(frames: usize) {
 
 /// Words for the engine that makes the pictures, or none: the ticks that
 /// are due there. [`oj_message_len`] says how many bytes; they stay until
-/// the next of these four calls. See [`Stage::asks`].
+/// the next of these calls. See [`Stage::asks`].
 #[no_mangle]
 pub extern "C" fn oj_asks() -> *const u8 {
     message(Stage::asks)
@@ -1221,7 +1249,15 @@ pub extern "C" fn oj_take() {
     REQUEST.with_borrow(|given| SESSION.with_borrow_mut(|session| session.stage.take(given)));
 }
 
-/// How many bytes the last [`oj_asks`] or [`oj_gives`] said.
+/// The next piece of sound a node handed over in the last block, or none:
+/// a line `<node> <number> <channels> <rate> more|end|gone`, then its samples
+/// as `f32`. Ask after each block until there is none. See [`Stage::made`].
+#[no_mangle]
+pub extern "C" fn oj_made() -> *const u8 {
+    message(Stage::made)
+}
+
+/// How many bytes the last [`oj_asks`], [`oj_gives`] or [`oj_made`] said.
 #[no_mangle]
 pub extern "C" fn oj_message_len() -> usize {
     MESSAGE.with(std::cell::Cell::get)

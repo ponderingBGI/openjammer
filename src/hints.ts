@@ -300,7 +300,6 @@ export const HINTS = {
     pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },
     pageOldSong: { hint: 'Bring in the old song', explain: 'As a new project. The old one is left as it is.' },
     pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
-    pageNoRecord: { hint: 'No sound takes in a page', explain: 'A page keeps no files, so this recorder takes nothing here. The desktop app records sound.' },
 
     // ── Dialogs ─────────────────────────────────────────────────────────────
     dialogRetry: { hint: 'Load again', explain: 'This dialog did not load. Everything else still runs.' },

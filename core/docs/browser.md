@@ -110,6 +110,8 @@ function block(frames, input, channels) {
 | `photo` | a file a `picture.file` reads that is not decoded yet, at `oj_bytes()`; no bytes when there is none |
 | `photo <width> <height> <words>`, with the pixels after the first line, or `photo unreadable`, with why | the picture of the file asked for last; the words are what the node's `said` gives |
 | `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes |
+| `blob <hash> <size> <offset>`, with some of the bytes after the first line | the same a piece at a time, in order from 0. The last piece checks them all, and until then nothing reads them |
+| `made <node> <hash>` | the sound the node made is kept under this hash, see [sound made in a page](#sound-made-in-a-page). Once something reads it from the node, `told` says `missing take:<hash>` and `blob` gives its bytes |
 | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 
 - An edit that leaves a patch that does not compile is not run: the patch as it was keeps running, as with a served engine.
@@ -131,6 +133,7 @@ function block(frames, input, channels) {
   ```
 
 - `ctl.probe` says nothing by itself in a page: `watch` what is wired into it.
+- The engine copies and checks every byte of a blob, about 4 ms for a megabyte. While it plays, give a longer one with `blob <hash> <size> <offset>`, a piece of 64 KB after each block, so that no block waits for it.
 - A page gives the bytes of a blob itself, from wherever it got them (`oj blob` files, a fetch from an engine, a file the person dropped). The body of `blob <hash>` is bytes, not text, so it is written into the request as it is. Until the page gives them, the input is empty and `told` says `missing blob:<hash>` once.
 
   ```js
@@ -144,6 +147,17 @@ function block(frames, input, channels) {
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.oj_answer(), length));
   }
   ```
+
+## Sound made in a page
+
+A node of the engine that makes a sound to be kept, such as a take of an `audio.recorder`, hands it to the page a piece at a time (`oj-web/src/pieces.rs`). The audio thread never holds a long sound, and makes no file and no hash of one.
+
+- After each block, call `oj_made()` until `oj_message_len()` is 0. Each piece is a line, `<node> <number> <channels> <rate> more|end|gone`, and then at most 8,192 frames of samples as 32-bit floats, low byte first, as a WAV file holds them.
+- The pieces of one number are one sound, in order. `more` follows while it is being made, `end` is its last piece, and `gone` says that its node was taken away: let go of what came. A piece may hold no samples.
+- A piece that is not taken before the next ones need its room is let go, as in a render, where nobody takes them.
+- Join them off the audio thread behind a WAV head, hash the file, keep it, and say `made <node> <hash>`.
+
+In the app the worklet posts each piece as `{ type: 'made', piece }`. `src/core/web/webMade.ts` joins them, `BlobDesk.make` keeps the file, and the worklet is told `{ type: 'kept', node, hash, seconds }`: the engine hears `made`, and every client `recorded <node> blob:<hash>:<name>.wav <seconds>`, as from `oj serve`.
 
 ## Pictures beside the sound
 
