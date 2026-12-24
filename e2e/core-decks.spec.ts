@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { madeSong } from './helpers/madeSong';
-import { askEngine, loudness, touchPage } from './journeys/coreSupport';
+import { askEngine, editsSaved, hideTimeline, loudness, touchPage } from './journeys/coreSupport';
 
 /**
  * From a beat into a song with one gesture (`audio.decks`): the button of the
@@ -125,4 +125,67 @@ test('a beat gives way to a song, in time and without a gap', async ({ page }) =
     await page.keyboard.press('Control+z');
     await expect.poll(patch).toBe(before);
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+});
+
+test('the button of a song on a row brings the row in, both cards say so, and a reload begins with it', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const edited = await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit([
+        'node clock ctl.transport bpm=180 autoplay=1',
+        'node beat note.steps s1=36 s2=42 s3=38 s4=42 length=4 beats=0.5', 'node kit audio.drums', 'wire beat.notes -> kit.notes',
+        'node song audio.player', 'node decks audio.decks bars=1 start=2',
+        'wire kit.audio -> decks.in1', 'wire song.audio -> decks.in2', 'unwire out.audio', 'wire decks.audio -> out.audio',
+    ]).then(({ ok }) => ok));
+    expect(edited).toBe(true);
+    await page.locator('[data-core-song-input="song"]').setInputFiles({ name: 'Late_Light.wav', mimeType: 'audio/wav', buffer: madeSong(176, 40) });
+    await touchPage(page);
+    await hideTimeline(page);
+    const [deck, row] = [node(page, 'song').locator('.song-deck'), node(page, 'decks').locator('[data-deck-row="2"]')];
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    const press = () => node(page, 'song').locator('[data-player-press]').click();
+    await press();
+    await expect(deck).toHaveAttribute('data-player-state', 'playing');
+    await expect(row).toHaveAttribute('data-deck-state', 'front');
+    // What is brought in takes back nothing that a hand did, and is where the project begins.
+    await expect.poll(async () => (await askEngine(page, 'patch')).find((line) => line.includes('audio.decks'))).toContain('first=2');
+    await press();
+    await expect(deck).toHaveAttribute('data-player-state', 'ready');
+    await expect(row).toHaveAttribute('data-deck-state', 'front');
+
+    await editsSaved(page);
+    await page.reload();
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await expect(row).toHaveAttribute('data-deck-state', 'front');
+    await expect(node(page, 'decks').locator('[data-deck-row="1"]')).toHaveAttribute('data-deck-state', 'resting');
+});
+
+test('a loop that was kept takes the place of what it was kept from, and what that was is a press away', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const edited = await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit([
+        'node clock ctl.transport bpm=180 autoplay=1',
+        'node beat note.steps s1=36 s2=42 s3=38 s4=42 length=4 beats=0.5', 'node kit audio.drums', 'wire beat.notes -> kit.notes',
+        'node both audio.mix', 'unwire out.audio', 'wire synth.audio -> both.a', 'wire kit.audio -> both.b', 'wire both.audio -> out.audio', 'set out.bars 2',
+    ]).then(({ ok }) => ok));
+    expect(edited).toBe(true);
+    await touchPage(page);
+    await hideTimeline(page);
+    await expect.poll(() => said(page, 'clock.position'), { timeout: 20_000 }).toBeGreaterThan(17);
+    await askEngine(page, 'fire out.keep');
+    const deck = node(page, 'player').locator('.song-deck');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 20_000 });
+    const silence = await longestSilence(page);
+    await node(page, 'player').locator('[data-player-press]').click();
+    const row = (n: number) => node(page, 'decks').locator(`[data-deck-row="${n}"]`);
+    await expect(row(2)).toHaveAttribute('data-deck-state', 'front');
+    await expect(deck).toHaveAttribute('data-player-state', 'playing');
+    // The synth is played by hand and goes past the Decks.
+    expect((await askEngine(page, 'patch')).filter((line) => /-> decks\.in/.test(line)).map((line) => line.replace(/^is /, ''))).toEqual(['wire kit.audio -> decks.in1', 'wire player.audio -> decks.in2']);
+    expect(await said(page, 'decks.front')).toBe(2);
+    await row(1).locator('.deck-rows__press').click();
+    await expect(row(1)).toHaveAttribute('data-deck-state', 'front');
+    await expect.poll(() => said(page, 'player.playing')).toBe(0);
+    expect(await silence()).toBeLessThan(0.25);
 });

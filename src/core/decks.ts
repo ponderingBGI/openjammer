@@ -9,6 +9,8 @@
 
 import { TRACK_KIND } from './backstage';
 import { jointsOf, wiresInto } from './joins';
+import { parseBlobRef } from './coreLive';
+import { keptBars } from './keptName';
 import { isInstrument } from './keyboardInHand';
 import { PLAYABLE_KINDS } from './coreKeys';
 import { effectOf, isSound, kindOf, only } from './passes';
@@ -41,6 +43,8 @@ export function lengthAt(along: number): number {
 export const BARS = 16;
 const PHRASE = 3;
 const PLAYER_START = 2;
+/** `start` of a player that is unheard until its row comes: it runs from now on. */
+const AT_ONCE = 0;
 /** The kinds that hear the world, and make no sound of their own. */
 const MICROPHONE = 'audio.in';
 const LOOPER = 'audio.looper';
@@ -77,6 +81,12 @@ export function behind(patch: CoreDoc, from: string): Set<string> {
         left.push(...(into.get(at) ?? []));
     }
     return seen;
+}
+
+/** Whether a player goes round bars that were kept from the speaker: all that sounded is in them, so they take its place. */
+export function isKept(patch: CoreDoc, player: string): boolean {
+    const { kind, sets } = patch.nodes.get(player) ?? {};
+    return kind === PLAYER && Number(sets?.get('repeat') ?? 0) >= 0.5 && keptBars(parseBlobRef(sets?.get('song') ?? '')?.name ?? '') > 0;
 }
 
 /** The players that are heard in a row. */
@@ -141,6 +151,8 @@ export interface Bringing {
     row: number;
     /** The Decks is new. */
     made: boolean;
+    /** It comes whole on the next bar: a loop in place of what it was kept from. */
+    cut: boolean;
 }
 
 /** What a Decks says of itself. */
@@ -152,22 +164,26 @@ export interface DecksSaid {
 }
 
 /**
- * The edit that brings a song in over so many bars, or null when nothing plays
- * that it could come after, or there is no one place for it. `said` is what
+ * The edit that brings a song in over so many bars, or as its Decks is set
+ * (null), or null when nothing plays that it could come after, or there is no
+ * one place for it. A loop that was kept takes over from all that plays by
+ * itself, and what it replaces goes on in its row. `said` is what
  * each Decks says now.
  */
-export function bringing(model: CoreModel, claimed: ReadonlySet<string>, player: string, bars: number, sounding: ReadonlySet<string>, said: (decks: string) => DecksSaid | undefined): Bringing | null {
+export function bringing(model: CoreModel, claimed: ReadonlySet<string>, player: string, bars: number | null, sounding: ReadonlySet<string>, said: (decks: string) => DecksSaid | undefined): Bringing | null {
     const { patch } = model;
+    const kept = isKept(patch, player);
+    const cut = kept && bars === null;
     const sets = (decks: string, made: boolean) => {
-        const start = made ? PHRASE : startOf(patch, decks);
+        const start = kept ? AT_ONCE : made ? PHRASE : startOf(patch, decks);
         return [
-            ...(!made && Number(patch.nodes.get(decks)!.sets.get('bars') ?? BARS) !== bars ? [`set ${decks}.bars ${bars}`] : []),
+            ...(bars !== null && !made && Number(patch.nodes.get(decks)!.sets.get('bars') ?? BARS) !== bars ? [`set ${decks}.bars ${bars}`] : []),
             // The song and the change begin on the same line.
             ...(startOf(patch, player) !== start ? [`set ${player}.start ${start}`] : []),
         ];
     };
     const there = rowOf(patch, player);
-    if (there) return { ...there, lines: sets(there.decks, false), made: false };
+    if (there) return { ...there, lines: sets(there.decks, false), made: false, cut };
 
     const place = placeOf(model, player);
     if (!place) return null;
@@ -184,7 +200,10 @@ export function bringing(model: CoreModel, claimed: ReadonlySet<string>, player:
         const old = taken(row);
         // One that is over makes room, and goes back to where it was heard before it had a row.
         const room = old ? [`unwire ${decks}.${rowInput(row)}`, `wire ${old} -> ${input}`] : [];
-        return { decks, row, made: false, lines: [...room, ...leave, `wire ${from} -> ${decks}.${rowInput(row)}`, ...sets(decks, false)] };
+        // What plays beside the Decks is in the loop too: it goes on in the row it was heard with.
+        const beside = cut && front ? others.filter((from) => splitRef(from)[0] !== decks && playsAlone(model, from, sounding)) : [];
+        const under = beside.flatMap((from) => [`unwire ${from} -> ${input}`, `wire ${from} -> ${decks}.${rowInput(front)}`]);
+        return { decks, row, made: false, cut, lines: [...room, ...under, ...leave, `wire ${from} -> ${decks}.${rowInput(row)}`, ...sets(decks, false)] };
     }
 
     const before = others.filter((from) => playsAlone(model, from, sounding));
@@ -194,8 +213,9 @@ export function bringing(model: CoreModel, claimed: ReadonlySet<string>, player:
         decks: id,
         row: 2,
         made: true,
+        cut,
         lines: [
-            `node ${id} ${DECKS}${bars === BARS ? '' : ` bars=${bars}`}`,
+            `node ${id} ${DECKS}${bars === null || bars === BARS ? '' : ` bars=${bars}`}`,
             ...before.map((from) => `unwire ${from} -> ${input}`),
             ...leave,
             ...before.map((from) => `wire ${from} -> ${id}.${rowInput(1)}`),

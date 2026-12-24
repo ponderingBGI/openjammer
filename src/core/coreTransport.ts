@@ -85,6 +85,14 @@ export function parseTransportLine(rest: string): CoreTransportStatus | null {
     };
 }
 
+/** Where the patch's transport is, as the engine says now. Null without one. */
+export async function transportNow(session: CoreSession): Promise<CoreTransportStatus | null> {
+    const { node } = useCoreTransport.getState();
+    const answer = node ? await session.transport('', node) : null;
+    const line = answer?.lines.find((l) => l.head === 'transport');
+    return line ? parseTransportLine(line.rest) : null;
+}
+
 /** Whether the transport moves: playing, or counting in before it plays. */
 export function isRolling(state: CoreTransportState | undefined): boolean {
     return state === 'playing' || state === 'counting';

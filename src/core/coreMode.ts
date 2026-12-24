@@ -19,7 +19,7 @@ import { dropTakeOnCanvas } from './corePhotos';
 import { dropFiles, placeSound } from './dropFiles';
 import { AddonAsks } from '../components/Addons/AddonAsks';
 import { usePatchAlone, usePillTransport } from './coreTransport';
-import { playOrStop } from './playerPress';
+import { playOrStop } from './playOrStop';
 import { keepLast, keepLoop, keepSound } from './keepHeard';
 import { stopAllSound } from './stopAllSound';
 import { bundleColour, bundleOutputs, cablesOf, joinOf, speaks } from './cables';

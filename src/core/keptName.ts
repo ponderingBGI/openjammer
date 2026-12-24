@@ -16,6 +16,9 @@ export function tempoOfBars(bars: number, seconds: number): number {
     return Math.abs(played - now) < 0.1 ? now : played;
 }
 
+/** How many bars a sound holds that was kept as bars, by its name in the patch; 0 for any other. */
+export const keptBars = (name: string): number => Number(/^(\d+)_bars?_\d+(?:-\d+)?\.wav$/.exec(name)?.[1] ?? 0);
+
 /** The name of what the engine kept as `file`, one that is not among the `taken`. */
 export function keptName(file: string, seconds: number, taken: ReadonlySet<string>): string {
     const what = file.replace(/\.wav$/, '').replaceAll('-', ' ');

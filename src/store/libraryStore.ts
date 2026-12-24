@@ -24,6 +24,8 @@ export interface LibraryItem extends SampleMetadata {
   status: 'available' | 'missing' | 'loading';
   /** On a row of the old app: the key its file's handle is stored under in IndexedDB. */
   handleKey?: string;
+  /** On bars kept from a speaker: the bar of the transport they began with, from 0. */
+  bar?: number;
 }
 
 /** The tag of a sound that was taken off the shelf. */

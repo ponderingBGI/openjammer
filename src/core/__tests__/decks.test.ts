@@ -2,11 +2,11 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
-import { bringing, follows, glideTo, onRows, playersIn, rowOf, tempoFor, type DecksSaid, lengthAt, namesRow, SHOWN } from '../decks';
+import { bringing, follows, glideTo, isKept, onRows, playersIn, rowOf, tempoFor, type DecksSaid, lengthAt, namesRow, SHOWN } from '../decks';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
-const plan = (patch: string[], player = 'song', { bars = 8, sounding = [] as string[], said = undefined as DecksSaid | undefined } = {}) =>
+const plan = (patch: string[], player = 'song', { bars = 8 as number | null, sounding = [] as string[], said = undefined as DecksSaid | undefined } = {}) =>
     bringing({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) }, new Set(), player, bars, new Set(sounding), () => said);
 
 const BEAT = ['node clock ctl.transport', 'node steps note.steps', 'node kit audio.drums', 'wire steps.notes -> kit.notes', 'node song audio.player song=x', 'node out audio.out'];
@@ -25,7 +25,7 @@ describe('the first song after a beat', () => {
 
     it('gets a Decks between the speaker and what plays by itself; hands stay beside it', () => {
         expect(plan(mixed)).toEqual({
-            decks: 'decks', row: 2, made: true,
+            decks: 'decks', row: 2, made: true, cut: false,
             lines: [
                 'node decks audio.decks bars=8',
                 'unwire kit.audio -> out.audio', 'unwire song.audio -> out.audio',
@@ -59,12 +59,12 @@ describe('the next song', () => {
     const set = [...BEAT, 'node decks audio.decks', 'wire kit.audio -> decks.in1', 'wire song.audio -> decks.in2', 'wire decks.audio -> out.audio'];
 
     it('is called where it is', () => {
-        expect(plan(set, 'song', { bars: 16 })).toEqual({ decks: 'decks', row: 2, made: false, lines: ['set song.start 3'] });
+        expect(plan(set, 'song', { bars: 16 })).toEqual({ decks: 'decks', row: 2, made: false, cut: false, lines: ['set song.start 3'] });
         expect(plan(set)!.lines).toEqual(['set decks.bars 8', 'set song.start 3']);
     });
 
     it('takes the next free row', () => {
-        expect(plan([...set, 'node next audio.player song=y start=3'], 'next', { said: REST, bars: 16 })).toEqual({ decks: 'decks', row: 3, made: false, lines: ['wire next.audio -> decks.in3'] });
+        expect(plan([...set, 'node next audio.player song=y start=3'], 'next', { said: REST, bars: 16 })).toEqual({ decks: 'decks', row: 3, made: false, cut: false, lines: ['wire next.audio -> decks.in3'] });
     });
 
     it('takes the row of a song that is over when all are taken', () => {
@@ -72,6 +72,32 @@ describe('the next song', () => {
         const taken = plan(full, 'next', { said: REST, bars: 16, sounding: ['song', 'p3'] })!;
         expect([taken.row, taken.lines]).toEqual([4, ['unwire decks.in4', 'wire p4.audio -> out.audio', 'wire next.audio -> decks.in4']]);
         expect(plan(full, 'next', { said: REST, sounding: ['song', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'] })).toBeNull();
+    });
+
+    describe('a loop that was kept', () => {
+        const LOOP = `node loop audio.player song=blob:${'a'.repeat(64)}:4_bars_128.wav repeat=1 bpm=128 first=0`;
+
+        it('takes the place of all that plays by itself, whole on the next bar, and hands stay', () => {
+            const patch = [...BEAT.filter((line) => !line.includes(' song ')), ...HANDS, LOOP, 'node m1 audio.mix', 'node m2 audio.mix', 'wire kit.audio -> m1.a', 'wire synth.audio -> m1.b', 'wire m1.audio -> m2.a', 'wire loop.audio -> m2.b', 'wire m2.audio -> out.audio'];
+            expect(plan(patch, 'loop', { bars: null })).toEqual({
+                decks: 'decks', row: 2, made: true, cut: true,
+                lines: ['node decks audio.decks', 'unwire kit.audio -> out.audio', 'unwire loop.audio -> out.audio', 'wire kit.audio -> decks.in1', 'wire loop.audio -> decks.in2', 'wire decks.audio -> out.audio', 'set loop.start 0'],
+            });
+            expect(plan(patch, 'loop', { bars: 8 })).toMatchObject({ cut: false });
+        });
+
+        it('takes a row of the Decks there is, and what plays beside that goes under it', () => {
+            const patch = [...set.filter((line) => line !== 'wire decks.audio -> out.audio'), LOOP, 'node bass note.steps', 'node low audio.drums', 'wire bass.notes -> low.notes', 'node m1 audio.mix', 'node m2 audio.mix', 'wire decks.audio -> m1.a', 'wire low.audio -> m1.b', 'wire m1.audio -> m2.a', 'wire loop.audio -> m2.b', 'wire m2.audio -> out.audio'];
+            expect(plan(patch, 'loop', { said: REST, bars: null })).toMatchObject({
+                row: 3, made: false, cut: true,
+                lines: ['unwire low.audio -> out.audio', 'wire low.audio -> decks.in2', 'unwire loop.audio -> out.audio', 'wire loop.audio -> decks.in3', 'set loop.start 0'],
+            });
+        });
+
+        it('is known by its name, going round', () => {
+            const kept = (line: string) => isKept(docFromLines([line]), 'loop');
+            expect([kept(LOOP), kept(LOOP.replace(' repeat=1', '')), kept(LOOP.replace('4_bars_128', '4_bars_128-2')), kept(LOOP.replace('4_bars_128', 'Break_128'))]).toEqual([true, false, true, false]);
+        });
     });
 
     it('calls a row by its song, else by what sounds there, through effects and mixes', () => {

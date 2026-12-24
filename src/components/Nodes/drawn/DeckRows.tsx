@@ -17,7 +17,7 @@ import { useCoreLive } from '../../../core/coreLiveStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { useSong } from '../../../core/coreSongs';
 import { useCoreTransport } from '../../../core/coreTransport';
-import { BARS, DECK_ROWS, LENGTHS, namesRow, rowGo, rowInput, rowLevel } from '../../../core/decks';
+import { BARS, DECK_ROWS, isKept, LENGTHS, namesRow, playersIn, rowGo, rowInput, rowLevel } from '../../../core/decks';
 import { callRow } from '../../../core/decksRun';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { PLAYER } from '../../../core/playsAtOnce';
@@ -44,6 +44,8 @@ const HIGH = 26;
 const BAR = 4;
 const LASTS = 0.07;
 
+/** `start` for the next bar, and for the next phrase. */
+const BAR_LINE = 2;
 const PHRASE = 3;
 
 export function DeckRows({ node }: { node: GraphNode }) {
@@ -71,7 +73,12 @@ export function DeckRows({ node }: { node: GraphNode }) {
         show(hub.get(`${node.id}.progress`));
         return hub.subscribe(`${node.id}.progress`, show);
     }, [hub, seen, node.id, coming]);
-    useClosing(seen && waiting > 0, lineBeats(start, perBar), useCallback((share: number) => root.current?.style.setProperty('--closed', (1 - share).toFixed(4)), []));
+    const patch = useCoreRuntime((state) => state.binding?.session.patch);
+    const [player] = patch && waiting ? playersIn(patch, node.id, waiting) : [];
+    const runs = useCoreValue(player ? `${player}.playing` : null) === '1';
+    // As on the song's own card.
+    const line = patch && player && (runs || isKept(patch, player)) ? BAR_LINE : start;
+    useClosing(seen && waiting > 0, lineBeats(line, perBar), useCallback((share: number) => root.current?.style.setProperty('--closed', (1 - share).toFixed(4)), []));
 
     const wired = DECK_ROWS.filter((row) => rowInput(row) in driven);
     const free = offered || !wired.length ? DECK_ROWS.find((row) => !wired.includes(row)) : undefined;
@@ -113,7 +120,8 @@ interface StripProps {
 }
 
 function Strip({ node, row, state, waits, colours, seen, open, level, levelFrom }: StripProps) {
-    const session = useCoreRuntime((store) => store.binding?.session);
+    const binding = useCoreRuntime((store) => store.binding);
+    const session = binding?.session;
     const names = session ? namesRow(session, `${node}.${rowInput(row)}`) : [];
     const songs = names.filter((name) => session?.patch.nodes.get(name)?.kind === PLAYER);
     const kept = useLibraryStore((state) => state.items);
@@ -137,7 +145,7 @@ function Strip({ node, row, state, waits, colours, seen, open, level, levelFrom 
             className="deck-rows__press"
             aria-label={`${node}: ${name}`}
             aria-pressed={state === 'front' || state === 'coming'}
-            {...atOnce(() => { if (session) void callRow(session, node, row); })}
+            {...atOnce(() => { if (binding) void callRow(binding, node, row); })}
         /></Hint>
         {(open || level > 0 || levelFrom) && <Level node={node} row={row} value={level} from={levelFrom} />}
     </div>;

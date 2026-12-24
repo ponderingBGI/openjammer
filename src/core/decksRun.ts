@@ -11,17 +11,22 @@
 
 import { planEdit } from '../ai/ask/patchText';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
+import { useLibraryStore } from '../store/libraryStore';
 import { placesOnCanvas } from '../utils/canvasInSight';
 import { stepBackFor } from '../utils/stepBack';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { parseBlobRef } from './coreLive';
+import { itemIdOf } from './coreLibrary';
 import { findSong } from './coreSongs';
-import { transportRolling, useCoreTransport } from './coreTransport';
-import { BARS, behind, bringing, DECKS, DECK_ROWS, follows, glideTo, playersIn, rowLevel, startOf, tempoFor, type Bringing, type DecksSaid } from './decks';
-import { beginsSet, pressPlayer, takeTempo } from './playerPress';
+import { transportNow, transportRolling, useCoreTransport } from './coreTransport';
+import { BARS, behind, bringing, DECKS, DECK_ROWS, follows, glideTo, isKept, playersIn, playsAlone, rowInput, rowLevel, rowOf, startOf, tempoFor, type Bringing, type DecksSaid } from './decks';
+import { keptBars } from './keptName';
+import { beginsSet, pressPlayer, takeTempo, type PlayerSaid } from './playerPress';
 import { PLAYER } from './playsAtOnce';
+import type { CoreModel } from './projection';
 import { splitRef } from './protocol';
+import { phraseBegins } from './songGrid';
 
 const SPEAKER = 'audio.out';
 const SAYS = ['front', 'coming', 'waiting', 'progress'] as const;
@@ -61,16 +66,51 @@ async function ownTempo(session: CoreSession, player: string): Promise<number> {
     return numberIn(sets?.get('bpm')) || (hash && (await findSong(session, hash, READS))?.bpm) || 0;
 }
 
+/** How far from half way between two beats it has to be for both sides to agree on which is nearer, in beats. */
+const SURELY = 0.12;
+
+/** Where a loop that was kept goes on, in seconds, so that at `beat` of the transport it is where what it was kept from is. */
+function placeAt({ patch }: CoreSession, loop: string, beat: number, perBar: number): number {
+    const sets = patch.nodes.get(loop)!.sets;
+    const { hash, name } = parseBlobRef(sets.get('song')!)!;
+    const began = (useLibraryStore.getState().items[itemIdOf(hash)]?.bar ?? 0) * perBar;
+    const long = keptBars(name) * perBar;
+    return (((((Math.round(beat) - began) % long) + long) % long) * 60) / numberIn(sets.get('bpm'));
+}
+
+/** Have a kept loop run, where it is to be heard later: nobody hears it begin. */
+async function runLoop(session: CoreSession, loop: string): Promise<void> {
+    if ((await askNow(session, `${loop}.playing`)) > 0) return;
+    let now = await transportNow(session);
+    if (now && Math.abs((now.position % 1) - 0.5) < SURELY) {
+        await wait((2 * SURELY * 60_000) / now.bpm);
+        now = await transportNow(session);
+    }
+    if (now) void session.fire(`${loop}.seek`, placeAt(session, loop, now.position, now.meter[0]));
+    await session.fire(`${loop}.play`);
+}
+
+/** Whether what is called goes on already, unheard under the loop that was kept from it: it is back on the next bar. */
+const goesOn = (model: CoreModel, { decks, row }: { decks: string; row: number }, front: number, sounding: ReadonlySet<string>): boolean => {
+    const from = model.patch.wires.get(`${decks}.${rowInput(row)}`);
+    return Boolean(from) && playersIn(model.patch, decks, front).some((player) => isKept(model.patch, player)) && playsAlone(model, from!, sounding);
+};
+
 /**
- * Bring a song in over so many bars, on the next line: into its row where it
- * has one, else into one made for it, as one step of undo. Where nothing plays
- * that it could follow it just starts.
+ * Bring a song in on the next line, over so many bars or as its Decks is set:
+ * into its row where it has one, else into one made for it, as one step of
+ * undo. Where nothing plays that it could follow it just starts, and while the
+ * transport stands it begins the set, in front. A loop that was kept comes
+ * whole on the next bar, in place of what it was kept from.
  */
-export async function bringIn(binding: CoreGraphBinding, player: string, bars: number): Promise<CoreAnswer> {
+export async function bringIn(binding: CoreGraphBinding, player: string, bars: number | null = null): Promise<CoreAnswer> {
     const { session } = binding;
     const follow = Number(session.patch.nodes.get(player)?.sets.get('follow') ?? 1) >= 0.5;
-    const alone = async () => pressPlayer(binding, player, { bpm: await ownTempo(session, player), on: false, follow });
-    if (beginsSet(follow)) return alone();
+    const kept = isKept(session.patch, player);
+    const there = rowOf(session.patch, player);
+    const stands = beginsSet(follow);
+    const alone = async (begins?: () => void) => pressPlayer(binding, player, { bpm: await ownTempo(session, player), on: false, follow, begins });
+    if (stands && !kept && !there) return alone();
     const sounding = await soundingNow(session);
     let found: Bringing | null = null;
     const answer = await binding.applyEdit((model, claimed) => {
@@ -83,28 +123,44 @@ export async function bringIn(binding: CoreGraphBinding, player: string, bars: n
         }
         if (plan.room && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackFor(plan.room);
         return plan.lines;
-    }, 'Bring in a song');
+    }, 'Bring in a song', there && bars === null ? { record: false, aside: true } : undefined);
     const brings = found as Bringing | null;
     if (!brings) return alone();
     if (!answer.ok) return { ok: false, lines: [], reasons: answer.reasons, gone: answer.gone };
-    // Together, so that both are for the same line.
-    const start = () => [session.fire(`${brings.decks}.go`, brings.row), session.fire(`${player}.play`)] as const;
-    let [went, played] = start();
-    for (let tries = 0; tries < ASKED; tries++) {
-        const said = await went;
-        if (said.ok || said.gone) break;
-        await played;
-        await wait(ASK_AGAIN);
-        [went, played] = start();
+    const { decks, row, made } = brings;
+    // It is in the patch a moment before it runs.
+    for (let tries = 0; made && tries < ASKED && !(await session.watch(`${decks}.front`)).ok; tries++) await wait(ASK_AGAIN);
+    const cut = brings.cut || (bars === null && goesOn(binding.model(), brings, saidBy(session, decks).front, sounding));
+    if (stands) {
+        const status = await transportNow(session);
+        if (kept && status) void session.fire(`${player}.seek`, placeAt(session, player, phraseBegins(status.position, status.meter[0]), status.meter[0]));
+        return alone(() => void session.fire(`${decks}.cut`, row));
     }
-    const said = await went;
-    return said.ok ? played : said;
+    if (kept) await runLoop(session, player);
+    // Together, so that both are for the same line.
+    const [went, played] = await Promise.all([session.fire(`${decks}.${cut ? 'cut' : 'go'}`, row), kept ? null : session.fire(`${player}.play`)]);
+    return went.ok && played ? played : went;
 }
 
 /** Bring a row in, or call off the one that waits or comes: what a press on it asks for. */
-export function callRow(session: CoreSession, decks: string, row: number): Promise<CoreAnswer> {
+export async function callRow(binding: CoreGraphBinding, decks: string, row: number): Promise<CoreAnswer> {
+    const { session } = binding;
     const { front, coming, waiting } = saidBy(session, decks);
-    return session.fire(`${decks}.go`, (row === waiting || row === coming) && front ? front : row);
+    if ((row === waiting || row === coming) && front) return session.fire(`${decks}.go`, front);
+    const [player, ...more] = playersIn(session.patch, decks, row);
+    if (player && !more.length && row !== front && rowOf(session.patch, player)?.row === row) return bringIn(binding, player);
+    const cut = row !== front && goesOn(binding.model(), { decks, row }, front, await soundingNow(session));
+    return session.fire(`${decks}.${cut ? 'cut' : 'go'}`, row);
+}
+
+/** Press the button of a song's card: on a row of a Decks it brings that row in, or calls it off, and in front it stops the song. */
+export async function pressSong(binding: CoreGraphBinding, node: string, said: PlayerSaid): Promise<CoreAnswer> {
+    const { session } = binding;
+    const place = rowOf(session.patch, node);
+    if (!place) return isKept(session.patch, node) && !said.on ? bringIn(binding, node) : pressPlayer(binding, node, said);
+    const { front, coming, waiting } = saidBy(session, place.decks);
+    if (place.row === waiting || place.row === coming) return callRow(binding, place.decks, place.row);
+    return place.row === front && said.on ? pressPlayer(binding, node, said) : bringIn(binding, node);
 }
 
 /** Do for every Decks of the patch what follows from what it says. */
@@ -148,6 +204,10 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
 
         private start(row: number): void {
             for (const player of playersIn(session.patch, this.id, row)) {
+                if (isKept(session.patch, player)) {
+                    void runLoop(session, player);
+                    continue;
+                }
                 const start = startOf(session.patch, this.id);
                 if (startOf(session.patch, player) !== start && session.values.get(`${player}.playing`) !== '1') {
                     void binding.applyEdit(() => [`set ${player}.start ${start}`], '', { record: false, aside: true });
@@ -197,6 +257,8 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                 const sets = session.patch.nodes.get(this.id)?.sets;
                 // The next time the project is opened it begins as it is now.
                 if (front && front !== Number(sets?.get('first') ?? 1)) void binding.applyEdit(({ patch }) => (patch.nodes.has(this.id) ? [`set ${this.id}.first ${front}`] : null), '', { record: false, aside: true });
+                // What a loop was kept from goes on under it, to come back to.
+                if (playersIn(session.patch, this.id, front).some((player) => isKept(session.patch, player))) return;
                 const heard = new Set<string>();
                 const leads = (row: number) => row === front || Number(sets?.get(rowLevel(row)) ?? 0) > 0 || session.patch.wires.has(`${this.id}.${rowLevel(row)}`);
                 for (const row of DECK_ROWS) if (leads(row)) for (const player of playersIn(session.patch, this.id, row)) heard.add(player);

@@ -6,6 +6,7 @@
 
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
+import { useLibraryStore } from '../store/libraryStore';
 import { stepBackForCards } from '../utils/stepBack';
 import type { CoreGraphBinding } from './coreGraph';
 import { splitStoreId } from './coreGroups';
@@ -13,8 +14,9 @@ import { useCoreRuntime } from './coreRuntime';
 import { giveKeyboard } from './keyboardInHand';
 import type { CoreSession, HeardWhat, KeptPast } from './CoreSession';
 import { freePad, freeZone, padsOf, rootPort, zonePort, zonesOf, type Zone } from './coreSampler';
-import { namedKept } from './coreLibrary';
-import { playsByItself } from './coreTransport';
+import { itemIdOf, namedKept } from './coreLibrary';
+import { parseBlobRef } from './coreLive';
+import { playsByItself, transportNow, type CoreTransportStatus } from './coreTransport';
 import { tempoOfBars } from './keptName';
 import { choose, freeNear, placeNodes } from './placeNodes';
 import { addNodeLines, connectLines, restingSize } from './projection';
@@ -51,15 +53,23 @@ export function speakerOf(patch: CoreDoc, node?: string): string | null {
 
 /** Keep a stretch of what a speaker played, called as it is on the shelf. */
 export async function keepSound(binding: CoreGraphBinding, speaker: string, what: HeardWhat): Promise<KeptPast | null> {
+    // Asked right before it is kept: up to the last bar line that was.
+    const now = transportNow(binding.session);
     const kept = await binding.session.keepPast(speaker, what);
+    if (kept && what !== 'phrase' && 'bars' in what) sayWhere(kept, what.bars, await now);
     return kept && { ...kept, constant: namedKept(kept.constant) };
+}
+
+/** Say on the shelf with which bar of the transport kept bars began: there they go on when they come in for what they were kept from. */
+function sayWhere({ constant }: KeptPast, bars: number, now: CoreTransportStatus | null): void {
+    if (now) useLibraryStore.getState().updateItem(itemIdOf(parseBlobRef(constant)!.hash), { bar: Math.floor(now.position / now.meter[0]) - bars });
 }
 
 /**
  * Let what was kept go round into the speaker it was heard on. What was played
  * by hand has ended, so its loop comes in on the next bar at once; what plays
  * by itself is still heard and would be doubled, so its loop stands ready, and
- * a press on its button brings it in.
+ * a press on its button brings it in, in place of that (`decksRun.ts`).
  */
 async function placeLoop(binding: CoreGraphBinding, speaker: string, kept: KeptPast, bars: number): Promise<void> {
     const byHand = !(await playsByItself(binding.session));
@@ -164,5 +174,9 @@ export async function keepLast(bars: number): Promise<void> {
 export const attachKeep = (session: CoreSession): (() => void) => session.on('recorded', (node, constant, seconds, _past, bars) => {
     const { binding } = useCoreRuntime.getState();
     const speaker = binding && bars !== undefined && speakerFor(binding, node);
-    if (speaker) void place(binding, speaker, { constant: namedKept(constant), seconds }, bars!);
+    if (!speaker) return;
+    void transportNow(session).then((now) => {
+        if (bars) sayWhere({ constant, seconds }, bars, now);
+        return place(binding, speaker, { constant: namedKept(constant), seconds }, bars!);
+    });
 });
