@@ -617,6 +617,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.gain':
         case 'audio.isolator':
         case 'audio.filter':
+        case 'audio.eq':
+        case 'audio.pitch':
         case 'audio.distortion':
         case 'audio.delay':
         case 'audio.reverb':

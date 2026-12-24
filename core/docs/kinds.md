@@ -280,7 +280,7 @@ out audio  stream formats=as:audio   # gives what it was given
 
 | Kinds | What they do |
 |---|---|
-| `audio.sine`, `audio.saw`, `audio.pluck`, `audio.poly` | make sound; `audio.pluck` plays notes, `audio.poly` holds up to eight voices while their keys are down (see [Playing live](live.md#playing-live)) |
+| `audio.sine`, `audio.saw`, `audio.noise`, `audio.pluck`, `audio.poly` | make sound; `audio.noise` is white, pink or brown; `audio.pluck` plays notes, `audio.poly` holds up to eight voices while their keys are down (see [Playing live](live.md#playing-live)) |
 | `audio.sample` | plays a WAV kept as a blob, from `start` to `end` (a crop) on each trigger (see [Stored bytes](#stored-bytes-blob-constants)) |
 | `audio.sampler` | plays notes on up to eight WAV blobs spread across the keyboard: pitch from a root note, loops, an envelope, sixteen voices (the old app's Sampler) |
 | `audio.slicer` | chops a sample into pieces of the same length, one per key or pad |
@@ -296,6 +296,8 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.looper` | records a phrase and loops it, round after round, each a layer over the others, until `press` comes again; `drop` and `back` take one layer away and bring it back, beside `undo`, `stop`, `play`, `pause`, `clear` and a mute for each layer that fades; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
 | `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
+| `audio.eq` | an equalizer of three bands, low, middle and high, each with its place |
+| `audio.pitch` | the sound higher or lower as it is played: an octave under a guitar, or two voices out of one |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room (Freeverb) |
 | `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |

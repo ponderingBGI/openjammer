@@ -39,7 +39,7 @@ fetch_one() {
   mkdir -p "$out"
   case "$archive" in
     zip) unzip -q "$asset" -d "$out" ;;
-    tar.gz) tar -xzf "$asset" -C "$out" ;;
+    tar.gz | tar.xz) tar -xf "$asset" -C "$out" ;;
     deb) dpkg-deb -x "$asset" "$out" ;;
     *) echo "unsupported archive: $archive" >&2; exit 1 ;;
   esac

@@ -286,6 +286,8 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.organ': 'Drawbar organ',
     'audio.drummachine': 'Drum synth',
     'audio.soundfont': 'SoundFont',
+    'audio.eq': 'EQ',
+    'audio.pitch': 'Pitch shift',
     'audio.multiply': 'Ring mod',
     'audio.subtract': 'Subtract sound',
     'keys.in': 'Keys',
