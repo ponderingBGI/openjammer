@@ -178,6 +178,63 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
         await expect.poll(() => page.locator('.arrangement-clip').count()).toBeGreaterThan(before);
     });
 
+    test('the upper part of a clip marks time, and what is marked is pulled away, repeated and silenced by hand', async ({ page }) => {
+        await openPaperSketch(page);
+        const first = page.locator('.arrangement-track').first();
+        const clips = first.locator('.arrangement-clip');
+        const whole = (await clips.first().boundingBox())!;
+        const mark = async (from: number, to: number) => {
+            await page.mouse.move(whole.x + whole.width * from, whole.y + 8);
+            await page.mouse.down();
+            await page.mouse.move(whole.x + whole.width * to, whole.y + 10, { steps: 6 });
+            await page.mouse.up();
+        };
+        const marked = first.locator('.arrangement-marked');
+        await mark(0.25, 0.5);
+        await expect(marked).toHaveCount(1);
+        await expect(clips).toHaveCount(1);
+
+        // Its lower part comes along with the hand, and what was there makes room.
+        const part = (await marked.boundingBox())!;
+        await page.mouse.move(part.x + part.width / 2, part.y + part.height * 0.8);
+        await page.mouse.down();
+        await page.mouse.move(part.x + part.width * 1.5, part.y + part.height * 0.8, { steps: 6 });
+        await page.mouse.up();
+        await expect(clips).toHaveCount(3);
+        await expect.poll(async () => Math.round((await marked.boundingBox())!.x - part.x - part.width)).toBe(0);
+        await page.keyboard.press('Control+z');
+        await expect(clips).toHaveCount(1);
+        await expect.poll(async () => Math.round((await marked.boundingBox())!.x - part.x)).toBe(0);
+
+        // Its end is pulled, and nothing in the song moves.
+        await page.mouse.move(part.x + part.width, part.y + 10);
+        await page.mouse.down();
+        await page.mouse.move(part.x + part.width * 1.5, part.y + 10, { steps: 6 });
+        await page.mouse.up();
+        await expect.poll(async () => Math.round((await marked.boundingBox())!.width / part.width * 2)).toBe(3);
+        await expect(clips).toHaveCount(1);
+
+        // Pressed, it is the clip under it that is chosen.
+        await page.mouse.click(part.x + part.width / 2, part.y + part.height * 0.8);
+        await expect(marked).toHaveCount(0);
+        await expect(clips.first()).toHaveClass(/is-selected/);
+
+        // The ring shows what would be, and lets it go again; done, it is one step.
+        await mark(0.25, 0.5);
+        await page.mouse.move(part.x + part.width / 2, part.y + part.height * 0.8);
+        await page.mouse.down({ button: 'right' });
+        await page.mouse.move(part.x + part.width / 2 - 50, part.y + part.height * 0.8, { steps: 4 });
+        await expect(first.locator('.arrangement-clip.is-muted')).toHaveCount(1);
+        await page.mouse.move(part.x + part.width / 2, part.y + part.height * 0.8, { steps: 4 });
+        await expect(clips).toHaveCount(1);
+        await page.mouse.move(part.x + part.width / 2 - 50, part.y + part.height * 0.8, { steps: 4 });
+        await page.mouse.up({ button: 'right' });
+        await expect(first.locator('.arrangement-clip.is-muted')).toHaveCount(1);
+        await expect.poll(async () => (await askEngine(page, 'song')).filter((line) => / clip .*\bmute\b/.test(line)).length).toBe(1);
+        await page.keyboard.press('Control+z');
+        await expect(clips).toHaveCount(1);
+    });
+
     test('selection undo is separate from object undo', async ({ page }) => {
         await openPaperSketch(page);
         const clips = page.locator('.arrangement-clip');

@@ -17,6 +17,7 @@ import { TrackLaneView } from './TrackLaneView';
 import { PlayheadLayer } from './PlayheadLayer';
 import { useTimelineView } from './useTimelineView';
 import { useTimelineRing } from './useTimelineRing';
+import { holdMarked } from './holdMarked';
 import { ABOVE_OPEN, useClipFlight } from './useClipFlight';
 import { addMarker, createClip, loopRangeForEdge, nudge } from '../../song/ops';
 import { useHistoryStore } from '../../store/historyStore';
@@ -42,7 +43,7 @@ import { Seam, type Opening } from './Seam';
 import { AUTOMATION_LANE_HEIGHT } from './automationLine';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
-import { copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, loopFromSelection, makeRoom, muteSelection, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
+import { chooseAll, copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, loopFromSelection, makeRoom, muteSelection, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
 import { virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
@@ -204,7 +205,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             { actionId: 'arrangement.follow', inherit: true, defaultBinding: { key: 'f' }, run: () => { useEditingContextStore.setState({ followPlayhead: true }); return true; } },
             { actionId: 'arrangement.home', inherit: true, fromCanvas: true, defaultBinding: { key: 'Home' }, run: () => { useArrangementStore.getState().seek(0); live.current.bringIntoSight([[0, 0]]); return true; } },
             { actionId: 'arrangement.end', inherit: true, fromCanvas: true, defaultBinding: { key: 'End' }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) { const end = arrangementLengthTicks(arr); useArrangementStore.getState().seek(end); live.current.bringIntoSight([[end, end]]); } return true; } },
-            { actionId: 'arrangement.selectAll', defaultBinding: { key: 'a', ctrl: true }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) useEditingContextStore.getState().setSelection('arrangement', { clipIds: arr.tracks.flatMap((track) => track.clips.map((clip) => clip.id).filter((id): id is string => Boolean(id))) }); return true; } },
+            { actionId: 'arrangement.selectAll', defaultBinding: { key: 'a', ctrl: true }, run: chooseAll },
             { actionId: 'arrangement.loop', inherit: true, fromCanvas: true, defaultBinding: { key: 'l' }, run: (event: KeyboardEvent) => loopFromSelection(event.timeStamp || undefined) || true },
             ...([['arrangement.loopIn', 'i', 'in'], ['arrangement.loopOut', 'o', 'out']] as const).map(([actionId, key, edge]) => ({ actionId, inherit: true, fromCanvas: true, defaultBinding: { key }, run: () => {
                 const store = useArrangementStore.getState();
@@ -329,7 +330,9 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                     onPointerDown={(event) => {
                         useEditingContextStore.setState({ followPlayhead: false });
                         // The lane's own ground, and nothing else: a clip and the notes in an open one have hands of their own.
-                        if (event.button !== 0 || !(event.target as HTMLElement).closest('.arrangement-lane') || (event.target as HTMLElement).closest('.arrangement-clip, .piano-roll')) return;
+                        // But for the upper part of a clip: a hand there marks time, as it does beside it.
+                        const time = (event.target as HTMLElement).closest('.arrangement-clip__time')?.closest<HTMLElement>('[data-clip-id]');
+                        if (event.button !== 0 || !(event.target as HTMLElement).closest('.arrangement-lane') || (!time && (event.target as HTMLElement).closest('.arrangement-clip, .piano-roll'))) return;
                         if (inside) return useTrackLaneViewStore.getState().leaveClip();
                         const paper = event.currentTarget;
                         /** Where a hand is on the paper, however far it has gone along since the press. */
@@ -342,7 +345,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         const trackId = lane.closest<HTMLElement>('[data-track-id]')?.dataset.trackId ?? '';
                         const context = useEditingContextStore.getState();
                         const step = gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, viewport.pxPerTick);
-                        const anchors = arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])]));
+                        const { timeRange: before, clipIds: had } = context.viewports.arrangement.selection;
+                        const anchors = arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])])).concat(before ? [before.fromTick, before.toTick] : []);
                         /** Where a stretch ends: snapped, but where the hand is when snapping would shut it on its own start. */
                         const tickAt = (x: number, start?: number) => {
                             const rawTick = Math.max(0, (x - headerWidth) / viewport.pxPerTick);
@@ -360,7 +364,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                                 commit: (native) => { show(placeOf(native)); finish(true); },
                                 abort: () => finish(false),
                             }, 'arrangement', scrollAtEdge(event, 'xy'));
-                            try { paper.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
+                            try { (time ?? paper).setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
                         };
                         if (context.viewports.arrangement.tool === 'draw') {
                             if (event.detail > 1 || isGroup(arrangement.tracks, trackId)) return;
@@ -383,15 +387,33 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             });
                             return;
                         }
+                        const marked = (event.target as HTMLElement).closest('.arrangement-marked');
+                        if (marked && before && !event.shiftKey) {
+                            const under = document.elementsFromPoint(event.clientX, event.clientY).flatMap((one) => one.closest<HTMLElement>('[data-clip-id]')?.dataset.clipId ?? [])[0];
+                            return holdMarked({
+                                song: arrangement, marked: before, end: (event.target as HTMLElement).dataset.end as 'start' | 'end' | undefined, copy: event.altKey, from, tickAt, drag,
+                                xOf: (at) => headerWidth + at * viewport.pxPerTick,
+                                trackAt: (y) => trackIds.find((_, at) => shown[at]! > 0 && y >= ruler + offsets[at]! && y < ruler + offsets[at + 1]!),
+                                press: () => {
+                                    if (under) context.setSelection('arrangement', { clipIds: [under] }); else context.clearSelection('arrangement');
+                                    pointAt(tick);
+                                },
+                            });
+                        }
                         const primary = event.ctrlKey || event.metaKey;
                         const extend = event.shiftKey && !primary && !event.altKey;
-                        const { timeRange: before, clipIds: had } = context.viewports.arrangement.selection;
                         const lanesIn = (box: { y: number; height: number }) => tracksOfLanes(arrangement.tracks, trackIds.filter((_, at) => shown[at]! > 0 && ruler + offsets[at]! < box.y + box.height + 1 && ruler + offsets[at + 1]! > box.y - 1));
                         context.beginSelectionOp('arrangement');
+                        /** Pressed, and no more: the clip is chosen, as by a press lower down, or nothing is. */
+                        const press = () => {
+                            const id = time?.dataset.clipId;
+                            if (id) context.setSelection('arrangement', { clipIds: had.includes(id) ? had : [id] }); else context.clearSelection('arrangement');
+                        };
+                        if (time && !extend) press();
                         drag((at) => {
                             const box = boxBetween(from, at);
                             const dragged = Math.hypot(box.width, box.height) >= POINTER_DRAG_THRESHOLD_PX;
-                            if (!dragged && !extend) return context.clearSelection('arrangement');
+                            if (!dragged && !extend) return press();
                             const lanes = lanesIn(box);
                             if (event.altKey) {
                                 // With Alt, the clips under a frame.

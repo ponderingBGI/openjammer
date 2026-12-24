@@ -308,6 +308,30 @@ the lane of the microphone, an `audio.in`.
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed.
 
+## A part of the song in the hand
+
+A stretch of time is marked by a drag over empty lanes, and over clips by a drag in their upper part:
+above the line of a clip at 0 dB the hand marks, below it the hand takes the clip. A hairline shows
+where the stretch would begin (`.arrangement-clip__time`). A press there without a drag chooses the
+clip, two go inside it. A named clip is still moved by its name.
+
+What is marked is a thing of its own (`MarkedPart.tsx`, `holdMarked.ts`). Its ends are pulled, and
+taken lower down it comes along: over what lies there, to other tracks too, with `Alt` a copy of it.
+A press on it chooses the clip under it. `Ctrl+A` marks the same time in all tracks, and pressed
+again chooses every clip. The right button brings the ring (`stretchTools.tsx`), and the song itself
+shows what each tool would make of it.
+
+- **Once more** (`Ctrl+D`) puts it right behind itself, and marks that, for a third. Marked through
+  all that sounds it is a part of the song, and the song opens up for it: marks and what comes behind
+  go along. Marked in some tracks it takes the place of what they play there, so that they stay in
+  time with the others.
+- **It keeps its silence and its place.** What is copied begins where the stretch does, not at its
+  first clip, and an empty track between two others stays between them.
+- **The lines of its dials come along**, and beside the stretch each line goes as it did
+  (`src/song/lines.ts`).
+
+What is done to it is worked out in `src/song/stretch.ts`, from the same verbs as everything else.
+
 ## Room in the song
 
 Hold a hand still on the ruler for a third of a second and the song is cut there, through every
@@ -580,7 +604,7 @@ arrangement renders a positioned `.arrangement-snap-indicator`; its visual hairl
 belongs to the CSS lane and is not part of this TypeScript round. This supersedes BC-06's
 former flat 25 px law.
 
-Empty-lane drag selects a snapped time range; Alt+drag is object marquee, Ctrl toggles
+A drag over empty lanes, or in the upper part of a clip, selects a snapped time range; Alt+drag is object marquee, Ctrl toggles
 objects in that marquee, and Shift extends. Section/marker chips write
 `selection.sectionIds`; Delete emits `removeLocation`. Double-clicking a chip's **label**
 opens its inline rename; double-clicking the **uncovered** sections row creates a marker;
@@ -605,7 +629,7 @@ everything, and a tool that is held shows in the ruler's corner and in the point
 
 | Key | Tool | On clips | On notes |
 |---|---|---|---|
-| `V` | Select | click selects, drag marquees / selects a time range | click selects, drag marquees |
+| `V` | Select | click selects, drag moves a clip or marks a stretch of time | click selects, drag marquees |
 | `B` | Draw | drag draws a clip (`createClip`) | drag draws a note (`drawNotes`); `Ctrl` with the hand does the same |
 | `X` | Erase | click deletes the clip under the pointer, drag deletes everything the stroke sweeps (`deleteClips`) | the same (`eraseNotes`) |
 | `K` | Knife | click splits the clip at the snapped pointer tick (`splitAt`) | click splits the note there (`splitNotes`) |

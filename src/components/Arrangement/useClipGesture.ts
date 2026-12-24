@@ -263,6 +263,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
 
     return {
         dragging,
+        tickUnderPointer,
         onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
             if (event.button !== 0) return;
             event.stopPropagation();

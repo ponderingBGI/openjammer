@@ -1,13 +1,17 @@
 import { create } from 'zustand';
+import { partOfLine } from '../song/lines';
 import { heardOf, partOf } from '../song/rounds';
 import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint } from '../song/types';
 import type { ObjectSelection } from './editingContextStore';
 
 interface ClipboardClip extends Omit<ArrangementClip, 'id' | 'startTick'> { offsetTick: number }
 interface ClipboardNote extends Omit<ArrangementNote, 'id' | 'tick'> { offsetTick: number; sourceClipId: string }
-interface ClipboardAutomationPoint extends AutomationPoint { offsetTick: number; sourceLaneId: string }
+/** `line`: which line of its track it is of, for a track that has lines of its own. */
+interface ClipboardAutomationPoint extends AutomationPoint { offsetTick: number; sourceLaneId: string; line: number }
 export interface ClipboardBucket {
     sourceTrackId: string;
+    /** How many tracks it is below the first one. */
+    below: number;
     clips: ClipboardClip[];
     notes: ClipboardNote[];
     automationPoints: ClipboardAutomationPoint[];
@@ -16,6 +20,8 @@ export interface CutBuffer {
     originTick: number;
     durationTick: number;
     buckets: ClipboardBucket[];
+    /** Taken as a stretch of time: the tracks it goes over, as they lie below its first one, those with nothing in it too. It is put down with its silence, in the place of what is there. */
+    stretch?: { firstTrackId: string; below: number[] };
 }
 interface ClipboardSummary {
     clips: number;
@@ -33,7 +39,7 @@ function pointIdentity(laneId: string, tick: number): string[] {
 export function captureCutBuffer(arrangement: Arrangement, selection: ObjectSelection, focusedClipId?: string | null): CutBuffer | null {
     const range = selection.timeRange;
     const trackFilter = range?.trackIds.length ? new Set(range.trackIds) : null;
-    const candidates: Array<{ trackId: string; position: number; kind: 'clip' | 'note' | 'point'; value: ArrangementClip | ArrangementNote | AutomationPoint; sourceClipId?: string; sourceLaneId?: string }> = [];
+    const candidates: Array<{ trackId: string; position: number; kind: 'clip' | 'note' | 'point'; value: ArrangementClip | ArrangementNote | AutomationPoint; sourceClipId?: string; sourceLaneId?: string; line?: number }> = [];
     for (const track of arrangement.tracks) {
         const trackId = track.id ?? track.ref;
         if (trackFilter && !trackFilter.has(trackId)) continue;
@@ -52,17 +58,19 @@ export function captureCutBuffer(arrangement: Arrangement, selection: ObjectSele
                 candidates.push({ trackId, position: heardOf(note, clip)[0]?.tick ?? clip.startTick + note.tick - (clip.sourceStart ?? 0), kind: 'note', value: note, sourceClipId: clip.id });
             }
         }
-        for (const lane of track.automation ?? []) for (const point of lane.points) {
-            const selectedByRange = Boolean(range && point.tick >= range.fromTick && point.tick < range.toTick);
-            if (lane.id && (selectedByRange || selection.automationPointIds.some((id) => pointIdentity(lane.id!, point.tick).includes(id)))) candidates.push({ trackId, position: point.tick, kind: 'point', value: point, sourceLaneId: lane.id });
+        for (const [line, lane] of (track.automation ?? []).entries()) for (const point of range ? partOfLine(lane, range.fromTick, range.toTick) : lane.points) {
+            if (lane.id && (range || selection.automationPointIds.some((id) => pointIdentity(lane.id!, point.tick).includes(id)))) candidates.push({ trackId, position: point.tick, kind: 'point', value: point, sourceLaneId: lane.id, line });
         }
     }
     if (!candidates.length) return null;
-    const originTick = Math.min(...candidates.map((item) => item.position));
+    const originTick = range ? range.fromTick : Math.min(...candidates.map((item) => item.position));
+    const order = arrangement.tracks.map((track) => track.id ?? track.ref);
+    const lanes = order.flatMap((id, at) => (range ? !trackFilter || trackFilter.has(id) : candidates.some((item) => item.trackId === id)) ? [at] : []);
+    const first = lanes[0]!;
     const buckets: ClipboardBucket[] = [];
     for (const item of candidates) {
         let bucket = buckets.find((entry) => entry.sourceTrackId === item.trackId);
-        if (!bucket) { bucket = { sourceTrackId: item.trackId, clips: [], notes: [], automationPoints: [] }; buckets.push(bucket); }
+        if (!bucket) { bucket = { sourceTrackId: item.trackId, below: order.indexOf(item.trackId) - first, clips: [], notes: [], automationPoints: [] }; buckets.push(bucket); }
         if (item.kind === 'clip') {
             const clip = item.value as ArrangementClip;
             const { id: _id, startTick, ...copy } = clip;
@@ -73,10 +81,11 @@ export function captureCutBuffer(arrangement: Arrangement, selection: ObjectSele
             bucket.notes.push({ ...copy, offsetTick: item.position - originTick, sourceClipId: item.sourceClipId! });
         } else {
             const point = item.value as AutomationPoint;
-            bucket.automationPoints.push({ ...point, offsetTick: point.tick - originTick, sourceLaneId: item.sourceLaneId! });
+            bucket.automationPoints.push({ ...point, offsetTick: point.tick - originTick, sourceLaneId: item.sourceLaneId!, line: item.line! });
         }
     }
     const end = Math.max(...candidates.map((item) => item.kind === 'clip' ? item.position + (item.value as ArrangementClip).lengthTick : item.kind === 'note' ? item.position + (item.value as ArrangementNote).durTick : item.position));
+    if (range) return { originTick, durationTick: Math.max(1, range.toTick - range.fromTick), buckets, stretch: { firstTrackId: order[first]!, below: lanes.map((at) => at - first) } };
     return { originTick, durationTick: Math.max(1, end - originTick), buckets };
 }
 

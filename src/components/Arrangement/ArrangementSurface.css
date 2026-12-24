@@ -682,6 +682,17 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip__take { position: absolute; z-index: 5; right: 4px; bottom: 4px; min-width: 20px; height: 16px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--bg-tertiary); color: var(--text-secondary); font: 500 var(--text-xs)/16px var(--font-mono); text-align: center; pointer-events: none; }
 
 /*
+ * Above the line of a clip that plays at 0 dB the hand marks a stretch of time,
+ * below it the hand takes the clip. A hairline stands where the stretch would begin.
+ */
+.arrangement-clip__time { --at: -2px; position: absolute; z-index: 2; right: 0; left: 0; overflow: clip; cursor: text; }
+.arrangement-clip__time::after { position: absolute; top: 0; bottom: 0; left: var(--at); width: 1px; background: var(--timeline-selection); opacity: 0; transition: opacity var(--motion-fast); content: ''; }
+.arrangement-clip__time:hover::after { opacity: 1; }
+.arrangement-clip:is(.is-dragging, .is-trimming, .is-levelling) > .arrangement-clip__time,
+.arrangement-surface:not([data-tool="select"]) .arrangement-clip__time { visibility: hidden; }
+@media (pointer: coarse) { .arrangement-clip__time { display: none; } }
+
+/*
  * How loud a clip is: a line across it, always there, higher the louder. Under
  * the hand it is clear, has a grip in its middle and says the level; pulled up
  * or down it goes along, pulled sideways it is the clip that moves.
@@ -815,9 +826,20 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     z-index: 5;
     top: var(--arrangement-ruler-height);
     border-inline: 1px solid var(--timeline-selection);
-    background: color-mix(in oklab, var(--timeline-selection) 10%, transparent);
+    background: color-mix(in oklab, var(--timeline-selection) 16%, transparent);
     pointer-events: none;
 }
+/* The same stretch, as a hand finds it in a lane: its lower part comes along, its ends are pulled. */
+.arrangement-marked { position: absolute; z-index: 6; top: 0; bottom: 0; pointer-events: none; }
+.arrangement-marked > * { position: absolute; bottom: 0; pointer-events: auto; }
+.arrangement-marked__hold { top: 45%; right: 0; left: 0; cursor: grab; transition: background-color var(--motion-fast); }
+.arrangement-marked__hold:hover { background: color-mix(in oklab, var(--timeline-selection) 14%, transparent); }
+.arrangement-marked__hold:active { cursor: grabbing; }
+.arrangement-marked__end { top: 0; width: 9px; cursor: ew-resize; }
+.arrangement-marked__end.is-left { left: -5px; }
+.arrangement-marked__end.is-right { right: -5px; }
+.arrangement-surface:not([data-tool="select"]) .arrangement-marked { display: none; }
+@media (pointer: coarse) { .arrangement-marked__end { width: 20px; } }
 .arrangement-range-selection > span {
     position: absolute;
     top: 3px;
