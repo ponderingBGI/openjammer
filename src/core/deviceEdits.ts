@@ -158,16 +158,13 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
     return lines;
 }
 
-/**
- * A control taken to another input: what it turned until now goes back to
- * where it stood, if that was kept, and it turns `to` alone. Refused as {@link joinLines} is.
- */
-export function takenTo(model: CoreModel, id: string, controls: readonly Control[], control: Control, to: string): string[] | { refused: string } {
+/** The lines by which a control lets go of all it turns or presses with a cable, each where it stood, if that was kept, but for what goes `to` it next. */
+export function letGo(model: CoreModel, id: string, source: string, to?: string): string[] {
     const map = readMap(textOf(model, id, 'map'));
     const joints = jointsOf(model.patch);
     const lines: string[] = [];
-    for (const [output, { source, start }] of [...map]) {
-        if (!sameSource(source, control[2])) continue;
+    for (const [output, { source: heard, start }] of [...map]) {
+        if (!sameSource(heard, source)) continue;
         const reading = [...model.patch.wires].filter(([, from]) => from === `${id}.${output}`).map(([input]) => input);
         for (const input of reading) {
             const dial = dialOf(model.patch, input);
@@ -177,7 +174,15 @@ export function takenTo(model: CoreModel, id: string, controls: readonly Control
         }
         map.delete(output);
     }
-    if (lines.length) lines.push(...tidyLines(model.patch, lines), `set ${id}.map ${quoteText(writeMap(map))}`);
+    return lines.length ? [...lines, ...tidyLines(model.patch, lines), `set ${id}.map ${quoteText(writeMap(map))}`] : [];
+}
+
+/**
+ * A control taken to another input: it lets go of what it turned until now,
+ * and turns `to` alone. Refused as {@link joinLines} is.
+ */
+export function takenTo(model: CoreModel, id: string, controls: readonly Control[], control: Control, to: string): string[] | { refused: string } {
+    const lines = letGo(model, id, control[2], to);
     const patch = cloneDoc(model.patch);
     for (const line of lines) applyOp(patch, parseOp(line)!);
     const joins = joinLines({ ...model, patch }, id, controls, [{ control: control[2], to }]);

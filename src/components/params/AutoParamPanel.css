@@ -73,6 +73,15 @@
     width: 68px;
 }
 
+/* In the room of a card they stand in two rows at most, as many in the one as in the other. */
+.is-room .oj-node__folded .auto-param-panel__dials {
+    &:has(> :nth-child(4)) { max-width: 308px; }
+    &:has(> :nth-child(5)) { max-width: 228px; }
+    &:has(> :nth-child(7)) { max-width: 308px; }
+    &:has(> :nth-child(9)) { max-width: 388px; }
+    &:has(> :nth-child(11)) { max-width: 468px; }
+}
+
 /* ---- The table ---------------------------------------------------------- */
 /* Full-bleed out of the NodeShell body padding (12px 14px), so the scroller and
    the footer meet the card edges the way a plugin window does. */
@@ -103,6 +112,17 @@
 .auto-param-panel__scroll--long {
     max-height: 320px;
     overflow-y: auto;
+}
+
+/* In the room of a card there are three beside each other. */
+.is-room .auto-param-panel--table {
+    width: 640px;
+    margin: 0;
+
+    .auto-param-panel__scroll { padding-inline: 0; }
+    section { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 24px; }
+    :is(h3, p, .auto-param-panel__group) { grid-column: 1 / -1; }
+    .auto-param-panel__pinned:has(> p) { display: none; }
 }
 
 /* A sticky section head. One hairline, no fill — a group name is a divider

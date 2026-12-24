@@ -74,6 +74,14 @@ test('a press leaves the ring there; up opens the field about the card, with not
     await expect(cards(page)).toHaveCount(4);
 });
 
+test('up and to the right goes inside', async ({ page }) => {
+    const synth = page.locator('[data-canvas-node-root="synth"] .oj-node');
+    const width = (await synth.boundingBox())!.width;
+    await flick(page, 45, -45);
+    await expect.poll(async () => (await synth.boundingBox())!.width).toBeGreaterThan(width * 1.7);
+    await expect(cards(page)).toHaveCount(3);
+});
+
 test('on the paper the right button opens the field with what can be added, and it is added there', async ({ page }) => {
     const { x, y } = await onSynth(page);
     await page.mouse.click(x, y - 60, { button: 'right' });

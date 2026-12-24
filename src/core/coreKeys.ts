@@ -42,7 +42,6 @@ import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
 import { capOf, learnCap, readCaps } from './keyCaps';
 import { noteLine } from './coreLive';
-import { getBindingSets } from '../keymap/registry';
 import { useAudioStore } from '../store/audioStore';
 import { holdOf, keyOfHold, keysOfHolds, nextHolds, nodeOfMode } from './keysModes';
 
@@ -308,11 +307,6 @@ function answersAsk(event: KeyboardEvent): boolean {
     return ['Enter', 'NumpadEnter', 'Escape'].includes(event.code) || (event.code === 'Space' && !event.target.matches('.addon-ask'));
 }
 
-/** Whether something open holds the keyboard (a modal binding set: a dialog, a picker): it, not the notes, has the keys. */
-function heldByModal(): boolean {
-    return getBindingSets().some((set) => set.scope === 'modal');
-}
-
 /**
  * Take the keys of the computer for one session. They play the `keys.in` that
  * is switched on ({@link modeNode}); with none on they are shortcuts, whatever
@@ -331,7 +325,7 @@ export function installCoreKeys(
     const down = (event: KeyboardEvent) => {
         learnCap(event);
         // A key let go is always heard (`up`), so a note held before is never stuck.
-        if (event.ctrlKey || event.metaKey || event.altKey || typing(event) || answersAsk(event) || heldByModal()) return;
+        if (event.ctrlKey || event.metaKey || event.altKey || typing(event) || answersAsk(event)) return;
         const take = () => {
             event.preventDefault();
             event.stopImmediatePropagation();
