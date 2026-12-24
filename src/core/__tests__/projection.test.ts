@@ -515,6 +515,12 @@ describe('intents become ops', () => {
         expect(restingSize({ ...m, kinds }, 'clap.hall').width).toBe(500);
     });
 
+    it('keeps the room a card with more numbers than fit one row really takes', () => {
+        const names = Array.from({ length: 20 }, (_, i) => `n${i}`);
+        const kinds = new Map(KINDS).set('audio.many', { ...KINDS.get('audio.gain')!, id: 'audio.many', in: names.map((name) => ({ name, flow: 'value' as const, type: 'number', range: [0, 1] as [number, number] })) } as Kind);
+        expect(restingSize({ ...model([]), kinds }, 'audio.many').height).toBeGreaterThan(700);
+    });
+
     it('keeps room for the dials under a picture, in height and not in width', () => {
         const size = (kind: string) => restingSize(model([]), kind);
         // As drawn: 262 by 288 with dials under the picture, 262 by 205 without.
