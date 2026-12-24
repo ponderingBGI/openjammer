@@ -18,6 +18,7 @@
 
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { fetchBlob } from './coreSamples';
+import { songId } from './coreSongNotes';
 import type { Rendered, RenderNews } from './coreRenderNews';
 
 export { parseRenderNews, type Rendered } from './coreRenderNews';
@@ -30,6 +31,8 @@ export interface RenderAsk {
     rate?: number;
     bits?: '16' | '24' | '32f';
     format?: 'wav' | 'flac';
+    /** The one track of the song that is heard, by its id, and without the master. */
+    only?: string;
     /** A name for people, which the blob constant carries; letters, digits, `.`, `_` and `-` are kept. */
     name?: string;
 }
@@ -61,7 +64,8 @@ export function renderName(name: string): string {
     return plain || 'song';
 }
 
-const seconds = (value: number) => String(Math.max(0, Math.round(value * 1000) / 1000));
+/** To the microsecond, which is less than a frame at any rate. */
+const seconds = (value: number) => String(Math.max(0, Math.round(value * 1e6) / 1e6));
 
 /** The request line for a render. */
 export function renderLine(ask: RenderAsk): string {
@@ -70,6 +74,7 @@ export function renderLine(ask: RenderAsk): string {
     if (ask.rate !== undefined) parts.push(`rate=${Math.round(ask.rate)}`);
     if (ask.bits) parts.push(`bits=${ask.bits}`);
     if (ask.format) parts.push(`format=${ask.format}`);
+    if (ask.only !== undefined) parts.push(`only=${songId(ask.only)}`);
     if (ask.name !== undefined) parts.push(`name=${renderName(ask.name)}`);
     return parts.join(' ');
 }
@@ -174,4 +179,9 @@ type DesktopInvoke = <T>(command: string, args?: Record<string, unknown>) => Pro
  */
 export function saveRenderOnDesktop(invoke: DesktopInvoke, rendered: Rendered, fileName: string): Promise<string | null> {
     return invoke<string | null>('core_save_render', { file: rendered.path, name: fileName });
+}
+
+/** As {@link saveRenderOnDesktop} for several files: into a new folder `folder`, inside one the person picks. */
+export function saveRendersOnDesktop(invoke: DesktopInvoke, files: ReadonlyArray<{ rendered: Rendered; fileName: string }>, folder: string): Promise<string | null> {
+    return invoke<string | null>('core_save_renders', { files: files.map(({ rendered, fileName }) => ({ file: rendered.path, name: fileName })), folder });
 }

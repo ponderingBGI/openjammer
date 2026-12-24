@@ -46,7 +46,7 @@ describe('what an agent reads', () => {
 
     it('is one line a kind, with what each port carries, and no converters', () => {
         const lines = printKinds(KINDS).split('\n');
-        expect(lines.find((line) => line.startsWith('audio.lowpass '))).toMatch(/^audio\.lowpass \(audio~, cutoff=\d+\[20\.\.20000 Hz\]\) -> audio~$/);
+        expect(lines.find((line) => line.startsWith('audio.lowpass '))).toMatch(/^audio\.lowpass \(audio~, cutoff=\d+\[20\.\.20000 Hz\], on=1\[0 off, 1 on\]\) -> audio~$/);
         expect(lines.some((line) => line.startsWith('audio.widen '))).toBe(false);
         expect(lines.find((line) => line.startsWith('picture.openai '))).toContain('# the person starts each run');
     });

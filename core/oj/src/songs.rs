@@ -142,7 +142,7 @@ enum Job {
 /// What reading a file gives, in this order.
 enum Said {
     Begin(Head),
-    Part(Arc<[f32]>),
+    Part(Arc<Vec<f32>>),
     End(Grid, Vec<u32>),
     Failed(String),
 }

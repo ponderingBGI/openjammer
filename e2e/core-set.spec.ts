@@ -120,6 +120,28 @@ test('a set', async ({ page }, testInfo) => {
     await expect(name(page)).toHaveText('Noon', { timeout: 20_000 });
 });
 
+// Pressed again as a song comes, which is as its page takes the place of the one before.
+test('a skip', async ({ page }, testInfo) => {
+    await open(page, testInfo.outputPath('q'));
+    await name(page).click();
+    for (const song of ['Noon', 'Dusk']) await page.getByTestId('set-add').filter({ hasText: song }).click();
+    await page.keyboard.press('Escape');
+    await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
+    // As the name changes, the page of the song before is still there.
+    await page.evaluate(() => new MutationObserver((_, seen) => {
+        if (document.querySelector('[data-testid="set-name"]')?.textContent !== 'Noon') return;
+        seen.disconnect();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', code: 'PageDown' }));
+    }).observe(document.body, { subtree: true, childList: true, characterData: true }));
+    // Each page holds the picture of the one before, and lets go of it once its song is drawn.
+    await page.addInitScript(() => addEventListener('pagereveal', (event) => Object.assign(window, { __held: (event as Event & { viewTransition: unknown }).viewTransition !== null })));
+    await page.keyboard.press('PageDown');
+    await expect(name(page)).toHaveText('Dusk', { timeout: 20_000 });
+    expect(await page.evaluate(() => (window as unknown as { __held?: boolean }).__held)).toBe(true);
+    await expect(page.locator('[data-canvas-node-root="click"]')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.getAnimations().some(({ effect }) => (effect as KeyframeEffect).pseudoElement?.startsWith('::view-transition'))), { timeout: 2000 }).toBe(false);
+});
+
 test('a pad', async ({ page }, testInfo) => {
     await open(page, testInfo.outputPath('p'));
     // What the engine would say of a controller: there is none here.

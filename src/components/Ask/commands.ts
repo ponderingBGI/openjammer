@@ -11,6 +11,7 @@ import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import { score } from '../../store/paletteScore';
 import { cardSaid, pairSaid } from './cardCommands';
 import { dialSaid } from './dialCommands';
+import { soundCommands } from './soundCommands';
 import { timeSaid } from './songCommands';
 
 /** How many are shown at once. */
@@ -97,12 +98,19 @@ function waysToSay(query: string): string[] {
 }
 
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
+    const found = namedCommands(query, ctx);
+    const sounds = soundCommands(query, ctx, !found.length);
+    if (!sounds.length) return found.length ? found : mistyped(waysToSay(query).at(-1)!, ctx);
+    // What is here comes before what would be fetched first.
+    return [...found.filter(({ action }) => !action.away), ...sounds, ...found.filter(({ action }) => action.away)];
+}
+
+function namedCommands(query: string, ctx: ActionCtx): Fitting[] {
     const [asSaid, short] = waysToSay(query);
     const found = commandsFor(asSaid!, ctx);
     if (found.length) return found;
     // Of a sentence only the whole name means it: "fix it" is an ask, not the first thing that begins with "fix".
-    const pointed = short ? commandsFor(short, ctx).map((one) => ({ ...one, named: one.named && whole(short, one.action) })) : [];
-    return pointed.length ? pointed : mistyped(short ?? asSaid!, ctx);
+    return short ? commandsFor(short, ctx).map((one) => ({ ...one, named: one.named && whole(short, one.action) })) : [];
 }
 
 /** From how many letters on a slip is seen: shorter words are often another word. */

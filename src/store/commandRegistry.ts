@@ -105,6 +105,8 @@ export interface Action {
     disabledReason?: string;
     /** What it adds is not on this computer yet and is fetched first. */
     away?: boolean;
+    /** What it is out of, said beside its name: the plugin that has the sound. */
+    from?: string;
     /** The words it is among the best for, and its place there: the lowest comes first. */
     goodFor?: Readonly<Record<string, number>>;
     /**

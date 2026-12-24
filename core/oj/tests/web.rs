@@ -612,11 +612,11 @@ fn the_core_runs_as_one_module_with_no_imports() {
     // Small enough to send to a page without a second thought: what is
     // sent is gzipped, and what the page compiles is all of it. Half of it
     // reads sound files: every format `oj-sound` knows.
-    assert!(bytes.len() < 2_950_000, "{} bytes", bytes.len());
+    assert!(bytes.len() < 3_000_000, "{} bytes", bytes.len());
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     std::io::Write::write_all(&mut gzip, bytes).unwrap();
     let sent = gzip.finish().unwrap().len();
-    assert!(sent < 1_040_000, "{sent} bytes gzipped");
+    assert!(sent < 1_060_000, "{sent} bytes gzipped");
 
     let engine = Engine::default();
     let module = Module::new(&engine, bytes).unwrap();

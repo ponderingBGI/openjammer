@@ -206,7 +206,16 @@ pub struct KindSpec {
     /// host makes them off that clock and only hands them on there. A kind
     /// found in a folder may not say it.
     pub host: bool,
+    /// `true` when a node of this kind can be taken out of its sound and put
+    /// back ([`ON`]): one that lets its sound through when it fails. The last
+    /// of [`KindSpec::ins`] is then the input that says so, which the
+    /// manifest does not have.
+    pub switched: bool,
 }
+
+/// The input every effect has beside those of its manifest: 1 while its sound
+/// goes through it, 0 while it goes past.
+pub const ON: &str = "on";
 
 impl PortSpec {
     /// `true` when the port carries a blob: bytes of any length, such as a
@@ -245,6 +254,20 @@ impl KindSpec {
             && self.memory_limit.is_none()
     }
 
+    /// The inputs of the manifest: all but the one every effect has beside
+    /// them ([`KindSpec::switched`]).
+    pub fn written(&self) -> &[PortSpec] {
+        &self.ins[..self.ins.len() - usize::from(self.switched)]
+    }
+
+    /// The stream input that an output with `fail=bypass` passes on, by its
+    /// place in [`KindSpec::ins`]: the one of the same name, else the first.
+    pub fn passes(&self, out: &PortSpec) -> Option<usize> {
+        let stream = |p: &PortSpec| p.flow == Flow::Stream;
+        let same = |p: &PortSpec| stream(p) && p.name == out.name;
+        (self.ins.iter().position(same)).or_else(|| self.ins.iter().position(stream))
+    }
+
     /// `true` when a port of this kind carries a blob. Such a kind with
     /// value ports only never runs on the audio clock, where new memory is
     /// not made; one with a stream or an event port may only take blobs in.
@@ -265,6 +288,29 @@ fn is_service(word: &str) -> bool {
         && word
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'))
+}
+
+/// A number from 0 to 1 that a kind has beside the ports of its manifest.
+fn number_port(name: &str, default: f32, fail: Fail) -> PortSpec {
+    PortSpec {
+        name: name.to_string(),
+        flow: Flow::Value,
+        ty: "number".to_string(),
+        default: Const::Number(default),
+        min: 0.0,
+        max: 1.0,
+        unit: String::new(),
+        choices: Vec::new(),
+        offset: false,
+        own: false,
+        step: None,
+        fail,
+        inner: Vec::new(),
+        formats: Vec::new(),
+        follows: Vec::new(),
+        shared: None,
+        unless: String::new(),
+    }
 }
 
 /// Parse a manifest.
@@ -507,25 +553,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                     "a job already has an output '{name}': do not declare it"
                 )));
             }
-            outs.push(PortSpec {
-                name: name.to_string(),
-                flow: Flow::Value,
-                ty: "number".to_string(),
-                default: Const::Number(0.0),
-                min: 0.0,
-                max: 1.0,
-                unit: String::new(),
-                choices: Vec::new(),
-                offset: false,
-                own: false,
-                step: None,
-                fail: Fail::Zero,
-                inner: Vec::new(),
-                formats: Vec::new(),
-                follows: Vec::new(),
-                shared: None,
-                unless: String::new(),
-            });
+            outs.push(number_port(name, 0.0, Fail::Zero));
         }
     }
     for out in outs.iter().filter(|p| p.fail == Fail::Bypass) {
@@ -535,6 +563,28 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 out.name
             )));
         }
+    }
+    // An effect can be taken out and put back in, unless it has an input of
+    // that name for something of its own. A kind made
+    // of a patch cannot say what passes it by: it is an effect with one sound
+    // in and one out.
+    let sound = |p: &&PortSpec| p.flow == Flow::Stream && p.ty == "audio";
+    let effect = match ins.iter().chain(&outs).all(|p| p.inner.is_empty()) {
+        true => {
+            let passes = |p: &&PortSpec| p.fail == Fail::Bypass && p.ty == "audio";
+            outs.iter().filter(passes).count() == 1 && ins.iter().any(|p| p.flow == Flow::Stream)
+        }
+        false => {
+            outs.iter().filter(sound).count() == 1
+                && ins.iter().filter(|p| p.flow != Flow::Value).count() == 1
+                && ins.iter().any(|p| sound(&p))
+        }
+    };
+    let switched = !host && effect && !ins.iter().any(|p| p.name.eq_ignore_ascii_case(ON));
+    if switched {
+        let mut on = number_port(ON, 1.0, Fail::Hold);
+        on.choices = vec!["off".to_string(), "on".to_string()];
+        ins.push(on);
     }
     for port in ins.iter().filter(|p| !p.unless.is_empty()) {
         if !ins.iter().any(|p| p.name == port.unless) {
@@ -593,7 +643,9 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     }
     let ports = || ins.iter().chain(&outs);
     if ports().any(|p| !p.inner.is_empty()) {
-        for p in ports().filter(|p| p.inner.is_empty()) {
+        // The input that takes it out of its sound is of the whole of it.
+        let own = |p: &PortSpec| switched && p.name == ON;
+        for p in ports().filter(|p| p.inner.is_empty() && !own(p)) {
             errors.push(Error::new(format!(
                 "port '{}': in a kind made of a patch every port leads inside (-> node.port, or <- node.port for an output)",
                 p.name
@@ -652,6 +704,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             latency,
             latency_said: latency_line,
             host,
+            switched,
         }),
         _ => Err(errors),
     }

@@ -89,10 +89,10 @@ export const ASK_TOOLS: readonly AskTool[] = [
     },
     {
         name: 'transport',
-        description: 'Play, pause, or go to a place in the song. `at` is bar.beat, like 5.1; `bpm` sets the tempo.',
+        description: 'Play, pause, or go to a place in the song. `at` is bar.beat, like 5.1; `bpm` sets the tempo. `press` presses a button of a card once, any input that takes a trigger, like `looper.record`, and answers with what the card says then.',
         parameters: {
             type: 'object',
-            properties: { do: { type: 'string', enum: ['play', 'pause', 'seek', 'tempo'] }, at: text('For seek: bar.beat.'), bpm: { type: 'number' } },
+            properties: { do: { type: 'string', enum: ['play', 'pause', 'seek', 'tempo', 'press'] }, at: text('For seek: bar.beat.'), bpm: { type: 'number' }, input: text('For press: <node>.<input>.'), value: { type: 'number', description: 'For press: the number it carries, where it needs one, like the layer for `looper.drop`.' } },
             required: ['do'],
             additionalProperties: false,
         },
@@ -125,7 +125,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
         description: [
             'Work on the clips of the timeline, one step of undo, `verbs` before `ops`: recordings, moves, cuts, mute, automation. To write notes, tracks, tempo or a loop use `edit`. Read the ids first with read_song; times are ticks.',
             '`verbs` are {kind, ...}: setTrackMute {trackId, mute}; setTrackSolo {trackId, solo}; setTrackName {trackId, name}; moveClip {clipId, startTick}; removeClip {clipId}; editNote {noteId, patch}; removeNote {noteId}.',
-            '`ops` are {op, ...}: setTrackGain {trackId, gainDb}; setTrackPan {trackId, pan}; addMarker {atTick, name}; moveClips {clipIds, deltaTick}; duplicateClips {clipIds, deltaTick}; deleteClips {clipIds}; splitAt {clipIds, atTick}; trimClip {clipIds, edge, atTick}; transposeNotes {noteIds, semitones}; quantizeNotes {targets, grid}; insertTime {atTick, durationTick}; deleteTime {fromTick, toTick}; armTrack {trackId, armed}; setCountIn {bars}.',
+            '`ops` are {op, ...}: setTrackGain {trackId, gainDb}; setTrackPan {trackId, pan}; addMarker {atTick, name}; moveClips {clipIds, deltaTick}; duplicateClips {clipIds, deltaTick}; deleteClips {clipIds}; splitAt {clipIds, atTick}; trimClip {clipIds, edge, atTick}; transposeNotes {noteIds, semitones}; quantizeNotes {targets, grid}; insertTime {atTick, durationTick}; deleteTime {fromTick, toTick}; addSection {fromTick, toTick, name}; moveTime {fromTick, toTick, atTick, copy}, which takes a section with all its music to atTick, or puts it in there once more; armTrack {trackId, armed}; setCountIn {bars}.',
         ].join('\n'),
         parameters: {
             type: 'object',

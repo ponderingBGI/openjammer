@@ -249,6 +249,10 @@ export interface CoreSessionEvents {
      * or why it could not scan. The session reads the kinds again by itself.
      */
     scanned: (result: CoreScan) => void;
+    /** The sounds of the plugins on the engine's computer were read again (`sounds changed`). */
+    soundsRead: () => void;
+    /** A plugin node's plugin took the sound it was told to load (`sounded <node>`). */
+    sounded: (node: string) => void;
     /** A file a scan was to read first is read (`scan first "<file>"`), and the scan goes on: its kinds, which the session has read by now. */
     found: (file: string, kinds: readonly string[]) => void;
     /**
@@ -305,6 +309,18 @@ export interface CoreScan {
     leftOut: Array<{ file: string; why: string }>;
     /** Why there was no scan (`scanned failed "<why>"`). */
     failed?: string;
+}
+
+/** A sound a plugin says it has (`sound <kind> "<name>" "<words>" "<file>" "<key>"`). */
+export interface PluginSound {
+    /** The kind that plays it. */
+    kind: string;
+    name: string;
+    /** What it is and who made it, as the plugin says it. */
+    words: string;
+    /** Where it is: what the engine is told to load it. */
+    file: string;
+    key: string;
 }
 
 /** One parameter of a plugin node, as `params <node>` lists it. */
@@ -443,7 +459,7 @@ export class CoreSession {
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
         waved: new Set(), taken: new Set(),
-        scanned: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
+        scanned: new Set(), soundsRead: new Set(), sounded: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
     };
@@ -956,6 +972,12 @@ export class CoreSession {
                 else said();
                 return;
             }
+            case 'sounds':
+                this.emit('soundsRead');
+                return;
+            case 'sounded':
+                this.emit('sounded', rest);
+                return;
             case 'exposed':
             case 'hidden':
             case 'learned':
@@ -1722,6 +1744,22 @@ export class CoreSession {
      */
     scan(retry?: string, first: readonly string[] = []): Promise<CoreAnswer> {
         return this.request(retry ? `scan retry ${retry}` : ['scan', ...(first.length ? ['first', ...first.map(quoteText)] : [])].join(' '));
+    }
+
+    /** Every sound the plugins there say they have (`sounds`); none when the engine cannot say. */
+    async pluginSounds(): Promise<PluginSound[]> {
+        const answer = await this.request('sounds');
+        return answer.lines.flatMap((line): PluginSound[] => {
+            if (line.head !== 'sound') return [];
+            const [kind, ...texts] = words(line.rest);
+            const [name, about, file, key] = texts.map(unquoteText);
+            return kind && name ? [{ kind, name, words: about ?? '', file: file ?? '', key: key ?? '' }] : [];
+        });
+    }
+
+    /** Have a plugin node load one of its plugin's sounds (`sound`); what the plugin then holds comes as ops. */
+    loadSound(node: string, file: string, key: string): Promise<CoreAnswer> {
+        return this.request(`sound ${node} ${quoteText(file)} ${quoteText(key)}`);
     }
 
     /** The add-ons and which are on, and whether one a file needs is added without asking (`addons`). Throws why when the engine refused. */

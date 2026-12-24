@@ -183,7 +183,11 @@ describe('Export on the core, in the desktop app', () => {
 
     it('copies the rendered file to where the person saves it, and asks for no folder first', async () => {
         await onEngine('/?core=1&desktop=1');
-        const invoke = desktop(() => '/home/me/Music/Test song.wav');
+        let fetched = false;
+        const invoke = desktop(() => {
+            fetched = asked().some((l) => l.startsWith('fetch'));
+            return '/home/me/Music/Test song.wav';
+        });
         open();
         expect(screen.queryByLabelText('Destination folder')).toBeNull();
         await exportNow();
@@ -192,9 +196,25 @@ describe('Export on the core, in the desktop app', () => {
         await vi.waitFor(() => expect(screen.getByLabelText('Export statistics')).toBeInTheDocument());
         expect(invoke).toHaveBeenCalledWith('core_save_render', { file: PATH, name: 'Test song.wav' });
         expect(screen.getByText('/home/me/Music/Test song.wav')).toBeInTheDocument();
-        // The engine's copy is not fetched: the app copies it from the path.
-        expect(asked().some((l) => l.startsWith('fetch'))).toBe(false);
+        // The engine's copy is not fetched for that: the app copies it from the path. How loud it is, is listened for after.
+        expect(fetched).toBe(false);
         expect(screen.queryByRole('button', { name: 'Save as…' })).toBeNull();
+    });
+
+    it('saves the song and each track into a folder the person picks', async () => {
+        await onEngine('/?core=1&desktop=1');
+        const invoke = desktop(() => null);
+        invoke.mockImplementation(async (command: string) => (command === 'core_save_renders' ? '/home/me/Music/Test song' : null));
+        open();
+        fireEvent.click(within(screen.getByRole('tablist', { name: 'Files to export' })).getByRole('tab', { name: 'The song and each track' }));
+        await exportNow();
+        await say(rendered());
+        await vi.waitFor(() => expect(asked()).toContain('render song tail=0.5 rate=48000 bits=24 format=wav only=keys name=01_Keys.wav'));
+        await say(rendered());
+        await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('core_save_renders', {
+            files: [{ file: PATH, name: 'Test song.wav' }, { file: PATH, name: '01 Keys.wav' }], folder: 'Test song',
+        }));
+        expect(await screen.findByText('/home/me/Music/Test song')).toBeInTheDocument();
     });
 
     it('keeps the file beside the patch when the person cancels the save, and offers to save it again', async () => {

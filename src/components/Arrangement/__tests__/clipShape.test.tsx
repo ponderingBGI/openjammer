@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Arrangement, ArrangementClip, AudioSource, MidiSource } from '../../../song/types';
+import { followsTempo, toggleFollowsTempo } from '../../../song/editingActions';
 import { dropSounds, setSongTransportDriver, songTakesSounds, useArrangementStore, type SongTransportDriver } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { newTracks } from '../../../song/beginSong';
@@ -14,7 +15,7 @@ import { timebase } from '../../../song/time';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { ClipShapeView } from '../ClipShapeView';
 import { ClipView } from '../ClipView';
-import { dbToGain, fadeGain, fadeLabel, fadeLine, fadePath, FADE_SHAPES, gainAt, gainHeight, gainLabel, nextShape } from '../clipShape';
+import { dbToGain, fadeGain, fadeLabel, fadeLine, fadePath, FADE_SHAPES, gainAt, gainHeight, gainLabel, levelPath, nextShape } from '../clipShape';
 
 const HEX = 'ab'.repeat(32);
 const SOUND: AudioSource = { id: `src:audio:${HEX}`, kind: 'audio', name: 'Loop', assetId: HEX, frames: 48_000, sampleRate: 48_000, channels: 1, blob: `blob:${HEX}:loop.wav`, peaks: 'ff' };
@@ -333,6 +334,56 @@ describe('a sound dropped on a track', () => {
         expect(useArrangementStore.getState().arrangement!.tracks.map((track) => [track.name, track.clips.length])).toEqual([['Loop', 1], ['Loop', 1]]);
     });
 
+    describe('that is a loop', () => {
+        // Two bars at 96 last five seconds.
+        const LOOP: AudioSource = { ...SOUND, id: `src:audio:${'ef'.repeat(32)}`, assetId: 'ef'.repeat(32), name: 'Dusty', frames: 240_000, blob: `blob:${'ef'.repeat(32)}:dusty.wav` };
+        const loops = { ...driver(async (what) => ('blob' in what && what.blob === LOOP.blob ? LOOP : SOUND)), soundBpm: async (source: AudioSource) => (source.id === LOOP.id ? 96 : 0) };
+
+        it('lands on its bars and follows the tempo of the song', async () => {
+            setSongTransportDriver(loops);
+            await dropSounds('track-2', 960, [{ blob: LOOP.blob! }]);
+            const arr = useArrangementStore.getState().arrangement!;
+            expect(arr.tempoBpm).toBe(120);
+            expect(arr.sources?.[LOOP.id]).toEqual({ ...LOOP, naturalBpm: 96 });
+            expect(arr.tracks[1]!.clips[0]).toMatchObject({ startTick: 960, lengthTick: 8 * 960 });
+        });
+
+        it('gives its tempo to a song with nothing in it, and one undo takes both back', async () => {
+            setSongTransportDriver(loops);
+            const empty = { ...ARRANGEMENT, sources: undefined, tracks: ARRANGEMENT.tracks.map((track) => ({ ...track, clips: [] })) };
+            act(() => useArrangementStore.getState().setArrangement(empty, { history: 'keep' }));
+            await dropSounds('track-2', 0, [{ blob: LOOP.blob! }, { blob: SOUND.blob! }]);
+            const arr = () => useArrangementStore.getState().arrangement!;
+            expect(arr().tempoBpm).toBe(96);
+            // The sound after it lasts a second: 1.6 beats at the new tempo.
+            expect(arr().tracks[1]!.clips.map((clip) => [clip.startTick, clip.lengthTick])).toEqual([[0, 7_680], [7_680, 1_536]]);
+            act(() => useArrangementStore.getState().undo());
+            expect(arr().tempoBpm).toBe(120);
+            expect(arr().tracks[1]!.clips).toEqual([]);
+        });
+
+        it('is as it was played when it was played here', async () => {
+            setSongTransportDriver(loops);
+            await dropSounds('track-2', 0, [{ blob: LOOP.blob!, lead: 0 } as never]);
+            expect(useArrangementStore.getState().arrangement!.sources?.[LOOP.id]).toEqual(LOOP);
+        });
+    });
+
+    it('follows the tempo from now on when it is told to, and goes at its own speed again', async () => {
+        setSongTransportDriver(driver(async () => SOUND));
+        const { clipIds } = await dropSounds('track-2', 0, [{ blob: SOUND.blob! }]);
+        const bpm = () => (useArrangementStore.getState().arrangement!.sources?.[SOUND.id] as AudioSource).naturalBpm;
+        useEditingContextStore.getState().setSelection('arrangement', { clipIds });
+        expect(followsTempo()).toBe(false);
+        await toggleFollowsTempo();
+        expect(bpm()).toBe(120);
+        expect(followsTempo()).toBe(true);
+        await toggleFollowsTempo();
+        expect(bpm()).toBeUndefined();
+        act(() => useArrangementStore.getState().undo());
+        expect(bpm()).toBe(120);
+    });
+
     it('brings in the ones it can, and says which it could not', async () => {
         setSongTransportDriver(driver(async (what) => ('file' in what ? 'not a WAV file' : SOUND)));
         const { clipIds, problems } = await dropSounds('track-2', 0, [{ file: new File([], 'noise.wav') }, { blob: SOUND.blob! }]);
@@ -377,5 +428,47 @@ describe('a sound dropped on a track', () => {
         expect(arr.tracks[1]!.clips.map((clip) => clip.id)).toEqual(made);
         expect(Object.keys(arr.sources!)).toEqual([SOUND.id, other.id]);
         expect(arr.tracks[0]!.clips[0]!.gain).toBe(0.5);
+    });
+});
+
+describe('the points on the line of a clip\'s gain', () => {
+    const bent = (...points: Array<[number, number]>) => ({ ...clipNow(), envelope: points.map(([tick, gain]) => ({ tick, gain })) });
+    const bend = (clip: ArrangementClip) => {
+        useArrangementStore.getState().apply({ kind: 'setClipEnvelope', clipId: 'clip-1', envelope: clip.envelope });
+        shape(clipNow());
+        return screen.getAllByRole('slider', { name: /^Point/ });
+    };
+    const pull = (handle: HTMLElement, x: number, y: number) => {
+        fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 100, clientY: 40 });
+        fireEvent.pointerMove(window, { pointerId: 1, clientX: 100 + x, clientY: 40 + y });
+        fireEvent.pointerUp(window, { pointerId: 1, clientX: 100 + x, clientY: 40 + y });
+    };
+
+    it('draws straight from point to point, where each is heard', () => {
+        expect(levelPath(bent([480, 1], [960, 0]), 100, 0.1)).toBe('M0.00,36.90 L48.00,36.90 L96.00,100.00 L192.00,100.00');
+    });
+
+    it('goes up and down with the hand and stays on its beat, or along and no further than the next', () => {
+        const [first] = bend(bent([480, 1], [960, 1]));
+        pull(first!, 3, 46);
+        expect(clipNow().envelope).toEqual([{ tick: 480, gain: 0 }, { tick: 960, gain: 1 }]);
+        act(() => { useHistoryStore.getState().undo(); });
+        expect(clipNow().envelope).toEqual([{ tick: 480, gain: 1 }, { tick: 960, gain: 1 }]);
+        pull(first!, 90, 1);
+        expect(clipNow().envelope).toEqual([{ tick: 960, gain: 1 }, { tick: 960, gain: 1 }]);
+    });
+
+    it('goes with a double-click or Delete, and the clip stays', () => {
+        const outside = vi.fn();
+        window.addEventListener('keydown', outside);
+        const [first, second] = bend(bent([480, 0.5], [960, 1]));
+        fireEvent.keyDown(second!, { key: 'Delete' });
+        window.removeEventListener('keydown', outside);
+        expect(outside).not.toHaveBeenCalled();
+        expect(clipNow().envelope).toEqual([{ tick: 480, gain: 0.5 }]);
+        cleanup();
+        fireEvent.doubleClick(bend(clipNow())[0]!);
+        expect(first).toBeDefined();
+        expect(clipNow()).not.toHaveProperty('envelope');
     });
 });
