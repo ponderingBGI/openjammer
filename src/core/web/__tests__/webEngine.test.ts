@@ -52,6 +52,11 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return new Uint8Array([6]);
         },
+        sent() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return null;
+        },
         take() {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
@@ -207,6 +212,7 @@ function handEngine(todos: number[][]) {
         oj_gives: () => 0,
         oj_take: () => {},
         oj_made: () => 0,
+        oj_sent: () => 0,
         oj_message_len: () => 0,
     };
     return { exports, memory, failed, state };
