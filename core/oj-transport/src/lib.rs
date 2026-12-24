@@ -15,7 +15,15 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "lead")]
+mod lead;
+#[cfg(not(feature = "lead"))]
+#[path = "alone.rs"]
+mod lead;
 pub mod tempo;
+
+#[cfg(feature = "lead")]
+pub use lead::Lead;
 
 use oj_core::{Blob, Event, Io, Slot, Step, EVENTS_PER_BLOCK};
 use std::collections::BTreeMap;
@@ -79,16 +87,30 @@ pub enum Motion {
         /// Beats of the meter in a bar.
         per_bar: u32,
     },
+    /// Waiting for the bar of the clock it follows (`Lead`), to play from
+    /// where it stands: as [`Motion::Counting`], it goes on by itself.
+    Waiting {
+        /// The beat of that clock it starts on.
+        until: f64,
+        /// Beats of the meter the click sounds before that.
+        clicks: i64,
+    },
     /// Playing.
     Playing,
 }
 
 impl Motion {
+    /// Whether it plays, or is about to by itself.
+    pub fn rolls(&self) -> bool {
+        !matches!(self, Motion::Stopped | Motion::Paused)
+    }
+
     fn word(&self) -> &'static str {
         match self {
             Motion::Stopped => "stopped",
             Motion::Paused => "paused",
             Motion::Counting { .. } => "counting",
+            Motion::Waiting { .. } => "waiting",
             Motion::Playing => "playing",
         }
     }
@@ -111,6 +133,12 @@ pub enum Command {
     /// the transport has when it goes: after a live meter change or under
     /// a tempo map, a bar is not a fixed number of beats.
     SeekBar(i64, u32),
+    /// Play, as another program does from this beat of the clock that both
+    /// follow (`Lead`) on; as [`Command::Play`] when it follows none.
+    PlayOn(f64),
+    /// Take the tempo of its input, also one it has said before: a clock it
+    /// followed may have left it at another.
+    Retune,
     /// Go on so many beats further on, or back: what played goes on there,
     /// for the song was moved along with it. Nothing jumps.
     Along(f64),
@@ -244,8 +272,15 @@ pub trait Sink {
     /// goes on from where the stretch before ended. A change of tempo or
     /// map does not move it, though its beat may read a hair differently
     /// on the new map's whole frames.
-    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
-        let _ = (at, map, from, frames, moved);
+    ///
+    /// `between` is how far past frame `from` the playhead really is, from
+    /// -0.5 to 0.5 of a frame: other than 0 only while the transport
+    /// follows another clock (`Lead`), which runs a hair faster or slower
+    /// than the sound card. Now and then a frame of the map is then left out
+    /// or played twice. A beat falls on a whole frame all the same; a
+    /// recorded sound is read this much further on, so that it does not skip.
+    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool, between: f64) {
+        let _ = (at, map, from, frames, moved, between);
     }
 }
 
@@ -257,8 +292,18 @@ pub trait Sink {
 pub trait Follower {
     /// The transport `node` played frames `at..at + frames` of the block,
     /// from frame `from` of the axis of `map` on, `moved` there or going on
-    /// from the stretch before (see [`Sink::ran`]).
-    fn ran(&mut self, node: &str, at: usize, map: &Map, from: i64, frames: usize, moved: bool);
+    /// from the stretch before, and `between` past it (see [`Sink::ran`]).
+    #[allow(clippy::too_many_arguments)]
+    fn ran(
+        &mut self,
+        node: &str,
+        at: usize,
+        map: &Map,
+        from: i64,
+        frames: usize,
+        moved: bool,
+        between: f64,
+    );
     /// The transport `node` ran a block of `frames` frames, and plays on
     /// into the next one when `playing`: a follower lets go of what it
     /// holds when it does not.
@@ -314,6 +359,8 @@ pub struct Transport {
     once: Option<f64>,
     /// The frame of the block that ran last on which it got to that beat.
     ended: Option<usize>,
+    /// The clock it follows, and how it keeps up with it.
+    led: Option<lead::Led>,
     /// Where it was on the first frame of the block that ran last.
     head: Head,
     /// Something a client follows changed: the motion, the playhead, the
@@ -351,6 +398,7 @@ impl Transport {
             pending: Vec::with_capacity(PENDING),
             once: None,
             ended: None,
+            led: None,
             head: Head {
                 motion: Motion::Stopped,
                 position: 0.0,
@@ -420,7 +468,7 @@ impl Transport {
     /// while it stands at the start, as a new one does.
     pub fn left(&self) -> Option<Left> {
         let left = Left {
-            playing: matches!(self.motion, Motion::Playing | Motion::Counting { .. }),
+            playing: self.motion.rolls(),
             beat: self.position(),
             origin: self.origin,
         };
@@ -482,6 +530,7 @@ impl Transport {
         self.held = false;
         self.ended = None;
         self.take(settings);
+        self.keep_up(frames);
         if !self.begun {
             self.begun = true;
             if self.seen.autoplay {
@@ -532,7 +581,8 @@ impl Transport {
     }
 
     /// Take the block's inputs in: a new map, tempo, meter or loop.
-    fn take(&mut self, settings: Settings) {
+    fn take(&mut self, mut settings: Settings) {
+        self.take_lead(&mut settings);
         let rate = self.map.rate();
         let at = self.position();
         // Whether the beat next to give was held back already: the playhead
@@ -594,6 +644,9 @@ impl Transport {
                 changed = true;
                 self.news = 2;
             }
+        } else if self.led.is_some() {
+            // The tempo is the clock's: this one is asked of it.
+            self.wish_for(&settings);
         } else if !self.given && settings.bpm != self.seen.bpm {
             let now = self.map.bpm_at(at);
             self.map.anchor(
@@ -701,8 +754,12 @@ impl Transport {
 
     fn apply(&mut self, command: Command) {
         let at = self.position();
+        if self.led.is_some() && self.apply_led(command, at) {
+            self.news = 2;
+            return;
+        }
         match (command, self.motion) {
-            (Command::Play, Motion::Stopped | Motion::Paused) => {
+            (Command::Play | Command::PlayOn(_), Motion::Stopped | Motion::Paused) => {
                 self.origin = at;
                 let meter = self.map.meter_at(at);
                 let beats = self.seen.count_in as i64 * meter.per_bar as i64;
@@ -718,11 +775,19 @@ impl Transport {
                 };
                 self.place();
             }
-            (Command::Play, _) => return,
-            (Command::Pause, Motion::Playing | Motion::Counting { .. }) => {
+            (Command::Play | Command::PlayOn(_), _) => return,
+            (Command::Pause, motion) if motion.rolls() => {
                 self.motion = Motion::Paused;
             }
             (Command::Pause, _) => return,
+            (Command::Retune, _) => {
+                if !self.given {
+                    let (now, to) = (self.map.bpm_at(at), self.seen.bpm as f64);
+                    self.map
+                        .anchor(at, self.frame, now, to, self.seen.ramp as f64);
+                    self.retime(false);
+                }
+            }
             (Command::Stop, Motion::Stopped) if self.map.frame_at(self.origin) == self.frame => {
                 self.origin = 0.0;
                 self.seek(0.0);
@@ -768,6 +833,9 @@ impl Transport {
                 let moved = self.moved;
                 self.seek(at + beats);
                 self.moved = moved;
+                if let Some(led) = &mut self.led {
+                    led.went(-beats);
+                }
                 if !matches!(motion, Motion::Playing) {
                     self.origin = self.position();
                 }
@@ -795,6 +863,9 @@ impl Transport {
         while t < end {
             match self.motion {
                 Motion::Playing => t = self.play(t, end, sink),
+                Motion::Waiting { until, clicks } => {
+                    t = self.wait(until, clicks, t, end, sink);
+                }
                 Motion::Counting {
                     done,
                     beats,
@@ -852,13 +923,18 @@ impl Transport {
             (self.frame <= at && self.map.frame_at(from) < at).then_some((from, at))
         });
         let mut stop = end;
+        // A place asked for while it follows a clock is gone to on its bar.
+        let jump = self.jump_due(t, end);
+        if let Some((_, on)) = jump {
+            stop = on;
+        }
         let over = self.once.map(|beat| self.map.frame_at(beat));
         if let Some(at) = over {
-            let room = (at - self.frame).clamp(0, (end - t) as i64) as usize;
+            let room = (at - self.frame).clamp(0, (stop - t) as i64) as usize;
             stop = t + room;
         }
         if let Some((_, at)) = wrap {
-            let room = (at - self.frame).min((end - t) as i64) as usize;
+            let room = (at - self.frame).min((stop - t) as i64) as usize;
             stop = t + room;
         }
         let last = self.frame + (stop - t) as i64;
@@ -898,7 +974,8 @@ impl Transport {
         }
         self.next = Some(tick);
         if stop > t {
-            sink.ran(t, &self.map, self.frame, stop - t, self.moved);
+            let between = self.led.as_ref().map_or(0.0, lead::Led::between);
+            sink.ran(t, &self.map, self.frame, stop - t, self.moved, between);
             self.moved = false;
         }
         for (i, frame) in (t..stop).enumerate() {
@@ -906,10 +983,12 @@ impl Transport {
             sink.phase(frame, self.map.place(beat).phase as f32);
         }
         self.frame = last;
-        if let Some((from, at)) = wrap {
-            if self.frame >= at {
-                self.seek(from);
+        match (wrap, jump) {
+            (_, Some((to, on))) if on == stop => self.jump(to),
+            (Some((from, at)), _) if self.frame >= at => {
+                self.go_round(from);
             }
+            _ => {}
         }
         if over.is_some_and(|at| self.frame >= at) {
             self.motion = Motion::Paused;
@@ -919,13 +998,23 @@ impl Transport {
         stop
     }
 
+    /// Back to the loop's start: a clock it follows goes on meanwhile.
+    fn go_round(&mut self, from: f64) {
+        let at = self.position();
+        self.seek(from);
+        let now = self.position();
+        if let Some(led) = &mut self.led {
+            led.went(at - now);
+        }
+    }
+
     /// Go back to the loop's start when the playhead is on its end, as
     /// [`Transport::play`] does on the frame it reaches it.
     fn wrap_at_once(&mut self) {
         if let Some((from, to)) = self.seen.looped {
             let at = self.map.frame_at(to);
             if self.frame == at && self.map.frame_at(from) < at {
-                self.seek(from);
+                self.go_round(from);
             }
         }
     }
@@ -953,6 +1042,7 @@ fn round(value: f64) -> String {
 #[derive(Default)]
 pub struct Transports {
     nodes: BTreeMap<String, Transport>,
+    first: Option<String>,
     /// The frame of the audio clock at which the block after the one
     /// under way starts.
     start: u64,
@@ -968,6 +1058,13 @@ impl Transports {
     /// nodes, and make one for each new one.
     pub fn prepare<'a>(&mut self, nodes: impl Iterator<Item = &'a str>) {
         let nodes: Vec<&str> = nodes.collect();
+        let first = nodes.first().map(|node| node.to_string());
+        if first != self.first {
+            if let Some(was) = self.first() {
+                was.let_go();
+            }
+            self.first = first;
+        }
         self.nodes.retain(|node, _| nodes.contains(&node.as_str()));
         self.news.retain(|node, _| nodes.contains(&node.as_str()));
         for node in nodes {
@@ -992,6 +1089,11 @@ impl Transports {
     /// One transport, by its node.
     pub fn get(&self, node: &str) -> Option<&Transport> {
         self.nodes.get(node)
+    }
+
+    /// The patch's first transport: the one that follows another clock.
+    pub fn first(&mut self) -> Option<&mut Transport> {
+        self.nodes.get_mut(self.first.as_ref()?)
     }
 
     /// Ask a transport for something at the start of the next block.
@@ -1069,6 +1171,7 @@ impl Transports {
             *transport = Transport {
                 pending,
                 once: transport.once,
+                led: transport.led.take().map(lead::Led::anew),
                 ..Transport::new(rate)
             };
         }
@@ -1123,7 +1226,10 @@ impl Transports {
             (OUT_PLAYING, (head.motion == Motion::Playing) as u8 as f32),
             (
                 OUT_COUNTING,
-                matches!(head.motion, Motion::Counting { .. }) as u8 as f32,
+                matches!(
+                    head.motion,
+                    Motion::Counting { .. } | Motion::Waiting { .. }
+                ) as u8 as f32,
             ),
             (OUT_POSITION, head.position as f32),
             (OUT_BPM, head.bpm as f32),
@@ -1230,9 +1336,9 @@ impl Sink for IoSink<'_, '_, '_, '_> {
         }
     }
 
-    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
+    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool, between: f64) {
         if let Some(follower) = self.follower.as_deref_mut() {
-            follower.ran(self.node, at, map, from, frames, moved);
+            follower.ran(self.node, at, map, from, frames, moved, between);
         }
     }
 }
@@ -1255,7 +1361,7 @@ mod tests {
     }
 
     impl Sink for Heard {
-        fn ran(&mut self, _: usize, _: &Map, _: i64, _: usize, moved: bool) {
+        fn ran(&mut self, _: usize, _: &Map, _: i64, _: usize, moved: bool, _: f64) {
             self.moves += usize::from(moved);
         }
         fn trigger(&mut self, out: usize, frame: usize, value: f32) {
@@ -1391,7 +1497,7 @@ mod tests {
             }
         }
         fn phase(&mut self, _: usize, _: f32) {}
-        fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
+        fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool, _: f64) {
             self.spans.push((self.start + at as u64, frames));
             self.starts.push((map.beat_at(from as f64), moved));
             let first = map.beat_at(from as f64 - 1.0).floor().max(0.0) as i64;

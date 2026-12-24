@@ -230,6 +230,9 @@ pub struct Stats {
     /// When the callback last took sound, in nanoseconds after `epoch`.
     /// With `played` it says which frame the card plays at any moment.
     pub called_at: AtomicU64,
+    /// How long after that the first frame the callback has not taken is
+    /// heard, in nanoseconds, as the card says. Written before `called_at`.
+    pub later: AtomicU64,
     /// Frames of the patch the device played.
     pub played: AtomicU64,
     /// Times the device asked for more than was ready.
@@ -264,6 +267,7 @@ impl Default for Stats {
         Stats {
             epoch: Instant::now(),
             called_at: AtomicU64::new(0),
+            later: AtomicU64::new(0),
             played: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
             silent: AtomicU64::new(0),
@@ -293,6 +297,13 @@ impl Feed {
     /// What its callback counts, which the engine reads.
     pub fn stats(&self) -> Arc<Stats> {
         self.stats.clone()
+    }
+
+    /// Say, before a buffer is filled, how long from now what comes after it
+    /// is heard.
+    pub fn heard_after(&self, later: Duration) {
+        let later = later.as_nanos() as u64;
+        self.stats.later.store(later, Ordering::Relaxed);
     }
 
     /// Fill a buffer of the device with what is ready, and the rest with
@@ -1544,6 +1555,26 @@ impl Sound {
         base + more.min(self.format.period as f64)
     }
 
+    /// When the first frame of the block that is made next is heard, as
+    /// far as the card says how long it takes.
+    pub fn next_at(&self) -> Instant {
+        let s = &self.stats;
+        let (played, called, later) = loop {
+            let called = s.called_at.load(Ordering::Acquire);
+            let played = s.played.load(Ordering::Acquire);
+            let later = s.later.load(Ordering::Acquire);
+            if s.called_at.load(Ordering::Acquire) == called {
+                break (played, called, later);
+            }
+        };
+        let ahead = self.pushed.saturating_sub(played + self.skipped);
+        let ahead = Duration::from_secs_f64(ahead as f64 / self.format.rate as f64);
+        match called {
+            0 => Instant::now() + ahead,
+            _ => s.epoch + Duration::from_nanos(called + later) + ahead,
+        }
+    }
+
     /// What the device has done: `played`, `underruns`, `silent` and
     /// `longest`, in frames where it is a length.
     pub fn counts(&self) -> [u64; 4] {
@@ -2439,11 +2470,15 @@ pub(crate) mod card {
     {
         let errors = card.errors.0.clone();
         let gone = card.gone.clone();
+        let (channels, rate) = (config.channels as usize, config.sample_rate as f64);
         card.device
             .build_output_stream::<T, _, _>(
                 config,
-                move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
                     first::come_first(first::Carries::Card);
+                    let at = info.timestamp();
+                    let lasts = Duration::from_secs_f64((data.len() / channels) as f64 / rate);
+                    feed.heard_after(at.playback.duration_since(at.callback) + lasts);
                     feed.fill(data, <T as cpal::Sample>::from_sample)
                 },
                 // On cpal's error thread, not the device's clock.

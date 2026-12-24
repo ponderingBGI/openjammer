@@ -11,7 +11,7 @@
 
 use crate::settings::{Length, Settings, Tail, QUIET_LEVEL, QUIET_SECONDS, TAIL_MOST};
 use crate::MAX_FRAMES;
-use oj_transport::{Motion, Transport, Transports};
+use oj_transport::{Transport, Transports};
 
 /// Where a render is, and where it ends once that is known.
 #[derive(Debug, Clone)]
@@ -197,7 +197,7 @@ impl Course {
                 )]
             })?;
             let beat = found.position();
-            let playing = matches!(found.motion(), Motion::Playing | Motion::Counting { .. });
+            let playing = found.motion().rolls();
             if beat < self.last_beat - 1e-9 {
                 return Err(vec![format!(
                     "the transport {name} went back to beat {beat:.3} before the song's end at beat {end:.3} (a seek): take out what seeks it, or render a length in seconds"

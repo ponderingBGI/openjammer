@@ -74,6 +74,7 @@ use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::input::Input;
 use crate::kinds::{self, Library};
+use crate::link::Link;
 use crate::midi::{self, Midi};
 use crate::notes::{Play, To, When};
 use crate::play::Player;
@@ -1097,6 +1098,8 @@ struct Service {
     kinds_read: Option<Instant>,
     /// The folders of kinds named when the service started.
     extra: Vec<PathBuf>,
+    /// What clients were last told of the Ableton Link session.
+    link_said: String,
     /// The merge log and this computer's clock, once a client said `sync`.
     sync: Option<(Doc, Clock)>,
     /// The same for the layout beside the patch.
@@ -1701,6 +1704,7 @@ pub fn serve(
             input,
             sides: crate::side::Sides::new(sample_rate),
             midi: None,
+            link: None,
             rate: sample_rate,
             started: Instant::now(),
             dropped: 0,
@@ -1726,6 +1730,7 @@ pub fn serve(
         scanning: false,
         kinds_read: None,
         extra: options.kinds.clone(),
+        link_said: "off".to_string(),
         sync: None,
         layout_sync: None,
         layout_waiting: Vec::new(),
@@ -3889,6 +3894,7 @@ impl Service {
             if reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE {
                 reported = Instant::now();
                 self.report();
+                self.tell_link();
                 // Letting a client go ends its conversation on both halves.
                 self.clients
                     .retain(|_, c| c.greeted || c.since.elapsed() < GREETING);
@@ -4221,6 +4227,23 @@ impl Service {
                 }
             },
         };
+        // The tempo the patch has already: a session it plays along with may
+        // have another, and is asked for this one.
+        let again = match rest {
+            ["tempo", bpm, ..] => {
+                let has = match self.constant(&node, "bpm") {
+                    Some(Const::Number(has)) => has,
+                    _ => 120.0,
+                };
+                bpm.parse() == Ok(has)
+            }
+            _ => false,
+        };
+        if again && nodes.contains(&node) {
+            let transports = &mut self.stage.player.sandbox.transports;
+            let _ = transports.ask(&node, crate::transport::Command::Retune);
+        }
+        let transports = &self.stage.player.sandbox.transports;
         const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|along <beats>|along into <from> <to>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
         if !nodes.contains(&node) {
             return Err(vec![format!(
@@ -4268,6 +4291,45 @@ impl Service {
             }
         };
         self.ops(&ops)
+    }
+
+    /// The `link` request: whether this computer is in an Ableton Link
+    /// session, `link on` joins it and `link off` leaves. Not an edit:
+    /// everyone hears the `link` line that says how it is.
+    fn link(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        match words {
+            [] => {
+                let mut line = format!("link {}", self.link_status());
+                if let (None, Some(why)) = (&self.stage.link, crate::link::missing()) {
+                    line += &format!(" why={}", Const::Text(why));
+                }
+                return Ok(vec![line]);
+            }
+            ["off"] => drop(self.stage.link.take()),
+            ["on"] if self.stage.link.is_none() => {
+                let transports = &mut self.stage.player.sandbox.transports;
+                let bpm = transports.first().map_or(120.0, |t| t.head().bpm);
+                self.stage.link = Some(Link::join(bpm).map_err(|why| vec![why])?);
+            }
+            ["on"] => {}
+            _ => return Err(vec!["expected link [on|off]".to_string()]),
+        }
+        self.tell_link();
+        Ok(Vec::new())
+    }
+
+    fn link_status(&self) -> String {
+        let link = self.stage.link.as_ref();
+        link.map_or("off".to_string(), Link::status)
+    }
+
+    /// Tell everyone when the session is another.
+    fn tell_link(&mut self) {
+        let status = self.link_status();
+        if status != self.link_said {
+            self.tell_all(&format!("link {status}"));
+            self.link_said = status;
+        }
     }
 
     /// The `record` request: `record` says whether the timeline records,
@@ -6455,12 +6517,7 @@ impl Service {
                 self.stage.rate
             )]);
         }
-        let rolling = sandbox.transports.nodes().find(|(_, t)| {
-            matches!(
-                t.motion(),
-                crate::transport::Motion::Playing | crate::transport::Motion::Counting { .. }
-            )
-        });
+        let rolling = sandbox.transports.nodes().find(|(_, t)| t.motion().rolls());
         if let Some((node, _)) = rolling {
             return Err(vec![format!(
                 "the transport {node} is playing: stop it to change the rate to {to} Hz"
@@ -6540,6 +6597,7 @@ impl Service {
             ["note", rest @ ..] => self.note(client, rest, at),
             ["transport", rest @ ..] => self.transport(rest),
             ["record", rest @ ..] => self.record(rest),
+            ["link", rest @ ..] => self.link(rest),
             ["fire", port] => self.fire(port, "1"),
             ["fire", port, value] => self.fire(port, value),
             ["time"] => Ok(vec![format!(
@@ -6936,7 +6994,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
+                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, link, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {
