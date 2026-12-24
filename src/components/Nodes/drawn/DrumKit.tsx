@@ -13,7 +13,7 @@ import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { useStruckBy } from '../../../core/keysOnDrums';
 import { DRUM_KIT } from '../../../core/recorded';
 import { useStruck } from '../../../core/useStruck';
-import { everyLive } from '../../../motion/live';
+import { everyLiveInCard } from '../../../motion/live';
 import { prefersReducedMotion } from '../../../motion/spring';
 import { useDialled } from '../useDialled';
 import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, letterAt, pieceOf, recordedKey, recordedPieceOf, under as placeUnder, type Piece } from './kit';
@@ -50,7 +50,7 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
     const strike = useCallback((piece: number, edge: boolean, velocity: number, at?: readonly [number, number]) => {
         motion.current.hit(piece, edge, velocity, longer.current, at);
         draw(svgRef.current, motion.current, size.current);
-        stop.current ??= everyLive((seconds) => {
+        stop.current ??= everyLiveInCard((seconds) => {
             const moving = motion.current.step(seconds);
             draw(svgRef.current, motion.current, size.current);
             if (!moving) stop.current = null;

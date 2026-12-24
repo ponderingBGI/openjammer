@@ -2330,6 +2330,8 @@ struct Node {
     own: Option<Blob>,
     /// When it was last given a state.
     given: Option<Instant>,
+    /// It did not take that one, and plays from its own.
+    refused: bool,
     /// How often it was given one.
     gives: u64,
     /// When its host was asked to open it, or to give it the state it takes
@@ -2689,6 +2691,7 @@ impl Hosts {
                     state: None,
                     own: None,
                     given: None,
+                    refused: false,
                     gives: 0,
                     since: None,
                     first: false,
@@ -2871,6 +2874,7 @@ impl Hosts {
         n.state = None;
         n.own = None;
         n.given = None;
+        n.refused = false;
         n.owes = false;
         n.sounded = false;
         n.loose.fill(true);
@@ -2999,6 +3003,11 @@ impl Hosts {
             && (self.nodes.get(node)).is_some_and(|n| {
                 n.since.is_none() && named.is_none_or(|b| holds(&n.own, b) || holds(&n.state, b))
             })
+    }
+
+    /// Whether a node's plugin did not take the state it was last given.
+    pub fn refused(&self, node: &str) -> bool {
+        self.nodes.get(node).is_some_and(|n| n.refused)
     }
 
     /// What the plugins' editors did since this was last asked. A value
@@ -3168,6 +3177,7 @@ impl Hosts {
         n.loose.fill(true);
         n.more_sent.clear();
         n.given = Some(Instant::now());
+        n.refused = false;
         n.sounded = false;
         n.gives += 1;
         let mut said = format!("state-set\t{instance}\t{}\n", bytes.len()).into_bytes();
@@ -3220,6 +3230,9 @@ impl Hosts {
                 false
             }
             Ok(()) => {
+                if let Some(n) = self.nodes.get_mut(node) {
+                    n.refused = true;
+                }
                 self.notes.push(format!(
                     "node '{node}': its plugin did not take the state it was given ({why}); it plays from its own"
                 ));
@@ -3312,6 +3325,7 @@ impl Hosts {
         if let Some(n) = self.nodes.get_mut(node) {
             if n.instance == instance && n.status == Status::Running {
                 n.own = Some(state);
+                n.refused = false;
             }
         }
     }
