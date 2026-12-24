@@ -25,6 +25,8 @@ interface SpringOptions {
  * clip one had left was still open seconds later.
  */
 export const FIRST_STEP = 0.064;
+/** Nor is any later one longer than this, in seconds: where the page had to work, what moves goes on from there, and is not suddenly at its end. */
+const LONGEST_STEP = 0.1;
 
 export function prefersReducedMotion(): boolean {
     return typeof window !== 'undefined'
@@ -127,7 +129,7 @@ export class Spring {
     private tick = (now: number): void => {
         const seconds = Math.min(this.longest, Math.max(0, now - this.last) / 1000);
         this.last = now;
-        this.longest = Infinity;
+        this.longest = LONGEST_STEP;
         const [offset, velocity] = stepSpring(this.value - this.target, this.velocity, seconds, this.response, this.damping);
         const rest = this.options.rest ?? 0.3;
         if (Math.abs(offset) < rest && Math.abs(velocity) < rest * 20) {
@@ -213,7 +215,7 @@ export function everyFrame(frame: (seconds: number) => boolean): () => void {
     let id = requestAnimationFrame(function next(now) {
         const seconds = Math.min(longest, Math.max(0, now - last) / 1000);
         last = now;
-        longest = Infinity;
+        longest = LONGEST_STEP;
         const done = frame(seconds);
         if (!done) id = requestAnimationFrame(next);
     });

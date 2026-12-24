@@ -581,7 +581,7 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
     };
 }
 
-function placeOf(layout: CoreDoc, id: string): Position | undefined {
+export function placeOf(layout: CoreDoc, id: string): Position | undefined {
     const put = layout.nodes.get(id);
     if (put?.kind !== 'place') return undefined;
     const coord = (key: string) => {

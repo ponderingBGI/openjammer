@@ -43,6 +43,7 @@
     white-space: nowrap;
     transform: scale(var(--away));
     transform-origin: 0 100%;
+    transition: opacity var(--motion-fast);
 }
 /* The one pointed at says all of its name, over whatever is there. */
 .is-pointed .far-card__name {

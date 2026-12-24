@@ -4,7 +4,7 @@
  * themselves are not drawn, but they are there: what is pressed is the card.
  */
 
-import { memo, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { nodeName } from '../../engine/registry';
@@ -16,6 +16,7 @@ import { KindToy } from '../Nodes/drawn/KindToy';
 import { paintedAt } from './farness';
 import { namesWithRoom, type FarCard } from './farNames';
 import { drawnSizes } from './levelBounds';
+import { holdTile } from './stepAside';
 import './FarCards.css';
 
 /** The sizes of the names change in steps of this many to a doubling. */
@@ -25,8 +26,12 @@ const Tile = memo(function Tile({ node, width, height, named, pointed }: { node:
     const kind = useCoreRuntime((state) => state.binding?.session.kinds.get(String((node.data as Record<string, unknown>)[CORE_KIND_KEY])));
     const chosen = useGraphStore((state) => state.selectedNodeIds.has(node.id));
     const lane = useCardLane(node.id);
+    const { id } = node;
+    const tile = useRef<HTMLSpanElement>(null);
+    useLayoutEffect(() => holdTile(id, tile.current!), [id]);
     return (
         <span
+            ref={tile}
             className={['far-card', chosen && 'is-chosen', pointed && 'is-pointed'].filter(Boolean).join(' ')}
             style={{ left: node.position.x, top: node.position.y, width, height, ...(lane.tint ? { '--track-tint': lane.tint } : {}) } as React.CSSProperties}
         >

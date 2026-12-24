@@ -2,7 +2,7 @@
  * Node Canvas - Main canvas with pan/zoom, box selection, and node rendering
  */
 
-import { useCallback, useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
+import { Fragment, useCallback, useReducer, useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { flushSync } from 'react-dom';
 import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
@@ -1003,7 +1003,12 @@ export function NodeCanvas() {
     }, []);
 
     useEffect(() => feelPresses(), []);
-    useEffect(() => stepAside(drawAgain), [drawAgain]);
+    // Cables that many cards let go of on their way are new ones where they arrive: they hang there before they are seen again.
+    const [plugged, plugAgain] = useReducer((times: number) => times + 1, 0);
+    useEffect(() => stepAside(drawAgain, () => flushSync(() => {
+        drawAgain();
+        plugAgain();
+    })), [drawAgain]);
 
     useLayoutEffect(() => attachStage({ clip: stageRef.current!, paper: paperRef.current!, world: worldRef.current! }), []);
     // The new level is in the DOM and not on screen yet: from here it is flown to.
@@ -1561,7 +1566,7 @@ export function NodeCanvas() {
                 >
                     {/* Connections Layer */}
                     <CableLayer onMouseMove={raiseNearest}>
-                        {renderCables()}
+                        <Fragment key={plugged}>{renderCables()}</Fragment>
                         {renderTempConnection()}
                         {renderBundleInHand()}
                         {renderReach()}

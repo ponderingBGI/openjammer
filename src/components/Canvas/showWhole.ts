@@ -5,6 +5,7 @@ import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { canvasCovered, useCanvasStore, wholeView } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { canvasInSight } from '../../utils/canvasInSight';
+import type { CardBox } from '../../utils/spawnPlacement';
 import { between, type Camera } from './camera';
 import { isFar } from './farness';
 import { drawnSizes, levelBounds } from './levelBounds';
@@ -53,14 +54,16 @@ export function showAll(): void {
     glideTo({ ...pan, k: zoom });
 }
 
-/** Glide to this card, so near that it can be read and used, in the middle of what is free. */
-export function flyTo(nodeId: string): void {
-    const node = useGraphStore.getState().nodes.get(nodeId);
-    if (!node) return;
-    const { width, height } = drawnSizes()(node);
-    const { x, y } = node.position;
+/** Glide to where all of this is seen, as near as it can be, in the middle of what is free. */
+export function flyToBox({ x, y, width, height }: CardBox): void {
     const { pan, zoom } = wholeView({ x, y, width, height, centerX: x + width / 2, centerY: y + height / 2 }, window.innerWidth, window.innerHeight);
     glideTo({ ...pan, k: zoom });
+}
+
+/** The same to this card, so near that it can be read and used. */
+export function flyTo(nodeId: string): void {
+    const node = useGraphStore.getState().nodes.get(nodeId);
+    if (node) flyToBox({ ...node.position, ...drawnSizes()(node) });
 }
 
 /** What was off the screen comes this far in. */
