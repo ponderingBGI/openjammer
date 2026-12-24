@@ -2,14 +2,20 @@
  * All the songs, as sheets on a table: one step back from the canvas. The
  * open one lies among them as it is and goes on playing; the others are drawn
  * as they were left. Going into one is going into a node, one level further out.
+ *
+ * The songs of the set lie first, joined by a cable in the order they are
+ * played in. A sheet is put in the set as a card is put in a cable: carried
+ * there. Shaken, it comes out.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
-import { Hint, IconBin, IconButton, IconDownload, IconDuplicate, IconFolder, IconPlus, IconUndo, Input } from '@openjammer/oj-ui';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import { Hint, IconBin, IconButton, IconDownload, IconDuplicate, IconFolder, IconPlus, IconUndo, IconUnplug, Input } from '@openjammer/oj-ui';
+import { announce } from '../../a11y/announce';
 import { inDesktopCore } from '../../core/coreSwitch';
 import { saveCopy } from '../../core/saveCopy';
 import { lookAt, type SongLook } from '../../core/sheetLook';
-import { useSetList } from '../../core/setList';
+import { addSong, besideIn, moveSong, putBeside, removeSong, useSetList, type SetSong } from '../../core/setList';
 import { useWebProject } from '../../core/web/webProjectStore';
 import { HINTS } from '../../hints';
 import type { BindingSet } from '../../keymap/types';
@@ -19,10 +25,13 @@ import { useUiViewStore } from '../../store/uiViewStore';
 import { pressSpace } from '../../core/toggleTransport';
 import { askDesktopProjectOrSay } from '../Shell/newProjectDialog';
 import { useThrownProjects } from '../Shell/otherProjects';
-import { atDesk, drawDesk, flyInto, stepBackToDesk } from './deskFlight';
-import { deskLayout, NAME } from './deskLayout';
+import { Shake } from '../Canvas/shake';
+import { atDesk, drawDesk, driftHere, flyInto, stepBackToDesk } from './deskFlight';
+import { deskLayout, GAP, NAME } from './deskLayout';
+import { Glide } from './glide';
+import { drawSetCables } from './setCables';
 import { SongPicture } from './SongPicture';
-import { dropSheet, pullSheet } from './throwSheet';
+import { dropSheet, holdUp, isLifted, pullSheet, type SheetHand } from './throwSheet';
 import { useSongs, type SongSheet } from './useSongs';
 import './Songs.css';
 
@@ -30,6 +39,8 @@ import './Songs.css';
 const FRESH = 148;
 /** How long the way into a sheet takes, about, in milliseconds. */
 const FLIGHT = 620;
+/** A sheet that is carried slower than this is being put somewhere, not thrown, in pixels a second. */
+const CALM = 420;
 
 function useWindow(): { width: number; height: number } {
     const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
@@ -62,7 +73,7 @@ function useTakesOver(ref: RefObject<HTMLElement | null>): void {
 
 const backToSong = () => useUiViewStore.getState().setSurface('canvas');
 
-function Sheet({ song, width, height, view, go, held, onGone }: {
+function Sheet({ song, width, height, view, go, held, hand }: {
     song: SongSheet;
     width: number;
     height: number;
@@ -70,8 +81,8 @@ function Sheet({ song, width, height, view, go, held, onGone }: {
     go: (sheet: HTMLElement, song: SongSheet) => void;
     /** It is being opened. */
     held: boolean;
-    /** It was thrown off the table. */
-    onGone?: () => Promise<boolean>;
+    /** What a hand can do with it that takes it up. */
+    hand?: () => SheetHand;
 }) {
     const [look, setLook] = useState<SongLook | null>(null);
     const sheet = useRef<HTMLButtonElement>(null);
@@ -94,7 +105,7 @@ function Sheet({ song, width, height, view, go, held, onGone }: {
             aria-label={song.name}
             aria-current={song.id === 'now' ? 'true' : undefined}
             data-song={song.id}
-            onPointerDown={onGone && ((event) => pullSheet(event.nativeEvent, event.currentTarget, onGone))}
+            onPointerDown={hand && ((event) => pullSheet(event.nativeEvent, event.currentTarget, hand()))}
             onClick={(event) => go(event.currentTarget, song)}
         >
             {look && <SongPicture look={look} width={width} view={view} />}
@@ -160,6 +171,28 @@ function Out() {
     );
 }
 
+/** The way through the set. That to the song which was pressed fills up until its line. */
+function SetCables({ order }: { order: readonly string[] }) {
+    const pressed = useSetList((state) => state.pressed?.id);
+    const waits = useSetList((state) => state.waits);
+    return (
+        <li className="songs__set" role="presentation" aria-hidden="true">
+            <svg>
+                {order.slice(1).map((to, at) => (
+                    <g key={to}>
+                        <path className="set-cable" data-from={order[at]} data-to={to} />
+                        {waits && order[at] === 'now' && to === pressed && (
+                            <path className="set-cable__fills" pathLength={1} style={{ '--set-wait': `${Math.max(0, waits.until - waits.from)}ms` } as CSSProperties} />
+                        )}
+                        <circle r={5} />
+                        <circle r={5} />
+                    </g>
+                ))}
+            </svg>
+        </li>
+    );
+}
+
 /** What lies on the table: a sheet, or the place of one. */
 const LIES = '.song-sheet, .song-empty';
 
@@ -188,22 +221,47 @@ export default function Songs({ open, onGone }: {
     open: boolean;
     onGone: () => void;
 }) {
-    const { now, others, fresh } = useSongs();
+    const { songs: kept, set: inSet, fresh } = useSongs();
+    /** Beside which song the one in the hand would come now: its place is free there already. */
+    const [comes, setComes] = useState<{ song: SongSheet; beside: SongSheet; after: boolean } | null>(null);
+    const { songs, set } = useMemo(() => {
+        if (!comes) return { songs: kept, set: inSet };
+        const known = (song: SongSheet) => song.inSet!;
+        const order = besideIn(kept.slice(0, inSet).map(known), known(comes.song), known(comes.beside), comes.after);
+        const lies = order.map((song) => kept.find((one) => one.inSet?.id === song.id)!);
+        return { songs: [...lies, ...kept.filter((song) => !lies.includes(song))], set: lies.length };
+    }, [kept, inSet, comes]);
     const thrown = useThrownProjects();
     // The places of those thrown away in this visit, so that nothing moves up under the hand.
-    const [empties, setEmpties] = useState<{ id: string; at: number }[]>([]);
+    const [empties, setEmpties] = useState<{ id: string; at: number; wasInSet: readonly SetSong[] | null }[]>([]);
     const all = useMemo(() => {
-        const lying: (SongSheet | { empty: ReturnType<typeof useThrownProjects>[number] })[] = [now, ...others];
-        for (const { id, at } of [...empties].sort((a, b) => a.at - b.at)) {
+        const lying: (SongSheet | { empty: ReturnType<typeof useThrownProjects>[number] })[] = [...songs];
+        for (const { id, at, wasInSet } of [...empties].sort((a, b) => a.at - b.at)) {
             const empty = thrown.find((one) => one.id === id);
-            if (empty) lying.splice(at, 0, { empty });
+            if (!empty) continue;
+            lying.splice(at, 0, {
+                empty: {
+                    ...empty,
+                    bringBack: () => {
+                        empty.bringBack();
+                        // Into the set again, where that is still what it left.
+                        const left = useSetList.getState().songs;
+                        const rest = wasInSet?.filter((song) => song.id !== id) ?? [];
+                        if (wasInSet && (rest.length < 2 ? !left.length : left.map((song) => song.id).join() === rest.map((song) => song.id).join())) useSetList.setState({ songs: [...wasInSet] });
+                    },
+                },
+            });
         }
         return lying;
-    }, [now, others, thrown, empties]);
+    }, [songs, thrown, empties]);
     const throwAway = useCallback(async (song: SongSheet, at: number) => {
-        const gone = await song.throwAway!();
-        if (gone) setEmpties((were) => [...were.filter(({ id }) => id !== song.id), { id: song.id, at }]);
-        return gone;
+        // One the app has forgotten only leaves the set.
+        if (song.throwAway && !(await song.throwAway())) return false;
+        const { songs } = useSetList.getState();
+        const wasInSet = songs.some(({ id }) => id === song.id) ? songs : null;
+        if (wasInSet) removeSong(song.id);
+        setEmpties((were) => [...were.filter(({ id }) => id !== song.id), { id: song.id, at, wasInSet }]);
+        return true;
     }, []);
     const view = useWindow();
     const { columns, width, height } = useMemo(() => deskLayout(all.length, view), [all.length, view]);
@@ -240,6 +298,33 @@ export default function Songs({ open, onGone }: {
     }, [nowSheet, openIt]);
     useLayoutEffect(drawDesk, [columns, width, height, all.length]);
 
+    const list = useRef<HTMLUListElement>(null);
+    const glide = useRef<Glide>(undefined);
+    useEffect(() => () => glide.current?.stop(), []);
+    const seenAt = useRef(view);
+    useLayoutEffect(() => {
+        const at = list.current;
+        if (!at) return;
+        glide.current ??= new Glide((off) => {
+            const here = at.querySelector('[data-song="now"]')?.closest('li');
+            if (here) driftHere(off(here));
+            drawSetCables(at);
+        });
+        const lies = [...at.children].filter((item): item is HTMLLIElement => item instanceof HTMLLIElement && !item.matches('.songs__set'));
+        const sheetOf = (item: Element) => item.querySelector<HTMLElement>('.song-sheet');
+        for (const item of lies) {
+            const sheet = sheetOf(item);
+            if (sheet) holdUp(sheet);
+        }
+        // A window of another size is laid out anew, and nothing went anywhere.
+        glide.current.laid(lies, seenAt.current === view, (item) => {
+            const sheet = sheetOf(item);
+            return sheet !== null && isLifted(sheet);
+        });
+        seenAt.current = view;
+        drawSetCables(at);
+    });
+
     const first = useRef(true);
     useEffect(() => {
         if (open) {
@@ -261,6 +346,60 @@ export default function Songs({ open, onGone }: {
         const wait = waits ? waits.until - performance.now() - FLIGHT : 0;
         window.setTimeout(() => { if (goingTo.current === song) flyInto(sheet); }, Math.max(0, wait));
     }, [openIt]);
+
+    /** A hand takes up a sheet: to throw it away, or to put it in the set, in another place there, or out of it. */
+    const handOn = useCallback((song: SongSheet, at: number): SheetHand => {
+        const shake = new Shake();
+        const isIn = (one: SongSheet) => useSetList.getState().songs.some(({ id }) => id === one.inSet?.id);
+        let place: typeof comes = null;
+        const besideWhich = (to: { x: number; y: number }): typeof comes => {
+            const table = list.current!.getBoundingClientRect();
+            const [x, y] = [to.x - table.left + list.current!.scrollLeft, to.y - table.top + list.current!.scrollTop];
+            for (const beside of kept) {
+                // Where it lies, also while it is still on its way there.
+                const lies = list.current!.querySelector(`.song-sheet[data-song="${CSS.escape(beside.id)}"]`)?.closest('li');
+                if (!lies || x < lies.offsetLeft - GAP / 2 || x > lies.offsetLeft + lies.offsetWidth + GAP / 2 || y < lies.offsetTop || y > lies.offsetTop + lies.offsetHeight) continue;
+                // Over the place that is free for it, it keeps that one.
+                if (beside.id === song.id) return place;
+                // A set begins with any two; from then on it is what is in it that one comes beside.
+                if (!beside.inSet || (useSetList.getState().songs.length > 0 && !isIn(beside))) return null;
+                return { song, beside, after: x > lies.offsetLeft + lies.offsetWidth / 2 };
+            }
+            return null;
+        };
+        const held = (to: { x: number; y: number }, speed: number) => {
+            const now = performance.now();
+            if (shake.to(to, now) && isIn(song)) {
+                shake.cameLoose(to, now);
+                flushSync(() => removeSong(song.inSet!.id));
+                announce(`${song.name} is out of the set`);
+            }
+            const next = speed < CALM && !shake.justLoose(to, now) ? besideWhich(to) : null;
+            if (next?.beside !== place?.beside || next?.after !== place?.after) setComes(next);
+            place = next;
+        };
+        return {
+            gone: () => throwAway(song, at),
+            held: song.inSet && held,
+            letGo: (here) => {
+                const into = here ? place : null;
+                flushSync(() => {
+                    setComes(null);
+                    if (into) putBeside(song.inSet!, into.beside.inSet!, into.after);
+                });
+                if (into) {
+                    const { songs } = useSetList.getState();
+                    announce(`${song.name} is song ${songs.findIndex(({ id }) => id === song.inSet!.id) + 1} of ${songs.length} in the set`);
+                }
+                return into !== null;
+            },
+            moved: () => { if (list.current) drawSetCables(list.current); },
+        };
+    }, [kept, throwAway]);
+    const intoSet = (song: SongSheet) => {
+        addSong(song.inSet!, songs.find(({ id }) => id === 'now')?.inSet ?? null);
+        announce(`${song.name} is in the set`);
+    };
 
     const lastThrown = useRef<{ bringBack: () => void }>(undefined);
     useEffect(() => { lastThrown.current = thrown.find(({ id }) => empties.some((empty) => empty.id === id)); });
@@ -291,10 +430,18 @@ export default function Songs({ open, onGone }: {
     }, [nowSheet]));
 
     const onKeyDown = (event: ReactKeyboardEvent) => {
-        const from = event.target instanceof Element ? event.target.closest(LIES) : null;
-        if (!from || !event.key.startsWith('Arrow') || event.ctrlKey || event.metaKey || event.altKey) return;
+        const from = event.target instanceof Element ? event.target.closest<HTMLElement>(LIES) : null;
+        if (!from || !event.key.startsWith('Arrow') || event.ctrlKey || event.metaKey) return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.altKey) {
+            // To another place in the set, or into it.
+            const at = songs.findIndex(({ id }) => id === from.dataset.song);
+            const by = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+            if (at >= set && songs[at]!.inSet) intoSet(songs[at]!);
+            else if (at >= 0 && by) moveSong(songs[at]!.inSet!.id, at + by);
+            return;
+        }
         sheetBeside(from, event.key)?.focus();
     };
     /** Space plays the song, also from a sheet: it presses none. */
@@ -318,19 +465,26 @@ export default function Songs({ open, onGone }: {
         <div className="songs" data-surface-root="songs" role="region" aria-label="Songs" inert={open ? undefined : true} onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
             <div ref={paper} className="node-canvas-grid" />
             <div ref={world} className="songs__world">
-                <ul className="songs__all" style={{ gridTemplateColumns: `repeat(${columns}, ${width}px)` }} onScroll={drawDesk}>
+                <ul ref={list} className={`songs__all${set ? ' has-set' : ''}`} style={{ gridTemplateColumns: `repeat(${columns}, ${width}px)` }} onScroll={drawDesk}>
+                    {set > 1 && <SetCables order={songs.slice(0, set).map(({ id }) => id)} />}
                     {all.map((song, at) => ('empty' in song ? (
                         <li key={song.empty.id} style={{ height: height + NAME }}>
                             <Empty name={song.empty.name} width={width} height={height} back={song.empty.bringBack} />
                         </li>
                     ) : (
                         <li key={song.id} style={{ height: height + NAME }}>
-                            <Sheet song={song} width={width} height={height} view={view} go={go} held={going?.id === song.id} onGone={song.throwAway && (() => throwAway(song, at))} />
+                            <Sheet song={song} width={width} height={height} view={view} go={go} held={going?.id === song.id} hand={song.id === 'now' || (!song.throwAway && at >= set) ? undefined : () => handOn(song, at)} />
                             <span className="songs__row">
                                 <Name song={song} />
                                 {song.id === 'now' && <Out />}
+                                {song.inSet && at < set && (
+                                    <span className="songs__out songs__set-out">
+                                        <IconButton label={`Take ${song.name} out of the set`} hint={HINTS.setOut} icon={<IconUnplug />} onClick={() => removeSong(song.inSet!.id)} />
+                                    </span>
+                                )}
                                 {song.throwAway && (
                                     <span className="songs__out songs__away">
+                                        {song.inSet && at >= set && <IconButton label={`Put ${song.name} in the set`} hint={HINTS.setIn} icon={<IconPlus />} onClick={() => intoSet(song)} />}
                                         <IconButton label={`Throw ${song.name} away`} hint={inDesktopCore() ? HINTS.putAway : HINTS.throwAway} icon={<IconBin />} onClick={(event) => {
                                             const sheet = event.currentTarget.closest('li')?.querySelector<HTMLElement>('.song-sheet');
                                             if (sheet) void dropSheet(sheet, () => throwAway(song, at));

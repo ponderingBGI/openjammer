@@ -28,7 +28,9 @@ export const HINTS = {
     library: { hint: 'Library', keys: 'Ctrl+B', explain: 'Your sounds and songs, beside the canvas.' },
     settings: { hint: 'Settings', explain: 'Light or dark, sound, shortcuts and updates.' },
     project: { hint: 'Project', explain: 'The project this patch is saved in.' },
-    set: { hint: 'Set', explain: 'The songs you play one after another. Drag them into order.' },
+    setIn: { hint: 'Put in the set', keys: 'Alt+→', explain: 'Or carry its sheet beside a song of the set. They are played one after another.' },
+    setOut: { hint: 'Take out of the set', explain: 'Or shake its sheet.' },
+    setNextPage: { hint: 'Next song', keys: 'PageDown', explain: 'Opens the next song of the set.' },
     setNext: { hint: 'Next song', keys: 'PageDown', explain: 'Starts where this part of the song or its next eight bars end, or at once while nothing plays. What you hold rings on. Press again to call it off.' },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 

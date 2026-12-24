@@ -783,7 +783,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }),
         attachCoreWritten(session),
         attachCoreTransport(session),
-        ...(inDesktopCore() ? [attachSetList(session)] : []),
+        ...(inDesktopCore() || inWebCore() ? [attachSetList(session)] : []),
         attachKeep(session),
         attachCoreLink(session),
         attachCoreClock(session),

@@ -31,6 +31,8 @@ let desk: Desk | null = null;
 let into: HTMLElement | null = null;
 /** Where it looks from when it is not in a sheet. */
 let away: Camera = STILL;
+/** How far the sheet of the open song still is from its place, on its way there. */
+let drift = { x: 0, y: 0 };
 
 const spring = new Spring(0, { response: 0.62, rest: 0.0008, onFrame: draw, onRest: (t) => desk?.onRest(t === 0 ? into : null) });
 
@@ -68,9 +70,16 @@ function draw(t: number): void {
     const here = desk.here();
     if (!stage || !here) return;
     const { x, y, width } = placeOf(here);
-    const small = { x, y, k: width / window.innerWidth };
+    const small = { x: x + drift.x, y: y + drift.y, k: width / window.innerWidth };
     stage.style.transform = css(through(camera, small));
     stage.style.borderRadius = `${round / small.k}px`;
+}
+
+/** The sheet of the open song goes to another place, and the song on it along. */
+export function driftHere(by: { x: number; y: number }): void {
+    if (by.x === drift.x && by.y === drift.y) return;
+    drift = by;
+    drawDesk();
 }
 
 /** Drawn again where it is: the sheets were scrolled, or lie differently. */
@@ -88,6 +97,7 @@ export function stepBackToDesk(next: Desk): () => void {
         spring.stop();
         desk = null;
         into = null;
+        drift = { x: 0, y: 0 };
         if (!stage) return;
         delete stage.dataset.away;
         stage.style.transform = '';

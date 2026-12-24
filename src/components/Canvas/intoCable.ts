@@ -13,7 +13,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
 import type { Kind } from '../../core/protocol';
 import { nodeName } from '../../engine/registry';
-import type { Connection, GraphNode, Position } from '../../engine/types';
+import type { Connection, GraphNode } from '../../engine/types';
 import { Spring } from '../../motion/spring';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -38,9 +38,6 @@ export const useIntoCable = create<{ into: IntoCable | null }>(() => ({ into: nu
 
 /** A cable that a card has is not let go for a trembling hand: it reaches this much further. */
 const HOLDS = 1.3;
-/** What was shaken out goes into no cable before it was carried this far, and this many milliseconds are over: the hand still swings. */
-const AWAY = 140;
-const CALM = 400;
 /** A cable is seen on both sides of a card. */
 const SEEN = 24;
 
@@ -100,8 +97,8 @@ function cableUnder(node: GraphNode, has: IntoCable | null): IntoCable | null {
     return best && { card: node.id, input: found.input, output: found.output, wire: best.wire, cable: best.cable };
 }
 
-/** What the hand holds now: its shaking, and where and when it was shaken out. */
-let held: { card: string; shake: Shake; loose?: { at: Position; since: number } } | null = null;
+/** What the hand holds now, and how it was shaken. */
+let held: { card: string; shake: Shake } | null = null;
 
 const hop = (card: HTMLElement) => {
     const spring = new Spring(0, {
@@ -135,11 +132,8 @@ export function carriedTo(id: string): { into: IntoCable | null } | null {
     const { zoom } = useCanvasStore.getState();
     const now = performance.now();
     const at = { x: node.position.x * zoom, y: node.position.y * zoom };
-    if (held.shake.to(at, now) && comeOut(node)) held.loose = { at, since: now };
-    if (held.loose) {
-        if (now - held.loose.since < CALM || Math.hypot(at.x - held.loose.at.x, at.y - held.loose.at.y) < AWAY) return null;
-        held.loose = undefined;
-    }
+    if (held.shake.to(at, now) && comeOut(node)) held.shake.cameLoose(at, now);
+    if (held.shake.justLoose(at, now)) return null;
     return { into: cableUnder(node, useIntoCable.getState().into) };
 }
 

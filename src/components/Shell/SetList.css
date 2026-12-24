@@ -11,7 +11,7 @@
 
 /* A project by itself is named when a hand comes near; a set is always in sight. */
 @media (hover: hover) {
-    .oj-topbar__cluster--left:not(:hover, :focus-within, :has([aria-expanded="true"])) .oj-setlist:not(.has-songs, :has(.oj-setlist__next)) {
+    .oj-topbar__cluster--left:not(:hover, :focus-within) .oj-setlist:not(.has-songs, :has(.oj-setlist__next)) {
         opacity: 0;
     }
 }
@@ -69,32 +69,3 @@
 @keyframes oj-set-fills {
     from { transform: scaleX(0); }
 }
-
-.oj-setlist__panel {
-    position: absolute;
-    top: calc(100% + var(--space-sm));
-    left: 0;
-    z-index: var(--z-popover);
-    width: min(280px, 90vw);
-    max-height: min(480px, calc(100vh - 96px));
-    overflow-y: auto;
-    padding: var(--space-xs);
-    color: var(--text-primary);
-}
-
-.oj-setlist__songs { gap: 2px; overflow: visible; }
-.oj-setlist__songs .oj-list-row { touch-action: none; }
-.oj-setlist__songs .oj-list-row.is-carried { background: var(--bg-tertiary); cursor: grabbing; }
-.oj-setlist__songs .oj-list-row__actions { transition: opacity var(--motion-fast); }
-@media (hover: hover) {
-    .oj-setlist__songs .oj-list-row:not(:hover, :focus-within) .oj-list-row__actions { opacity: 0; }
-}
-
-.oj-setlist__others { gap: 2px; overflow: visible; }
-.oj-setlist__songs + .oj-setlist__others {
-    margin-top: var(--space-xs);
-    padding-top: var(--space-xs);
-    border-top: 1px solid var(--border-subtle);
-}
-.oj-setlist__others .oj-list-row { color: var(--text-secondary); }
-.oj-setlist__others .oj-list-row:hover { color: var(--text-primary); }

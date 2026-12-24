@@ -13,6 +13,10 @@ const TURNS = 3;
 /** Milliseconds. */
 const WITHIN = 700;
 
+/** What was shaken loose goes nowhere before it was carried this far, and this many milliseconds are over: the hand still swings. */
+const AWAY = 140;
+const CALM = 400;
+
 const far = (a: Position, b: Position) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class Shake {
@@ -20,6 +24,18 @@ export class Shake {
     private from: Position | null = null;
     private furthest: Position = { x: 0, y: 0 };
     private turns: number[] = [];
+    private loose: { at: Position; since: number } | null = null;
+
+    /** Something came loose here. */
+    cameLoose(at: Position, now: number): void {
+        this.loose = { at, since: now };
+    }
+
+    /** Whether it came loose only now. */
+    justLoose(at: Position, now: number): boolean {
+        if (this.loose && now - this.loose.since >= CALM && far(at, this.loose.at) >= AWAY) this.loose = null;
+        return this.loose !== null;
+    }
 
     /** The hand is here now. Whether that makes it a shake; then it begins anew. */
     to(at: Position, now: number): boolean {
