@@ -2560,25 +2560,35 @@ fn a_step_is_told_to_the_client_whose_window_it_was_done_in() {
 }
 
 #[test]
-fn a_sound_a_client_loads_is_no_pick_in_the_window() {
+fn a_sound_is_a_step_of_the_client_that_asked_for_it_once_it_is_there() {
     let s = Scratch::new("editor-sound");
     s.scan();
     let patch = preset_patch(&s);
     let served = Serving::start(&s, &patch, &["--latency", "300"]);
     served.wait_for("plugins", "running", Duration::from_secs(20));
     let patience = Duration::from_secs(20);
-    let mut mine = Listener::join(&patch);
-    mine.ask("editor-open p");
-    mine.until("named p", patience);
+    // The window is one client's, the sound another's.
+    let mut theirs = Listener::join(&patch);
+    theirs.ask("editor-open p");
+    theirs.until("named p", patience);
     served.tell(&["unset", "p.gain"]);
-    mine.during(Duration::from_secs(2));
+    theirs.during(Duration::from_secs(2));
+    let mut mine = Listener::join(&patch);
     mine.ask("sound p \"\" \"warm\"");
-    mine.until("sounded p", patience);
-    let heard = mine.during(Duration::from_secs(4));
+    mine.until("sounded p \"\" \"warm\"", patience);
+    // Not when the plugin has been still for a while, but now.
+    let heard = mine.until("edited p set p.state blob:", Duration::from_millis(400));
+    assert!(
+        heard.contains(&"step p 2 owes bare=gain".to_string()),
+        "{heard:#?}"
+    );
+    let heard = mine.until("named p", patience);
+    assert!(!heard.iter().any(|l| l.starts_with("step ")), "{heard:#?}");
+    let heard = theirs.during(Duration::from_secs(1));
     assert!(
         !heard
             .iter()
-            .any(|l| l.starts_with("step ") || l.starts_with("edited ") || l.starts_with("named ")),
+            .any(|l| l.starts_with("step ") || l.starts_with("named ")),
         "{heard:#?}"
     );
 }
@@ -2592,7 +2602,6 @@ fn a_preset_picked_after_a_sound_was_taken_back_at_once_is_a_step() {
     served.wait_for("plugins", "running", Duration::from_secs(20));
     let patience = Duration::from_secs(20);
     let mut mine = Listener::join(&patch);
-    // What the plugin held is named before it loads the sound.
     mine.during(Duration::from_secs(1));
     mine.ask("sound p \"\" \"warm\"");
     mine.until("op set p.gain 0.25", patience);
@@ -2849,18 +2858,20 @@ fn the_sounds_a_plugin_says_it_has_are_listed_and_loaded_by_name() {
     let begins = format!(r#"sound {PRESET} "My \"low\" one" "Basses Openjammer pad" ""#);
     let file = low.strip_prefix(&begins).unwrap_or_else(|| panic!("{low}"));
 
-    // One that is not there is said to be missing. What the plugin holds is
-    // named all the same, so that a sound loaded over it can be taken back.
+    // One that is not there is said to be missing.
     let listener = Listener::join(&patch);
     served.tell(&["sound", "p", "\"/not/there.sound\"", "\"\""]);
     let heard = listener.until("problem", Duration::from_secs(10));
     assert_eq!(heard.last().unwrap(), "problem node 'p': no such sound");
-    listener.until("op set p.state blob:", Duration::from_secs(20));
-    let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
-    assert!(state.starts_with("ojtest1 value=1 shape=0 "), "{state}");
-    // Its window was never opened, and what it holds is kept all the same.
+    // Its window was never opened, and what it holds is kept all the same;
+    // so is what it held before, to go back to.
     served.tell(&["sound", "p", "\"\"", "\"warm\""]);
-    let heard = listener.until("op set p.state blob:", Duration::from_secs(20));
+    let mut heard = listener.until("op set p.state blob:", Duration::from_secs(20));
+    let back = |l: &String| l.strip_prefix("edited p ").map(str::to_string);
+    let before = heard.iter().filter_map(back).find(|l| l.contains(".state"));
+    let state = named_state(&patch, &before.expect("what takes it back"));
+    assert!(state.starts_with("ojtest1 value=1 shape=0 "), "{state}");
+    heard.retain(|l| l.starts_with("op "));
     assert!(
         heard.contains(&"op set p.gain 0.25".to_string()),
         "{heard:#?}"

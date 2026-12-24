@@ -260,6 +260,8 @@ export interface PluginStep {
     bare: string[];
     /** The state it left the plugin in is not in the patch yet. */
     owes: boolean;
+    /** What it is called; without, what the one it is part of is. */
+    label?: string;
 }
 
 export interface CoreGraphBinding {
@@ -291,9 +293,13 @@ export interface CoreGraphBinding {
      * and what takes it back: one step of undo called `label`,
      * or with none part of the steps before it, which do not stop at it.
      */
-    changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string): void;
-    /** What a person did in a plugin's own window, as a step: part of `onto` while that is the newest. */
-    recordPluginStep(step: PluginStep, onto?: HistoryEntry): HistoryEntry;
+    changedByPlugin(lines: readonly string[], undo: readonly string[]): void;
+    /**
+     * What a person did in a plugin's own window, or a sound they had it load,
+     * as a step: part of `onto` while that is the newest. `also` does what
+     * belongs to it beyond the patch.
+     */
+    recordPluginStep(step: PluginStep, onto?: HistoryEntry, also?: () => void): HistoryEntry;
     /**
      * The engine put what a plugin holds into the patch (`line`): no step
      * stops at that, and `step`, the plugin's last, can be done again once it
@@ -780,6 +786,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachPluginEdits(session, {
             recordPluginStep: (...step) => binding.recordPluginStep(...step),
             pluginStateNamed: (...named) => binding.pluginStateNamed(...named),
+            changedByPlugin: (...changed) => binding.changedByPlugin(...changed),
+            rename: (...to) => binding.rename(...to),
         }),
         attachCoreWritten(session),
         attachCoreTransport(session),
@@ -1866,14 +1874,20 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
         addWanted: addAndChoose,
-        changedByPlugin(lines, undo, label) {
-            if (label) recordEntry([...lines], [...undo], label);
-            else for (const line of lines) passOver(line, undo);
+        changedByPlugin(lines, undo) {
+            for (const line of lines) passOver(line, undo);
         },
-        recordPluginStep({ lines, undo, bare, owes }, onto) {
+        recordPluginStep({ lines, undo, bare, owes, label }, onto, also) {
             const into = onto && useHistoryStore.getState().takeOut(onto) ? onto : undefined;
             const had = into && pluginSteps.get(into);
-            recordEntry(lastPerInput([...linesOf(into?.verbs), ...lines]), lastPerInput([...undo, ...linesOf(into?.inverse)]), 'Change the plugin');
+            const history = useHistoryStore.getState();
+            const called = label ?? into?.label ?? 'Change the plugin';
+            history.begin(called, into?.scope ?? 'graph');
+            const beyond = (verbs: readonly EditVerb[] = []) => verbs.filter(({ domain }) => domain !== 'core');
+            if (into) history.record(beyond(into.verbs), beyond(into.inverse), called, into.scope);
+            recordEntry(lastPerInput([...linesOf(into?.verbs), ...lines]), lastPerInput([...undo, ...linesOf(into?.inverse)]), called);
+            also?.();
+            history.commit();
             const { entries, cursor } = useHistoryStore.getState();
             const entry = entries[cursor - 1]!;
             // What the step it goes into gave first is not bare for being given again.

@@ -261,8 +261,8 @@ export interface CoreSessionEvents {
     scanned: (result: CoreScan) => void;
     /** The sounds of the plugins on the engine's computer were read again (`sounds changed`). */
     soundsRead: () => void;
-    /** A plugin node's plugin took the sound it was told to load (`sounded <node>`). */
-    sounded: (node: string) => void;
+    /** A plugin node's plugin took the sound it was told to load, by its file and key (`sounded <node> "<file>" "<key>"`). */
+    sounded: (node: string, file: string, key: string) => void;
     /** A file a scan was to read first is read (`scan first "<file>"`), and the scan goes on: its kinds, which the session has read by now. */
     found: (file: string, kinds: readonly string[]) => void;
     /**
@@ -996,9 +996,11 @@ export class CoreSession {
             case 'sounds':
                 this.emit('soundsRead');
                 return;
-            case 'sounded':
-                this.emit('sounded', rest);
+            case 'sounded': {
+                const [node, file = '', key = ''] = words(rest);
+                if (node) this.emit('sounded', node, unquoteText(file), unquoteText(key));
                 return;
+            }
             case 'exposed':
             case 'hidden':
             case 'learned':

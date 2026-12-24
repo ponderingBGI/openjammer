@@ -2178,8 +2178,9 @@ pub enum Edited {
     NotOpened(String),
     /// The editor's window is closed: the person closed it, or a client did.
     Closed,
-    /// The plugin took the sound it was asked to load, or did not, and why.
-    Sound(Result<(), String>),
+    /// The plugin took the sound it was asked to load, by its file and key,
+    /// or did not, and why.
+    Sound(Result<[String; 2], String>),
     /// The plugin said its state changed: a preset, a sample.
     State {
         /// It may only be the value a parameter was just given.
@@ -3000,9 +3001,9 @@ impl Hosts {
                         n.editor = false;
                         Edited::Closed
                     }
-                    ["sound", _, "loaded"] => {
+                    ["sound", _, "loaded", file, key] => {
                         n.sounded = true;
-                        Edited::Sound(Ok(()))
+                        Edited::Sound(Ok([file, key].map(|t| t.to_string())))
                     }
                     ["sound", _, "failed", why] => Edited::Sound(Err(why.to_string())),
                     // Written beside the engine's thread, which waits for no

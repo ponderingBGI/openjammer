@@ -2,26 +2,35 @@
  * What a person does in a plugin's own window is a step of Ctrl+Z like any
  * other: a knob they turn, a preset they pick. The engine makes it ops on the
  * node, and tells the page whose window it is what takes it back (`step`, and
- * an `edited` for each line of it).
+ * an `edited` for each line of it). A sound the page had a plugin load
+ * (`pluginSounds.ts`) is told in the same way, once it is there; the card is
+ * then called after it, in that step.
  *
  * What a plugin holds is named in the patch by itself, a moment after it
  * changed (`named`): that is nobody's doing, and no step stops at it.
  */
 
+import { useArrangementStore } from '../store/arrangementStore';
+import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import type { CoreGraphBinding, PluginStep } from './coreGraph';
 import type { CoreSession } from './CoreSession';
+import { playerOf } from './names';
+import { takeAsked, usePluginSounds, type AskedSound } from './pluginSounds';
 import { splitRef } from './protocol';
 
-export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphBinding, 'recordPluginStep' | 'pluginStateNamed'>): () => void {
+export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphBinding, 'recordPluginStep' | 'pluginStateNamed' | 'changedByPlugin' | 'rename'>): () => void {
     /** The step whose lines are being told. */
     let coming: (PluginStep & { node: string; count: number; more: boolean }) | null = null;
     /** The last step of each node, for what is told of it later. */
     const last = new Map<string, HistoryEntry>();
+    /** The sound a node's plugin has just taken, until the state that left it in is named; and its step. */
+    const sounds = new Map<string, AskedSound & { step?: HistoryEntry }>();
     /** The state the patch names for each node, and the one it named before, where this page saw it. */
     const states = new Map<string, { value: string | undefined; was: { value: string | undefined } | undefined }>();
     /** What was told in the middle of another edit, a clip being dragged say: it is no part of that. */
     let later: Array<() => void> = [];
+    let over = false;
     const apart = (act: () => void) => {
         if (later.length || useHistoryStore.getState().open) later.push(act);
         else act();
@@ -30,6 +39,32 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
         const [node, port] = splitRef(ref);
         const value = session.patch.nodes.get(node)?.sets.get(port);
         return value === undefined ? `unset ${ref}` : `set ${ref} ${value}`;
+    };
+
+    /** Record what was done to a node: part of its sound's step, or of what added it, when it comes with one. */
+    const record = (node: string, step: PluginStep, more: boolean, comes?: AskedSound & { step?: HistoryEntry }, also?: () => void) => {
+        const sound = comes ?? sounds.get(node);
+        if (sound?.adds) {
+            binding.changedByPlugin(step.lines, step.undo);
+            return;
+        }
+        const entry = binding.recordPluginStep({ ...step, ...(sound && { label: sound.sound.name }) }, sound?.step ?? (more ? last.get(node) : undefined), also);
+        last.set(node, entry);
+        if (sound) sound.step = entry;
+    };
+    /** The card says what it plays, unless the person has a name for it. So does the track that is called like the card. */
+    const callAfter = async (node: string, asked: AskedSound) => {
+        const card = useGraphStore.getState().nodes.get(node);
+        const { name } = asked.sound;
+        if (!card || card.name === name || (card.named && !usePluginSounds.getState().sounds.some((sound) => sound.name === card.name))) return;
+        const track = asked.adds ? undefined : playerOf(card);
+        const { ok, lines, undo } = await binding.rename(node, name, false);
+        if (!ok || over) return;
+        apart(() => {
+            record(node, { lines, undo, bare: [], owes: false }, false, sounds.get(node) ?? asked, () => {
+                if (track) useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: track.id, name });
+            });
+        });
     };
 
     const offs = [
@@ -44,17 +79,31 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
             const step = coming;
             coming = null;
             apart(() => {
-                if (!session.patch.nodes.has(node)) return;
-                last.set(node, binding.recordPluginStep(step, step.more ? last.get(node) : undefined));
+                if (session.patch.nodes.has(node)) record(node, step, step.more);
             });
+        }),
+        session.on('sounded', (node, file, key) => {
+            const asked = takeAsked(node, file, key);
+            if (!asked) return;
+            const before = sounds.get(node);
+            // One right after another is part of what that is part of.
+            const sound = { ...asked, adds: before?.adds ?? asked.adds };
+            sounds.set(node, sound);
+            void callAfter(node, sound);
         }),
         session.on('named', (node) => {
             const line = now(`${node}.state`);
             const was = states.get(node)?.was;
-            apart(() => { if (session.patch.nodes.has(node)) binding.pluginStateNamed(line, was, last.get(node)); });
+            apart(() => {
+                sounds.delete(node);
+                if (session.patch.nodes.has(node)) binding.pluginStateNamed(line, was, last.get(node));
+            });
         }),
         session.on('op', (op) => {
-            if (op.op === 'del') last.delete(op.id);
+            if (op.op === 'del') {
+                last.delete(op.id);
+                sounds.delete(op.id);
+            }
             if (op.op === 'del' || op.op === 'node') states.delete(op.id);
             if (op.op !== 'set' && op.op !== 'unset') return;
             const [node, port] = splitRef(op.ref);
@@ -74,6 +123,7 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
         }),
     ];
     return () => {
+        over = true;
         later = [];
         for (const off of offs) off();
     };
