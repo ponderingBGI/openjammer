@@ -1,9 +1,10 @@
 /** What a hand does to the song all the time, by its name: typed or said, it is done at once and nobody is asked. */
 
-import { toggleTransport } from '../../core/toggleTransport';
+import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
 import { chosenClips, deleteSelection, duplicateSelection, editPoint, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { recordNow } from '../../song/recordNow';
 import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import type { Action } from '../../store/commandRegistry';
@@ -28,6 +29,9 @@ export function songCommands(): Action[] {
         command('edit.redo', 'Redo', () => useGraphStore.getState().redo()),
         command('transport.play', 'Play', toggleTransport, { aka: ['start'], enabled: () => !song().isPlaying }),
         command('transport.stop', 'Stop', toggleTransport, { aka: ['pause'], enabled: () => song().isPlaying }),
+        command('transport.record', 'Record', recordNow, { aka: ['start recording'], enabled: () => !song().isRecording }),
+        command('transport.record-stop', 'Stop recording', recordNow, { aka: ['record'], enabled: () => song().isRecording }),
+        command('transport.silence', 'Stop all sound', silence, { aka: ['panic', 'silence', 'quiet', 'shut up', 'kill', 'all notes off', 'stop everything'] }),
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
             song().setClick(!song().clickEnabled);

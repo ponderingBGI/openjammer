@@ -50,6 +50,7 @@ import { ExportHost } from './components/Export';
 import { setKeysMode } from './core/coreKeys';
 import { coreParts } from './core/coreParts';
 import { isAddonOn } from './core/addons';
+import { silence } from './core/toggleTransport';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
 
@@ -185,6 +186,7 @@ function App() {
           return true;
         },
       },
+      { actionId: 'transport.silence', run: () => { silence(); return true; } },
       ...Array.from({ length: 9 }, (_, index) => ({
         actionId: `mode.${index + 1}`,
         run: () => {

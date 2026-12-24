@@ -322,6 +322,10 @@ way up. It shows only what is **true**:
 **One gesture.** The pill's play button and `Space` make the same call (`toggleTransport`), so they
 can never disagree.
 
+**Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
+every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls
+out mid-chord leaves its notes on. It is not an edit, and the next key plays.
+
 **Nothing here goes through React state per frame.** The `bar.beat` readout is written straight
 onto the DOM from the app's ONE shared animation frame (`Arrangement/sharedAnimationFrame`). A
 rolling transport costs zero renders.
