@@ -40,6 +40,8 @@ pub fn process(state: &mut State, p: &Ports) {
 
 `oj` generates the `IN_*` and `OUT_*` constants from `kind.oj` and supplies `Ports` (`oj/src/kind_prelude.rs`). `State` starts as all zero bytes and is one per node.
 
+A source that names `stretch::` also has the files that `audio.player` is stretched with, as they are: `stretch::Reader` reads a sound at another tempo in its own key, through a `Wave` the kind writes for it, and `attacks` finds the attacks that stay whole. `audio.looper` shows how. There is one such code, so a loop, a song and a clip are stretched alike.
+
 ## A kind written in kind.sig
 
 In place of `kind.rs`, a folder may hold `kind.sig`: a program in a small signal language that `oj` compiles itself, in its own process, straight to the kind's module (`oj/src/sig.rs`). It needs no Rust compiler, so it builds on any computer that has `oj`. A folder with both is refused. Its `README.md` is welcome but not needed: the desktop app writes a written kind as `kind.oj` and `kind.sig` alone. Its id starts with `made.` (`kinds/made.wobble/`), so that a kind someone wrote never takes the place of a shipped one, and it is a **written kind**: it runs only once this version of it is allowed (see [Written kinds](trust.md#written-kinds)). A `kind.rs` whose id starts with `made.` is a written kind too.
@@ -297,7 +299,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.voice` | drawn instrument voices in sixteen families, played across the keyboard with no sample file, in older songs: the `instrument.*` kinds took their place |
 | `audio.drums` | a drum kit drawn from sines, squares and noise, played by the General MIDI drum keys (36 kick, 38 snare, 42 closed hat, ...), in older songs: `instrument.drums` is the recorded one |
 | `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
-| `audio.player` | plays a whole song or a loop from an MP3, FLAC, WAV, AIFF, M4A or Ogg Vorbis file, in time with the patch's `ctl.transport` with no wire, in its own key at another tempo; a host kind whose code is the `oj-player` crate (`oj/host/audio.player/README.md`, `examples/deck.oj`) |
+| `audio.player` | plays a whole song or a loop from an MP3, FLAC, WAV, AIFF, M4A, Ogg Vorbis or Opus file, in time with the patch's `ctl.transport` with no wire, in its own key at another tempo; a host kind whose code is the `oj-player` crate (`oj/host/audio.player/README.md`, `examples/deck.oj`) |
 | `audio.looper` | records a phrase and loops it, round after round, each a layer over the others, until `press` comes again; `drop` and `back` take one layer away and bring it back, beside `undo`, `stop`, `play`, `pause`, `clear` and a mute for each layer that fades; `layer1` to `layer8` hold layers as files, so a loop is kept with the patch and a file is laid over one; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
 | `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |

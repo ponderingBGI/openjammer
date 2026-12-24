@@ -137,6 +137,8 @@ describe('chooseProject', () => {
         expect(choice.start).toEqual({ patch: 'node out audio.out\n' });
         expect(opts.remembered_).toEqual([choice.meta!.id]);
         expect(metas.size).toBe(1);
+        // Left as it began, it goes by itself.
+        expect(await isUntouched(storage, choice.meta!, new Recipe())).toBe(true);
     });
 
     it('opens the remembered project from its log and steps, the others listed', async () => {

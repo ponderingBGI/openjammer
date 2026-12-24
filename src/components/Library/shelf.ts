@@ -140,9 +140,12 @@ export function withWeb(own: readonly ShelfRow[], all: readonly ShelfRow[], song
     return [...own.filter((row) => !stays.has(row)), ...songs.flatMap((song) => (kept.has(song.from) ? has.get(song.from) ?? rowOfWeb(song) : has.has(song.from) ? [] : rowOfWeb(song)))];
 }
 
-/** Whether bytes the project keeps were made of a file: they are its own, or what a page writes of it (`asWav`: 32-bit floats at 48 kHz). */
+/** The rates sound files have, in frames a second. */
+const RATES = [44_100, 48_000, 88_200, 96_000] as const;
+
+/** Whether bytes the project keeps were made of a file: they are its own, or what a page writes of it (`asWav`: 32-bit floats at its own rate). */
 const madeOf = (size: number, sound: FolderSound): boolean =>
-    size === sound.size || Boolean(sound.seconds) && [1, 2].some((channels) => Math.abs((size - 44) / (channels * 4 * 48_000) - sound.seconds!) < 0.15);
+    size === sound.size || Boolean(sound.seconds) && [1, 2].some((channels) => RATES.some((rate) => Math.abs((size - 44) / (channels * 4 * rate) - sound.seconds!) < 0.15));
 
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 

@@ -40,6 +40,13 @@ fn every_format_gives_the_sound_it_was_made_of_on_its_first_frame() {
         ("tone.mp3", 8820, 0.02),
         ("tone.ogg", 8820, 0.02),
         ("tone-96k.wav", 4800, 1e-3),
+        ("tone-24.wav", 8820, 1e-6),
+        ("tone-32.wav", 8820, 1e-6),
+        ("tone-24.aiff", 8820, 1e-6),
+        ("tone.caf", 8820, 1e-6),
+        // Without what its encoder put before and after the sound.
+        ("tone-opus.ogg", 9600, 0.02),
+        ("tone-opus.m4a", 10248, 0.02),
     ] {
         let sound = decode(&file(name), 2).unwrap();
         assert_eq!(
@@ -73,15 +80,15 @@ fn a_file_is_read_a_piece_at_a_time_and_only_the_channels_asked_for() {
 #[test]
 fn a_file_that_cannot_be_read_says_why_in_a_sentence() {
     let why = |bytes: &[u8]| decode(bytes, 2).unwrap_err();
-    let read = "MP3, FLAC, WAV, AIFF, M4A and Ogg Vorbis are read";
+    let read = "MP3, FLAC, WAV, AIFF, M4A, CAF, Ogg Vorbis and Opus are read";
     assert_eq!(why(&[]), "the file is empty");
     assert_eq!(
         why(b"a letter to a friend"),
         format!("it is not a sound file that is known here: {read}")
     );
     assert_eq!(
-        why(&file("tone-opus.ogg")),
-        format!("Opus sound is not read yet: {read}")
+        why(&[0x1a, 0x45, 0xdf, 0xa3, 0]),
+        format!("WebM and Matroska files are not read: {read}")
     );
     // Cut in its head, or in its sound: what is there of it plays.
     let damaged = "it is damaged: no sound could be read from it";

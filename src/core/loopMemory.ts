@@ -129,21 +129,24 @@ const NEARLY = 0.02;
 /**
  * How loud a file is along a loop of `seconds`, laid in it as the looper lays
  * it (`read_on` in `audio.looper`): round again where it fits a whole number of
- * times, cut where the loop ends, and nothing after its end.
+ * times, cut where the loop ends, and nothing after its end. One that says how
+ * many beats it has goes at the song's `tempo`, whatever it was recorded at.
  */
-export function alongLoop(file: { frames: number; rate: number; at(frame: number): number }, seconds: number, loud: (level: number) => number): Float32Array {
+export function alongLoop(file: { frames: number; rate: number; beats?: number; at(frame: number): number }, seconds: number, loud: (level: number) => number, tempo?: number): Float32Array {
     const parts = new Float32Array(PARTS).fill(Number.NaN);
-    const lasts = file.frames / file.rate;
+    const beats = tempo ? file.beats : undefined;
+    const lasts = beats ? (beats * 60) / tempo! : file.frames / file.rate;
     if (!(lasts > 0) || !(seconds > 0)) return parts;
     const times = Math.max(1, Math.round(seconds / lasts));
     const every = seconds / times;
-    const round = times > 1 && Math.abs(every / lasts - 1) < NEARLY;
-    const frames = (seconds / PARTS) * file.rate;
+    const round = (times > 1 || beats !== undefined) && Math.abs(every / lasts - 1) < NEARLY;
+    const rate = beats ? file.frames / (round ? every : lasts) : file.rate;
+    const frames = (seconds / PARTS) * rate;
     // At most 256 looks a part: it is drawn, not read whole.
     const step = Math.max(1, Math.floor(frames / 256));
     for (let i = 0; i < PARTS; i++) {
         const at = (i / PARTS) * seconds;
-        const from = Math.floor((round ? at % every : at) * file.rate);
+        const from = Math.floor((round ? at % every : at) * rate);
         if (from >= file.frames) continue;
         let most = 0;
         for (let frame = from; frame < Math.min(file.frames, from + Math.max(1, frames)); frame += step) most = Math.max(most, Math.abs(file.at(frame)));

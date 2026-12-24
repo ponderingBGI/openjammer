@@ -21,7 +21,7 @@ export type Wired = Pick<CoreModel, 'patch' | 'kinds'>;
 export const kindOf = ({ patch, kinds }: Wired, node: string): Kind | undefined => kinds.get(patch.nodes.get(node)?.kind ?? '');
 
 /** The input and the output a kind passes a signal through. */
-interface Through {
+export interface Through {
     in: KindPort;
     out: KindPort;
 }

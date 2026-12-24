@@ -2,7 +2,7 @@
 
 /** Around the sheets, between them, and for the name under each. */
 const MARGIN = 72;
-const GAP = 44;
+export const GAP = 44;
 export const NAME = 44;
 /** What the fresh sheets at the foot take. */
 export const FOOT = 196;

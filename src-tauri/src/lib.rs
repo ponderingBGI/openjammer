@@ -15,6 +15,7 @@ mod core_engine;
 mod folder_watch;
 mod folders;
 mod fs;
+mod held_jobs;
 mod logging;
 mod paper;
 mod update_gate;
@@ -173,6 +174,7 @@ pub fn run() {
         })
         .manage(chatgpt::ChatGpt::default())
         .manage(awake::Awake::default())
+        .manage(held_jobs::HeldJobs::default())
         .manage(std::sync::Arc::new(
             core_engine::fetch_plugin::Fetches::default(),
         ))
@@ -187,6 +189,8 @@ pub fn run() {
             agent_program::agent_program,
             agent_program::agent_extension_open,
             awake::core_playing,
+            held_jobs::job_hold,
+            held_jobs::jobs_held,
             folders::folder_pick,
             folders::folder_songs,
             folders::folder_list,

@@ -189,6 +189,13 @@ There are no menus. One step further out than the top of a song lie all the song
   ([browser-core.md](browser-core.md)). On the desktop only its sheet goes (`src/core/putAway.ts`): the folder is
   yours and stays, and opening it puts the song on the table again.
   Songs on a drive that is not plugged in are not on the table, and are there again with it.
+- **The set lies on this table** (`setCables.ts`, `glide.ts`): the songs played one after another come first, in
+  their order, with a cable from each to the next. Carry a sheet beside another one and they are a set; carry it
+  beside one of the set and it comes in there, or changes its place. The place is free, and the others have made
+  room, before the hand lets go. Shake a sheet and it is out. `Alt` and an arrow do the same, and so does the
+  button left of the name. While a song that was pressed waits for its line, the cable to it fills up. The top bar
+  names the song that plays, whose name leads back here, and the next one (`src/components/Shell/SetList.tsx`,
+  [live.md](../core/docs/live.md)).
 - **A new song that was only looked at is gone once you leave it** (the page): it was never changed, named, played
   in or put in the set.
 - What the menus held besides is a word in the field: "Save a copy", "Empty the canvas", "Bring in an old project",
@@ -518,6 +525,15 @@ wired. The move and the cables are one `Ctrl+Z`. Only a card that still waits fo
 that side leans, so moving a wired patch around joins nothing. What goes where is `joinOf`
 (`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
 same name. Never another number, because that is somebody's dial.
+
+**An effect is shaken out of its cable, and laid on another.** Carry one and turn round three times
+with real strokes (`Canvas/shake.ts`): it comes loose, and the cable closes behind it, so what is held
+sounds on. What turns its dials stays with it. Carried over a cable, that parts and is seen to run
+through the card; let go, it is in there. The one that fits is the nearest under the card's middle: sound
+for an effect on sound, notes for a chord or an arpeggio. Only an effect with neither end in a cable goes
+into one, and one that was shaken out goes nowhere until it was carried a bit away. Where the two cards
+stand too close they make room (`roomOnCable`). The move and all of the cables are one `Ctrl+Z`
+(`Canvas/intoCable.ts`, `core/takeOut.ts`).
 
 **One keyboard plays the whole song.** Its cable goes to the instrument in hand: the one just added,
 or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). A lane that has no
