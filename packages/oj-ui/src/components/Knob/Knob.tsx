@@ -213,6 +213,8 @@ export function Knob({
         const onWheel = (event: WheelEvent) => {
             if (document.activeElement !== el) return;
             event.preventDefault();
+            // Nor the canvas's: the dial would slide away from under the pointer.
+            event.stopPropagation();
             const { min: lo, max: hi, log: isLog } = latest.current;
             const dir = event.deltaY > 0 ? -1 : 1;
             const current = gesture.current.value;
