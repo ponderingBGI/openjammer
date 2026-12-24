@@ -9,13 +9,13 @@
  * - **While it stands** the first beat somebody plays sets the tempo: from the
  *   first stroke to L is one, two, four or more bars. With something in the
  *   song already its tempo stays, and so does the one it shares with others
- *   (Ableton Link), and the loop is whole bars of it. It plays at
+ *   (Ableton Link, a drum machine), and the loop is whole bars of it. It plays at
  *   once when L comes in the rhythm, and is only laid down when it comes later.
  *
  * All of it is one step of undo.
  */
 
-import { useCoreLink } from '../core/coreLink';
+import { tempoIsShared } from '../core/coreClock';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore } from '../store/historyStore';
@@ -164,8 +164,7 @@ function closeFree(all: readonly Played[], at: number): boolean {
 
     const first = !arrangement?.tracks.some((track) => track.clips.length);
     // Others who play in time with this song have a tempo already: it stays, and the loop is whole bars of it.
-    const { on: linked, others } = useCoreLink.getState();
-    const free = first && inTime && !(linked && others > 0);
+    const free = first && inTime && !tempoIsShared();
     const perMs = (ppq * tempoBpm) / 60_000;
     const beat = free ? tempoOf(length, ticksPerBar / ppq, tempoBpm) : { bpm: tempoBpm, bars: Math.max(1, inTime ? Math.round((length * perMs) / ticksPerBar) : Math.ceil(((last + 1) * perMs) / ticksPerBar)) };
     // The beat fills its bars; in a song that has a tempo it stays as it was played.
