@@ -132,3 +132,8 @@
         display: none;
     }
 }
+
+/* The settings' own sliders slide while they are open. */
+.oj-topbar__settings circle { transition: translate var(--motion-spring); }
+.oj-topbar__settings.is-open circle:nth-of-type(odd) { translate: 5.4px 0; }
+.oj-topbar__settings.is-open circle:nth-of-type(even) { translate: -5.4px 0; }

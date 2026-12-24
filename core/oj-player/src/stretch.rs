@@ -23,6 +23,8 @@ const AT_ONCE: usize = 2;
 /// for each part its tempo is changed by when that is a lot.
 const FAR: f64 = 0.010;
 const FARTHER: f64 = 0.045;
+/// How many times as far it may be after the last splice before an attack.
+const LANDS: f64 = 2.0;
 /// How far off its time an attack may come unheard.
 const FINE: f64 = 0.0005;
 /// What no splice touches: this long before an attack, the attack itself,
@@ -166,7 +168,11 @@ impl Plan {
         let grows = stretch * need.signum();
         let (mut from, mut to) = (soonest, f64::INFINITY);
         if grows > 1e-6 {
-            from = from.max(place.at + (by - 0.9 * far - behind) / grows);
+            // The one that brings the attack on its time may go further: until
+            // then the song comes back to where it should be.
+            let last = count == 1.0 && ahead.is_some();
+            let over = if last { LANDS } else { 0.9 };
+            from = from.max(place.at + (by - over * far - behind) / grows);
             to = place.at + (0.9 * far - behind) / grows;
         }
         let now = to < soonest + 0.01 * rate;
@@ -247,8 +253,9 @@ impl Plan {
     }
 
     /// What it costs to leave out `by` frames at `at`, but for how that
-    /// sounds: how far the attack comes from its time, and what is touched.
-    fn cost(&self, song: &Song, place: &Place, at: f64, by: f64) -> f64 {
+    /// sounds: how far the attack comes from its time and what is touched, and
+    /// what it costs where an attack still rings, if that is heard.
+    fn cost(&self, song: &Song, place: &Place, at: f64, by: f64) -> (f64, f64) {
         let ms = song.rate() / 1000.0;
         let fade = 1000.0 * FADE * ms * place.pace.max(1.0);
         let (from, to) = (at.min(at + by), at.max(at + by) + fade);
@@ -259,10 +266,15 @@ impl Plan {
             .into_iter()
             .chain(edge);
         let near = near.fold(f64::INFINITY, f64::min);
+        // An attack is never heard twice, nor left out.
+        let twice = song.attack(from).filter(|attack| *attack < at.max(at + by));
+        if twice.is_some() {
+            return (f64::INFINITY, 0.0);
+        }
         // What is nearest is either in it, or after it, or rings into it.
-        let mut touched = 0.0;
+        let (mut touched, mut rings) = (0.0, 0.0);
         if near < to + 1000.0 * BEFORE * ms {
-            touched = 0.5;
+            rings = 0.5;
             let inside = song
                 .attack(from - ATTACK * song.rate())
                 .into_iter()
@@ -271,7 +283,7 @@ impl Plan {
                 touched = OVER;
             }
         }
-        self.late(song, at, by) + touched
+        (self.late(song, at, by) + touched, rings)
     }
 
     /// What it costs that the next attack comes off its time when `by`
@@ -365,7 +377,13 @@ impl Search {
     }
 
     /// The best of the ways to go on that are at hand.
-    fn best(&self, at: f64, first: i64, by: usize, cost: impl Fn(f64) -> f64) -> Option<Found> {
+    fn best(
+        &self,
+        at: f64,
+        first: i64,
+        by: usize,
+        cost: impl Fn(f64) -> (f64, f64),
+    ) -> Option<Found> {
         let wide = self.rough_here.len();
         let own = product(&self.rough_here, &self.rough_here);
         let mut best: Option<Found> = None;
@@ -380,7 +398,8 @@ impl Search {
             };
             let on = (first + (way * by) as i64) as f64;
             // Less is heard of two places that are not alike where it is quiet.
-            let cost = (1.0 - alike) * loud / (loud + 0.05) + cost(on);
+            let (always, rings) = cost(on);
+            let cost = (1.0 - alike + rings) * loud / (loud + 0.05) + always;
             if best.is_none_or(|best| cost < best.cost) {
                 best = Some(Found {
                     cost,
@@ -401,7 +420,10 @@ impl Search {
         let behind = place.behind(at) * toward;
         // As far on as leaves it near its time, and never back.
         let least = (behind - far).max(plan.least);
-        let most = (behind + far).min(plan.need.abs() + plan.rest + far);
+        let mut most = (behind + far).min(plan.need.abs() + plan.rest + far);
+        if plan.timed && plan.need.abs() < behind + LANDS * far {
+            most = most.max(plan.need.abs() + plan.least);
+        }
         if most <= least {
             return None;
         }

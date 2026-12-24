@@ -1,0 +1,35 @@
+/* A panel at the right edge of the canvas, from under the top bar down to above the dock. */
+
+.oj-beside {
+    --beside-foot: calc(max(var(--oj-dock-rise), 20px) + var(--space-sm));
+
+    position: fixed;
+    top: calc(var(--oj-topbar-height) + var(--space-xs));
+    right: var(--space-sm);
+    /* Under the menus of the top bar, over the canvas. */
+    z-index: calc(var(--z-panel) - 1);
+    display: flex;
+    flex-direction: column;
+    width: min(var(--beside-width), calc(100vw - 2 * var(--space-sm)));
+    max-height: max(0px, calc(100vh - var(--oj-topbar-height) - var(--space-xs) - var(--beside-foot)));
+    overflow: hidden;
+    transform-origin: calc(100% - 18px) 0;
+    animation: oj-beside-in var(--motion-unfold);
+}
+.oj-beside:focus { outline: none; }
+
+/* Messages stand beside it, not on it. */
+:root { --beside-width: 320px; }
+@media (width > 900px) {
+    :root:has(.oj-beside) .oj-toasts { --toast-right: calc(var(--beside-width) + 2 * var(--space-sm)); }
+}
+
+/* It unfolds out of the corner it was asked for in. */
+@keyframes oj-beside-in {
+    from { opacity: 0; transform: scale(0.86, 0.6); }
+}
+
+/* In a narrow window the transport stands in its way: it ends above that. */
+@media (width <= 900px) {
+    .oj-beside { --beside-foot: calc(max(var(--oj-dock-rise), 20px) + 72px); }
+}

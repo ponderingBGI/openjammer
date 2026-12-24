@@ -66,6 +66,8 @@ export interface ActionCtx {
     selectedIds: readonly string[];
     /** The single selected node, when exactly one is selected. */
     node?: GraphNode;
+    /** Asked on the timeline, for a track of its own: what is added gets one. */
+    ownTrack?: boolean;
 }
 
 /**
