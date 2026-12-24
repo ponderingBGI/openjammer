@@ -13,6 +13,9 @@
 //! every block, so it cannot drift. What is heard is kept there by reading
 //! the song a little faster or slower, or by leaving short pieces of it out
 //! or playing them twice where nobody hears it (`stretch.rs`).
+//!
+//! Each node has two decks on its one song: what the room hears, and what a
+//! person listens to in their headphones before that ([`Pair`]).
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -72,6 +75,7 @@ const IN_BEATS: usize = 17;
 const IN_BAR: usize = 18;
 const IN_RESUME: usize = 19;
 const IN_COUNTING: usize = 20;
+const IN_LISTEN: usize = 21;
 
 /// Outputs, in the order of the manifest.
 const OUT_AUDIO: usize = 0;
@@ -83,6 +87,8 @@ const OUT_RATE: usize = 5;
 const OUT_BEAT: usize = 6;
 const OUT_LINE: usize = 7;
 const OUT_RESUME: usize = 8;
+const OUT_EARS: usize = 9;
+const OUT_LISTENING: usize = 10;
 
 /// When a start is heard while a transport plays.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -115,10 +121,29 @@ pub(crate) struct Settings {
     pub beats: f32,
 }
 
+/// The two decks of a player. They play the same song, each from its own
+/// place: the one for the room stands at its cue while the other is listened
+/// to.
+#[derive(Default)]
+struct Pair {
+    room: Deck,
+    ears: Deck,
+}
+
+impl Pair {
+    fn both(&mut self) -> [&mut Deck; 2] {
+        [&mut self.room, &mut self.ears]
+    }
+
+    fn holds(&self, key: &Key) -> bool {
+        self.room.holds(key) || self.ears.holds(key)
+    }
+}
+
 /// The players of a patch, by node, and the songs they play.
 #[derive(Default)]
 pub struct Players {
-    decks: BTreeMap<String, Deck>,
+    decks: BTreeMap<String, Pair>,
     songs: BTreeMap<Key, Song>,
     /// Songs that cannot be played, not asked for again while one is named.
     failed: Vec<Key>,
@@ -139,7 +164,7 @@ impl Players {
         for node in nodes {
             self.tools.get_or_insert_with(|| (Kernel::new(), search()));
             if !self.decks.contains_key(node) {
-                self.decks.insert(node.to_string(), Deck::default());
+                self.decks.insert(node.to_string(), Pair::default());
             }
         }
     }
@@ -164,7 +189,7 @@ impl Players {
 
     /// The songs players name that are not here, nor failed.
     pub fn wanted(&self) -> BTreeSet<Key> {
-        let named = self.decks.values().filter_map(Deck::names);
+        let named = self.decks.values().filter_map(|pair| pair.room.names());
         named.filter(|key| self.lacks(key)).collect()
     }
 
@@ -175,7 +200,7 @@ impl Players {
 
     /// Whether a player names this song, or still plays it.
     pub fn holds(&self, key: &Key) -> bool {
-        self.decks.values().any(|deck| deck.holds(key))
+        self.decks.values().any(|pair| pair.holds(key))
     }
 
     /// A song wanted begins to come.
@@ -206,10 +231,12 @@ impl Players {
         let named = self
             .decks
             .iter_mut()
-            .filter(|(_, deck)| deck.names() == Some(key));
+            .filter(|(_, pair)| pair.room.names() == Some(key));
         named
-            .map(|(node, deck)| {
-                deck.fail();
+            .map(|(node, pair)| {
+                for deck in pair.both() {
+                    deck.fail();
+                }
                 node.clone()
             })
             .collect()
@@ -219,7 +246,7 @@ impl Players {
     /// where it holds up nothing.
     pub fn forget(&mut self) -> Vec<Song> {
         let decks = &self.decks;
-        let held = |key: &Key| decks.values().any(|deck| deck.holds(key));
+        let held = |key: &Key| decks.values().any(|pair| pair.holds(key));
         self.failed.retain(held);
         self.songs
             .extract_if(.., |key, _| !held(key))
@@ -230,14 +257,16 @@ impl Players {
     /// The song the `song` input of this node holds from now on, none when
     /// it holds none: said before each [`Players::run`].
     pub fn name(&mut self, node: &str, key: Option<Key>) {
-        if let Some(deck) = self.decks.get_mut(node) {
-            self.news |= deck.name(key) | deck.left();
+        if let Some(pair) = self.decks.get_mut(node) {
+            for deck in pair.both() {
+                self.news |= deck.name(key) | deck.left();
+            }
         }
     }
 
     /// Run one `audio.player` node for a block.
     pub fn run(&mut self, node: &str, step: &Step, io: &mut Io<'_>) {
-        let (Some(deck), Some((kernel, search))) = (self.decks.get_mut(node), &mut self.tools)
+        let (Some(pair), Some((kernel, search))) = (self.decks.get_mut(node), &mut self.tools)
         else {
             return;
         };
@@ -268,7 +297,7 @@ impl Players {
         // in frame order, and on one frame a bar before what is to wait for it.
         let mut acts = [(0u32, Act::Play); ACTS];
         let count = acts_of(step, io, &mut acts);
-        let mut acts = acts[..count].iter().peekable();
+        let acts = &mut acts[..count];
         let mut turn = Turn {
             songs: &self.songs,
             kernel,
@@ -276,40 +305,45 @@ impl Players {
             settings,
             rate: io.sample_rate as f64,
         };
-        let mut sound = [[0.0; 2]; stretch::GO];
-        let mut at = 0;
-        deck.begin(&turn);
-        while at < io.frames {
-            while let Some((_, act)) = acts.next_if(|(frame, _)| *frame as usize <= at) {
-                deck.act(*act, &turn);
-            }
-            let next = acts.peek().map_or(io.frames, |(frame, _)| *frame as usize);
-            let count = (next.min(io.frames) - at).min(stretch::GO);
-            let sound = &mut sound[..count];
-            let mark = deck.make(&mut turn, sound);
-            if let Some((frame, line)) = mark {
+        let Pair { room, ears } = pair;
+        let place = room.place();
+        let was = room.now(&turn).playing;
+        play(
+            room,
+            &mut turn,
+            acts,
+            OUT_AUDIO,
+            step,
+            io,
+            |io, frame, line| {
                 let (beat, first) = (step.outs.get(OUT_BEAT), step.outs.get(OUT_LINE));
                 let event = Event {
-                    frame: (at + frame) as u32,
+                    frame,
                     data: [1f32.to_bits(), 0, 0],
                 };
                 for slot in beat.into_iter().chain(first.filter(|_| line)) {
                     io.emit(*slot, event);
                 }
-            }
-            let wide = step.channels.get(OUT_AUDIO).is_some_and(|wide| *wide > 1);
-            for channel in 0..1 + wide as usize {
-                let out = io.channel_out(step, OUT_AUDIO, channel);
-                for (out, frame) in out.iter_mut().skip(at).zip(&*sound) {
-                    *out = match wide {
-                        true => frame[channel],
-                        false => (frame[0] + frame[1]) * 0.5,
-                    };
-                }
-            }
-            at += count;
+            },
+        );
+        let now = room.now(&turn);
+        // Listened to it is on the beat at once, from where it stands for the
+        // room, and it goes where a hand moves it. In the room the headphones
+        // hear it from there.
+        turn.settings.start = Start::Now;
+        for (_, act) in acts.iter_mut() {
+            *act = match *act {
+                Act::Listen => Act::Listened(place),
+                Act::Seek(seconds) if !now.playing && ears.now(&turn).playing => Act::Seek(seconds),
+                Act::Bar(number) => Act::Bar(number),
+                _ => Act::Nothing,
+            };
         }
-        let now = deck.now(&turn);
+        if now.playing && !was {
+            ears.act(Act::Stop, &turn);
+        }
+        play(ears, &mut turn, acts, OUT_EARS, step, io, |_, _, _| {});
+        let listening = ears.now(&turn);
         let values = [
             (OUT_PLAYING, now.playing as u8 as f32),
             (OUT_WAITING, now.waiting as u8 as f32),
@@ -317,6 +351,10 @@ impl Players {
             (OUT_LENGTH, now.length as f32),
             (OUT_RATE, now.bpm as f32),
             (OUT_RESUME, now.resume as f32),
+            (
+                OUT_LISTENING,
+                (listening.playing || listening.waiting) as u8 as f32,
+            ),
         ];
         for (at, value) in values {
             if let Some(slot) = step.outs.get(at) {
@@ -326,14 +364,56 @@ impl Players {
     }
 }
 
-/// The most that can be asked of a player in one block: all that its six
+/// Have a deck do what it is asked, and put what it plays in the output
+/// `out`. `mark` is told the frame each beat begins on, and whether it begins
+/// a bar.
+fn play(
+    deck: &mut Deck,
+    turn: &mut Turn<'_>,
+    acts: &[(u32, Act)],
+    out: usize,
+    step: &Step,
+    io: &mut Io<'_>,
+    mut mark: impl FnMut(&mut Io<'_>, u32, bool),
+) {
+    let mut acts = acts.iter().peekable();
+    let mut sound = [[0.0; 2]; stretch::GO];
+    let wide = step.channels.get(out).is_some_and(|wide| *wide > 1);
+    let mut at = 0;
+    deck.begin(turn);
+    while at < io.frames {
+        while let Some((_, act)) = acts.next_if(|(frame, _)| *frame as usize <= at) {
+            deck.act(*act, turn);
+        }
+        let next = acts.peek().map_or(io.frames, |(frame, _)| *frame as usize);
+        let count = (next.min(io.frames) - at).min(stretch::GO);
+        let sound = &mut sound[..count];
+        if let Some((frame, line)) = deck.make(turn, sound) {
+            mark(io, (at + frame) as u32, line);
+        }
+        for channel in 0..1 + wide as usize {
+            let to = io.channel_out(step, out, channel);
+            for (to, frame) in to.iter_mut().skip(at).zip(&*sound) {
+                *to = match wide {
+                    true => frame[channel],
+                    false => (frame[0] + frame[1]) * 0.5,
+                };
+            }
+        }
+        at += count;
+    }
+}
+
+/// The most that can be asked of a player in one block: all that its seven
 /// event inputs can carry.
-const ACTS: usize = 6 * EVENTS_PER_BLOCK;
+const ACTS: usize = 7 * EVENTS_PER_BLOCK;
 
 /// Put what the event inputs carry in `out`, in frame order: how much it is.
 fn acts_of(step: &Step, io: &Io<'_>, out: &mut [(u32, Act); ACTS]) -> usize {
     let mut count = 0;
-    for input in [IN_BAR, IN_PRESS, IN_PLAY, IN_STOP, IN_SEEK, IN_RESUME] {
+    for input in [
+        IN_BAR, IN_PRESS, IN_PLAY, IN_STOP, IN_SEEK, IN_RESUME, IN_LISTEN,
+    ] {
         let events = step
             .ins
             .get(input)
@@ -346,6 +426,7 @@ fn acts_of(step: &Step, io: &Io<'_>, out: &mut [(u32, Act); ACTS]) -> usize {
                 IN_PLAY => Act::Play,
                 IN_STOP => Act::Stop,
                 IN_SEEK => Act::Seek(carried.max(0.0)),
+                IN_LISTEN => Act::Listen,
                 _ => {
                     let gone = (f32::from_bits(event.data[1]) as f64).max(0.0);
                     Act::Resume((carried - gone).max(0.0), gone)

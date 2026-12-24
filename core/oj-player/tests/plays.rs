@@ -585,3 +585,62 @@ fn after_a_crash_a_song_at_another_tempo_is_where_it_would_be() {
     assert!(rig.playing());
     assert!((rig.position() - 11.0).abs() < 0.1, "{}", rig.position());
 }
+
+#[test]
+fn listened_to_it_is_in_time_and_the_room_hears_nothing_of_it() {
+    let song = noise(RATE as usize * 20);
+    let mut rig = Rig::new(120.0, "start=3 cue=2");
+    rig.song(SONG, RATE, 2, &song, grid(120.0, 0.0));
+    rig.ask(Command::Play);
+    // Asked for off the beat, it is on it at once: half a beat in is no bar.
+    rig.run(RATE as usize + 3000);
+    rig.fire("listen", 1.0);
+    rig.seconds(2.0);
+    assert!(rig.listening() && !rig.playing() && !rig.waiting());
+    assert!(rig.heard.iter().all(|frame| *frame == [0.0; 2]));
+    // Two seconds into the song on the second of the transport, sample for sample.
+    let at = RATE as usize + 6000;
+    assert_eq!(place(&song, &rig.ears, at), Some(at + RATE as usize));
+    // The room's stands at its cue still.
+    assert_eq!(rig.position(), 2.0);
+    assert!(rig.beats.is_empty());
+
+    // Moved by a hand it is heard from there, on the beat.
+    rig.fire("seek", 10.0);
+    rig.seconds(1.0);
+    let at = rig.ears.len() - 1000;
+    let on = place(&song, &rig.ears, at).unwrap();
+    assert!(on.abs_diff(at).is_multiple_of(RATE as usize / 2) && on > RATE as usize * 10);
+    assert_eq!(rig.position(), 10.0);
+
+    // Once more, and it is silent.
+    rig.fire("listen", 1.0);
+    rig.seconds(0.1);
+    assert!(!rig.listening());
+    assert_eq!(rig.ears.last(), Some(&[0.0; 2]));
+}
+
+#[test]
+fn what_the_room_gets_is_the_same_whether_somebody_listened_before_or_not() {
+    let song = noise(RATE as usize * 30);
+    let play = |listened: bool| {
+        let mut rig = Rig::new(120.0, "start=2 level=0.5 cue=1");
+        rig.song(SONG, RATE, 2, &song, grid(120.0, 0.0));
+        rig.tempo(126.0);
+        rig.ask(Command::Play);
+        rig.seconds(1.3);
+        if listened {
+            rig.fire("listen", 1.0);
+        }
+        rig.seconds(3.3);
+        assert_eq!(rig.listening(), listened);
+        rig.fire("play", 1.0);
+        rig.seconds(4.0);
+        assert!(rig.playing());
+        // It has come in: the headphones have let go of it.
+        assert!(!rig.listening());
+        assert_eq!(rig.ears.last(), Some(&[0.0; 2]));
+        (rig.heard, rig.beats)
+    };
+    assert!(play(true) == play(false));
+}

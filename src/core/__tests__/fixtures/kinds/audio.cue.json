@@ -63,5 +63,6 @@
       "fail": "hold"
     }
   ],
-  "shipped": true
+  "shipped": true,
+  "addon": "core"
 }
