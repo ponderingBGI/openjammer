@@ -237,6 +237,33 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
         await expect(clips).toHaveCount(1);
     });
 
+    test('close to the song, all of it lies in a strip at the foot, and its frame is pulled along', async ({ page }) => {
+        await openPaperSketch(page);
+        const strip = page.getByRole('scrollbar', { name: 'Where in the song' });
+        const field = (await page.locator('.arrangement-scroll').boundingBox())!;
+        await page.keyboard.press('Control+0');
+        await expect(page.locator('.song-strip')).not.toHaveClass(/is-shown/);
+        await page.mouse.move(field.x + field.width / 2, field.y + 60);
+        await page.keyboard.down('Control');
+        for (let turn = 0; turn < 6; turn++) await page.mouse.wheel(0, -200);
+        await page.keyboard.up('Control');
+        await expect(strip).toHaveClass(/is-shown/);
+        await strip.hover();
+        const frame = strip.locator('.song-strip__frame');
+        await expect.poll(async () => (await strip.boundingBox())!.height).toBeGreaterThan(40);
+        const [all, before] = [(await strip.boundingBox())!, (await frame.boundingBox())!];
+        const scrolled = () => page.locator('.arrangement-scroll').evaluate((element) => element.scrollLeft);
+        await page.mouse.move(before.x + before.width / 2, before.y + 20);
+        await page.mouse.down();
+        await page.mouse.move(all.x - 200, before.y + 20, { steps: 6 });
+        await page.mouse.up();
+        await expect.poll(scrolled).toBe(0);
+        // A press beside the frame goes there.
+        await page.mouse.click(all.x + all.width - 4, before.y + 20);
+        await expect.poll(async () => Math.round((await frame.boundingBox())!.x + (await frame.boundingBox())!.width - all.x - all.width)).toBe(0);
+        expect(await scrolled()).toBeGreaterThan(100);
+    });
+
     test('selection undo is separate from object undo', async ({ page }) => {
         await openPaperSketch(page);
         const clips = page.locator('.arrangement-clip');

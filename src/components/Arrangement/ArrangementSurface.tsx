@@ -17,6 +17,7 @@ import { TrackLaneView } from './TrackLaneView';
 import { PlayheadLayer } from './PlayheadLayer';
 import { useTimelineView } from './useTimelineView';
 import { useTimelineRing } from './useTimelineRing';
+import { SongStrip } from './SongStrip';
 import { holdMarked } from './holdMarked';
 import { ABOVE_OPEN, useClipFlight } from './useClipFlight';
 import { addMarker, createClip, loopRangeForEdge, nudge } from '../../song/ops';
@@ -125,7 +126,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const lengthTicks = arrangementLengthTicks(arrangement);
     const sections = (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch');
     const ruler = rulerHeight(sections);
-    const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
+    const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
     // Ref'd for the key bindings, which are registered once and not on every zoom.
     const isBlank = song === null;
     /** All of what came out of a loop is in sight, wherever the hand that pulled it had the view, and stays with what plays. */
@@ -310,7 +311,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             <TimelineNotices />
             <div className="arrangement-header-resize" role="separator" aria-orientation="vertical" aria-label="Resize track headers" tabIndex={0} style={{ left: headerWidth }} onPointerDown={(event) => { if (event.button !== 0) return; const startX = event.clientX; const before = headerWidth; const cleanup = ownPointerGesture(event.pointerId, { move(move) { useTrackLaneViewStore.getState().setHeaderWidth(before + move.clientX - startX); }, commit() { cleanup(); }, abort() { useTrackLaneViewStore.getState().setHeaderWidth(before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />
             <div
-                className="arrangement-scroll"
+                className="arrangement-scroll" id="arrangement-field"
                 ref={scrollRef}
                 onScroll={onScroll}
                 {...sounds.hands}
@@ -480,6 +481,10 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                     <DragGhostLayer bounds={{ left: headerWidth, top: ruler, right: headerWidth + field, bottom: ruler + fieldHeight }} />
                 </div>
             </div>
+            {song && <SongStrip
+                arrangement={arrangement} lengthTicks={lengthTicks} field={field} left={headerWidth} view={viewport} goTo={glideTo} showNow={showNow}
+                shown={hasClips && (viewport.leftTick > 0.5 || (lengthTicks - viewport.leftTick) * viewport.pxPerTick > field + 1)}
+            />}
             {ring}
         </div>
     );

@@ -308,6 +308,14 @@ the lane of the microphone, an `audio.in`.
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed.
 
+## The whole song at its foot
+
+While some of the song is out of sight, all of it lies along the bottom of the timeline, where a
+scrollbar would be (`SongStrip.tsx`): a thin line of clips in the colours of their tracks, taller
+under the hand, with the playhead in it and a frame round what the timeline shows. The frame is
+pulled along, its ends are pulled for more or less of the song, a press beside it goes there and
+`Escape` goes back. A song that is all in sight has none.
+
 ## The colours of the tracks
 
 A track wears its own colour, or one by its instrument, so that it is the same each time the song is
