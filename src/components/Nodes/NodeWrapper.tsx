@@ -499,7 +499,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const onDevice = (portId: string) => isMappedOutput(coreKind?.id, portId) || (drawnOutputs.has(portId) && coreKind?.id === 'midi.in');
     // A fader between two moods has one free output to start from, not sixteen.
     const freeOutput = coreKind?.id === MORPH_KIND ? node.ports.find((port) => isMorphPlace(MORPH_KIND, port.id) && port.direction === 'output' && !hasConnection(port.id))?.id : undefined;
-    const startsHere = (portId: string) => fit?.all.has(portId) && (!isMorphPlace(coreKind?.id, portId) || portId === freeOutput || rest.aimed(portId));
+    const startsHere = (portId: string) => (isMorphPlace(coreKind?.id, portId) ? (portId === freeOutput && (isOpen || fit?.all.has(portId))) || rest.aimed(portId) : fit?.all.has(portId));
     // One that shows only once wired (a `keys.in`'s rows) shows too while a cable that could start there is in the hand.
     const outputOnFace = (portId: string) => startsHere(portId) || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));

@@ -45,6 +45,13 @@ describe('Hint', () => {
         expect(bubble()).toBeNull();
     });
 
+    it('shows a shortcut as it is pressed at the moment', () => {
+        render(<><Hint {...entry}><button type="button">Back</button></Hint><HintLayer keysNow={(keys) => `Shift+${keys}`} /></>);
+        fireEvent.pointerEnter(screen.getByRole('button'), { pointerType: 'mouse' });
+        act(() => { vi.advanceTimersByTime(HINT_DELAY_MS); });
+        expect(bubble()?.querySelector('.oj-hint__keys')?.textContent).toBe('Shift+Ctrl+Z');
+    });
+
     it('goes with a control that is taken away under the pointer', () => {
         const { rerender } = setup();
         fireEvent.pointerEnter(screen.getByRole('button'), { pointerType: 'mouse' });

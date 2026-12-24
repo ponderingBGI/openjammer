@@ -156,7 +156,7 @@
 
 .ask-shelf {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 4px;
     /* Three rows, and half of a fourth when there is one: it says there is more. */
     max-height: 330px;
@@ -185,6 +185,7 @@
 
 .ask-shelf__picture {
     width: 80px;
+    max-width: 100%;
     height: 46px;
     transition: scale var(--motion-spring);
 }

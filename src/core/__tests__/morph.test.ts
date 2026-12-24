@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { between, joinedTo } from '../morph';
-import { listenWith } from '../morphStore';
+import { listenWith, useListening } from '../morphStore';
 import { firstSets } from '../playsAtOnce';
 import { closePatch, openPatch, settled, type OpenPatch } from './corePatch';
 
@@ -86,6 +86,16 @@ describe('a fader between two moods', () => {
         await turn('lp', { cutoff: 900 });
         expect(said.join()).toContain('16 dials already');
         expect(session.patch.wires.has('lp.cutoff')).toBe(false);
+        // A cable is told the same, and shares no place with another dial.
+        said.length = 0;
+        expect(store().addConnection('mood', 'v1', 'lp', 'cutoff')).toBeNull();
+        await settled();
+        expect(said.join()).toContain('16 dials already');
+        expect(session.patch.wires.has('lp.cutoff')).toBe(false);
+        // One that is moved from dial to dial takes its place along.
+        store().reconnectConnection('lfo3.rate', 'mood', 'v3', 'lp', 'cutoff');
+        await settled();
+        expect(session.patch.wires.get('lp.cutoff')).toBe('mood.v3');
     });
 
     it('takes a cable pulled to a dial as it is, at a place of its own', async () => {
@@ -94,6 +104,27 @@ describe('a fader between two moods', () => {
         await settled();
         expect(patch.session.patch.wires.get('lp.cutoff')).toBe('mood.v2');
         expect(sets(patch, 'mood')).toEqual({ at: '1', a2: '400', b2: '400', log: '2' });
+    });
+
+    it('takes several dials that one hand turns at once, each going its own way', async () => {
+        const patch = await openPatch(PATCH);
+        listenWith({ node: 'mood', end: 'b' });
+        await turn('lp', { cutoff: 4000, resonance: 8 });
+        expect(sets(patch, 'mood')).toMatchObject({ b1: '4000', b2: '8', log: '3' });
+    });
+
+    it('leaves a dial that has joined at its place, whatever cable of the fader is let go on it', async () => {
+        const patch = await openPatch([...PATCH, 'wire mood.v1 -> verb.mix', 'wire mood.v2 -> lp.cutoff']);
+        store().addConnection('mood', 'v1', 'lp', 'cutoff');
+        await settled();
+        expect(patch.session.patch.wires.get('lp.cutoff')).toBe('mood.v2');
+    });
+
+    it('listens to nothing once its patch is closed', async () => {
+        await openPatch(PATCH);
+        listenWith({ node: 'mood', end: 'b' });
+        closePatch();
+        expect(useListening.getState().listening).toBeNull();
     });
 
     it('starts on the right, where the other mood is made', () => {

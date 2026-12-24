@@ -34,6 +34,7 @@ import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntr
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { dialTurned } from '../song/turns';
 import { cardsAt, placeInSight, placesOnCanvas } from '../utils/canvasInSight';
+import { BELOW, freePlace } from '../utils/spawnPlacement';
 import { roomOnCable } from '../utils/roomOnCable';
 import { stepBackFor, stepBackForCards } from '../utils/stepBack';
 import { logger } from '../utils/log';
@@ -53,7 +54,7 @@ import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
 import { followedNames } from './coreSongNotes';
-import { songEditsSent } from './coreSongQueue';
+import { songEditsSent, songEditsWait } from './coreSongQueue';
 import { movesUnderSong, stepUnderSong, withoutSong } from './underSong';
 import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
 import { installCoreKeys, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
@@ -68,9 +69,9 @@ import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
 import { closedLines } from './passes';
-import { firstSets, playsAtOnce } from './playsAtOnce';
 import { asHeld, MORPH_KIND, morphLines, morphWire } from './morph';
 import { listenWith, useListening } from './morphStore';
+import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
 import {
@@ -621,15 +622,20 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
         const pointed = ctx?.node?.id ?? (ctx?.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
         const beside = pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
+        const id = await addPlanned((model, claimed) => playsAtOnce(model, claimed, kind, sets, beside), holder, `Add ${kind}`, ctx?.point);
+        if (id) bring(kind);
+        return id;
+    };
+    /** Add what these lines add, first of all a node, where there is room for it, as one step; the node, or null when there are none. */
+    const addPlanned = async (linesFor: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null, holder: string | null, label: string, at?: Position): Promise<string | null> => {
         let planned: PlannedEdit | undefined;
         const answer = await binding.applyEdit((model, claimed) => {
-            const lines = playsAtOnce(model, claimed, kind, sets, beside);
-            const plan = lines && planEdit(model, claimed, lines.join('\n'), placesOnCanvas(ctx?.point, holder));
+            const lines = linesFor(model, claimed);
+            const plan = lines && planEdit(model, claimed, lines.join('\n'), placesOnCanvas(at, holder));
             planned = plan && !('refused' in plan) ? plan : undefined;
             return planned?.lines ?? null;
-        }, `Add ${kind}`, { holder });
+        }, label, { holder });
         if (!planned || !answer.ok) return null;
-        bring(kind);
         if (planned.room && viewed() === holder) stepBackFor(planned.room);
         return holder ? `${holder}/${planned.added[0]}` : planned.added[0]!;
     };
@@ -985,7 +991,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * so that a read that never comes holds nothing up.
      */
     let readFirst = false;
-    /** The song that just began may still be putting its track in: a step that does not hold is looked at again once it has. */
+    /** The same for the song's edits: a song that begins or a track that goes may still be changing the patch, and what is moved meanwhile does not hold, or cannot be moved back. */
     let songFirst = false;
     const readBeforeMoving = (reads: string[]) => {
         readingFirst = true;
@@ -1015,6 +1021,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 only.done(false);
                 continue;
             }
+            if (verbs.length && !songFirst && songEditsWait()) {
+                readingFirst = true;
+                songFirst = true;
+                void songEditsSent().finally(() => {
+                    readingFirst = false;
+                    if (detached) return;
+                    moveHistoryWhenRecorded();
+                    schedule();
+                });
+                return;
+            }
             const reads = readFirst ? [] : verbs.flatMap((verb) => {
                 const noted = expected.get(verb);
                 return noted ? unreadSince(guardModel(), noted) : [];
@@ -1024,7 +1041,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return;
             }
             waitingMoves.shift();
-            const looked = songFirst;
             readFirst = false;
             songFirst = false;
             /** The steps of before the song began: they hold on the patch without it, and are moved there (`underSong.ts`). */
@@ -1041,18 +1057,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     continue;
                 }
                 if (!changed) continue;
-                if (!looked) {
-                    waitingMoves.unshift(next);
-                    songFirst = true;
-                    readingFirst = true;
-                    void songEditsSent().finally(() => {
-                        readingFirst = false;
-                        if (detached) return;
-                        moveHistoryWhenRecorded();
-                        schedule();
-                    });
-                    return;
-                }
                 // Refused, and the presses queued behind it with it: the history stays where it is.
                 only?.done(false);
                 notTaken(waitingMoves.splice(0));
@@ -1223,7 +1227,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const turnRow = (nodeId: string, row: number) => keep(nodeId, 'Rows', true, (level, local) => `rows ${rowsWith(rowsOf(level, local), row)}`);
 
     /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
-    const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
+    const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string, heard = false) => {
         let names = new Map<string, string>();
         let prefix = '';
         enqueue({
@@ -1235,7 +1239,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const sameLevel = from.from === undefined || from.from === level.kind;
                 const made = againLines(level.model, from, dx, dy, reservedOf(levelOf(level)), sameLevel);
                 names = made.names;
-                return scopedLines(level.kind, keepPlaces(level, made.lines));
+                const claimed = new Set([...reservedOf(levelOf(level)), ...names.values()]);
+                const beside = heard ? heardToo({ ...level.model, patch: patchAfter(level.model.patch, made.lines) }, claimed, names) : [];
+                return scopedLines(level.kind, keepPlaces(level, [...made.lines, ...beside]));
             },
             record: true,
             label,
@@ -1295,7 +1301,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             lines.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) =>
                 gone.has(splitRef(lead)[0]) || leads.some((l) => l.side === side && l.port === port && (side === 'out' || l.lead === lead))));
         }
-        return [...lines, ...scopedLines(level.kind, keepPlaces(level, handedOn(level.model, [...deleteLines(level.model, nodes, wires), ...closedLines(level.model, new Set(nodes), new Set(wires))])))];
+        return [...lines, ...scopedLines(level.kind, keepPlaces(level, handedOn(level.model, [...closedLines(level.model, new Set(nodes), new Set(wires)), ...deleteLines(level.model, nodes, wires)])))];
     };
 
     /** Store ids grouped by the holder they are inside. */
@@ -1432,7 +1438,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return null;
             }
             /** The cable's lines, once the one it takes the place of (`moved`) is pulled out. */
-            const cable = (level: Scope, moved?: string): { lines: string[]; end?: string } => {
+            const cable = (level: Scope, moved?: string): { lines: string[]; end?: string } | { refused: string } => {
                 const { patch } = level.model;
                 const pulled = moved && patch.wires.has(moved) ? [`unwire ${moved}`] : [];
                 pulled.push(...tidyLines(patch, pulled));
@@ -1441,6 +1447,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const control = controlWire(level.model, controlsOf(level.model, source.local), useDevices.getState().first[sourceNodeId] ?? -1, from, to);
                 // And one of a fader between two moods what that holds.
                 const wire = control.from === from && !control.lines.length ? morphWire({ ...level.model, patch: patchAfter(patch, pulled) }, from, to) : control;
+                if ('refused' in wire) return wire;
                 const joined = connectLines({ ...level.model, patch: patchAfter(patch, pulled) }, wire.from, to, taken);
                 // Where the cable's own wire ends: in the socket, or in what adds it to those that are there.
                 const end = joined.map((line) => line.split(' -> ')).find(([start]) => start === `wire ${wire.from}`)?.[1];
@@ -1477,13 +1484,22 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     }
                     return [...before, ...lines, ...after];
                 }
-                const { lines } = cable(level, replaced ? undefined : replacingConnectionId?.slice(prefix.length));
+                const asked = cable(level, replaced ? undefined : replacingConnectionId?.slice(prefix.length));
+                if ('refused' in asked) {
+                    refuse(asked.refused, sourceNodeId);
+                    return [];
+                }
                 // An input listens to one thing: a port of the group leading to it lets go of it.
                 if (kind) before.push(...dropLeadLines(model(), session.insides, kind, (side, _port, lead) => side === 'in' && lead === to));
-                return [...before, ...scopedLines(level.kind, keepPlaces(level, lines))];
+                return [...before, ...scopedLines(level.kind, keepPlaces(level, asked.lines))];
             };
             const level = scope(holder);
-            const end = level && cable(level, replacingConnectionId?.slice(prefix.length)).end;
+            const now = level && cable(level, replacingConnectionId?.slice(prefix.length));
+            if (now && 'refused' in now) {
+                refuse(now.refused, sourceNodeId);
+                return null;
+            }
+            const end = now?.end;
             enqueue({ build, record: true, label: 'Connect' });
             if (source.local === PANEL_IN) return leadConnectionId(prefix, 'in', sourcePortId, to);
             if (target.local === PANEL_OUT) return leadConnectionId(prefix, 'out', targetPortId);
@@ -1536,7 +1552,24 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (!level) return;
             const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id) && level.model.patch.nodes.get(id)?.kind !== TRACK_KIND);
             const taken = takeCopy(level.model, overlayOf(levelOf(level)), local);
-            if (taken) again(taken, holder, STEP, STEP, 'Duplicate');
+            if (!taken) return;
+            if (local.length === 1 && copyBehind(level.model, new Set(), local[0]!)) {
+                void addPlanned((model, claimed) => copyBehind(model, claimed, local[0]!), holder, 'Duplicate').then((id) => {
+                    if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+                });
+                return;
+            }
+            // Under the originals, with all that is chosen as it stands. The one that is open closes for its copy.
+            const all = [...cardsAt(holder)].map(([id, box]) => {
+                const kind = chosen.includes(id) && level.model.patch.nodes.get(splitStoreId(id).local)?.kind;
+                return { id, ...box, ...(kind ? restingSize(level.model, kind) : {}) };
+            });
+            const cards = all.filter(({ id }) => chosen.includes(id));
+            const [x, y] = [Math.min(...cards.map((card) => card.x)), Math.min(...cards.map((card) => card.y))];
+            const size = { width: Math.max(...cards.map((card) => card.x + card.width)) - x, height: Math.max(...cards.map((card) => card.y + card.height)) - y };
+            const at = freePlace({ x, y: y + size.height + BELOW }, size, all);
+            again(taken, holder, at.x - x, at.y - y, 'Duplicate', true);
+            stepBackFor({ ...at, ...size });
         },
         beginGesture: () => {
             depth++;
@@ -1645,7 +1678,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     const ends = position ? null : cardsOn(now.model.patch, local);
                     const room = ends && roomOnCable(new Map([...cardsAt(holder)].map(([card, box]) => [card.slice(now.prefix.length), box])), ...ends, restingSize(now.model, kind));
                     const places = room ? [...moveLines(now.model, overlayOf(levelOf(now)), room.moved), `layout node ${id} place x=${Math.round(room.at.x)} y=${Math.round(room.at.y)}`] : [];
-                    const edit = [...lines, ...places, `unwire ${local}`, `wire ${was} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${local}`];
+                    const edit = [...lines, ...places, `wire ${was} -> ${id}.${input.name}`, `unwire ${local}`, `wire ${id}.${output.name} -> ${local}`];
                     return scopedLines(now.kind, room ? edit : keepPlaces(now, edit));
                 },
                 record: true,
@@ -1844,6 +1877,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
         detach() {
             detached = true;
+            listenWith(null);
             if (echoed !== null) clearTimeout(echoed);
             echoed = null;
             waitingToSettle.clear();
@@ -1933,16 +1967,16 @@ function safeOp(line: string) {
     }
 }
 
-/** The node an edit is about, for a flash on refusal. */
+/** The node an edit is about, for a flash on refusal: one that is there without it, where it names any. */
 function nodeOf(lines: readonly string[]): string | undefined {
-    for (const line of lines) {
-        const op = safeOp(line.replace(/^layout /, ''));
-        if (!op) continue;
+    const ops = lines.flatMap((line) => safeOp(line.replace(/^layout /, '')) ?? []);
+    const made = new Set(ops.flatMap((op) => (op.op === 'node' ? [op.id] : [])));
+    const named = ops.map((op) => {
         if (op.op === 'set' || op.op === 'unset') return splitRef(op.ref)[0];
         if (op.op === 'wire' || op.op === 'unwire') return splitRef(op.to)[0];
         return op.id;
-    }
-    return undefined;
+    });
+    return named.find((id) => !made.has(id)) ?? named[0];
 }
 
 /**

@@ -495,7 +495,7 @@ function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: Re
     const note = (side: 'in' | 'out', ref: string, other: string) => {
         const [id, port] = splitRef(ref);
         const ports = ends[side].get(id) ?? new Map<string, Set<string>>();
-        ends[side].set(id, ports.set(port, (ports.get(port) ?? new Set()).add(placeOfCable(patch.nodes.get(id)?.kind, port, splitRef(other)[0]))));
+        ends[side].set(id, ports.set(port, (ports.get(port) ?? new Set()).add(side === 'out' ? placeOfCable(patch.nodes.get(id)?.kind, port, splitRef(other)[0]) : splitRef(other)[0])));
     };
     for (const { from, to } of cablesSeen(patch)) {
         note('in', to, from);

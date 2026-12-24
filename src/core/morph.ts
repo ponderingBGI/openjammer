@@ -95,31 +95,34 @@ export function freePlace(model: CoreModel, node: string, but?: ReadonlySet<numb
     return PLACES.find((place) => !but?.has(place) && !wired.has(`${node}.v${place}`)) ?? 0;
 }
 
-/** The lines that lay a place out for a dial: what it holds at either end, and how it goes between them. */
-function placeLines(model: CoreModel, node: string, place: number, dial: Range, ends: Record<End, number>): string[] {
-    const logs = logsOf(model, node);
-    const bit = 2 ** (place - 1);
-    const wanted = logs + (Number(isLog(dial)) - Number(isLogPlace(logs, place))) * bit;
-    return [
+/** The lines that lay a place out for a dial: what it holds at either end, and how it goes between them. `logs` is how the places go so far, and how they go then. */
+function placeLines(logs: number, node: string, place: number, dial: Range, ends: Record<End, number>): { lines: string[]; logs: number } {
+    const wanted = logs + (Number(isLog(dial)) - Number(isLogPlace(logs, place))) * 2 ** (place - 1);
+    const lines = [
         `set ${node}.a${place} ${formatNumber(ends.a)}`,
         `set ${node}.b${place} ${formatNumber(ends.b)}`,
         ...(wanted === logs ? [] : [`set ${node}.log ${formatNumber(wanted)}`]),
     ];
+    return { lines, logs: wanted };
 }
+
+const FULL = { refused: `this fader turns ${MORPH_PLACES} dials already: a second one takes more` };
 
 /**
  * A cable from an output of a fader to a dial: the output to wire, one that
  * nothing else reads, and the lines that make both ends hold what the dial
- * does, so nothing sounds different until one of them is turned.
+ * does, so nothing sounds different until one of them is turned. A dial that
+ * has joined this fader keeps its place.
  */
-export function morphWire(model: CoreModel, from: string, to: string): { from: string; lines: string[] } {
-    const same = { from, lines: [] };
+export function morphWire(model: CoreModel, from: string, to: string): { from: string; lines: string[] } | { refused: string } {
     const [node] = splitRef(from);
-    if (!morphAt(model, from)) return same;
-    const dial = dialAt(model, to);
+    const dial = morphAt(model, from) && dialAt(model, to);
+    if (!dial) return { from, lines: [] };
+    const joined = model.patch.wires.get(to);
+    if (joined && morphAt(model, joined)?.node === node) return { from: joined, lines: [] };
     const place = freePlace(model, node);
-    if (!dial || !place || morphAt(model, model.patch.wires.get(to))?.node === node) return same;
-    return { from: `${node}.v${place}`, lines: placeLines(model, node, place, dial, { a: dial.now, b: dial.now }) };
+    if (!place) return FULL;
+    return { from: `${node}.v${place}`, lines: placeLines(logsOf(model, node), node, place, dial, { a: dial.now, b: dial.now }).lines };
 }
 
 /** The model with every dial of `id` that has joined a fader at what the fader gives it now, so that a turn is told from none. `now` says where a fader is. */
@@ -138,8 +141,9 @@ export function asHeld(model: CoreModel, id: string, now: (node: string) => numb
 /** Lines as a hand asked for them, with those that set a dial of a fader set the fader instead. `now` says where a fader is on its way. */
 export function morphLines(model: CoreModel, lines: readonly string[], listening: Listening | null, now: (node: string) => number): string[] | { refused: string } {
     const all: string[] = [];
-    // A dial that joins takes a place from the next one.
+    // A dial that joins takes a place from the next one, and adds how it goes to how the others do.
     const taken = new Set<number>();
+    let logs = listening ? logsOf(model, listening.node) : 0;
     for (const line of lines) {
         const op = parseOp(line);
         const value = op?.op === 'set' ? parseConst(op.value) : null;
@@ -166,10 +170,12 @@ export function morphLines(model: CoreModel, lines: readonly string[], listening
         const dial = dialAt(model, to);
         if (!dial) return null;
         const place = freePlace(model, listening.node, taken);
-        if (!place) return { refused: `this fader turns ${MORPH_PLACES} dials already: a second one takes more` };
+        if (!place) return FULL;
         taken.add(place);
         const ends = listening.end === 'a' ? { a: value, b: dial.now } : { a: dial.now, b: value };
-        return [...placeLines(model, listening.node, place, dial, ends), `wire ${listening.node}.v${place} -> ${to}`];
+        const laid = placeLines(logs, listening.node, place, dial, ends);
+        logs = laid.logs;
+        return [...laid.lines, `wire ${listening.node}.v${place} -> ${to}`];
     }
 }
 

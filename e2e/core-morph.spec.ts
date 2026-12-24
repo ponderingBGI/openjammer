@@ -96,6 +96,18 @@ test('the plus at an end goes there and listens until it is pressed again, or Es
     expect((await wires(page))['lp.cutoff']).toBeUndefined();
 });
 
+test('the arrow keys move it as finely as they say, and opened it has one socket to start a cable from', async ({ page }) => {
+    await withFader(page);
+    const fader = card(page, 'morph').getByRole('slider', { name: 'morph fader' });
+    await fader.focus();
+    await page.keyboard.press('Shift+ArrowLeft');
+    await expect.poll(() => holds(page, 'morph', 'at')).toBe(0.99);
+    await page.keyboard.press('Shift+ArrowLeft');
+    await expect.poll(() => holds(page, 'morph', 'at')).toBe(0.98);
+    await openCard(page, 'morph');
+    await expect(card(page, 'morph').locator('[data-port-id^="v"]')).toHaveCount(1);
+});
+
 test('a cable pulled from a dial onto the fader joins it, and both ends hold what the dial was at', async ({ page }) => {
     await withFader(page);
     await page.keyboard.press('Escape');

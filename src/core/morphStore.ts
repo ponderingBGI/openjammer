@@ -6,4 +6,20 @@ import type { Listening } from './morph';
 /** `node` is the fader's store id. */
 export const useListening = create<{ listening: Listening | null }>(() => ({ listening: null }));
 
-export const listenWith = (listening: Listening | null): void => useListening.setState({ listening });
+let stop: (() => void) | null = null;
+
+/** Escape ends it wherever the person is by then: its card may be out of sight, a level up. */
+export function listenWith(listening: Listening | null): void {
+    stop?.();
+    stop = null;
+    if (listening && typeof window !== 'undefined') {
+        const escape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            event.stopPropagation();
+            listenWith(null);
+        };
+        window.addEventListener('keydown', escape, true);
+        stop = () => window.removeEventListener('keydown', escape, true);
+    }
+    useListening.setState({ listening });
+}

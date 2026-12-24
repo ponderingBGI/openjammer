@@ -58,23 +58,13 @@ export function MorphFader({ node }: { node: GraphNode }) {
     const [inHand, setInHand] = useState(false);
     const [near, setNear] = useState<number | null>(null);
 
-    // Escape is enough for a fader that listens, and a card that goes takes its ear along.
-    useEffect(() => {
-        if (!listening) return undefined;
-        const stop = (event: globalThis.KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
-            event.stopPropagation();
-            listenWith(null);
-        };
-        window.addEventListener('keydown', stop, true);
-        return () => window.removeEventListener('keydown', stop, true);
-    }, [listening]);
+    // A card that goes takes its ear along.
     useEffect(() => () => {
         if (useListening.getState().listening?.node === node.id && !useGraphStore.getState().nodes.has(node.id)) listenWith(null);
     }, [node.id]);
 
     const go = (to: number) => {
-        const next = to < SNAP ? 0 : to > 1 - SNAP ? 1 : Number(to.toFixed(3));
+        const next = Number(to.toFixed(3));
         if (at.driven || next === at.value) return;
         if (at.turn) return at.turn(next);
         begin();
@@ -98,6 +88,8 @@ export function MorphFader({ node }: { node: GraphNode }) {
         return [((event.clientX - box.left) / (box.width || WIDTH)) * WIDTH, ((event.clientY - box.top) / (box.height || HEIGHT)) * HEIGHT];
     };
     const along = (x: number) => (x - FROM) / (TO - FROM);
+    /** A hand near an end is at it. The keys go as far as they say. */
+    const drag = (x: number) => { const to = along(x); slide(to < SNAP ? 0 : to > 1 - SNAP ? 1 : to); };
     const lineAt = ([x, y]: [number, number]): number | null => {
         const far = lines.map((line) => Math.abs(yOf(line.a + (line.b - line.a) * clamp(along(x), 0, 1)) - y));
         const nearest = Math.min(...far);
@@ -119,12 +111,12 @@ export function MorphFader({ node }: { node: GraphNode }) {
         hold.current = { pointer: event.pointerId, lift: Math.abs(off) <= HANDLE ? off : 0 };
         setInHand(true);
         setNear(null);
-        if (!Math.abs(hold.current.lift)) slide(along(x));
+        if (!Math.abs(hold.current.lift)) drag(x);
     };
     const move = (event: PointerEvent<SVGSVGElement>) => {
         const by = place(event);
         const held = hold.current;
-        if (held?.pointer === event.pointerId) slide(along(by[0] + held.lift));
+        if (held?.pointer === event.pointerId) drag(by[0] + held.lift);
         else if (event.buttons === 0) setNear(lineAt(by));
     };
     const up = () => {
@@ -215,8 +207,11 @@ function useJoined(node: GraphNode) {
         const { holder } = splitStoreId(node.id);
         return { prefix: holder === null ? '' : `${holder}/` };
     }, [node.id]);
-    // The wires that leave it, as one text: a card draws again when they change, and not with every cable of the patch.
-    const wired = useGraphStore(useCallback((state) => [...state.connectionsByNode.get(node.id) ?? []].filter((id) => state.connections.get(id)?.sourceNodeId === node.id).sort().join(' '), [node.id]));
+    // The wires that leave it and what they go to, as one text: a card draws again when they change, and not with every cable of the patch.
+    const wired = useGraphStore(useCallback((state) => [...state.connectionsByNode.get(node.id) ?? []].flatMap((id) => {
+        const wire = state.connections.get(id);
+        return wire?.sourceNodeId === node.id ? [`${wire.sourcePortId} ${id} ${state.nodes.get(wire.targetNodeId)?.name ?? ''}`] : [];
+    }).sort().join('\n'), [node.id]));
     return useMemo(() => {
         const { holder, local } = splitStoreId(node.id);
         const level = binding && wired ? scopeOf(binding.model(), binding.session.insides, holder) : null;
