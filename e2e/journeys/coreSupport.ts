@@ -198,6 +198,22 @@ export async function touchPage(page: Page): Promise<void> {
     }
 }
 
+/**
+ * The browser's sound output takes sound without a break. On a machine that has
+ * just started, a browser says `running` and the output then holds still for a
+ * while; a transport answers in the blocks of sound, so until then it cannot.
+ */
+export async function soundGoesOn(page: Page): Promise<void> {
+    await expect
+        .poll(() => page.evaluate(async () => {
+            const context = (window as unknown as { __ojWebCore: { context: AudioContext } }).__ojWebCore.context;
+            const from = context.currentTime;
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            return context.currentTime - from;
+        }), { timeout: 30_000, message: 'the browser has no sound output that goes on' })
+        .toBeGreaterThan(0.4);
+}
+
 /** The page's audio as the browser has it: for a touch that did not start the sound. */
 async function whyNoSound(page: Page): Promise<Record<string, unknown>> {
     const inPage = await page

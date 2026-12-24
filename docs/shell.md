@@ -447,7 +447,9 @@ rolling transport costs zero renders.
 
 **The glyph waits for the engine.** `arrangementStore.isPlaying` is optimistic — it flips
 the instant `play()` is called, and when the engine never acknowledges, the 1.5s timeout
-raises a `transportError` and leaves `isPlaying` TRUE. The pill is the one place a
+raises a `transportError` and leaves `isPlaying` TRUE. The engine answers in the blocks of sound it makes,
+so a sound card that takes none holds every answer up: what was asked happens once it goes on, and the
+error goes then. A seek while nothing plays shows at once. The pill is the one place a
 performer looks to ask *is it running*, so a **Stop** glyph over a frozen playhead is the
 worst lie it can tell. It shows **Stop** only when the transport is playing, nothing is
 pending a start, and there is no live transport error:

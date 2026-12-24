@@ -255,8 +255,10 @@ export function TransportPillHost() {
             window.removeEventListener('openjammer:tap', tapped);
         };
     }, [setTempo, shownTempo]);
+    // Put somewhere while nothing plays, it is there: the engine's own number follows when it answers.
+    const placed = useArrangementStore((state) => !state.isPlaying && (state.transportPending ?? state.transportAwaitedCommand) === 'seek');
     // A place typed here is put there by hand, so it is the song's: Stop returns to it.
-    const position = (coreClock && songPosition ? { ...coreClock.position, onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
+    const position = (coreClock && songPosition ? { ...coreClock.position, ...(placed && { display: songPosition.display }), onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
     const looped = arrangement?.locations?.some((location) => location.kind === 'loop' && location.endTick !== undefined);
     // There is something to go round: in the song, or played just now.
     const played = useInk((state) => state.phrases.some((phrase) => !phrase.kept && !phrase.wiped && !phrase.looped));
