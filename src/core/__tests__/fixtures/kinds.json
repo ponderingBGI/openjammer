@@ -5379,6 +5379,27 @@
           "1"
         ],
         "fail": "zero"
+      },
+      {
+        "name": "bar_start",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "per_bar",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "unit",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
       }
     ],
     "shipped": true,

@@ -19,6 +19,8 @@ export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
     'midi.in': [PADS],
     // A dial that has joined is a line on its card.
     'ctl.morph': ['now', ...MORPH_OUTPUTS],
+    // For what is told the meter, as a plugin is, with no cable.
+    'ctl.transport': ['bar_start', 'per_bar', 'unit'],
     // The tape shows them.
     'audio.looper': ['state', 'layers', 'kept', 'position', 'loop', 'level'],
     // The wave shows them.

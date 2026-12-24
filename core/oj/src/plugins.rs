@@ -347,10 +347,14 @@ struct Probed {
 /// The inputs by which a plugin follows the song: the port, the output of the
 /// patch's transport it reads, and what the port takes. A tempo of 0 is that
 /// of a patch that keeps no time.
-const SONG: [(&str, &str, &str); 3] = [
+const SONG: [(&str, &str, &str); 7] = [
     ("song_playing", "playing", "default=0 min=0 max=1"),
     ("song_position", "position", "default=0 unit=beats"),
     ("song_bpm", "bpm", "default=0 min=0 max=999 unit=BPM"),
+    ("song_bar", "bar_number", "default=1"),
+    ("song_bar_start", "bar_start", "default=0 unit=beats"),
+    ("song_per_bar", "per_bar", "default=4 min=1 max=64"),
+    ("song_unit", "unit", "default=4 min=1 max=64"),
 ];
 
 /// CLAP flags of parameters that are not ports: hidden and read only. The
@@ -977,7 +981,7 @@ fn candidates(
 
 /// How plugins are read. A part of every stamp: count it up when a probe
 /// finds more or other things in the same file, and all are read once more.
-const PROBE: u64 = 5;
+const PROBE: u64 = 6;
 
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time
@@ -2300,7 +2304,10 @@ impl Hosts {
                 state: at("state").unwrap_or(0),
                 ramp: at("ramp"),
                 more: at("more"),
-                song: at(SONG[0].0),
+                // A kind made before all of them were there has the plugin's
+                // own dials in their place until it is read anew.
+                song: at(SONG[0].0)
+                    .filter(|&first| at(SONG[SONG.len() - 1].0) == Some(first + SONG.len() - 1)),
                 params: plugin
                     .params
                     .first()
@@ -3545,15 +3552,20 @@ impl Hosts {
             }
         }
         region.set_block(frames as u32, &n.events);
-        let says = |k: usize| Some(io.value(step.ins.get(n.ports.song? + k)?));
-        region.set_song(match (says(0), says(1), says(2)) {
-            (Some(playing), Some(beats), Some(bpm)) if bpm > 0.0 => Some(oj_wire::Song {
-                playing: playing >= 0.5,
-                bpm,
-                beats,
-            }),
-            _ => None,
-        });
+        let song = (n.ports.song).and_then(|at| step.ins.get(at..at + SONG.len()));
+        region.set_song(song.and_then(|ports| {
+            let says = |k: usize| io.value(&ports[k]);
+            let song = oj_wire::Song {
+                playing: says(0) >= 0.5,
+                beats: says(1),
+                bpm: says(2),
+                bar: says(3),
+                bar_start: says(4),
+                per_bar: says(5),
+                unit: says(6),
+            };
+            (song.bpm > 0.0).then_some(song)
+        }));
         for channel in 0..n.plugin.ins as usize {
             match n.ports.audio {
                 Some(at) if channel < n.plugin.main_in as usize => {
@@ -3762,15 +3774,16 @@ mod tests {
         // The hidden parameter and the one with no range are not ports, and
         // a parameter called "Audio" does not take the audio port's name.
         let song = SONG.map(|(port, ..)| port);
-        assert_eq!(names[..3], ["audio", "state", "ramp"]);
-        assert_eq!(names[3..6], song);
-        assert_eq!(names[6..], ["mix", "audio_2"]);
+        let (host, own) = names.split_at(3 + song.len());
+        assert_eq!(host[..3], ["audio", "state", "ramp"]);
+        assert_eq!(host[3..], song);
+        assert_eq!(own, ["mix", "audio_2"]);
         assert_eq!(
             plugin.params,
             [("mix".to_string(), 0), ("audio_2".to_string(), 2)]
         );
         assert_eq!(spec.outs[0].fail, oj_core::Fail::Bypass);
-        assert_eq!(spec.ins[7].unit, "Hz");
+        assert_eq!(spec.ins[host.len() + 1].unit, "Hz");
         assert_eq!(Plugin::parse(&plugin.text(true)).unwrap(), plugin);
         let kept = Plugin::parse(&plugin.text(false)).unwrap();
         assert_eq!(kept.file, None);

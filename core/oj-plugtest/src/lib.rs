@@ -483,12 +483,20 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
             .ok_or(PluginError::Message("not f32"))?;
         if which == Which::Song {
             // What it hears of the song: the beat of each frame in hundreds
-            // on the left, still where the song stands still, and the tempo
-            // in thousands on the right. With no song, both are -1.
+            // on the left, still where the song stands still. On the right, in
+            // thousands and over and over: the tempo, the bar, where the bar
+            // starts, and the two of the meter. With no song, all are -1.
             let song = process.transport.map(|song| {
                 let moves = song.flags.contains(TransportFlags::IS_PLAYING);
                 let each = f64::from(u8::from(moves)) * song.tempo / 60.0 / self.rate;
-                (song.song_pos_beats.to_float(), each, song.tempo)
+                let says = [
+                    song.tempo,
+                    f64::from(song.bar_number),
+                    song.bar_start.to_float(),
+                    f64::from(song.time_signature_numerator),
+                    f64::from(song.time_signature_denominator),
+                ];
+                (song.song_pos_beats.to_float(), each, says)
             });
             for (c, channel) in channels.iter_mut().enumerate().take(2) {
                 if let ChannelPair::OutputOnly(out)
@@ -499,7 +507,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                         *sample = match (song, c) {
                             (None, _) => -1.0,
                             (Some((at, each, _)), 0) => (at + each * frame as f64) as f32 / 100.0,
-                            (Some((.., tempo)), _) => tempo as f32 / 1000.0,
+                            (Some((.., says)), _) => says[frame % says.len()] as f32 / 1000.0,
                         };
                     }
                 }

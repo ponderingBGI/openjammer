@@ -77,6 +77,19 @@ struct OjProbeResult {
     count: usize,
 }
 
+/// Mirrors `OjSong`.
+#[repr(C)]
+struct OjSong {
+    bpm: f64,
+    beats: f64,
+    frame: i64,
+    bar_start: f64,
+    bar: i32,
+    per_bar: i32,
+    unit: i32,
+    playing: i32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct OjGesture {
@@ -106,14 +119,7 @@ extern "C" {
     fn ojhost_queue_param(plugin: *mut OjPlugin, index: u32, value: c_float);
     fn ojhost_queue_midi(plugin: *mut OjPlugin, frame: i32, status: u8, data1: u8, data2: u8);
     fn ojhost_next_midi(plugin: *mut OjPlugin, frame: *mut i32, message: *mut u8) -> i32;
-    fn ojhost_song(
-        plugin: *mut OjPlugin,
-        known: c_int,
-        playing: c_int,
-        bpm: f64,
-        beats: f64,
-        frame: i64,
-    );
+    fn ojhost_song(plugin: *mut OjPlugin, song: *const OjSong);
     fn ojhost_process(
         plugin: *mut OjPlugin,
         inputs: *const *const c_float,
@@ -746,16 +752,19 @@ impl HostedBackend for JuceBackend {
     }
 
     fn set_song(&mut self, song: Option<SongAt>) {
-        let known = c_int::from(song.is_some());
-        let at = song.unwrap_or(SongAt {
-            playing: false,
-            bpm: 0.0,
-            beats: 0.0,
-            frame: 0,
+        let song = song.map(|SongAt { song, frame }| OjSong {
+            bpm: song.bpm,
+            beats: song.beats,
+            frame,
+            bar_start: song.bar_start,
+            bar: song.bar,
+            per_bar: song.meter.0.into(),
+            unit: song.meter.1.into(),
+            playing: song.playing.into(),
         });
-        let playing = c_int::from(at.playing);
-        // SAFETY: a live plugin, and plain numbers.
-        unsafe { ojhost_song(self.plugin, known, playing, at.bpm, at.beats, at.frame) };
+        let said = song.as_ref().map_or(ptr::null(), ptr::from_ref);
+        // SAFETY: a live plugin, and plain numbers that are read in the call.
+        unsafe { ojhost_song(self.plugin, said) };
     }
 
     fn note_on(&mut self, note: u8, vel: u8) {

@@ -205,7 +205,7 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
     // The transport of the app shows where the song is.
-    'ctl.transport': new Set(['playing', 'counting', 'position', 'bpm', 'bar_number', 'beat_number']),
+    'ctl.transport': new Set(['playing', 'counting', 'position', 'bpm', 'bar_number', 'beat_number', 'bar_start', 'per_bar', 'unit']),
     // Two pictures are there or they are not: that is seen on the canvas.
     'picture.same': new Set(['valid']),
     // Its lane shows them.
