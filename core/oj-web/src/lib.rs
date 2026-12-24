@@ -2416,6 +2416,61 @@ mod tests {
     }
 
     #[test]
+    fn a_knob_has_an_input_while_it_moves_and_its_lane_goes_on_when_it_rests() {
+        let mut s = song_session();
+        let midi = include_str!("../../oj/host/midi.in/kind.oj");
+        assert_eq!(s.say(&format!("kind\n{midi}"), 0), "ok");
+        let song = "node song song ppq=960\n\
+                    node lane automation target=\"clock.bpm\" points=\"0:90\"";
+        assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
+        for edit in [
+            "node m midi.in map=\"k1=74:60..120\"",
+            "wire m.k1 -> clock.bpm",
+        ] {
+            assert!(s.say(edit, 0).ends_with("ok"), "{edit}");
+        }
+        let bpm = |s: &mut Session, blocks: usize| {
+            for _ in 0..blocks {
+                block(s);
+            }
+            let said = s.say("watch clock.bpm", 0);
+            let value = said.strip_prefix("value clock.bpm ").unwrap();
+            value.strip_suffix("\nok").unwrap().parse::<f32>().unwrap()
+        };
+        // A knob nobody touched leaves the input to the song.
+        assert_eq!(bpm(&mut s, 3), 90.0);
+        // Turned, it is what is heard, for as long as it moves and 0.6 s more.
+        let turn = |s: &mut Session, to: &str| {
+            assert_eq!(s.say(&format!("note m midi b0 4a {to}"), 0), "ok");
+        };
+        turn(&mut s, "7f");
+        assert_eq!(bpm(&mut s, 1), 120.0);
+        let blocks = |seconds: f32| (seconds * 48_000.0) as usize / BLOCK;
+        assert_eq!(bpm(&mut s, blocks(0.59)), 120.0);
+        // Then it goes back to its lane in 0.2 s, without a jump.
+        let back = bpm(&mut s, blocks(0.11));
+        assert!((100.0..110.0).contains(&back), "{back}");
+        assert_eq!(bpm(&mut s, blocks(0.11)), 90.0);
+        // The knob stays where the hand left it: only the input went back.
+        assert_eq!(s.say("watch m.k1", 0), "value m.k1 120\nok");
+        // One that trembles is not turned.
+        for to in ["7e", "7f", "7e", "7f"] {
+            turn(&mut s, to);
+            bpm(&mut s, blocks(0.5));
+        }
+        assert_eq!(bpm(&mut s, 1), 90.0);
+        // An edit does not take the input out of the hand.
+        turn(&mut s, "00");
+        assert_eq!(bpm(&mut s, 1), 60.0);
+        assert!(s.say("node other keys.in", 0).ends_with("ok"));
+        assert_eq!(bpm(&mut s, blocks(0.5)), 60.0);
+        assert_eq!(bpm(&mut s, blocks(0.4)), 90.0);
+        // Off, the lane leaves the input to the knob.
+        assert!(s.say("song set lane.state \"Off\"", 0).ends_with("ok"));
+        assert_eq!(bpm(&mut s, 2), 60.0);
+    }
+
+    #[test]
     fn a_transport_is_played_and_said_as_on_a_served_engine() {
         let mut s = song_session();
         block(&mut s);

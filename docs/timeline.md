@@ -133,13 +133,19 @@ stays as it was left. In a loop each round goes over the one before.
 **A dial the song moves turns by itself**, on its card and on the head of a lane. A hand on it is
 written over its line for as long as it holds on, then the line has it again. While the song stands
 still the hand moves the whole line up or down. With the wheel or the keys the hand is there until a
-moment after the last turn. Only a hand writes: what the assistant sets, an undo or a cable does not.
-A knob of a device turns a dial through a cable, so it is not written.
+moment after the last turn. Only a hand writes: what the assistant sets, an undo or a cable from
+another node does not.
+
+**A knob of a device does the same**, though it turns the dial through a cable. Its movement hangs under
+the card it turns, and knobs turned together are one movement. Once the dial has a line, the knob has
+the dial from its first move until 0.6 s after its last, and the line goes on from there within 0.2 s
+(`part_hands` in `core/oj-timeline/src/host.rs`). While the song stands still, or with the timeline
+closed, a knob only plays: it moves no line. There is no pickup: a dial jumps to where its knob stands.
 
 **Automation** in the ring of a lane's head opens the line of its level. A line moves the track's gain
 (in dB, as the head says it) or pan, or a number value input of a node on the canvas: the name of the
 dial is a menu of the inputs of the nodes the track's sound reaches (its instrument and what follows
-it), that nothing is wired to; a group's inputs are not offered. Each dial has a line of its own, and
+it), that nothing but a device's control is wired to; a group's inputs are not offered. Each dial has a line of its own, and
 one of a track's lines is shown at a time.
 
 Pull across the paper and the line goes where the hand went; before and after, it is as it was. Up the
@@ -726,7 +732,6 @@ The DAW is usable end to end today: arrange, edit notes, mix and automate playba
 preview, save/reopen, and export. The remaining named gaps are deliberately narrow:
 
 - take-lane expansion and comping UI;
-- the movement of a device's knob as automation: a cable turns the dial, and a wire wins over a line;
 - Settings catalogue/conflict entries for the newest binding-set-local timeline shortcuts
   (about 25 ids, including every `arrangement.tool.*` and `pianoroll.*` action), so those
   cannot be rebound or conflict-checked yet;

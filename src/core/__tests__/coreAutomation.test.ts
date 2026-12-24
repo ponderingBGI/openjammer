@@ -194,6 +194,19 @@ describe('what a lane can move on the core', () => {
         expect(laneTrouble(bus, KINDS, 'lead-gain.gain')).toBe('Wired: the wire wins, so this lane is not heard');
     });
 
+    it('offers an input a device\'s knob turns: a hand has it while it moves, the lane the rest of the time', () => {
+        const patch = docFromLines([
+            'node lead timeline.track', 'node lp audio.lowpass', 'node out audio.out', 'node box midi.in map="k1=74:20..20000x"',
+            'wire lead.audio -> lp.audio', 'wire lp.audio -> out.audio', 'wire box.k1 -> lp.cutoff', 'wire box.wheel -> out.volume',
+        ]);
+        const refs = coreTrackParams(patch, KINDS, { ...SONG.tracks[0]!, automation: [] }).map((p) => p.ref);
+        expect(refs).toContain('lp.cutoff');
+        expect(laneTrouble(patch, KINDS, 'lp.cutoff')).toBeNull();
+        // The wheel has no place of its own to rest: it wins as any other wire.
+        expect(refs).not.toContain('out.volume');
+        expect(laneTrouble(patch, KINDS, 'out.volume')).toMatch(/^Wired/);
+    });
+
     it('offers no input of a group, which plays as what is inside it, and says a lane of one is not heard', () => {
         const kinds = new Map(KINDS);
         kinds.set('group.1', { id: 'group.1', dir: null, patch: true, in: [{ name: 'audio', flow: 'stream', type: 'audio' }, { name: 'cut', flow: 'value', type: 'number', min: 20, max: 20000, default: 1000 }], out: [{ name: 'audio', flow: 'stream', type: 'audio' }] });
