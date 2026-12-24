@@ -240,6 +240,11 @@ test('two cards, or a card and what goes on it, by their names', async ({ page }
     // The drums were added last and are chosen: the words say another.
     await byName(page, 'put reverb on the synth', 'Reverb on Synth');
     await expect.poll(wires).toEqual(expect.arrayContaining(['synth.audio > reverb.audio', 'reverb.audio > mix.a', 'drums.audio > mix.b']));
+    // Without a word between them too, whichever comes first.
+    await byName(page, 'delay drums', 'Delay on Drums');
+    await expect.poll(wires).toContain('drums.audio > delay.audio');
+    await byName(page, 'drums chorus', 'Chorus on Drums');
+    await expect.poll(wires).toContain('drums.audio > chorus.audio');
     await byName(page, 'replace synth with piano');
     await expect.poll(() => kind('synth')).toBe('instrument.piano');
     expect(await wires()).toContain('synth.audio > reverb.audio');

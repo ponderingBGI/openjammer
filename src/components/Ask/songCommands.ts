@@ -36,7 +36,7 @@ import { isAddonOn } from '../../core/addons';
 import { useDevices } from '../../midi/deviceStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { cardsTaking, endTakes, muteSpeakers, openSpeaker, speakerIs } from './cardCommands';
+import { cardsTaking, endTakes, hearOnly, muteSpeakers, openSpeaker, someSilent, speakerIs } from './cardCommands';
 import { INTERVALS, type Mode } from '../../music/scale';
 import { findKey, keyName, MODE_NAMES, type Key } from '../../music/key';
 import { endMidiLearn, midiLearn } from './midiLearn';
@@ -120,9 +120,10 @@ const fadeOut = () => {
 };
 const hasSections = () => song().arrangement?.locations?.some(({ kind }) => kind === 'section') ?? false;
 const trackOut = () => song().arrangement?.tracks.some(({ mute, solo }) => mute || solo) ?? false;
-/** Every track is heard again, and every speaker. */
+/** Every track is heard again, every speaker and every card. */
 const allIn = () => {
     if (speakerIs(true)) muteSpeakers(false);
+    if (someSilent()) hearOnly();
     if (trackOut()) song().apply(song().arrangement!.tracks.flatMap(({ id, ref, mute, solo }): Verb[] => [
         ...(mute ? [{ kind: 'setTrackMute' as const, trackId: id ?? ref, mute: false }] : []),
         ...(solo ? [{ kind: 'setTrackSolo' as const, trackId: id ?? ref, solo: false }] : []),
@@ -167,7 +168,7 @@ export function songCommands(): Action[] {
         command('section.previous', 'Previous section', () => goBySections(-1), { aka: ['previous part', 'last section', 'back a section'], enabled: hasSections }),
         command('track.all-in', 'Unmute all', allIn, {
             aka: ['unmute everything', 'everything in', 'all in', 'everybody in', 'solo off', 'unsolo', 'no solo', 'unsolo all'],
-            enabled: () => trackOut() || speakerIs(true),
+            enabled: () => trackOut() || speakerIs(true) || someSilent(),
         }),
         command('speaker.volume', 'Master volume', openSpeaker, { aka: ['main volume', 'overall volume', 'output volume', 'volume'], enabled: () => speakerIs(true) || speakerIs(false) }),
         command('speaker.mute-all', 'Mute everything', () => muteSpeakers(true), { aka: ['mute all', 'mute the song', 'mute master', 'mute speakers', 'mute output'], enabled: () => speakerIs(false) }),

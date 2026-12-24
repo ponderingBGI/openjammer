@@ -43,6 +43,17 @@ test('what makes a sound is muted by its button, a key, its name and a pad', asy
     await byName('bring back the synth', 'Unmute Synth');
     await heard();
 
+    // Alone, and all of it again.
+    await byName('drums', 'Drums');
+    const drums = page.locator('[data-canvas-node-root="drums"]').getByRole('button', { name: 'Drums on' });
+    await expect(drums).toHaveAttribute('aria-pressed', 'true');
+    await byName('solo drums', 'Solo Drums');
+    await expect(mute).toHaveAttribute('aria-pressed', 'false');
+    await silent();
+    await byName('solo off', 'Unmute all');
+    await heard();
+    await expect(drums).toHaveAttribute('aria-pressed', 'true');
+
     // Hit under the button, a pad switches it from then on.
     await card.hover();
     await mute.hover();

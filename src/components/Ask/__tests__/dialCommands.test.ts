@@ -76,6 +76,12 @@ describe('a dial, by what is wanted', () => {
         expect(say('quieter')?.[0]).toBe('Turn down level of Synth');
         expect(say('everything quieter')?.[0]).toBe('Turn down volume of Speaker');
         expect(say('up')).toBeUndefined();
+        // The card that is named is meant, whichever is chosen.
+        there(card('synth', 'instrument.synth', 'Synth'), card('drums', 'instrument.drums', 'Drums'), card('out', 'audio.out', 'Speaker'));
+        useGraphStore.setState({ selectedNodeIds: new Set(['synth']) });
+        for (const words of ['drums louder', 'louder drums', 'make the drums louder']) expect(say(words)?.slice(0, 2), words).toEqual(['Turn up level of Drums', 'drums']);
+        expect(say('drums a bit quieter')?.[0]).toBe('Turn down level of Drums');
+        expect(say('trumpet louder')).toBeUndefined();
     });
 
     it('is left alone where a cable turns it, and what only chooses is no dial', () => {

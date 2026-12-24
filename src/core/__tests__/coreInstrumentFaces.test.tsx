@@ -284,10 +284,11 @@ describe('the Sampler card on an audio.sampler', () => {
         const sampler = kindOf('audio.sampler');
         expect(hiddenInputCount('audio.sampler', ['zone1', 'root1', 'notes'])).toBe(14);
         const wires = sampler.in.map((port) => `wire lfo.value -> a.${port.name}`);
-        const model = { kinds: new Map(KINDS.map((kind) => [kind.id, kind])), patch: docFromLines(['node lfo ctl.lfo', 'node a audio.sampler', 'node b audio.sampler', 'wire lfo.value -> b.notes', ...wires]), layout: docFromLines([]) };
+        const modelOf = (...more: string[]) => ({ kinds: new Map(KINDS.map((kind) => [kind.id, kind])), patch: docFromLines(['node lfo ctl.lfo', 'node a audio.sampler', ...wires, ...more]), layout: docFromLines([]) });
         const auto = new Map<string, { x: number; y: number }>();
-        placeLoose(model, auto);
-        // a and b share a column, a first: b starts below a's sockets and its panel.
+        placeLoose(modelOf(), auto);
+        // What comes later goes under everything: b starts below a's sockets and its panel.
+        placeLoose(modelOf('node b audio.sampler'), auto);
         expect(auto.get('b')!.y - auto.get('a')!.y).toBeGreaterThan(32 * (sampler.in.length - faceInputs(sampler).size) + 560);
     });
 
