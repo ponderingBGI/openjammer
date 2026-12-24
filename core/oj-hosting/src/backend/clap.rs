@@ -1212,7 +1212,9 @@ impl MainSide for Arc<MainThread> {
         let load = (instance.plugin_shared_handle())
             .get_extension::<PluginPresetLoad>()
             .ok_or("the plugin takes no sound from its host")?;
-        let location = path.as_deref().map_or(Location::Plugin, |path| Location::File { path });
+        let location = path
+            .as_deref()
+            .map_or(Location::Plugin, |path| Location::File { path });
         self.signals.refused.lock().map(|mut why| why.clear()).ok();
         // CLAP [main-thread]
         let loaded = load.load_from_location(&instance.plugin_handle(), location, key.as_deref());

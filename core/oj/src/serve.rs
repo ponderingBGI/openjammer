@@ -2803,6 +2803,9 @@ impl Service {
         for edit in self.stage.player.sandbox.plugins.take_edits() {
             let (param, value, held) = match edit.what {
                 Edited::Owed | Edited::Sound(Ok(())) => {
+                    if edit.what != Edited::Owed {
+                        self.tell_all(&format!("sounded {}", edit.node));
+                    }
                     if let Some(instance) = self.stage.player.sandbox.plugins.instance(&edit.node) {
                         self.unkept.owed(&edit.node, instance, now);
                     }
@@ -3052,6 +3055,19 @@ impl Service {
             };
             self.tell_all(&format!("edited {node} {undo}"));
         }
+    }
+
+    /// Ask a node's plugin to load one of its sounds. What it held before is
+    /// named first when the patch names nothing, so that it can come back.
+    fn load_sound(&mut self, node: &str, file: &str, key: &str) -> Result<(), String> {
+        let given = self.given(node);
+        let plugins = &mut self.stage.player.sandbox.plugins;
+        if given.named.is_none() && plugins.settled(node, None) {
+            let instance = plugins.ask_state(node)?;
+            self.unkept.owed(node, instance, Instant::now());
+            self.unkept.asked(node, instance, given);
+        }
+        plugins.ask_sound(node, file, key)
     }
 
     /// Ask for a plugin's editor to open or close: `client` is answered by
@@ -7321,8 +7337,8 @@ impl Service {
                 })
                 .collect()),
             ["sound", node, ..] => match texts(rest_of(line, 2)).as_deref() {
-                Some([file, key]) => (self.stage.player.sandbox.plugins)
-                    .ask_sound(node, file, key)
+                Some([file, key]) => self
+                    .load_sound(node, file, key)
                     .map(|()| Vec::new())
                     .map_err(|e| vec![e]),
                 _ => Err(vec![

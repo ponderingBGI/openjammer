@@ -80,7 +80,10 @@ impl MetadataReceiverImpl for Reads<'_> {
         self.sounds.push(Sound {
             uid: String::new(),
             name,
-            words: folder.map(|f| super::text_of(Some(f))).into_iter().collect(),
+            words: folder
+                .map(|f| super::text_of(Some(f)))
+                .into_iter()
+                .collect(),
             file: self.file.map(Path::to_path_buf),
             key: key.map(|k| k.to_string_lossy().into_owned()),
         });

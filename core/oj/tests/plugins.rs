@@ -2643,15 +2643,22 @@ fn the_sounds_a_plugin_says_it_has_are_listed_and_loaded_by_name() {
     let begins = format!(r#"sound {PRESET} "My \"low\" one" "Basses Openjammer pad" ""#);
     let file = low.strip_prefix(&begins).unwrap_or_else(|| panic!("{low}"));
 
-    // One that is not there is said to be missing, and changes nothing.
+    // One that is not there is said to be missing. What the plugin holds is
+    // named all the same, so that a sound loaded over it can be taken back.
     let listener = Listener::join(&patch);
     served.tell(&["sound", "p", "\"/not/there.sound\"", "\"\""]);
     let heard = listener.until("problem", Duration::from_secs(10));
     assert_eq!(heard.last().unwrap(), "problem node 'p': no such sound");
+    listener.until("op set p.state blob:", Duration::from_secs(20));
+    let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
+    assert!(state.starts_with("ojtest1 value=1 shape=0 "), "{state}");
     // Its window was never opened, and what it holds is kept all the same.
     served.tell(&["sound", "p", "\"\"", "\"warm\""]);
     let heard = listener.until("op set p.state blob:", Duration::from_secs(20));
-    assert!(heard.contains(&"op set p.gain 0.25".to_string()), "{heard:#?}");
+    assert!(
+        heard.contains(&"op set p.gain 0.25".to_string()),
+        "{heard:#?}"
+    );
     let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
     assert!(state.starts_with("ojtest1 value=0.25 shape=1 "), "{state}");
     // From a file, by what the list said.

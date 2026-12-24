@@ -1381,7 +1381,8 @@ const SOUNDS_FILE: &str = "sounds";
 
 /// Read the sounds of the CLAPs a scan found, and keep them in the index: all
 /// of them anew, since a person saves and gets sounds without their plugin
-/// changing. A plugin sees its own home for it, where its sounds are.
+/// changing. A plugin sees its own home for it, where its sounds are; one that
+/// has nothing there yet is given none that stays.
 pub fn read_sounds(index: &Path, host: &Path, kinds: &[(String, Plugin)]) -> std::io::Result<()> {
     let homes = crate::plughome::homes_dir();
     let known = std::fs::read_to_string(index.join(SOUNDS_FILE)).unwrap_or_default();
@@ -1396,14 +1397,24 @@ pub fn read_sounds(index: &Path, host: &Path, kinds: &[(String, Plugin)]) -> std
         // One that fails here still plays: it only has no sounds to offer.
         let text = match silent.contains(&none.as_str()) {
             true => "none".to_string(),
-            false => ask_file(host, file, "sounds", homes.as_deref()).unwrap_or_default(),
+            false => {
+                let own = |homes: &&Path| crate::plughome::has_things(homes, file);
+                ask_file(host, file, "sounds", homes.as_deref().filter(own)).unwrap_or_default()
+            }
         };
         for line in text.lines() {
             if line == "none" {
                 kept.push_str(&format!("{none}\n"));
             }
-            let said = line.strip_prefix("sound\t").and_then(|l| l.split_once('\t'));
+            let said = line
+                .strip_prefix("sound\t")
+                .and_then(|l| l.split_once('\t'));
             let Some((id, rest)) = said else { continue };
+            // One the plugin made in a home that is gone again.
+            let at = rest.split('\t').next().unwrap_or_default();
+            if !at.is_empty() && !Path::new(at).exists() {
+                continue;
+            }
             let kind = kind_id("clap", id);
             if kinds.iter().any(|(known, _)| *known == kind) {
                 kept.push_str(&format!("{kind}\t{rest}\n"));
