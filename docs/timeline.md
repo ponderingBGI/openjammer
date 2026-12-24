@@ -153,6 +153,9 @@ arrangement cannot show (a clip whose track or source is missing, a note whose s
 missing, a location type it has no mark for, a kind it does not know) are left as they are:
 an edit here changes and deletes only what the arrangement wrote or shows.
 
+**A clip whose file is not in the project** is silent, and says so where it lies: dashed, with its
+name, and one press on it goes to find the file (`ClipView.tsx`, from the engine's `missing`).
+
 ### Automation (on the core)
 
 **A dial turned while the song plays can stay in the song** (`src/song/turns.ts`). Nothing is armed
@@ -340,7 +343,9 @@ the lane of the microphone, an `audio.in`.
 - A microphone that hears the speakers draws the song as ink. Headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
-"Recording"). Its button stands in the transport once a track is armed.
+"Recording"). Its button stands in the transport once a track is armed. With none armed by hand, a take goes where the
+hands are (`src/song/recordNow.ts`): into the track the keyboard plays now, or a new one for an instrument that has none,
+never over the part of another. "Record piano" records that instrument, with the keyboard on it.
 
 ## The whole song at its foot
 
@@ -817,7 +822,7 @@ if the hand is on it, or else for the clip or note under the hand alone. On the 
 | Way | On clips | On notes | On a lane's head |
 |---|---|---|---|
 | Up | ask about it: the field opens above the timeline, over the hand | the same | the same |
-| Right | another right behind (`Ctrl+D`) | the same | another track of the same sounds |
+| Right | another right behind (`Ctrl+D`) | the same | another track with the same clips, and an instrument of its own (`Ctrl+D`) |
 | Down | remove | the same | the same; the instrument's card stays on the canvas |
 | Left | mute, or let it be heard again | | the same |
 | Up and left | cut it where the hand is | the same | its automation, or put it away |
@@ -1024,7 +1029,7 @@ each note on the beat of its own frame, through the transport's tempo map, and m
 pass (to stop, pause, `record off`, the punch end, or a loop wrap) a `Take N`: a MIDI
 source and a clip, which arrives as `took <track> <clip> <source>` and is one step of
 undo here. A pass over earlier clips gets the next `layer`, and the highest layer is the
-one heard where it lies. While recording, an armed track does not play its own notes
+one heard where it lies. Its notes are drawn as they are played (`src/song/takenNotes.ts`). While recording, an armed track does not play its own notes
 inside the punch. Every note is also a line of a journal beside the song
 (`<patch>.song.take`), flushed to the disk off the audio thread, so a take survives the
 engine being killed: the next start makes it into the song and says so. The click is an
@@ -1082,7 +1087,7 @@ has them, and Export works while they are on.
 cargo run --release -p oj -- render my.oj --seconds 30 --out song.wav
 ```
 
-**The song and each track** writes a file of every track beside the song's, for a mix somewhere
+**Each track** writes a file of every track beside the song's, for a mix somewhere
 else: as one zip in a page, into a new folder on the desktop. A track's file is what it adds to the
 song, through its effects, its level and its groups, and without the master. All files begin at bar 1
 and are as long as the song's, so they line up wherever they are put, and laid on each other they are
@@ -1091,7 +1096,7 @@ song to compare with have none (`src/components/Export/trackFiles.ts`). A MIDI f
 tempos, the meters and the marks lies beside them (`src/song/files/writeMidi.ts`): Pro Tools, Ableton Live
 and any other program take the song from these.
 
-**For another program** writes one file, a DAWproject, which Bitwig Studio, Studio One and Cubase open as
+**Other program** writes one file, a DAWproject, which Bitwig Studio, Studio One and Cubase open as
 a project of their own (`src/song/files/writeDawproject.ts`, `src/components/Export/otherPrograms.ts`).
 Those have none of the instruments and effects here, so each track plays its file, and its notes or clips
 lie on a muted track under it, to go on with. The tempos and meters of the song are in it, and a sound that

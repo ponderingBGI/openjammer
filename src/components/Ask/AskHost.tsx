@@ -27,6 +27,7 @@ import { useCommandSources } from './useCommandSources';
 import { canvasBox, cardsOnScreen, middleOf, nodeOnScreen, onCanvas, onDock, pebbleBox, wholeCanvas } from './onScreen';
 import type { OpenAsk } from './openAsk';
 import { useFollowsDock } from '../Dock/dockMotion';
+import { pointerNow } from '../../utils/pointer';
 import { useAgentWork } from './useAgentWork';
 import { useHold } from './useHold';
 import type { Box } from './useMorph';
@@ -101,7 +102,6 @@ export function AskHost() {
     const held = useAskStore((state) => state.held);
     const [open, setOpen] = useState<Open | null>(null);
     const openings = useRef(0);
-    const pointer = useRef<{ x: number; y: number } | null>(null);
     /** Where each ask was made: on the canvas, and the box it was made in. */
     const [made, setMade] = useState<ReadonlyMap<number, { spot: Position; from: Box }>>(new Map());
     /** The same of the ask that waits for an account: it goes off from there. */
@@ -111,16 +111,8 @@ export function AskHost() {
     const combo = useKeybindingsStore((state) => state.getBinding('commandBar.toggle'));
     const { held: keyHeld, press } = useHold();
     const [pebbleHeld, setPebbleHeld] = useState(false);
-    // ComfyUI's page has its own things in the corners.
-    const inComfy = useUiViewStore((state) => state.surface === 'comfyui');
-
-    useEffect(() => {
-        const follow = (event: PointerEvent) => {
-            pointer.current = { x: event.clientX, y: event.clientY };
-        };
-        window.addEventListener('pointermove', follow, { passive: true });
-        return () => window.removeEventListener('pointermove', follow);
-    }, []);
+    // ComfyUI's page has its own things in the corners, and the words of the song have the screen to themselves.
+    const aside = useUiViewStore((state) => state.surface === 'comfyui' || state.surface === 'words');
 
     useEffect(drawUnknownDevices, []);
 
@@ -193,8 +185,9 @@ export function AskHost() {
                     {
                         actionId: 'commandBar.toggle',
                         run: (event) => {
-                            if (pointer.current && onDock(pointer.current)) openOver(pointer.current);
-                            else openAt(pointer.current);
+                            const pointer = pointerNow();
+                            if (pointer && onDock(pointer)) openOver(pointer);
+                            else openAt(pointer);
                             if (event.code) press(event.code);
                             return true;
                         },
@@ -216,7 +209,7 @@ export function AskHost() {
             if (event.repeat) return;
             if (!document.querySelector('.ask-field textarea')) {
                 useAskStore.getState().drop();
-                openAt(pointer.current);
+                openAt(pointerNow());
             }
             press(event.code);
         };
@@ -315,7 +308,7 @@ export function AskHost() {
                 })}
                 {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} offer={open.offer} context={context} talking={keyHeld || pebbleHeld} onSaid={onSaid} onAsk={onAsk} onClose={close} />}
             </div>
-            <div ref={corner} className="ask-corner" hidden={inComfy}>
+            <div ref={corner} className="ask-corner" hidden={aside}>
                 <div className="ask-corner__hangs">
                     <AskAgent pebble={pebbleBox(canvas)} work={agent} strand={agentStrand} />
                 </div>

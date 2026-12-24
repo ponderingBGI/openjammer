@@ -343,7 +343,7 @@ test('the song this browser kept before comes in by itself, once, as a project o
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(3);
     await expect(offer).toHaveCount(0);
     // Its sample is not in this browser: what did not come is said once it opens.
-    const report = page.getByRole('dialog', { name: 'Imported Old song' });
+    const report = page.getByRole('region', { name: 'Imported Old song' });
     await expect(report.getByRole('list', { name: 'Left behind' })).toBeVisible();
     await expect(report.getByRole('list', { name: 'Left behind' })).toContainText('not-here.wav');
     await report.getByRole('button', { name: 'Done' }).click();
@@ -359,7 +359,7 @@ test('the song this browser kept before comes in by itself, once, as a project o
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBe(nodes);
     await expect(offer).toHaveCount(0);
     // Said once: not again when it opens again.
-    await expect(page.getByRole('dialog', { name: 'Imported Old song' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Imported Old song' })).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
     expect(errors).toEqual([]);
 });
@@ -627,6 +627,34 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
     await expect(face.locator('[data-control]')).toHaveCount(23);
 });
 
+test('a dial held while a knob moves takes that knob, off the dial it turned before, and one undo gives it back', async ({ page }) => {
+    const { plug, send } = await fakeMidi(page);
+    await page.goto('/?core=web');
+    await opened(page);
+    await plug('Minilab3 MIDI');
+    await expect(node(page, 'keys').locator('[data-control]')).toHaveCount(23);
+    const wires = () => page.evaluate(() => [...(window as unknown as { __ojCore: { model(): { patch: { wires: Map<string, string> } } } }).__ojCore.model().patch.wires].filter(([, from]) => from.startsWith('keys.k1') || from.startsWith('keys.k3')).map(([to, from]) => `${from} -> ${to}`));
+    await expect.poll(wires).toEqual(['keys.k1 -> synth.attack']);
+    const said = (id: string, port: string) => page.evaluate(([id, port]) => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get(id!)!.sets.get(port!) ?? '', [id, port]);
+    const place = async () => Number(/k1=[^ ]*~([\d.]+)/.exec(await said('keys', 'map'))?.[1]);
+    const before = await place();
+    await openCard(page, 'synth');
+    const box = (await node(page, 'synth').getByRole('slider', { name: 'Room' }).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    // Turned right before: it is not written down yet, and is where that dial stays.
+    await send([0xb0, 74, 90], [0xb0, 74, 100], [0xb0, 74, 110]);
+    await page.waitForTimeout(300);
+    await page.mouse.down();
+    for (const value of [10, 20, 30, 40, 50]) await send([0xb0, 74, value]);
+    await expect.poll(wires).toEqual(['keys.k1 -> synth.room']);
+    const left = Number(await said('synth', 'attack'));
+    expect(left).toBeGreaterThan(before * 2);
+    await page.mouse.up();
+    await page.keyboard.press('Control+z');
+    await expect.poll(wires).toEqual(['keys.k1 -> synth.attack']);
+    expect(await place()).toBeCloseTo(left, 4);
+});
+
 test('the page asks for MIDI only on a click, and then the device takes the midi.in and plays', async ({ page }) => {
     // A browser with one MIDI device; every ask is counted.
     await page.addInitScript(() => {
@@ -831,7 +859,7 @@ test('a song in a page is exported as sound in a worker of its own, and download
     });
 
     await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-as')));
-    const dialog = page.getByRole('dialog', { name: 'Export song as' });
+    const dialog = page.getByRole('region', { name: 'Export song as' });
     await expect(dialog).toBeVisible();
     await dialog.getByRole('tablist', { name: 'Export format' }).getByRole('tab', { name: 'FLAC' }).click();
     await dialog.getByRole('tablist', { name: 'Bit depth' }).getByRole('tab', { name: '16-bit' }).click();
@@ -858,8 +886,8 @@ test('the song and each of its tracks are one download, all files as long as the
     await paperSketch(page);
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / clip /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
     await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-as')));
-    const dialog = page.getByRole('dialog', { name: 'Export song as' });
-    await dialog.getByRole('tab', { name: 'The song and each track' }).click();
+    const dialog = page.getByRole('region', { name: 'Export song as' });
+    await dialog.getByRole('tab', { name: 'Each track' }).click();
     const download = page.waitForEvent('download', { timeout: 60_000 });
     await dialog.getByRole('button', { name: 'Export song' }).click();
     const file = await download;
@@ -915,8 +943,8 @@ test('a song goes to another program as one project, with the sound of each trac
     await paperSketch(page);
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / clip /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
     await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-as')));
-    const dialog = page.getByRole('dialog', { name: 'Export song as' });
-    await dialog.getByRole('tab', { name: 'For another program' }).click();
+    const dialog = page.getByRole('region', { name: 'Export song as' });
+    await dialog.getByRole('tab', { name: 'Other program' }).click();
     const download = page.waitForEvent('download', { timeout: 60_000 });
     await dialog.getByRole('button', { name: 'Export song' }).click();
     const file = await download;
@@ -968,10 +996,15 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
         `song node gonec clip track="${track}" source="gonea"`,
     ])
         expect((await asked(page, line)).some((l) => l.startsWith('undo '))).toBe(true);
-    // The engine that plays is given the kept one decoded. It is told that nobody holds the other: said once as a problem, and named as missing for as long.
-    await expect.poll(async () => (await asked(page, 'missing')).filter((l) => l.startsWith('missing sound:')), { timeout: 20_000 }).toEqual([`missing sound:${gone}`]);
-    const unplayable = () => page.evaluate(() => (window as unknown as { __problems: string[] }).__problems.filter((text) => text.includes('cannot be played')));
-    await expect.poll(unplayable).toEqual([`the song plays blob:${gone}, which cannot be played: this page does not hold its bytes`]);
+    // The engine that plays is given the kept one decoded; the other is missing, and offered to be found, by its name.
+    await expect.poll(() => asked(page, 'missing'), { timeout: 20_000 }).toEqual([`missing blob:${gone}`]);
+    // Its clip says so where it lies, and nothing else does.
+    await expect(page.locator('.arrangement-clip.is-lost')).toHaveCount(1);
+    expect(await page.evaluate(() => (window as unknown as { __problems: string[] }).__problems)).toEqual([]);
+    await page.getByRole('button', { name: /^Find / }).click();
+    const panel = page.getByRole('region', { name: 'Missing samples' });
+    await expect(panel.getByText('gone.wav')).toBeVisible();
+    await expect(panel.getByText('In the song')).toBeVisible();
     expect(errors).toEqual([]);
 });
 

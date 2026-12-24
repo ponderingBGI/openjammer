@@ -1,13 +1,5 @@
 import type { Arrangement, ArrangementTrack } from './types';
 
-export interface RecordTrackBinding {
-    trackId: string;
-    ref: string;
-    node: number;
-    kind: 'audio' | 'midi';
-    inputLabel: string;
-}
-
 export function punchRecordState(enabled: boolean, range: { startTick: number; endTick?: number } | undefined, tick: number): 'off' | 'inside' | 'outside' {
     if (!enabled || !range?.endTick) return 'off';
     return tick >= range.startTick && tick < range.endTick ? 'inside' : 'outside';

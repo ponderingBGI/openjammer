@@ -7,18 +7,17 @@
  * at a glance what's wrong — and fix it in one tap (Open Settings, or hand it to
  * the AI). Toggled with Ctrl/Cmd+Shift+H or the "Audio health" palette command.
  *
- * The overlay
- * chrome (portal, scrim, Escape, focus-trap, click-outside) is the oj-ui Modal;
- * the header, status pills, and actions are oj-ui primitives.
+ * It stands beside the canvas ({@link Beside}).
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, PanelHeader, Button, Callout, Hint, List, ListRow, StatusPill } from '@openjammer/oj-ui';
+import { PanelHeader, Button, Callout, Hint, List, ListRow, StatusPill } from '@openjammer/oj-ui';
 import type { StatusPillStatus } from '@openjammer/oj-ui';
 import { gatherDiagnostics } from '../../utils/diagnostics';
 import { useSettingsPanel } from '../Settings/settingsOpen';
+import { Beside } from '../Beside/Beside';
 import './AudioHealthPanel.css';
-import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
+import { useBindingSet } from '../../keymap/useKeymap';
 import { inWebCore } from '../../core/coreSwitch';
 import { useCoreFacts } from '../../core/useCoreFacts';
 import { coreHealthView, type CoreFacts } from '../../core/coreHealth';
@@ -51,10 +50,6 @@ const ASK_AI_SEED = 'Is anything wrong with my sound? Fix it if there is.';
 
 export function AudioHealthPanel() {
     const [open, setOpen] = useState(false);
-    const modalEntries = useMemo(() => [{
-        actionId: 'panel.audioHealth', run: () => { setOpen(false); return true; },
-    }], []);
-    useModalKeymap('audio-health', open, modalEntries);
     useBindingSet(useMemo(() => ({
         id: 'audio-health-toggle',
         scope: 'global' as const,
@@ -64,8 +59,6 @@ export function AudioHealthPanel() {
     // The readout is what the engine says (`audio`, `plugins`, `notes`), read while the panel is open.
     const facts = useCoreFacts(open);
 
-    // Global toggle (Ctrl/Cmd+Shift+H) + the palette-command bridge. Escape-to-
-    // close is now owned by the Modal's focus-trapped handler.
     useEffect(() => {
         const onCmd = () => setOpen((v) => !v);
         window.addEventListener('openjammer:toggle-audio-health', onCmd);
@@ -82,34 +75,33 @@ export function AudioHealthPanel() {
         setOpen(false);
         openAsk({ words: ASK_AI_SEED });
     };
-    const openSettings = () => {
-        setOpen(false);
-        useSettingsPanel.getState().show('audio');
-    };
 
     // One honest sentence before the table. It never says "all good" while the
     // engine is stopped, and it never hides a bad latency behind a green tick.
     const view = coreHealthView(facts ?? EMPTY_FACTS, `${env.version} (${env.channel})`);
     const verdict = view.verdict;
 
+    if (!open) return null;
     return (
-        <Modal open={open} onClose={close} ariaLabel="Audio health" size="md">
+        <Beside label="Audio health" size="form" onClose={close}>
             <PanelHeader title="Audio health" onClose={close} />
 
             {/* The one-sentence verdict first — the rows below are the evidence. */}
-            <div className="ah-verdict">
-                <Callout variant={verdict.variant} title={verdict.title}>
-                    <span className="sr-only">{verdict.subtitle} </span>
-                    {verdict.detail}
-                </Callout>
+            <div className="oj-beside__body oj-scroll">
+                <div className="ah-verdict">
+                    <Callout variant={verdict.variant} title={verdict.title}>
+                        <span className="sr-only">{verdict.subtitle} </span>
+                        {verdict.detail}
+                    </Callout>
+                </div>
+
+                <List aria-label="Audio diagnostics" className="ah-rows">
+                    {view.rows.map((row) => <Row key={row.label} {...row} />)}
+                </List>
+
             </div>
-
-            <List aria-label="Audio diagnostics" className="ah-rows">
-                {view.rows.map((row) => <Row key={row.label} {...row} />)}
-            </List>
-
             <footer className="ah-footer">
-                <Button variant="secondary" className="ah-footer__btn" onClick={openSettings}>
+                <Button variant="secondary" className="ah-footer__btn" onClick={() => useSettingsPanel.getState().show('audio')}>
                     Open Settings
                 </Button>
                 {/* The agent runs in the desktop app and edits the patch: a page authors no nodes. */}
@@ -117,6 +109,6 @@ export function AudioHealthPanel() {
                     Ask AI to fix
                 </Button>}
             </footer>
-        </Modal>
+        </Beside>
     );
 }

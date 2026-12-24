@@ -196,6 +196,7 @@ export function ClipShapeView({ clip, fades, levelled, left, y, width, height, t
                     role="slider"
                     tabIndex={0}
                     aria-label={`Gain of ${name}`}
+                    aria-orientation="vertical"
                     aria-valuemin={-60}
                     aria-valuemax={12}
                     aria-valuenow={Math.max(-60, Math.round(gainToDb(clip.gain) * 10) / 10)}
@@ -208,6 +209,7 @@ export function ClipShapeView({ clip, fades, levelled, left, y, width, height, t
                 role="slider"
                 tabIndex={0}
                 aria-label={`Point ${at + 1} of the gain of ${name}`}
+                aria-orientation="vertical"
                 aria-valuemin={-60}
                 aria-valuemax={12}
                 aria-valuenow={Math.max(-60, Math.round(gainToDb(loud) * 10) / 10)}

@@ -13,7 +13,7 @@ let native = false;
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 vi.mock('../../../ai/tauri', () => ({ isTauri: () => native, openExternal: vi.fn(), getInvoke: () => null }));
-vi.mock('../../../keymap/useKeymap', () => ({ useModalKeymap: vi.fn(), useBindingSet: vi.fn() }));
+vi.mock('../../../keymap/useKeymap', () => ({ useBindingSet: vi.fn() }));
 
 import { CoreSession } from '../../../core/CoreSession';
 import { useCoreRuntime } from '../../../core/coreRuntime';
@@ -206,7 +206,7 @@ describe('Export on the core, in the desktop app', () => {
         const invoke = desktop(() => null);
         invoke.mockImplementation(async (command: string) => (command === 'core_save_renders' ? '/home/me/Music/Test song' : null));
         open();
-        fireEvent.click(within(screen.getByRole('tablist', { name: 'Files to export' })).getByRole('tab', { name: 'The song and each track' }));
+        fireEvent.click(within(screen.getByRole('tablist', { name: 'Files to export' })).getByRole('tab', { name: 'Each track' }));
         await exportNow();
         await say(rendered());
         await vi.waitFor(() => expect(asked()).toContain('render song tail=0.5 rate=48000 bits=24 format=wav only=keys name=01_Keys.wav'));
@@ -235,7 +235,7 @@ describe('Export on the core, in the desktop app', () => {
         } as unknown as Arrangement;
         render(<ExportDialog open arrangement={song} onClose={vi.fn()} />);
         fireEvent.click(within(screen.getByRole('tablist', { name: 'Export format' })).getByRole('tab', { name: 'FLAC' }));
-        fireEvent.click(within(screen.getByRole('tablist', { name: 'Files to export' })).getByRole('tab', { name: 'For another program' }));
+        fireEvent.click(within(screen.getByRole('tablist', { name: 'Files to export' })).getByRole('tab', { name: 'Other program' }));
         expect(within(screen.getByRole('tablist', { name: 'Export format' })).queryByRole('tab', { name: 'FLAC' })).toBeNull();
         await exportNow();
         await say(rendered());
@@ -305,9 +305,9 @@ describe('Export host on the core', () => {
         render(<ExportHost />);
         await say('render 9 progress 0.500 1.00');
         await say(rendered());
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('region')).toBeNull();
         act(() => { window.dispatchEvent(new Event('openjammer:export-as')); });
         expect(toast).not.toHaveBeenCalled();
-        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(await screen.findByRole('region')).toBeInTheDocument();
     });
 });

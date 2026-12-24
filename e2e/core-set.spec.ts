@@ -27,10 +27,10 @@ test.afterEach(() => {
 
 const door = (patch: string) => (existsSync(`${patch}.ws`) ? readFileSync(`${patch}.ws`, 'utf8').trim().split(/\s+/) : []);
 
-async function open(page: Page, dir: string): Promise<string[]> {
+async function open(page: Page, dir: string, more: (song: string) => string = () => ''): Promise<string[]> {
     mkdirSync(dir, { recursive: true });
     const patches = SONGS.map((name) => join(dir, `${name}.oj`));
-    for (const patch of patches) writeFileSync(patch, PATCH);
+    patches.forEach((patch, at) => writeFileSync(patch, PATCH + more(SONGS[at]!)));
     engine = spawn(OJ!, ['serve', patches[0]!, '--ws', '127.0.0.1:0', '--device', 'null'], { cwd: dir, stdio: 'ignore', env: engineEnv({ OJ_STORE: '' }) });
     await expect.poll(() => door(patches[0]!).length, { timeout: 20_000 }).toBe(2);
     let served = patches[0]!;
@@ -140,6 +140,38 @@ test('a skip', async ({ page }, testInfo) => {
     expect(await page.evaluate(() => (window as unknown as { __held?: boolean }).__held)).toBe(true);
     await expect(page.locator('[data-canvas-node-root="click"]')).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.getAnimations().some(({ effect }) => (effect as KeyframeEffect).pseudoElement?.startsWith('::view-transition'))), { timeout: 2000 }).toBe(false);
+});
+
+// Noon has no words: the canvas is seen there, and the words again in the song after it.
+test('words', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await open(page, testInfo.outputPath('w'), (song) => (song === 'Noon' ? '' : `node words text.lyrics lyrics="${song} is here\\nand it stays a while"\n`));
+    await name(page).click();
+    for (const song of ['Noon', 'Dusk']) await page.getByTestId('set-add').filter({ hasText: song }).click();
+    await page.keyboard.press('Escape');
+    await page.locator('[data-canvas-node-root="words"]').hover();
+    await page.keyboard.press('e');
+    await expect(page.locator('.words__line[data-lit]')).toHaveText('Dawn is here');
+    await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
+    await page.screenshot({ path: testInfo.outputPath('words.png') });
+    await page.keyboard.press('PageDown');
+    await expect(name(page)).toHaveText('Noon', { timeout: 15_000 });
+    await expect(page.locator('[data-canvas-node-root="click"]')).toBeVisible();
+    await expect(page.locator('.words')).toHaveCount(0);
+    await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
+    await page.keyboard.press('PageDown');
+    await expect(name(page)).toHaveText('Dusk', { timeout: 15_000 });
+    await expect(page.locator('.words__line[data-lit]')).toHaveText('Dusk is here');
+
+    // Left by hand, they stay closed.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.words')).toHaveCount(0);
+    await page.keyboard.press('PageUp');
+    await expect(name(page)).toHaveText('Noon', { timeout: 20_000 });
+    await page.keyboard.press('PageUp');
+    await expect(name(page)).toHaveText('Dawn', { timeout: 20_000 });
+    await expect(page.locator('[data-canvas-node-root="words"]')).toBeVisible();
+    await expect(page.locator('.words')).toHaveCount(0);
 });
 
 test('a pad', async ({ page }, testInfo) => {

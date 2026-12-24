@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
-vi.mock('../../../keymap/useKeymap', () => ({ useModalKeymap: vi.fn(), useBindingSet: vi.fn() }));
+vi.mock('../../../keymap/useKeymap', () => ({ useBindingSet: vi.fn() }));
 
 /** The renders asked for, each with a way to say how it went. */
 const renders = vi.hoisted(() => [] as Array<{ ask: unknown; name: string; follow: { onProgress?: (f: number, s: number) => void }; end: (outcome: unknown) => void; cancelled: boolean }>);
@@ -120,7 +120,7 @@ describe('Export in a page that runs its own engine', () => {
         const track = (id: string) => ({ id, ref: id, name: id, clips: [{ id: `${id}-c`, sourceId: 's', startTick: 0, durTick: 960 }] });
         const two = { ...arrangement, tracks: [track('Bass'), track('Lead')] } as unknown as Arrangement;
         render(<ExportDialog open arrangement={two} onClose={vi.fn()} />);
-        fireEvent.click(within(screen.getByRole('tablist', { name: 'Files to export' })).getByRole('tab', { name: 'The song and each track' }));
+        fireEvent.click(within(screen.getByRole('tablist', { name: 'Files to export' })).getByRole('tab', { name: 'Each track' }));
         expect(screen.getByLabelText('Estimated export size')).toHaveTextContent('3 files');
         const done = { status: 'rendered', rendered: renderedOf('rendered seconds=2.5 main=2.000000 frames=120000 rate=48000 channels=2 bits=24 format=wav bytes=4 peak=0.5 peak_db=-6.02 clipped=0', 'x'), file: new Blob(['RIFF']), notes: [] };
         fireEvent.click(screen.getByRole('button', { name: 'Export song' }));
