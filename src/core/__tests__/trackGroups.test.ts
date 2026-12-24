@@ -27,7 +27,7 @@ const BAND = docFromLines([
 const lead = (patch: CoreDoc, ...moves: { node: string; into?: string }[]) => patchAfter(patch, groupLines({ patch, layout: emptyDoc(), kinds }, moves, free));
 const withNode = (patch: CoreDoc, id: string) => patchAfter(patch, [`node ${id} timeline.track`]);
 /** The sound of these tracks, each with where it goes. */
-const ways = (patch: CoreDoc, ...nodes: string[]) => nodes.map((node) => `${node} > ${goesTo(patch, node).join('+')}`);
+const ways = (patch: CoreDoc, ...nodes: string[]) => nodes.map((node) => `${node} > ${goesTo({ patch, kinds }, node).join('+')}`);
 /** The cables a person sees into the speaker. */
 const seen = (patch: CoreDoc, to = 'out.audio') => throughCables(patch, backstage(patch)).filter((cable) => cable.to === to).map((cable) => cable.from).sort();
 
@@ -100,5 +100,55 @@ describe('a group in the patch', () => {
         const left = lead(effect, { node: 'snare' });
         expect(ways(left, 'kick', 'snare')).toEqual(['kick > drums.sound', 'snare > out.audio']);
         expect(seen(left, 'rev.audio')).toEqual(['k.audio']);
+    });
+
+    describe('of tracks whose levels stand before their effects', () => {
+        /** What reaches the input `to`, all sounds added up: each source with the effects it passes. */
+        const heard = (patch: CoreDoc, to = 'out.audio', way: string[] = []): string[] => {
+            const from = patch.wires.get(to);
+            if (!from) return [];
+            const [id] = from.split('.') as [string];
+            const kind = patch.nodes.get(id)!.kind;
+            if (kind === 'audio.mix') return [...heard(patch, `${id}.a`, way), ...heard(patch, `${id}.b`, way)].sort();
+            if (kind === 'audio.poly') return [[id, ...way].join(' ')];
+            if (kind === 'timeline.track') return heard(patch, `${id}.sound`, way);
+            return heard(patch, `${id}.audio`, kind === 'audio.reverb' || kind === 'audio.filter' ? [id, ...way] : way);
+        };
+        const LOFI = docFromLines([
+            'node out audio.out', ...strip('piano', 'p'), ...strip('bass', 'b'), ...strip('drums', 'd'), 'node warm audio.filter', 'node room audio.reverb', 'node band audio.mix', 'node all audio.mix',
+            'wire piano-gain.audio -> warm.audio', 'wire warm.audio -> room.audio', 'wire bass-gain.audio -> band.a', 'wire drums-gain.audio -> band.b',
+            'wire room.audio -> all.a', 'wire band.audio -> all.b', 'wire all.audio -> out.audio',
+        ]);
+        const both = lead(withNode(LOFI, 'g'), { node: 'piano', into: 'g' }, { node: 'bass', into: 'g' });
+
+        it('leaves each its own effects, so that it sounds as before', () => {
+            expect(heard(LOFI)).toEqual(['b', 'd', 'p warm room']);
+            expect(heard(both)).toEqual(['b', 'd', 'p warm room']);
+            expect(heard(both, 'g.sound')).toEqual(['b', 'p warm room']);
+            expect(groupLines({ patch: both, layout: emptyDoc(), kinds }, [{ node: 'piano', into: 'g' }, { node: 'bass', into: 'g' }], free)).toEqual([]);
+        });
+
+        it('gives them back when it is taken apart', () => {
+            const apart = lead(both, { node: 'piano' }, { node: 'bass' });
+            expect(heard(apart)).toEqual(['b', 'd', 'p warm room']);
+            expect(heard(apart, 'g.sound')).toEqual([]);
+        });
+
+        it('is a group too when all in it have effects of their own', () => {
+            const two = lead(withNode(docFromLines([
+                'node out audio.out', ...strip('one', 'a'), ...strip('two', 'b'), 'node r1 audio.reverb', 'node r2 audio.filter', 'node m audio.mix',
+                'wire one-gain.audio -> r1.audio', 'wire two-gain.audio -> r2.audio', 'wire r1.audio -> m.a', 'wire r2.audio -> m.b', 'wire m.audio -> out.audio',
+            ]), 'g'), { node: 'one', into: 'g' }, { node: 'two', into: 'g' });
+            expect(heard(two, 'g.sound')).toEqual(['a r1', 'b r2']);
+            expect([isGroupNode(two, 'g'), backstage(two).has('g'), seen(two)]).toEqual([true, true, ['r1.audio', 'r2.audio']]);
+            expect(heard(lead(two, { node: 'one' }, { node: 'two' }))).toEqual(['a r1', 'b r2']);
+        });
+
+        it('stands before an effect that all in it share, and so do they again', () => {
+            const shared = docFromLines(['node out audio.out', ...strip('one', 'a'), ...strip('two', 'b'), 'node m audio.mix', 'node room audio.reverb', 'wire one-gain.audio -> m.a', 'wire two-gain.audio -> m.b', 'wire m.audio -> room.audio', 'wire room.audio -> out.audio']);
+            const group = lead(withNode(shared, 'g'), { node: 'one', into: 'g' }, { node: 'two', into: 'g' });
+            expect([heard(group), heard(group, 'g.sound')]).toEqual([['a room', 'b room'], ['a', 'b']]);
+            expect(heard(lead(group, { node: 'one' }, { node: 'two' }))).toEqual(['a room', 'b room']);
+        });
     });
 });
