@@ -26,6 +26,7 @@ use std::path::Path;
 
 use crate::descriptor::{PluginDescriptor, PluginFormat};
 use crate::error::HostError;
+use crate::song::SongAt;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -205,6 +206,10 @@ pub trait HostedBackend: Send {
     /// Queue a timestamped hosted event for the next block. The caller must
     /// provide nondecreasing `at_frame` values smaller than that block.
     fn queue_event(&mut self, _event: HostedEvent) {}
+
+    /// RT-thread: where the song is in the next block, `None` when nothing
+    /// keeps time. MUST NOT allocate.
+    fn set_song(&mut self, _song: Option<SongAt>) {}
 
     /// Plugin-reported processing latency in samples (post-`activate`), for PDC.
     fn latency_samples(&self) -> u32;

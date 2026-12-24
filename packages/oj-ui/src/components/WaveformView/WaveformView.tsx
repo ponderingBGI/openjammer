@@ -22,6 +22,8 @@ export interface WaveformViewProps extends Omit<HTMLAttributes<HTMLDivElement>, 
     draggable?: boolean;
     /** Drawn over the trace, in its box: a crop's handles, say. */
     overlay?: ReactNode;
+    /** How tall the wave is, in px. */
+    height?: number;
 }
 
 /**
@@ -40,6 +42,7 @@ export function WaveformView({
     dropTarget = false,
     draggable = false,
     overlay,
+    height = 40,
     className,
     title,
     ...rest
@@ -64,7 +67,7 @@ export function WaveformView({
                         className="oj-waveform-view__trace"
                         data={peaks}
                         showCenterLine
-                        height={40}
+                        height={height}
                     />
                     {overlay}
                     {cropped ? (
