@@ -34,6 +34,21 @@ export function partOfLine(line: Line | undefined, from: number, to: number): Cl
     return part.map(({ tick, gain }) => ({ tick: tick - from, gain }));
 }
 
+/**
+ * The edit that gives a clip the line `line`, whose points multiply `own`. A
+ * point may be four times as loud as the clip and no more: where one is to be
+ * louder, the clip itself is, and the other points are as much lower.
+ */
+export function drawn(clip: ArrangementClip, own: number, line: Line): Verb[] {
+    const clipId = clip.id!;
+    const over = Math.max(1, ...line.map(({ gain }) => gain / MOST));
+    const gain = own * over;
+    return [
+        ...(gain === (clip.gain ?? 1) ? [] : [{ kind: 'setClipGain', clipId, gain: gain === 1 ? undefined : gain } as const]),
+        { kind: 'setClipEnvelope', clipId, envelope: line.length ? line.map((point) => (over === 1 ? point : { ...point, gain: point.gain / over })) : undefined },
+    ];
+}
+
 /** Whether `b` says nothing that its neighbours do not. */
 const between = (a: ClipEnvelopePoint, b: ClipEnvelopePoint, c: ClipEnvelopePoint): boolean =>
     c.tick > a.tick && Math.abs(Math.cbrt(swellAt([a, c], b.tick)) - Math.cbrt(b.gain)) < 1e-3 && b.tick > a.tick && b.tick < c.tick;
@@ -62,7 +77,7 @@ export function levelledPart(song: Arrangement, clip: ArrangementClip, fromTick:
     const own = gain || 1;
     const line = gain ? clip.envelope : [{ tick: 0, gain: 0 }];
     const was = (tick: number) => swellAt(line, tick);
-    const loud = (by: number) => Math.min(MOST, gainOf(own * by) / own);
+    const loud = (by: number) => Math.min(MOST, gainOf(own * by)) / own;
     /** Every place the line has a point at, and those the part needs. */
     const edges = [...(from ? [Math.max(0, from - way), from] : [from]), ...(to < clip.lengthTick ? [to - way, to] : [to])];
     const points = [
@@ -72,5 +87,5 @@ export function levelledPart(song: Arrangement, clip: ArrangementClip, fromTick:
     // What the edges put in goes again where it says nothing.
     const kept = points.filter((point, at) => !(edges.includes(point.tick) && points[at - 1] && points[at + 1] && between(points[at - 1]!, point, points[at + 1]!)));
     const flat = kept.every((point) => Math.abs(point.gain - 1) < 1e-6);
-    return [...(gain ? [] : [{ kind: 'setClipGain', clipId, gain: undefined } as const]), { kind: 'setClipEnvelope', clipId, envelope: flat ? undefined : kept }];
+    return drawn(clip, own, flat ? [] : kept);
 }

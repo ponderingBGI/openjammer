@@ -7,7 +7,7 @@ import { captureCutBuffer } from '../store/clipboardStore';
 import { emptySelection, type ObjectSelection } from '../store/editingContextStore';
 import { levelledPart } from './envelope';
 import { insertTime, deleteRange, pasteCutBuffer, splitRange, wholeSong } from './ops';
-import { isGroup } from './groups';
+import { hearsOthers } from './groups';
 import type { Arrangement } from './types';
 import { applyVerbs, type Verb } from './verbs';
 
@@ -46,11 +46,11 @@ export function carried(song: Arrangement, stretch: Stretch, by: number, lanes: 
     return [...gone, ...pasteCutBuffer(next, buffer, { atTick: fromTick + by, targetTrackIds: song.tracks.slice(first).map(idOf), spaced: true, mint }).verbs];
 }
 
-/** The tracks the stretch would go through, `lanes` further down: none where the song has no such track, or a group stands there. */
+/** The tracks the stretch would go through, `lanes` further down: none where the song has no such track, or one that plays the sound of others stands there. */
 export function lanesDown(song: Arrangement, { trackIds }: Stretch, lanes: number): string[] | undefined {
     const order = song.tracks.map(idOf);
     const there = trackIds.map((id) => order[order.indexOf(id) + lanes]);
-    return there.every((id): id is string => id !== undefined && !isGroup(song.tracks, id)) ? there : undefined;
+    return there.every((id): id is string => id !== undefined && !hearsOthers(song.tracks, id)) ? there : undefined;
 }
 
 /** The clips that lie in the stretch, cut out at its edges. */

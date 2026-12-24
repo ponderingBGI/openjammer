@@ -45,6 +45,11 @@ describe('a part of the song carried elsewhere', () => {
         expect(names(next).map(([name, from]) => [name, from])).toEqual([['Intro', 0], ['Chorus', 1], ['Verse', 2]]);
     });
 
+    it('leaves a section that ends where it begins alone, as a file written by hand may have one', () => {
+        const empty: Location = { id: 'none', name: 'None', kind: 'section', startTick: 0, endTick: 0 };
+        expect(carry(song({ locations: [empty, ...parts] }), 1, 3, 4).next.locations).toContainEqual(empty);
+    });
+
     it('goes to the front as well', () => {
         const { next } = carry(song(), 3, 4, 0);
         expect(clips(next, 1)).toEqual([['three', 0, 1, 0], ['one', 1, 1, 0], ['two', 2, 2, 0]]);

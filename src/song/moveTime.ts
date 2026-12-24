@@ -101,6 +101,7 @@ function locationsIn(arr: Arrangement, locations: readonly Location[], pieces: r
         const piece = there(startTick);
         const start = startTick - piece.from + piece.at;
         if (endTick === undefined) return start === startTick ? location : { ...location, startTick: start };
+        if (endTick <= startTick) return location;
         const last = endThere(endTick);
         const end = endTick - last.from + last.at;
         // A loop round what is taken apart stays in its place.

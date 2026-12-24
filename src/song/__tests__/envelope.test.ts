@@ -1,6 +1,7 @@
 /** The line a clip's gain follows: between its points, where the clip is cut, and in a trimmed one. */
 import { describe, expect, it } from 'vitest';
-import { partOfLine, swellAt } from '../envelope';
+import { pointMoved } from '../../components/Arrangement/levelPoint';
+import { levelledPart, partOfLine, swellAt } from '../envelope';
 import { deleteRange, splitAt, splitRange, trimClip } from '../ops';
 import type { Arrangement, ArrangementClip } from '../types';
 import { applyVerbs, type Verb } from '../verbs';
@@ -43,8 +44,33 @@ describe('the line of a clip\'s gain', () => {
         expect(swellAt(halves[0]!.envelope, 1440)).toBeCloseTo(swellAt(halves[1]!.envelope, 0));
         const around = clips(deleteRange(song, 960 + 1200, 960 + 1440, ['t'], mint).verbs);
         expect(around.map((part) => part.envelope!.at(-1)!.tick)).toEqual([1200, 480]);
-        const back = applyVerbs(song, trimClip(song, ['c'], 'start', 2400).verbs);
-        expect(applyVerbs(back.next, back.inverse).next.tracks[0]!.clips[0]).toEqual(clip);
+    });
+
+    it('is as it was once a trim is undone, and trimmed again once that is done again', () => {
+        // Shorter than where its points are, and longer.
+        for (const [edge, at] of [['start', 2400], ['start', 0], ['end', 1440], ['end', 9600]] as const) {
+            const there = applyVerbs(song, trimClip(song, ['c'], edge, at).verbs);
+            const back = applyVerbs(there.next, there.inverse);
+            expect(back.next).toEqual(song);
+            expect(applyVerbs(back.next, back.inverse).next).toEqual(there.next);
+        }
+    });
+
+    it('goes over four times a quiet clip by making the clip louder, and the rest of the line stays', () => {
+        const quiet = { ...clip, gain: 0.1, envelope: [{ tick: 0, gain: 1 }, { tick: 1920, gain: 1 }] };
+        const heard = (one: ArrangementClip) => one.envelope!.map(({ gain }) => (one.gain ?? 1) * gain);
+        const within = (one: ArrangementClip) => expect(Math.max(...one.envelope!.map(({ gain }) => gain))).toBeLessThanOrEqual(4);
+        const before = { ...song, tracks: [{ ...song.tracks[0]!, clips: [quiet] }] };
+        const pulled = applyVerbs(before, pointMoved(quiet, 1, 0, 4));
+        const [point] = pulled.next.tracks[0]!.clips;
+        within(point!);
+        expect(heard(point!)).toEqual([expect.closeTo(0.1), expect.closeTo(4)]);
+        expect(applyVerbs(pulled.next, pulled.inverse).next).toEqual(before);
+        // A marked part of it too.
+        const [part] = applyVerbs(before, levelledPart(before, quiet, 960, 960 + 480, () => 4)).next.tracks[0]!.clips;
+        within(part!);
+        expect((part!.gain ?? 1) * swellAt(part!.envelope, 0)).toBeCloseTo(4);
+        expect((part!.gain ?? 1) * swellAt(part!.envelope, 960)).toBeCloseTo(0.1);
     });
 
     it('leaves the fades at the clip\'s own ends', () => {

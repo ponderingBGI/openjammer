@@ -1,7 +1,8 @@
-import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint, MidiSource } from './types';
+import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationPoint, MidiSource } from './types';
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
 import { loosened, swung } from './feel';
+import { hearsOthers } from './groups';
 import { heardOf, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
 import { replaceInLine } from './lines';
 import { withTakes } from './takes';
@@ -337,7 +338,7 @@ export function pasteCutBuffer(arrangement: Arrangement, buffer: CutBuffer, opti
         const trackId = target.id ?? target.ref;
         for (const start of starts) for (const { offsetTick, ...clip } of bucket.clips) {
             const id = options.mint('clip');
-            verbs.push({ kind: 'addClip', trackId, clip: { ...structuredClone(clip), id, startTick: start + offsetTick } });
+            verbs.push({ kind: 'addClip', trackId, clip: { ...copyOn(clip, bucket.sourceTrackId, trackId), id, startTick: start + offsetTick } });
             selectedClipIds.push(id);
         }
         if (consume === 'clips') return;
@@ -355,6 +356,22 @@ export function pasteCutBuffer(arrangement: Arrangement, buffer: CutBuffer, opti
     return { verbs, selectedClipIds, selectedNoteIds };
 }
 
+/** Whether the tracks `lanes` below these, or the last one, take clips: what plays the sound of others does not. */
+function takeClips(arrangement: Arrangement, tracks: readonly ArrangementTrack[], lanes: number): boolean {
+    const last = arrangement.tracks.length - 1;
+    return tracks.every((track) => {
+        const there = arrangement.tracks[Math.max(0, Math.min(last, arrangement.tracks.indexOf(track) + lanes))];
+        return there === track || (there !== undefined && !hearsOthers(arrangement.tracks, there.id ?? there.ref));
+    });
+}
+
+/** A copy of a clip on the track `to`. The effects it alone goes through stand on its own track: on another it has none. */
+function copyOn<T extends Pick<ArrangementClip, 'through'>>(clip: T, from: string, to: string): T {
+    const copy = structuredClone(clip);
+    if (from !== to) delete copy.through;
+    return copy;
+}
+
 export function moveClips(arrangement: Arrangement, clipIds: readonly string[], deltaTick: number, options: { toTrackId?: string; ripple?: boolean } = {}): OpResult {
     const found = withTakes(arrangement, clipIds).map((id) => findClip(arrangement, id)).filter((item): item is NonNullable<typeof item> => Boolean(item));
     const movable = found.filter(({ clip }) => !clip.locked);
@@ -362,7 +379,8 @@ export function moveClips(arrangement: Arrangement, clipIds: readonly string[], 
     const clampedDelta = Math.max(deltaTick, -Math.min(...movable.map(({ clip }) => clip.startTick)));
     const primarySourceIndex = arrangement.tracks.findIndex((track) => track.clips.some((clip) => clip.id === clipIds[0]));
     const primaryTargetIndex = options.toTrackId ? arrangement.tracks.findIndex((track) => track.id === options.toTrackId) : primarySourceIndex;
-    const trackDelta = primaryTargetIndex >= 0 && primarySourceIndex >= 0 ? primaryTargetIndex - primarySourceIndex : 0;
+    const wanted = primaryTargetIndex >= 0 && primarySourceIndex >= 0 ? primaryTargetIndex - primarySourceIndex : 0;
+    const trackDelta = takeClips(arrangement, movable.map(({ track }) => track), wanted) ? wanted : 0;
     const verbs: Verb[] = movable.map(({ clip, track }) => {
         const sourceIndex = arrangement.tracks.indexOf(track);
         const destination = arrangement.tracks[Math.max(0, Math.min(arrangement.tracks.length - 1, sourceIndex + trackDelta))];
@@ -383,7 +401,10 @@ export function moveClips(arrangement: Arrangement, clipIds: readonly string[], 
 /** What makes `part` of a clip: its window, and the line of its gain with it. */
 export function windowed(clip: ArrangementClip, part: ArrangementClip): Verb[] {
     const window: Verb = { kind: 'setClipWindow', clipId: clip.id!, ...windowOf(part) };
-    return clip.envelope ? [window, { kind: 'setClipEnvelope', clipId: clip.id!, envelope: part.envelope }] : [window];
+    if (!clip.envelope) return [window];
+    const line: Verb = { kind: 'setClipEnvelope', clipId: clip.id!, envelope: part.envelope };
+    // No point ever lies behind the clip's end, on the way there or back.
+    return part.lengthTick < clip.lengthTick ? [line, window] : [window, line];
 }
 
 export function trimClip(arrangement: Arrangement, clipIds: readonly string[], edge: 'start' | 'end', atTick: number): OpResult {
@@ -445,15 +466,15 @@ export function duplicateClips(arrangement: Arrangement, clipIds: readonly strin
     const selectedClipIds: string[] = [];
     const sourceTrackIndex = arrangement.tracks.findIndex((track) => track.clips.some((item) => item.id === clipIds[0]));
     const targetTrackIndex = toTrackId ? arrangement.tracks.findIndex((track) => track.id === toTrackId) : sourceTrackIndex;
-    const trackDelta = targetTrackIndex - sourceTrackIndex;
-    for (const id of withTakes(arrangement, clipIds)) {
-        const found = findClip(arrangement, id);
-        if (!found) continue;
-        const clip = structuredClone(found.clip);
-        clip.id = mintId('clip');
-        clip.startTick = Math.max(0, clip.startTick + deltaTick);
+    const all = withTakes(arrangement, clipIds).flatMap((id) => findClip(arrangement, id) ?? []);
+    const wanted = targetTrackIndex - sourceTrackIndex;
+    const trackDelta = takeClips(arrangement, all.map(({ track }) => track), wanted) ? wanted : 0;
+    for (const found of all) {
         const index = arrangement.tracks.indexOf(found.track);
         const destination = arrangement.tracks[Math.max(0, Math.min(arrangement.tracks.length - 1, index + trackDelta))] ?? found.track;
+        const clip = copyOn(found.clip, found.track.id!, destination.id!);
+        clip.id = mintId('clip');
+        clip.startTick = Math.max(0, clip.startTick + deltaTick);
         verbs.push({ kind: 'addClip', trackId: destination.id!, clip });
         selectedClipIds.push(clip.id);
     }

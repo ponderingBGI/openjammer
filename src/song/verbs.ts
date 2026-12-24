@@ -241,7 +241,7 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
         case 'setSourceBpm': {
             const source = locateSource(arr, verb.sourceId);
             if (source.kind !== 'audio') fail('only a sound has a tempo of its own');
-            if (verb.bpm !== undefined && !(verb.bpm >= 10 && verb.bpm <= 999)) fail('a tempo is from 10 to 999');
+            if (verb.bpm !== undefined && !(verb.bpm > 0 && verb.bpm <= 1000)) fail('a tempo is over 0 and at most 1000');
             const sources = { ...arr.sources, [verb.sourceId]: withOptional(source, 'naturalBpm', verb.bpm) };
             return { next: { ...arr, sources }, inverse: { kind: 'setSourceBpm', sourceId: verb.sourceId, bpm: source.naturalBpm } };
         }
@@ -363,12 +363,17 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             const targetId = verb.trackId ?? found.track.id!;
             locateTrack(arr, targetId);
             let next = mapTrack(arr, found.ti, (track) => ({ ...track, clips: removeAt(track.clips, found.ci) }));
-            if (verb.index === undefined) next = addClip(next, targetId, { ...found.clip, startTick: verb.startTick });
+            const { through, ...own } = found.clip;
+            // The effects it alone goes through stand on its track: on another it has none.
+            const leaves = through !== undefined && targetId !== (found.track.id ?? found.track.ref);
+            const clip: ArrangementClip = { ...(leaves ? own : found.clip), startTick: verb.startTick };
+            if (verb.index === undefined) next = addClip(next, targetId, clip);
             else {
                 const target = locateTrack(next, targetId);
-                next = mapTrack(next, target.ti, (track) => ({ ...track, clips: insertAt(track.clips, verb.index!, { ...found.clip, startTick: verb.startTick }) }));
+                next = mapTrack(next, target.ti, (track) => ({ ...track, clips: insertAt(track.clips, verb.index!, clip) }));
             }
-            return { next, inverse: { kind: 'moveClip', clipId: verb.clipId, startTick: found.clip.startTick, trackId: found.track.id, index: found.ci } };
+            const back: Verb = { kind: 'moveClip', clipId: verb.clipId, startTick: found.clip.startTick, trackId: found.track.id, index: found.ci };
+            return { next, inverse: leaves ? { kind: 'compound', verbs: [back, { kind: 'setClipThrough', clipId: verb.clipId, through }] } : back };
         }
         case 'setClipWindow': {
             const { clip } = locateClip(arr, verb.clipId);

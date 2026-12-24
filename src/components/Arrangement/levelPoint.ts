@@ -3,6 +3,7 @@
  * and up and down, and taken off. Each is one step of undo.
  */
 
+import { drawn } from '../../song/envelope';
 import type { ArrangementClip, ClipEnvelopePoint } from '../../song/types';
 import { timebase } from '../../song/time';
 import type { Verb } from '../../song/verbs';
@@ -16,10 +17,7 @@ type Line = readonly ClipEnvelopePoint[];
 /** A silent clip has only its line to say how loud a part of it is. */
 const ownGain = (clip: ArrangementClip): number => clip.gain || 1;
 
-const setLine = (clip: ArrangementClip, line: Line): Verb[] => [
-    ...(clip.gain === 0 ? [{ kind: 'setClipGain', clipId: clip.id!, gain: undefined } as const] : []),
-    { kind: 'setClipEnvelope', clipId: clip.id!, envelope: line.length ? [...line] : undefined },
-];
+const setLine = (clip: ArrangementClip, line: Line): Verb[] => drawn(clip, ownGain(clip), line);
 const lineOf = (clip: ArrangementClip): Line => (clip.gain === 0 ? clip.envelope?.map(({ tick }) => ({ tick, gain: 0 })) : clip.envelope) ?? [];
 
 /** The point `at` of the clip's line, `by` ticks further and at `gain`: it never passes the ones beside it. */
