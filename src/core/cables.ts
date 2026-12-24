@@ -17,7 +17,7 @@ import { isGroupKind } from './coreGroups';
 import { KEYS_KIND, ROW_OUTPUTS } from './keysModes';
 
 /** Several wires from one node to another, of one type: drawn as one cable. */
-interface Rope {
+export interface Rope {
     /** `source>target>type`: the same for the same two nodes, whatever wires come and go. */
     key: string;
     sourceNodeId: string;

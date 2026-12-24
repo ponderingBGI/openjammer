@@ -116,6 +116,7 @@ import {
     moveLines,
     nodeSize,
     numberOf,
+    positionOf,
     restingSize,
     swapLines,
     takeCopy,
@@ -123,6 +124,7 @@ import {
     type CoreClip,
     type CoreModel,
     type CoreOverlay,
+    type GraphSlice,
     type Refusal,
 } from './projection';
 import { recordedOf, written, type Choice } from './recorded';
@@ -507,6 +509,32 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     let echoed: ReturnType<typeof setTimeout> | null = null;
     /** The nodes there were before an edit under way whose cards are to be in the hand (see `chooseNew`). */
     let choosing: ReadonlySet<string> | null = null;
+    /** What is to be drawn again: the top's cards that are only elsewhere, by their ids, or everything. */
+    let stale: Set<string> | null = null;
+    const isStale = (moved?: Iterable<string>) => {
+        if (!moved) stale = null;
+        else for (const id of moved) stale?.add(id);
+    };
+    /** The cards as they are drawn, with these where they are now. A hand that carries one works out none of the others again. */
+    const elsewhere = (drawn: GraphSlice, moved: ReadonlySet<string>): GraphSlice => {
+        const cards = [...moved].flatMap((id) => {
+            const [card, position] = [drawn.nodes.get(id), positionOf(model(), overlay, id)];
+            return card && (card.position.x !== position.x || card.position.y !== position.y) ? [[id, { ...card, position }] as const] : [];
+        });
+        const { nodes, connections, rootNodeIds } = drawn;
+        return { nodes: cards.length ? new Map([...nodes, ...cards]) : nodes, connections, rootNodeIds };
+    };
+    /** The number keys follow the keyboards, inside groups too (`keysModes.ts`). */
+    const followKeyboards = (slice: GraphSlice) => {
+        const keyboards = [...slice.nodes.values()].flatMap(({ id, pluginId }) => {
+            const { holder, local } = splitStoreId(id);
+            const level = pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}` ? scope(holder) : null;
+            return level ? [{ id, holder, rows: rowsOf(level, local), drums: drumsUnder(level.model, local), beside: id.slice(0, -local.length), kept: keptMode(level.model, local) }] : [];
+        });
+        setKeysModes(keysModes(model(), keyboards.filter(({ holder }) => holder !== null)));
+        setKeysRows(new Map(keyboards.flatMap(({ id, rows }) => (rows ? [[id, rows] as const] : []))));
+        setKeysDrums(new Map(keyboards.flatMap(({ id, drums, beside }) => (drums ? [[id, { ...drums, card: `${beside}${drums.card}` }] as const] : []))));
+    };
     const reproject = () => {
         scheduled = false;
         // What waited for the end of an edit is drawn now too.
@@ -517,16 +545,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (detached) return;
         const started = performance.now();
         const state = store.getState();
-        const slice = keepUnchanged(state, projectAll(model(), view));
-        // The number keys follow the keyboards, inside groups too (`keysModes.ts`).
-        const keyboards = [...slice.nodes.values()].flatMap(({ id, pluginId }) => {
-            const { holder, local } = splitStoreId(id);
-            const level = pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}` ? scope(holder) : null;
-            return level ? [{ id, holder, rows: rowsOf(level, local), drums: drumsUnder(level.model, local), beside: id.slice(0, -local.length), kept: keptMode(level.model, local) }] : [];
-        });
-        setKeysModes(keysModes(model(), keyboards.filter(({ holder }) => holder !== null)));
-        setKeysRows(new Map(keyboards.flatMap(({ id, rows }) => (rows ? [[id, rows] as const] : []))));
-        setKeysDrums(new Map(keyboards.flatMap(({ id, drums, beside }) => (drums ? [[id, { ...drums, card: `${beside}${drums.card}` }] as const] : []))));
+        const slice = stale ? elsewhere(state, stale) : keepUnchanged(state, projectAll(model(), view));
+        if (!stale) followKeyboards(slice);
+        stale = new Set();
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const come = choosing ? [...slice.nodes.keys()].filter((id) => splitStoreId(id).holder === null && !choosing!.has(id)) : [];
@@ -555,7 +576,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             for (const done of waiters) done();
         }
     };
-    const schedule = () => {
+    /** Draw what the engine and the edits on their way say, all of it, or where the cards `moved` are. */
+    const schedule = (moved?: Iterable<string>) => {
+        isStale(moved);
         if (scheduled || detached) return;
         scheduled = true;
         queueMicrotask(reproject);
@@ -568,7 +591,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * proportion to the square of its size. A long edit is still drawn at
      * least every {@link ECHOES_DRAWN_EVERY_MS}.
      */
-    const echo = () => {
+    const echo = (moved?: Iterable<string>) => {
+        isStale(moved);
         if (echoed !== null || detached) return;
         echoed = setTimeout(drawEchoes, ECHOES_DRAWN_EVERY_MS);
     };
@@ -576,7 +600,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (echoed === null) return;
         clearTimeout(echoed);
         echoed = null;
-        schedule();
+        schedule([]);
+    };
+    /** The cards an edit only moved, where that is all it does and they are at the top. */
+    const onlyMoves = ({ positions, sets }: Item): string[] | undefined => {
+        const moved = !sets?.length && positions?.map(fromEntry);
+        return moved && moved.every(([level]) => level === '') ? moved.map(([, id]) => id) : undefined;
     };
 
     /** Whether a kind is on by itself or by its add-on. */
@@ -841,7 +870,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }),
         session.on('settled', drawEchoes),
         // A track's card is called what the song calls it.
-        session.on('songRead', schedule),
+        session.on('songRead', () => schedule()),
         session.on('song', (op) => { if (op.op === 'set' ? op.ref.endsWith('.name') : op.op === 'node' && op.kind === 'track') schedule(); }),
         session.on('inside', (_kind, line) => {
             if (/^(node|kind) /.test(line)) readGroups();
@@ -857,7 +886,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         useCanvasNavigationStore.subscribe((state, before) => {
             if (state.currentViewNodeId !== before.currentViewNodeId && state.currentViewNodeId) void readDownTo(state.currentViewNodeId);
         }),
-        session.on('layout', (_op, _line, echoOfEdit) => (echoOfEdit ? echo() : schedule())),
+        session.on('layout', (op, _line, echoOfEdit) => {
+            const [, moved] = (op.op === 'set' && op.ref.match(/^([^.]+)\.[xy]$/)) || [];
+            (echoOfEdit ? echo : schedule)(moved === undefined ? undefined : [moved]);
+        }),
         // A node inside a group is named as it is on the canvas (`g/gen`), as the engine says it.
         session.on('failed', (text) => notice({ level: 'failed', text, node: text.split(/[\s:']/).find((word) => word !== '' && isNodeHere(word)) })),
         session.on('problem', (text) => notice({ level: 'problem', text })),
@@ -1053,11 +1085,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     if (!queue.some((q) => q.sets?.includes(key))) overlayOf(level).sets.delete(ref);
                 }
                 moveHistoryWhenRecorded();
-                schedule();
+                schedule(onlyMoves(item));
             }
         } finally {
             running = false;
-            schedule();
+            schedule([]);
         }
     };
 
@@ -1150,7 +1182,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (owner) owner.pending++;
             queue.push({ ...item, batch: owner });
         }
-        schedule();
+        schedule(onlyMoves({ ...item, batch: owner }));
         void pump();
     };
 
