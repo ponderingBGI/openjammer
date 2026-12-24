@@ -21,7 +21,7 @@
 
 import { isMappedOutput, outputsOf, readMap, widened, writeMap, type Entry } from '../midi/controls';
 import { boundTo, PEDAL, readDoes, writeDoes, type Does } from '../midi/does';
-import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, type Control, type Heard } from '../midi/devices';
+import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, sameSource, type Control, type Heard } from '../midi/devices';
 import { deviceKey, faceFor, followButtons, heldButton, heldDial, heldIsJoined, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
 import { followGamepads } from '../midi/gamepads';
 import { drawnSize, touched, type Sent } from '../midi/learn';
@@ -38,7 +38,7 @@ import { midiLine } from './coreLive';
 import { showPlayed } from './coreLiveStore';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
-import { arriveLines, midiNodes, takeDials, takenTo, textOf } from './deviceEdits';
+import { arriveLines, letGo, midiNodes, takeDials, takenTo, textOf } from './deviceEdits';
 import { flips } from './flips';
 import { openInputFor } from './coreInput';
 import { LOOPER_KIND } from './coreLoopers';
@@ -254,12 +254,15 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         }
     };
 
+    /** What the buttons of a device press: as its card has it, or as it comes. */
+    const doesOf = (written: string | null, port: string): Does => readDoes(written ?? faceFor(useDevices.getState(), port)?.does ?? '');
+
     /** How often a control moved while one dial was held: a brush past a knob is no wish. */
     let moved = { dial: null as ReturnType<typeof heldDial>, control: -1, times: 0, left: new Map<string, number>() };
     /** When a control last moved, while they are learned. */
     const movedAt = new Map<string, number>();
-    /** Hold a dial on the screen and move a control: that control turns it from now on, and nothing else. */
-    const join = (id: string, map: string, heard: Heard): void => {
+    /** Hold a dial on the screen and move a control: that control turns it from now on, and nothing else. Whether a pad was hit for that: then it presses nothing. */
+    const join = (id: string, map: string, does: Does, heard: Heard): boolean => {
         const dial = heldDial();
         const { learning } = useDevices.getState();
         if (learning && heard.what !== 'note') {
@@ -267,24 +270,24 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             const [key, now] = [`${id} ${heard.what} ${heard.number}`, performance.now()];
             const still = now - (movedAt.get(key) ?? -Infinity) >= STILL_MS;
             movedAt.set(key, now);
-            if (!still && moved.dial !== dial) return;
+            if (!still && moved.dial !== dial) return false;
         }
         const { local, holder } = splitStoreId(id);
-        if (!dial || splitStoreId(dial.node).holder !== holder) return;
+        if (!dial || splitStoreId(dial.node).holder !== holder) return false;
         const level = scopeOf(binding.model(), session.insides, holder);
         const controls = level ? controlsOf(level.model, local) : [];
         const control = controlFor(controls, heard);
-        if (!level || control < 0 || controls[control]![0] === 'keys') return;
+        if (!level || control < 0 || controls[control]![0] === 'keys') return false;
         const [target, type] = [level.model.patch.nodes.get(splitStoreId(dial.node).local), controls[control]![0]];
         const input = level.model.kinds.get(target?.kind ?? '')?.in.find(({ name }) => name === dial.port);
         const presses = input?.flow === 'event' && input.type === 'trigger';
         // A pad that hits a switch or a button means it at once.
         const hit = (type === 'pad' || type === 'button') && input !== undefined && (presses || flips(input));
         // A knob presses nothing.
-        if (presses && !hit) return;
-        if (heard.what === 'note' ? !hit || heard.raw === 0 : hit && !pressed(heard)) return;
+        if (presses && !hit) return false;
+        if (heard.what === 'note' ? !hit || heard.raw === 0 : hit && !pressed(heard)) return false;
         moved = moved.dial === dial && moved.control === control ? { ...moved, times: moved.times + 1 } : { dial, control, times: 1, left: new Map(turned.get(id)) };
-        if (moved.times !== (hit ? 1 : 3)) return;
+        if (moved.times !== (hit ? 1 : 3)) return hit;
         const outputs = outputsOf(controls, readMap(map), control)[control]!;
         const into = level.model.patch.wires.get(holdOf(level.model.patch, `${splitStoreId(dial.node).local}.${dial.port}`));
         // A pad presses a button through what makes a press of a number.
@@ -296,20 +299,32 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             if (!wire) {
                 // Nothing to change, and nothing to wait for.
                 if (learning) heldIsJoined();
-                return;
+                return hit;
             }
             removeConnection(wire[0]);
             heldIsJoined();
-            return;
+            return true;
         }
-        if (!outputs.length) return;
+        if (!outputs.length) return hit;
         if (hit) {
             useDevices.setState((state) => ({ first: { ...state.first, [id]: control } }));
-            useGraphStore.getState().addConnection(id, outputs[0]!, dial.node, dial.port);
+            const source = controls[control]![2];
+            const { addConnection, beginGesture, endGesture } = useGraphStore.getState();
+            // It has one job: what it did until now it does no more, and one undo gives that back.
+            beginGesture();
+            try {
+                void binding.applyEdit((model) => {
+                    const kept = new Map([...does].filter(([, other]) => !sameSource(other, source)));
+                    return [...letGo(model, local, source), ...(kept.size === does.size ? [] : [`set ${local}.does ${quoteText(writeDoes(kept))}`])];
+                }, 'Connect', { holder, inGesture: true });
+                addConnection(id, outputs[0]!, dial.node, dial.port);
+            } finally {
+                endGesture();
+            }
             heldIsJoined();
             // The pad begins the take in the engine, too late to open a closed microphone: it is opened now.
             if (!holder && (target?.kind === LOOPER_KIND || target?.kind === RECORDER_KIND)) void openInputFor(session, dial.node);
-            return;
+            return true;
         }
         const to = `${splitStoreId(dial.node).local}.${dial.port}`;
         // Where it was left before the dial was held is where that goes back to, by undo too.
@@ -329,6 +344,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
                 moving.delete(`${id}.${output}`);
             }
         });
+        return false;
     };
 
     /** Hold a button on the screen and hit a pad, a button or the pedal: that presses it from now on, and hit once more it does not. */
@@ -340,7 +356,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         if (!source || (type !== 'pad' && type !== 'button')) return;
         heldIsJoined();
         forgetPadsBefore(port);
-        void binding.applyEdit(() => [`set ${local}.does ${quoteText(writeDoes(boundTo(does, word, source)))}`], 'Connect', { holder });
+        void binding.applyEdit((model) => [...letGo(model, local, source), `set ${local}.does ${quoteText(writeDoes(boundTo(does, word, source)))}`], 'Connect', { holder });
     };
 
     /** What was pressed on a device presses its button on the screen: once, however many cards hear it. */
@@ -349,7 +365,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const word = heldButton();
         const done = new Set<string>();
         for (const { id, does: written } of nodes) {
-            const does = readDoes(written ?? faceFor(useDevices.getState(), port)?.does ?? '');
+            const does = doesOf(written, port);
             if (word) joinButton(word, id, does, port, heard);
             else for (const [each, source] of does) if (!done.has(each) && hears(readSource(source)!, heard)) {
                 done.add(each);
@@ -441,11 +457,12 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
                 }
             }
         }
-        for (const { id, map } of named) {
-            join(id, map, heard);
+        let joined = false;
+        for (const { id, map, does } of named) {
+            joined = join(id, map, doesOf(does, port), heard) || joined;
             turn(id, map, heard);
         }
-        pressButtons(named, port, heard);
+        if (!joined) pressButtons(named, port, heard);
         tellHeard(port, heard);
     };
 

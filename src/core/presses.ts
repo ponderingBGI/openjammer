@@ -10,6 +10,7 @@ import { recordNow } from '../song/recordNow';
 import { tapTempo } from '../song/tapTempo';
 import { useArrangementStore } from '../store/arrangementStore';
 import { PRESSES as NAMES, type Does } from '../midi/does';
+import { idOfName } from './coreSongNotes';
 import { useCoreTransport, transportRolling } from './coreTransport';
 import { stepSong } from './setList';
 import { toggleTransport } from './toggleTransport';
@@ -17,7 +18,14 @@ import { stepLine } from './wordsOpen';
 
 const rolling = () => useArrangementStore.getState().isPlaying || transportRolling(useCoreTransport.getState());
 
-const trackOf = (about: string) => useArrangementStore.getState().arrangement?.tracks.find(({ id, ref }) => (id ?? ref) === about);
+const trackOf = (about: string) => useArrangementStore.getState().arrangement?.tracks.find(({ id, ref }) => (id ?? ref) === idOfName(about));
+/** By the name of its node, or as somebody wrote it. */
+const partOf = (about: string) => sectionOf(idOfName(about)) ?? sectionOf(about);
+/** A word, and what it is about: that may have dots of its own. */
+const read = (word: string): [name: string, about: string] => {
+    const at = word.indexOf('.');
+    return at < 0 ? [word, ''] : [word.slice(0, at), word.slice(at + 1)];
+};
 
 const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
     /** Beside a Stop of its own Play only ever plays: pressed twice on a stage, it must not end the song. */
@@ -41,16 +49,16 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
     /** On in the set, or not after all while the song waits for its line. */
     next: () => void stepSong(1),
     section: (_, about) => {
-        const id = sectionOf(about)?.id;
+        const id = partOf(about)?.id;
         if (id) goToSection(id);
     },
     mute: (_, about) => {
         const track = trackOf(about);
-        if (track) useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId: about, mute: !track.mute });
+        if (track) useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId: track.id ?? track.ref, mute: !track.mute });
     },
     solo: (_, about) => {
         const track = trackOf(about);
-        if (track) useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId: about, solo: !track.solo });
+        if (track) useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId: track.id ?? track.ref, solo: !track.solo });
     },
     stay: () => stayHere(),
     /** The next line of the words that are open: it starts now while tapping along, and the song goes there while it stands. */
@@ -59,14 +67,14 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
 
 /** What a button is called: a part of the song and a track by their own names. */
 export function pressName(word: string): string {
-    const [name = '', about = ''] = word.split('.');
+    const [name, about] = read(word);
     const track = name === 'mute' || name === 'solo' ? trackOf(about) : undefined;
     if (track) return `${name === 'mute' ? 'Mute' : 'Solo'} ${track.name}`;
-    return NAMES[name] ?? (name === 'section' ? sectionOf(about)?.name : undefined) ?? word;
+    return NAMES[name] ?? (name === 'section' ? partOf(about)?.name : undefined) ?? word;
 }
 
 /** Press a button by its word, and what it is about where it says so: `section.chorus`. */
 export function press(word: string, does: Does): void {
-    const [name = '', about = ''] = word.split('.');
+    const [name, about] = read(word);
     PRESSES[name]?.(does, about);
 }

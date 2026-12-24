@@ -132,3 +132,45 @@ test('a pad records on a looper, and hit again while its button waits it does no
     await midi.note(38, 100, 60, 9);
     await expect.poll(wired).toBe(false);
 });
+
+test('a pad has one job: given another it leaves the first, and one undo gives that back', async ({ page }) => {
+    await installWebMidiShim(page, { name: 'Minilab3 MIDI', granted: true });
+    const midi = new VirtualMidiInput(page);
+    await page.setViewportSize({ width: 1440, height: 1200 });
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    await page.mouse.click(5, 450);
+    await midi.turn(14, 0, 127);
+    await expect.poll(() => wire(page, 'synth.level')).toBe('keys.f1');
+    await learn(page, 'looper');
+    const state = page.locator('[data-looper-state]');
+    await expect(state).toHaveAttribute('data-looper-state', '0');
+    const wired = () => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.wires.values()].includes('keys.p3'));
+
+    // First the metronome, then the looper's record.
+    await learn(page);
+    const click = page.getByRole('button', { name: 'Metronome', exact: true });
+    await click.click();
+    await midi.note(38, 100, 60, 9);
+    await expect.poll(() => does(page)).toMatch(/click=n38/);
+    await page.locator('[data-looper-press]').click();
+    await midi.note(38, 100, 60, 9);
+    await expect.poll(wired).toBe(true);
+    await expect.poll(() => does(page)).not.toMatch(/n38/);
+    await expect(click).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Escape');
+
+    await page.keyboard.press('Control+z');
+    await expect.poll(wired).toBe(false);
+    await expect.poll(() => does(page)).toMatch(/click=n38/);
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(wired).toBe(true);
+
+    // And back: the cable goes with the button it pressed.
+    await learn(page);
+    await click.click();
+    await midi.note(38, 100, 60, 9);
+    await expect.poll(() => does(page)).toMatch(/click=n38/);
+    await expect.poll(wired).toBe(false);
+    await expect(state).toHaveAttribute('data-looper-state', '0');
+});

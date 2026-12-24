@@ -1,6 +1,8 @@
 import { afterEach, expect, it } from 'vitest';
 import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { boundTo, readDoes, writeDoes } from '../../midi/does';
+import { arrangementId, setSongNames, songId } from '../coreSongNotes';
 import { press, pressName } from '../presses';
 
 afterEach(() => useArrangementStore.getState().setArrangement(null));
@@ -18,4 +20,27 @@ it('mutes and solos a track by its id, and leaves the others', () => {
     // One that is gone presses nothing.
     expect(hit('mute.piano')).toEqual(['', 's']);
     expect(['mute.drums', 'solo.bass'].map(pressName)).toEqual(['Mute Drums', 'Solo Bass']);
+});
+
+it('finds a track by the name of its node, whatever that holds, once it was kept in a device', () => {
+    const song = () => useArrangementStore.getState();
+    const ids = ['synth_bass', 'lead_dark', 'band.bass', 'Größe 2'];
+    song().setArrangement({
+        title: 'Live', tempoBpm: 120, timeSignature: [4, 4], ppq: 960, graph: { nodes: [], edges: [] },
+        tracks: ids.map((id) => ({ id, ref: id, name: `Track ${id}`, kind: 'midi', clips: [] })),
+    } as unknown as Arrangement);
+    // As the engine's song names them by hand, and as this page does.
+    for (const names of [new Map(), new Map([[arrangementId('synth_bass'), 'synth_bass']])]) {
+        setSongNames(names);
+        for (const id of ids) {
+            const word = `mute.${songId(id)}`;
+            const [kept] = readDoes(writeDoes(boundTo(new Map(), word, 'n38@10'))).keys();
+            expect(kept).toBe(word);
+            expect(pressName(kept!)).toBe(`Mute Track ${id}`);
+            press(kept!, new Map());
+            expect(song().arrangement!.tracks.find((track) => track.id === id)!.mute).toBe(true);
+            press(kept!, new Map());
+        }
+    }
+    setSongNames(new Map());
 });
