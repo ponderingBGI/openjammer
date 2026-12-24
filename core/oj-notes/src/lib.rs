@@ -39,6 +39,10 @@ pub const MAPPED: [&str; 48] = [
     "b5", "b6", "b7", "b8",
 ];
 
+/// How many of the [`MAPPED`], from the first, are knobs and faders, which go
+/// through their values one by one. A pad and a button jump.
+const DEGREES: usize = 24;
+
 /// Whether an output of a kind is a control of a device that a hand moves:
 /// a knob, a fader, a pad or a button a `midi.in` has in its map.
 pub fn by_hand(kind: &str, output: &str) -> bool {
@@ -200,9 +204,40 @@ impl Mapped {
     }
 }
 
-/// An output of the map: its entry, and where its control stands, once it
-/// has been moved.
-type Slot = Option<(Mapped, Option<f32>)>;
+/// An output of the map: its entry, and where it is now.
+#[derive(Clone, Copy)]
+struct Turned {
+    mapped: Mapped,
+    /// Where what it gives is between its two ends, once its control moved
+    /// it.
+    place: Option<f32>,
+    /// Where the control itself stands, once it said so: a knob can be
+    /// somewhere else than what it turns.
+    stands: Option<f32>,
+}
+
+/// How far a knob may be from what it turns and still take it at once, in
+/// parts of its way: hardly more than one of its steps.
+const MEETS: f32 = 1.5 / 127.0;
+
+/// Where `place` goes as the knob that turns it goes from `before` to `now`.
+/// Far apart, nothing jumps: it goes with the hand by its own part of the way
+/// that is left, so that both come to the end together and are one from there
+/// on. Where the knob was is not known when it moves for the first time.
+fn follow(place: f32, before: Option<f32>, now: f32) -> f32 {
+    let Some(before) = before else {
+        return if (place - now).abs() <= MEETS { now } else { place };
+    };
+    if (place - before).abs() <= MEETS {
+        now
+    } else if now > before {
+        1.0 - (1.0 - place) * (1.0 - now) / (1.0 - before)
+    } else if now < before {
+        place * now / before
+    } else {
+        place
+    }
+}
 
 /// The entries of a `midi.in` node's `map`: `<output>=<control>`, split by
 /// spaces, commas or semicolons, such as `k1=74 k2=71@2 p1=n36` (see
@@ -256,6 +291,9 @@ pub enum Play {
     Bend(u8, f32),
     /// A controller of a channel: its number and a value from 0 to 1.
     Control(u8, u8, f32),
+    /// An output of the map, counted in [`MAPPED`], is put at a value, by a
+    /// hand that is not on the device.
+    Put(u8, f32),
     /// Keys stop on every channel: for a node, every key that is down on
     /// it (`off all`); for a device that went away, the keys it put down,
     /// on whichever nodes took them.
@@ -289,7 +327,7 @@ impl Play {
     fn channel(&self) -> Option<u8> {
         match *self {
             Play::On(c, ..) | Play::Off(c, _) | Play::Bend(c, _) | Play::Control(c, ..) => Some(c),
-            Play::Release => None,
+            Play::Put(..) | Play::Release => None,
         }
     }
 
@@ -299,7 +337,8 @@ impl Play {
     }
 
     /// As the end of a `note` request, or of a `played` line: `on 60 0.8
-    /// channel=2`, `off 60`, `bend -0.5`, `cc 74 0.25`, `off all`.
+    /// channel=2`, `off 60`, `bend -0.5`, `cc 74 0.25`, `put k1 440`, `off
+    /// all`.
     pub fn words(&self) -> String {
         let channel = |c: u8| match c {
             0 => String::new(),
@@ -310,6 +349,7 @@ impl Play {
             Play::Off(c, key) => format!("off {key}{}", channel(c)),
             Play::Bend(c, b) => format!("bend {b}{}", channel(c)),
             Play::Control(c, n, v) => format!("cc {n} {v}{}", channel(c)),
+            Play::Put(i, v) => format!("put {} {v}", MAPPED[i as usize]),
             Play::Release => "off all".to_string(),
         }
     }
@@ -342,8 +382,9 @@ pub enum When {
 
 /// A `note` request, read: `note <node> on <key> [<velocity>] [channel=<1
 /// to 16>] [at=<frame>]`, `note <node> off <key>|all`, `note <node> bend
-/// <-1 to 1>`, `note <node> cc <controller> <0 to 1>`, or `note <node> midi
-/// <byte> <byte> [<byte>]` with the bytes of one MIDI message in hex.
+/// <-1 to 1>`, `note <node> cc <controller> <0 to 1>`, `note <node> put
+/// <output of its map> <value>`, or `note <node> midi <byte> <byte> [<byte>]`
+/// with the bytes of one MIDI message in hex.
 pub fn parse(words: &[&str]) -> Result<(String, Play, When), String> {
     parse_row(words).map(|(node, play, when, _)| (node, play, when))
 }
@@ -353,7 +394,7 @@ pub fn parse(words: &[&str]) -> Result<(String, Play, When), String> {
 /// of a row on that row's output too (`row1` to `row3`).
 pub fn parse_row(words: &[&str]) -> Result<(String, Play, When, u8), String> {
     let [node, what, rest @ ..] = words else {
-        return Err("expected: note <node> on|off|bend|cc|midi ...".into());
+        return Err("expected: note <node> on|off|bend|cc|put|midi ...".into());
     };
     let mut channel = 0u8;
     let mut row = 0u8;
@@ -409,6 +450,12 @@ pub fn parse_row(words: &[&str]) -> Result<(String, Play, When, u8), String> {
             number(n, 0.0, 127.0, "a controller")? as u8,
             number(v, 0.0, 1.0, "a controller's value")?,
         ),
+        ("put", [output, v]) => Play::Put(
+            (MAPPED.iter().position(|name| name == output))
+                .ok_or_else(|| format!("a map has k1 to k16, f1 to f8, p1 to p16 and b1 to b8, not '{output}'"))?
+                as u8,
+            number(v, f32::MIN, f32::MAX, "a value")?,
+        ),
         ("midi", bytes @ [_, ..]) if bytes.len() <= 3 => {
             let bytes = bytes
                 .iter()
@@ -421,7 +468,7 @@ pub fn parse_row(words: &[&str]) -> Result<(String, Play, When, u8), String> {
         _ => {
             return Err(format!(
                 "expected: note {node} on <key> [<velocity>], off <key>|all, bend <amount>, \
-                 cc <controller> <value> or midi <bytes>"
+                 cc <controller> <value>, put <output> <value> or midi <bytes>"
             ))
         }
     };
@@ -475,7 +522,7 @@ struct Held {
     /// Its `map` read, and a copy of the text it was read from, so that it
     /// is read again only when the text changed. A copy and not the text
     /// itself, which the block would then have to let go of.
-    map: [Slot; MAPPED.len()],
+    map: [Option<Turned>; MAPPED.len()],
     map_text: [u8; MAP_TEXT],
     map_len: usize,
     /// What it took but could not give in the block it was due: its
@@ -583,50 +630,80 @@ impl Held {
         (rows, still)
     }
 
-    /// Take in a `map`: an entry that follows what it followed before stays
-    /// where it stands, and a new one that says no start stands where its
-    /// controller does.
+    /// Take in a `map`: an entry that follows what it followed before, over
+    /// the same range, stays where it is, and a new one that says no start is
+    /// where its controller stands.
     fn read_map(&mut self, text: &[u8]) {
         for (slot, new) in self.map.iter_mut().zip(read_map(text)) {
             let Some(new) = new else {
                 *slot = None;
                 continue;
             };
-            let same = |old: &Mapped| {
-                (old.follows, old.channel, old.steps) == (new.follows, new.channel, new.steps)
-            };
-            let place = match (*slot, new.follows) {
-                (Some((old, place)), _) if same(&old) => place,
-                (_, Follows::Control(n)) if new.start.is_none() && new.steps.is_none() => {
+            let follows = |m: &Mapped| (m.follows, m.channel, m.steps);
+            let range = |m: &Mapped| (m.low, m.high, m.ratio);
+            let was = slot.filter(|old| follows(&old.mapped) == follows(&new));
+            let stands = was.map_or_else(
+                || {
+                    let Follows::Control(n) = new.follows else {
+                        return None;
+                    };
                     let moved = |n: &u8| self.moved >> *n & 1 == 1;
                     let n = Some(n).filter(moved).or(new.or.filter(moved));
                     n.map(|n| self.controls[n as usize])
-                }
+                },
+                |was| was.stands,
+            );
+            let place = match was {
+                Some(was) if new.start.is_none() || range(&was.mapped) == range(&new) => was.place,
+                None if new.start.is_none() && new.steps.is_none() => stands,
                 _ => None,
             };
-            *slot = Some((new, place));
-        }
-    }
-
-    /// A controller moved to `v`, 0 to 1: the outputs that follow it move.
-    fn turn(&mut self, c: u8, moved: Follows, v: f32) {
-        for (mapped, place) in self.map.iter_mut().flatten() {
-            if !mapped.is(moved) || !mapped.hears(c) {
-                continue;
-            }
-            *place = Some(match mapped.steps {
-                None => v,
-                Some(steps) => {
-                    let from =
-                        place.unwrap_or_else(|| mapped.place(mapped.start.unwrap_or(mapped.low)));
-                    (from + steps.of((v * 127.0).round() as u8) / 127.0).clamp(0.0, 1.0)
-                }
+            *slot = Some(Turned {
+                mapped: new,
+                place,
+                stands,
             });
         }
     }
 
+    /// A controller moved to `v`, 0 to 1: the outputs that follow it move.
+    /// A knob or a fader that stands somewhere else than what it turns takes
+    /// it along bit by bit ([`follow`]); a pad and a button have it at once.
+    fn turn(&mut self, c: u8, moved: Follows, v: f32) {
+        for (i, slot) in self.map.iter_mut().enumerate() {
+            let Some(slot) = slot else { continue };
+            let mapped = &slot.mapped;
+            if !mapped.is(moved) || !mapped.hears(c) {
+                continue;
+            }
+            let before = slot.stands.replace(v);
+            let from = slot.place.or(mapped.start.map(|start| mapped.place(start)));
+            let to = match (mapped.steps, from) {
+                (Some(steps), _) => {
+                    let step = steps.of((v * 127.0).round() as u8) / 127.0;
+                    (from.unwrap_or(0.0) + step).clamp(0.0, 1.0)
+                }
+                (None, Some(from)) if i < DEGREES => follow(from, before, v),
+                _ => v,
+            };
+            // What did not move keeps the very value it was given.
+            if from != Some(to) {
+                slot.place = Some(to);
+            }
+        }
+    }
+
+    /// Something else than its control put the output `i` of the map at
+    /// `value`: a hand on the screen. Its control takes it on from there.
+    fn put(&mut self, i: u8, value: f32) {
+        if let Some(Some(slot)) = self.map.get_mut(i as usize) {
+            slot.mapped.start = Some(value);
+            slot.place = None;
+        }
+    }
+
     /// What an entry of the map gives now.
-    fn gives(&self, mapped: &Mapped, place: Option<f32>) -> f32 {
+    fn gives(&self, Turned { mapped, place, .. }: &Turned) -> f32 {
         let place = match mapped.follows {
             Follows::Key(key) => {
                 let down = |key: &u8| {
@@ -635,7 +712,7 @@ impl Held {
                 let key = Some(key).filter(down).or(mapped.or.filter(down));
                 Some(key.map_or(0.0, |key| self.velocity[key as usize]))
             }
-            _ => place,
+            _ => *place,
         };
         match place {
             Some(place) => mapped.at(place),
@@ -973,10 +1050,7 @@ impl Inbox {
         }
         if source == Source::Midi {
             for (slot, mapped) in outs.iter().skip(5).zip(&held.map) {
-                io.set_value(
-                    *slot,
-                    mapped.map_or(0.0, |(m, place)| held.gives(&m, place)),
-                );
+                io.set_value(*slot, mapped.as_ref().map_or(0.0, |m| held.gives(m)));
             }
         }
     }
@@ -1071,6 +1145,7 @@ impl Give<'_> {
                     released[c as usize] = held.keys[c as usize];
                 }
             }
+            Play::Put(i, value) => held.put(i, value),
             // A device that went away lets go of the keys it put down; a
             // client's `off all` of every key.
             Play::Release => {
