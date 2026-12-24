@@ -1,11 +1,12 @@
 /**
- * The song's notes as a standard MIDI file, with its tempo, its meter and its
+ * The song's notes as a standard MIDI file, with its tempos, its meters and its
  * marks: one track for each track of the song that has notes. Every program
  * that makes music opens it, Pro Tools and Ableton Live too, beside one sound
  * file per track. `midiFile.ts` reads it back.
  */
 
 import type { Arrangement, ArrangementTrack } from '../types';
+import { buildTempoMap, tickToSeconds } from '../tempoMap';
 import { notesAsHeard, type HeardNote } from './asHeard';
 
 /** Whether a track plays drums, which General MIDI keeps on a channel of their own. */
@@ -62,13 +63,30 @@ function oneAtATime(notes: readonly HeardNote[]): HeardNote[] {
     return kept;
 }
 
-/** The tempo, the meter and the marks: the first track, which every program reads them from. */
+/** The tempos. A MIDI file has none that glide: there it goes in steps of a quarter of a beat, each as fast as it takes to be on time at the next. */
+function pace(song: Arrangement): Event[] {
+    const map = buildTempoMap(song);
+    const beat = (tick: number, micros: number): Event => ({ tick, bytes: said(0x51, long(Math.round(micros)).slice(1)) });
+    const step = Math.max(1, Math.round(map.ppq / 4));
+    const tempos = song.tempos ?? [{ tick: 0, bpm: song.tempoBpm }];
+    return tempos.flatMap(({ tick, bpm, glide }, at) => {
+        const end = tempos[at + 1]?.tick;
+        if (!glide || end === undefined) return [beat(tick, 6e7 / bpm)];
+        return Array.from({ length: Math.ceil((end - tick) / step) }, (_, n) => {
+            const [from, to] = [tick + n * step, Math.min(end, tick + (n + 1) * step)];
+            return beat(from, ((tickToSeconds(map, to) - tickToSeconds(map, from)) * 1e6 * map.ppq) / (to - from));
+        });
+    });
+}
+
+/** The tempos, the meters and the marks: the first track, which every program reads them from. */
 function clock(song: Arrangement): Event[] {
     const [beats, unit] = song.timeSignature ?? [4, 4];
+    const meters = song.meters ?? [{ tick: 0, beats, unit }];
     return [
         { tick: 0, bytes: text(0x03, song.name) },
-        { tick: 0, bytes: said(0x51, long(Math.round(6e7 / song.tempoBpm)).slice(1)) },
-        { tick: 0, bytes: said(0x58, [beats, Math.round(Math.log2(unit)), 24, 8]) },
+        ...pace(song),
+        ...meters.map((meter) => ({ tick: meter.tick, bytes: said(0x58, [meter.beats, Math.round(Math.log2(meter.unit)), 24, 8]) })),
         ...(song.locations ?? []).filter(({ kind, name }) => name && (kind === 'mark' || kind === 'section')).map(({ startTick, name }) => ({ tick: Math.max(0, startTick), bytes: text(0x06, name) })),
     ];
 }

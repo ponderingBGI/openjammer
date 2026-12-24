@@ -1,7 +1,7 @@
 /**
  * The song as a DAWproject, the open format Bitwig Studio, Studio One and
  * Cubase open as a project of their own (https://github.com/bitwig/dawproject,
- * version 1.0): its tempo, its tracks and groups with their levels, its clips
+ * version 1.0): its tempos and meters, its tracks and groups with their levels, its clips
  * with their loops and fades, its notes, its sounds and its marks.
  *
  * Another program has none of the instruments and effects on the canvas. A
@@ -104,9 +104,12 @@ export function writeDawproject<T>(song: Arrangement, { sounds, stems, version }
     };
     const beatsBetween = (from: number, to: number) => beats(to - from);
 
-    /** A loop as a clip for each round, where one round is not like the next: a line of gain goes on over all of them. */
-    const evenRounds = (clip: ArrangementClip): ArrangementClip[] =>
-        clip.round && clip.envelope ? roundsOf(clip).map(({ from, to }) => partOf(song, clip, from, to)) : [clip];
+    /** A loop as a clip for each round, where one round is not like the next: a line of gain goes on over all of them, and a sound at its own speed is longer or shorter in beats at another tempo. */
+    const evenRounds = (clip: ArrangementClip): ArrangementClip[] => {
+        const source = song.sources?.[clip.sourceId];
+        const ownSpeed = source?.kind === 'audio' && !source.naturalBpm;
+        return clip.round && (clip.envelope || (song.tempos && ownSpeed)) ? roundsOf(clip).map(({ from, to }) => partOf(song, clip, from, to)) : [clip];
+    };
 
     /** What says that a clip is not heard, for one that is not. */
     const silent = (clip: ArrangementClip) => (clip.mute || clip.gain === 0 ? false : undefined);
@@ -207,15 +210,20 @@ export function writeDawproject<T>(song: Arrangement, { sounds, stems, version }
 
     const tracks = inside(undefined).flatMap((track) => trackOf(track, master.id));
     const marks = (song.locations ?? []).filter(({ kind }) => kind === 'mark' || kind === 'section');
+    const [tempo, meter] = [newId(), newId()];
     const project = tag('Project', { version: '1.0' },
         tag('Application', { name: 'OpenJammer', version }),
         tag('Transport', {},
-            tag('Tempo', { min: 10, max: 999, unit: 'bpm', value: song.tempoBpm, id: newId(), name: 'Tempo' }),
-            tag('TimeSignature', { numerator, denominator, id: newId() })),
+            tag('Tempo', { min: 10, max: 999, unit: 'bpm', value: song.tempoBpm, id: tempo, name: 'Tempo' }),
+            tag('TimeSignature', { numerator, denominator, id: meter })),
         tag('Structure', {}, ...tracks, tag('Track', { contentType: 'audio notes', loaded: true, name: 'Master', id: newId() }, strip(master, 'master', undefined, {}))),
         tag('Arrangement', { id: newId() },
             tag('Lanes', { timeUnit: 'beats', id: newId() }, ...lanes),
-            marks.length ? tag('Markers', { timeUnit: 'beats', id: newId() }, ...marks.map(({ name, startTick }) => tag('Marker', { time: beats(startTick), name }))) : undefined),
+            marks.length ? tag('Markers', { timeUnit: 'beats', id: newId() }, ...marks.map(({ name, startTick }) => tag('Marker', { time: beats(startTick), name }))) : undefined,
+            song.tempos && tag('TempoAutomation', { timeUnit: 'beats', unit: 'bpm', id: newId() }, tag('Target', { parameter: tempo }),
+                ...song.tempos.map(({ tick, bpm, glide }) => tag('RealPoint', { time: beats(tick), value: bpm, interpolation: glide ? 'linear' : 'hold' }))),
+            song.meters && tag('TimeSignatureAutomation', { timeUnit: 'beats', id: newId() }, tag('Target', { parameter: meter }),
+                ...song.meters.map(({ tick, beats: upper, unit }) => tag('TimeSignaturePoint', { time: beats(tick), numerator: upper, denominator: unit })))),
         tag('Scenes', {}));
 
     const xml = (root: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${root}\n`;

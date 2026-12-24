@@ -31,12 +31,21 @@ describe('a DAWproject', () => {
             .toEqual([{ startTick: 9 * 960, lengthTick: 1920, name: 'Beat', plays: { sound: 'audio/hit.wav', start: 0 } }]);
     });
 
-    it('says when a sound was stretched or a file is missing', async () => {
+    it('goes with the tempo where it was stretched to it, and says when a file is missing', async () => {
         const warped = `<Warps contentTimeUnit="seconds" timeUnit="beats">${HIT}<Warp time="0" contentTime="0"/><Warp time="8" contentTime="2"/></Warps>`;
         const outside = '<Audio duration="2" sampleRate="48000" channels="1"><File path="/home/me/voice.wav" external="true"/></Audio>';
         const read = await readDawproject(project(`<Clips><Clip time="0" duration="8">${warped}</Clip><Clip time="8" duration="2" contentTimeUnit="seconds">${outside}</Clip></Clips>`));
-        expect(read.lost).toEqual(['voice.wav is not in the file.', 'A sound was stretched there and plays at its own speed here.']);
+        expect(read.lost).toEqual(['voice.wav is not in the file.']);
+        expect([...read.paces]).toEqual([['audio/hit.wav', 240]]);
         expect(read.tracks[0]!.clips.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 8 * 960]]);
+    });
+
+    it('says when it cannot follow a sound that was stretched unevenly, or at two paces', async () => {
+        const warped = (...points: Array<[number, number]>) => `<Warps contentTimeUnit="seconds" timeUnit="beats">${HIT}${points.map(([time, at]) => `<Warp time="${time}" contentTime="${at}"/>`).join('')}</Warps>`;
+        const bent = await readDawproject(project(`<Clips><Clip time="0" duration="4">${warped([0, 0], [1, 1], [4, 2])}</Clip></Clips>`));
+        expect([bent.lost, [...bent.paces]]).toEqual([['A sound was stretched more in one place than in another there, and is evenly here.'], [['audio/hit.wav', 120]]]);
+        const two = await readDawproject(project(`<Clips><Clip time="0" duration="8">${warped([0, 0], [8, 2])}</Clip><Clip time="8" duration="3">${warped([0, 0], [3, 2])}</Clip></Clips>`));
+        expect([two.lost, [...two.paces]]).toEqual([['A clip plays its sound faster or slower there than most of that sound, and like the rest of it here.'], [['audio/hit.wav', 240]]]);
     });
 
     it('has the tempos of the song, and its sounds as long as they are there', async () => {

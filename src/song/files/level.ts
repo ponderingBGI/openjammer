@@ -5,6 +5,7 @@
  * apart, the two lines are never further than 0.2 dB from each other.
  */
 
+import { between as needless } from '../envelope';
 import { dbFromGain, gainFromDb, TRACK_GAIN_MIN_DB } from '../automation';
 import type { AutomationPoint, ClipEnvelopePoint } from '../types';
 
@@ -52,4 +53,25 @@ export function swellsOf(line: readonly ClipEnvelopePoint[]): AutomationPoint[] 
         const steps = rootSteps(from, to);
         return [here, ...Array.from({ length: Math.max(0, steps - 1) }, (_, n) => ({ tick: tick + ((next.tick - tick) * (n + 1)) / steps, value: (from + ((to - from) * (n + 1)) / steps) ** 3 }))];
     });
+}
+
+/** The other way: a line whose gain goes straight between its points, as one of a clip's, with no point that its neighbours say already. */
+export function swellFrom(points: readonly AutomationPoint[]): ClipEnvelopePoint[] {
+    const all = points.flatMap(({ tick, value }, at): ClipEnvelopePoint[] => {
+        const here = { tick, gain: value };
+        const next = points[at + 1];
+        if (!next || next.tick <= tick) return [here];
+        const [from, to] = [Math.cbrt(value), Math.cbrt(next.value)];
+        const steps = rootSteps(from, to);
+        return [here, ...Array.from({ length: Math.max(0, steps - 1) }, (_, n) => {
+            const gain = (from + ((to - from) * (n + 1)) / steps) ** 3;
+            return { tick: tick + ((next.tick - tick) * (gain - value)) / (next.value - value), gain };
+        })];
+    });
+    const kept: ClipEnvelopePoint[] = [];
+    for (const [at, point] of all.entries()) {
+        const [before, next] = [kept.at(-1), all[at + 1]];
+        if (!before || !next || !needless(before, point, next)) kept.push(point);
+    }
+    return kept;
 }

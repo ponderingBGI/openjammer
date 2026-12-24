@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { writeWav } from '../../../core/coreSamples';
 import { outputStageRefs } from '../../automation';
 import { swellAt } from '../../envelope';
+import { tickToSeconds } from '../../time';
 import type { Arrangement, ArrangementTrack, Source } from '../../types';
 import { readDawproject } from '../readDawproject';
 import { writeDawproject, type SongFiles } from '../writeDawproject';
@@ -97,36 +98,51 @@ describe('a song as a DAWproject', () => {
         expect(written[1]).toHaveProperty('words', expect.stringContaining('path="audio/Kick loop 2.wav"'));
     });
 
-    /** The clips the project has on its tracks, as another program reads them. */
-    const written = (song: Arrangement): Element[] => {
-        const [, project] = writeDawproject(song, files) as [unknown, { words: string }];
-        return [...new DOMParser().parseFromString(project.words, 'text/xml').querySelectorAll('Clips > Clip')];
-    };
-    const said = (el: Element, ...names: string[]) => names.map((name) => Number(el.getAttribute(name)));
-
-    it('lets a sound that follows the tempo follow it there', () => {
-        const kick = { ...SONG.sources!.kick!, naturalBpm: 90 } as Source;
-        const clip = { sourceId: 'kick', startTick: 960, lengthTick: BAR * 2, sourceStart: 16_000, round: 1920, into: 480 };
-        const [one] = written({ ...SONG, sources: { kick }, tracks: [track('drums', { clips: [clip] })] });
-        // In its own beats, of which it has three in its two seconds.
-        expect(said(one!, 'time', 'duration', 'playStart', 'loopStart', 'loopEnd')).toEqual([1, 8, 1, 0.5, 2.5]);
-        expect([...one!.querySelectorAll('Warps[timeUnit=beats][contentTimeUnit=seconds] > Warp')].map((warp) => said(warp, 'time', 'contentTime'))).toEqual([[0, 0], [3, 2]]);
+    it('keeps its tempos and meters, and each sound on the second it is heard at', async () => {
+        // A bar at 60, one on the way to 120, and then 120.
+        const tempos = [{ tick: 0, bpm: 60 }, { tick: BAR, bpm: 60, glide: true }, { tick: BAR * 2, bpm: 120 }];
+        const meters = [{ tick: 0, beats: 3, unit: 4 }, { tick: 5760, beats: 7, unit: 8 }];
+        const song: Arrangement = { ...SONG, tempoBpm: 60, tempos, meters, tracks: [track('drums', { clips: [
+            { id: 'once', sourceId: 'kick', startTick: BAR - 960, lengthTick: 1440, sourceStart: 4800 },
+            { id: 'loop', sourceId: 'kick', startTick: BAR * 2 - 1920, lengthTick: 4 * 960, round: 960, into: 480 },
+        ] })] };
+        const stems = new Map([['drums', { file: WAV, frames: 48_000 * 9, sampleRate: 48_000, channels: 1 }]]);
+        const back = await read(song, { ...files, stems });
+        expect([back.tempoBpm, back.tempos, back.timeSignature, back.meters, back.lost]).toEqual([60, tempos, [3, 4], meters, []]);
+        const [heard, under] = back.tracks;
+        expect(tickToSeconds(song, heard!.clips[0]!.lengthTick)).toBeCloseTo(9, 3);
+        // The rounds are as long in beats, so each lasts another time: they are clips of their own, and the sound begins on the beat of each.
+        expect(under!.clips.map(({ startTick, lengthTick, round }) => [startTick, lengthTick, round])).toEqual([[2880, 1440, undefined], [5760, 480, undefined], [6240, 960, undefined], [7200, 960, undefined], [8160, 960, undefined], [9120, 480, undefined]]);
+        const starts = under!.clips.map(({ plays }) => plays.start);
+        expect(starts[0]).toBeCloseTo(0.1, 5);
+        expect(starts[1]).toBeCloseTo(tickToSeconds(song, 5760) - tickToSeconds(song, 5280), 4);
+        for (const start of starts.slice(2)) expect(start).toBeCloseTo(0, 5);
     });
 
-    it('keeps the line of a clip\'s gain, over all of its rounds', () => {
+    it('lets a sound that follows the tempo follow it there', async () => {
+        const kick = { ...SONG.sources!.kick!, naturalBpm: 90 } as Source;
+        const clip = { id: 'c', sourceId: 'kick', startTick: 960, lengthTick: BAR * 2, sourceStart: 16_000, round: 1920, into: 480 };
+        const song = { ...SONG, tempos: [{ tick: 0, bpm: 120 }, { tick: BAR, bpm: 80 }], sources: { kick }, tracks: [track('drums', { clips: [clip] })] };
+        const back = await read(song);
+        expect([[...back.paces], back.lost]).toEqual([[['audio/Kick loop.wav', 90]], []]);
+        const [{ plays, ...at }] = back.tracks[0]!.clips as [(typeof back.tracks)[0]['clips'][0]];
+        expect(at).toEqual({ startTick: 960, lengthTick: BAR * 2, name: 'Kick/loop.wav', round: 1920, into: 480 });
+        expect(plays.start).toBeCloseTo(1 / 3, 6);
+    });
+
+    it('keeps the line of a clip\'s gain, over all of its rounds', async () => {
         const envelope = [{ tick: 0, gain: 0 }, { tick: 1440, gain: 1 }, { tick: 1440, gain: 0.25 }, { tick: BAR, gain: 0.5 }];
         const clip = { sourceId: 'kick', startTick: 960, lengthTick: BAR, gain: 2, envelope };
-        const lines = (more: object) => written({ ...SONG, tracks: [track('drums', { clips: [{ ...clip, ...more }] })] })
-            .map((one) => [...one.querySelectorAll('RealPoint')].map((point) => said(point, 'time', 'value')));
-        const points = lines({})[0]!;
-        expect([points[0], points.at(-1)]).toEqual([[0, 0], [2, 1]]);
-        // Straight lines between them are as good as the cube root that is straight here.
-        for (const [time, value] of points.slice(0, -4)) expect(value).toBeCloseTo(2 * swellAt(envelope.slice(0, 2), time! * 1920), 6);
-        const rounds = lines({ round: 960 });
-        expect(rounds.map((line) => [line[0]![1], line.at(-1)![1]].map((gain) => Number(gain!.toFixed(3))))).toEqual([[0, 0.593], [0.593, 0.582], [0.582, 0.772], [0.772, 1]]);
+        const linesOf = async (more: object) => (await read({ ...SONG, tracks: [track('drums', { clips: [{ ...clip, ...more }] }), track('bass', { clips: [{ ...clip, ...more, sourceId: 'riff' }] })] })).tracks;
+        const [once] = await linesOf({ lengthTick: 1920 });
+        expect(once!.clips[0]!.envelope!.map(({ tick, gain }) => [tick, Number(gain.toFixed(3))])).toEqual([[0, 0], [1440, 2], [1440, 0.5], [1920, expect.closeTo(0.582, 1)]]);
+        const [rounds, notes] = await linesOf({ round: 960 });
+        expect(rounds!.clips).toHaveLength(4);
+        for (const { startTick, lengthTick, envelope: line } of rounds!.clips) {
+            for (const at of [0.1, 0.4, 0.9]) expect(swellAt(line, lengthTick * at)).toBeCloseTo(2 * swellAt(envelope, startTick - 960 + lengthTick * at), 2);
+        }
         // Notes have it in how hard they are.
-        const notes = written({ ...SONG, tracks: [track('bass', { clips: [{ ...clip, sourceId: 'riff', round: 960 }] })] });
-        expect(notes.map((one) => [...one.querySelectorAll('Note')].map((note) => Math.round(said(note, 'vel')[0]! * 127)))).toEqual([[1], [59], [58], [77]]);
+        expect(notes!.clips.map(({ plays }) => ('notes' in plays ? plays.notes.notes.map(({ vel }) => vel) : []))).toEqual([[1], [59], [58], [77]]);
     });
 
     it('leaves out a finished song to compare with and an effect the tracks share', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readMidiFile } from '../../midiFile';
+import { tickToSeconds } from '../../time';
 import type { Arrangement, ArrangementClip } from '../../types';
 import { writeMidiFile } from '../writeMidi';
 
@@ -16,6 +17,22 @@ describe('the notes of a song as a MIDI file', () => {
         expect([read.tempoBpm, read.timeSignature]).toEqual([128, [6, 8]]);
         expect(read.parts.map(({ name, drums, notes }) => [name, drums, notes.length])).toEqual([['Clavier é', false, 2], ['Kit', true, 2]]);
         expect(read.parts[0]!.notes[0]).toEqual({ tick: 200_000, durTick: 960, pitch: 60, vel: 100 });
+    });
+
+    it('has its tempos, a glide in steps that are on time', () => {
+        const tempos = [{ tick: 0, bpm: 60 }, { tick: 3840, bpm: 60, glide: true }, { tick: 7680, bpm: 120 }];
+        const glides: Arrangement = { ...song([{ sourceId: 'a', startTick: 0, lengthTick: 1920 }]), tempoBpm: 60, tempos };
+        const read = readMidiFile(writeMidiFile(glides)!);
+        expect(read.tempos!.filter(({ tick }) => tick === 0 || tick >= 7680)).toEqual([{ tick: 0, bpm: 60 }, { tick: 7680, bpm: 120 }]);
+        expect(read.tempos).toHaveLength(18);
+        const stepped = { ...glides, tempos: read.tempos };
+        for (const tick of [3840, 4800, 5000, 6720, 7680, 9000]) expect(Math.abs(tickToSeconds(stepped, tick) - tickToSeconds(glides, tick))).toBeLessThan(0.001);
+    });
+
+    it('has the meters it changes to', () => {
+        const meters = [{ tick: 0, beats: 6, unit: 8 }, { tick: 5760, beats: 4, unit: 4 }];
+        const read = readMidiFile(writeMidiFile({ ...song([{ sourceId: 'a', startTick: 0, lengthTick: 1920 }]), meters })!);
+        expect([read.timeSignature, read.meters]).toEqual([[6, 8], meters]);
     });
 
     it('is none when nothing plays a note', () => {
