@@ -59,7 +59,8 @@ loop 1 4
 ```
 
 `tempo 96` alone is one tempo for the whole song; places after it change it on the way, as above for
-one that slows down over its last two bars.
+one that slows down over its last two bars. So does a meter: `meter 1=4/4 9=7/8 10=4/4` has one bar of
+seven.
 
 A track plays the `notes` input of the instrument it names. The nodes the
 timeline works with (the track itself, its pan and level, the transport) are

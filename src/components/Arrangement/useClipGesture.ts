@@ -3,7 +3,7 @@ import type { Arrangement, ArrangementClip, ArrangementTrack } from '../../song/
 import { deleteClips, duplicateClips, moveClips, slipClips, splitAt, trimClip } from '../../song/ops';
 import type { Verb } from '../../song/verbs';
 import { tracksLike } from '../../core/trackLike';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { timebase } from '../../song/time';
 import { gainAt, gainHeight, movedInDb } from './clipShape';
@@ -144,7 +144,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         // What is inside a clip slides by ear: its keys are Ctrl and Shift, so Ctrl says nothing about the grid there.
         const snapInvert = !g.slip && (event.ctrlKey || event.metaKey);
         const snapRaw = relative ? grabbedRaw - g.relativeOffset : grabbedRaw;
-        const snappedResult = snapTimeline({ rawTick: snapRaw, gridUnitTicks: gridTicks(context.gridUnit, timebase(g.previewBase).ticksPerBeat, timebase(g.previewBase).ticksPerBar, pxPerTick), anchorTicks: g.candidates, pxPerTick, mode: g.slip ? 'off' : context.snapMode, invert: snapInvert, target: context.snapTarget });
+        const snappedResult = snapTimeline({ rawTick: snapRaw, ...gridAt(timebase(g.previewBase), context.gridUnit, snapRaw, pxPerTick), anchorTicks: g.candidates, pxPerTick, mode: g.slip ? 'off' : context.snapMode, invert: snapInvert, target: context.snapTarget });
         const snapped = snappedResult.tick;
         context.setSnapIndicatorTick(snappedResult.indicatorTick);
         rawDelta = (relative ? snapped + g.relativeOffset : snapped) - held;
@@ -231,7 +231,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         }
         const result = snapTimeline({
             rawTick: raw,
-            gridUnitTicks: gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick),
+            ...gridAt(tb, context.gridUnit, raw, pxPerTick),
             anchorTicks: anchors,
             pxPerTick,
             mode: context.snapMode,
@@ -320,8 +320,6 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
             const context = useEditingContextStore.getState();
             const slip = (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey;
             if (slip && context.editMode === 'lock') return;
-            const tb = timebase(arrangement);
-            const step = gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick) ?? 1;
             const candidates: number[] = [];
             if (context.snapTarget !== 'grid') {
                 for (const track of arrangement.tracks) for (const item of track.clips) if (item.id !== clip.id) candidates.push(item.startTick, item.startTick + item.lengthTick);
@@ -329,7 +327,9 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
                 if (!useArrangementStore.getState().isPlaying) candidates.push(useArrangementStore.getState().playheadTick);
             }
             const held = clip.startTick + (edge === 'end' && !slip ? clip.lengthTick : 0);
-            const gridNearest = Math.round(held / step) * step;
+            const { gridUnitTicks, relativeOffsetTick } = gridAt(timebase(arrangement), context.gridUnit, held, pxPerTick);
+            const step = gridUnitTicks ?? 1;
+            const gridNearest = Math.round((held - relativeOffsetTick) / step) * step + relativeOffsetTick;
             const allCandidates = [gridNearest, ...candidates];
             const nearest = allCandidates.reduce((best, value) => Math.abs(value - held) < Math.abs(best - held) ? value : best);
             const scroll = event.currentTarget.closest('.arrangement-scroll') as HTMLElement | null;

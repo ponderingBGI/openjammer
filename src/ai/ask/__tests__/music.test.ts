@@ -47,6 +47,26 @@ describe('music lines', () => {
         expect([loop, then]).toEqual([true, { play: true }]);
     });
 
+    it('changes the meter along the song, and puts what comes after it in its bars', () => {
+        const { song } = write('meter 1=4/4 3=7/8 4=3/4\ntrack keys -> piano\nnotes keys 3.7 C3:1\nnotes keys 4 D3 E3 F3\nnotes keys 5.2 G3\nloop 3 4\nsection 3 3 Turn');
+        expect(song.meters).toEqual([{ tick: 0, beats: 4, unit: 4 }, { tick: 7680, beats: 7, unit: 8 }, { tick: 11_040, beats: 3, unit: 4 }]);
+        const placed = song.tracks[0]!.clips.flatMap((clip) => {
+            const source = song.sources![clip.sourceId]!;
+            return source.kind === 'midi' ? source.notes.map(({ tick, durTick }) => [clip.startTick + tick - (clip.sourceStart ?? 0), durTick]) : [];
+        });
+        // The last eighth of the bar of seven, the three of the next, and the second beat of the one behind it.
+        expect(placed).toEqual([[10_560, 480], [11_040, 960], [12_000, 960], [12_960, 960], [14_880, 960]]);
+        expect(song.locations).toMatchObject([{ kind: 'loop', startTick: 7680, endTick: 13_920 }, { kind: 'section', startTick: 7680 }]);
+        const lines = print(song, true);
+        for (const line of ['meter 1=4/4 3=7/8 4=3/4', 'loop 3 4', 'section 3 3 Turn']) expect(lines).toContain(line);
+        // What is read back writes the same song.
+        const again = write(lines.join('\n')).song;
+        expect(print(again, true)).toEqual(lines);
+        expect(print(write('meter 6/8', song).song)).toContain('meter 6/8');
+        // The same bar twice is one bar and a times, unless the bars are not as long.
+        for (const line of ['meter 5=3/4', 'meter 1=4/4 1=3/4', 'meter 1=4/4 3', 'meter 1=0/4', 'meter 1=4/4 3=7/7', 'meter 3/4 4/4']) expect(plan(line), line).toHaveProperty('refused');
+    });
+
     it('changes the tempo along the song, and reads back as it was written', () => {
         const bar = 3840;
         const { song } = write('tempo 1=120 31=120 33=80');

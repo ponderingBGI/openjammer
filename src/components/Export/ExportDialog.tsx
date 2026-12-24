@@ -12,7 +12,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { tauriBridge } from '../../core/desktopBridge';
 import { cancelRender, saveRenderOnDesktop, type Rendered } from '../../core/coreRender';
 import type { BounceSpec, ExportBitDepth, ExportFormat, ExportSampleRate, ExportStats } from './types';
-import { arrangementLengthTicks, tickToSeconds, timebase } from '../../song/time';
+import { arrangementLengthTicks, barOf, tickToSeconds, timebase } from '../../song/time';
 import { HINTS } from '../../hints';
 import './ExportDialog.css';
 
@@ -108,7 +108,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         const seconds = tickToSeconds(arrangement, lengthTicks) + (tailMode === 'fixed' ? Math.max(0, tailSeconds) : 0);
         const bytesPerSample = spec.bitDepth === '16' ? 2 : 3;
         const megabytes = Math.max(1, Math.round(seconds * sampleRate * 2 * bytesPerSample / 1_000_000));
-        const bars = Math.ceil(lengthTicks / timebase(arrangement).ticksPerBar);
+        const bars = barOf(timebase(arrangement), lengthTicks) - 1;
         return `${bars} ${bars === 1 ? 'bar' : 'bars'} · ${formatPreflightDuration(seconds)} · ≈${megabytes} MB`;
     }, [arrangement, sampleRate, spec.bitDepth, tailMode, tailSeconds]);
 

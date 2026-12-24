@@ -19,7 +19,7 @@ import { takePadsAlong } from './padsAlong';
 import { formatNumber, quoteText, unquoteText } from './protocol';
 import { nextLine } from './songGrid';
 import { partsOf } from '../song/sections';
-import { PPQ } from './wire';
+import { timebase } from '../song/time';
 import { useArrangementStore } from '../store/arrangementStore';
 import { matchesKeyCombo, UNBOUND_KEY, useKeybindingsStore } from '../store/keybindingsStore';
 
@@ -195,12 +195,9 @@ async function line(on: CoreSession): Promise<{ beat: number; ms: number } | nul
     const said = lines.find(({ head }) => head === 'transport');
     const status = said && parseTransportLine(said.rest);
     if (status?.state !== 'playing') return null;
-    // Beats are quarter notes: a bar of 6/8 has three.
-    const [perBar, unit] = status.meter;
     const { arrangement, loopEnabled } = useArrangementStore.getState();
-    const ppq = arrangement?.ppq ?? PPQ;
-    const parts = arrangement ? partsOf(arrangement, loopEnabled).map(({ from, to }) => ({ from: from / ppq, to: to / ppq })) : [];
-    const beat = nextLine(status.position + COMES, (perBar * 4) / unit, parts);
+    const tb = timebase(arrangement ?? { timeSignature: status.meter, tempoBpm: status.bpm });
+    const beat = nextLine((status.position + COMES) * tb.ppq, tb, arrangement ? partsOf(arrangement, loopEnabled) : []) / tb.ppq;
     return { beat, ms: ((beat - status.position) * 60_000) / status.bpm };
 }
 

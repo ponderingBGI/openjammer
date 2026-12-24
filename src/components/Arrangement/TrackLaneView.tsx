@@ -29,7 +29,8 @@ import { MarkedPart } from './MarkedPart';
 const INK = 'ink';
 
 /** How the sounds of a track share its lane, with the one that is being sung over them: they make room once it reaches them. */
-function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phrase: Phrase | null, { ticksPerBar, ppq }: Timebase): ReadonlyMap<string, Share> {
+function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phrase: Phrase | null, tb: Timebase): ReadonlyMap<string, Share> {
+    const { ppq } = tb;
     const sounds = useMemo(() => track.clips.filter((clip) => sources?.[clip.sourceId]?.kind === 'audio'), [track.clips, sources]);
     /** Until when what is sung was looked at. */
     const [at, setAt] = useState(0);
@@ -37,7 +38,7 @@ function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phr
     useEffect(() => {
         if (!phrase || !take || take.over || !sounds.length) return;
         const reached = (now: number) => {
-            const { from, to } = phraseWindow(phrase, track, ticksPerBar, now);
+            const { from, to } = phraseWindow(phrase, track, tb, now);
             return sounds.filter((clip) => to - clip.startTick > meeting(clip, { lengthTick: to - from }, ppq)).length;
         };
         let last = -1;
@@ -46,12 +47,12 @@ function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phr
             if (count !== last) setAt(now);
             last = count;
         });
-    }, [phrase, take, track, sounds, ticksPerBar, ppq]);
+    }, [phrase, take, track, sounds, tb, ppq]);
     return useMemo(() => {
         if (!phrase?.take) return sharesOf(sounds, ppq);
-        const { from, to } = phraseWindow(phrase, track, ticksPerBar, Math.max(at, phrase.startedAt));
+        const { from, to } = phraseWindow(phrase, track, tb, Math.max(at, phrase.startedAt));
         return sharesOf([...sounds, { id: INK, startTick: from, lengthTick: to - from, layerIndex: heardLayer(track, from, to) }], ppq);
-    }, [sounds, ppq, phrase, track, ticksPerBar, at]);
+    }, [sounds, phrase, track, tb, ppq, at]);
 }
 
 export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, soundOver = false, gap = 0, shown = 1 }: {
@@ -106,7 +107,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
         return source?.kind === 'midi' ? source.notes : [];
     }), [arrangement.sources, track.clips]);
     const phrase = useInk((state) => shownPhrase(state, track.ref));
-    const shares = useShares(track, arrangement.sources, phrase, timebase(arrangement));
+    const tb = useMemo(() => timebase(arrangement), [arrangement]);
+    const shares = useShares(track, arrangement.sources, phrase, tb);
     const drawn = phrase ? [...sourceNotes, ...phrase.notes] : sourceNotes;
     const min = drawn.reduce((value, note) => Math.min(value, note.pitch), Infinity);
     const max = drawn.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
@@ -201,8 +203,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                         if (phase === 'release') context.commitSelectionOp('arrangement');
                     }} /> : null;
                 })}
-                {blank && <EmptyTimeline lane={lane} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} />}
-                {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} pitches={pitches} above={above} below={below} inside={at > 0} sight={sight} share={shares.get(INK)} />}
+                {blank && <EmptyTimeline lane={lane} pxPerTick={pxPerTick} ticksPerBar={tb.ticksPerBar} />}
+                {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} timebase={tb} laneHeight={laneHeight} pitches={pitches} above={above} below={below} inside={at > 0} sight={sight} share={shares.get(INK)} />}
                 {isRecording && armed && binding && recordStartTick !== null && <RecordGhost node={binding.node} startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={ghostNotes} pitchRange={pitches} above={above} below={below} />}
                 {!blank && !at && (!group || Boolean(folded)) && <MarkedPart arrangement={arrangement} track={track} pxPerTick={pxPerTick} laneHeight={laneHeight} shares={shares} faulted={faulted} />}
             </div>

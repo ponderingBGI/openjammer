@@ -10,6 +10,7 @@ import type {
     ClipEnvelopePoint,
     ClipFade,
     Location,
+    SongMeter,
     SongTempo,
     Source,
 } from './types';
@@ -18,7 +19,7 @@ import type { SpecConn, SpecNode } from './spec';
 import { groupsOf } from './groups';
 import { partOf } from './rounds';
 import { markShift, shiftTime, type Shift } from './shiftTime';
-import { tidyTempos } from './tempoMap';
+import { tidyMeters, tidyTempos } from './tempoMap';
 
 export interface NotePatch {
     tick?: number;
@@ -81,6 +82,7 @@ export type Verb =
     | { kind: 'setTempo'; tempoBpm: number }
     | { kind: 'setTempos'; tempos: SongTempo[] }
     | { kind: 'setTimeSignature'; timeSignature: [number, number] }
+    | { kind: 'setMeters'; meters: SongMeter[] }
     | { kind: 'setKey'; key?: string }
     | { kind: 'addAutomationLane'; trackId: string; index: number; lane: AutomationLane }
     | { kind: 'removeAutomationLane'; laneId: string }
@@ -576,6 +578,7 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             const next = shiftTime(arr, verb.atTick, by, new Set(verb.trackIds), verb.moveLocations);
             const inverse = restoreTracksInverse(arr, next, verb.trackIds);
             inverse.verbs.push(...restoreLinesInverse(arr, next), ...restoreLocationsInverse(arr, next));
+            if (arr.meters && next.meters !== arr.meters) inverse.verbs.push({ kind: 'setMeters', meters: arr.meters });
             if (arr.tempos && next.tempos !== arr.tempos) inverse.verbs.push({ kind: 'setTempos', tempos: arr.tempos });
             return { next, inverse: { ...inverse, shift: { at: verb.atTick, by: -by } } };
         }
@@ -609,7 +612,18 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             return { next: withOptional(arr, 'key', verb.key), inverse: { kind: 'setKey', key: arr.key } };
         case 'setTimeSignature': {
             const previous = arr.timeSignature ?? [4, 4];
+            // In a song that changes its meter, that is the one it begins in.
+            if (arr.meters) return applyVerb(arr, { kind: 'setMeters', meters: [{ tick: 0, beats: verb.timeSignature[0], unit: verb.timeSignature[1] }, ...arr.meters.slice(1)] });
             return { next: { ...arr, timeSignature: verb.timeSignature }, inverse: { kind: 'setTimeSignature', timeSignature: previous } };
+        }
+        case 'setMeters': {
+            const [beats, unit] = arr.timeSignature ?? [4, 4];
+            const meters = tidyMeters(verb.meters, arr.ppq);
+            const first = meters?.[0] ?? verb.meters[0] ?? { beats, unit };
+            return {
+                next: { ...withOptional(arr, 'meters', meters), timeSignature: [first.beats, first.unit] },
+                inverse: { kind: 'setMeters', meters: arr.meters ?? [{ tick: 0, beats, unit }] },
+            };
         }
         case 'addAutomationLane': {
             if (!verb.lane.id) fail('addAutomationLane needs an id');

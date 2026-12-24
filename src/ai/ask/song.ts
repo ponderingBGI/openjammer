@@ -53,7 +53,7 @@ import { useClipboardStore } from '../../store/clipboardStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { goTo, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { playSong } from '../../song/playInk';
-import { timebase } from '../../song/time';
+import { barOf, timebase } from '../../song/time';
 import { planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
 import type { Found } from './runTool';
 
@@ -206,7 +206,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         const id = sectionNamed(then.go);
         const at = id ? goTo(id, then.now) : null;
         const { arrangement, isPlaying } = useArrangementStore.getState();
-        if (at !== null && isPlaying) when = `It goes there at bar ${Math.floor(at / timebase(arrangement!).ticksPerBar) + 1}.`;
+        if (at !== null && isPlaying) when = `It goes there at bar ${barOf(timebase(arrangement!), at)}.`;
     }
     // The next edit, and the next look, find the tracks in the patch; so do the click and the record.
     let refused = await songEditsSent();

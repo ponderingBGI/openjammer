@@ -323,6 +323,16 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 }
 .arrangement-bars-row .oj-time-ruler__mark.is-bar { bottom: 0; height: 18px; padding-left: 6px; line-height: 14px; }
 .arrangement-bars-row .oj-time-ruler__mark.is-bar::before { top: 0; height: 100%; }
+/* The meter a bar begins, beside its number: `left` is the bar's line. */
+.arrangement-meter {
+    position: absolute;
+    bottom: 0;
+    height: 18px;
+    color: var(--text-secondary);
+    font: 600 var(--text-xs)/14px var(--font-mono);
+    white-space: nowrap;
+    pointer-events: none;
+}
 .arrangement-bars-row .oj-time-ruler__mark.is-beat { height: 7px; --oj-ruler-tick: var(--timeline-grid-bar); }
 .arrangement-bars-row .oj-time-ruler__mark.is-sub { height: 4px; --oj-ruler-tick: var(--timeline-grid-beat); }
 

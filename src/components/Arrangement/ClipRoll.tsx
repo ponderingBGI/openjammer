@@ -7,7 +7,7 @@ import { timebase } from '../../song/time';
 import type { ArrangementClip } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { dragEdit } from '../PianoRoll/dragEdit';
 
 /** Half as wide as the roll is, in pixels. */
@@ -66,9 +66,8 @@ export function ClipRoll({ clip, left, y, height, until, pxPerTick, selected, na
         const lane = roll.closest('.arrangement-lane')!;
         const tickAt = (clientX: number) => (clientX - lane.getBoundingClientRect().left) / pxPerTick;
         const held = end - tickAt(event.clientX);
-        const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
+        const tb = timebase(arrangement);
         const context = useEditingContextStore.getState();
-        const gridUnitTicks = gridTicks(context.gridUnit, ticksPerBeat, ticksPerBar, pxPerTick);
         dragEdit(event, {
             label: 'Repeat clip',
             on: 'arrangement',
@@ -78,7 +77,7 @@ export function ClipRoll({ clip, left, y, height, until, pxPerTick, selected, na
                 const free = hand.ctrlKey || hand.metaKey;
                 const seam = seamNear(clip, rawTick);
                 if (!free && Math.abs(seam - rawTick) * pxPerTick < SEAM_PULL_PX) return to(clip, seam);
-                return to(clip, Math.round(snapTimeline({ rawTick, gridUnitTicks, pxPerTick, mode: context.snapMode, invert: free }).tick));
+                return to(clip, Math.round(snapTimeline({ rawTick, ...gridAt(tb, context.gridUnit, rawTick, pxPerTick), pxPerTick, mode: context.snapMode, invert: free }).tick));
             },
             end: ({ dragged, kept }) => {
                 show(false);

@@ -13,13 +13,14 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { Hint, IconClose } from '@openjammer/oj-ui';
 import { announce } from '../../a11y/announce';
 import { HINTS } from '../../hints';
+import { timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, MidiSource } from '../../song/types';
 import { copyNotes, drawNotes, eraseNotes, moveNotes, noteDragFloor, resizeNotes, setVelocity, splitNotes, transposeNotes } from '../../song/ops';
 import { clipName } from '../../song/clipName';
 import { useInk } from '../../song/ink';
 import { heardOf, roundAt, roundsOf, tickInSource } from '../../song/rounds';
 import { copySelection, cutSelection, paste } from '../../song/editingActions';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneViewStore';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
@@ -100,7 +101,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const [walkedTo, setWalkedTo] = useState<string | null>(null);
 
     const ppq = arrangement.ppq ?? 960;
-    const ticksPerBar = ppq * (arrangement.timeSignature?.[0] ?? 4);
+    const tb = useMemo(() => timebase(arrangement), [arrangement]);
     const rounds = useMemo(() => roundsOf(clip), [clip]);
     const clipEnd = clip.startTick + clip.lengthTick;
     const strip = Math.max(0, height - top - row * (pitches.hi - pitches.lo + 1));
@@ -118,7 +119,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const shown = drawn.filter((item) => item.tick < visibleEndTick && item.endTick > visibleStartTick && item.note.pitch > pitches.lo - 1 && item.note.pitch < pitches.hi + 1);
 
     // ── Where a hand is ─────────────────────────────────────────────────────
-    const grid = gridTicks(gridUnit, ppq, ticksPerBar, pxPerTick);
+    const { gridUnitTicks: grid } = gridAt(tb, gridUnit, clip.startTick, pxPerTick);
     const cell = grid ?? ppq / 4;
     const placeOf = (event: Pick<PointerEvent, 'clientX' | 'clientY'>) => {
         const box = fieldRef.current!.getBoundingClientRect();
@@ -128,7 +129,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const pitchOf = (y: number) => Math.max(0, Math.min(127, Math.ceil(pitches.hi - y / row)));
     const snap = (tick: number, without: ReadonlySet<string> | null = null, invert = false) => {
         const anchors = [clip.startTick, clipEnd, ...drawn.filter((item) => !without?.has(item.note.id)).flatMap((item) => [item.tick, item.endTick])];
-        const result = snapTimeline({ rawTick: tick, gridUnitTicks: grid, anchorTicks: anchors, pxPerTick, mode: snapMode, invert });
+        const result = snapTimeline({ rawTick: tick, ...gridAt(tb, gridUnit, tick, pxPerTick), anchorTicks: anchors, pxPerTick, mode: snapMode, invert });
         useEditingContextStore.getState().setSnapIndicatorTick(result.indicatorTick);
         return Math.round(result.tick);
     };
@@ -136,7 +137,8 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const cellOf = ({ x, y }: { x: number; y: number }, long = drums ? cell : drawLength ?? cell) => {
         const tick = tickOf(x);
         const round = roundAt(clip, Math.min(tick, clipEnd - 1));
-        const from = snapMode === 'magnetic' && grid ? Math.max(round.from, Math.round(Math.floor(tick / grid) * grid)) : Math.round(tick);
+        const { gridUnitTicks: square, relativeOffsetTick: bar } = gridAt(tb, gridUnit, tick, pxPerTick);
+        const from = snapMode === 'magnetic' && square ? Math.max(round.from, Math.round(bar + Math.floor((tick - bar) / square) * square)) : Math.round(tick);
         const pitch = held ? toKey(pitchOf(y), held) : pitchOf(y);
         const next = drawn.reduce((least, item) => (item.note.pitch === pitch && item.tick > from ? Math.min(least, item.tick) : least), round.to);
         return { tick: from, endTick: Math.min(next, Math.round(from + long)), pitch };

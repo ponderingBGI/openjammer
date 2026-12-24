@@ -12,7 +12,7 @@ import { useBindingSet } from '../../keymap/useKeymap';
 import { editPoint } from '../../song/editingActions';
 import { timebase } from '../../song/time';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { keysOf } from '../../store/keybindingsStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { openAsk } from '../Ask/openAsk';
@@ -52,9 +52,8 @@ function ticksAt(thing: HTMLElement, clientX: number): number[] {
     const { gridUnit, snapMode, viewports: { arrangement: { pxPerTick } } } = useEditingContextStore.getState();
     const lane = thing.closest('.arrangement-lane');
     if (!arrangement || !lane) return [];
-    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
     const rawTick = (clientX - lane.getBoundingClientRect().left) / pxPerTick;
-    const { tick } = snapTimeline({ rawTick, gridUnitTicks: gridTicks(gridUnit, ticksPerBeat, ticksPerBar, pxPerTick), anchorTicks: [], pxPerTick, mode: snapMode });
+    const { tick } = snapTimeline({ rawTick, ...gridAt(timebase(arrangement), gridUnit, rawTick, pxPerTick), anchorTicks: [], pxPerTick, mode: snapMode });
     return [Math.round(tick), Math.round(rawTick)];
 }
 

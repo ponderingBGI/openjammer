@@ -10,15 +10,15 @@
  * bars the notes are in.
  */
 
-import { applyVerbs, type Verb } from '../../song/verbs';
+import { applyVerb, applyVerbs, type Verb } from '../../song/verbs';
 import { plainName } from '../../song/goTo';
 import { addSection, drawNotes, writtenOut } from '../../song/ops';
 import { sectionSpans } from '../../song/sections';
 import { tickInSource } from '../../song/rounds';
-import { arrangementLengthTicks, barStart, barToTick, timebase, type Timebase } from '../../song/time';
+import { arrangementLengthTicks, barEnd, barOf, barStart, barToTick, meterAt, timebase, type Timebase } from '../../song/time';
 import { linePoints, tempoLine } from '../../song/tempoChanges';
 import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
-import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationLane } from '../../song/types';
+import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationLane, SongMeter } from '../../song/types';
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
 import { DRUM_KITS } from '../../core/recorded';
@@ -54,6 +54,7 @@ export const MUSIC_LINES = [
     'tempo <bpm>',
     'tempo <bar.beat>=<bpm> <bar.beat>=<bpm> ... [steps]',
     'meter <beats>/<unit>',
+    'meter <bar>=<beats>/<unit> <bar>=<beats>/<unit> ...   (bars counted in the meters before them)',
     'loop <first bar> <last bar>',
     'loop off',
     'section <first bar> <last bar> <Name>',
@@ -94,7 +95,7 @@ export type MusicOp =
     | { op: 'clear'; track: string; from?: number; to?: number }
     | { op: 'tempo'; bpm: number }
     | { op: 'tempos'; steps: boolean; points: Placed[] }
-    | { op: 'meter'; meter: [number, number] }
+    | { op: 'meters'; points: { bar: number; meter: [number, number] }[] }
     | { op: 'loop'; bars: [number, number] | null }
     | { op: 'play'; bar?: number }
     | { op: 'stop' }
@@ -235,8 +236,12 @@ export function parseMusic(line: string): MusicOp | string {
             return typeof points === 'string' ? points : points.every(({ value }) => isTempo(value)) ? { op: 'tempos', steps, points } : wrong;
         }
         case 'meter': {
-            const meter = /^(\d{1,2})\/(1|2|4|8|16|32)$/.exec(words.join(''));
-            return meter && Number(meter[1]) > 0 ? { op, meter: [Number(meter[1]), Number(meter[2])] } : 'meter is like 3/4 or 6/8';
+            const points = (words.length > 1 || words[0]?.includes('=') ? words : [`1=${words[0]}`]).flatMap((word) => {
+                const [, at, beats, unit] = /^(\d{1,4})=(\d{1,2})\/(1|2|4|8|16|32)$/.exec(word) ?? [];
+                return Number(at) > 0 && Number(beats) > 0 ? [{ bar: Number(at), meter: [Number(beats), Number(unit)] as [number, number] }] : [];
+            });
+            const rises = points.every(({ bar }, i) => (i ? bar > points[i - 1]!.bar : bar === 1));
+            return points.length === Math.max(1, words.length) && rises ? { op: 'meters', points } : 'meter is like 3/4 or 6/8 for the whole song, or bars and meters from bar 1 on: meter 1=4/4 9=7/8 10=4/4 has one bar of 7/8';
         }
         case 'loop': {
             if (words.length === 1 && words[0] === 'off') return { op, bars: null };
@@ -417,9 +422,16 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 put({ kind: 'setTempos', tempos: op.steps ? points : tempoLine(points) });
                 break;
             }
-            case 'meter':
-                if (op.meter.join('/') !== (now.timeSignature ?? [4, 4]).join('/')) put({ kind: 'setTimeSignature', timeSignature: op.meter });
+            case 'meters': {
+                const meters: SongMeter[] = [];
+                // Each bar is counted in the meters before it.
+                for (const { bar, meter: [beats, unit] } of op.points) {
+                    const [first] = meters;
+                    meters.push({ tick: first ? barToTick(timebase({ ...now, timeSignature: [first.beats, first.unit], meters }), bar) : 0, beats, unit });
+                }
+                if (meterLine(timebase(applyVerb(now, { kind: 'setMeters', meters }).next)) !== meterLine(tb)) put({ kind: 'setMeters', meters });
                 break;
+            }
             case 'track': {
                 const there = find(op.id);
                 if (there?.ref === op.to) {
@@ -552,7 +564,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         }
     }
     const tb = timebase(now);
-    for (const [id, end] of written) plan.said.push(`${id} is written up to the end of bar ${Math.ceil(end / tb.ticksPerBar)}.`);
+    for (const [id, end] of written) plan.said.push(`${id} is written up to the end of bar ${barOf(tb, end - 1)}.`);
     return plan;
 
     /** A new last track that plays `ref`, called what `word` says. Its id is free. */
@@ -628,15 +640,15 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
     }
 }
 
-const barEnd = (tb: Timebase, tick: number) => Math.ceil(tick / tb.ticksPerBar) * tb.ticksPerBar;
-
 /** The notes of a line on the timeline, one after another, as often as it says. */
 function laidOut(tb: Timebase, op: Extract<MusicOp, { op: 'notes' }>): { notes: ArrangementNote[]; start: number; end: number } {
-    const start = barToTick(tb, op.bar) + (op.beat - 1) * tb.ticksPerBeat;
+    const line = barToTick(tb, op.bar);
+    const { ticksPerBeat } = meterAt(tb, line);
+    const start = line + (op.beat - 1) * ticksPerBeat;
     const notes: ArrangementNote[] = [];
     // Counted in beats and rounded once, so that thirds of a beat do not drift.
     let beats = 0;
-    const tickAt = (at: number) => Math.round(start + at * tb.ticksPerBeat);
+    const tickAt = (at: number) => Math.round(start + at * ticksPerBeat);
     for (let time = 0; time < op.times && notes.length <= MOST_NOTES; time++) {
         for (const { keys, beats: long, vel } of op.struck) {
             const tick = tickAt(beats);
@@ -671,7 +683,13 @@ function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: 
     return verbs;
 }
 
-const tickOf = (tb: Timebase, { bar, beat }: Placed) => Math.round(barToTick(tb, bar) + (beat - 1) * tb.ticksPerBeat);
+const tickOf = (tb: Timebase, { bar, beat }: Placed) => {
+    const line = barToTick(tb, bar);
+    return Math.round(line + (beat - 1) * meterAt(tb, line).ticksPerBeat);
+};
+
+/** The meters of the song in the line that writes them. */
+const meterLine = ({ meters }: Timebase): string => `meter ${meters.map(({ bar, beatsPerBar, unit }) => `${meters.length > 1 ? `${bar}=` : ''}${beatsPerBar}/${unit}`).join(' ')}`;
 
 const short = (value: number) => String(Math.round(value * 1000) / 1000);
 
@@ -679,11 +697,10 @@ const short = (value: number) => String(Math.round(value * 1000) / 1000);
 export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: string) => string | undefined): string {
     const tb = timebase(song);
     const lines = [song.tempos ? `tempo ${linePoints(song.tempos).map(({ tick, bpm }) => `${placeOf(tb, tick)}=${short(bpm)}`).join(' ')}` : `tempo ${short(song.tempoBpm)}`];
-    const meter = (song.timeSignature ?? [4, 4]).join('/');
-    if (meter !== '4/4') lines.push(`meter ${meter}`);
+    if (meterLine(tb) !== 'meter 4/4') lines.push(meterLine(tb));
     const loop = song.locations?.find((location) => location.kind === 'loop' && location.endTick !== undefined);
-    if (loop && looping) lines.push(`loop ${Math.floor(loop.startTick / tb.ticksPerBar) + 1} ${Math.ceil(loop.endTick! / tb.ticksPerBar)}`);
-    for (const { location, fromTick, toTick } of sectionSpans(song.locations ?? [], arrangementLengthTicks(song))) lines.push(`section ${Math.floor(fromTick / tb.ticksPerBar) + 1} ${Math.ceil(toTick / tb.ticksPerBar)} ${location.name}`);
+    if (loop && looping) lines.push(`loop ${barOf(tb, loop.startTick)} ${barOf(tb, loop.endTick! - 1)}`);
+    for (const { location, fromTick, toTick } of sectionSpans(song.locations ?? [], arrangementLengthTicks(song))) lines.push(`section ${barOf(tb, fromTick)} ${barOf(tb, toTick - 1)} ${location.name}`);
     for (const track of song.tracks) {
         const id = songId(nameOf(track));
         lines.push(`track ${id} -> ${track.ref}${track.name && track.name.toLowerCase() !== id.toLowerCase() ? ` # ${track.name}` : ''}${track.mute ? ' # muted' : ''}`);
@@ -733,7 +750,7 @@ export const printHeld = (tb: Timebase, id: string, held: Held, kind: string | u
 export function printChosen(song: Arrangement, chosen: ChosenInSong, kindOf: (node: string) => string | undefined): string {
     const tb = timebase(song);
     const bars = (from: number, to: number) => {
-        const [first, last] = [Math.floor(from / tb.ticksPerBar) + 1, Math.max(1, Math.ceil(to / tb.ticksPerBar))];
+        const [first, last] = [barOf(tb, from), barOf(tb, Math.max(0, to - 1))];
         return last > first ? `bars ${first} to ${last}` : `bar ${first}`;
     };
     return heldOf(song, chosen)
@@ -747,8 +764,8 @@ export function printChosen(song: Arrangement, chosen: ChosenInSong, kindOf: (no
 }
 
 const placeOf = (tb: Timebase, tick: number) => {
-    const beat = (tick % tb.ticksPerBar) / tb.ticksPerBeat + 1;
-    return `${Math.floor(tick / tb.ticksPerBar) + 1}${beat === 1 ? '' : `.${short(beat)}`}`;
+    const beat = (tick - barStart(tb, tick)) / meterAt(tb, tick).ticksPerBeat + 1;
+    return `${barOf(tb, tick)}${beat === 1 ? '' : `.${short(beat)}`}`;
 };
 
 interface Chord {
@@ -788,14 +805,15 @@ interface Part {
 
 /** A voice in parts: whole bars that come again are told once. */
 function partsOf(tb: Timebase, voice: readonly Chord[]): Part[] {
-    const barOf = (tick: number) => Math.floor(tick / tb.ticksPerBar);
     const bars = new Map<number, Chord[]>();
-    for (const chord of voice) bars.set(barOf(chord.tick), [...(bars.get(barOf(chord.tick)) ?? []), chord]);
-    const last = barOf(voice.at(-1)!.tick);
+    for (const chord of voice) bars.set(barOf(tb, chord.tick), [...(bars.get(barOf(tb, chord.tick)) ?? []), chord]);
+    const last = barOf(tb, voice.at(-1)!.tick);
     const span = (from: number, count: number) => Array.from({ length: count }, (_, i) => bars.get(from + i) ?? []).flat();
     const looks = (from: number, count: number) => {
-        const start = from * tb.ticksPerBar;
-        return span(from, count).map(({ tick, end, keys, vel }) => `${tick - start} ${end - start} ${keys} ${vel}`).join();
+        const start = barToTick(tb, from);
+        const heard = span(from, count).map(({ tick, end, keys, vel }) => `${tick - start} ${end - start} ${keys} ${vel}`).join();
+        // The same notes in a longer bar are not the same again.
+        return heard && `${barToTick(tb, from + count) - start}: ${heard}`;
     };
     const parts: Part[] = [];
     let once: Chord[] = [];
@@ -803,12 +821,12 @@ function partsOf(tb: Timebase, voice: readonly Chord[]): Part[] {
         if (once.length) parts.push({ tick: once[0]!.tick, end: once.at(-1)!.end, times: 1, chords: once });
         once = [];
     };
-    for (let bar = barOf(voice[0]!.tick); bar <= last; ) {
+    for (let bar = barOf(tb, voice[0]!.tick); bar <= last; ) {
         let [long, times] = [0, 0];
         for (const count of REPEATS) {
             const one = looks(bar, count);
             const chords = span(bar, count);
-            if (!one || chords.at(-1)!.end > (bar + count) * tb.ticksPerBar) continue;
+            if (!one || chords.at(-1)!.end > barToTick(tb, bar + count)) continue;
             let again = 1;
             while (looks(bar + again * count, count) === one) again++;
             if (again > 1 && again * count > long * times) [long, times] = [count, again];
@@ -818,7 +836,7 @@ function partsOf(tb: Timebase, voice: readonly Chord[]): Part[] {
             continue;
         }
         flush();
-        parts.push({ tick: bar * tb.ticksPerBar, end: (bar + long) * tb.ticksPerBar, times, chords: span(bar, long) });
+        parts.push({ tick: barToTick(tb, bar), end: barToTick(tb, bar + long), times, chords: span(bar, long) });
         bar += long * times;
     }
     flush();
@@ -827,10 +845,11 @@ function partsOf(tb: Timebase, voice: readonly Chord[]): Part[] {
 
 function printChords(tb: Timebase, chords: readonly Chord[], from: number, to: number, keyName: (key: number) => string): string {
     const words: string[] = [];
+    const { ticksPerBeat } = meterAt(tb, from);
     let at = from;
     let long = '1';
     const word = (what: string, ticks: number, vel: number) => {
-        const beats = short(ticks / tb.ticksPerBeat);
+        const beats = short(ticks / ticksPerBeat);
         words.push(`${what}${beats === long ? '' : `:${beats}`}${vel === PLAIN ? '' : `!${vel}`}`);
         long = beats;
     };

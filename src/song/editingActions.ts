@@ -1,13 +1,13 @@
 import { useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
-import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
+import { gridAt, useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { removeTracks } from './groups';
 import { closeLoop } from './loopInk';
 import { again, carried, lanesDown, movedBy, silenced, type Stretch } from './stretch';
 import { deleteRange, deleteTime, duplicateClips, insertTime, nudge, pasteCutBuffer, splitAt, splitRange } from './ops';
 import { buildTempoMap, sampleToTick } from './tempoMap';
-import { arrangementLengthTicks, timebase } from './time';
+import { arrangementLengthTicks, barsOn, meterAt, timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
 import { applyVerbs, type Verb } from './verbs';
 
@@ -103,8 +103,7 @@ export function paste(options: { atTick?: number; times?: number; notes?: boolea
         && playOriginTick >= originTick && playOriginTick <= originTick + durationTick;
     const position = Math.max(0, Math.round(options.atTick ?? (there ? originTick : options.notes ? playheadTick : playOriginTick)));
     const count = clipboard.notePasteAttempt(position) + Number(there && taken.stays);
-    const tb = timebase(arrangement);
-    const grid = gridTicks(editing.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, editing.viewports.arrangement.pxPerTick, true) ?? 1;
+    const grid = gridAt(timebase(arrangement), editing.gridUnit, position, editing.viewports.arrangement.pxPerTick, true).gridUnitTicks ?? 1;
     const spacingTick = options.notes ? Math.ceil(clipboard.buffer.durationTick / grid) * grid : clipboard.buffer.durationTick;
     const result = pasteCutBuffer(arrangement, clipboard.buffer, {
         atTick: position,
@@ -157,7 +156,7 @@ export function makeRoom(): boolean {
     const { arrangement, apply } = useArrangementStore.getState();
     if (!arrangement) return false;
     const at = Math.round(editPoint());
-    const [from, to] = chosenTime() ?? [at, at + timebase(arrangement).ticksPerBar];
+    const [from, to] = chosenTime() ?? [at, at + meterAt(timebase(arrangement), at).ticksPerBar];
     apply(shiftSong(arrangement, from, to - from));
     return true;
 }
@@ -252,10 +251,12 @@ export const moveChosenDown = (lanes: 1 | -1): boolean => moveChosen(0, lanes);
 export function nudgeChosen(way: 1 | -1, step: 'grid' | 'fine' | 'bar'): boolean {
     const { arrangement } = useArrangementStore.getState();
     if (!arrangement) return true;
-    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
+    const tb = timebase(arrangement);
     const { gridUnit, viewports } = useEditingContextStore.getState();
-    const grid = gridTicks(gridUnit, ticksPerBeat, ticksPerBar, viewports.arrangement.pxPerTick, true) ?? 1;
-    return moveChosen(way * (step === 'bar' ? ticksPerBar : step === 'fine' ? Math.max(1, Math.round(grid / 16)) : grid), 0);
+    const from = chosenTime()?.[0] ?? 0;
+    if (step === 'bar') return moveChosen(barsOn(tb, from, way) - from, 0);
+    const grid = gridAt(tb, gridUnit, from, viewports.arrangement.pxPerTick, true).gridUnitTicks ?? 1;
+    return moveChosen(way * (step === 'fine' ? Math.max(1, Math.round(grid / 16)) : grid), 0);
 }
 
 /** The tracks that are chosen, in the order of the song. */
@@ -280,8 +281,9 @@ export function chosenSounds(): Array<ArrangementClip & { id: string }> {
 export function fadeSelection(edge: 'in' | 'out'): void {
     const { arrangement, apply } = useArrangementStore.getState();
     if (!arrangement) return;
-    const bar = timebase(arrangement).ticksPerBar;
-    apply(chosenSounds().map(({ id, lengthTick, fadeIn, fadeOut }) => {
+    const tb = timebase(arrangement);
+    apply(chosenSounds().map(({ id, startTick, lengthTick, fadeIn, fadeOut }) => {
+        const bar = meterAt(tb, startTick).ticksPerBar;
         const [was, other] = edge === 'in' ? [fadeIn, fadeOut] : [fadeOut, fadeIn];
         return { kind: 'setClipFade' as const, clipId: id, edge, fade: { ...was, lengthTick: Math.min(bar, Math.round(lengthTick / 2), lengthTick - (other?.lengthTick ?? 0)) } };
     }));
@@ -296,9 +298,9 @@ export function duplicateStep(): number {
     const clips = chosenClips();
     if (!arrangement || !clips.length) return 0;
     const { gridUnit, viewports } = useEditingContextStore.getState();
-    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
-    const length = Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)) - Math.min(...clips.map((clip) => clip.startTick));
-    return stepBehind(length, gridTicks(gridUnit, ticksPerBeat, ticksPerBar, viewports.arrangement.pxPerTick, true) ?? 1);
+    const from = Math.min(...clips.map((clip) => clip.startTick));
+    const length = Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)) - from;
+    return stepBehind(length, gridAt(timebase(arrangement), gridUnit, from, viewports.arrangement.pxPerTick, true).gridUnitTicks ?? 1);
 }
 
 /** Another of the chosen clips, or of the stretch of time that is chosen, right behind them. */
