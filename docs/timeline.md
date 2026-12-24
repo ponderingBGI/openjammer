@@ -294,8 +294,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **A song comes along.** A song that a Player played while something was played to it goes into the
   song with that, on a track of its own, from the beat it came in on (`src/core/songsAlong.ts`): the
   next Play has both, from the timeline, and so has the export. Stopped with its own button it ends
-  there; stopped with the transport it lies there to its end. Only what ran at the song's own tempo,
-  and not what went through a Decks. It is a step of undo of its own.
+  there; stopped with the transport it lies there to its end. The clip follows the song's tempo,
+  whatever it was then. Through a Decks a song lies there while its row was heard, with a fade where
+  the row came or went (the change of the lows is not in it), and a loop is one clip that goes round. It is a step of undo of its own.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
 - **Press it, or press `Enter`, and it is a clip.** One step of undo.
