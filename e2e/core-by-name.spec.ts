@@ -312,6 +312,8 @@ test('what is recorded goes into the track of the instrument the keyboard plays,
     await page.waitForTimeout(2_300);
     for (const key of ['KeyZ', 'KeyV']) await page.keyboard.press(key, { delay: 250 });
     await page.keyboard.press('Escape');
+    // Seen while it is played, before the take is over.
+    await expect(page.locator('.arrangement-record-ghost > span')).toHaveCount(2);
     await byName(page, 'stop');
     await expect(all).toHaveCount(2);
     const heights = await all.evaluateAll((found) => found.map((clip) => Math.round(clip.getBoundingClientRect().y)));

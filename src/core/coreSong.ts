@@ -78,7 +78,6 @@ import { useCoreRuntime } from './coreRuntime';
 import { EditLog, setSongQueue } from './coreSongQueue';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
-import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { asSample } from './playerSongs';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
@@ -2177,15 +2176,9 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             const state = store.getState();
             if (!on && state.isRecording) {
                 // The transport stopped, here or elsewhere: the take is the engine's to finish.
-                store.setState({ isRecording: false, recordStartTick: null, ghostNotes: [], recordingBindings: [] });
+                store.setState({ isRecording: false, recordStartTick: null, ghostNotes: [] });
             } else if (on && !state.isRecording && state.arrangement) {
-                const tick = state.currentTick();
-                const bindings = state.armedTrackIds.map((trackId) => {
-                    const track = state.arrangement!.tracks.find((item) => (item.id ?? item.ref) === trackId);
-                    const kind = track ? trackRecordKind(state.arrangement!, track) : 'midi';
-                    return { trackId, ref: trackId, node: -1, kind, inputLabel: kind === 'audio' ? 'Audio input' : 'MIDI' };
-                });
-                store.setState({ isRecording: true, recordStartTick: tick, recordingBindings: bindings });
+                store.setState({ isRecording: true, recordStartTick: state.currentTick() });
             }
         }),
         session.on('song', (op) => {

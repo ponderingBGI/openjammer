@@ -558,7 +558,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * `--timeline-automation-line` would have satisfied the naming law alone but
  * only reaches 3.07 even at full opacity, which is the same razor margin again.
  */
-.arrangement-record-ghost > span { position: absolute; width: 8px; height: 3px; border-radius: 1px; background: var(--accent-two-ink); opacity: .8; }
+.arrangement-record-ghost > span { position: absolute; height: 3px; border-radius: 1px; background: var(--accent-two-ink); opacity: .8; }
 
 /* ── Clips ───────────────────────────────────────────────────────────────────
  * A clip is a card on the page: 6px radius, a wash of its track's tint over the

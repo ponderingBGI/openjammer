@@ -107,14 +107,14 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const isRecording = useArrangementStore((state) => state.isRecording);
     const recordStartTick = useArrangementStore((state) => state.recordStartTick);
     const ghostNotes = useArrangementStore((state) => state.ghostNotes);
-    const binding = useArrangementStore((state) => state.recordingBindings.find((item) => item.trackId === trackId));
+    const taken = useMemo(() => ghostNotes.filter((note) => note.trackId === trackId), [ghostNotes, trackId]);
     const sourceNotes = useMemo(() => track.clips.flatMap((clip) => {
         const source = arrangement.sources?.[clip.sourceId];
         return source?.kind === 'midi' ? source.notes : [];
     }), [arrangement.sources, track.clips]);
     const phrase = useInk((state) => shownPhrase(state, track.ref));
     const shares = useShares(track, arrangement.sources, phrase, timebase(arrangement));
-    const drawn = phrase ? [...sourceNotes, ...phrase.notes] : sourceNotes;
+    const drawn = phrase || taken.length ? [...sourceNotes, ...(phrase?.notes ?? []), ...taken] : sourceNotes;
     const min = drawn.reduce((value, note) => Math.min(value, note.pitch), Infinity);
     const max = drawn.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
     const range = rememberedRange ? growPitchRange(rememberedRange, min, max) : initialPitchRange(min, max);
@@ -232,7 +232,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                 })}
                 {blank && <EmptyTimeline lane={lane} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} />}
                 {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} pitches={pitches} above={above} below={below} inside={at > 0} sight={sight} share={shares.get(INK)} />}
-                {isRecording && armed && binding && recordStartTick !== null && <RecordGhost node={binding.node} startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={ghostNotes} pitchRange={pitches} above={above} below={below} />}
+                {isRecording && armed && recordStartTick !== null && <RecordGhost startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={taken} pitchRange={pitches} above={above} below={below} />}
                 {!blank && !at && (!group || Boolean(folded)) && <MarkedPart arrangement={arrangement} track={track} pxPerTick={pxPerTick} laneHeight={laneHeight} shares={shares} faulted={faulted} />}
             </div>
             {takesHeight > 0 && <TakesView arrangement={arrangement} track={track} pxPerTick={pxPerTick} sight={sight} />}

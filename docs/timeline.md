@@ -976,7 +976,7 @@ each note on the beat of its own frame, through the transport's tempo map, and m
 pass (to stop, pause, `record off`, the punch end, or a loop wrap) a `Take N`: a MIDI
 source and a clip, which arrives as `took <track> <clip> <source>` and is one step of
 undo here. A pass over earlier clips gets the next `layer`, and the highest layer is the
-one heard where it lies. While recording, an armed track does not play its own notes
+one heard where it lies. Its notes are drawn as they are played (`src/song/takenNotes.ts`). While recording, an armed track does not play its own notes
 inside the punch. Every note is also a line of a journal beside the song
 (`<patch>.song.take`), flushed to the disk off the audio thread, so a take survives the
 engine being killed: the next start makes it into the song and says so. The click is an
