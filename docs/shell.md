@@ -181,12 +181,13 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
-  chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen
-  card to "rename". It is done at once, and no AI is asked.
+  "play", "metronome", "90 bpm", "half time", "3/4", "mute drums", "solo bass", "marker", "import",
+  "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "mute", "fade in" and "fade out", a chosen card to "rename". It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
   hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
 - **The chosen cards become one** (`Ctrl+G`, or "group"), and a group its cards again (`Ctrl+Shift+G`).
+- **What undo or redo brings to the canvas is chosen**, as what was just made is: the next key is about it.
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
