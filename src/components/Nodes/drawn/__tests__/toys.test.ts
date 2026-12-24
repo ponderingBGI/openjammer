@@ -9,7 +9,7 @@ const kind = (id: string, inputs: KindPort[] = [], out: KindPort[] = []) => ({ i
 const numbers = (values: Record<string, number>) => Object.entries(values).map(([name, value]) => port(name, { default: value }));
 
 const KINDS = [
-    ...['keys.in', 'audio.drums', 'audio.sampler', 'audio.in', 'audio.looper', 'audio.out'].map((id) => kind(id)),
+    ...['keys.in', 'audio.drums', 'audio.sampler', 'audio.in', 'audio.looper', 'audio.organ', 'instrument.organ', 'audio.out'].map((id) => kind(id)),
     kind('audio.poly', numbers({ attack: 0.01, release: 0.2, level: 0.8 })),
     kind('audio.voice', numbers({ attack: 0.01, decay: 0.1, sustain: 0.7, release: 0.2, level: 0.8, family: 0 })),
     kind('audio.filter', numbers({ cutoff: 1000, resonance: 0.7, mode: 0 })),
