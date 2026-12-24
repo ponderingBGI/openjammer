@@ -1,8 +1,8 @@
 /**
  * The second engine in a page, seen from the main thread (plan step A13,
  * step 7): it renders the song to a file in a worker (`ojEngineWorker.ts`)
- * while the page plays on. The same worker decodes the song's sounds for
- * the engine that plays (`webDecode.ts`).
+ * while the page plays on. The sounds the
+ * song names are decoded there too (`soundFiles.ts`).
  *
  * A render is given what the page plays: the patch and the song as the
  * engine on the audio thread holds them, and the bytes they name from the
@@ -14,6 +14,7 @@
 
 import { renderLine, type RenderAsk, type RenderFollow } from '../coreRender';
 import type { Rendered } from '../coreRenderNews';
+import type { SoundFilesModule } from './soundFiles';
 import { namedBlobs } from './webBlobs';
 import { insidesText } from './webLog';
 import { makeWorker, type WorkerMaker } from './webDecode';
@@ -24,6 +25,8 @@ import type { RenderJob, RenderNews } from './webRenderJob';
 interface RenderSource {
     /** The engine's module: kept here, each worker gets a copy. */
     engine: ArrayBuffer;
+    /** Brings what reads sound files: asked for when the render has any. */
+    files: SoundFilesModule;
     kinds: WebKind[];
     /** The patch, the song and the project's own kinds the page plays now; rejects, with why, when the engine stopped. */
     snapshot(): Promise<{ patch: string; song: string; own?: string }>;
@@ -153,10 +156,19 @@ export function renderInPage(ask: RenderAsk, name: string, follow: RenderFollow 
             if (ended) return;
             if (bytes) blobs[hash] = bytes.slice();
         }
+        let files: ArrayBuffer | undefined;
+        if (Object.keys(blobs).length) {
+            try {
+                files = (await from.files()).slice(0);
+            } catch (error) {
+                return fail(`What reads the song’s sounds could not be loaded: ${error instanceof Error ? error.message : String(error)}`);
+            }
+            if (ended) return;
+        }
         const kinds = from.kinds.map((kind) => (kind.module ? { ...kind, module: kind.module.slice(0) } : kind));
         const job: RenderJob = { kinds, own, patch, song, blobs, request: pageRenderLine(ask) };
         const engine = from.engine.slice(0);
-        const transfer: Transferable[] = [engine, ...Object.values(blobs).map((b) => b.buffer), ...kinds.flatMap((k) => (k.module ? [k.module] : []))];
+        const transfer: Transferable[] = [engine, ...(files ? [files] : []), ...Object.values(blobs).map((b) => b.buffer), ...kinds.flatMap((k) => (k.module ? [k.module] : []))];
 
         let file = new Blob([]);
         let rate = ask.rate ?? 48000;
@@ -201,7 +213,7 @@ export function renderInPage(ask: RenderAsk, name: string, follow: RenderFollow 
                 }
             }
         };
-        worker.postMessage({ type: 'render', engine, job }, transfer);
+        worker.postMessage({ type: 'render', engine, files, job }, transfer);
     })().catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)));
 
     return {

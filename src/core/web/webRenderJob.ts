@@ -13,6 +13,7 @@
  */
 
 import { readPhoto } from './pictureEngine';
+import type { SoundFiles } from './soundFiles';
 import { WebEngine, reasons, type WebKind } from './webEngine';
 
 /** What a render is made of. */
@@ -55,9 +56,9 @@ function notesOf(told: string, notes: string[]): void {
 /**
  * Render a job in a fresh engine, saying each step to `post`. Never throws:
  * what goes wrong is the `failed` news. Pieces are posted with their buffer
- * to transfer.
+ * to transfer. `files` reads the sounds: a job with no blobs needs none.
  */
-export async function runRender(engine: WebEngine, job: RenderJob, post: (news: RenderNews, transfer?: Transferable[]) => void, now: () => number = Date.now): Promise<void> {
+export async function runRender(engine: WebEngine, files: SoundFiles | null, job: RenderJob, post: (news: RenderNews, transfer?: Transferable[]) => void, now: () => number = Date.now): Promise<void> {
     const notes: string[] = [];
     const fail = (why: string) => post({ type: 'failed', why, notes });
     // A kind the page cannot run is silent here as it is when the page plays.
@@ -80,15 +81,15 @@ export async function runRender(engine: WebEngine, job: RenderJob, post: (news: 
             continue;
         }
         if (what === 'wave') {
-            if (bytes) for (const { news } of engine.readSong(hash!, bytes)) engine.giveSong(hash!, news);
+            if (bytes && files) for (const { news } of files.readSong(hash!, bytes)) engine.giveSong(hash!, news);
             else engine.giveSong(hash!, { why: 'this page does not hold its bytes' });
             continue;
         }
-        if (!bytes) {
+        if (!bytes || !files) {
             engine.unplayable(hash!, 'this page does not hold its bytes');
             continue;
         }
-        const decoded = engine.decode(hash!, bytes);
+        const decoded = files.decode(hash!, bytes);
         if ('why' in decoded) {
             engine.unplayable(hash!, decoded.why);
             continue;

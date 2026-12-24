@@ -25,12 +25,12 @@ class FakeWorker {
     }
 }
 
-function reader(held = [A, B, C]) {
+function reader(held = [A, B, C], files = async () => new ArrayBuffer(4)) {
     const workers: FakeWorker[] = [];
     const given: [string, SongNews][] = [];
     const told: string[] = [];
     const made = new SongReader(
-        new ArrayBuffer(4),
+        files,
         async (hash) => (held.includes(hash) ? new Uint8Array(3) : null),
         (hash, news) => given.push([hash, news]),
         (line) => told.push(line),
@@ -53,7 +53,7 @@ describe('SongReader', () => {
         songs.play([A]);
         await turn();
         expect(workers).toHaveLength(1);
-        expect(workers[0]!.jobs.map(({ hash, play, engine }) => [hash, play, !!engine])).toEqual([[A, true, true]]);
+        expect(workers[0]!.jobs.map(({ hash, play, files }) => [hash, play, !!files])).toEqual([[A, true, true]]);
         const part = { part: new Uint8Array(8) };
         workers[0]!.say(HEAD);
         workers[0]!.say(part);
@@ -62,7 +62,23 @@ describe('SongReader', () => {
         expect(await songs.answer(`wave ${A}`)).toEqual({ text: `wave ${A} frames=9\nok` });
         songs.play([B]);
         await turn();
-        expect(workers[0]!.jobs[1]).toMatchObject({ hash: B, engine: undefined });
+        expect(workers[0]!.jobs[1]).toMatchObject({ hash: B, files: undefined });
+    });
+
+    it('asks for a song again later when what reads files cannot be fetched yet', async () => {
+        let offline = true;
+        const { workers, given, songs } = reader(undefined, async () => {
+            if (offline) throw new Error('no network');
+            return new ArrayBuffer(4);
+        });
+        songs.play([A]);
+        await turn();
+        expect(given).toEqual([[A, { lost: true }]]);
+        expect(workers).toEqual([]);
+        offline = false;
+        songs.play([A]);
+        await turn();
+        expect(workers[0]!.jobs).toHaveLength(1);
     });
 
     it('looks at a song nobody plays, says waved, and gives the engine nothing of it', async () => {

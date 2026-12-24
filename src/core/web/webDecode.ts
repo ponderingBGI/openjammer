@@ -1,11 +1,11 @@
 /**
- * The second engine in a page, seen from the main thread (plan step A13): it
- * decodes the song's sounds, with their peaks, in a worker
- * (`ojEngineWorker.ts`), and the engine that plays on the audio thread is
- * given them decoded. It never decodes there: a long sound would hold up the
- * blocks after it.
+ * The page's workers, seen from the main thread (plan step A13). One decodes
+ * the song's sounds, with their peaks (`ojEngineWorker.ts`, `soundFiles.ts`),
+ * and the engine that plays on the audio thread is given them decoded: a long
+ * sound would hold up the blocks after it there.
  */
 
+import type { SoundFilesModule } from './soundFiles';
 import type { SoundDecoder } from './webBlobs';
 import { reasons, type DecodedSound, type WebKind } from './webEngine';
 import type { Decoded, KindsSaid } from './ojEngineWorker';
@@ -22,7 +22,7 @@ export const makeWorker: WorkerMaker = () => new Worker(new URL('./ojEngineWorke
  * order asked: the engine that plays is given them decoded, and never
  * decodes on the audio thread.
  */
-export function soundDecoder(engine: ArrayBuffer, make: WorkerMaker = makeWorker): { decode: SoundDecoder; close(): void } {
+export function soundDecoder(files: SoundFilesModule, make: WorkerMaker = makeWorker): { decode: SoundDecoder; close(): void } {
     let worker: Worker | null = null;
     let given = false;
     let asked = 0;
@@ -49,7 +49,13 @@ export function soundDecoder(engine: ArrayBuffer, make: WorkerMaker = makeWorker
         return made;
     };
     return {
-        decode(hash, bytes) {
+        async decode(hash, bytes) {
+            let module: ArrayBuffer;
+            try {
+                module = await files();
+            } catch (error) {
+                return { why: `what reads sound files could not be loaded: ${error instanceof Error ? error.message : String(error)}`, absent: true };
+            }
             return new Promise((resolve) => {
                 const id = ++asked;
                 let to: Worker;
@@ -61,9 +67,9 @@ export function soundDecoder(engine: ArrayBuffer, make: WorkerMaker = makeWorker
                 }
                 waiting.set(id, resolve);
                 const copy = bytes.slice();
-                const first = given ? undefined : engine.slice(0);
+                const first = given ? undefined : module.slice(0);
                 given = true;
-                to.postMessage({ type: 'decode', id, hash, bytes: copy, engine: first }, first ? [copy.buffer, first] : [copy.buffer]);
+                to.postMessage({ type: 'decode', id, hash, bytes: copy, files: first }, first ? [copy.buffer, first] : [copy.buffer]);
             });
         },
         close() {

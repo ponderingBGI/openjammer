@@ -15,6 +15,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { writeWav } from '../../coreSamples';
 import { OJ, engineEnv, skipWithoutOj } from '../../__tests__/ojBinary';
 import { loadBundle, type Fetcher, type WebBundle } from '../webAssets';
+import { SoundFiles } from '../soundFiles';
 import { WebEngine } from '../webEngine';
 import { renderInPage, setRenderSource } from '../webRender';
 import { soundDecoder, type WorkerMaker } from '../webDecode';
@@ -97,9 +98,9 @@ function desktop(patch: string, songText: string, blobs: Record<string, Uint8Arr
 
 /** The file the page's worker makes of a job, and what it said. */
 async function page(job: Omit<RenderJob, 'kinds'>): Promise<{ file: Uint8Array; news: RenderNews[] }> {
-    const { engine, kinds } = await bundle();
+    const { engine, files, kinds } = await bundle();
     const news: RenderNews[] = [];
-    await runRender(new WebEngine(engine.slice(0)), { ...job, kinds }, (said) => news.push(said));
+    await runRender(new WebEngine(engine.slice(0)), new SoundFiles(await files()), { ...job, kinds }, (said) => news.push(said));
     const end = news[news.length - 1]!;
     if (end.type !== 'rendered') return { file: new Uint8Array(), news };
     const parts = [end.head, ...news.flatMap((n) => (n.type === 'piece' ? [n.bytes] : [])), end.last];
@@ -122,8 +123,8 @@ const inProcess: WorkerMaker = () => {
         onmessage: null as ((event: MessageEvent) => void) | null,
         onerror: null,
         terminated: false,
-        postMessage(data: { type: string; engine: ArrayBuffer; job: RenderJob }) {
-            setTimeout(() => void runRender(new WebEngine(data.engine), data.job, (news) => setTimeout(() => !worker.terminated && worker.onmessage?.({ data: news } as MessageEvent))));
+        postMessage(data: { type: string; engine: ArrayBuffer; files?: ArrayBuffer; job: RenderJob }) {
+            setTimeout(() => void runRender(new WebEngine(data.engine), data.files ? new SoundFiles(data.files) : null, data.job, (news) => setTimeout(() => !worker.terminated && worker.onmessage?.({ data: news } as MessageEvent))));
         },
         terminate() {
             worker.terminated = true;
@@ -228,22 +229,22 @@ describe.skipIf(skip)('a render in a page', () => {
     });
 
     it('says a sound there is no room for, and renders the rest', async () => {
-        const { engine: module, kinds } = await bundle();
+        const { engine: module, files, kinds } = await bundle();
         const wav = tone();
         const engine = new WebEngine(module);
         engine.giveSound = () => 'why there is no room for it\nrefused';
         const news: RenderNews[] = [];
-        await runRender(engine, { kinds, patch: WHOLE, song: song(sha(wav)), blobs: { [sha(wav)]: wav }, request: 'render song tail=0' }, (one) => news.push(one));
+        await runRender(engine, new SoundFiles(await files()), { kinds, patch: WHOLE, song: song(sha(wav)), blobs: { [sha(wav)]: wav }, request: 'render song tail=0' }, (one) => news.push(one));
         const end = news.at(-1)!;
         expect(end.type).toBe('rendered');
         if (end.type === 'rendered') expect(end.notes.join(' ')).toMatch(/no room for it/);
     });
 
     it('hands the page the file as one Blob, with progress, and stops when cancelled', async () => {
-        const { engine, kinds } = await bundle();
+        const { engine, files, kinds } = await bundle();
         const wav = tone();
         const hash = sha(wav);
-        setRenderSource({ engine, kinds, snapshot: async () => ({ patch: WHOLE, song: song(hash) }), bytes: async (h) => (h === hash ? wav : null) });
+        setRenderSource({ engine, files, kinds, snapshot: async () => ({ patch: WHOLE, song: song(hash) }), bytes: async (h) => (h === hash ? wav : null) });
         try {
             const progress: number[] = [];
             const done = await renderInPage({ length: 'song', tail: 0.5, rate: 48000, bits: '24', format: 'wav' }, 'Test.wav', { onProgress: (f) => progress.push(f) }, inProcess).done;
@@ -269,12 +270,12 @@ describe.skipIf(skip)('a render in a page', () => {
     });
 
     it('gives the render the bytes that only the patch inside a kind names', async () => {
-        const { engine, kinds } = await bundle();
+        const { engine, files, kinds } = await bundle();
         const impulse = tone();
         const hash = sha(impulse);
         const room = { id: 't.room', manifest: 'kind t.room\nin audio stream -> c.audio\nout audio stream <- c.audio\n', inside: `node c audio.convolution impulse=blob:${hash}:hall.wav\n` };
         const patch = 'node tone audio.sine freq=440 level=0.2\nnode r t.room\nnode out audio.out\nwire tone.audio -> r.audio\nwire r.audio -> out.audio\n';
-        setRenderSource({ engine, kinds: [...kinds, room], snapshot: async () => ({ patch, song: '' }), bytes: async (h) => (h === hash ? impulse : null) });
+        setRenderSource({ engine, files, kinds: [...kinds, room], snapshot: async () => ({ patch, song: '' }), bytes: async (h) => (h === hash ? impulse : null) });
         try {
             const done = await renderInPage({ length: 0.5, rate: 48000, bits: '16', format: 'wav' }, 'Room.wav', {}, inProcess).done;
             expect(done.status, JSON.stringify(done)).toBe('rendered');
@@ -286,14 +287,14 @@ describe.skipIf(skip)('a render in a page', () => {
     });
 
     it('decodes a sound off the audio thread, as the engine that plays wants it', async () => {
-        const { engine } = await bundle();
+        const { files } = await bundle();
         const decodeWorker: WorkerMaker = () => {
-            let held: WebEngine | null = null;
+            let held: SoundFiles | null = null;
             const worker = {
                 onmessage: null as ((event: MessageEvent) => void) | null,
                 onerror: null,
-                postMessage(data: { id: number; engine?: ArrayBuffer; hash: string; bytes: Uint8Array }) {
-                    if (data.engine) held = new WebEngine(data.engine);
+                postMessage(data: { id: number; files?: ArrayBuffer; hash: string; bytes: Uint8Array }) {
+                    if (data.files) held = new SoundFiles(data.files);
                     const decoded = held!.decode(data.hash, data.bytes);
                     setTimeout(() => worker.onmessage?.({ data: { type: 'decoded', id: data.id, ...decoded } } as MessageEvent));
                 },
@@ -301,12 +302,43 @@ describe.skipIf(skip)('a render in a page', () => {
             };
             return worker as unknown as Worker;
         };
-        const decoder = soundDecoder(engine, decodeWorker);
+        const decoder = soundDecoder(files, decodeWorker);
         const wav = tone();
         const decoded = await decoder.decode(sha(wav), wav);
         expect('why' in decoded ? decoded.why : decoded.line).toMatch(new RegExp(`^sound ${sha(wav)} frames=9600 rate=48000 channels=1 peaks=`));
         if (!('why' in decoded)) expect(decoded.sound.samples.length).toBe(9600);
         expect(await decoder.decode(sha(wav), new Uint8Array([1, 2]))).toHaveProperty('why');
+        decoder.close();
+    });
+
+    it('says a sound is only absent when what reads files cannot be fetched, and decodes it once it can', async () => {
+        let offline = true;
+        const workers: { jobs: { id: number; files?: ArrayBuffer }[] }[] = [];
+        const decoder = soundDecoder(
+            async () => {
+                if (offline) throw new Error('no network');
+                return new ArrayBuffer(4);
+            },
+            () => {
+                const worker = {
+                    jobs: [] as { id: number; files?: ArrayBuffer }[],
+                    onmessage: null as ((event: MessageEvent) => void) | null,
+                    postMessage(job: { id: number; files?: ArrayBuffer }) {
+                        worker.jobs.push(job);
+                        setTimeout(() => worker.onmessage?.({ data: { type: 'decoded', id: job.id, line: 'sound', sound: {} } } as MessageEvent));
+                    },
+                    terminate() {},
+                };
+                workers.push(worker);
+                return worker as unknown as Worker;
+            },
+        );
+        expect(await decoder.decode('ab', new Uint8Array(1))).toMatchObject({ absent: true, why: expect.stringContaining('no network') });
+        expect(workers).toEqual([]);
+        offline = false;
+        // Two at once: what reads them goes with the first alone.
+        await Promise.all([decoder.decode('ab', new Uint8Array(1)), decoder.decode('cd', new Uint8Array(1))]);
+        expect(workers[0]!.jobs.map((job) => !!job.files)).toEqual([true, false]);
         decoder.close();
     });
 });
