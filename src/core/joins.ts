@@ -10,7 +10,8 @@
  * key: how high it is, or which white key where the number chooses
  * (`note.number`). A button is pressed by notes, one for each that begins
  * (`note.trigger`), and by a number that rises past a half, such as a pedal
- * (`ctl.trigger`).
+ * (`ctl.trigger`). What moves by itself, a slow wave or how loud a sound is,
+ * moves a dial around where the hand has it (`ctl.sway`).
  *
  * That node is no card: the canvas and the assistant's text show the cables
  * themselves, and pulling one out leaves the rest as it was, with no node
@@ -18,6 +19,7 @@
  * one place is such a joint, whoever made it.
  */
 
+import { swayed } from './sway';
 import { parseOp, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from './protocol';
 
 /** What adds two of a kind of signal up: by the flow and type of the input they go into. */
@@ -63,12 +65,39 @@ const TURNS: Readonly<Record<string, { kind: string; into: string; out: string; 
     'event note > event trigger': { kind: 'note.trigger', into: 'notes', out: 'press', sets: () => '' },
     'value number > event trigger': { kind: 'ctl.trigger', into: 'value', out: 'press', sets: () => '' },
 };
+/** What puts movement on a dial. */
+export const SWAY_KIND = 'ctl.sway';
+/** How much of a dial's way the movement takes until a hand says otherwise: a wave swings a little, and a sound, seldom at its loudest, pushes further. */
+const [SWING, PUSH] = [0.3, 0.5];
+/** The outputs that move by themselves from 0 to 1, each with what it is at rest: a wave swings to both sides of the dial, an envelope pushes it. */
+const MOVES: ReadonlyMap<string, number> = new Map([['ctl.lfo.value', 0.5], ['ctl.cycle.value', 0.5], ['audio.envelope.level', 0]]);
+
+/** Whether an input is an amount between two ends, which can be moved around where it is. */
+const isDial = (port: KindPort | undefined): port is KindPort & { min: number; max: number } =>
+    port?.flow === 'value' && port.type === 'number' && port.min !== undefined && port.max !== undefined && !port.choices && !chooses(port);
+
+/** The movement a dial that holds `held` gets from what is `rest` when still. What pushes goes to the side that has the room. */
+function swayLine(port: KindPort & { min: number; max: number }, held: string | undefined, rest: number, loud: boolean): string {
+    const own = Number(held ?? port.default ?? port.min);
+    const depth = loud ? PUSH : SWING;
+    const room = rest > 0 || swayed(port, own, depth) < port.max || own <= port.min;
+    return `${SWAY_KIND} rest=${rest} depth=${room ? depth : -depth}`;
+}
+
+/** What `from` is at rest where it moves by itself, else nothing. A wave told where to go says so in the dial's own numbers. */
+function restOf(patch: CoreDoc, from: string): number | undefined {
+    const [id, output] = splitRef(from);
+    const node = patch.nodes.get(id);
+    return node && !['low', 'high'].some((end) => node.sets.has(end)) ? MOVES.get(`${node.kind}.${output}`) : undefined;
+}
+
 /** Whether an output of one sort is turned into what an input of another needs. */
 export const turns = (from: KindPort, to: KindPort): boolean => `${from.flow} ${from.type} > ${to.flow} ${to.type}` in TURNS;
 /** The inputs of each kind of joint that cables go into. */
 const ENDS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
     ...Object.values(JOINTS).map(({ kind }) => [kind, ['a', 'b']] as const),
     ...Object.values(TURNS).map(({ kind, into }) => [kind, [into]] as const),
+    [SWAY_KIND, ['by']],
 ]);
 export const JOINT_KINDS: ReadonlySet<string> = new Set(ENDS.keys());
 
@@ -166,6 +195,22 @@ export function wireLines(
     const there = wiresInto(patch, to);
     if (there.some((wire) => wire.from === from)) return [];
     const [source, target] = [portOf(patch, kinds, from, 'out'), portOf(patch, kinds, to, 'in')];
+    // What stretches a wave onto a range takes it as it is.
+    if (isDial(target) && kinds.has(SWAY_KIND) && patch.nodes.get(splitRef(to)[0])?.kind !== 'ctl.scale') {
+        const loud = source?.flow === 'stream' && source.type === 'audio' && kinds.has('audio.level');
+        const rest = loud ? 0 : restOf(patch, from);
+        if (rest !== undefined) {
+            const id = name(`${splitRef(from)[0]}-sway`);
+            const level = loud ? name(`${splitRef(from)[0]}-level`) : null;
+            return [
+                ...(level ? [`node ${level} audio.level`, `wire ${from} -> ${level}.audio`] : []),
+                `node ${id} ${swayLine(target, patch.nodes.get(splitRef(to)[0])?.sets.get(splitRef(to)[1]), rest, loud)}`,
+                `wire ${level ? `${level}.level` : from} -> ${id}.by`,
+                ...(there.length ? [`unwire ${to}`] : []),
+                `wire ${id}.move -> ${to}`,
+            ];
+        }
+    }
     const turn = source && target && TURNS[`${source.flow} ${source.type} > ${target.flow} ${target.type}`];
     if (turn && kinds.has(turn.kind)) {
         const [node, port] = splitRef(to);

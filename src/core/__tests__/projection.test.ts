@@ -369,8 +369,8 @@ describe('intents become ops', () => {
 
     it('connects into an input, replacing its wire', () => {
         const m = model(WOBBLE);
-        expect(connectLines(m, 'lfo.value', 'lp.cutoff')).toEqual(['unwire lp.cutoff', 'wire lfo.value -> lp.cutoff']);
-        expect(connectLines(m, 'lfo.value', 'osc.freq')).toEqual(['wire lfo.value -> osc.freq']);
+        expect(connectLines(m, 'lfo.value', 'lp.cutoff')).toEqual(['node lfo-sway ctl.sway rest=0.5 depth=0.3', 'wire lfo.value -> lfo-sway.by', 'unwire lp.cutoff', 'wire lfo-sway.move -> lp.cutoff']);
+        expect(connectLines(m, 'sweep.value', 'osc.freq')).toEqual(['wire sweep.value -> osc.freq']);
     });
 
     it('deletes nodes with their places, and only the wires that are not going anyway', () => {
