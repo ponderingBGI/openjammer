@@ -941,64 +941,86 @@ fn above(song: &Patch, clip: &Node) -> Vec<(f64, f64)> {
 /// hold, where the clips play them and in every round, and 0 between them.
 fn strips(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
     let mut lanes = Vec::new();
-    for (strip, ..) in STRIPS {
-        let lines: BTreeMap<&str, Vec<(f64, f32)>> = (song.nodes.iter())
-            .filter(|n| n.kind == "midi" && !text(n, strip).is_empty())
-            .filter_map(|n| Some((n.id.as_str(), parse_points(text(n, strip)).ok()?)))
-            .collect();
-        if lines.is_empty() {
+    let bent = |n: &&Node| n.kind == "midi" && STRIPS.iter().any(|(s, ..)| !text(n, s).is_empty());
+    let sources: Vec<&Node> = song.nodes.iter().filter(bent).collect();
+    if sources.is_empty() {
+        return lanes;
+    }
+    for track in song.nodes.iter().filter(|n| n.kind == "track") {
+        if !heard(song, solo, &track.id) {
             continue;
         }
-        let mut on: BTreeMap<&str, Vec<_>> = BTreeMap::new();
-        for (clip, ..) in unmuted(song) {
-            let track = text(clip, "track");
-            let Some(line) = lines.get(text(clip, "source")) else {
+        // Where the source of each clip is heard, and its first tick falls.
+        let mut parts: Vec<(f64, f64, f64, &Node)> = Vec::new();
+        for (clip, ..) in unmuted(song).filter(|(clip, ..)| text(clip, "track") == track.id) {
+            let Some(source) = sources.iter().find(|n| n.id == text(clip, "source")) else {
                 continue;
             };
-            if !heard(song, solo, track) {
-                continue;
-            }
             let over = above(song, clip);
             for round in rounds(clip) {
-                // Where the source's first tick falls.
                 let origin = round.origin - number(clip, "start", 0.0);
-                let parts = uncovered(round.from, round.to, &over).into_iter();
-                (on.entry(track).or_default())
-                    .extend(parts.map(|(from, to)| (from, to, origin, line)));
+                for (from, to) in uncovered(round.from, round.to, &over) {
+                    parts.push((from, to, origin, source));
+                }
             }
         }
-        for (track, mut parts) in on {
-            sort_by(&mut parts, |a, b| a.0.total_cmp(&b.0));
-            let mut points: Vec<(f64, f32)> = Vec::new();
-            for (from, to, origin, line) in parts {
-                // Of two that lie on each other the first is bent to its end.
-                let from = points.last().map_or(from, |(end, _)| from.max(*end));
-                if from >= to {
-                    continue;
-                }
-                let at = |tick: f64| on_line(line, true, tick - origin).unwrap_or(0.0);
-                points.extend([(from, 0.0), (from, at(from))]);
-                let within = line.iter().map(|(tick, v)| (origin + tick, *v));
-                points.extend(within.clone().filter(|(at, _)| *at > from && *at < to));
-                let last = within.clone().find(|(at, _)| *at == to);
-                // Cut in the middle of a bend, the strip is let go there.
-                points.extend([(to, last.map_or_else(|| at(to), |(_, v)| v)), (to, 0.0)]);
+        sort_by(&mut parts, |a, b| a.0.total_cmp(&b.0));
+        for (strip, ..) in STRIPS {
+            let points = strip_line(&parts, strip, ppq);
+            if !points.is_empty() {
+                lanes.push(Lane {
+                    id: String::new(),
+                    track: track.id.clone(),
+                    target: Target::Played(strip),
+                    playing: true,
+                    linear: true,
+                    points,
+                    lifts: false,
+                });
             }
-            for (at, _) in &mut points {
-                *at /= ppq;
-            }
-            lanes.push(Lane {
-                id: String::new(),
-                track: track.to_string(),
-                target: Target::Played(strip),
-                playing: true,
-                linear: true,
-                points,
-                lifts: false,
-            });
         }
     }
     lanes
+}
+
+/// The line of one strip along `parts` ([`strips`]), in beats.
+fn strip_line(parts: &[(f64, f64, f64, &Node)], strip: &str, ppq: f64) -> Vec<(f64, f32)> {
+    let mut points: Vec<(f64, f32)> = Vec::new();
+    // The rounds of a loop read one line.
+    let mut read: (&str, Vec<(f64, f32)>) = ("", Vec::new());
+    let mut end = 0.0f64;
+    for (from, to, origin, source) in parts {
+        // Of two that lie on each other the first is bent to its end.
+        let from = from.max(end);
+        if text(source, strip).is_empty() || from >= *to {
+            continue;
+        }
+        if read.0 != source.id {
+            read = (
+                &source.id,
+                parse_points(text(source, strip)).unwrap_or_default(),
+            );
+        }
+        let line = &read.1;
+        let mut put = |tick: f64, value: f32| points.push((tick / ppq, value));
+        put(from, 0.0);
+        put(from, on_line(line, true, from - origin).unwrap_or(0.0));
+        let mut last = on_line(line, true, to - origin).unwrap_or(0.0);
+        for (tick, value) in line {
+            let tick = origin + tick;
+            if tick > from && tick < *to {
+                put(tick, *value);
+            } else if tick == *to {
+                last = *value;
+                break;
+            }
+        }
+        // Cut in the middle of a bend, the strip is let go there.
+        put(*to, last);
+        put(*to, 0.0);
+        end = *to;
+    }
+    points
 }
 
 impl Default for Song {

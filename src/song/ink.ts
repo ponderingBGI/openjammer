@@ -19,7 +19,7 @@ import { laneOf, laneTrack, type OpenLane } from './beginSong';
 import { drawNotes, ownNotes, type OpResult } from './ops';
 import { lengthOfRound, roundAt, roundsOf, tickInSource } from './rounds';
 import { MOST_SAMPLES, type Take } from './soundInk';
-import { from as linesFrom, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
+import { begun, from as linesFrom, pushed, STRIPS, written as stripsWritten, type Strip, type StripLines } from './strips';
 import { barEnd, barStart, meterAt, timebase, type Timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
 import { applyVerbs, type Verb } from './verbs';
@@ -445,7 +445,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
         const name = track.name ?? 'Clip';
         const layer = heardLayer(track, from, to);
         put([
-            { kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: written, lengthTick: to - from, ...Object.fromEntries(Object.entries(stripsWritten(null, phrase.strips, [stretch(from, to, from)])).filter(([, line]) => line.length)) } },
+            { kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: written, lengthTick: to - from, ...begun(phrase.strips, stretch(from, to, from)) } },
             { kind: 'addClip', trackId, clip: { id: clipId, sourceId, startTick: from, lengthTick: to - from, ...(layer ? { layerIndex: layer } : {}) } },
         ]);
         selectedClipIds.push(clipId);

@@ -22,7 +22,8 @@ const RESTED = 60;
 /** How far off the way a strip went the line drawn of it may be. */
 const NEAR = 0.004;
 
-const at = (line: Line | undefined, tick: number): number => evaluateAutomation(line ?? [], tick, 'Linear') ?? 0;
+/** Where a strip is at `tick` of its line; at rest when it has none. */
+export const stripAt = (line: Line | undefined, tick: number): number => evaluateAutomation(line ?? [], tick, 'Linear') ?? 0;
 
 /** The way a strip went, now that it is pushed to `value`. It stood at `was` before there was a line. */
 export function pushed(line: Line | undefined, tick: number, value: number, was = 0): Line {
@@ -57,9 +58,9 @@ function fewer(line: Line): AutomationPoint[] {
 /** What of a line lies from `from` to `to`, its ticks counted from `from`. */
 function part(line: Line, from: number, to: number): AutomationPoint[] {
     return [
-        { tick: 0, value: at(line, from) },
+        { tick: 0, value: stripAt(line, from) },
         ...line.flatMap(({ tick, value }) => (tick > from && tick < to ? [{ tick: tick - from, value }] : [])),
-        { tick: to - from, value: at(line, to) },
+        { tick: to - from, value: stripAt(line, to) },
     ];
 }
 
@@ -87,15 +88,19 @@ export function written(source: StripLines | null, played: StripLines | undefine
             const end = start + to - from;
             line = [
                 ...line.filter(({ tick }) => tick < start - 1),
-                ...(start > 0 ? [{ tick: start - 1, value: at(line, start - 1) }] : []),
+                ...(start > 0 ? [{ tick: start - 1, value: stripAt(line, start - 1) }] : []),
                 ...part(way, from, to).map(({ tick, value }) => ({ tick: Math.round(start + tick), value })),
-                ...(source ? [{ tick: end + 1, value: at(line, end + 1) }, ...line.filter(({ tick }) => tick > end + 1)] : []),
+                ...(source ? [{ tick: end + 1, value: stripAt(line, end + 1) }, ...line.filter(({ tick }) => tick > end + 1)] : []),
             ];
         }
         lines[strip] = line.some(({ value }) => value !== 0) ? fewer(line) : [];
     }
     return lines;
 }
+
+/** The lines of a source that begins with this: only of the strips that were moved in it. */
+export const begun = (played: StripLines | undefined, stretch: Stretch): StripLines =>
+    Object.fromEntries(Object.entries(written(null, played, [stretch])).filter(([, line]) => line.length));
 
 /** The lines, their ticks turned into others that come in the same order. */
 export function moved(lines: StripLines | undefined, tickOf: (tick: number) => number): StripLines | undefined {
@@ -104,7 +109,7 @@ export function moved(lines: StripLines | undefined, tickOf: (tick: number) => n
 
 /** The lines from `tick` on, which is their first tick now; before their own first they stood as they do there. */
 export function from(lines: StripLines | undefined, tick: number): StripLines | undefined {
-    return lines && Object.fromEntries(Object.entries(lines).map(([strip, line]) => [strip, [{ tick: 0, value: at(line, tick) }, ...line!.flatMap((point) => (point.tick > tick ? [{ ...point, tick: point.tick - tick }] : []))]]));
+    return lines && Object.fromEntries(Object.entries(lines).map(([strip, line]) => [strip, [{ tick: 0, value: stripAt(line, tick) }, ...line!.flatMap((point) => (point.tick > tick ? [{ ...point, tick: point.tick - tick }] : []))]]));
 }
 
 /** Where a phrase that lies from `start` to `end` goes round a loop of `length`: a stretch for each round, the last over those before. */

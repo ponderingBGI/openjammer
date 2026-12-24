@@ -2078,7 +2078,7 @@ fn a_bend_is_from_one_end_of_the_strip_to_the_other() {
             "wheel=\"0:-0.5\"",
             "s.wheel: the point 0:-0.5 is not from 0 to 1",
         ),
-        ("bend=up", "s.bend: "),
+        ("bend=\"up\"", "s.bend: "),
     ] {
         let said = read("song", &format!("node s midi {line}"))
             .unwrap_err()

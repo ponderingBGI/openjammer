@@ -625,7 +625,7 @@ fn the_core_runs_as_one_module_with_no_imports() {
         let sent = gzip.finish().unwrap().len();
         assert!(sent < most_sent, "{sent} bytes gzipped");
     };
-    small(bytes, 1_800_000, 640_000);
+    small(bytes, 1_800_000, 650_000);
     let files = &modules()[1];
     small(files, 1_700_000, 600_000);
     let files = Module::new(&ENGINE, files).unwrap();

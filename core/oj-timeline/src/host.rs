@@ -97,39 +97,45 @@ pub fn part_hands<'k>(program: &mut Program, spec: impl Fn(&str) -> Option<&'k K
 
 /// The values of `program` that say where the strips of a keyboard are, or
 /// those of two that play one instrument, added up.
-fn strips<'k>(program: &Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) -> HashSet<u32> {
-    let values = |slots: &mut dyn Iterator<Item = Slot>| -> Vec<u32> {
-        slots
-            .filter_map(|slot| match slot {
-                Slot::Value(v) => Some(v),
-                _ => None,
-            })
-            .collect()
+fn strips<'k>(program: &Program, spec: impl Fn(&str) -> Option<&'k KindSpec>) -> Vec<u32> {
+    let is_given = |v: &u32| {
+        let given = |step: &Step| step.outs.contains(&Slot::Value(*v));
+        program.all_steps().any(given)
     };
-    let given: HashSet<u32> = (program.all_steps())
-        .flat_map(|step| values(&mut step.outs.iter().copied()))
-        .collect();
-    let parted: HashMap<u32, u32> = program.parted.iter().copied().collect();
-    let mut found = HashSet::new();
+    let mut found = Vec::new();
     for step in program.all_steps() {
         let id = &program.kinds[step.kind as usize];
         if id == "ctl.add" {
-            let mut wired = values(&mut step.ins.iter().map(|input| input.slot));
-            for value in &mut wired {
-                *value = parted.get(value).copied().unwrap_or(*value);
+            let mut wired = Vec::new();
+            for input in &step.ins {
+                if let Slot::Value(v) = input.slot {
+                    let parted = program.parted.iter().find(|(own, _)| *own == v);
+                    wired.push(parted.map_or(v, |(_, wire)| *wire));
+                }
             }
-            wired.retain(|value| given.contains(value));
-            if !wired.is_empty() && wired.iter().all(|value| found.contains(value)) {
-                found.extend(values(&mut step.outs.iter().copied()));
+            wired.retain(is_given);
+            if !wired.is_empty() && wired.iter().all(|v| found.contains(v)) {
+                found.extend(step.outs.iter().filter_map(value));
             }
-        }
-        for (slot, port) in step.outs.iter().zip(spec(id).iter().flat_map(|k| &k.outs)) {
-            if let (Slot::Value(v), true) = (slot, oj_notes::is_strip(id, &port.name)) {
-                found.insert(*v);
+        } else if matches!(id.as_str(), "midi.in" | "keys.in") {
+            let kind = spec(id);
+            let ports = kind.iter().flat_map(|k| &k.outs);
+            for (slot, port) in step.outs.iter().zip(ports) {
+                if oj_notes::is_strip(id, &port.name) {
+                    found.extend(value(slot));
+                }
             }
         }
     }
     found
+}
+
+/// The value a slot is.
+fn value(slot: &Slot) -> Option<u32> {
+    match slot {
+        Slot::Value(v) => Some(*v),
+        _ => None,
+    }
 }
 
 /// Give the tracks the keys held down through them since before they were
@@ -289,58 +295,58 @@ pub struct Aims {
     /// how many there are.
     aimed: Vec<(u32, u32)>,
     nodes: usize,
-    /// What the notes of each `timeline.track` play: see [`instruments`].
-    instruments: HashMap<String, Vec<String>>,
-    /// The keyboard's strips that bend the instrument of each: the values
-    /// they give.
-    strips: HashMap<String, [Option<u32>; STRIPS.len()]>,
+    /// What the notes of each `timeline.track` play.
+    played: Vec<Reached>,
 }
 
-/// What the notes of each `timeline.track` of `program` play: every node they
+/// What the notes of the `timeline.track` node `track` play.
+struct Reached {
+    track: String,
+    /// See [`instruments`].
+    nodes: Vec<String>,
+    /// The keyboard's strips that bend it: the values they give.
+    strips: [Option<u32>; STRIPS.len()],
+}
+
+/// Every node the notes of the `timeline.track` that is `track` in `program`
 /// reach, through what makes notes of them (chords, an arpeggio) too, and
 /// every node it is inside of that the track is not in, for its inputs may be
 /// the ones that count.
-fn instruments(program: &Program) -> HashMap<String, Vec<String>> {
-    let mut readers: HashMap<Slot, Vec<&Step>> = HashMap::new();
-    for step in &program.steps {
-        for input in &step.ins {
-            if matches!(input.slot, Slot::Event(e) if e != NO_EVENTS) {
-                readers.entry(input.slot).or_default().push(step);
+fn instruments(program: &Program, track: &Step) -> Vec<String> {
+    let name = &program.nodes[track.node as usize];
+    let mut names: Vec<String> = Vec::new();
+    let mut to_follow: Vec<Slot> = track.outs.first().copied().into_iter().collect();
+    let mut seen = Vec::new();
+    while let Some(slot) = to_follow.pop() {
+        if !matches!(slot, Slot::Event(e) if e != NO_EVENTS) {
+            continue;
+        }
+        for step in &program.steps {
+            if seen.contains(&step.node) || !step.ins.iter().any(|input| input.slot == slot) {
+                continue;
+            }
+            seen.push(step.node);
+            let mut node = program.nodes[step.node as usize].as_str();
+            names.push(node.to_string());
+            while let Some((holder, _)) = node.rsplit_once('/') {
+                if name
+                    .strip_prefix(holder)
+                    .is_some_and(|n| n.starts_with('/'))
+                {
+                    break;
+                }
+                names.push(holder.to_string());
+                node = holder;
+            }
+            for (at, out) in &program.notes {
+                let from = &program.steps[*at as usize];
+                if from.node == step.node {
+                    to_follow.push(from.outs[*out as usize]);
+                }
             }
         }
     }
-    let mut found = HashMap::new();
-    let is_track = |step: &&Step| program.kinds[step.kind as usize] == crate::TRACK_KIND;
-    for track in program.steps.iter().filter(is_track) {
-        let name = &program.nodes[track.node as usize];
-        let mut names: Vec<String> = Vec::new();
-        let mut to_follow: Vec<Slot> = track.outs.first().copied().into_iter().collect();
-        let mut seen = HashSet::new();
-        while let Some(slot) = to_follow.pop() {
-            for step in readers.get(&slot).into_iter().flatten() {
-                if !seen.insert(step.node) {
-                    continue;
-                }
-                let mut node = program.nodes[step.node as usize].as_str();
-                loop {
-                    names.push(node.to_string());
-                    match node.rsplit_once('/') {
-                        Some((holder, _)) if !name.starts_with(&format!("{holder}/")) => {
-                            node = holder;
-                        }
-                        _ => break,
-                    }
-                }
-                let gives = program.notes.iter().filter_map(|(at, out)| {
-                    let from = &program.steps[*at as usize];
-                    (from.node == step.node).then(|| from.outs[*out as usize])
-                });
-                to_follow.extend(gives);
-            }
-        }
-        found.insert(name.clone(), names);
-    }
-    found
+    names
 }
 
 impl Aims {
@@ -357,7 +363,6 @@ impl Aims {
         let held = |slot: Slot| held.iter().find(|a| a.slot == slot)?.hand;
         let before = std::mem::replace(&mut self.movable, movable(program, &spec));
         self.nodes = program.nodes.len();
-        self.instruments = instruments(program);
         let strips = strips(program, &spec);
         for (own, wire) in &program.parted {
             let found = (self.movable.iter()).find_map(|(name, to)| {
@@ -388,30 +393,38 @@ impl Aims {
                 lifts: false,
             });
         }
-        let wire = |node: &String, strip: &str| {
-            (self
-                .movable
-                .get(&format!("{node}.{strip}"))
-                .into_iter()
-                .flatten())
-            .find_map(|(_, slot, _)| self.aims.iter().find(|a| a.slot == *slot)?.hand)
-            .map(|hand| hand.wire)
-            .filter(|wire| strips.contains(wire))
+        let wire = |node: &str, strip: &str| {
+            let to = self.movable.get(&format!("{node}.{strip}"))?;
+            let aims = self
+                .aims
+                .iter()
+                .filter(|a| to.iter().any(|m| m.1 == a.slot));
+            let mut wires = aims.filter_map(|a| Some(a.hand?.wire));
+            wires.find(|wire| strips.contains(wire))
         };
-        self.strips = (self.instruments.iter())
-            .map(|(track, nodes)| {
+        let mut played = Vec::new();
+        for step in &program.steps {
+            if program.kinds[step.kind as usize] == crate::TRACK_KIND {
+                let nodes = instruments(program, step);
                 let of = |(strip, ..): (&str, f32, f32)| nodes.iter().find_map(|n| wire(n, strip));
-                (track.clone(), STRIPS.map(of))
-            })
-            .collect();
+                played.push(Reached {
+                    track: program.nodes[step.node as usize].clone(),
+                    strips: STRIPS.map(of),
+                    nodes,
+                });
+            }
+        }
+        self.played = played;
         self.aim(lanes);
     }
 
     /// Where the strips of the keyboard are that bends what the notes of the
     /// track node `track` play.
     pub fn stripped(&self, track: &str, io: &Io<'_>) -> [f32; STRIPS.len()] {
-        let wires = self.strips.get(track).copied().unwrap_or_default();
-        wires.map(|wire| wire.map_or(0.0, |v| io.held(Slot::Value(v))))
+        let played = self.played.iter().find(|p| p.track == track);
+        played
+            .map_or([None; STRIPS.len()], |p| p.strips)
+            .map(|wire| wire.map_or(0.0, |v| io.held(Slot::Value(v))))
     }
 
     /// Work out which inputs the song's lanes move. An input whose lane is
@@ -422,14 +435,16 @@ impl Aims {
             .map(|aim| Aim { lane: None, ..*aim })
             .collect();
         for (i, lane) in lanes.iter().enumerate() {
-            let targets = match &lane.target {
-                Target::Input(target) => vec![target.clone()],
+            let mut targets = Vec::new();
+            match &lane.target {
+                Target::Input(target) => targets.push(target.clone()),
                 Target::Played(strip) => {
-                    let nodes = self.instruments.get(&lane.track).into_iter().flatten();
-                    nodes.map(|node| format!("{node}.{strip}")).collect()
+                    for played in self.played.iter().filter(|p| p.track == lane.track) {
+                        targets.extend(played.nodes.iter().map(|node| format!("{node}.{strip}")));
+                    }
                 }
                 _ => continue,
-            };
+            }
             let movable = targets.iter().filter_map(|to| self.movable.get(to));
             for &(node, slot, constant) in movable.flatten() {
                 match aims.iter_mut().find(|a| a.slot == slot) {
