@@ -153,6 +153,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     const wanted = useDeferredValue(search);
     const lists = useListStore((state) => state.lists);
     const listId = useCoreLibraryPanel((state) => state.list);
+    const into = useCoreLibraryPanel((state) => state.waits?.name ?? null);
     const openList = listId === null ? undefined : lists[listId];
     const [onlyLacking, setOnlyLacking] = useState(false);
     const ownOnes = useMemo(() => (openList ? ownSongs(all) : null), [all, openList]);
@@ -287,6 +288,12 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         if (row.lacks) return void openExternal(shopsOf(row.lacks)[0]!.url);
         const used = withChosen(row);
         stopHearing();
+        const { waits, waitedFor } = useCoreLibraryPanel.getState();
+        if (waits && used.length === 1) {
+            const [one] = used as [ShelfRow];
+            waits.take(one.kept ? { constant: constantOf(one.kept) } : { name: one.name, file: () => fileOfRow(one) });
+            return waitedFor(waits.node);
+        }
         if (used.length === 1 && used[0]!.kept) {
             const level = useCanvasNavigationStore.getState().currentViewNodeId;
             void placeSound(binding, constantOf(used[0]!.kept), placeInSight({ width: 260, height: 200 }, level), level);
@@ -522,6 +529,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
                     row={row}
                     current={n === at}
                     chosen={chosen.has(row.id)}
+                    into={n === at && !row.lacks ? into : null}
                     said={refusal?.id === row.id ? refusal.words : null}
                     style={{ top: n * ROW }}
                     onPress={onPress}

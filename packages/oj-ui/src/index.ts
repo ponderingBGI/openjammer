@@ -171,14 +171,6 @@ export type { IconButtonProps, IconButtonVariant } from './components/IconButton
 export { PanelHeader } from './components/PanelHeader/PanelHeader';
 export type { PanelHeaderProps } from './components/PanelHeader/PanelHeader';
 
-export { Menu, MenuItem, MenuCategory, MenuSeparator } from './components/Menu/Menu';
-export type {
-    MenuProps,
-    MenuItemProps,
-    MenuCategoryProps,
-    MenuSeparatorProps,
-} from './components/Menu/Menu';
-
 export { PortRow } from './components/PortRow/PortRow';
 export type { PortRowProps } from './components/PortRow/PortRow';
 export { Jack } from './components/PortRow/Jack';
@@ -225,6 +217,7 @@ export { Meter } from './components/Meter/Meter';
 export type { MeterProps, MeterHandle } from './components/Meter/Meter';
 
 export { TransportPill } from './components/TransportPill/TransportPill';
+export { swingRod } from './components/TransportPill/swingRod';
 export { TRANSPORT_HINTS, type TransportHints } from './components/TransportPill/transportHints';
 export type {
     TransportPillProps,

@@ -473,6 +473,23 @@ describe('CoreSession', () => {
         expect(session.layout.nodes.get('lfo')!.kind).toBe('place');
     });
 
+    it('hands on that the state of a plugin was named by itself with the op that names it, before anyone can act on that', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });
+        await session.connect();
+        const seen: string[] = [];
+        session.on('op', (_op, line) => seen.push(line));
+        session.on('named', (node) => seen.push(`named ${node}`));
+        const door = engine.doors[0]!;
+        door.say('named lfo next');
+        expect(seen).toEqual([]);
+        door.say('op set lfo.state "a"');
+        expect(seen).toEqual(['set lfo.state "a"', 'named lfo']);
+        door.say('op set lfo.state "b"');
+        door.say('named lfo');
+        expect(seen.slice(2)).toEqual(['set lfo.state "b"', 'named lfo']);
+    });
+
     it('hands on the news of jobs, and gives jobs its running and waiting lines', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });

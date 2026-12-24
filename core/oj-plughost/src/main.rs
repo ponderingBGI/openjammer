@@ -371,6 +371,11 @@ fn run(
                 }
                 kind::NOTE_ON => note(true),
                 kind::NOTE_OFF => note(false),
+                kind::MIDI if e.a & !0x7f == 0x80 && e.b & !0x7f7f == 0 => HostedEvent::Midi {
+                    at_frame,
+                    port: 0,
+                    data: [e.a as u8, e.b as u8, (e.b >> 8) as u8],
+                },
                 _ => continue,
             };
             plugin.queue_event(event);
@@ -674,13 +679,13 @@ fn answer(
         }
         ["sound", n, file, key] => {
             let given = |text: &str| (!text.is_empty()).then(|| text.to_string());
-            let (file, key) = (given(file), given(key));
+            let (at, which) = (given(file), given(key));
             let loaded = match instances.get(&number(n)) {
-                Some(i) => (i.main).load_sound(file.as_deref().map(Path::new), key.as_deref()),
+                Some(i) => (i.main).load_sound(at.as_deref().map(Path::new), which.as_deref()),
                 None => Err("no such instance".to_string()),
             };
             match loaded {
-                Ok(()) => format!("sound\t{n}\tloaded\n").into_bytes(),
+                Ok(()) => format!("sound\t{n}\tloaded\t{file}\t{key}\n").into_bytes(),
                 Err(why) => format!("sound\t{n}\tfailed\t{}\n", field(&why)).into_bytes(),
             }
         }

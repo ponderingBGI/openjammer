@@ -1,7 +1,7 @@
 /**
  * A sheet in the hand. It comes along when it is pulled, leaning the way it
- * goes, and lies back in its place when it is let go. Thrown, or let go over
- * the edge, it flies off the way it was going.
+ * goes, and lies back in its place when it is let go, or in the one it got
+ * there. Thrown, or let go over the edge, it flies off the way it was going.
  */
 
 import { prefersReducedMotion, Spring } from '../../motion/spring';
@@ -12,14 +12,31 @@ const PULLED = 6;
 const THROWN = 650;
 /** The hand's speed is that of its last moments, in milliseconds. */
 const LATELY = 90;
+
+/** What a hand can do with the sheet it holds. */
+export interface SheetHand {
+    /** It has flown off: whether it is gone. */
+    gone: () => Promise<boolean>;
+    /** It is held here now, and moves this fast, in pixels a second. */
+    held?: (at: { x: number; y: number }, speed: number) => void;
+    /** It is let go; not `here` when the hand was taken from it. Whether it got a place, in which it lies now. */
+    letGo?: (here: boolean) => boolean;
+    /** It was drawn somewhere else than before. */
+    moved?: () => void;
+}
 /** How a sheet goes that no hand threw: down off the table. */
 const FALLS = { x: 260, y: 1500 };
 
 const lean = (speed: number) => Math.max(-14, Math.min(14, speed / 90));
 
+export const isLifted = (sheet: HTMLElement): boolean => sheet.popover === 'manual';
+
+/** The list put it elsewhere, and what is taken out of the page is laid down there. */
+export const holdUp = (sheet: HTMLElement): void => { if (isLifted(sheet) && !sheet.matches(':popover-open')) sheet.showPopover?.(); };
+
 /** Above everything, where the list it lies in cannot cut it off. */
 function lift(sheet: HTMLElement): void {
-    if (sheet.popover === 'manual') return;
+    if (isLifted(sheet)) return;
     const { left, top } = sheet.getBoundingClientRect();
     sheet.popover = 'manual';
     Object.assign(sheet.style, { inset: 'auto', left: `${left}px`, top: `${top}px`, margin: '0' });
@@ -27,7 +44,7 @@ function lift(sheet: HTMLElement): void {
 }
 
 function layDown(sheet: HTMLElement): void {
-    if (sheet.popover === 'manual') sheet.hidePopover?.();
+    if (isLifted(sheet)) sheet.hidePopover?.();
     sheet.popover = null;
     for (const said of ['inset', 'left', 'top', 'margin', 'transform']) sheet.style.removeProperty(said);
 }
@@ -51,8 +68,8 @@ async function flyOff(sheet: HTMLElement, from: { x: number; y: number }, speed:
 /** Without a hand: the key, the button. */
 export const dropSheet = (sheet: HTMLElement, gone: () => Promise<boolean>): Promise<void> => flyOff(sheet, { x: 0, y: 0 }, FALLS, gone);
 
-/** The hand took hold of a sheet; `gone` is asked once it has flown off, and says whether it is. */
-export function pullSheet(down: PointerEvent, sheet: HTMLElement, gone: () => Promise<boolean>): void {
+/** The hand took hold of a sheet. */
+export function pullSheet(down: PointerEvent, sheet: HTMLElement, hand: SheetHand): void {
     if (down.button !== 0) return;
     const at = { x: 0, y: 0 };
     let path = [{ x: down.clientX, y: down.clientY, t: down.timeStamp }];
@@ -60,7 +77,14 @@ export function pullSheet(down: PointerEvent, sheet: HTMLElement, gone: () => Pr
     const turn = new Spring(0, { response: 0.3, damping: 0.7, onFrame: draw });
     function draw(): void {
         sheet.style.transform = `translate(${at.x}px, ${at.y}px) rotate(${turn.value}deg)`;
+        hand.moved?.();
     }
+    const heldNow = () => {
+        const { x, y } = path.at(-1)!;
+        const speed = speedNow(performance.now());
+        hand.held?.({ x, y }, Math.hypot(speed.x, speed.y));
+    };
+    let rests: ReturnType<typeof setInterval> | undefined;
     const speedNow = (now: number) => {
         // Where it was that long ago is the last place known by then: a slow computer says few.
         const first = path.filter(({ t }) => now - t >= LATELY).at(-1) ?? path[0]!;
@@ -81,12 +105,17 @@ export function pullSheet(down: PointerEvent, sheet: HTMLElement, gone: () => Pr
         path = [...path.slice(-20), { x: event.clientX, y: event.clientY, t: event.timeStamp }];
         turn.to(lean(speedNow(event.timeStamp).x));
         draw();
+        heldNow();
+        // A hand that stands still says nothing more: it is asked.
+        clearInterval(rests);
+        rests = setInterval(heldNow, LATELY + 10);
     };
     const over = (event: PointerEvent) => {
         if (event.pointerId !== down.pointerId) return;
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', over);
         window.removeEventListener('pointercancel', over);
+        clearInterval(rests);
         if (!pulled) return;
         delete sheet.dataset.pulled;
         // The press that ends a pull opens nothing.
@@ -95,13 +124,23 @@ export function pullSheet(down: PointerEvent, sheet: HTMLElement, gone: () => Pr
         setTimeout(() => window.removeEventListener('click', swallow, true));
         turn.stop();
         const speed = speedNow(event.timeStamp);
+        const lies = hand.letGo?.(event.type === 'pointerup');
         const outside = event.clientX < 0 || event.clientY < 0 || event.clientX > window.innerWidth || event.clientY > window.innerHeight;
-        if (event.type === 'pointerup' && (outside || Math.hypot(speed.x, speed.y) > THROWN)) return void flyOff(sheet, at, Math.hypot(speed.x, speed.y) < 1 ? at : speed, gone);
-        const [fromX, fromY, leaning] = [at.x, at.y, turn.value];
+        if (!lies && event.type === 'pointerup' && (outside || Math.hypot(speed.x, speed.y) > THROWN)) return void flyOff(sheet, at, Math.hypot(speed.x, speed.y) < 1 ? at : speed, hand.gone);
+        // Its place may be another one by now.
+        const place = sheet.parentElement!.getBoundingClientRect();
+        const [toX, toY] = [place.left - Number.parseFloat(sheet.style.left), place.top - Number.parseFloat(sheet.style.top)];
+        const [fromX, fromY, leaning] = [at.x - toX, at.y - toY, turn.value];
         const back = new Spring(1, {
             response: 0.38, damping: 0.8, rest: 0.002,
-            onFrame: (t) => { sheet.style.transform = `translate(${fromX * t}px, ${fromY * t}px) rotate(${leaning * t}deg)`; },
-            onRest: () => layDown(sheet),
+            onFrame: (t) => {
+                sheet.style.transform = `translate(${toX + fromX * t}px, ${toY + fromY * t}px) rotate(${leaning * t}deg)`;
+                hand.moved?.();
+            },
+            onRest: () => {
+                layDown(sheet);
+                hand.moved?.();
+            },
         });
         back.to(0);
     };

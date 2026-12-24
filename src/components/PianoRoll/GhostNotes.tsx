@@ -5,7 +5,7 @@ import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { heardOf, roundsOf } from '../../song/rounds';
 import type { PitchRange } from '../../store/trackLaneViewStore';
 import { trackTint } from '../Arrangement/trackTint';
-import { playsDrums } from './actions';
+import { playsDrums } from './songKey';
 
 interface Heard { tick: number; endTick: number; pitch: number }
 

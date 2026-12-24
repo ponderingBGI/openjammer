@@ -120,50 +120,6 @@ describe('Chip — the 13px floor', () => {
     });
 });
 
-/*
- * THE SECOND PLACE §5 AND §3 DISAGREED. A menu category header was a 10.5px
- * SANS run: off the primitive scale entirely, and below the 13px floor that only
- * `Field` is excused from. 13px sans would have made the header as loud as the
- * 14px item it introduces, so the fix changes FACE, not size — `--text-micro`
- * is the voice the DNA already keeps for uppercase, tracked markers that NAME a
- * group, and the floor exempts mono by construction.
- *
- * On the pre-fix sheet the first two assertions fail and the last one passes,
- * which is the whole point of pinning the doc beside the stylesheet.
- */
-describe('Menu category — the micro voice, not a sub-floor sans run', () => {
-    const sheet = css('Menu/Menu.css');
-    const rule = /\.oj-menu-category\s*{([^}]*)}/.exec(sheet)?.[1] ?? '';
-
-    it('sets the mono face and the micro size together, from tokens', () => {
-        expect(rule).toMatch(/font-family:\s*var\(--font-mono\);/);
-        expect(rule).toMatch(/font-size:\s*var\(--text-micro\);/);
-        expect(rule).toMatch(/letter-spacing:\s*var\(--tracking-micro\);/);
-        expect(rule, 'uppercase is what makes the micro voice legible at 9.5px').toMatch(/text-transform:\s*uppercase;/);
-    });
-
-    it('leaves no 10.5px literal anywhere in the component library', () => {
-        for (const file of ['Menu/Menu.css', 'Chip/Chip.css', 'ListRow/ListRow.css']) {
-            expect(css(file), `${file} still hard-codes an off-scale size`).not.toMatch(/font-size:\s*10\.5px/);
-        }
-    });
-
-    /*
-     * A micro-label is still held to the full 4.5:1 body bar (DESIGN.md §3) —
-     * small type is the case where contrast matters most, not least. The header
-     * sits on the menu's own surface, which is `--bg-node`.
-     */
-    it.each(THEMES)('keeps the muted header at 4.5:1 on the menu surface in %s', (_name, theme) => {
-        expect(contrast(theme, 'textMuted', 'bgNode')).toBeGreaterThanOrEqual(4.5);
-    });
-
-    it('is what DESIGN.md §5 now says', () => {
-        const design = readFileSync('DESIGN.md', 'utf8');
-        expect(design).toMatch(/category headers are the \*\*Micro voice\*\* \(`--text-micro`/);
-        expect(design, '§5 must not still specify a 10.5px category header').not.toContain('10.5px/600 uppercase');
-    });
-});
-
 describe('TransportPill — ink is capped at 1.5px', () => {
     const sheet = css('TransportPill/TransportPill.css');
 

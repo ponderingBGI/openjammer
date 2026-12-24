@@ -306,6 +306,9 @@ export function dropParam(node: string, port: string): void {
 /** The inputs every plugin kind has that are the node's plumbing, not the plugin's parameters: where the song is, it hears by itself. */
 export const PLUGIN_OWN: ReadonlySet<string> = new Set(['ramp', 'more', 'state', 'song_playing', 'song_position', 'song_bpm', 'song_bar', 'song_bar_start', 'song_per_bar', 'song_unit']);
 
+/** What a keyboard brings to an instrument beside its notes: no dials of its own. */
+export const HANDS: ReadonlySet<string> = new Set(['pedal', 'bend', 'wheel']);
+
 /**
  * How many of a plugin's parameters its face shows before any is chosen: few
  * enough to be dials (`KNOB_LIMIT` in AutoParamPanel), so a plugin first shows
@@ -315,7 +318,12 @@ export const FACE_FIRST = 6;
 
 /** Whether an input of a plugin kind is one of the plugin's parameters. */
 export function isPluginParam(kind: Kind, port: KindPort): boolean {
-    return !isSwitch(kind, port.name) && port.flow === 'value' && port.type === 'number' && !PLUGIN_OWN.has(port.name);
+    return !isSwitch(kind, port.name) && port.flow === 'value' && port.type === 'number' && !PLUGIN_OWN.has(port.name) && !isPluginHand(kind, port);
+}
+
+/** Whether an input of a plugin kind is moved by the hands that play it: a keyboard's pedal and wheels. */
+export function isPluginHand(kind: Kind, port: KindPort): boolean {
+    return kind.plugin !== undefined && HANDS.has(port.name) && kind.in.some(({ name, flow }) => name === 'notes' && flow === 'event');
 }
 
 /**

@@ -53,6 +53,15 @@
         "seventh",
         "ninth"
       ]
+    },
+    {
+      "name": "strum",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 0.12,
+      "unit": "s"
     }
   ],
   "out": [

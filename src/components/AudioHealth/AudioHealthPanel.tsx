@@ -16,6 +16,7 @@ import type { StatusPillStatus } from '@openjammer/oj-ui';
 import { gatherDiagnostics } from '../../utils/diagnostics';
 import { useSettingsPanel } from '../Settings/settingsOpen';
 import { Beside } from '../Beside/Beside';
+import { HeldJobRows } from './HeldJobRows';
 import './AudioHealthPanel.css';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { inWebCore } from '../../core/coreSwitch';
@@ -96,6 +97,7 @@ export function AudioHealthPanel() {
                 </div>
 
                 <List aria-label="Audio diagnostics" className="ah-rows">
+                    <HeldJobRows job={facts?.audio?.job?.name} />
                     {view.rows.map((row) => <Row key={row.label} {...row} />)}
                 </List>
 

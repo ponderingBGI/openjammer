@@ -41,7 +41,8 @@ import { INTERVALS, type Mode } from '../../music/scale';
 import { findKey, keyName, MODE_NAMES, type Key } from '../../music/key';
 import { endMidiLearn, midiLearn } from './midiLearn';
 import { openAsk } from './openAsk';
-import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, reverseTunes, songKey, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
+import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, reverseTunes, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
+import { songKey } from '../PianoRoll/songKey';
 
 const song = () => useArrangementStore.getState();
 /** Something to loop: a song, or what was just played. */
@@ -155,8 +156,17 @@ export function songCommands(): Action[] {
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
             song().setClick(true);
-        }, { aka: ['click track', 'metronome on', 'click on', 'count in', 'count me in'], enabled: () => !song().clickEnabled }),
+        }, { aka: ['click track', 'metronome on', 'click on'], enabled: () => !song().clickEnabled }),
         command('transport.metronome-off', 'Metronome off', () => song().setClick(false), { aka: ['metronome', 'click off', 'click track', 'no click'], enabled: () => song().clickEnabled }),
+        command('transport.count-in', 'Count in', () => {
+            if (!song().arrangement) beginSong();
+            song().setCountIn(1);
+        }, { aka: ['count me in', 'count in one bar', 'one bar count in', 'pre roll'], enabled: () => song().countInBars !== 1 }),
+        command('transport.count-in-two', 'Count in two bars', () => {
+            if (!song().arrangement) beginSong();
+            song().setCountIn(2);
+        }, { aka: ['two bar count in', 'two bars count in'], enabled: () => song().countInBars !== 2 }),
+        command('transport.count-in-off', 'No count-in', () => song().setCountIn(0), { aka: ['count in off', 'do not count in', 'stop counting in'], enabled: () => song().countInBars > 0 }),
         command('transport.loop', 'Loop', () => {
             const now = performance.now();
             loopFromSelection(now, now);
@@ -173,7 +183,7 @@ export function songCommands(): Action[] {
         command('speaker.volume', 'Master volume', openSpeaker, { aka: ['main volume', 'overall volume', 'output volume', 'volume'], enabled: () => speakerIs(true) || speakerIs(false) }),
         command('speaker.mute-all', 'Mute everything', () => muteSpeakers(true), { aka: ['mute all', 'mute the song', 'mute master', 'mute speakers', 'mute output'], enabled: () => speakerIs(false) }),
         command('song.stay', 'Stay here', () => { if (!staying()) stayHere(); }, {
-            aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part'],
+            aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part', 'one more time', 'once more', 'again'],
             enabled: hasSections,
         }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'a bit slower', 'a bit faster', 'slower tempo', 'faster tempo', 'tempo up', 'tempo down', 'slow down', 'speed up', 'play slower', 'play faster'] }),

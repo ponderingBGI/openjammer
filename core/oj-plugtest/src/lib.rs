@@ -6,7 +6,8 @@
 //!   arrives on.
 //! - `org.openjammer.test.tone`, an instrument: one voice that plays the last
 //!   key pressed, as a triangle or a square, at `Level` times the note's
-//!   velocity.
+//!   velocity. As MIDI 1.0 it hears the sustain pedal, the pitch bend (two half
+//!   steps each way) and the modulation wheel, which turns it down to nothing.
 //!   Its saved state holds the shape, which no parameter reaches, and how many
 //!   notes it has played.
 //! - `org.openjammer.test.crash`, an effect that lets its sound through and
@@ -352,6 +353,12 @@ struct Voice<'a> {
     key: i16,
     velocity: f64,
     sounding: bool,
+    /// The sustain pedal is down, and holds the key that came up.
+    pedal: bool,
+    let_go: bool,
+    /// The pitch bend, as what the pitch is times, and the modulation wheel.
+    bend: f64,
+    wheel: f64,
     /// The delay's last [`DELAY`] frames of each channel, and where the
     /// next goes.
     line: [Vec<f32>; 2],
@@ -398,6 +405,10 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
             key: -1,
             velocity: 0.0,
             sounding: false,
+            pedal: false,
+            let_go: false,
+            bend: 1.0,
+            wheel: 0.0,
             line: [vec![0.0; DELAY], vec![0.0; DELAY]],
             at: 0,
             thread: None,
@@ -550,8 +561,11 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                         _ => {}
                     }
                 } else if let Some(midi) = event.as_event::<MidiEvent>() {
-                    // Only the MIDI tone takes MIDI.
+                    // Only the MIDI tone takes its notes as MIDI.
                     let [status, key, velocity] = midi.data();
+                    if which.tone() {
+                        self.hand(status & 0xf0, key, velocity);
+                    }
                     if which == Which::MidiTone {
                         match status & 0xf0 {
                             0x90 if velocity > 0 => self.start(key as i16, velocity as f64 / 127.0),
@@ -575,11 +589,11 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                         1 => -1.0,
                         _ => 4.0 * (self.phase - 0.5).abs() - 1.0,
                     };
-                    self.phase += self.step;
+                    self.phase += self.step * self.bend;
                     if self.phase >= 1.0 {
                         self.phase -= 1.0;
                     }
-                    (value * self.velocity * shaped) as f32
+                    (value * self.velocity * (1.0 - self.wheel) * shaped) as f32
                 } else {
                     0.0
                 };
@@ -641,13 +655,34 @@ impl Voice<'_> {
         self.step = key_hz(key) / self.rate;
         self.phase = 0.0;
         self.sounding = true;
+        self.let_go = false;
         self.shared.played.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Stop `key` if it is the one playing.
     fn stop(&mut self, key: i16) {
         if key == self.key {
-            self.sounding = false;
+            self.sounding &= self.pedal;
+            self.let_go = true;
+        }
+    }
+
+    /// What the hands do beside the keys: a MIDI message that is no note.
+    fn hand(&mut self, status: u8, low: u8, high: u8) {
+        match (status, low) {
+            (0xb0, 64) => {
+                self.pedal = high >= 64;
+                self.sounding &= self.pedal || !self.let_go;
+            }
+            (0xb0, 1) => self.wheel = f64::from(high) / 127.0,
+            (0xe0, _) => {
+                let bend = f64::from(u16::from(high) << 7 | u16::from(low));
+                // Never shipped: std's maths will do in a test plugin.
+                #[allow(clippy::disallowed_methods)]
+                let turned = ((bend - 8192.0) / 8192.0 * 2.0 / 12.0).exp2();
+                self.bend = turned;
+            }
+            _ => {}
         }
     }
 }
@@ -1029,6 +1064,9 @@ impl Main<'_> {
 
 /// The sound in the plugin itself, by its key.
 const WARM: &CStr = c"warm";
+/// One it does not list, whose value is outside the parameter's range, as
+/// those of some plugins are.
+const WIDE: &CStr = c"wide";
 
 impl PluginPresetLoadImpl for Main<'_> {
     fn load_from_location(
@@ -1037,7 +1075,7 @@ impl PluginPresetLoadImpl for Main<'_> {
         load_key: Option<&CStr>,
     ) -> Result<(), PluginError> {
         let there = match location {
-            Location::Plugin => load_key == Some(WARM),
+            Location::Plugin => load_key == Some(WARM) || load_key == Some(WIDE),
             Location::File { path } => std::path::Path::new(&*path.to_string_lossy()).is_file(),
         };
         let touched = self.shared.which.touched();
@@ -1048,6 +1086,7 @@ impl PluginPresetLoadImpl for Main<'_> {
             }
             return Err(PluginError::Message("no such sound"));
         };
+        let to = if load_key == Some(WIDE) { -9.0 } else { to };
         self.pick(index + 1, to);
         Ok(())
     }
@@ -1090,6 +1129,10 @@ impl PresetDiscoveryFactoryImpl for Sounds {
                     location: Location::Plugin,
                 })?;
                 let home = std::env::var("HOME").unwrap_or_default();
+                // One that is asked has no business writing: it tries.
+                for place in ["sounds", ".config/SFZTools/sfizz"] {
+                    let _ = std::fs::write(format!("{home}/{place}/looked"), "");
+                }
                 if let Ok(path) = std::ffi::CString::new(format!("{home}/sounds")) {
                     to.declare_location(LocationInfo {
                         name: c"Files",
@@ -1118,6 +1161,8 @@ impl ProviderImpl<'_> for Reader {
         receiver
             .begin_preset(name, key)?
             .add_plugin_id(UniversalPluginId::clap(c"org.openjammer.test.preset"))
+            // One that another file holds is not this one's to speak for.
+            .add_plugin_id(UniversalPluginId::clap(c"org.openjammer.elsewhere"))
             .add_creator(c"Openjammer")
             .add_feature(c"pad");
         Ok(())
@@ -1230,6 +1275,7 @@ impl PluginNotePortsImpl for Main<'_> {
         if index < PluginNotePortsImpl::count(self, is_input) {
             let (supported_dialects, preferred) = match self.shared.which {
                 Which::MidiTone => (NoteDialects::MIDI, NoteDialect::Midi),
+                Which::Tone => (NoteDialects::CLAP | NoteDialects::MIDI, NoteDialect::Clap),
                 _ => (NoteDialects::CLAP, NoteDialect::Clap),
             };
             writer.set(&NotePortInfo {

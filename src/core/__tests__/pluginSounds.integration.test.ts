@@ -136,8 +136,10 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         bass!.action.run(buildPaletteCtx());
         await until('the step', () => steps() === at + 1);
         expect(presets()).toHaveLength(1);
-        expect(sets(node).gain).toBe('0.25');
-        expect(called(node)).toBe('Deep "one"');
+        // What it moves follows once it is still, in that same step.
+        await until('the value', () => sets(node).gain === '0.25');
+        expect(steps()).toBe(at + 1);
+        await until('its name', () => called(node) === 'Deep "one"');
         history().undo();
         await until('the value before', () => sets(node).gain === '1.5');
         await binding.idle();
@@ -146,6 +148,70 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         // And the steps before it are still there to take back.
         history().undo();
         await until('the sound of the one before', () => sets(node).gain === '0.25');
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
+    const say = (sound: string) => fittingCommands(sound, buildPaletteCtx())[0]!.action.run(buildPaletteCtx());
+
+    it('go back the moment they are there', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        await binding.setInput(node, 'gain', '1.5');
+        useGraphStore.getState().selectNodes([node]);
+        const name = called(node);
+        const at = steps();
+        say('deep bass');
+        await until('its name', () => called(node) === 'Deep "one"');
+        await until('the step', () => steps() === at + 1, 300);
+        history().undo();
+        await until('the value before', () => sets(node).gain === '1.5');
+        await until('the name before', () => called(node) === name);
+        // What the plugin says after that is no step, and leaves nothing of the sound.
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        expect([steps(), sets(node).gain]).toEqual([at, '1.5']);
+        history().undo();
+        history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
+    it('leave nothing behind when they are taken back just as the values they moved come', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        useGraphStore.getState().selectNodes([node]);
+        const at = steps();
+        let came = false;
+        const off = session.on('op', (op) => {
+            if (op.op !== 'set' || op.ref !== `${node}.gain`) return;
+            off();
+            came = true;
+            // Its step is not told yet.
+            history().undo();
+        });
+        say('deep bass');
+        await until('the value', () => came);
+        await until('no value', () => !sets(node).gain);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        expect([steps(), sets(node).gain]).toEqual([at, undefined]);
+        history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
+    it('tried right after one another leave the last one, by its name, and go back to the one before them', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        await binding.setInput(node, 'gain', '1.5');
+        useGraphStore.getState().selectNodes([node]);
+        const name = called(node);
+        const at = steps();
+        for (const sound of ['deep bass', 'warm pad', 'deep bass', 'warm pad']) say(sound);
+        await until('the last', () => called(node) === 'Warm Pad' && sets(node).gain === '0.25');
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        expect(called(node)).toBe('Warm Pad');
+        for (let left = steps(); left > at; left--) history().undo();
+        await until('the value before', () => sets(node).gain === '1.5');
+        await until('the name before', () => called(node) === name);
+        history().undo();
+        history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
         expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
     }, 90_000);
 

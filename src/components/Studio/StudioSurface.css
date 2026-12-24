@@ -315,8 +315,7 @@
 }
 
 .studio__bar .core-picture-card__shapes,
-.studio__bar .core-picture-card__more,
-.studio__bar .studio__mark {
+.studio__bar .core-picture-card__more {
     align-self: center;
 }
 
@@ -332,14 +331,10 @@
     outline-offset: 2px;
 }
 
-/* The mark sits in the row here, not on the picture; its list opens upwards. */
-.studio__mark.core-picture-card__mark-box {
-    position: relative;
-    top: auto;
-    left: auto;
-}
-
-.studio__mark .core-picture-card__mark.oj-btn {
+/* The mark sits in the row here, not on the picture. What it offers is a row of its own over that, and the bar grows for it. */
+.studio__bar .core-picture-card__mark.oj-btn {
+    flex: none;
+    align-self: center;
     width: 28px;
     height: 28px;
     min-width: 28px;
@@ -347,11 +342,18 @@
     box-shadow: none;
 }
 
-.studio__mark .core-picture-card__menu {
-    top: auto;
-    bottom: 36px;
-    left: auto;
-    right: 0;
+.studio__bar:has(.core-picture-card__makers) { flex-wrap: wrap; }
+
+.studio__bar:has(.core-picture-card__makers) > .studio__field { flex-basis: 120px; }
+
+.studio__bar .core-picture-card__makers {
+    flex: 1 0 100%;
+    order: -1;
+    animation: studio-makers var(--motion-unfold);
+}
+
+@keyframes studio-makers {
+    from { opacity: 0; transform: translateY(8px); }
 }
 
 /* How many: a quiet count beside Make. */

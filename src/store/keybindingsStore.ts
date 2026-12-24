@@ -55,10 +55,10 @@ export const keybindingActions: KeybindingAction[] = [
     ...(inDesktopCore() ? [
         { id: 'file.new', label: 'New Project', category: 'File', defaultBinding: { key: 'n', ctrl: true, shift: true }, scope: 'global' },
         { id: 'file.open', label: 'Open Project Folder', category: 'File', defaultBinding: { key: 'o', ctrl: true, shift: true }, scope: 'global' },
-        // What a pedal that turns pages sends.
-        { id: 'set.next', label: 'Next Song', category: 'File', defaultBinding: { key: 'PageDown' }, scope: 'global' },
-        { id: 'set.back', label: 'Song Before', category: 'File', defaultBinding: { key: 'PageUp' }, scope: 'global' },
     ] satisfies KeybindingAction[] : []),
+    // What a pedal that turns pages sends.
+    { id: 'set.next', label: 'Next Song', category: 'File', defaultBinding: { key: 'PageDown' }, scope: 'global' },
+    { id: 'set.back', label: 'Song Before', category: 'File', defaultBinding: { key: 'PageUp' }, scope: 'global' },
     {
         id: 'file.export',
         label: 'Export Song',

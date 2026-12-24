@@ -1,12 +1,13 @@
 /** The set's order, and which song comes next. */
 
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { useCoreRuntime } from '../coreRuntime';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import type { Arrangement } from '../../song/types';
+import { useWebProject, type WebProjectActions } from '../web/webProjectStore';
 import { useKeybindingsStore } from '../../store/keybindingsStore';
-import { addSong, attachSetList, comesOn, goToSong, moveSong, removeSong, songBeside, stepSong, useSetList } from '../setList';
+import { addSong, attachSetList, comesOn, goToSong, moveSong, putBeside, removeSong, songBeside, stepSong, useSetList } from '../setList';
 
 const song = (id: string) => ({ id: `/${id}.oj`, name: id });
 const [a, b, c] = ['a', 'b', 'c'].map(song) as [ReturnType<typeof song>, ReturnType<typeof song>, ReturnType<typeof song>];
@@ -27,7 +28,7 @@ describe('the order of a set', () => {
         expect(JSON.parse(localStorage.getItem('openjammer-set')!)).toMatchObject({ songs: [a, b, c] });
     });
 
-    it('is changed by a drag, and is no set any more with only the song that plays', () => {
+    it('can be changed, and one song is no set', () => {
         useSetList.setState({ songs: [a, b, c] });
         moveSong(c.id, 0);
         expect(names()).toBe('cab');
@@ -37,6 +38,56 @@ describe('the order of a set', () => {
         expect(names()).toBe('ac');
         removeSong(c.id);
         expect(names()).toBe('');
+    });
+});
+
+describe('a song brought beside another', () => {
+    it('begins a set with it, on the side it came to', () => {
+        putBeside(b, a, true);
+        expect(names()).toBe('ab');
+        useSetList.setState({ songs: [] });
+        putBeside(b, a, false);
+        expect(names()).toBe('ba');
+    });
+
+    it('comes into the set there, or goes to that place in it', () => {
+        useSetList.setState({ songs: [a, b] });
+        putBeside(c, b, false);
+        expect(names()).toBe('acb');
+        putBeside(a, b, true);
+        expect(names()).toBe('cba');
+        // Beside one that is in no set nothing happens.
+        putBeside(a, song('x'), true);
+        expect(names()).toBe('cba');
+    });
+});
+
+describe('the set of a page', () => {
+    const open = vi.fn(async (_id: string) => {});
+    beforeEach(() => {
+        window.history.replaceState(null, '', '/?core=web');
+        open.mockClear();
+        useWebProject.setState({ id: b.id, actions: { open } as unknown as WebProjectActions });
+        useSetList.setState({ songs: [a, b, c] });
+    });
+    afterEach(() => {
+        useWebProject.setState({ id: null, actions: null });
+        window.history.replaceState(null, '', '/');
+    });
+
+    it('goes on from the project it keeps, once', () => {
+        expect(stepSong(1)).toBe(true);
+        stepSong(1);
+        expect(open.mock.calls).toEqual([[c.id]]);
+        expect(useSetList.getState().pressed).toBe(c);
+    });
+
+    it('says why a song did not open, and goes on being pressed then', async () => {
+        vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+        open.mockRejectedValueOnce(new Error('it is gone'));
+        await vi.waitFor(() => { if (!useSetList.getState().failed) stepSong(-1); expect(useSetList.getState().failed).toEqual({ id: a.id, why: 'it is gone', pressed: true }); });
+        stepSong(1);
+        expect(open.mock.calls).toEqual([[a.id], [c.id]]);
     });
 });
 

@@ -50,6 +50,7 @@ async function doAsShown(page: Page, at: { x: number; y: number }, says: string)
     // The other hand has stepped back.
     await expect(page.locator('.oj-shown')).toHaveCount(0);
     if (press === 'long') await page.waitForTimeout(450);
+    if (press === 'shake') for (const aside of [34, -34, 34, -34]) await page.mouse.move(x! + aside, y!, { steps: 4 });
     if (to) await page.mouse.move(to[0]!, to[1]!, { steps: 8 });
     await page.mouse.up();
 }
@@ -158,4 +159,47 @@ test('the timeline is pulled as the hand shows it, and nothing is shown once exp
     await page.mouse.move(at.x, at.y);
     await page.waitForTimeout(700);
     await expect(page.locator('.oj-shown')).toHaveCount(0);
+});
+
+test('the metronome is pulled back as the hand shows it, and its rod swings with the song', async ({ page }) => {
+    await explaining(page, true);
+    const click = page.getByRole('button', { name: /^Metronome/ });
+    await doAsShown(page, await middle(page, '.oj-transport__click'), 'shownCount');
+    await expect(click).toHaveAccessibleName('Metronome, 1 bar count-in');
+    await expect(click).toHaveAttribute('aria-pressed', 'false');
+
+    await click.click();
+    await expect(click).toHaveAttribute('aria-pressed', 'true');
+    const rod = () => page.locator('.oj-transport__rod').evaluate((element) => (element as SVGGElement).style.rotate);
+    expect(await rod()).toBe('');
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    // Seen on both sides of the middle.
+    const sides = new Set<number>();
+    await expect.poll(async () => { sides.add(Math.sign(parseFloat(await rod()) || 0)); return sides.has(1) && sides.has(-1); }, { intervals: [70], timeout: 9_000 }).toBe(true);
+    await page.getByRole('button', { name: /^(Pause|Stop)/ }).first().click();
+    await expect.poll(rod).toBe('');
+});
+
+test('an effect is laid on a cable, and shaken out of it, as the hand shows it', async ({ page }) => {
+    await explaining(page);
+    const cables = async () => (await wires(page)).filter((wire) => wire.includes('.audio')).sort();
+    const edit = (lines: string[]) => page.evaluate((lines) => (window as unknown as Core).__ojCore.session.edit(lines).then(({ ok }) => ok), lines);
+    const before = await cables();
+    const synth = (await page.locator('[data-canvas-node-root="synth"] .oj-node').boundingBox())!;
+    expect(await edit(['node verb audio.reverb'])).toBe(true);
+    await expect(page.locator('[data-canvas-node-root="verb"] .oj-node')).toBeVisible();
+    // Beside the hand's card, and with a cable to be laid on in sight.
+    expect(await page.evaluate(([x, y]) => (window as unknown as Core).__ojCore.session.edit([`layout node verb place x=${x} y=${y}`]).then(({ ok }) => ok), [600, 330])).toBe(true);
+    await expect.poll(async () => (await page.locator('[data-canvas-node-root="verb"] .oj-node').boundingBox())!.y).toBeGreaterThan(synth.y + 100);
+    await doAsShown(page, await middle(page, '[data-canvas-node-root="verb"] .oj-node__header'), 'shownLay');
+    await expect.poll(cables).toEqual(['synth.audio -> verb.audio', 'verb.audio -> out.audio']);
+    await expect(page.locator('.is-parted')).toHaveCount(0);
+    // It glides to where it belongs between the two.
+    await expect.poll(() => page.evaluate(() => {
+        const aside = (of: (id: string) => number) => of('verb') - of('synth');
+        const drawn = aside((id) => document.querySelector(`[data-canvas-node-root="${id}"] .oj-node`)!.getBoundingClientRect().x);
+        return Math.abs(drawn - aside((id) => Number((window as unknown as Core).__ojCore.session.layout.nodes.get(id)?.sets.get('x'))));
+    })).toBeLessThan(1);
+    await doAsShown(page, await middle(page, '[data-canvas-node-root="verb"] .oj-node__header'), 'shownShake');
+    await expect.poll(cables).toEqual(before);
 });

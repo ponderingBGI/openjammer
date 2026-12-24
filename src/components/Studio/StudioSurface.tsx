@@ -408,7 +408,7 @@ function StudioMaker({ node, kind, generator, nodes, active }: MakerProps) {
                 {canRow && <CountStepper count={count} onCount={setCount} disabled={running} />}
                 <MakeButton maker={{ ...shownMaker, makeReady: maker.makeReady && !running }} kind={kind} onMake={press} onStop={stop} stopping={running} />
                 {maker.canShape && <ShapeIcons shape={maker.shape} onShape={maker.chooseShape} />}
-                {maker.generators.length > 0 && <GeneratorMark className="studio__mark" kind={kind} kinds={maker.generators} onChoose={(to) => {
+                {maker.generators.length > 0 && <GeneratorMark kind={kind} kinds={maker.generators} onChoose={(to) => {
                     // A node changes its kind in place; with none yet, the kind its first Make adds.
                     if (node) maker.swap(to);
                     else chooseKind(to);

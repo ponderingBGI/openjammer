@@ -1,5 +1,7 @@
 # A kalimba from Kenya, in a room.
 node player audio.multisample sound=blob:434a731ddd256a1992bb72e01018e722bccde583303149a1c394673b436b37fa:kalimba
 node space  audio.reverb size=0.45 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio
