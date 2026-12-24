@@ -79,6 +79,12 @@ to the other. Sliding the fader ends the listening, so that on stage a turned di
 dial; the plus at an end goes there and listens again. A dial that joined is still the hand's: it goes
 where it is put, and the end the fader is nearer to gives way. Its cable is pulled out like any other.
 
+**A dial can move by itself and still be turned** (`ctl.sway`, `src/core/joins.ts`, `Swing.tsx`). A slow
+wave (LFO, Cycle), an envelope or any sound pulled onto a dial moves it around where the hand has it, and a
+hand or a line of the song goes on turning it. A band around the dial shows how far it swings, with a mark
+where it is now: pulled up it swings further, down less, and through nothing the other way. The picture of a
+sound moves along, and its bead stays with the hand. What does it stands on the cable and has no card.
+
 **A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
 any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
 song ([timeline.md](timeline.md#automation-on-the-core)). One hook says where a dial stands and who

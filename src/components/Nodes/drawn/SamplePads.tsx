@@ -46,7 +46,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         motion.current.hit(pad, velocity, seconds.current[pad] ?? 0);
         draw(svgRef.current, motion.current);
         stop.current ??= everyFrame((passed) => {
-            const moving = motion.current.step(Math.min(0.064, Math.max(0, passed)));
+            const moving = motion.current.step(passed);
             draw(svgRef.current, motion.current);
             if (!moving) stop.current = null;
             return !moving;
