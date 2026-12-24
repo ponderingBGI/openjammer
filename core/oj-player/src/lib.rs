@@ -55,6 +55,7 @@ const IN_CLOCK: usize = 15;
 const IN_TEMPO: usize = 16;
 const IN_BEATS: usize = 17;
 const IN_BAR: usize = 18;
+const IN_RESUME: usize = 19;
 
 /// Outputs, in the order of the manifest.
 const OUT_AUDIO: usize = 0;
@@ -65,6 +66,7 @@ const OUT_LENGTH: usize = 4;
 const OUT_RATE: usize = 5;
 const OUT_BEAT: usize = 6;
 const OUT_LINE: usize = 7;
+const OUT_RESUME: usize = 8;
 
 /// When a start is heard while a transport plays.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -295,6 +297,7 @@ impl Players {
             (OUT_POSITION, now.position as f32),
             (OUT_LENGTH, now.length as f32),
             (OUT_RATE, now.bpm as f32),
+            (OUT_RESUME, now.resume as f32),
         ];
         for (at, value) in values {
             if let Some(slot) = step.outs.get(at) {
@@ -304,14 +307,14 @@ impl Players {
     }
 }
 
-/// The most that can be asked of a player in one block: all that its five
+/// The most that can be asked of a player in one block: all that its six
 /// event inputs can carry.
-const ACTS: usize = 5 * EVENTS_PER_BLOCK;
+const ACTS: usize = 6 * EVENTS_PER_BLOCK;
 
 /// Put what the event inputs carry in `out`, in frame order: how much it is.
 fn acts_of(step: &Step, io: &Io<'_>, out: &mut [(u32, Act); ACTS]) -> usize {
     let mut count = 0;
-    for input in [IN_BAR, IN_PRESS, IN_PLAY, IN_STOP, IN_SEEK] {
+    for input in [IN_BAR, IN_PRESS, IN_PLAY, IN_STOP, IN_SEEK, IN_RESUME] {
         let events = step
             .ins
             .get(input)
@@ -323,7 +326,11 @@ fn acts_of(step: &Step, io: &Io<'_>, out: &mut [(u32, Act); ACTS]) -> usize {
                 IN_PRESS => Act::Press,
                 IN_PLAY => Act::Play,
                 IN_STOP => Act::Stop,
-                _ => Act::Seek(carried.max(0.0)),
+                IN_SEEK => Act::Seek(carried.max(0.0)),
+                _ => {
+                    let gone = (f32::from_bits(event.data[1]) as f64).max(0.0);
+                    Act::Resume((carried - gone).max(0.0), gone)
+                }
             };
             // Behind all that are on its frame or before it.
             let at = out[..count].partition_point(|(frame, _)| *frame <= event.frame);

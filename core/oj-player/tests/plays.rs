@@ -401,3 +401,104 @@ fn a_new_song_starts_on_the_line_and_the_old_plays_until_then() {
     let gone = rig.players().forget();
     assert_eq!(gone.len(), 1, "the old song is let go of");
 }
+
+#[test]
+fn after_a_crash_it_plays_on_where_it_would_be() {
+    let song = noise(RATE as usize * 20);
+    // The song comes this long after it is told to play on.
+    let late = 24_000;
+    let resumed = |inputs: &str, from: f32, transport: Option<f64>| {
+        let mut rig = Rig::new(120.0, inputs);
+        if let Some(beat) = transport {
+            rig.ask(Command::Seek(beat));
+            rig.ask(Command::Play);
+        }
+        rig.fire("resume", from);
+        rig.run(late);
+        assert!(rig.waiting() && !rig.playing());
+        assert!((rig.value(8) - from - 0.5).abs() < 0.01, "{}", rig.value(8));
+        rig.song(SONG, RATE, 2, &song, grid(120.0, 0.0));
+        rig
+    };
+    // On its own, half a second on.
+    let mut rig = resumed("", 3.0, None);
+    rig.run(48_000);
+    assert!(rig.playing() && !rig.waiting());
+    assert!((rig.position() - 4.5).abs() < 0.001, "{}", rig.position());
+    assert_eq!(rig.value(8), rig.position());
+    // With the transport it is on its beats, though the place it was told
+    // is a little off: 1.2 beats and a bit into the song at beat 9.2.
+    let mut rig = resumed("", 0.62, Some(9.2));
+    rig.run(48_000);
+    let beats = 9.2 + rig.frame() as f64 / 24_000.0;
+    let apart = beats - rig.position() as f64 * 2.0;
+    assert!((apart - 8.0).abs() < 0.001, "{apart}");
+    // One that has ended meanwhile stays silent; a loop has gone round.
+    let mut rig = resumed("", 19.8, None);
+    rig.run(4_800);
+    assert!(!rig.playing() && !rig.waiting());
+    assert_eq!(rig.value(8), -1.0);
+    let mut rig = resumed("repeat=1", 39.8, None);
+    rig.run(4_800);
+    assert!((rig.position() - 0.4).abs() < 0.001, "{}", rig.position());
+    // Whoever presses it meanwhile stops it.
+    let mut rig = Rig::new(120.0, "");
+    rig.fire("resume", 3.0);
+    rig.run(1_024);
+    rig.fire("press", 1.0);
+    rig.run(1_024);
+    assert!(!rig.waiting());
+    // And a song that never comes is given up.
+    rig.fire("resume", 3.0);
+    rig.seconds(29.0);
+    assert!(rig.waiting());
+    rig.seconds(2.0);
+    assert!(!rig.waiting());
+}
+
+#[test]
+fn after_a_crash_a_song_at_another_tempo_is_where_it_would_be() {
+    let song = noise(RATE as usize * 20);
+    // 100 BPM with a transport at 128: three seconds are 6.4 of its beats,
+    // and as many of the song's. It was on beat 5 at the transport's 21.
+    let mut rig = Rig::new(128.0, "");
+    rig.ask(Command::Seek(21.0 + 6.4));
+    rig.ask(Command::Play);
+    rig.resume(5.0 * 0.6, 3.0);
+    rig.run(9_600);
+    let head = Head {
+        rate: RATE,
+        channels: 2,
+        frames: RATE as u64 * 20,
+    };
+    rig.players().begin(SONG, head);
+    for part in parts(&song, 2) {
+        rig.players().part(&SONG, part);
+    }
+    // Its beats are not known yet: it would be heard at the wrong tempo.
+    rig.run(4_800);
+    assert!(rig.waiting() && !rig.playing());
+    rig.players().end(&SONG, grid(100.0, 0.0), Vec::new());
+    rig.run(48_000);
+    let beats = 21.0 + 6.4 + rig.frame() as f64 * 128.0 / 60.0 / RATE as f64;
+    let apart = beats - rig.position() as f64 / 0.6;
+    assert!((apart - 16.0).abs() < 0.001, "{apart}");
+    // Alone and faster, by its speed.
+    let mut rig = Rig::new(120.0, "speed=1.5");
+    rig.resume(3.0, 2.0);
+    rig.run(24_000);
+    rig.song(SONG, RATE, 2, &song, grid(120.0, 0.0));
+    rig.run(24_000);
+    let want = 3.0 + 1.5 * 3.0;
+    assert!((rig.position() - want).abs() < 0.001, "{}", rig.position());
+    // Put elsewhere meanwhile, it goes on from there.
+    let mut rig = Rig::new(120.0, "");
+    rig.resume(3.0, 2.0);
+    rig.run(1_024);
+    rig.fire("seek", 11.0);
+    rig.run(1_024);
+    rig.song(SONG, RATE, 2, &song, grid(120.0, 0.0));
+    rig.run(1_024);
+    assert!(rig.playing());
+    assert!((rig.position() - 11.0).abs() < 0.1, "{}", rig.position());
+}

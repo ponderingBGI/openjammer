@@ -494,18 +494,48 @@
 
 /* ---- the pebble ---- */
 
-/* It rides on the dock, with what hangs over it. */
+/*
+ * It rides on the dock, with what hangs over it. Where the dock comes up to the
+ * top bar it goes into the bar, to the left of the transport, and what hung over
+ * it hangs under it. `--ask-room` is how far the dock still is from there.
+ */
 .ask-corner {
-    position: absolute;
+    --ask-room: calc(100vh - var(--oj-topbar-height) - 140px - var(--oj-dock-rise));
+    --ask-beside: calc(50vw - 188px);
+    --ask-top: 3px;
+
+    position: fixed;
     inset: 0;
-    z-index: 1;
-    transform: translateY(calc(-1 * max(var(--oj-dock-rise), var(--oj-dock-lip))));
+    z-index: var(--z-panel);
+    pointer-events: none;
+    font-family: var(--font-sans);
+    transform: translate(
+        clamp(0px, -12 * var(--ask-room), var(--ask-beside)),
+        max(-1 * max(var(--oj-dock-rise), var(--oj-dock-lip)), var(--ask-top) + 58px - 100vh)
+    );
+}
+
+/* A narrow window has no room in the bar: it stops under it, in the empty corner over the tracks. */
+@media (width <= 620px) {
+    .ask-corner {
+        --ask-beside: 0px;
+        --ask-top: calc(var(--oj-topbar-height) + 3px);
+    }
+}
+
+.ask-corner__hangs {
+    transform: translateY(clamp(0px, -12 * var(--ask-room), 110px));
 }
 
 .ask-pebble {
+    /* In the bar it is as tall as the transport. */
+    --pebble: clamp(42px, 42px + var(--ask-room), 46px);
+
     position: absolute;
     z-index: 1;
     display: grid;
+    min-width: var(--pebble);
+    height: var(--pebble);
     padding: 0;
     color: var(--text-secondary);
     touch-action: none;
@@ -522,12 +552,15 @@
 
 .ask-pebble__string {
     display: grid;
+    width: var(--pebble);
     place-items: center;
 }
 
 /* What somebody could ask comes out of it under the pointer. */
 .ask-pebble__says {
     min-width: 0;
+    /* In the bar there is no room for it. */
+    max-width: clamp(0px, 12 * var(--ask-room), 300px);
     overflow: hidden;
     font-size: var(--text-sm);
     color: var(--text-secondary);
@@ -567,6 +600,7 @@
 
 /* While the field that grew out of it is open, the pebble is the field. */
 .ask-pebble[data-open='true'] {
+    pointer-events: none;
     opacity: 0;
 }
 

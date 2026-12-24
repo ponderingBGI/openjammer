@@ -1,6 +1,7 @@
 import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint, MidiSource } from './types';
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
+import { loosened, swung } from './feel';
 import { heardOf, lengthOfRound, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
 import { replaceInLine } from './lines';
 import { sourceDelta } from './time';
@@ -918,18 +919,21 @@ function quantizeCandidate(tick: number, grid: number, offset: number, swing: nu
     return Math.abs(tick - previous) < Math.abs(tick - current) ? previous : current;
 }
 
-/** A swing of three: the first of a pair is twice as long as the second. */
-export const SWING_OF_THREE = 100;
+/** Every second step late, by how much of two steps the first takes. `position` is where the notes' own ticks begin in the song, whose beats these are. */
+export function swingNotes(arrangement: Arrangement, noteIds: readonly string[], { step, share, position }: { step: number; share: number; position: number }): OpResult {
+    const at = (tick: number) => swung(tick + position, step, share) - position;
+    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    return { verbs: takePlace(arrangement, found.flatMap(({ note }): Verb[] => {
+        const [tick, durTick] = [at(note.tick), at(note.tick + note.durTick) - at(note.tick)];
+        return tick === note.tick && durTick === note.durTick ? [] : [{ kind: 'editNote', noteId: note.id!, patch: { tick, durTick: Math.max(1, durTick) } }];
+    })) };
+}
 
-/**
- * What swings in notes at these places of the song: eighths, or sixteenths where they are played.
- * It is the one they lie closest to, straight or swung already, so asking twice changes nothing.
- */
-export function swingGrid(ticks: readonly number[], ticksPerBeat: number): number {
-    const off = (grid: number) => Math.min(...[0, SWING_OF_THREE].map((swing) =>
-        ticks.reduce((sum, tick) => sum + Math.abs(quantizeCandidate(tick, grid, 0, swing) - tick), 0))) / grid;
-    const [eighth, sixteenth] = [ticksPerBeat / 2, ticksPerBeat / 4];
-    return off(sixteenth) < off(eighth) ? sixteenth : eighth;
+/** Notes as a hand plays them (`loosened`). `position` is where the notes' own ticks begin in the song, `from` where they are first heard there. */
+export function loosenNotes(arrangement: Arrangement, noteIds: readonly string[], { position, from, ticks, hard }: { position: number; from: number; ticks: number; hard: number }): OpResult {
+    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    const played = loosened(found.map(({ note }) => ({ id: note.id!, at: note.tick + position, durTick: note.durTick, pitch: note.pitch, vel: note.vel })), { ticks, hard, from });
+    return { verbs: takePlace(arrangement, played.map(({ id, at, durTick, vel }): Verb => ({ kind: 'editNote', noteId: id, patch: { tick: Math.max(0, at - position), durTick, vel } }))) };
 }
 
 /** BC-37, re-derived from Ardour: length uses fully quantized edges, never strength. */

@@ -47,6 +47,21 @@ for (const [name, node, count] of [['Beat', 'arp', 10], ['Loop station', 'loop',
     });
 }
 
+test('New Project is a page of its own, under a name of its own, with keys, a synth and a speaker', async ({ page }) => {
+    await page.goto('/');
+    const cards = page.locator('[data-canvas-node-root]');
+    const name = page.getByTestId('web-project-name');
+    await expect(cards).toHaveCount(3, { timeout: 30_000 });
+    const first = await name.textContent();
+    await newFromExample(page, 'Lofi');
+    await expect(cards).toHaveCount(9, { timeout: 30_000 });
+    const second = await name.textContent();
+    await page.locator('.oj-topbar').getByText('File', { exact: true }).click();
+    await page.getByRole('menuitem', { name: /^New Project/ }).click();
+    await expect(cards).toHaveCount(3, { timeout: 30_000 });
+    expect(new Set([first, second, await name.textContent()]).size).toBe(3);
+});
+
 test('Lofi stays in place: Tab brings a card into sight as a pan, and a movement put in the song leaves the timeline at its beginning', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });

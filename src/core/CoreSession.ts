@@ -696,7 +696,7 @@ export class CoreSession {
                 const op = safeOp(rest);
                 if (!op) return;
                 applyOp(this.patch, op);
-                this.emit('op', op, rest, this.editing.has(rest));
+                this.emit('op', op, rest, this.isEcho(rest));
                 return;
             }
             case 'layout': {
@@ -708,7 +708,7 @@ export class CoreSession {
                 const op = safeOp(rest);
                 if (!op) return;
                 applyOp(this.layout, op);
-                this.emit('layout', op, rest, this.editing.has(`layout ${rest}`));
+                this.emit('layout', op, rest, this.isEcho(`layout ${rest}`));
                 return;
             }
             case 'song': {
@@ -1133,6 +1133,11 @@ export class CoreSession {
         }
         const why = await go();
         return why.length ? refused(why) : { ok: true, undo: undoOf(steps), reasons: [] };
+    }
+
+    /** Whether an op is the word of an edit under way: one of its lines, or what the engine makes of a `group` or `ungroup`. */
+    private isEcho(line: string): boolean {
+        return this.editing.has(line) || [...this.editing.keys()].some((asked) => /^(un)?group /.test(asked));
     }
 
     /** Ask for one request of an edit: a line, or ops of the patch that the engine takes all or none, checked once. */
