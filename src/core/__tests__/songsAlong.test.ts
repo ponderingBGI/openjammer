@@ -48,6 +48,18 @@ describe('a song that is played along with the timeline', () => {
         expect(told[1]!.to).toBeCloseTo(28, 0);
     });
 
+    it('has every round of a loop, each up to the next, however late its words come', () => {
+        for (const late of [0, 0.01, 0.02, 0.03, 0.06]) {
+            const { told, following } = follow();
+            // Eight beats that go round: four seconds from the first downbeat on.
+            for (let at = 0; at <= 20; at += 1 / 30) following.hear(8 + at * 2, 0.5 + ((Math.max(0, at - late)) % 4));
+            following.end();
+            const rounds = lastHeard(told.map((one) => ({ ...one, node: 'deck' }))).reverse();
+            expect(rounds.map(({ from }) => from)).toEqual([8, 16, 24, 32, 40]);
+            expect(rounds.slice(0, 4).map(({ to }) => to)).toEqual([16, 24, 32, 40]);
+        }
+    });
+
     it('is nothing when it was only touched', () => {
         const { told, following } = follow();
         plays(following, { beat: 8, seconds: 0.5, long: 0.3 });

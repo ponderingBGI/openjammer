@@ -7,8 +7,9 @@
  * with the transport lies there to its end: the set goes on. It is a step of
  * undo of its own.
  *
- * Only what ran at the song's own tempo: a clip plays its file as it is. What
- * is heard through a Decks is a mix, and stays there.
+ * Only what ran on the beat at the song's own tempo: a clip plays its file as
+ * it is. What is heard through a Decks is a mix, and stays there. While its
+ * Player still plays a song is not put there, or it would be heard twice.
  */
 
 import { soundTracks } from '../song/beginSong';
@@ -38,6 +39,8 @@ export interface Stretch {
 const MOVED = 0.4;
 /** So many words in a row say that it has: one alone may be from before. */
 const SURE = 3;
+/** From one part of a song to the next is no longer than this, in beats, when it goes on without a rest. */
+const SEAM = 1;
 /** Shorter than this, in beats, it was no song. */
 const LEAST = 1;
 /** As near as this two tempos are one: a millisecond in five minutes. */
@@ -70,10 +73,13 @@ export class Following {
             return;
         }
         if (run && ++this.strays < SURE) return;
-        this.end();
         // It came in on the beat before the first word of it, or with its file.
         const from = Math.max(Math.floor(song + 0.1), beatAt(this.grid, 0));
-        this.run = { ahead: Math.round(beat - song), from, last: beat };
+        const ahead = Math.round(beat - song);
+        // It went round, or somewhere else: what was before ends right there, whatever a late word said.
+        if (run && Math.abs(from + ahead - run.last) < SEAM) run.last = from + ahead;
+        this.end();
+        this.run = { ahead, from, last: beat };
     }
 
     /** It ends here; `goesOn` when only the transport stopped. */
@@ -145,8 +151,12 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
             const { arrangement, isPlaying, transportPending, transportMotion, currentTick } = useArrangementStore.getState();
             const { status } = useCoreTransport.getState();
             const rolls = arrangement && isPlaying && transportPending === null && transportMotion === 1;
-            if (!isPlaying) return following.end(true);
-            if (!rolls || !status || status.map || Math.abs(status.bpm - grid.bpm) > SAME || seconds === undefined) return following.end();
+            if (!isPlaying) {
+                following.end(true);
+                return settle();
+            }
+            const follows = Number(session.patch.nodes.get(node)?.sets.get('follow') ?? 1) >= 0.5;
+            if (!rolls || !follows || !status || status.map || Math.abs(status.bpm - grid.bpm) > SAME || seconds === undefined) return following.end();
             following.hear(currentTick() / (arrangement.ppq ?? DEFAULT_PPQ), Number(seconds));
             // Somebody plays to it: the song is read now, so that it is there when they keep what they played.
             if (!read.has(blob) && useInk.getState().phrases.some((phrase) => phrase.along && !phrase.kept && !phrase.wiped)) {
@@ -164,19 +174,23 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
 
     /** Put the songs that were heard with something the timeline has now beside it. */
     const settle = () => {
-        const { arrangement } = useArrangementStore.getState();
-        const lies = useInk.getState().phrases.flatMap((phrase) => (phrase.kept && phrase.along && phrase.lies ? [phrase.lies] : []));
-        if (!arrangement || !played.length || !lies.length) return;
+        const { arrangement, isPlaying } = useArrangementStore.getState();
+        if (!arrangement || !played.length) return;
         const ppq = arrangement.ppq ?? DEFAULT_PPQ;
-        const beside = (one: Played) => lies.some(([from, to]) => overlap(one, { from: from / ppq, to: to / ppq }));
+        const beside = (one: Played) => useInk.getState().phrases.some(({ kept, along, lies }) => kept && along && lies && overlap(one, { from: lies[0] / ppq, to: lies[1] / ppq }));
+        const ready = played.filter((one) => !(isPlaying && playing.has(one.node)) && beside(one));
+        if (!ready.length) return;
         // The later first: each lies there up to the next.
-        const now = lastHeard(played.filter(beside)).sort((a, b) => b.from - a.from);
-        if (!now.length) return;
-        played = played.filter((one) => !beside(one));
+        const now = lastHeard(ready).sort((a, b) => b.from - a.from);
+        played = played.filter((one) => !ready.includes(one));
         const before = coming;
         const put = (async () => {
             await before;
-            for (const one of now) if (alive) await putIn(one, ppq);
+            for (const one of now) {
+                // It may take a moment to be read. Notes that an undo took back meanwhile take their song with them.
+                await bringSound({ blob: one.blob });
+                if (alive && beside(one)) await putIn(one, ppq);
+            }
         })();
         coming = put;
         void put.finally(() => { if (coming === put) coming = null; });
