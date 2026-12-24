@@ -111,6 +111,10 @@ export function neckOf({ open, made, frets = false, chords = false, bow = false,
             });
             return best;
         },
+        reach: (key, tone) => {
+            const stop = folded(key, low, high) - open[tone]!;
+            return stop >= 0 && stop <= 12 ? stop : null;
+        },
         shapes: (tones, stroke) => {
             const swing = Math.min(7, gap * 0.36);
             const bowed = 186 + stroke * 2;

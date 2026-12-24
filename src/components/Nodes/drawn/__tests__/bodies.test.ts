@@ -115,6 +115,17 @@ describe('a guitar', () => {
         for (const key of [40, 47, 52, 55, 59, 64]) motion.on(key, 0.8);
         expect(motion.tones.filter(({ lit }) => lit > 0)).toHaveLength(6);
     });
+
+    it('shows every chord that was strummed on it as it was strummed, when the song plays it', () => {
+        for (let x = 5; x < 120; x += 5) {
+            const grip = GUITAR.grip!(x, 50);
+            if (!grip) continue;
+            const motion = new BodyMotion(GUITAR);
+            for (const { key } of along(GUITAR, [60, 0], [60, HEIGHT], grip)) { motion.on(key, 0.8); motion.step(1 / 60); }
+            until(motion, 0.4);
+            expect(motion.tones.map(({ stop }) => Math.round(stop)), GUITAR.names!(grip)).toEqual([...grip] as number[]);
+        }
+    });
 });
 
 describe('a bowed string', () => {

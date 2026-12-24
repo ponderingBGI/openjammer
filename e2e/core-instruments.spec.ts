@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { keyboardOn } from './helpers/keyboardOn';
 import { openCard } from './helpers/openCard';
-import { loudness, showCanvas } from './journeys/coreSupport';
+import { loudness, showArrangement, showCanvas } from './journeys/coreSupport';
 
 /**
  * A recorded instrument the way a person comes by it: its name typed on the
@@ -100,6 +100,7 @@ test('a guitar is strummed on its card with no keyboard, what is played is drawn
     const id = await page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes].find(([, { kind }]) => kind === 'instrument.acoustic-guitar')![0]);
     await expect(card(page, id)).toBeVisible();
     await loaded(page, id);
+    await showArrangement(page);
     await still(page, id);
     const strings = card(page, id).locator('[data-played-body]');
     const at = async (x: number, y: number) => { const box = (await strings.boundingBox())!; return [box.x + box.width * x, box.y + box.height * y] as const; };

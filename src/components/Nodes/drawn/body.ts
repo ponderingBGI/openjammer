@@ -52,6 +52,8 @@ export interface Body {
     names?: (grip: Grip) => string;
     /** Which tone sounds a key, and where on it, of those that are free. */
     place: (key: number, free: (tone: number) => boolean) => { tone: number; stop: number };
+    /** Where on a tone a key lies, or `null` where no hand would hold it: what a chord needs is made free, each finger one string further down. */
+    reach?: (key: number, tone: number) => number | null;
     /** As many shapes whatever the tones do. `stroke` goes to and fro, -1 to 1, while a note is held: a bow. */
     shapes: (tones: readonly Tone[], stroke: number) => Shape[];
     /** A few keys that show what it is, one after the other. */
@@ -115,8 +117,7 @@ export class BodyMotion {
 
     /** A note begins: where a hand put it, or where a player would. */
     on(key: number, velocity: number, at?: { tone: number; stop: number }): void {
-        // Those struck with it are taken: the notes of a chord lie on strings of their own.
-        const { tone, stop } = at ?? this.body.place(key, (one) => this.held[one] === null && this.since[one]! > 0.03);
+        const { tone, stop } = at ?? this.placed(key);
         const now = this.tones[tone];
         if (!now) return;
         // A finger that comes to a string that lay still is there at once: only one that was on it slides.
@@ -128,6 +129,34 @@ export class BodyMotion {
         now.wide = Math.max(now.wide, 0.35 + 0.65 * velocity);
         now.lit = 0.4 + 0.6 * velocity;
         this.way = -this.way;
+    }
+
+    /** Those struck with it are taken: the notes of a chord lie on strings of their own. */
+    private readonly free = (tone: number) => this.held[tone] === null && this.since[tone]! > 0.03;
+
+    private placed(key: number): { tone: number; stop: number } {
+        const best = this.body.place(key, this.free);
+        const { reach } = this.body;
+        if (!reach || (this.free(best.tone) && reach(key, best.tone) !== null)) return best;
+        for (let tone = this.tones.length - 1; tone > 0; tone--) {
+            const stop = reach(key, tone);
+            if (stop !== null && this.givesWay(tone)) return { tone, stop };
+        }
+        return best;
+    }
+
+    /** Make a string free: what sounds on it goes to the one below, and what sounds there further on. */
+    private givesWay(tone: number): boolean {
+        if (this.free(tone)) return true;
+        const key = this.held[tone];
+        const stop = key === null || key === undefined || tone === 0 ? null : this.body.reach?.(key, tone - 1) ?? null;
+        if (stop === null || !this.givesWay(tone - 1)) return false;
+        this.tones[tone - 1] = { ...this.tones[tone]!, stop };
+        this.goal[tone - 1] = stop;
+        for (const of of [this.speed, this.phase, this.held, this.since]) of[tone - 1] = of[tone]!;
+        this.held[tone] = null;
+        this.since[tone] = Infinity;
+        return true;
     }
 
     off(key: number): void {
