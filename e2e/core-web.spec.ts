@@ -551,12 +551,12 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
         return Number(session.values.get('keys.f1'));
     });
     // The fader stands somewhere else than the loudness it turns: its first word moves nothing, and then it takes it along.
-    await expect.poll(level).toBeCloseTo(0.3, 5);
+    await expect.poll(level).toBeCloseTo(1, 5);
     await send([0xb0, 14, 100]);
     await expect.poll(() => at('Fader 1')).toBeCloseTo(100 / 127, 2);
-    expect(await level()).toBeCloseTo(0.3, 5);
+    expect(await level()).toBeCloseTo(1, 5);
     await send([0xb0, 14, 50]);
-    await expect.poll(level).toBeCloseTo(0.15, 5);
+    await expect.poll(level).toBeCloseTo(0.5, 5);
     // Fader 1 sends 14 in the DAW mode and 82 in the Arturia mode; knob 7 sends 116 and 19.
     for (const [fader, knob, value] of [[14, 116, 127], [82, 19, 0], [14, 116, 64]] as const) {
         await send([0xb0, fader, value], [0xb0, knob, value]);

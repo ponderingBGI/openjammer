@@ -2503,6 +2503,10 @@ mod tests {
             s.say("watch clock.bpm", 0)
         };
         assert_eq!(tempo(&mut s, 3), "value clock.bpm 90\nok");
+        // Grabbed far from the dial, the knob takes it on from where the lane
+        // has it, and at its end the dial is at its own.
+        assert_eq!(s.say("note m midi b0 4a 20", 0), "ok");
+        assert_eq!(tempo(&mut s, 2), "value clock.bpm 90\nok");
         assert_eq!(s.say("note m midi b0 4a 7f", 0), "ok");
         assert_eq!(tempo(&mut s, 2), "value clock.bpm 120\nok");
         // An edit does not take the dial out of the hand.
