@@ -512,7 +512,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
             {open && bpm > 0 && !fixed && <span className="song-deck__scale">
                 {SCALE.map(([label, by, hint]) => <Hint key={label} {...hint}><button type="button" aria-label={`${node.id}: ${hint.hint}`} onClick={() => updateNodeData<NodeData>(node.id, { bpm: Number((bpm * by).toFixed(3)) })}>{label}</button></Hint>)}
             </span>}
-            {own && <Hint {...HINTS.songTempo}><button type="button" className="song-deck__own" aria-label={`${node.id}: ${HINTS.songTempo.hint}`} disabled={!transport} onClick={(event) => { event.currentTarget.blur(); if (binding) void takeTempo(binding, bpm); }}><Tempo bpm={bpm} /></button></Hint>}
+            {own && <Hint {...HINTS.songTempo}><button type="button" className="song-deck__own" aria-label={`${node.id}: ${HINTS.songTempo.hint}`} disabled={!transport} onClick={(event) => { event.currentTarget.blur(); if (binding) void takeTempo(binding, bpm, { byHand: true }); }}><Tempo bpm={bpm} /></button></Hint>}
             {now > 0 && <output className="song-deck__now" aria-label={`${node.id} tempo`}><Tempo bpm={now} /></output>}
         </div>}
         <div className="song-deck__wave">

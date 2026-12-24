@@ -18,7 +18,7 @@ import { trackParamsRevision } from '../../song/automation';
 import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { backstage } from '../backstage';
 import { toggleCoreTransport } from '../coreTransport';
-import { attachCoreSong, songBeingRead } from '../coreSong';
+import { attachCoreSong, songBeingRead, songFromArrangement } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
 import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitOps, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds';
@@ -31,6 +31,7 @@ class HeldSession {
     status = 'live';
     kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
     patch: CoreDoc = docFromLines(['node clock ctl.transport autoplay=0']);
+    layout: CoreDoc = emptyDoc();
     song: CoreDoc = emptyDoc();
     requests: Array<{ line: string; answer: (a: CoreAnswer) => void }> = [];
     transports: Array<{ words: string; answer: (a: CoreAnswer) => void }> = [];
@@ -100,8 +101,12 @@ class HeldSession {
         return new Promise((answer) => this.transports.push({ words, answer }));
     }
 
-    /** The engine takes a patch op and tells everyone. */
+    /** The engine takes a patch op and tells everyone. Where a card stands goes to the layout. */
     patchOp(line: string): void {
+        if (line.startsWith('layout ')) {
+            applyOp(this.layout, parseOp(line.slice('layout '.length))!);
+            return;
+        }
         const parsed = parseOp(line)!;
         applyOp(this.patch, parsed);
         for (const listener of this.listeners.get('op') ?? []) listener(parsed, line);
@@ -608,6 +613,74 @@ describe('the arrangement following a core session', () => {
         expect(session.edits.flat()).toContain('node transport ctl.transport autoplay=0 bpm=95 per_bar=4 unit=4');
     });
 
+    describe('a song that changes its tempo', () => {
+        const slows = [{ tick: 0, bpm: 120 }, { tick: 7680, bpm: 120, glide: true }, { tick: 15360, bpm: 60 }];
+        const MAP = '"tempo 0 120; tempo 8 120 ->; tempo 16 60"';
+        const says = (session: HeldSession, bpm: number, { position = 1, map = 'given', meter = '4/4' } = {}) =>
+            session.emit('transport', 'clock', `clock playing position=${position} bar=1 beat=1 bpm=${bpm} meter=${meter} loop=off count=0 map=${map} frame=0`);
+        const song = () => useArrangementStore.getState().arrangement!;
+        const opened = async (map?: string) => {
+            const session = new HeldSession();
+            if (map) session.patchOp(`set clock.map ${map}`);
+            attach(session);
+            session.giveSong(SONG);
+            await flush();
+            return session;
+        };
+
+        it('gives them to the transport, and takes them away again with an undo', async () => {
+            const session = await opened();
+            says(session, 120, { map: 'none' });
+            useArrangementStore.getState().apply({ kind: 'setTempos', tempos: slows });
+            await flush();
+            expect(session.edits.filter((lines) => lines[0]!.includes('clock.map'))).toEqual([[`set clock.map ${MAP}`, 'set clock.bpm 120']]);
+            // Where the song is slower, that is the tempo there and not another one of the song.
+            says(session, 71.25, { position: 14 });
+            expect(song()).toMatchObject({ tempoBpm: 120, tempos: slows });
+            useArrangementStore.getState().undo();
+            await flush();
+            expect(session.edits.at(-1)).toEqual(['unset clock.map', 'set clock.bpm 120']);
+            says(session, 120, { map: 'none' });
+            expect(song().tempos).toBeUndefined();
+            expect(song().tempoBpm).toBe(120);
+            expect(session.transports.filter(({ words }) => words.startsWith('tempo'))).toEqual([]);
+        });
+
+        it('reads them with the song, and when somebody else changes them', async () => {
+            const session = await opened(MAP);
+            expect(song()).toMatchObject({ tempoBpm: 120, tempos: slows });
+            session.patchOp('set clock.map "tempo 0 90; tempo 4 100"');
+            expect(song()).toMatchObject({ tempoBpm: 90, tempos: [{ tick: 0, bpm: 90 }, { tick: 3840, bpm: 100 }] });
+            expect(session.edits).toEqual([]);
+            // Its meter is still the transport's to say.
+            says(session, 95, { meter: '3/4' });
+            expect(song()).toMatchObject({ tempoBpm: 90, timeSignature: [3, 4] });
+        });
+
+        it('leaves a map alone that says more than the song shows', async () => {
+            const session = await opened('"tempo 0 100; meter 0 3/4"');
+            says(session, 100, { meter: '3/4' });
+            useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: song().tracks[0]!.id!, name: 'Other' });
+            await flush();
+            expect(session.edits).toEqual([]);
+            expect(song()).toMatchObject({ tempoBpm: 100, timeSignature: [3, 4] });
+            expect(song().tempos).toBeUndefined();
+        });
+
+        it('makes the transport with them', async () => {
+            const session = new HeldSession();
+            session.patch = docFromLines(['node t audio.poly']);
+            attach(session);
+            session.giveSong(SONG);
+            await flush();
+            useArrangementStore.getState().apply({ kind: 'setTempos', tempos: slows });
+            useArrangementStore.getState().play();
+            await flush();
+            expect(session.edits.flat()).toEqual([`node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4 map=${MAP}`]);
+            expect(song().tempos).toEqual(slows);
+        });
+    });
+
     it('waits for the song that is being opened before it plays: what was begun before would be lost', async () => {
         const session = new HeldSession();
         attach(session);
@@ -1108,6 +1181,33 @@ describe('tracks made one after the other before the patch answers', () => {
         expect([...session.patch.wires.values()]).toContain('track-2.audio');
         expect(session.patch.wires.get('track-2-voice.notes')).toBe('track-2.notes');
         expect(made().filter((line) => line === 'node track-2-voice instrument.synth')).toHaveLength(1);
+    });
+
+    it('is heard on a track it is pulled onto, though the song showed it there while it was pulled', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']);
+        attach(session);
+        session.giveSong([]);
+        await flush();
+        const store = useArrangementStore.getState();
+        store.setArrangement({ name: 'S', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [{ id: 'track-1', name: 'Synth', ref: 'synth', clips: [] }] });
+        store.apply([
+            { kind: 'addTrack', index: 1, track: { id: 'track-2', name: 'Kick', ref: 'track-2', clips: [] } },
+            { kind: 'addSource', source: SOUND },
+            { kind: 'addClip', trackId: 'track-2', clip: { id: 'clip-3', sourceId: SOUND.id, startTick: 0, lengthTick: 960 } },
+        ]);
+        // What the engine holds of it once all is answered.
+        const kept = () => { session.song = songFromArrangement(useArrangementStore.getState().arrangement!); };
+        kept();
+        await answered(session);
+        expect([...session.patch.wires.values()]).not.toContain('track-1.audio');
+        store.beginGesture('Move');
+        store.previewGesture({ kind: 'moveClip', clipId: 'clip-3', startTick: 480 });
+        store.previewGesture({ kind: 'moveClip', clipId: 'clip-3', startTick: 0, trackId: 'track-1' });
+        store.commitGesture();
+        kept();
+        await answered(session);
+        expect([...session.patch.wires.values()]).toContain('track-1.audio');
     });
 
     it('play what each was made for, all the way: the second waits for the first and never lets go of its kit', async () => {

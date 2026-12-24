@@ -23,7 +23,7 @@ import { recordedOf } from '../../core/recorded';
 import { fromCards } from '../../core/cards';
 import { restSockets, sidePort } from '../../core/restSockets';
 import { isAsideOutput } from '../../core/shownOutputs';
-import { BELOW, freePlace, inSight, stepsBack, type CardBox, type CardSize } from '../../utils/spawnPlacement';
+import { BELOW, freePlace, JOINED, nextColumn, overlap, push, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
@@ -365,9 +365,6 @@ function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
     return near.length ? `; near it: ${near.join(', ')}` : '; `look` with what: "kinds" lists them all';
 }
 
-/** Room left between a node and the ones that feed it, for the wires. */
-const BESIDE = 70;
-
 /**
  * Places for new nodes. Those wired to each other are laid out together, sound
  * going from left to right, and land as one: right of what feeds them, else
@@ -402,7 +399,7 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         const [below, aside] = [lies.filter(([, { y }]) => y >= box.y + was.height), lies.filter(([, { y }]) => y < box.y + was.height)];
         const moves = [
             ...(below.length ? push(boxes, below.map(([other]) => other), 'y', box.y + box.height + BELOW - Math.min(...below.map(([, { y }]) => y))) : []),
-            ...(aside.length ? push(boxes, aside.map(([other]) => other), 'x', box.x + box.width + BESIDE - Math.min(...aside.map(([, { x }]) => x))) : []),
+            ...(aside.length ? push(boxes, aside.map(([other]) => other), 'x', box.x + box.width + JOINED - Math.min(...aside.map(([, { x }]) => x))) : []),
         ];
         for (const [other, to] of moves) {
             if (other === id) continue;
@@ -420,8 +417,8 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         const heard = joins.flatMap(({ from, to }) => (spots.has(to) && boxes.has(from) ? [{ to, box: boxes.get(from)! }] : []));
         const fed = joins.flatMap(({ from, to }) => (spots.has(from) && boxes.has(to) ? [{ from, to, box: boxes.get(to)! }] : []));
         const wishes = heard.length
-            ? heard.map(({ to, box }) => beside(to, box.x + box.width + BESIDE, box.y))
-            : fed.map(({ from, box }) => beside(from, box.x - BESIDE - spots.get(from)!.width, box.y));
+            ? heard.map(({ to, box }) => beside(to, box.x + box.width + JOINED, box.y))
+            : fed.map(({ from, box }) => beside(from, box.x - JOINED - spots.get(from)!.width, box.y));
         const wish = !wishes.length ? start : { x: (heard.length ? Math.max : Math.min)(...wishes.map(({ x }) => x)), y: Math.min(...wishes.map(({ y }) => y)) };
         const before = Math.max(...heard.map(({ box }) => box.x + box.width));
         const next = Math.min(...fed.map(({ box }) => box.x));
@@ -430,7 +427,7 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         if (between) {
             // What of the group stands between the two; the rest of it may lie elsewhere.
             const wide = Math.max(...fed.map(({ from }) => spots.get(from)!.x + spots.get(from)!.width)) - Math.min(...heard.map(({ to }) => spots.get(to)!.x));
-            for (const [id, box] of push(boxes, fed.map(({ to }) => to), 'x', before + BESIDE + wide + BESIDE - next)) {
+            for (const [id, box] of push(boxes, fed.map(({ to }) => to), 'x', before + JOINED + wide + JOINED - next)) {
                 boxes.set(id, box);
                 (placed.has(id) ? placed : pushed).set(id, box);
             }
@@ -442,19 +439,13 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         const order = { ...(heard.length ? { after: before } : {}), ...(between || !heard.length ? { before: Math.min(...goes.map(({ x }) => x)) } : {}) };
         let at = middle ? wish : freePlace(wish, size, taken, place.view, order);
         // Rather than one long column, seen from far away, they begin another: what they feed moves on once more.
-        if (fed.length && place.view && !middle && !inSight(place.view, { ...at, ...size })) {
-            const { left, top, right, bottom } = place.view;
-            const seen = [...boxes.keys()].filter((id) => overlap(boxes.get(id)!, { x: left, y: top, width: right - left, height: bottom - top }));
-            const moved = push(boxes, fed.map(({ to }) => to), 'x', size.width + BESIDE);
-            const now = (id: string) => moved.get(id) ?? boxes.get(id)!;
-            const aside = freePlace({ x: Math.min(...goes.map(({ x }) => x)), y: Math.min(...goes.map(({ y }) => y)) }, size, [...[...boxes.keys()].map(now), ...(place.kept ?? [])]);
-            if (stepsBack(place.view, [...seen.map(now), { ...aside, ...size }]) < stepsBack(place.view, [...seen.map((id) => boxes.get(id)!), { ...at, ...size }]) - 0.01) {
-                for (const [id, box] of moved) {
-                    boxes.set(id, box);
-                    (placed.has(id) ? placed : pushed).set(id, box);
-                }
-                at = aside;
+        const aside = !middle && place.view ? nextColumn(boxes, fed.map(({ to }) => to), { ...at, ...size }, place.view, place.kept) : null;
+        if (aside) {
+            for (const [id, box] of aside.moved) {
+                boxes.set(id, box);
+                (placed.has(id) ? placed : pushed).set(id, box);
             }
+            at = aside.at;
         }
         for (const [id, spot] of spots) {
             const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
@@ -555,23 +546,6 @@ function cablesSeen(after: CoreDoc): Array<{ from: string; to: string }> {
 /** Which node feeds which, as the person sees it. */
 const joinsSeen = (after: CoreDoc): Join[] => cablesSeen(after).map(({ from, to }) => ({ from: splitRef(from)[0], to: splitRef(to)[0] }));
 
-/** Nodes moved right or down by `far`, and with them whatever they would then lie on. */
-function push(boxes: ReadonlyMap<string, CardBox>, first: readonly string[], way: 'x' | 'y', far: number): Map<string, CardBox> {
-    const moved = new Map<string, CardBox>();
-    if (far <= 0) return moved;
-    const next = [...first];
-    for (let id = next.pop(); id !== undefined; id = next.pop()) {
-        if (moved.has(id)) continue;
-        const was = boxes.get(id)!;
-        const box = { ...was, [way]: was[way] + far };
-        moved.set(id, box);
-        for (const [other, one] of boxes) if (one[way] >= was[way] && overlap(one, box)) next.push(other);
-    }
-    return moved;
-}
-
-const overlap = (a: CardBox, b: CardBox) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-
 function around(boxes: readonly CardBox[]): CardBox | undefined {
     if (!boxes.length) return undefined;
     const x = Math.min(...boxes.map((box) => box.x));
@@ -638,7 +612,7 @@ function layOut(group: readonly string[], joins: readonly Join[], sizes: Readonl
             }
             next = y + row.height + BELOW;
         }
-        x += Math.max(...ids.map((id) => sizes.get(id)!.width)) + BESIDE;
+        x += Math.max(...ids.map((id) => sizes.get(id)!.width)) + JOINED;
     }
-    return { spots, size: { width: x - BESIDE, height } };
+    return { spots, size: { width: x - JOINED, height } };
 }

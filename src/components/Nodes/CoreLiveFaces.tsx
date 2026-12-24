@@ -36,7 +36,7 @@ import { parseBlobRef } from '../../core/coreLive';
 import { whenKept } from '../../core/keptDrag';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { formatClock } from '../../utils/audioMetadata';
-import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, type MicTrack } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, CORE_MIC_UNHEARD_KEY, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
 import { asSample } from '../../core/playerSongs';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
@@ -45,6 +45,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { chooseInput, openInput, openInputFor } from '../../core/coreInput';
+import { hearYourself } from '../../core/hearYourself';
 import { InputString } from './drawn/InputString';
 import { MuteButton } from './MuteButton';
 import { Piano } from './Piano';
@@ -189,9 +190,18 @@ function RowChoice({ node, rows }: { node: string; rows: string }) {
     })}</>;
 }
 
-/** The number that switches a keyboard on, nudged by each letter played while none is on. */
+/** How long the letters stay on the keys of a keyboard that is off, after one was pressed. */
+const ASKED = 2400;
+
+/**
+ * A letter played while no keyboard is on: the number that switches one on
+ * goes down by itself, and for a moment the letters stand on the keys they
+ * would play (`asked`).
+ */
 function useNudge() {
     const button = useRef<HTMLButtonElement>(null);
+    const [asked, setAsked] = useState(false);
+    const over = useRef<ReturnType<typeof setTimeout>>(undefined);
     const missed = useCoreKeys((state) => state.missed);
     const seen = useRef(missed);
     useEffect(() => {
@@ -200,12 +210,17 @@ function useNudge() {
         seen.current = missed;
         if (!more) return;
         const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const on = { background: 'var(--accent-primary)', color: 'var(--text-on-accent)' };
         button.current?.animate?.(
-            still ? [{ opacity: 1 }, { opacity: 0.4, offset: 0.3 }, { opacity: 1 }] : [{ scale: 1 }, { scale: 1.3, offset: 0.3 }, { scale: 1 }],
-            { duration: 260, easing: 'ease-out' },
+            [{}, { ...on, offset: 0.25, ...(!still && { scale: 0.86 }) }, { ...on, offset: 0.6, ...(!still && { scale: 1.12 }) }, {}],
+            { duration: 620, easing: 'ease-out' },
         );
+        setAsked(true);
+        clearTimeout(over.current);
+        over.current = setTimeout(() => setAsked(false), ASKED);
     }, [missed]);
-    return button;
+    useEffect(() => () => clearTimeout(over.current), []);
+    return { button, asked };
 }
 
 /**
@@ -223,7 +238,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     /** The letters stand on the drums it hits. */
     const onDrums = useCoreKeys((state) => state.drums.has(node.id));
     const device = useDeviceFace(node);
-    const nudged = useNudge();
+    const { button, asked } = useNudge();
     const keyboard = kind === 'keys.in';
     // A page has to ask for the devices once; where that was allowed, or on the desktop, there is nothing to press.
     const ask = (access === 'unasked' || access === 'refused') && <Button variant="secondary" onClick={() => void openWebMidi()} {...HINTS.allowMidi}>MIDI</Button>;
@@ -233,7 +248,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         {keyboard && <div className="core-play__bar">
             <Button
-                ref={nudged}
+                ref={button}
                 variant={live ? 'primary' : 'secondary'}
                 aria-pressed={live}
                 aria-label={`Play ${node.id} with the keys of the computer`}
@@ -246,7 +261,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
         </div>}
         {keyboard && <NodeFold><div className="core-play__bar"><RowChoice node={node.id} rows={rows} /></div></NodeFold>}
         {!keyboard && (ask || none) && <div className="core-play__bar">{ask || none}</div>}
-        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} rows={rows} /> : <Piano node={node.id} live={live && !onDrums} />}
+        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} rows={rows} /> : <Piano node={node.id} live={live && !onDrums} asked={asked && !live && !onDrums} />}
     </div>;
 }
 
@@ -331,6 +346,11 @@ function InputPanel({ node }: { node: GraphNode }) {
     // What the engine hears now, as it said it: the device list is for the choices, and may be older.
     const heard = input?.device;
     const track = node.data[CORE_MIC_TRACK_KEY] as MicTrack | undefined;
+    const hear = async () => {
+        setAsked(true);
+        const { binding } = useCoreRuntime.getState();
+        if (binding && await openInput(binding.session)) await hearYourself(binding, node.id);
+    };
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const items = useMemo<DeviceSelectItem[]>(() => [
         { id: 'off', label: 'No input' },
@@ -367,6 +387,9 @@ function InputPanel({ node }: { node: GraphNode }) {
         </div></Hint>
         {track && <div onMouseDown={(event) => event.stopPropagation()}>
             <Toggle label="Hear yourself" hint={HINTS.inputLive} checked={track.live} disabled={!session} onChange={(live) => void useCoreRuntime.getState().binding?.setInput(track.id, 'monitor', live ? '1' : '0', live ? 'Hear yourself' : 'Stop hearing yourself')} />
+        </div>}
+        {node.data[CORE_MIC_UNHEARD_KEY] === true && <div onMouseDown={(event) => event.stopPropagation()}>
+            <Hint {...HINTS.inputLive}><Button variant="node" disabled={!session} onClick={() => void hear()}>Hear yourself</Button></Hint>
         </div>}
         </NodeFold>
     </div>;
@@ -634,6 +657,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.eq':
         case 'audio.pitch':
         case 'audio.distortion':
+        case 'audio.crush':
         case 'audio.delay':
         case 'audio.reverb':
         case 'audio.chorus':

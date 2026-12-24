@@ -10,7 +10,7 @@ import { songId } from '../../core/coreSongNotes';
 import { keepPhrase, phraseEnd } from '../../song/ink';
 import { closeLoop, freshlyPlayed, roundHeard } from '../../song/loopInk';
 import { DEFAULT_PPQ, timebase } from '../../song/time';
-import { useArrangementStore } from '../../store/arrangementStore';
+import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
 import type { Held } from './chosen';
 import { printHeld } from './music';
 
@@ -22,7 +22,7 @@ export function printPlayed(binding: CoreGraphBinding, asked: number): string {
     const { patch } = binding.model();
     const along = all[0]!.phrase.along;
     const heard = along ? null : roundHeard(all, asked);
-    const tempoBpm = heard?.bpm ?? arrangement?.tempoBpm ?? (60_000 * all[0]!.phrase.ticksPerMs) / DEFAULT_PPQ;
+    const tempoBpm = heard?.bpm ?? tempoNow() ?? (60_000 * all[0]!.phrase.ticksPerMs) / DEFAULT_PPQ;
     const tb = timebase({ ...arrangement, tempoBpm });
     const perMs = (tb.ppq * tempoBpm) / 60_000;
     const zero = Math.min(...all.map(({ phrase }) => phrase.startedAt));

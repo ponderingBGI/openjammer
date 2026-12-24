@@ -27,6 +27,12 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+/** The panel with one shortcut looked for: without words there are no rows. */
+function open() {
+    render(<KeybindingsPanel />);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search shortcuts' }), { target: { value: 'Delete Selected' } });
+}
+
 function deleteRow(): HTMLElement {
     return screen.getByText('Delete Selected').closest('.keybindings-row') as HTMLElement;
 }
@@ -45,7 +51,7 @@ function capture(combo: { key: string; ctrlKey?: boolean }) {
 
 describe('W6-CLEAN — the capture box holds the keyboard, not <body>', () => {
     it('moves focus onto the capture box for the whole gesture', () => {
-        render(<KeybindingsPanel />);
+        open();
 
         fireEvent.click(deleteKeycap());
 
@@ -60,7 +66,7 @@ describe('W6-CLEAN — the capture box holds the keyboard, not <body>', () => {
     });
 
     it('hands focus back to the keycap it came from when the capture lands', () => {
-        render(<KeybindingsPanel />);
+        open();
         fireEvent.click(deleteKeycap());
 
         capture({ key: 'F9' });
@@ -69,7 +75,7 @@ describe('W6-CLEAN — the capture box holds the keyboard, not <body>', () => {
     });
 
     it('hands focus back to the keycap when Escape cancels', () => {
-        render(<KeybindingsPanel />);
+        open();
         fireEvent.click(deleteKeycap());
 
         fireEvent.keyDown(document, { key: 'Escape' });
@@ -81,9 +87,9 @@ describe('W6-CLEAN — the capture box holds the keyboard, not <body>', () => {
 describe('W6-CLEAN — the confirms take focus and give it back', () => {
     it('reset-all lands focus on the SAFE action, not the destructive one', () => {
         useKeybindingsStore.getState().setBinding('edit.delete', { key: 'x' });
-        render(<KeybindingsPanel />);
+        open();
 
-        fireEvent.click(screen.getByRole('button', { name: 'Reset All to Defaults' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Reset shortcuts' }));
 
         const dialog = screen.getByRole('alertdialog');
         const keep = within(dialog).getByRole('button', { name: 'Keep mine' });
@@ -95,25 +101,25 @@ describe('W6-CLEAN — the confirms take focus and give it back', () => {
 
     it('reset-all restores focus to the trigger when the answer is "keep mine"', () => {
         useKeybindingsStore.getState().setBinding('edit.delete', { key: 'x' });
-        render(<KeybindingsPanel />);
+        open();
 
-        const trigger = screen.getByRole('button', { name: 'Reset All to Defaults' });
+        const trigger = screen.getByRole('button', { name: 'Reset shortcuts' });
         fireEvent.click(trigger);
         fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
 
         expect(document.activeElement).toBe(trigger);
     });
 
-    it('keeps focus inside the panel when "reset all" disables its own trigger', () => {
+    it('keeps focus inside the panel when "reset all" takes its own trigger away', () => {
         useKeybindingsStore.getState().setBinding('edit.delete', { key: 'x' });
-        render(<KeybindingsPanel />);
+        open();
 
-        fireEvent.click(screen.getByRole('button', { name: 'Reset All to Defaults' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Reset shortcuts' }));
         fireEvent.click(screen.getByRole('button', { name: 'Reset all' }));
 
-        // Nothing is customised any more, so the trigger is disabled — focus goes
-        // to the panel's first control rather than falling out to <body>.
-        expect(screen.getByRole('button', { name: 'Reset All to Defaults' })).toBeDisabled();
+        // Nothing is customised any more, so the trigger is gone: focus goes to
+        // the field rather than falling out to <body>.
+        expect(screen.queryByRole('button', { name: 'Reset shortcuts' })).toBeNull();
         expect(document.activeElement).toBe(
             screen.getByRole('searchbox', { name: 'Search shortcuts' }),
         );
@@ -121,7 +127,7 @@ describe('W6-CLEAN — the confirms take focus and give it back', () => {
     });
 
     it('the conflict dialog takes focus on Cancel and returns it to the row', () => {
-        render(<KeybindingsPanel />);
+        open();
         fireEvent.click(deleteKeycap());
 
         // Ctrl+Z already belongs to Undo.
@@ -136,7 +142,7 @@ describe('W6-CLEAN — the confirms take focus and give it back', () => {
     });
 
     it('the conflict dialog returns focus to the row after Replace, too', () => {
-        render(<KeybindingsPanel />);
+        open();
         fireEvent.click(deleteKeycap());
         capture({ key: 'z', ctrlKey: true });
 
@@ -149,7 +155,7 @@ describe('W6-CLEAN — the confirms take focus and give it back', () => {
 
 describe('W6-CLEAN — one grammar for the consequential choice', () => {
     it('paints "Replace" with the danger tint, not the inviting accent fill', () => {
-        render(<KeybindingsPanel />);
+        open();
         fireEvent.click(deleteKeycap());
         capture({ key: 'z', ctrlKey: true });
 
@@ -181,8 +187,8 @@ describe('HA-23 — Escape cancels the confirm, not the panel behind it', () => 
 
     it('closes the reset-all confirm and stops', () => {
         useKeybindingsStore.setState({ customBindings: { 'arrangement.play': { key: 'F8' } } });
-        render(<KeybindingsPanel />);
-        fireEvent.click(screen.getByRole('button', { name: 'Reset All to Defaults' }));
+        open();
+        fireEvent.click(screen.getByRole('button', { name: 'Reset shortcuts' }));
 
         const dialog = screen.getByRole('alertdialog', { name: 'Reset every shortcut' });
         expect(escapeFrom(dialog)).toBe(false);
@@ -191,11 +197,11 @@ describe('HA-23 — Escape cancels the confirm, not the panel behind it', () => 
         // Declining changed nothing about the bindings themselves.
         expect(useKeybindingsStore.getState().customBindings['arrangement.play']).toEqual({ key: 'F8' });
         // And the panel it was asked inside is still open.
-        expect(screen.getByRole('button', { name: 'Reset All to Defaults' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Reset shortcuts' })).toBeInTheDocument();
     });
 
     it('closes the shortcut-conflict confirm and stops', () => {
-        render(<KeybindingsPanel />);
+        open();
         fireEvent.click(deleteKeycap());
         capture({ key: 'z', ctrlKey: true });
 

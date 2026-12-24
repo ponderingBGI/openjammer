@@ -37,6 +37,14 @@ describe('a MIDI file let go on the timeline', () => {
         expect(notesOf(1)).toEqual([[1440, 38]]);
     });
 
+    it('changes its tempo where the file does, from where it was let go', async () => {
+        const slows = track([0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20], [96, 0xff, 0x51, 3, 0x0f, 0x42, 0x40]);
+        await dropNotes([file('riff.mid', slows, BASS)], BAR, {});
+        expect([song().tempoBpm, song().tempos]).toEqual([120, [{ tick: 0, bpm: 120 }, { tick: BAR + 960, bpm: 60 }]]);
+        useArrangementStore.getState().undo();
+        expect(song().tempos).toBeUndefined();
+    });
+
     it('begins an empty song where it was let go with one part, and at its first bar with several: they are the song', async () => {
         await dropNotes([file('song.mid', BASS, DRUMS)], 5 * BAR, {});
         expect(clipsOf(0)).toEqual([[0, BAR]]);

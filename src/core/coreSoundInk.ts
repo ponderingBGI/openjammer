@@ -14,7 +14,7 @@ import { Ear, type Take } from '../song/soundInk';
 import { useInk } from '../song/ink';
 import { playsTrack } from '../song/beginSong';
 import { DEFAULT_PPQ as PPQ } from '../song/time';
-import { songClock, useArrangementStore } from '../store/arrangementStore';
+import { tempoNow, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useGraphStore } from '../store/graphStore';
 import { useCoreLive } from './coreLiveStore';
@@ -133,7 +133,7 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
     const begins = (node: string, hearing: Hearing, take: Take) => {
         const same = sameInput(session.patch, node);
         if (same.some(isTaken) || (chosen !== undefined && same.includes(chosen) ? chosen : same.at(-1)) !== node) return;
-        const { arrangement, playheadTick, playOriginTick, transportPending } = useArrangementStore.getState();
+        const { playheadTick, playOriginTick, transportPending } = useArrangementStore.getState();
         const late = ahead + ((useCoreLive.getState().input?.latencyMs ?? 0) / 1000) * take.rate;
         const from = take.at + take.lead - late;
         const beats = clock.at(from, take.rate);
@@ -142,7 +142,7 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             rolling: beats !== null,
             // What was sung just before the song's start is on it.
             tick: beats === null ? (transportPending === 'seek' ? playOriginTick : playheadTick) : Math.max(0, beats * ppq),
-            ticksPerMs: ((arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120) * ppq) / 60000,
+            ticksPerMs: ((tempoNow() ?? 120) * ppq) / 60000,
             looped: goesIntoLoop(session, node) || undefined,
         };
         useInk.getState().sound(node, take, performance.now(), place);
