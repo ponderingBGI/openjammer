@@ -192,6 +192,15 @@ fn looped(wav: &Wav, p: &Ports) -> (usize, usize) {
     }
 }
 
+/// The sample at `part` of the way from the second of four to the third, on a
+/// curve through them (Catmull-Rom). A line would dull a sound that is played
+/// faster or slower, and add tones that are not in it.
+fn curve([before, a, b, after]: [f32; 4], part: f32) -> f32 {
+    let bend = 3.0 * (a - b) + after - before;
+    let turn = 2.0 * before - 5.0 * a + 4.0 * b - after;
+    a + 0.5 * part * (b - before + part * (turn + part * bend))
+}
+
 pub fn process(state: &mut State, p: &Ports) {
     // Nothing sounds and nothing starts: silence, for next to no work.
     if p.events(IN_NOTES).is_empty() && state.voices.iter().all(|v| v.stage == IDLE) {
@@ -325,23 +334,17 @@ pub fn process(state: &mut State, p: &Ports) {
             let (loop_start, loop_end) = loops[zone];
             let whole = voice.at as usize;
             let part = (voice.at - whole as f64) as f32;
-            let after = if loop_end > 0 && whole + 1 >= loop_end {
-                loop_start
-            } else {
-                whole + 1
+            // The frames around the place: round the loop, else the file's
+            // first and last stand for those outside it. Past its end is
+            // silence.
+            let next = |frame: usize| match loop_end > 0 && frame >= loop_end {
+                true => loop_start + (frame - loop_end) % (loop_end - loop_start),
+                false => frame.min(whole.max(wav.frames.saturating_sub(1))),
             };
+            let before = if whole < wav.frames { whole.saturating_sub(1) } else { whole };
+            let around = [before, next(whole), next(whole + 1), next(whole + 2)];
             let read = |channel: usize| {
-                let a = wav.sample(bytes[zone], whole, channel);
-                let b = if after < wav.frames {
-                    wav.sample(bytes[zone], after, channel)
-                } else {
-                    a
-                };
-                if whole + 1 < wav.frames || loop_end > 0 {
-                    a * (1.0 - part) + b * part
-                } else {
-                    a
-                }
+                curve(around.map(|frame| wav.sample(bytes[zone], frame, channel)), part)
             };
             let (left, right) = match (wav.channels, wide) {
                 (1, _) => {

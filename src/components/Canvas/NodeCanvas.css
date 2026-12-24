@@ -128,6 +128,17 @@
     pointer-events: auto;
 }
 
+/* WebKit (Safari, and the desktop app on Linux and macOS) draws every card anew,
+   soft shadows and all, when one moves or a cable swings over it. On layers of
+   their own they are only put together again: several times the frames while a
+   note plays, and text as sharp at every zoom. Chromium has no need of it, and
+   would draw the cards coarse when far out; only WebKit knows this property. */
+@supports (-webkit-hyphens: none) {
+    .nodes-layer > [data-canvas-node-root] {
+        will-change: transform;
+    }
+}
+
 /* ============================================================================
    Selection Box - Drag to select multiple nodes
    ============================================================================ */

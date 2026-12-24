@@ -535,3 +535,10 @@ describe('intents become ops', () => {
         expect(dataLines(m, emptyOverlay(), 'plasma', { low: [1, 0, 0, 1] })).toEqual({ lines: [], ui: {} });
     });
 });
+
+it('goes inside a kind made of a patch, but not inside a shipped one', () => {
+    const piano = KINDS.get('instrument.piano')!;
+    expect(piano.patch && piano.shipped).toBeTruthy();
+    expect(genericDefinition(piano).canEnter).toBe(false);
+    expect(genericDefinition({ ...piano, shipped: undefined }).canEnter).toBe(true);
+});
