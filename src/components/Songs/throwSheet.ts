@@ -84,7 +84,7 @@ export function pullSheet(down: PointerEvent, sheet: HTMLElement, hand: SheetHan
         const speed = speedNow(performance.now());
         hand.held?.({ x, y }, Math.hypot(speed.x, speed.y));
     };
-    let rests: ReturnType<typeof setTimeout> | undefined;
+    let rests: ReturnType<typeof setInterval> | undefined;
     const speedNow = (now: number) => {
         // Where it was that long ago is the last place known by then: a slow computer says few.
         const first = path.filter(({ t }) => now - t >= LATELY).at(-1) ?? path[0]!;
@@ -106,16 +106,16 @@ export function pullSheet(down: PointerEvent, sheet: HTMLElement, hand: SheetHan
         turn.to(lean(speedNow(event.timeStamp).x));
         draw();
         heldNow();
-        // A hand that stands still says nothing more.
-        clearTimeout(rests);
-        rests = setTimeout(heldNow, LATELY + 10);
+        // A hand that stands still says nothing more: it is asked.
+        clearInterval(rests);
+        rests = setInterval(heldNow, LATELY + 10);
     };
     const over = (event: PointerEvent) => {
         if (event.pointerId !== down.pointerId) return;
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', over);
         window.removeEventListener('pointercancel', over);
-        clearTimeout(rests);
+        clearInterval(rests);
         if (!pulled) return;
         delete sheet.dataset.pulled;
         // The press that ends a pull opens nothing.

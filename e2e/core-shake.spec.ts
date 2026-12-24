@@ -43,16 +43,14 @@ async function take(page: Page, id: string) {
 test('a shaken effect comes out of its cable, goes into another, and one undo puts it back', async ({ page }) => {
     await twoCables(page);
     const before = (await wires(page)).sort();
-    const stood = await card(page, 'verb');
+    const [stood, two, tone] = [await card(page, 'verb'), await card(page, 'two'), await card(page, 'tone')];
+    const [x, y] = [(two.x + two.width + tone.x - stood.width) / 2 - stood.x, two.y - stood.y];
     const hand = await take(page, 'verb');
     for (const x of [50, -45, 50, -45]) await hand(x, 0);
-    await expect.poll(() => wires(page)).toContain('synth.audio -> out.audio');
-    expect((await wires(page)).filter((wire) => wire.includes('verb'))).toEqual([]);
-    // Over the cable below it is drawn in it already, and nothing is wired yet.
-    const [two, tone] = [await card(page, 'two'), await card(page, 'tone')];
-    const [x, y] = [(two.x + two.width + tone.x - stood.width) / 2 - stood.x, two.y - stood.y];
-    await hand(x, y, 12);
+    // At once over the cable below, where the hand rests: it is drawn in it already, and nothing is wired yet.
+    await hand(x, y, 3);
     await expect(page.locator('.is-parted')).toHaveCount(1);
+    await expect.poll(() => wires(page)).toContain('synth.audio -> out.audio');
     expect((await wires(page)).filter((wire) => wire.includes('verb'))).toEqual([]);
     await page.mouse.up();
     await expect.poll(() => wires(page)).toEqual(expect.arrayContaining(['two.audio -> verb.audio', 'verb.audio -> tone.audio', 'synth.audio -> out.audio']));
