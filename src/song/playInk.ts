@@ -13,7 +13,7 @@
 import { useArrangementStore, type BeatGoingOn } from '../store/arrangementStore';
 import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { beginSong, laneOf, type OpenLane } from './beginSong';
-import { EARLY_MS, keepPhrase, phraseLies, shownPhrase, useInk, type Phrase } from './ink';
+import { EARLY_MS, keepPhrase, phraseLies, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
 import { DEFAULT_PPQ, timebase } from './time';
 import type { Location } from './types';
 
@@ -44,14 +44,21 @@ function shownInk(at: number): Shown[] {
     });
 }
 
-/** Put all that the lanes show into the song. */
-export function keepShown(): void {
+/** Put all that the lanes show into the song: notes at once, a sound in a moment. */
+export async function keepShown(): Promise<void> {
     const at = performance.now();
-    for (const { phrase, on } of shownInk(at)) void keepPhrase(phrase, on, { at, choose: false });
+    await Promise.all(shownInk(at).map(({ phrase, on }) => keepPhrase(phrase, on, { at, choose: false })));
 }
 
 /** Whether the timeline shows something played that is not in the song yet. */
 export const showsInk = (): boolean => shownInk(performance.now()).length > 0;
+
+/** The notes it shows so, by the name of their lane. */
+export const shownNotes = (): { name: string; notes: readonly InkNote[] }[] => shownInk(performance.now()).flatMap(({ phrase, on }) => {
+    if (phrase.take) return [];
+    const track = useArrangementStore.getState().arrangement?.tracks.find((item) => (item.id ?? item.ref) === on);
+    return [{ name: (typeof on === 'object' ? on.name : track?.name) ?? '', notes: phrase.notes }];
+});
 
 type Loop = Location & { endTick: number };
 
