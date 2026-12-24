@@ -50,6 +50,26 @@ describe('an effect', () => {
         expect(add('audio.delay', [...START, 'node a audio.sine'], 'a')).toEqual(['node delay audio.delay', 'wire a.audio -> delay.audio']);
     });
 
+    it('lets a loop of a microphone be heard, and not the voice as it is sung', () => {
+        const mic = [...START, 'node mic audio.in'];
+        const looper = 'node looper audio.looper length=10 dry=0';
+        expect(add('audio.looper', mic, 'mic')).toEqual([looper, 'wire mic.audio -> looper.audio', 'wire looper.audio -> out.audio']);
+        expect(add('audio.looper', ['node out audio.out', 'node mic audio.in'], 'mic')).toEqual([looper, 'wire mic.audio -> looper.audio', 'wire looper.audio -> out.audio']);
+        expect(add('audio.looper', [...mic, 'node room audio.reverb', 'wire mic.audio -> room.audio'], 'room')).toEqual([looper, 'wire room.audio -> looper.audio', 'wire looper.audio -> out.audio']);
+        // A guitar in the same socket is heard as it is played.
+        const called = (name: string) => playsAtOnce({ kinds: KINDS, patch: docFromLines(mic), layout: docFromLines([`node mic place x=0 y=0 text="${name}"`]) }, new Set(), 'audio.looper', undefined, 'mic');
+        expect(called('Guitar')).toEqual(['node looper audio.looper length=10', 'wire mic.audio -> looper.audio', 'wire looper.audio -> out.audio']);
+        expect(called('Mic Anna')![0]).toBe(looper);
+        // Somebody who hears the microphone already goes on hearing it.
+        expect(add('audio.looper', ['node out audio.out', 'node mic audio.in', 'wire mic.audio -> out.audio'], 'mic')).toEqual(['node looper audio.looper length=10', 'wire mic.audio -> looper.audio', 'wire looper.audio -> out.audio']);
+        expect(add('audio.looper')![0]).toBe('node looper audio.looper length=10');
+    });
+
+    it('goes behind the loop of a microphone, before the speaker', () => {
+        const loop = ['node out audio.out', 'node mic audio.in', 'node loop audio.looper dry=0', 'wire mic.audio -> loop.audio', 'wire loop.audio -> out.audio'];
+        expect(add('audio.reverb', loop, 'loop')).toEqual(['node reverb audio.reverb', 'wire loop.audio -> reverb.audio', 'wire reverb.audio -> out.audio']);
+    });
+
     it('stays loose where there is no sound, or no one place for it', () => {
         expect(add('audio.reverb', ['node out audio.out'])).toBeNull();
         expect(add('audio.reverb', [...START, 'node out2 audio.out'])).toBeNull();

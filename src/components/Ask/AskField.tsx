@@ -203,8 +203,8 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
                         >
                             {fit.action.kind && <span className="ask-field__picture"><Picture action={fit.action} lively={i === chosen} /></span>}
                             <span>{nameOf(fit.action)}</span>
-                            {/* Said only where two have one name. */}
-                            {fitting.some((other) => other !== fit && other.action.title === fit.action.title) && <small>{fit.action.group}</small>}
+                            {/* Else said only where two have one name. */}
+                            {(fit.action.from || fitting.some((other) => other !== fit && other.action.title === fit.action.title)) && <small>{fit.action.from ?? fit.action.group}</small>}
                             {fit.action.away && <IconDownload size={13} aria-label="not here yet" />}
                         </li>
                     ))}
