@@ -250,7 +250,12 @@ pub async fn folder_pick(app: tauri::AppHandle) -> Result<Option<Picked>, String
 #[tauri::command]
 pub async fn folder_songs(app: tauri::AppHandle) -> Result<Picked, String> {
     let kept = Kept::of(&app)?;
-    let music = app.path().audio_dir().map_err(|e| e.to_string())?;
+    // A Linux without `user-dirs.dirs` names no folder for music.
+    let music = app
+        .path()
+        .audio_dir()
+        .or_else(|_| app.path().home_dir().map(|home| home.join("Music")))
+        .map_err(|e| e.to_string())?;
     away(move || {
         let songs = music.join("OpenJammer").join("Songs");
         std::fs::create_dir_all(&songs).map_err(|e| e.to_string())?;
