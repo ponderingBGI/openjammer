@@ -326,11 +326,12 @@ export interface CoreGraphBinding {
      * is an unrecorded edit the app makes by itself (the keyboard's cable
      * following the hand): the steps before it are undone as if it were theirs.
      * A refusal of a `quiet` one is the caller's to say: an agent tries again.
+     * One `inGesture` is part of what the hand does now (`beginGesture`), and one step of undo with it.
      */
     applyEdit(
         build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
         label: string,
-        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void; aside?: boolean; quiet?: boolean },
+        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void; aside?: boolean; quiet?: boolean; inGesture?: boolean },
     ): Promise<CoreEditResult & { lines: string[]; noted?: Map<string, string> }>;
     /**
      * Call the node `nodeId` (a store id) by `name`, or by none what it is
@@ -1883,7 +1884,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     },
                     record: options?.record !== false && !options?.aside,
                     aside: options?.aside,
-                    batch: null,
+                    ...(options?.inGesture ? {} : { batch: null }),
                     label,
                     together: options?.together,
                     prior: options?.prior,

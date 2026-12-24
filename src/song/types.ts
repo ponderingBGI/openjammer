@@ -110,7 +110,7 @@ export interface ArrangementTrack {
     ref: string;
     /** Other instruments the same keys play, for a track being made: it plays them all. The patch holds it after that. */
     also?: string[];
-    /** The instrument to make with a track being made, as the patch writes one (`instrument.bass`), named after the track. It goes and comes back with the track. */
+    /** The instrument, or the effect it shares, to make with a track being made, as the patch writes one (`instrument.bass`), named after the track. It goes and comes back with the track. */
     voice?: string;
     /** Optional authored identity tint; timeline headers fall back to the paper palette. */
     color?: string;
@@ -125,6 +125,10 @@ export interface ArrangementTrack {
     pan?: number;
     /** The group it is in: the id of the track its sound goes through (`groups.ts`). */
     into?: string;
+    /** An effect stands on it that other tracks share: each lets a part of its sound go there (`core/sends.ts`), and it has no clips. */
+    shared?: boolean;
+    /** The tracks that let some of their sound go there from the start, for a shared one being made. The patch holds it after that. */
+    hears?: string[];
     /** It stands beside the song, a finished one to compare with (`finishedSong.ts`): no part of it, and heard only when asked for. */
     aside?: boolean;
 }

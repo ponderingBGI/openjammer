@@ -741,7 +741,7 @@ function projectNode(
 
 /** The whole store slice for a patch and its layout, without what is shown elsewhere ({@link backstage}). */
 export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice {
-    const hidden = backstage(model.patch, model.layout);
+    const hidden = backstage(model.patch, model.layout, model.song);
     settle(model, overlay.auto, hidden);
     const nodes = new Map<string, GraphNode>();
     const driven = drivenByNode(model);
@@ -1019,7 +1019,7 @@ export function moveLines(model: CoreModel, overlay: CoreOverlay, positions: Rea
         return n === undefined ? '' : ` key=${n}`;
     };
     // A transport that is not shown gets none: its place would say that the person put it there.
-    const hidden = backstage(model.patch, model.layout);
+    const hidden = backstage(model.patch, model.layout, model.song);
     for (const [id, { kind }] of model.patch.nodes) {
         if (positions.has(id) || hasPlace(model, id) || (kind === 'ctl.transport' && hidden.has(id))) continue;
         const at = positionOf(model, overlay, id);

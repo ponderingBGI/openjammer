@@ -2943,6 +2943,44 @@
     "shipped": true
   },
   {
+    "id": "audio.send",
+    "dir": "core/kinds/audio.send",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "amount",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "core"
+  },
+  {
     "id": "audio.sine",
     "dir": "core/kinds/audio.sine",
     "in": [

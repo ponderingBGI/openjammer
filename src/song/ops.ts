@@ -82,6 +82,7 @@ export function createClip(
 ): OpResult {
     const track = arrangement.tracks.find((item) => (item.id ?? item.ref) === trackId);
     if (!track) return { verbs: [], rejected: `no track "${trackId}"` };
+    if (track.shared) return { verbs: [], rejected: 'an effect that tracks share takes no clips: it is given a part of their sound' };
     if (!Number.isFinite(startTick) || startTick < 0) return { verbs: [], rejected: 'clip start must be zero or greater' };
     if (!Number.isFinite(lengthTick) || lengthTick < 1) return { verbs: [], rejected: 'clip length must be at least one tick' };
     const sourceId = mintId('src:midi');
