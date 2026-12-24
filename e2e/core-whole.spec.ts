@@ -28,6 +28,9 @@ async function largeSong(page: Page): Promise<void> {
     await expect(page.locator('[data-canvas-node-root^="n"]')).toHaveCount(150);
 }
 
+/** The flight to where the canvas is seen like this is over. */
+const landed = (page: Page) => expect(page.locator('.node-canvas-content[data-flying]')).toHaveCount(0);
+
 /** Both far corners between the bar at the top and what lies at the bottom. */
 async function seenWhole(page: Page): Promise<boolean> {
     const [first, last] = [(await card(page, 'n0').boundingBox())!, (await card(page, 'n149').boundingBox())!];
@@ -42,6 +45,7 @@ test('Alt+0, the keys and a pinch all go out until the whole of a large song is 
 
     await page.keyboard.press('Alt+0');
     await expect.poll(() => seenWhole(page)).toBe(true);
+    await landed(page);
     const whole = await zoom(page);
     expect(whole).toBeLessThan(0.1);
 
@@ -89,6 +93,7 @@ test('from far away a card is a tile: it is carried by any part of it, pressed y
     await page.mouse.move(760, 300);
     await page.keyboard.press('Alt+0');
     await expect.poll(() => seenWhole(page)).toBe(true);
+    await landed(page);
     const whole = await zoom(page);
     const tiles = page.locator('.far-card');
     await expect(tiles).toHaveCount(await page.locator('[data-canvas-node-root]').count());
@@ -132,7 +137,7 @@ test('from far away a card is a tile: it is carried by any part of it, pressed y
     await page.keyboard.press('Alt+0');
     await expect.poll(() => zoom(page)).toBeLessThan(0.1);
     await expect.poll(() => seenWhole(page)).toBe(true);
-    await page.waitForTimeout(400);
+    await landed(page);
     await page.keyboard.press('Alt+0');
     await expect.poll(() => page.locator('.node-canvas-content').evaluate((el) => getComputedStyle(el).transform)).toBe(here);
 });
