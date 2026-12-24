@@ -976,7 +976,9 @@ scale, the same height, the clip chosen. All of it can be turned round at any mo
   as a strip is pushed, a stroke at a time: a bend holds on each semitone, `Ctrl` is free of that, `Alt`
   draws straight, the eraser lets go of the strip and a double click takes the line away. A bent note
   has a line where it is heard (`BentNotes.tsx`). In a loop the line is there once, as the notes are, and
-  a stroke stays in the round it was begun in. A kit has no bends.
+  a stroke stays in the round it was begun in. A kit has no bends. Notes that are moved, copied or
+  taken away inside the clip take along what was done while they alone were heard, and a note that
+  stays is never bent by it (`src/song/bendsAlong.ts`).
 - **Playing.** Going in takes the playhead to the clip unless it is in it already. In a clip too long
   to be seen whole it stands where one pressed, and that is the part one sees. What is played
   while the song stands still goes into the clip one is inside of ([What you play
