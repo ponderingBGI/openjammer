@@ -4,7 +4,7 @@
  */
 
 /** Names whose words alone say too little, or whose parts are short for something. */
-const NAMES: Readonly<Record<string, string>> = { w: 'Width', h: 'Height', bpm: 'Tempo', tempo: 'Transport tempo', freq: 'Frequency', per_bar: 'Beats', count_in: 'Count-in', dataset: 'Data set', said: 'Message' };
+const NAMES: Readonly<Record<string, string>> = { w: 'Width', h: 'Height', bpm: 'Tempo', tempo: 'Transport tempo', freq: 'Frequency', per_bar: 'Beats', count_in: 'Count-in', dataset: 'Data set', said: 'Message', sacn: 'sACN', 'art-net': 'Art-Net' };
 const SHORT = new Set(['cc', 'cfg', 'rgb', 'rgbw', 'rms', 'url']);
 
 /** A port's name as words: `first_frame` is "First frame", `image2` "Image 2". */
