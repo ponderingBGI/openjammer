@@ -30,6 +30,7 @@ import { capOf, useKeyCaps } from '../../core/keyCaps';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { parseBlobRef } from '../../core/coreLive';
+import { whenKept } from '../../core/keptDrag';
 import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
@@ -478,7 +479,7 @@ function SamplePanel({ node }: { node: GraphNode }) {
         event.stopPropagation();
         if ('file' in sound) return take(sound.file);
         // A row of the library: the input names its bytes, which are beside the patch already. One that loads clears what a file that did not load left said.
-        void binding?.setInput(node.id, 'sample', sound.constant, 'Load sample').then((ok) => ok && setLoad(null));
+        whenKept(sound.constant, (constant) => void binding?.setInput(node.id, 'sample', constant, 'Load sample').then((ok) => ok && setLoad(null)));
     };
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
     const problem = load?.stage === 'refused' ? load.reason : null;

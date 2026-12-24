@@ -34,6 +34,8 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleInfo, type SampleLoad, type SoundLetGo } from '../../core/coreSamples';
 import { fileOf, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
+import { AS_PADS, keepOnPad, speakerFor } from '../../core/keepHeard';
+import { whenKept } from '../../core/keptDrag';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { freePad, freeZone, listedZones, padsOf, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
 import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
@@ -55,7 +57,7 @@ const carries = (event: DragEvent) => event.dataTransfer.types.includes('Files')
  * Each action on a zone takes its turn, and a file still being read when a
  * later one comes neither sets the zone nor reports: the later choice stands.
  */
-function useZoneLoader(node: GraphNode) {
+function useZoneLoader(node: GraphNode, fresh: boolean) {
     const binding = useCoreRuntime((state) => state.binding);
     const [loads, setLoads] = useState<Record<number, SampleLoad | null>>({});
     const turns = useRef<Record<number, number>>({});
@@ -68,7 +70,7 @@ function useZoneLoader(node: GraphNode) {
         if (still()) setLoads((was) => ({ ...was, [n]: load }));
     };
     /** With the key it sounds at, when it is a new pad. */
-    const keyed = (n: number, root: number | undefined) => (root === undefined ? undefined : { [rootPort(n)]: String(root) });
+    const keyed = (n: number, root: number | undefined) => (root === undefined ? undefined : { [rootPort(n)]: String(root), ...(fresh ? AS_PADS : {}) });
     const file = (n: number, chosen: File | undefined, root?: number) => {
         if (!chosen || !binding) return;
         const still = turn(n);
@@ -81,7 +83,7 @@ function useZoneLoader(node: GraphNode) {
         void binding.setInput(node.id, zonePort(n), named, 'Load sample', keyed(n, root)).then((ok) => ok && report(n, still)(null));
     };
     const take = (n: number, what: SoundLetGo, root?: number) => {
-        if ('constant' in what) constant(n, what.constant, root);
+        if ('constant' in what) whenKept(what.constant, (named) => constant(n, named, root));
         else file(n, what.file, root);
     };
     /** Take a zone's sample out, and a later zone's root with it, as one step of undo. */
@@ -429,8 +431,10 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     const data = node.data as Record<string, unknown>;
     const driven = (data.coreDriven ?? {}) as Record<string, string>;
     const missing = useCoreLive((state) => state.missing);
-    const loader = useZoneLoader(node);
     const bare = useMemo(() => zonesOf(data), [data]);
+    /** With no sample at all it begins as pads. */
+    const fresh = bare.every(({ n, constant }) => !constant && !driven[zonePort(n)]);
+    const loader = useZoneLoader(node, fresh);
     const infos = useSampleInfos(bare);
     const zones = useMemo(() => {
         const roots = new Map([...infos].map(([hash, info]) => [hash, info.root]));
@@ -447,7 +451,9 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     const firstInfo = infos.get(parseBlobRef(first.constant)?.hash ?? '');
     const pads = useMemo(() => padsOf(zones, data.pedal), [zones, data.pedal]);
     const hit = pads.length > 0;
-    const newRoot = hit ? freePad(pads) : undefined;
+    const newRoot = hit || fresh ? freePad(pads) : undefined;
+    const binding = useCoreRuntime((state) => state.binding);
+    const speaker = useCoreRuntime((state) => (hit || fresh) && state.binding ? speakerFor(state.binding, node.id) : null);
     const rows = hit ? pads : shownMore;
     const zoneOf = useCallback((key: number) => zoneForKey(zones, key, transpose), [zones, transpose]);
     /** A cable into what is folded is seen where it ends; a sample that is missing is asked for. */
@@ -506,7 +512,19 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     return <div className="core-sampler sampler-body" data-core-live-panel="audio.sampler" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     }}>
-        {hit && <SamplePads node={node.id} zones={pads} infos={infos} transpose={transpose} from={driven.notes} zoneOf={zoneOf} carries={carries} onSound={loader.take} />}
-        {hit ? <NodeFold shown={inUse}><div className="sampler-body">{rest}</div></NodeFold> : rest}
+        {(hit || fresh) && <SamplePads
+            node={node.id}
+            zones={pads}
+            infos={infos}
+            transpose={transpose}
+            from={driven.notes}
+            zoneOf={zoneOf}
+            carries={carries}
+            onSound={loader.take}
+            speaker={free !== null && newRoot !== undefined ? speaker : null}
+            onKeep={(what) => (binding ? keepOnPad(binding, node.id, what) : Promise.resolve(false))}
+            onNew={(sound) => { if (free !== null) loader.take(free, sound, newRoot); }}
+        />}
+        {hit || fresh ? <NodeFold shown={inUse}><div className="sampler-body">{rest}</div></NodeFold> : rest}
     </div>;
 }

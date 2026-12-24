@@ -18,6 +18,7 @@ import { refreshMissing, useCoreLive } from './coreLiveStore';
 import { BLOB_DRAG_TYPE, isBlobConstant } from './nodeKeys';
 import { wavRoot } from './coreSampler';
 import { asStill } from './coreStills';
+import { isComing } from './keptDrag';
 
 /** Where a load stands, for the face. */
 export type SampleLoad =
@@ -143,7 +144,7 @@ export type SoundLetGo = { constant: string } | { file: File };
  */
 export function soundLetGo(data: DataTransfer): SoundLetGo | null {
     const constant = data.getData(BLOB_DRAG_TYPE);
-    if (constant && isBlobConstant(constant)) return { constant };
+    if (constant && (isBlobConstant(constant) || isComing(constant))) return { constant };
     const [file, ...others] = data.files;
     return file && !others.length && isSoundFile(file) ? { file } : null;
 }

@@ -3,6 +3,9 @@
  * hand, louder in the middle, and its wave fills as the sound is heard. What the
  * keys, the song or a cable plays is seen on the same pads. A sound let go on a
  * pad takes its place.
+ *
+ * After them lies an empty one, with the wave of the last phrase that was heard:
+ * a press takes it. Held, it fills with what sounds until it is let go.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
@@ -10,9 +13,12 @@ import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { soundLetGo, type SampleInfo, type SoundLetGo } from '../../../core/coreSamples';
 import { parseBlobRef } from '../../../core/coreLive';
 import type { Zone } from '../../../core/coreSampler';
+import { useHeard } from '../../../core/useHeard';
 import { useStruck } from '../../../core/useStruck';
 import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
-import { padAt, padsLaid, PADS_WIDTH, PadsMotion, wavePath } from './pads';
+import type { HeardWhat } from '../../../core/CoreSession';
+import { useCoreRuntime } from '../../../core/coreRuntime';
+import { padAt, padsLaid, PADS_WIDTH, PadsMotion, wavePath, type Pad } from './pads';
 import './SamplePads.css';
 
 interface SamplePadsProps {
@@ -27,10 +33,20 @@ interface SamplePadsProps {
     /** Whether a drag carries a sound. */
     carries: (event: DragEvent) => boolean;
     onSound: (zone: number, sound: SoundLetGo) => void;
+    /** The speaker whose sound an empty pad takes, or none when there is no room for one more. */
+    speaker: string | null;
+    /** Keep what was heard on a new pad; answers when it is there. */
+    onKeep: (what: HeardWhat) => Promise<boolean>;
+    onNew: (sound: SoundLetGo) => void;
 }
 
-export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carries, onSound }: SamplePadsProps) {
-    const { pads, height } = useMemo(() => padsLaid(zones.length), [zones.length]);
+/** Held longer than this, a pad takes what sounds while it is held, in milliseconds. */
+const HELD = 280;
+
+export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carries, onSound, speaker, onKeep, onNew }: SamplePadsProps) {
+    const count = zones.length + (speaker ? 1 : 0);
+    const { pads, height } = useMemo(() => padsLaid(count), [count]);
+    const fill = useFill(speaker, onKeep);
     const sounds = zones.map(({ constant }) => {
         const ref = parseBlobRef(constant);
         return { name: ref?.name.replace(/\.[^.]*$/, '') ?? '', shape: ref ? infos.get(ref.hash)?.shape : undefined };
@@ -95,7 +111,8 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         event.stopPropagation();
         event.currentTarget.setPointerCapture?.(event.pointerId);
         setNear(on.pad);
-        land(event, on);
+        if (on.pad < zones.length) land(event, on);
+        else fill.press(event.pointerId);
     };
     const move = (event: PointerEvent<SVGSVGElement>) => {
         const on = under(event);
@@ -104,10 +121,13 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         // A hand that slides over the pads hits what it comes to.
         if (was === undefined || on?.pad === was?.pad) return;
         lift(event.pointerId);
-        if (on) land(event, on);
+        if (on && on.pad < zones.length) land(event, on);
         else hands.current.set(event.pointerId, null);
     };
-    const up = (event: PointerEvent<SVGSVGElement>) => lift(event.pointerId);
+    const up = (event: PointerEvent<SVGSVGElement>) => {
+        lift(event.pointerId);
+        fill.release(event.pointerId, event.type === 'pointerup');
+    };
     /** The press was the pad's, so the card neither moves nor opens with it. */
     const keep = (event: MouseEvent) => {
         if (near !== null) event.stopPropagation();
@@ -147,10 +167,11 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
             if (!on || !sound) return;
             event.preventDefault();
             event.stopPropagation();
-            onSound(zones[on.pad]!.n, sound);
+            if (on.pad < zones.length) onSound(zones[on.pad]!.n, sound);
+            else onNew(sound);
         }}
     >
-        {pads.map((pad, i) => {
+        {pads.slice(0, zones.length).map((pad, i) => {
             const { name, shape } = sounds[i]!;
             const wave = wavePath(shape?.peaks ?? [], pad);
             const clip = `${node.replaceAll('/', '-')}-pad-${i}`;
@@ -170,7 +191,64 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
                 <path className="pads__heard" d={wave} clipPath={`url(#${clip})`} />
             </g>;
         })}
+        {speaker && <EmptyPad pad={pads[zones.length]!} fill={fill} near={near === zones.length} over={over === zones.length} />}
     </svg>;
+}
+
+/** An empty pad as it is filled: pressed or held by a finger, or its sound on the way. */
+function useFill(speaker: string | null, onKeep: (what: HeardWhat) => Promise<boolean>) {
+    const heard = useHeard(speaker);
+    const session = useCoreRuntime((state) => state.binding?.session);
+    const finger = useRef<{ pointer: number; at: number; from: Promise<number | null> } | null>(null);
+    const [filling, setFilling] = useState<{ since: number; until: number | null } | null>(null);
+    /** The frame that is made now: asked for, as the last answer is up to half a second old. */
+    const frame = async () => (session && speaker ? (await session.past(speaker, heard.to))?.to ?? null : null);
+    const press = (pointer: number) => {
+        if (filling) return;
+        finger.current = { pointer, at: performance.now(), from: frame() };
+        setFilling({ since: heard.frameAt(performance.now()), until: null });
+    };
+    const release = (pointer: number, meant: boolean) => {
+        const by = finger.current;
+        if (by?.pointer !== pointer) return;
+        finger.current = null;
+        if (!meant) return setFilling(null);
+        const held = performance.now() - by.at > HELD;
+        setFilling((was) => (held && was ? { ...was, until: heard.frameAt(performance.now()) } : { since: 0, until: 0 }));
+        void (async () => {
+            const [from, to] = held ? [await by.from, await frame()] : [];
+            if (!held) await onKeep('phrase');
+            else if (typeof from === 'number' && typeof to === 'number' && to > from) await onKeep({ from, to });
+        })().finally(() => setFilling(null));
+    };
+    return { heard, filling, press, release };
+}
+
+/** How wide a pad is that has been held for `seconds`, 0 to 1: it is never quite full. */
+const filled = (seconds: number) => seconds / (seconds + 1.5);
+
+function EmptyPad({ pad, fill: { heard, filling }, near, over }: { pad: Pad; fill: ReturnType<typeof useFill>; near: boolean; over: boolean }) {
+    const wave = useRef<SVGPathElement>(null);
+    const held = filling?.until === null ? filling.since : null;
+    // What is heard while it is held is drawn as it comes.
+    useEffect(() => held === null ? undefined : everyFrame(() => {
+        const to = heard.frameAt(performance.now());
+        const seconds = (to - held) / heard.rate;
+        const width = 18 + (pad.width - 18) * filled(Math.max(0, seconds));
+        if (seconds * 1000 > HELD) wave.current?.setAttribute('d', wavePath(heard.peaksOf(held, to, Math.max(2, Math.round(width / 3))), { ...pad, width }));
+        return false;
+    }), [heard, held, pad]);
+    const stretch = filling?.until ? [filling.since, filling.until] as const : heard.phrase;
+    const shape = held === null && stretch ? wavePath(heard.peaksOf(stretch[0], stretch[1], 48), pad) : '';
+    return <g
+        data-empty-pad={held !== null ? 'held' : filling ? 'filling' : ''}
+        role="button"
+        aria-label="Keep what was just heard on this pad"
+        className={`pads__pad is-empty${near ? ' is-near' : ''}${over ? ' is-drop-target' : ''}${held !== null ? ' is-held' : filling ? ' is-filling' : ''}`}
+    >
+        <rect className="pads__face" x={pad.x + 0.75} y={pad.y + 0.75} width={pad.width - 1.5} height={pad.height - 1.5} rx="9" />
+        <path ref={wave} className="pads__wave" d={shape} />
+    </g>;
 }
 
 /** Put the pads on the screen as they are now. */

@@ -33,6 +33,7 @@ import { useGestureBracket, useNodeRefusal } from './nodeControls';
 import { CardTitle } from './CardTitle';
 import { MuteButton } from './MuteButton';
 import { PortDial } from './PortDial';
+import { HeardStrip } from './drawn/HeardStrip';
 import { drivenFacePaths } from '../../core/faces';
 import { inWebCore } from '../../core/coreSwitch';
 import { CoreRoutePicker, CoreRouteAway, CoreRouteDelay } from './CoreSpeakerRoute';
@@ -177,6 +178,8 @@ export const SpeakerNode = memo(function SpeakerNode({
                     </span></NodeFold>
                 </div>
             </div>
+
+            <div onMouseDown={(e) => e.stopPropagation()}><HeardStrip node={node.id} /></div>
 
             {routable && <CoreRouteAway node={node.id} />}
             {/* The engine in a page plays where the browser plays: there is no output to choose. */}

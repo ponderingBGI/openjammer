@@ -45,6 +45,7 @@ import {
     type Kind,
     type ServerLine,
 } from './protocol';
+import { parseHeard, type HeardPart } from './heard';
 import { parseRenderNews, type RenderNews } from './coreRenderNews';
 import type { PictureSource } from './corePictureFeed';
 import { parseJobNews, type JobNews } from './coreJobs';
@@ -121,6 +122,18 @@ export interface CoreSnapshot {
     layoutProblem?: string;
 }
 
+/** A stretch of what a speaker played: whole bars up to the last bar line, the last phrase, or between two frames. */
+export type HeardWhat = 'phrase' | { bars: number } | { from: number; to: number };
+
+/** A stretch that lies beside the patch as a sound. */
+export interface KeptPast {
+    constant: string;
+    seconds: number;
+}
+
+/** The longest a kept stretch is waited for, in milliseconds. */
+const KEPT_WITHIN = 20_000;
+
 /** Events a session emits. */
 export interface CoreSessionEvents {
     status: (status: CoreStatus, detail?: string) => void;
@@ -174,8 +187,8 @@ export interface CoreSessionEvents {
     heard: (device: string, bytes: number[]) => void;
     /** The patch names a blob whose bytes are not here (`missing blob:<hash>...`). */
     missing: (rest: string) => void;
-    /** A recorder kept a take beside the patch: `recorded <node> blob:<hash>:<name>.wav <seconds>`. */
-    recorded: (node: string, constant: string, seconds: number) => void;
+    /** A recorder kept a take beside the patch, or a speaker what it played (`past`, the number {@link CoreSession.keepPast} waits for): `recorded <node> blob:<hash>:<name>.wav <seconds> [past=<n>]`. */
+    recorded: (node: string, constant: string, seconds: number, past?: number) => void;
     /** The timeline started or stopped recording: `record on [punch=<from>-<to>]` or `record off`. */
     record: (on: boolean, punch: [from: number, to: number] | null) => void;
     /** A pass the timeline recorded went into the song, after its `song` ops: `took <track> <clip> <source>`. */
@@ -344,6 +357,8 @@ const ANSWER_HEADS = new Set([
     'video',
     // `tap <node.port>` answers the samples it carried.
     'tap',
+    // `past <speaker>` answers what it played last, and `keep` that a stretch of it is being kept.
+    'past', 'keeping',
 ]);
 
 /** A request of an edit that the engine took: its lines, and those that take them back. */
@@ -808,8 +823,8 @@ export class CoreSession {
                 return;
             }
             case 'recorded': {
-                const [node, constant, seconds] = rest.split(' ');
-                if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0);
+                const [node, constant, seconds, past] = rest.split(' ');
+                if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0, past?.startsWith('past=') ? Number(past.slice(5)) : undefined);
                 return;
             }
             case 'record': {
@@ -1355,6 +1370,41 @@ export class CoreSession {
         const answer = await this.request(since === undefined ? `tap ${ref}` : `tap ${ref} ${since}`);
         const line = answer.lines.find((l) => l.head === 'tap');
         return answer.ok && line ? parsePiece(line.rest) : null;
+    }
+
+    /** What a speaker played last, a minute of it: all, or what came since the frame the last answer ended at. */
+    async past(speaker: string, since?: number): Promise<HeardPart | null> {
+        const answer = await this.request(since === undefined ? `past ${speaker}` : `past ${speaker} ${since}`);
+        const line = answer.lines.find((l) => l.head === 'past');
+        return answer.ok && line ? parseHeard(line.rest) : null;
+    }
+
+    /** Keep a stretch of what a speaker played as a sound beside the patch; `null` when it is no longer there, or nothing was heard. */
+    async keepPast(speaker: string, what: HeardWhat): Promise<KeptPast | null> {
+        // Its file may be there before the answer is read.
+        const made = new Map<number, KeptPast>();
+        let look: () => void = () => {};
+        const off = this.on('recorded', (_node, constant, seconds, past) => {
+            if (past === undefined) return;
+            made.set(past, { constant, seconds });
+            look();
+        });
+        try {
+            const words = what === 'phrase' ? what : 'bars' in what ? `bars ${what.bars}` : `${Math.round(what.from)} ${Math.round(what.to)}`;
+            const answer = await this.request(`past ${speaker} keep ${words}`);
+            const number = Number(answer.lines.find((l) => l.head === 'keeping')?.rest);
+            if (!answer.ok || !Number.isFinite(number)) return null;
+            return await new Promise<KeptPast | null>((resolve) => {
+                look = () => {
+                    const kept = made.get(number);
+                    if (kept) resolve(kept);
+                };
+                look();
+                setTimeout(() => resolve(null), KEPT_WITHIN);
+            });
+        } finally {
+            off();
+        }
     }
 
     /** Stop watching an output. */

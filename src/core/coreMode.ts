@@ -19,6 +19,7 @@ import { dropTakeOnCanvas } from './corePhotos';
 import { dropFiles, placeSound } from './dropFiles';
 import { AddonAsks } from '../components/Addons/AddonAsks';
 import { toggleCoreTransport, usePatchAlone, usePillTransport } from './coreTransport';
+import { keepLastBars, keepLastPhrase, keepLoop } from './keepHeard';
 import { stopAllSound } from './stopAllSound';
 import { bundleColour, bundleOutputs, cablesOf, joinOf, speaks } from './cables';
 import { bundleAims, dropBundle, movable, ropeInHand } from './coreCables';
@@ -36,6 +37,6 @@ export { tauriBridge } from './desktopBridge';
 const transport = { usePillTransport, usePatchAlone, toggleCoreTransport, stopAllSound };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
-export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, TrackFace, CoreLibraryHost, placeSound, dropTakeOnCanvas, dropFiles, AddonAsks, transport, cables: { cablesOf, bundleOutputs, bundleColour, bundleAims, dropBundle, movable, ropeInHand, cableFeed, joinOf, speaks, portName: corePortName, BundleHandle } };
+export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, TrackFace, CoreLibraryHost, placeSound, keepLoop, keepLastBars, keepLastPhrase, dropTakeOnCanvas, dropFiles, AddonAsks, transport, cables: { cablesOf, bundleOutputs, bundleColour, bundleAims, dropBundle, movable, ropeInHand, cableFeed, joinOf, speaks, portName: corePortName, BundleHandle } };
 
 export type CoreParts = typeof CORE_PARTS;

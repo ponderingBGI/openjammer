@@ -56,6 +56,7 @@ const TAKE_DRAG_TYPE = 'application/x-oj-take';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
+import { whenKept } from '../../core/keptDrag';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -538,7 +539,8 @@ export function NodeCanvas() {
             if (!binding) return;
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 120, y: e.clientY - 20 });
             const card = (e.target as Element).closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
-            void coreParts()?.placeSound(binding, blob, at, useCanvasNavigationStore.getState().currentViewNodeId, card);
+            const holder = useCanvasNavigationStore.getState().currentViewNodeId;
+            whenKept(blob, (constant) => void coreParts()?.placeSound(binding, constant, at, holder, card));
             return;
         }
         // A take dragged out of a Picture card becomes a Photo node that starts from it.

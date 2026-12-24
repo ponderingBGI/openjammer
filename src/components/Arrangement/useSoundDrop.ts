@@ -15,6 +15,7 @@
 
 import { useRef, useState, type DragEvent } from 'react';
 import { isSoundFile } from '../../core/coreSamples';
+import { whenKept } from '../../core/keptDrag';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { holdsSound, openLanes, soundTracks } from '../../song/beginSong';
 import { dropNotes, isMidiFile } from '../../song/dropNotes';
@@ -180,10 +181,14 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             const names = sounds.map((sound) => ('blob' in sound ? soundName({ blob, name: blob.split(':').slice(2).join(':') }) : soundName(sound)).replace(/\.[^.]+$/, ''));
             setParting(false);
             setArrivals((all) => [...all, { ...place, id, names }]);
-            void dropSounds(inSong(place.on) ? place.on! : ((called) => soundTracks(called, useArrangementStore.getState().mintId, place.under)), place.tick, sounds).then(({ clipIds, problems }) => {
-                setArrivals((all) => all.filter((arrival) => arrival.id !== id));
+            const gone = () => setArrivals((all) => all.filter((arrival) => arrival.id !== id));
+            const drop = (sounds: SoundDrop[]) => void dropSounds(inSong(place.on) ? place.on! : ((called) => soundTracks(called, useArrangementStore.getState().mintId, place.under)), place.tick, sounds).then(({ clipIds, problems }) => {
+                gone();
                 told({ clipIds, problems });
             });
+            // One that is still being kept lands when it is.
+            if (blob) whenKept(blob, (kept) => drop([{ blob: kept }]), gone);
+            else drop(sounds);
         },
     };
 

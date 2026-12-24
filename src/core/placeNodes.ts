@@ -33,7 +33,7 @@ export function choose(ids: readonly string[], holder: string | null) {
 }
 
 /** The place itself while nothing stands there, else the nearest that is free: a card may have come in since the hand let go. */
-function freeNear(at: Position, size: CardSize, holder: string | null): Position {
+export function freeNear(at: Position, size: CardSize, holder: string | null): Position {
     const under = freePlace(at, size, [...cardsAt(holder).values()]);
     return under.y === at.y ? at : placeInSight(size, holder, at);
 }
