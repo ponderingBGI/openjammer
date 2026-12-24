@@ -23,7 +23,7 @@ import { keptBytes } from './audition';
 import type { CoreGraphBinding } from './coreGraph';
 import { splitStoreId } from './coreGroups';
 import { parseBlobRef } from './coreLive';
-import { looperSets, loopersIn } from './coreLoopers';
+import { looperSets, loopersIn, nodesOf } from './coreLoopers';
 import { readWav } from './coreSamples';
 import type { CoreSession } from './CoreSession';
 import type { CoreValueHub } from './coreValues';
@@ -172,7 +172,26 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
             if (now.state === LOOPING.stopped) void session.fire(`${node}.play`);
         }
         follows(node, one);
+        waits(node, one);
         for (const listener of one.listeners) listener();
+    };
+
+    /**
+     * Whether the loop begins with the transport when the project is opened:
+     * one that played last does, one that was stopped does not.
+     */
+    const waits = (node: string, one: Followed) => {
+        // Its files are still on their way.
+        if (!one.alone || (!one.kept && one.files.size)) return;
+        const plays = one.state === LOOPING.playing || one.state === LOOPING.layer;
+        if (!plays && one.state !== LOOPING.stopped && one.state !== LOOPING.empty) return;
+        const { holder, local } = splitStoreId(node);
+        const build = () => {
+            const waits = plays && nodesOf(session, (kind) => kind === 'ctl.transport').length > 0;
+            if ((looperSets(session, node)?.get('waits') === '1') === waits) return null;
+            return [waits ? `set ${local}.waits 1` : `unset ${local}.waits`];
+        };
+        if (build()) void edit(build, 'Keep a loop with the song', { holder, aside: true, quiet: true });
     };
 
     /** Name the file of each layer that has none, and no file where there is no layer. */

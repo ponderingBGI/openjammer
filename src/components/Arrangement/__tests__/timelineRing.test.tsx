@@ -40,6 +40,40 @@ function flick(thing: Element, tick: number, dx: number, dy: number) {
     fireEvent.mouseUp(ring()!, { button: 2, ...at });
 }
 
+describe('the ring on a marked part', () => {
+    const BAR = 3840;
+    const marked = () => document.querySelector('.arrangement-marked')!;
+    /** jsdom lays nothing out: the lane begins at 0, and so does the hand's tick. */
+    const mark = (from: number, to: number, trackIds = ['bass']) => act(() => {
+        useEditingContextStore.getState().setSelection('arrangement', { timeRange: { fromTick: from * BAR, toTick: to * BAR, trackIds } });
+    });
+    const spans = () => clips().map((clip) => [clip.startTick / BAR, clip.lengthTick / BAR]).sort((a, b) => a[0]! - b[0]!);
+    beforeEach(outside);
+
+    it('shows in the song what a tool would do, and puts it back', () => {
+        mark(1.25, 2);
+        const before = spans();
+        const at = hold(marked(), 0, 0, 60);
+        expect(ring()).not.toBeNull();
+        expect(spans()).not.toEqual(before);
+        fireEvent.mouseMove(ring()!, { clientX: at.clientX, clientY: at.clientY - 60 });
+        expect(spans()).toEqual(before);
+        expect(ring()).not.toBeNull();
+        expect(undoSteps()).toBe(0);
+    });
+
+    it('does it in one step, to the song as it was', () => {
+        mark(1.25, 2);
+        const before = spans();
+        flick(marked(), 0, 60, 0);
+        expect(chosen().timeRange).toMatchObject({ fromTick: 2 * BAR, toTick: 2.75 * BAR });
+        expect(undoSteps()).toBe(1);
+        undo();
+        expect(spans()).toEqual(before);
+        expect(chosen().timeRange).toMatchObject({ fromTick: 1.25 * BAR, toTick: 2 * BAR });
+    });
+});
+
 describe('a flick on a clip', () => {
     beforeEach(outside);
 

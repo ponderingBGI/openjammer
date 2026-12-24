@@ -68,6 +68,11 @@ export interface ThemeValues {
     timelineLoopRange: string;
     timelineSelection: string;
 
+    // Tracks beyond the first five, which wear the accents and the colours of the cables
+    trackBlue: string;
+    trackPink: string;
+    trackOlive: string;
+
     // Elevation, focus, accessible semantic ink, and overlays
     shadowRaised: string;
     shadowOverlay: string;

@@ -18,6 +18,7 @@ in  clock    value from=ctl.transport.playing
 in  tempo    value from=ctl.transport.bpm
 in  beats    value from=ctl.transport.position
 in  bar      event trigger from=ctl.transport.bar
+in  resume   event trigger
 out audio    stream formats=2,1
 out playing  value choices=off,on
 out waiting  value choices=off,on
@@ -26,3 +27,4 @@ out length   value unit=s
 out rate     value unit=BPM
 out beat     event trigger
 out line     event trigger
+out resume   value unit=s

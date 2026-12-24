@@ -37,6 +37,21 @@ describe('a MIDI file let go on the timeline', () => {
         expect(notesOf(1)).toEqual([[1440, 38]]);
     });
 
+    it('begins an empty song where it was let go with one part, and at its first bar with several: they are the song', async () => {
+        await dropNotes([file('song.mid', BASS, DRUMS)], 5 * BAR, {});
+        expect(clipsOf(0)).toEqual([[0, BAR]]);
+        useArrangementStore.getState().setArrangement(null);
+        await dropNotes([file('riff.mid', BASS)], 5 * BAR, {});
+        expect(clipsOf(0)).toEqual([[5 * BAR, BAR]]);
+        // Another song of several parts goes where the hand has it.
+        await dropNotes([file('song.mid', BASS, DRUMS)], 8 * BAR, {});
+        expect(clipsOf(1)).toEqual([[8 * BAR, BAR]]);
+        // In three, on a bar line of three.
+        useArrangementStore.getState().setArrangement(null);
+        await dropNotes([file('waltz.mid', CLOCK, BASS)], 2 * BAR, {});
+        expect(clipsOf(0)).toEqual([[3 * 2880, 2880]]);
+    });
+
     it('has each part as loud beside the others as the file does, and all of them no louder than one', async () => {
         const quiet = track([0, 0xb1, 7, 50], [0, 0xb1, 10, 0], [0, 0x91, 60, 100], [96, 0x81, 60, 0]);
         await dropNotes([file('song.mid', BASS, quiet, DRUMS, DRUMS)], 0, {});

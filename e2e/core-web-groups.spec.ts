@@ -123,6 +123,26 @@ test('two nodes are made a group, gone into, changed inside, left, kept across a
     expect(errors).toEqual([]);
 });
 
+test('what comes out of a group is in the hand the moment it is seen', async ({ page }) => {
+    await openWobble(page);
+    await groupTwo(page);
+    await expect(header(page, 'group')).toBeVisible();
+    await page.evaluate(() => {
+        const there = (id: string) => document.querySelector(`[data-canvas-node-root="${id}"]`);
+        const watch = new MutationObserver(() => {
+            if (!there('osc') || !there('lp')) return;
+            watch.disconnect();
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', code: 'Delete', bubbles: true, cancelable: true }));
+        });
+        watch.observe(document.body, { subtree: true, childList: true });
+    });
+    await page.keyboard.press('Control+Shift+g');
+    await expect(node(page, 'group')).toHaveCount(0);
+    for (const id of ['osc', 'lp']) await expect(node(page, id)).toHaveCount(0);
+    await page.keyboard.press('Control+z');
+    for (const id of ['osc', 'lp']) await expect(node(page, id)).toBeVisible();
+});
+
 test('Ctrl+G makes the chosen cards one, and Ctrl+Shift+G its cards again', async ({ page }) => {
     await openWobble(page);
     await header(page, 'osc').click();
