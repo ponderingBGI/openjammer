@@ -52,6 +52,8 @@ const LEAST = 1;
 const OCTAVE = 0.6;
 /** Closer than this, in beats, two places are one. */
 const ONE = 0.02;
+/** A song that is heard on the same beats again after no more than this, in beats, was there all along: a page that is busy hears its words late. */
+const LAPSE = 4;
 /** How long a song may take to be read, in milliseconds. */
 const READS = 120_000;
 /** The stretches that wait for something to be kept beside them. */
@@ -129,6 +131,15 @@ export function goneRound<One extends Pick<Played, 'from' | 'to' | 'at' | 'goesO
     return { ...one, at: next.at, to: next.to, goesOn: next.goesOn, leaves: next.leaves, round, into };
 }
 
+/** `one` up to the end of `next`, where the song only went on in it, beat on beat; null where it is something else. */
+export function goneOn<One extends Pick<Played, 'from' | 'to' | 'at' | 'goesOn' | 'bpm' | 'leaves' | 'round' | 'until'>>(one: One, next: One): One | null {
+    if (one.bpm !== next.bpm || one.round || one.leaves !== null) return null;
+    const rest = next.from - one.to;
+    const moved = ((next.at - one.at) * one.bpm) / 60 - (next.from - one.from);
+    if (rest < -ONE || rest > LAPSE || Math.abs(moved) > ONE) return null;
+    return { ...one, to: next.to, goesOn: next.goesOn, leaves: next.leaves, until: next.until };
+}
+
 const overlap = (a: { from: number; to: number }, b: { from: number; to: number }) => a.from < b.to && b.from < a.to;
 
 /** Whether what was played from `began` to `ended` was played to this stretch, and not to another song that was at the same bars before or after. */
@@ -194,9 +205,14 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         let leaves: number | null = null;
         const followed = (bpm: number) => new Following({ ...own, bpm }, (stretch) => {
             const one: Played = { ...stretch, ...(leaves === null ? {} : { to: Math.max(leaves, Math.round(stretch.to)), goesOn: false }), node, blob, gain: Number(sets.get('level') ?? 1), bpm, came: Math.round(came), leaves };
-            const last = played.filter((before) => before.node === node && before.blob === blob).at(-1);
+            const before = played.filter((other) => other.node === node && other.blob === blob);
+            const last = before.at(-1);
             const round = last && goneRound(last, one);
-            played = [...(round ? played.filter((before) => before !== last) : played), round ? { ...round, until: one.until } : one].slice(-MOST);
+            // What was heard in between is late words, no other part of the song.
+            const since = round ? before.length - 1 : before.map((other) => goneOn(other, one) !== null).lastIndexOf(true);
+            const whole = round ? { ...round, until: one.until } : (since >= 0 && goneOn(before[since]!, one)) || one;
+            const gone = new Set(since < 0 ? [] : before.slice(since));
+            played = [...played.filter((other) => !gone.has(other)), whole].slice(-MOST);
         });
         let bpm = own.bpm;
         let following = followed(bpm);

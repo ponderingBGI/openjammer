@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Following, goneRound, lastHeard, playedTo, type Stretch } from '../songsAlong';
+import { Following, goneOn, goneRound, lastHeard, playedTo, type Stretch } from '../songsAlong';
 
 /** 120 BPM: two beats a second, the first downbeat half a second in. */
 const GRID = { bpm: 120, first: 0.5 };
@@ -83,6 +83,19 @@ describe('a song that is played along with the timeline', () => {
         const rounds = [0, 1, 2].map((round) => ({ node: 'deck', from: 0, to: 16, at: round * 8, goesOn: false }));
         const other = { node: 'other', from: 4, to: 8, at: 0, goesOn: false };
         expect(lastHeard([...rounds, other])).toEqual([other, rounds[2]]);
+    });
+
+    it('is one part where a busy page heard its words late, and two where it rested or was moved', () => {
+        const part = { bpm: 120, goesOn: false, leaves: null as number | null, until: 0 };
+        const one = { ...part, from: 8, to: 34.5, at: 0.5 };
+        const next = { ...part, from: 38, to: 60, at: 15.5, goesOn: true, until: 9 };
+        expect(goneOn(one, next)).toEqual({ ...one, to: 60, goesOn: true, until: 9 });
+        expect(goneOn(one, { ...next, at: 16 })).toBeNull();
+        expect(goneOn(one, { ...next, from: 40, at: 16.5 })).toBeNull();
+        expect(goneOn({ ...one, leaves: 30 }, next)).toBeNull();
+        expect(goneOn(one, { ...next, bpm: 60 })).toBeNull();
+        // The timeline went round: the same place again is not further on.
+        expect(goneOn(one, { ...one, until: 9 })).toBeNull();
     });
 
     it('is one clip that goes round where a loop played, also one that came in half way', () => {
