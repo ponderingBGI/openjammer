@@ -348,6 +348,8 @@ out audio  stream formats=as:audio   # gives what it was given
 | `picture.codex`, `picture.banana`, `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](pictures.md#making-pictures-with-a-model)) |
 | `caption.codex` | describe a picture for training or write its alt text (see [The describer contract](pictures.md#the-describer-contract)) |
 | `dataset.add`, `dataset.sheet` | add one picture and its caption to a training set, see all the pictures on one sheet |
+| `light.out` | a picture sent to lamps over the network, each pixel across a lamp: sACN or Art-Net; a host kind ([Light](live.md#light)) |
+| `light.show` | light that moves with the song: a pixel for each lamp, in one of six looks, following the patch's `ctl.transport` with no wire |
 | `video.in`, `video.out` | live video: a camera or another program's picture coming in, and a picture going out to other programs; host kinds ([Live video](live.md#live-video)) |
 | `audio.out`, `audio.in`, `ctl.probe`, `ctl.print`, `picture.out`, `picture.file`, `keys.in`, `midi.in`, `midi.out`, `ctl.transport`, `audio.player` | host kinds, run by `oj` itself: hear, take a sound card's input, read numbers, print a text, show a picture, read a picture file, take notes played live, keep time, play a song |
 | `clap.<plugin id>`, `vst3.<maker>.<name>`, `au.<maker>.<name>` | the plugins found on this computer by `oj plugins scan` (see [Plugins](plugins.md)) |

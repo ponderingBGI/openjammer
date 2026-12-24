@@ -101,6 +101,21 @@ describe('what changes notes', () => {
     });
 });
 
+describe('light', () => {
+    it('comes as a show with its lamps, whichever is asked for', () => {
+        expect(add('light.show')).toEqual(['node show light.show', 'node out2 light.out', 'wire show.picture -> out2.picture']);
+        expect(add('light.out')).toEqual(['node out2 light.out', 'node show light.show', 'wire show.picture -> out2.picture']);
+    });
+
+    it('takes what is free, and shows the picture that is chosen', () => {
+        expect(add('light.show', [...START, 'node lamps light.out'])).toEqual(['node show light.show', 'wire show.picture -> lamps.picture']);
+        expect(add('light.out', [...START, 'node show light.show'])).toEqual(['node out2 light.out', 'wire show.picture -> out2.picture']);
+        expect(add('light.out', [...START, 'node cam video.in'], 'cam')).toEqual(['node out2 light.out', 'wire cam.picture -> out2.picture']);
+        const lit = [...START, 'node show light.show', 'node lamps light.out', 'wire show.picture -> lamps.picture'];
+        expect(add('light.show', lit)).toEqual(['node show2 light.show', 'node out2 light.out', 'wire show2.picture -> out2.picture']);
+    });
+});
+
 describe('a tuner', () => {
     it('listens to the microphone, and brings one where there is none', () => {
         expect(add('audio.tuner', [...START, 'node mic audio.in'])).toEqual(['node tuner audio.tuner', 'wire mic.audio -> tuner.audio']);

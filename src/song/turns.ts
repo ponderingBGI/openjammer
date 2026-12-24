@@ -5,6 +5,8 @@
  *   moment it is touched, and is heard so. While the song plays the hand writes over
  *   the line, and lets it go on where the hand lets go; standing still, the whole line
  *   moves with it. One step of undo.
+ *   A choice among words is made with one press: it stays until the line chooses again,
+ *   also where the song stands still.
  * - **Any other dial**, turned while the song plays, is only turned. What the hand did
  *   is kept aside as a move, and `keepMove` puts it in the song.
  * - **A knob of a device** does the same through its cable. It is where a hand left it and
@@ -18,6 +20,7 @@ import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { addressableTrackParams, dialAt, evaluateAutomation, goesInSteps, placeOnDial, trackParamsRevision, type AddressableParam } from './automation';
 import { ticksPerMsAt } from './tempoMap';
+import { meterAt, timebase } from './time';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from './types';
 import type { Verb } from './verbs';
 
@@ -113,9 +116,24 @@ export function fewer(points: readonly AutomationPoint[], param: AddressablePara
 /** The same way in steps: a point where the value changes, and where it ends. */
 const stepped = (points: readonly AutomationPoint[]) => points.filter(({ value }, i) => value !== points[i - 1]?.value || i === points.length - 1);
 
-/** How much of its dial it goes over. */
-const reach = (points: readonly AutomationPoint[], param: AddressableParam) => {
-    const places = points.map(({ value }) => placeOnDial(param, value));
+/** One of several words is chosen, and not turned: one press is all of it. */
+const isChoice = (param: AddressableParam) => param.choices !== undefined;
+
+/** The way of a dial that goes in steps. A choice that came a little late is on its beat. */
+function stepsOf(points: readonly AutomationPoint[], param: AddressableParam, arrangement: Arrangement): AutomationPoint[] {
+    const steps = stepped(points);
+    if (!isChoice(param)) return steps;
+    const tb = timebase(arrangement);
+    return steps.map(({ tick, value }, i) => {
+        const { tick: from, ticksPerBeat } = meterAt(tb, tick);
+        const on = from + Math.round((tick - from) / ticksPerBeat) * ticksPerBeat;
+        return { tick: on < tick && on > (steps[i - 1]?.tick ?? -1) ? on : tick, value };
+    });
+}
+
+/** How much of its dial it goes over; a choice, from the one there was `before`. */
+const reach = (points: readonly AutomationPoint[], param: AddressableParam, before: number) => {
+    const places = (isChoice(param) ? [{ value: before }, ...points] : points).map(({ value }) => placeOnDial(param, value));
     return Math.max(...places) - Math.min(...places);
 };
 
@@ -194,7 +212,8 @@ let idle: ReturnType<typeof setTimeout> | undefined;
 let ahead: ReturnType<typeof setInterval> | undefined;
 
 /** The line as the hand has it: `now` while it is held, and once it is let go without. */
-function written({ lane, param, trace, value, from }: Hand, perMs: number, now?: number): Verb[] {
+function written({ lane, param, trace, value, from }: Hand, arrangement: Arrangement, now?: number): Verb[] {
+    const perMs = ticksPerMs(arrangement);
     const range = (points: AutomationPoint[], fromTick: number, toTick: number): Verb => ({ kind: 'setAutomationRange', laneId: lane.id, fromTick, toTick, points });
     const [first, last] = [lane.points[0]!, lane.points.at(-1)!];
     if (!trace) {
@@ -204,9 +223,9 @@ function written({ lane, param, trace, value, from }: Hand, perMs: number, now?:
     const smooth = lane.interp === 'Linear';
     const was = (tick: number) => ({ tick, value: evaluateAutomation(lane.points, tick, lane.interp)! });
     return trace.parts().map((pass, i, all) => {
-        const start = pass[0]!.tick;
         const done = pass.at(-1)!.tick;
-        const points = smooth ? fewer(pass, param) : stepped(pass);
+        const points = smooth ? fewer(pass, param) : stepsOf(pass, param, arrangement);
+        const start = points[0]!.tick;
         if (start > 0 && start > first.tick) points.unshift(was(start - 1));
         if (now !== undefined && i === all.length - 1) {
             const end = Math.round(now + AHEAD_MS * perMs);
@@ -214,6 +233,11 @@ function written({ lane, param, trace, value, from }: Hand, perMs: number, now?:
         }
         // Where the line has nothing more to say the dial stays as the hand left it.
         if (done >= last.tick) return range(points, points[0]!.tick, done);
+        if (isChoice(param)) {
+            // What was chosen stays until the line chooses again.
+            const next = lane.points.find((point, at) => point.tick > done && point.value !== lane.points[at - 1]?.value);
+            return range(points, points[0]!.tick, next ? next.tick - 1 : last.tick);
+        }
         const back = done + (smooth ? Math.max(1, Math.round(BACK_MS * perMs)) : 1);
         return range([...points, was(back)], points[0]!.tick, back);
     });
@@ -223,9 +247,8 @@ function show(): void {
     const { arrangement, isPlaying, currentTick, previewGesture } = useArrangementStore.getState();
     if (!arrangement || !hands.size) return;
     const now = currentTick();
-    const perMs = ticksPerMs(arrangement);
-    if (isPlaying) for (const hand of hands.values()) hand.trace?.add(now, hand.value);
-    previewGesture([...hands.values()].flatMap((hand) => written(hand, perMs, now)));
+    for (const hand of hands.values()) if (isPlaying || isChoice(hand.param)) hand.trace?.add(now, hand.value);
+    previewGesture([...hands.values()].flatMap((hand) => written(hand, arrangement, now)));
 }
 
 /** A hand has the dial at `ref`, which the song moves, at `value`. False when the song does not move it. */
@@ -240,7 +263,7 @@ export function turnInSong(ref: string, value: number): boolean {
             beginGesture('Turn a dial');
             if (isPlaying) ahead = setInterval(show, EVERY_MS);
         }
-        hand = { ...moved, value, from, trace: isPlaying ? new Trace(ticksPerMs(arrangement!)) : null };
+        hand = { ...moved, value, from, trace: isPlaying || isChoice(moved.param) ? new Trace(ticksPerMs(arrangement!)) : null };
         hands.set(ref, hand);
         // The line the hand writes is there to see.
         useTrackLaneViewStore.getState().showAutomationLane(moved.track.id ?? moved.track.ref, moved.lane.id);
@@ -273,7 +296,7 @@ export function letGo(kept = true): void {
         const all = [...hands.values()];
         if (isPlaying) for (const hand of all) hand.trace?.add(currentTick(), hand.value);
         hands.clear();
-        if (arrangement) previewGesture(all.flatMap((hand) => written(hand, ticksPerMs(arrangement))));
+        if (arrangement) previewGesture(all.flatMap((hand) => written(hand, arrangement)));
         commitGesture();
     }
     restMove();
@@ -328,13 +351,24 @@ function tellMove(held: boolean): void {
         if (!dial) return [];
         const { param } = dial;
         const way = trace.points().map(({ tick, value }) => ({ tick, value: Math.min(param.max, Math.max(param.min, value)) }));
-        const points = goesInSteps(param) ? stepped(way) : fewer(way, param);
-        return [{ ref, ...dial, before: typeof before === 'number' ? before : param.default, points, way: reach(points, param) }];
+        const points = goesInSteps(param) ? stepsOf(way, param, arrangement) : fewer(way, param);
+        const was = typeof before === 'number' ? before : param.default;
+        return [{ ref, ...dial, before: was, points, way: reach(points, param, was) }];
     }).filter(({ way }) => way > STILL).sort((a, b) => b.way - a.way);
     if (!dials.length) return;
     clearTimeout(waits);
     const ticks = dials.flatMap(({ points }) => points.map(({ tick }) => tick));
     useMove.setState({ move: { id: turning.id, node: turning.node, dials, span: [Math.min(...ticks), Math.max(...ticks)], held } });
+}
+
+/** Turned for a while; a choice is played with one press. */
+function isPlayed(arrangement: Arrangement | null): boolean {
+    if (!turning || !arrangement) return false;
+    if (turning.last - turning.since >= PLAYED_MS) return true;
+    return [...turning.dials.keys()].every((ref) => {
+        const param = dialOf(arrangement, ref)?.param;
+        return param && isChoice(param);
+    });
 }
 
 /** The song plays, and the timeline is there to take what a hand does. */
@@ -380,7 +414,7 @@ function turned(dials: readonly Turn[]): void {
     }
     if (!turning) return;
     turning.last = performance.now();
-    if (turning.last - turning.since >= PLAYED_MS) tellMove(true);
+    if (isPlayed(arrangement)) tellMove(true);
     holds();
 }
 
@@ -420,9 +454,9 @@ export function knobTurned(knob: string, refs: readonly string[], value: number,
 /** The hand is off: the move waits a while to be taken. */
 function restMove(): void {
     if (!turning) return;
-    const { isPlaying, currentTick } = useArrangementStore.getState();
+    const { arrangement, isPlaying, currentTick } = useArrangementStore.getState();
     if (isPlaying) for (const { trace, value } of turning.dials.values()) trace.add(currentTick(), value);
-    if (turning.last - turning.since >= PLAYED_MS) {
+    if (isPlayed(arrangement)) {
         tellMove(false);
         const { id } = turning;
         if (!looked && useMove.getState().move?.id === id) waits = setTimeout(() => dropMove(id), WAITS_MS);
@@ -487,8 +521,8 @@ export function linesOf(arrangement: Arrangement, trails: readonly Trail[], mint
             const last = raw[i - 1];
             return last && point.tick - last.tick > rests && point.value !== last.value ? [{ tick: Math.round(point.tick) - 1, value: last.value }, point] : [point];
         });
-        const points = goesInSteps(dial.param) ? stepped(way) : fewer(way, dial.param);
-        return reach(points, dial.param) > STILL ? [{ ref, ...dial, before, points }] : [];
+        const points = goesInSteps(dial.param) ? stepsOf(way, dial.param, arrangement) : fewer(way, dial.param);
+        return reach(points, dial.param, before) > STILL ? [{ ref, ...dial, before, points }] : [];
     }), mintId).verbs;
 }
 

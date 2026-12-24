@@ -16,8 +16,9 @@ every strand still meets its own socket. The dials of a card are the exception: 
 go in with the rope, at its first socket. Pointing at it, or choosing it, fans
 it out into its single wires, each of which can be chosen on its own.
 
-**Two cables in one input.** Sounds and notes add up. The input still has one
-wire: an `audio.mix` or a `note.mix` stands between it and the sources
+**Two cables in one input.** Sounds and notes add up, and so do the
+wheels and the pedals of two controllers on one instrument. The input still has one
+wire: an `audio.mix`, a `note.mix` or, for wheels and pedals, a `ctl.add` stands between it and the sources
 (`src/core/joins.ts`), and is no card. Every such node with both inputs wired
 and one reader is hidden, whoever made it, and each source is drawn as a cable
 of its own to the real socket; the cable's id is the input its wire ends in

@@ -644,6 +644,8 @@ impl Stage {
                 (recorder::KIND, _) => Target::Recorder,
                 // A page has no way to other programs.
                 ("video.out", _) => Target::Silent,
+                // Nor to lamps.
+                ("light.out", _) => Target::Silent,
                 // A page plays on one output, and the room hears that.
                 ("audio.cue", _) => Target::Silent,
                 ("video.in", _) => Target::Camera,

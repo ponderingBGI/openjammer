@@ -27,10 +27,11 @@
  * rests ({@link HAND_RESTS_MS}).
  */
 
+import { nextLive } from '../motion/live';
 import type { CoreSession } from './CoreSession';
 import { formatNumber } from './protocol';
 
-/** Schedules one call, before the next paint. Defaults to `requestAnimationFrame`. */
+/** Schedules one call, before the next paint. Defaults to the clock of what moves with the sound (`motion/live.ts`). */
 type FrameScheduler = (flush: () => void) => void;
 
 /** What the hub has done, for the cost to be measured. */
@@ -52,7 +53,7 @@ type Listener = (value: string | undefined) => void;
 const NOTHING: Listener = () => {};
 
 const defaultScheduler: FrameScheduler = (flush) => {
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => flush());
+    if (typeof requestAnimationFrame === 'function') nextLive(() => flush());
     else setTimeout(flush, 16);
 };
 

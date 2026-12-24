@@ -22,6 +22,7 @@ import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } f
 import { isMappedOutput } from '../midi/controls';
 import { kindParams } from './projection';
 import { SEND_KIND, socketOf } from './joins';
+import { LAMPS, LIGHT_SHOW } from './lamps';
 import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { songId, type SongNames } from './coreSongNotes';
 import type { CoreInside } from './CoreSession';
@@ -259,6 +260,8 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
     };
     for (const id of reached) offer(id, false);
     for (const id of turning(patch, kinds, reached)) offer(id, true);
+    // Light sounds through no track: every track has it.
+    for (const [id, { kind }] of patch.nodes) if ((kind === LIGHT_SHOW || kind === LAMPS) && !reached.includes(id)) offer(id, false);
     for (const lane of track.automation ?? []) {
         const target = laneTarget(lane);
         if (!target || target === 'gain' || target === 'pan' || listed.has(target)) continue;

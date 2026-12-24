@@ -27,7 +27,8 @@ export interface CableHandle {
 /** Write a look onto the parts of a cable. */
 export function drawCable(look: CableLook, group: SVGElement | null, hit: SVGElement | null, glow: SVGElement | null, wire: SVGElement | null): void {
     group?.style.setProperty('--oj-cable-signal', Math.max(0, Math.min(1, look.signal)).toFixed(3));
-    hit?.setAttribute('d', look.line);
-    glow?.setAttribute('d', look.wire);
-    wire?.setAttribute('d', look.wire);
+    // What travels in a cable does not move the rope, and what is only written again is painted again.
+    for (const [part, d] of [[hit, look.line], [glow, look.wire], [wire, look.wire]] as const) {
+        if (part && part.getAttribute('d') !== d) part.setAttribute('d', d);
+    }
 }
