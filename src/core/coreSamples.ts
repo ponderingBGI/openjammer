@@ -35,8 +35,8 @@ interface Wav {
     frames: number;
     /** 1 for 16-bit whole numbers, 3 for 32-bit floats. */
     format: 1 | 3;
-    /** The first channel's sample at a frame, -1 to 1. */
-    at(frame: number): number;
+    /** The sample of a channel, the first unless said, at a frame, -1 to 1. */
+    at(frame: number, channel?: number): number;
 }
 
 /** Read a WAV that `audio.sample` plays, or say why it does not. */
@@ -70,7 +70,7 @@ export function readWav(bytes: Uint8Array): Wav | string {
                 rate,
                 frames,
                 format: format as 1 | 3,
-                at: (frame) => (format === 3 ? view.getFloat32(body + frame * channels * 4, true) : view.getInt16(body + frame * channels * 2, true) / 32768),
+                at: (frame: number, channel = 0) => (format === 3 ? view.getFloat32(body + (frame * channels + channel) * 4, true) : view.getInt16(body + (frame * channels + channel) * 2, true) / 32768),
             };
         }
         at = body + size + (size & 1);
