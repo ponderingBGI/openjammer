@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 /// The first word of every region: "OJPW".
 pub const MAGIC: u32 = 0x4f4a_5057;
 /// The layout of the region. A host built for another one refuses it.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// The most events one block carries to the plugin.
 pub const MAX_EVENTS: usize = 256;
 /// The most channels on each side.
@@ -54,6 +54,9 @@ const LATENCY_AT: usize = 196;
 const FRAMES_AT: usize = 256;
 const COUNT_AT: usize = 260;
 const STATUS_AT: usize = 264;
+const SONG_AT: usize = 268;
+const BPM_AT: usize = 272;
+const BEAT_AT_FRAME_0: usize = 276;
 const EVENTS_AT: usize = 320;
 const EVENT_BYTES: usize = 24;
 const AUDIO_AT: usize = EVENTS_AT + MAX_EVENTS * EVENT_BYTES;
@@ -83,6 +86,17 @@ pub struct Event {
     pub b: u32,
     /// The value.
     pub value: f64,
+}
+
+/// Where the song is on the first frame of a block.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Song {
+    /// Whether it plays, or stands still.
+    pub playing: bool,
+    /// Its tempo there, in quarter notes a minute.
+    pub bpm: f32,
+    /// Quarter notes since its start.
+    pub beats: f32,
 }
 
 /// How many channels go in and out, and the longest block.
@@ -329,6 +343,30 @@ impl Region {
         }
         self.put(COUNT_AT, count as u32);
         count
+    }
+
+    /// Say where the song is in the next block: `None` in a patch that keeps
+    /// no time.
+    pub fn set_song(&self, song: Option<Song>) {
+        let Some(song) = song else {
+            return self.put(SONG_AT, 0);
+        };
+        self.put(SONG_AT, 1 + u32::from(song.playing));
+        self.put(BPM_AT, song.bpm.to_bits());
+        self.put(BEAT_AT_FRAME_0, song.beats.to_bits());
+    }
+
+    /// Where the song is in the posted block. `None` too for a tempo or a
+    /// place no song has.
+    pub fn song(&self) -> Option<Song> {
+        let state = self.get(SONG_AT);
+        let song = Song {
+            playing: state == 2,
+            bpm: f32::from_bits(self.get(BPM_AT)),
+            beats: f32::from_bits(self.get(BEAT_AT_FRAME_0)),
+        };
+        let fits = song.bpm.is_finite() && song.bpm > 0.0 && song.beats.is_finite();
+        (state != 0 && fits).then_some(song)
     }
 
     /// The frames of the posted block, held to the longest block.

@@ -74,7 +74,7 @@ const CABLE_OUT = 'Cable pulled out.';
 const BACK_IN = 48;
 
 const COMMAND_ACTIONS = new Set([
-    'edit.undo', 'edit.redo', 'canvas.copy', 'canvas.paste', 'canvas.selectAll', 'canvas.duplicate',
+    'edit.undo', 'edit.redo', 'canvas.copy', 'canvas.paste', 'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup',
 ]);
 
 interface SelectionBox {
@@ -704,6 +704,13 @@ export function NodeCanvas() {
                     canvasVerbs.duplicate();
                     return;
                 }
+
+                if (actionId === 'canvas.group' || actionId === 'canvas.ungroup') {
+                    e.preventDefault();
+                    const binding = useCoreRuntime.getState().binding;
+                    if (useGraphStore.getState().selectedNodeIds.size) void (actionId === 'canvas.group' ? binding?.groupSelected() : binding?.ungroupSelected());
+                    return;
+                }
             }
 
             // The level grammar, the same on all three surfaces: `E` goes in, `Q` comes out.
@@ -915,7 +922,7 @@ export function NodeCanvas() {
             'canvas.escape', 'canvas.tools', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',
-            'canvas.selectAll', 'canvas.duplicate', 'view.zoomIn', 'view.zoomOut', 'view.resetView',
+            'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup', 'view.zoomIn', 'view.zoomOut', 'view.resetView',
         ];
         const unregister = registerBindingSet({
             id: 'node-canvas',

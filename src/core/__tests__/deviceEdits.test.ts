@@ -74,6 +74,22 @@ describe('a device that is plugged in', () => {
         expect(made(model(['node f audio.filter']))).toHaveLength(1);
     });
 
+    it('plays the drum kit nothing plays with its pads, and the instrument with its keys', () => {
+        const pads = { ...FACE, controls: [...controls, ['pad', '1', 'n36@10'] as Control] };
+        const kit = ['node kit audio.drums', 'node b audio.out', 'wire kit.audio -> b.audio'];
+        const split = arrive(model([...START, ...kit], PLACES), [], pads)!;
+        expect(split.lines).toContain(`wire ${split.node}.pads -> kit.notes`);
+        expect(split.lines.some((line) => line.includes('.notes -> kit'))).toBe(false);
+        // With no keyboard there either, its keys go to the synth, not to the drums that come first.
+        const loose = arrive(model([...kit, 'node synth audio.poly', 'node out audio.out', 'wire synth.audio -> out.audio']), [], pads)!;
+        expect(loose.lines).toEqual(expect.arrayContaining([`wire ${loose.node}.notes -> synth.notes`, `wire ${loose.node}.pads -> kit.notes`]));
+        // One of two kits is played by steps: the other is for the pads.
+        expect(arrive(model([...START, ...kit, 'node two audio.drums', 'node steps note.steps', 'wire steps.notes -> two.notes'], PLACES), [], pads)!.lines).toContain('wire keys.pads -> kit.notes');
+        // Drums that something plays stay with it, and a device with no pads leaves them alone.
+        expect(arrive(model([...START, ...kit, 'node steps note.steps', 'wire steps.notes -> kit.notes'], PLACES), [], pads)!.lines.join()).not.toContain('.pads');
+        expect(arrive(model([...START, ...kit], PLACES))!.lines.join()).not.toContain('.pads');
+    });
+
     it('comes with its pitch wheel and pedal alone when nobody knows it yet', () => {
         const bends = ['wire keys.bend -> synth.bend', 'wire keys.sustain -> synth.sustain'];
         expect(arrive(model(START, PLACES), [], null)!.lines).toEqual(['kind keys midi.in', 'set keys.name "Box MIDI"', ...bends]);

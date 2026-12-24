@@ -23,6 +23,8 @@ mod download;
 pub mod fetch_plugin;
 #[cfg(windows)]
 mod job;
+#[cfg(target_os = "linux")]
+mod keeper;
 pub mod locate;
 pub mod plugin;
 pub mod process;
@@ -302,14 +304,15 @@ fn remember_recent(file: &Path, patch: &Path) {
 /// beside the patch whose name starts with the patch's own (its layout, logs,
 /// pins, stored bytes, plugin copies, frozen kinds) but its two doors (`.ws`
 /// and `.sock`: where a running engine listens, with the word that lets a
-/// client in), and the `kinds/` folder beside it.
+/// client in) and where its song is just now (`.left`), and the `kinds/`
+/// folder beside it.
 fn project_parts(patch: &Path) -> Result<Vec<PathBuf>, String> {
     let dir = patch.parent().ok_or("the patch has no folder")?;
     let name = patch
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or("the patch has no name")?;
-    let doors = [format!("{name}.ws"), format!("{name}.sock")];
+    let running = [".ws", ".sock", ".left"].map(|end| format!("{name}{end}"));
     let mut parts: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
         .filter_map(Result::ok)
@@ -317,7 +320,7 @@ fn project_parts(patch: &Path) -> Result<Vec<PathBuf>, String> {
             let file = entry.file_name();
             let file = file.to_string_lossy();
             (file == name || file.starts_with(&format!("{name}.")))
-                && !doors.iter().any(|door| file == *door)
+                && !running.iter().any(|its| file == *its)
         })
         .map(|entry| entry.path())
         .collect();
@@ -505,6 +508,13 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
         patch = %patch.display(),
         "serving the patch"
     );
+    // An app that crashed left its engine playing: this one plays instead.
+    #[cfg(target_os = "linux")]
+    if let Some(last) = remember_at.as_deref().and_then(last_served) {
+        if last != patch {
+            keeper::Keeper::end_left(&last);
+        }
+    }
     let state = CoreState {
         supervisor: Mutex::new(None),
         files: Some(files),
@@ -598,11 +608,7 @@ fn first_patch(
     if let Some(named) = &launch.patch {
         return locate::patch_in(named, true);
     }
-    let last = remembered
-        .and_then(|file| std::fs::read_to_string(file).ok())
-        .map(|text| PathBuf::from(text.trim()))
-        .filter(|patch| patch.is_file());
-    match last {
+    match remembered.and_then(last_served) {
         Some(patch) => Ok(patch),
         None => {
             let project = locate::default_project(documents);
@@ -615,6 +621,12 @@ fn first_patch(
             Ok(patch)
         }
     }
+}
+
+/// The project served last, as `file` remembers it, when it is still there.
+fn last_served(file: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(file).ok()?;
+    Some(PathBuf::from(text.trim())).filter(|patch| patch.is_file())
 }
 
 fn remember(file: &Path, patch: &Path) {
