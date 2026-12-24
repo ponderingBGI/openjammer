@@ -121,12 +121,19 @@ impl Late {
         self.since = Some((Instant::now(), wants.lasts, oj_wire::held_up()));
     }
 
-    /// The card has the turn, which waited for `plugins`.
-    pub fn end(&mut self, plugins: Duration) {
+    /// It slept `over` longer between two turns than it was to.
+    pub fn overslept(&mut self, over: Duration) {
+        self.now.woke += over.as_secs_f64();
+        self.woke = self.woke.max(over.as_secs_f64());
+    }
+
+    /// The card has the turn since `at`, which waited for `plugins`.
+    pub fn end(&mut self, plugins: Duration, at: Instant) {
         let Some((since, lasts, before)) = self.since.take() else {
             return;
         };
-        let (all, plugins) = (since.elapsed().as_secs_f64(), plugins.as_secs_f64());
+        let all = at.saturating_duration_since(since).as_secs_f64();
+        let plugins = plugins.as_secs_f64();
         let now = &mut self.now;
         now.turns += 1;
         now.plugins += plugins;
@@ -143,9 +150,10 @@ impl Late {
         self.given = Some(Instant::now());
     }
 
-    /// Look whether the card ran dry. The engine has `left` seconds from when
-    /// it wants more until then, and it wants more every `period` seconds.
-    pub fn look(&mut self, stats: &Stats, left: f64, period: f64) {
+    /// Look whether the card ran dry, as was seen `seen`. The engine has `left`
+    /// seconds from when it wants more until then, and it wants more every
+    /// `period` seconds.
+    pub fn look(&mut self, stats: &Stats, left: f64, period: f64, seen: Instant) {
         let underruns = stats.underruns.load(Ordering::Acquire);
         if underruns <= self.counted {
             self.counted = underruns;
@@ -156,8 +164,15 @@ impl Late {
         let mut turn = std::mem::take(&mut self.now);
         if turn.turns == 0 {
             // It stopped before a turn was begun.
-            let since = self.given.map_or(0.0, |at| at.elapsed().as_secs_f64());
-            turn.woke = (since - turn.waited - period).max(0.0);
+            let since = self
+                .given
+                .map_or(Duration::ZERO, |at| seen.saturating_duration_since(at));
+            turn.woke = (since.as_secs_f64() - turn.waited - period).max(0.0);
+            turn.spare = left - turn.woke - turn.waited;
+            self.woke = self.woke.max(turn.woke);
+            if self.closest.is_none_or(|was| turn.spare < was.spare) {
+                self.closest = Some(turn);
+            }
         }
         let took = [turn.woke, turn.waited, turn.plugins + turn.own];
         let by = match took {
@@ -280,7 +295,8 @@ impl Log {
     /// The line for it, with the underruns and the frames of silence so far
     /// at `rate`.
     pub fn line(&mut self, counts: [u64; 2], rate: u32) -> Option<String> {
-        let (gap, request) = self.gap.take()?;
+        // One that came as the line before was written is in that.
+        let (gap, request) = self.gap.take().filter(|_| counts[0] != self.said[0])?;
         (self.written, self.job) = (Some(Instant::now()), true);
         let [underruns, silent] = [0, 1].map(|n| match counts[n] >= self.said[n] {
             true => counts[n] - self.said[n],
@@ -335,11 +351,11 @@ mod tests {
         });
         std::thread::sleep(makes);
         feed.fill(&mut [0.0f32; 48], |s| s);
-        late.end(plugins);
-        late.look(&stats, 0.020, 0.001);
+        late.end(plugins, Instant::now());
+        late.look(&stats, 0.020, 0.001, Instant::now());
         let gap = late.take_gap().expect("the card ran dry");
         assert!(late.take_gap().is_none(), "said once");
-        late.look(&stats, 0.020, 0.001);
+        late.look(&stats, 0.020, 0.001, Instant::now());
         assert!(late.take_gap().is_none(), "looked at once");
         gap
     }
@@ -369,17 +385,17 @@ mod tests {
             since: 0.0,
         };
         late.begin(wants);
-        late.end(Duration::ZERO);
+        late.end(Duration::ZERO, Instant::now());
         std::thread::sleep(ms(10));
         feed.fill(&mut [0.0f32; 32], |s| s);
         late.woken(Duration::ZERO);
-        late.look(&stats, 0.002, 0.001);
+        late.look(&stats, 0.002, 0.001, Instant::now());
         let gap = late.take_gap().unwrap();
         assert!(gap.by == By::Woke && gap.turn.woke >= 0.009, "{gap:?}");
         // What was asked for is no lateness.
         feed.fill(&mut [0.0f32; 32], |s| s);
         late.begin_anew(stats.underruns.load(Ordering::Relaxed));
-        late.look(&stats, 0.002, 0.001);
+        late.look(&stats, 0.002, 0.001, Instant::now());
         assert!(late.take_gap().is_none());
     }
 

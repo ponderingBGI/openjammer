@@ -361,6 +361,8 @@ pub(crate) struct Direct {
     /// since.
     given: Instant,
     tries: u32,
+    /// When it was seen that the card had stopped.
+    stopped: Option<Instant>,
     gone: bool,
     problem: Option<String>,
     sane: Sane,
@@ -395,6 +397,7 @@ impl Direct {
             feed: None,
             given: Instant::now(),
             tries: 0,
+            stopped: None,
             gone: false,
             problem: None,
             sane: Sane::new(heard),
@@ -422,6 +425,7 @@ impl Direct {
 
     fn fault(&mut self, fault: Fault) {
         let mut fault = fault;
+        self.stopped = Some(Instant::now());
         while fault == Fault::Late && self.tries < TRIES {
             self.tries += 1;
             // It was silent from when its buffer had run out.
@@ -685,6 +689,10 @@ impl ByHand for Direct {
             }
             Err(fault) => self.fault(fault),
         }
+    }
+
+    fn stopped(&mut self) -> Option<Instant> {
+        self.stopped.take()
     }
 
     fn hold(&mut self, latency_ms: f32) -> bool {

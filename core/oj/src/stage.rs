@@ -333,14 +333,18 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
         // The service has its turn between two blocks.
         while !stop.load(Ordering::Relaxed) && stage.play_block() {
             stage.leave();
+            let mut over = Duration::ZERO;
             if slept.elapsed() >= AWAKE_MOST {
                 // Without the stage: a thread that comes first takes it again
                 // ahead of the service, which would have it only here.
+                let nap = Instant::now();
                 std::thread::sleep(NAP);
                 slept = Instant::now();
+                over = (slept - nap).saturating_sub(NAP * 2);
             }
             let left = Instant::now();
             if let Some(sound) = &mut stage.sound {
+                sound.overslept(over);
                 sound.waited(left.elapsed());
             }
         }

@@ -28,7 +28,7 @@
 //! engine makes a new ring for it and starts it once the ring is full.
 
 use crate::cover::Cover;
-use crate::late::{Gap, Late, Wants};
+use crate::late::{Gap, Late, Log, Wants};
 use oj_wire::first;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -501,6 +501,9 @@ pub trait ByHand {
     fn take(&mut self, block: &mut crate::input::Block);
     /// Play the turn that is on the ring.
     fn give(&mut self);
+    /// When it was seen that the card had stopped, if it did since this was
+    /// last asked: starting it again takes a while.
+    fn stopped(&mut self) -> Option<Instant>;
     /// Be `latency_ms` ahead from now on, and play on meanwhile. `false`
     /// when it has to be opened again for that.
     fn hold(&mut self, latency_ms: f32) -> bool;
@@ -1022,8 +1025,10 @@ pub struct Sound {
     look: Option<(Asked<Box<dyn Sink>>, Instant)>,
     /// How many looks in a row the sound system did not answer.
     unanswered: u32,
-    /// How long the thread that makes the sound takes for everything.
+    /// How long the thread that makes the sound takes for everything, and
+    /// the gaps to be written down: they go with the card to the next song.
     late: Late,
+    pub(crate) gaps: Log,
     /// The longest one request to the engine held it, which the engine
     /// keeps here to say with the rest.
     pub held: Duration,
@@ -1183,6 +1188,7 @@ impl Sound {
             look: None,
             unanswered: 0,
             late: Late::default(),
+            gaps: Log::default(),
             held: Duration::ZERO,
             pushed: 0,
             skipped: 0,
@@ -1417,8 +1423,20 @@ impl Sound {
         }
         // What it wants from now on it has wanted since its next callback.
         self.stats.room_since.store(0, Ordering::Relaxed);
-        self.late.end(waited);
-        self.look_late();
+        let at = self.seen();
+        self.late.end(waited, at);
+        self.look_late(at);
+    }
+
+    /// When a turn was given, or the card was seen to have stopped.
+    fn seen(&mut self) -> Instant {
+        let stopped = self.sink.by_hand().and_then(|card| card.stopped());
+        stopped.unwrap_or_else(Instant::now)
+    }
+
+    /// The thread that makes the sound slept `over` longer than it was to.
+    pub fn overslept(&mut self, over: Duration) {
+        self.late.overslept(over);
     }
 
     /// The thread that makes the sound is back from waiting for the card, and
@@ -1432,19 +1450,21 @@ impl Sound {
         self.late.waited(waited);
     }
 
-    /// Look whether the card ran dry, and why.
-    fn look_late(&mut self) {
+    /// Look whether the card ran dry, as was seen `at`, and why.
+    fn look_late(&mut self, at: Instant) {
         let (ahead, turn) = (self.format.ahead as u64, self.turn as u64);
         // After a turn or a callback, what is left lasts so many frames.
         let (left, turn) = match self.by_hand {
             true => (ahead.saturating_sub(turn), turn),
             false => {
                 let asked = self.stats.asked.load(Ordering::Relaxed).max(1);
-                (ahead / asked * asked, asked)
+                // The ring is full when no whole turn fits.
+                let full = ahead.saturating_sub(turn - 1);
+                (full / asked * asked, asked)
             }
         };
         let seconds = |frames: u64| frames as f64 / f64::from(self.format.rate);
-        self.late.look(&self.stats, seconds(left), seconds(turn));
+        (self.late).look(&self.stats, seconds(left), seconds(turn), at);
     }
 
     /// How long what is on the ring lasts, and since when there is room.
@@ -1455,14 +1475,21 @@ impl Sound {
             0 => 0.0,
             at => now.saturating_sub(at) as f64 / 1e9,
         };
-        let free = self.ring.slots() / self.format.channels;
+        // Read until both are from the same callback.
+        let (called, free) = loop {
+            let called = s.called_at.load(Ordering::Acquire);
+            let free = self.ring.slots() / self.format.channels;
+            if s.called_at.load(Ordering::Acquire) == called {
+                break (called, free);
+            }
+        };
         let on_it = self.format.ahead.saturating_sub(free);
         let asked = s.asked.load(Ordering::Relaxed).max(1);
         // It is short when the card asks for more than what is left then.
         let asks = on_it as u64 / asked + 1;
         let lasts = (asks * asked) as f64 / f64::from(self.format.rate);
         Wants {
-            lasts: lasts - since(s.called_at.load(Ordering::Relaxed)),
+            lasts: lasts - since(called),
             since: since(s.room_since.load(Ordering::Relaxed)),
         }
     }
@@ -1502,7 +1529,8 @@ impl Sound {
         }
         let Some((until, wants)) = self.sink.by_hand()?.ready() else {
             // It may have run dry before that.
-            self.look_late();
+            let at = self.seen();
+            self.look_late(at);
             return None;
         };
         self.late.begin(wants);
@@ -1534,6 +1562,8 @@ impl Sound {
         self.stood.1 = 0;
         let played = self.stats.played.load(Ordering::Relaxed);
         self.skipped = self.pushed.saturating_sub(played);
+        let [_, underruns, ..] = self.counts();
+        self.late.begin_anew(underruns);
     }
 
     /// Whether the device waits for a full ring to start.
@@ -3289,6 +3319,32 @@ mod tests {
         sound.stand_in();
         sound.feed.take().unwrap().fill(&mut out, |s| s);
         assert_eq!(sound.counts()[1..], [1, 100, 100]);
+    }
+
+    #[test]
+    fn a_thread_that_sleeps_through_a_long_callback_is_what_was_late() {
+        // 480 frames at a time of a ring that holds 960, but only 928 once
+        // it is filled again in whole turns: one callback is all it covers.
+        let mut sound = Sound::new(Box::new(Null::new(Format::new(48_000, 1, 20.0), None)));
+        let mut feed = sound.feed.take().unwrap();
+        let make = |sound: &mut Sound| {
+            sound.woken(Duration::ZERO);
+            while let Some((frames, _)) = sound.wants() {
+                sound.push(&[0.0; crate::BLOCK], 1, frames);
+                sound.give(Duration::ZERO);
+            }
+        };
+        for _ in 0..2 {
+            make(&mut sound);
+            feed.fill(&mut [0.0f32; 480], |s| s);
+        }
+        assert!(sound.take_gap().is_none());
+        std::thread::sleep(Duration::from_millis(12));
+        feed.fill(&mut [0.0f32; 480], |s| s);
+        make(&mut sound);
+        let gap = sound.take_gap().unwrap();
+        assert_eq!((gap.by, gap.asked), (crate::late::By::Woke, 480), "{gap:?}");
+        assert!(gap.apart >= Duration::from_millis(12), "{gap:?}");
     }
 
     #[test]

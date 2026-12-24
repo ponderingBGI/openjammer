@@ -1247,9 +1247,7 @@ struct Service {
     left: Option<Left>,
     /// Which of the computer's own jobs ran when the sound had a gap.
     timers: crate::timers::Timers,
-    /// What the card's gaps came from, to be written down, and what the
-    /// engine was asked last.
-    gaps: crate::late::Log,
+    /// What the engine was asked last.
     request: crate::late::Request,
     /// Whether the sound itself says that its card is away.
     card_away: bool,
@@ -1889,7 +1887,6 @@ fn serve_one(
         losses: Losses::default(),
         left: None,
         timers: Default::default(),
-        gaps: Default::default(),
         request: Default::default(),
         card_away: false,
         watch,
@@ -4626,20 +4623,24 @@ impl Service {
             let (said, sides) = self.stage.sides.news();
             news.extend(said);
             let losses = self.follow_losses();
-            let gap = self.stage.sound.as_mut().and_then(Sound::take_gap);
+            let gap = self.stage.sound.as_mut().and_then(|sound| {
+                let gap = sound.take_gap()?;
+                sound.gaps.gap(gap, &self.request);
+                Some(gap)
+            });
             if let Some(gap) = gap {
-                self.gaps.gap(gap, &self.request);
                 self.timers.gap(gap.at);
                 // Asking starts a thread, and the sound does not wait for that.
                 self.stage.leave();
             }
-            if self.gaps.is_due() {
+            if (self.stage.sound.as_ref()).is_some_and(|sound| sound.gaps.is_due()) {
                 self.write_gap();
             }
             let job = self.timers.news();
             if job {
                 let ran = self.timers.describe();
-                if !ran.is_empty() && self.gaps.takes_job() {
+                let sound = self.stage.sound.as_mut();
+                if !ran.is_empty() && sound.is_some_and(|sound| sound.gaps.takes_job()) {
                     self.stage.leave();
                     eprintln!("note: at the last gap ran{ran}");
                 }
@@ -4723,11 +4724,11 @@ impl Service {
 
     /// Write down that the card ran dry, and what the engine was at then.
     fn write_gap(&mut self) {
-        let Some(sound) = &self.stage.sound else {
+        let Some(sound) = &mut self.stage.sound else {
             return;
         };
         let ([_, underruns, silent, _], rate) = (sound.counts(), sound.format().rate);
-        let Some(line) = self.gaps.line([underruns, silent], rate) else {
+        let Some(line) = sound.gaps.line([underruns, silent], rate) else {
             return;
         };
         let late = self.stage.player.sandbox.plugins.late();
