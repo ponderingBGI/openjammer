@@ -1044,7 +1044,7 @@ and any other program take the song from these.
 **For another program** writes one file, a DAWproject, which Bitwig Studio, Studio One and Cubase open as
 a project of their own (`src/song/files/writeDawproject.ts`, `src/components/Export/otherPrograms.ts`).
 Those have none of the instruments and effects here, so each track plays its file, and its notes or clips
-lie on a muted track under it, to go on with. The groups are there at 0 dB, for the files went through
+lie on a muted track under it, to go on with. A sound that follows the tempo follows it there. The groups are there at 0 dB, for the files went through
 them. A track that is not heard has its clips and no file. The desktop app makes the zip itself, from the
 files beside the patch (`core_save_packed`).
 

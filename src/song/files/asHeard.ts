@@ -4,6 +4,7 @@
  * A muted clip hides nothing and stays as it is.
  */
 
+import { swellAt } from '../envelope';
 import { heardOf, partOf } from '../rounds';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from '../types';
 
@@ -29,11 +30,7 @@ export function clipsAsHeard(song: Arrangement, track: ArrangementTrack): Arrang
     return track.clips.flatMap((clip): ArrangementClip[] => {
         if (clip.lengthTick <= 0) return [];
         const open: Array<[number, number]> = clip.mute ? [[clip.startTick, endOf(clip)]] : openIn(track, clip);
-        return open.map(([from, to]) => {
-            if (from === clip.startTick && to === endOf(clip)) return clip;
-            const { fadeIn, fadeOut, ...part } = partOf(song, clip, from, to);
-            return { ...part, ...(fadeIn && from === clip.startTick ? { fadeIn } : {}), ...(fadeOut && to === endOf(clip) ? { fadeOut } : {}) };
-        });
+        return open.map(([from, to]) => (from === clip.startTick && to === endOf(clip) ? clip : partOf(song, clip, from, to)));
     }).sort((a, b) => a.startTick - b.startTick);
 }
 
@@ -42,7 +39,7 @@ export interface HeardNote {
     tick: number;
     endTick: number;
     pitch: number;
-    /** 1 to 127, with the gain of its clip. */
+    /** 1 to 127, with the gain its clip has where it begins. */
     vel: number;
 }
 
@@ -57,7 +54,7 @@ export function notesAsHeard(song: Arrangement, track: ArrangementTrack): HeardN
         const open = openIn(track, clip);
         return source.notes.flatMap((note) => heardOf(note, clip).flatMap(({ tick, endTick }): HeardNote[] => {
             const within = open.find(([from, to]) => from <= tick && tick < to);
-            return within ? [{ tick, endTick: Math.min(endTick, within[1]), pitch: note.pitch, vel: velocityWith(note.vel, clip.gain) }] : [];
+            return within ? [{ tick, endTick: Math.min(endTick, within[1]), pitch: note.pitch, vel: velocityWith(note.vel, (clip.gain ?? 1) * swellAt(clip.envelope, tick - clip.startTick)) }] : [];
         }));
     }).sort((a, b) => a.tick - b.tick || a.pitch - b.pitch);
 }

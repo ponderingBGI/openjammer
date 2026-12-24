@@ -2,6 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { writeWav } from '../../../core/coreSamples';
 import { outputStageRefs } from '../../automation';
+import { swellAt } from '../../envelope';
 import type { Arrangement, ArrangementTrack, Source } from '../../types';
 import { readDawproject } from '../readDawproject';
 import { writeDawproject, type SongFiles } from '../writeDawproject';
@@ -94,6 +95,38 @@ describe('a song as a DAWproject', () => {
         const written = writeDawproject(song, { ...files, sounds: new Map([['kick', WAV], ['twin', WAV]]) });
         expect(written.map(({ path }) => path)).toEqual(['metadata.xml', 'project.xml', 'audio/Kick loop.wav', 'audio/Kick loop 2.wav']);
         expect(written[1]).toHaveProperty('words', expect.stringContaining('path="audio/Kick loop 2.wav"'));
+    });
+
+    /** The clips the project has on its tracks, as another program reads them. */
+    const written = (song: Arrangement): Element[] => {
+        const [, project] = writeDawproject(song, files) as [unknown, { words: string }];
+        return [...new DOMParser().parseFromString(project.words, 'text/xml').querySelectorAll('Clips > Clip')];
+    };
+    const said = (el: Element, ...names: string[]) => names.map((name) => Number(el.getAttribute(name)));
+
+    it('lets a sound that follows the tempo follow it there', () => {
+        const kick = { ...SONG.sources!.kick!, naturalBpm: 90 } as Source;
+        const clip = { sourceId: 'kick', startTick: 960, lengthTick: BAR * 2, sourceStart: 16_000, round: 1920, into: 480 };
+        const [one] = written({ ...SONG, sources: { kick }, tracks: [track('drums', { clips: [clip] })] });
+        // In its own beats, of which it has three in its two seconds.
+        expect(said(one!, 'time', 'duration', 'playStart', 'loopStart', 'loopEnd')).toEqual([1, 8, 1, 0.5, 2.5]);
+        expect([...one!.querySelectorAll('Warps[timeUnit=beats][contentTimeUnit=seconds] > Warp')].map((warp) => said(warp, 'time', 'contentTime'))).toEqual([[0, 0], [3, 2]]);
+    });
+
+    it('keeps the line of a clip\'s gain, over all of its rounds', () => {
+        const envelope = [{ tick: 0, gain: 0 }, { tick: 1440, gain: 1 }, { tick: 1440, gain: 0.25 }, { tick: BAR, gain: 0.5 }];
+        const clip = { sourceId: 'kick', startTick: 960, lengthTick: BAR, gain: 2, envelope };
+        const lines = (more: object) => written({ ...SONG, tracks: [track('drums', { clips: [{ ...clip, ...more }] })] })
+            .map((one) => [...one.querySelectorAll('RealPoint')].map((point) => said(point, 'time', 'value')));
+        const points = lines({})[0]!;
+        expect([points[0], points.at(-1)]).toEqual([[0, 0], [2, 1]]);
+        // Straight lines between them are as good as the cube root that is straight here.
+        for (const [time, value] of points.slice(0, -4)) expect(value).toBeCloseTo(2 * swellAt(envelope.slice(0, 2), time! * 1920), 6);
+        const rounds = lines({ round: 960 });
+        expect(rounds.map((line) => [line[0]![1], line.at(-1)![1]].map((gain) => Number(gain!.toFixed(3))))).toEqual([[0, 0.593], [0.593, 0.582], [0.582, 0.772], [0.772, 1]]);
+        // Notes have it in how hard they are.
+        const notes = written({ ...SONG, tracks: [track('bass', { clips: [{ ...clip, sourceId: 'riff', round: 960 }] })] });
+        expect(notes.map((one) => [...one.querySelectorAll('Note')].map((note) => Math.round(said(note, 'vel')[0]! * 127)))).toEqual([[1], [59], [58], [77]]);
     });
 
     it('leaves out a finished song to compare with and an effect the tracks share', async () => {

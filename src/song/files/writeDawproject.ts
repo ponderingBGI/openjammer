@@ -1,8 +1,8 @@
 /**
  * The song as a DAWproject, the open format Bitwig Studio, Studio One and
  * Cubase open as a project of their own (https://github.com/bitwig/dawproject,
- * version 1.0): its tracks and groups with their levels, its clips with their
- * loops and fades, its notes, its sounds and its marks.
+ * version 1.0): its tempo, its tracks and groups with their levels, its clips
+ * with their loops and fades, its notes, its sounds and its marks.
  *
  * Another program has none of the instruments and effects on the canvas. A
  * track that comes with a `stem`, its sound as it is heard here, is that sound
@@ -13,10 +13,13 @@
 
 import { groupsOf, isAlone } from '../groups';
 import { outputStageRefs, gainFromDb } from '../automation';
+import { swellAt } from '../envelope';
+import { partOf, roundsOf } from '../rounds';
+import { buildTempoMap, secondsToTick, tickToSeconds } from '../tempoMap';
 import { timebase } from '../time';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, MidiSource } from '../types';
 import { clipsAsHeard, velocityWith } from './asHeard';
-import { gainsOf } from './level';
+import { gainsOf, swellsOf } from './level';
 
 /** A track's sound as it is heard before the master, with its effects, its level and place, and those of every group it is in, from the first bar on. */
 export interface Stem<T> {
@@ -72,7 +75,8 @@ function fileNames(): (name: string) => string {
 export function writeDawproject<T>(song: Arrangement, { sounds, stems, version }: SongFiles<T>): Packed<T>[] {
     const { ppq } = timebase(song);
     const beats = (ticks: number) => ticks / ppq;
-    const seconds = (ticks: number) => (beats(ticks) * 60) / song.tempoBpm;
+    const map = buildTempoMap(song);
+    const seconds = (from: number, to: number) => tickToSeconds(map, to) - tickToSeconds(map, from);
     const [numerator, denominator] = song.timeSignature ?? [4, 4];
 
     const files: Packed<T>[] = [];
@@ -92,36 +96,50 @@ export function writeDawproject<T>(song: Arrangement, { sounds, stems, version }
     const audio = (path: string, sound: Pick<Stem<T>, 'frames' | 'sampleRate' | 'channels'>) =>
         tag('Audio', { duration: sound.frames / sound.sampleRate, sampleRate: sound.sampleRate, channels: sound.channels, id: newId() }, tag('File', { path }));
 
-    /** What a clip and its rounds say of time, in the unit its content counts in. */
-    const windowOf = (clip: ArrangementClip, start: number, unit: (ticks: number) => number) => {
-        const loop = clip.round ? { loopStart: start, loopEnd: start + unit(clip.round) } : {};
-        return { time: beats(clip.startTick), duration: beats(clip.lengthTick), playStart: start + unit(clip.into ?? 0), ...loop };
+    /** What a clip and its rounds say of time, in the unit its content counts in: `unit` of the way from one tick of the song to another. */
+    const windowOf = (clip: ArrangementClip, start: number, unit: (from: number, to: number) => number) => {
+        const { startTick: at, into = 0, round } = clip;
+        const loop = round ? { loopStart: start, loopEnd: start + unit(at, at + round) } : {};
+        return { time: beats(at), duration: beats(clip.lengthTick), playStart: start + unit(at - into, at), ...loop };
     };
+    const beatsBetween = (from: number, to: number) => beats(to - from);
+
+    /** A loop as a clip for each round, where one round is not like the next: a line of gain goes on over all of them. */
+    const evenRounds = (clip: ArrangementClip): ArrangementClip[] =>
+        clip.round && clip.envelope ? roundsOf(clip).map(({ from, to }) => partOf(song, clip, from, to)) : [clip];
 
     /** What says that a clip is not heard, for one that is not. */
     const silent = (clip: ArrangementClip) => (clip.mute || clip.gain === 0 ? false : undefined);
 
     const soundClip = (clip: ArrangementClip, source: AudioSource, sound: T, name: string): string => {
-        // At its own speed whatever the tempo, as it plays here: its content is in seconds.
-        const window = windowOf(clip, (clip.sourceStart ?? 0) / source.sampleRate, seconds);
-        const fades = clip.fadeIn || clip.fadeOut ? { fadeTimeUnit: 'beats', fadeInTime: beats(clip.fadeIn?.lengthTick ?? 0), fadeOutTime: beats(clip.fadeOut?.lengthTick ?? 0) } : {};
         const file = audio(keep(source.id, source.name, sound), source);
-        const content = clip.gain === undefined || clip.gain === 1 ? file : tag('Lanes', { id: newId() }, file,
-            tag('Points', { unit: 'linear', id: newId() }, tag('Target', { expression: 'gain' }), tag('RealPoint', { time: 0, value: clip.gain, interpolation: 'hold' })));
-        return tag('Clip', { ...window, contentTimeUnit: 'seconds', ...fades, enable: silent(clip), name }, content);
+        const { naturalBpm: bpm, sampleRate, frames } = source;
+        // At its own speed whatever the tempo its content is in seconds, and in its own beats where it follows the song's.
+        const unit = bpm ? beatsBetween : seconds;
+        const perSecond = bpm ? bpm / 60 : 1;
+        const window = windowOf(clip, ((clip.sourceStart ?? 0) / sampleRate) * perSecond, unit);
+        const timeline = bpm ? tag('Warps', { timeUnit: 'beats', contentTimeUnit: 'seconds', id: newId() }, file,
+            tag('Warp', { time: 0, contentTime: 0 }), tag('Warp', { time: (frames / sampleRate) * perSecond, contentTime: frames / sampleRate })) : file;
+        const fades = clip.fadeIn || clip.fadeOut ? { fadeTimeUnit: 'beats', fadeInTime: beats(clip.fadeIn?.lengthTick ?? 0), fadeOutTime: beats(clip.fadeOut?.lengthTick ?? 0) } : {};
+        const { gain = 1, envelope, startTick } = clip;
+        const level = envelope?.length
+            ? swellsOf(envelope.map((point) => ({ ...point, gain: gain * point.gain }))).map(({ tick, value }) => tag('RealPoint', { time: window.playStart + unit(startTick, startTick + tick), value, interpolation: 'linear' }))
+            : gain === 1 ? [] : [tag('RealPoint', { time: 0, value: gain, interpolation: 'hold' })];
+        const content = level.length ? tag('Lanes', { id: newId() }, timeline, tag('Points', { unit: 'linear', id: newId() }, tag('Target', { expression: 'gain' }), ...level)) : timeline;
+        return tag('Clip', { ...window, contentTimeUnit: bpm ? 'beats' : 'seconds', ...fades, enable: silent(clip), name }, content);
     };
 
     const noteClip = (clip: ArrangementClip, source: MidiSource, name: string): string => {
         const from = clip.sourceStart ?? 0;
         const to = from + (clip.round ?? clip.lengthTick);
         const notes = source.notes.filter(({ tick, durTick }) => tick < to && tick + durTick > from).map((note) => {
-            const vel = velocityWith(note.vel, clip.gain) / 127;
+            const vel = velocityWith(note.vel, (clip.gain ?? 1) * swellAt(clip.envelope, note.tick - from)) / 127;
             return tag('Note', { time: beats(note.tick), duration: beats(note.durTick), channel: 0, key: note.pitch, vel, rel: vel });
         });
-        return tag('Clip', { ...windowOf(clip, beats(from), beats), contentTimeUnit: 'beats', enable: silent(clip), name }, tag('Notes', { id: newId() }, ...notes));
+        return tag('Clip', { ...windowOf(clip, beats(from), beatsBetween), contentTimeUnit: 'beats', enable: silent(clip), name }, tag('Notes', { id: newId() }, ...notes));
     };
 
-    const partsOf = (track: ArrangementTrack): string[] => clipsAsHeard(song, track).flatMap((clip) => {
+    const partsOf = (track: ArrangementTrack): string[] => clipsAsHeard(song, track).flatMap(evenRounds).flatMap((clip) => {
         const source = song.sources?.[clip.sourceId];
         const name = clip.name ?? source?.name ?? track.name ?? '';
         if (source?.kind === 'midi') return [noteClip(clip, source, name)];
@@ -178,7 +196,7 @@ export function writeDawproject<T>(song: Arrangement, { sounds, stems, version }
             return [tag('Track', { contentType, ...look, id }, strip(at, 'regular', destination, level))];
         }
         // Its level is in the sound already: the track that plays it stands where a fader does before it is touched.
-        const sound = tag('Clip', { time: 0, duration: (stem.frames / stem.sampleRate) * (song.tempoBpm / 60), playStart: 0, contentTimeUnit: 'seconds', name: look.name }, audio(keep(`stem ${idOf(track)}`, look.name, stem.file), stem));
+        const sound = tag('Clip', { time: 0, duration: beats(secondsToTick(map, stem.frames / stem.sampleRate)), playStart: 0, contentTimeUnit: 'seconds', name: look.name }, audio(keep(`stem ${idOf(track)}`, look.name, stem.file), stem));
         laneOf(id, clipsOf([sound]));
         const heard = tag('Track', { contentType: 'audio', ...look, id }, strip(at, 'regular', destination, { mute: track.mute, solo: track.solo }));
         if (!parts.length) return [heard];

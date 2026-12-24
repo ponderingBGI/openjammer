@@ -6,7 +6,7 @@
  */
 
 import { dbFromGain, gainFromDb, TRACK_GAIN_MIN_DB } from '../automation';
-import type { AutomationPoint } from '../types';
+import type { AutomationPoint, ClipEnvelopePoint } from '../types';
 
 const STEP_DB = 3;
 
@@ -37,4 +37,19 @@ export function levelsOf(points: readonly AutomationPoint[], steps: boolean): Au
         return { tick: Math.round(a.tick + ((b.tick - a.tick) * (value - a.value)) / (b.value - a.value)), value };
     }));
     return all.map(({ tick, value }) => ({ tick, value: dbFromGain(value) }));
+}
+
+/** How many straight lines stand for one whose cube root is straight, between two of its cube roots. What was made of such steps is not cut again. */
+const rootSteps = (from: number, to: number): number => Math.ceil(Math.abs(to - from) / 0.1 - 1e-3);
+
+/** The line of a clip's gain, whose cube root goes straight, with points on the way close enough that the gain may: never further off than 0.1 dB where it is heard. */
+export function swellsOf(line: readonly ClipEnvelopePoint[]): AutomationPoint[] {
+    return line.flatMap(({ tick, gain }, at) => {
+        const here = { tick, value: gain };
+        const next = line[at + 1];
+        if (!next || next.tick <= tick) return [here];
+        const [from, to] = [Math.cbrt(gain), Math.cbrt(next.gain)];
+        const steps = rootSteps(from, to);
+        return [here, ...Array.from({ length: Math.max(0, steps - 1) }, (_, n) => ({ tick: tick + ((next.tick - tick) * (n + 1)) / steps, value: (from + ((to - from) * (n + 1)) / steps) ** 3 }))];
+    });
 }
