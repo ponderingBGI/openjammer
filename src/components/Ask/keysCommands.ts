@@ -10,6 +10,7 @@ import type { NodeData } from '../../engine/types';
 import { modeNode, setKeysMode, useCoreKeys } from '../../core/coreKeys';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { isInstrument, playerOf } from '../../core/keyboardInHand';
+import { goToSound, nextSound } from '../../core/nextSound';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
 import { recordedOf } from '../../core/recorded';
 import { forKeys, middleOf, underTheKeys, type Part } from '../../core/sharedKeys';
@@ -114,6 +115,8 @@ export function keysCommands(): Action[] {
         command('layer', 'Layer two sounds', () => layer(pair('instrument.strings')), { aka: ['layer', 'layer sounds', 'both', 'play both', 'two sounds at once', 'stack sounds'], enabled: () => canShare() && !(underNow() > 1) }),
         command('split', 'Split keyboard', () => split(byHand(pair('instrument.bass'))), { aka: ['split', 'split keys', 'split the keys', 'split the keyboard', 'keyboard split', 'left hand', 'two hands'], enabled: canShare }),
         command('one', 'One sound on all keys', () => layer(playedNow().slice(-1)), { aka: ['unsplit', 'no split', 'stop split', 'remove split', 'unlayer', 'stop layering', 'one sound'], enabled: () => underNow() > 1 }),
+        command('sound.next', 'Next sound', () => void goToSound(nextSound(inHand(), 1)), { aka: ['next instrument', 'another sound', 'different sound', 'change sound', 'change the sound', 'change instrument', 'try another sound'], enabled: () => nextSound(inHand(), 1) !== undefined }),
+        command('sound.previous', 'Previous sound', () => void goToSound(nextSound(inHand(), -1)), { aka: ['previous instrument', 'last sound', 'sound before'], enabled: () => nextSound(inHand(), -1) !== undefined }),
         // Where there is a tune already, that is what goes up or down (`songCommands.ts`).
         command('octave.up', 'Octave up', () => octaves(inHand(), 1)?.(), { aka: ['up an octave', 'an octave up'], enabled: () => !hasTunes() && octaves(inHand(), 1) !== undefined }),
         command('octave.down', 'Octave down', () => octaves(inHand(), -1)?.(), { aka: ['down an octave', 'an octave down'], enabled: () => !hasTunes() && octaves(inHand(), -1) !== undefined }),
@@ -128,14 +131,19 @@ const SPLIT = new RegExp(`^split (?:the )?(?:keyboard |keys )?(?:between |into |
 const SPLIT_AT = /^split (?:the )?(?:keyboard |keys )?at ([a-g])(#|b)? ?(-?\d)$/;
 const LEFT = new RegExp(`^(?:put |play )?${THE}(.+?) (?:in |on |with |for |to )?(?:the |my )?left(?: hand| side)?$`);
 const RIGHT = new RegExp(`^(?:put |play )?${THE}(.+?) (?:in |on |with |for |to )?(?:the |my )?right(?: hand| side)?$`);
+const OTHER = /^(?:a |the |use |try |play )*(?:different|other|change|next) (?:the |my )?(.+?)(?: sound)?$/;
 const OCTAVES = new RegExp(`^${THE}(.+?) (?:an |one )?octave (up|down|higher|lower)$|^octave (up|down) (?:on |for )?${THE}(.+)$`);
 
 /** What the words ask of the keys, with instruments that are there or can come. */
 export function keysSaid(words: string, adding: Adding): Action | undefined {
     const said = words.trim().toLowerCase().replace(/\s+/g, ' ');
+    const say = (id: string, title: string, run: () => void) => command(id, title, run, { aka: [said] });
+    const changed = cardCalled(OTHER.exec(said)?.[1] ?? '');
+    const to = nextSound(changed?.id, 1, true);
+    if (changed && to) return say('sound.other', `Replace ${nodeName(changed)} with ${to.choice.name}`, () => void goToSound(to));
+
     const model = level();
     if (!model || playerOf(model) === undefined) return undefined;
-    const say = (id: string, title: string, run: () => void) => command(id, title, run, { aka: [said] });
     const same = (one: On, other: On | undefined) => typeof one === 'string' && one === other;
 
     const [, note, sharp, octave] = SPLIT_AT.exec(said) ?? [];

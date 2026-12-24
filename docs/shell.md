@@ -564,6 +564,11 @@ apart. What sounds at once is chosen from the cards that are there, and comes al
 something else plays, a sequencer or an arpeggiator, is left alone. Each hand has a lane of its own, whose track stands
 behind its card and holds only what that hand played ([timeline.md](timeline.md)).
 
+"Next sound" and "previous sound" go through the instruments with the card that is chosen, else with the one the keys
+play. The arrows on its picture do the same, and each takes a pad: hold it and hit one. By a pad the new sound comes
+without a note to hear it by, for a room would hear that too. "Different drums" or "change the bass" takes the
+next of its sort. The card keeps its place, its cables and its track.
+
 **The letters stand on what they strike.** Drums and pads need no piano. While the keys of the
 computer play only such a card, a column of letters is one drum, the kick first, and each drum wears
 its letter (`src/core/keysOnDrums.ts`). The three rows strike the same drums, so two fingers can roll.

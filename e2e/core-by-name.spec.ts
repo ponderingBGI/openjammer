@@ -507,3 +507,16 @@ test('on an emptied canvas an instrument and a keyboard are heard, whichever com
         await page.keyboard.press('Escape');
     }
 });
+
+test('the sound under the keys and a kit change to others by name, in their place', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const kinds = () => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes].filter(([, { kind }]) => kind.startsWith('instrument.')).map(([id, { kind }]) => `${id} ${kind}`));
+    await byName(page, 'bass');
+    await expect.poll(kinds).toContain('bass instrument.bass');
+    await byName(page, 'different bass', 'Replace Bass with Double bass');
+    await expect.poll(kinds).toContain('bass instrument.double-bass');
+    await byName(page, 'previous sound');
+    await expect.poll(kinds).toContain('bass instrument.bass');
+    await byName(page, 'undo');
+    await expect.poll(kinds).toContain('bass instrument.double-bass');
+});
