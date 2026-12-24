@@ -179,7 +179,7 @@ fn probe(file: &Path, answers: &mut dyn Write) -> i32 {
             main.channel_count
         };
         out.push_str(&format!(
-            "plugin\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "plugin\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             field(&desc.uid),
             field(&desc.name),
             field(&desc.vendor),
@@ -191,6 +191,7 @@ fn probe(file: &Path, answers: &mut dyn Write) -> i32 {
             desc.note_ports.audio_in,
             field(&desc.features.join(" ")),
             desc.format.slug(),
+            desc.note_ports.audio_out,
         ));
         for (index, param) in desc.params.iter().enumerate() {
             out.push_str(&format!(
@@ -275,6 +276,8 @@ fn run(
     did: Sender<Did>,
 ) {
     let mut gestures: Vec<ParamGesture> = Vec::with_capacity(256);
+    let mut made: Vec<HostedEvent> = Vec::with_capacity(oj_wire::MAX_EVENTS);
+    let mut notes: Vec<oj_wire::Event> = Vec::with_capacity(oj_wire::MAX_EVENTS);
     let shape = region.shape();
     let block = shape.max_block as usize;
     let mut ins = vec![vec![0.0f32; block]; shape.ins as usize];
@@ -365,6 +368,7 @@ fn run(
             region.set_status(oj_wire::LOST);
         }
         plugin.drain_param_gestures(&mut gestures);
+        plugin.drain_output_events(&mut made);
         // Before the plugin is let go of: whoever holds it next knows that
         // everything this block did has been said.
         if !gestures.is_empty() {
@@ -374,6 +378,9 @@ fn run(
         for (channel, buffer) in outs.iter().enumerate() {
             region.write_out(channel, &buffer[..frames]);
         }
+        notes.extend(made.drain(..).filter_map(|event| note_made(&event)));
+        region.set_notes(&notes);
+        notes.clear();
         region.finish(seq);
     }
     // CLAP has a plugin stop processing on the thread that processed, so
@@ -382,6 +389,52 @@ fn run(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .stop_processing();
+}
+
+/// A note a plugin made, as the engine takes it. A voice that ended by itself
+/// is no news to whoever plays its notes.
+fn note_made(event: &HostedEvent) -> Option<oj_wire::Event> {
+    let (frame, channel, key, on) = match *event {
+        HostedEvent::NoteOn {
+            at_frame,
+            channel,
+            key,
+            velocity,
+            ..
+        } => (at_frame, channel, key, Some(velocity)),
+        HostedEvent::NoteOff {
+            at_frame,
+            channel,
+            key,
+            ..
+        }
+        | HostedEvent::NoteChoke {
+            at_frame,
+            channel,
+            key,
+            ..
+        } => (at_frame, channel, key, None),
+        _ => return None,
+    };
+    let on = match on {
+        Some(_) if !(0..128).contains(&key) => return None,
+        on => on,
+    };
+    Some(oj_wire::Event {
+        frame,
+        kind: if on.is_some() {
+            kind::NOTE_ON
+        } else {
+            kind::NOTE_OFF
+        },
+        // What names no key or no channel ends all of them.
+        a: u32::try_from(key).unwrap_or(u32::MAX),
+        b: match on {
+            Some(_) => channel.clamp(0, 15) as u32,
+            None => u32::try_from(channel).unwrap_or(u32::MAX),
+        },
+        value: on.unwrap_or(0.0),
+    })
 }
 
 /// A request from the engine, as the reader thread hands it on.

@@ -30,7 +30,7 @@
 //! they are restarted.
 
 use crate::cover::Cover;
-use oj_core::{abi::silence, Blob, Step};
+use oj_core::{abi::silence, Blob, Slot, Step};
 use oj_wire::{kind as wire, Event as WireEvent, Region, Shape};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -113,6 +113,8 @@ pub struct Plugin {
     pub main_out: u32,
     /// Whether it takes notes, on the kind's `notes` port.
     pub notes: bool,
+    /// Whether notes come out of it, on the kind's `notes` output.
+    pub gives_notes: bool,
     /// Whether it is an instrument: silent, not let through, when stopped.
     pub instrument: bool,
     /// What the plugin says it is, in CLAP's words (`audio-effect`,
@@ -154,6 +156,9 @@ impl Plugin {
         if !self.features.is_empty() {
             text.push_str(&format!("features {}\n", self.features.join(" ")));
         }
+        if self.gives_notes {
+            text.push_str("gives-notes 1\n");
+        }
         if let (true, Some(file)) = (with_file, &self.file) {
             text.push_str(&format!("file {}\n", file.display()));
         }
@@ -178,6 +183,7 @@ impl Plugin {
             main_in: 0,
             main_out: 0,
             notes: false,
+            gives_notes: false,
             instrument: false,
             features: Vec::new(),
             params: Vec::new(),
@@ -196,6 +202,7 @@ impl Plugin {
                 "vendor" => plugin.vendor = rest.to_string(),
                 "file" => plugin.file = Some(PathBuf::from(rest)),
                 "notes" => plugin.notes = rest == "1",
+                "gives-notes" => plugin.gives_notes = rest == "1",
                 "instrument" => plugin.instrument = rest == "1",
                 "features" => plugin.features = feature_words(rest),
                 "channels" => {
@@ -359,13 +366,29 @@ fn parse_probe(text: &str, file: &Path) -> Result<Vec<Probed>, String> {
         let bad = || format!("the probe said something it should not: '{line}'");
         let num = |s: &str| s.parse::<u32>().map_err(|_| bad());
         match f.as_slice() {
-            ["plugin", id, name, vendor, instrument, main_in, main_out, ins, outs, notes, features, format @ ..] =>
+            ["plugin", id, name, vendor, instrument, main_in, main_out, ins, outs, notes, features, rest @ ..] =>
             {
                 // A host from before it said the format hosted CLAP only.
-                let format = match format {
-                    [] => "clap",
-                    [format] if FORMATS.contains(format) => format,
+                let (format, gives) = match rest {
+                    [] => ("clap", "0"),
+                    [format] if FORMATS.contains(format) => (*format, "0"),
+                    [format, gives] if FORMATS.contains(format) => (*format, *gives),
                     _ => return Err(bad()),
+                };
+                let features_said = feature_words(features);
+                let changes_notes = features_said.iter().any(|f| f == "note-effect");
+                // Many a synthesizer has an output for notes too, which says
+                // no more than what went in: its sound is what it gives. One
+                // with no sound of its own is no instrument, whatever it says.
+                let makes = num(gives)? > 0;
+                let instrument =
+                    *instrument == "1" && !(makes && (changes_notes || num(main_out)? == 0));
+                let gives_notes = makes && !instrument;
+                // The sound ports of what makes notes only are there for
+                // hosts that know no such plugin.
+                let sounds = |channels: u32| match gives_notes && changes_notes {
+                    true => 0,
+                    false => channels.min(oj_core::MAX_CHANNELS as u32),
                 };
                 found.push(Probed {
                     plugin: Plugin {
@@ -376,15 +399,12 @@ fn parse_probe(text: &str, file: &Path) -> Result<Vec<Probed>, String> {
                         file: Some(file.to_path_buf()),
                         ins: num(ins)?.min(oj_wire::MAX_CHANNELS),
                         outs: num(outs)?.min(oj_wire::MAX_CHANNELS),
-                        main_in: num(main_in)?
-                            .min(num(ins)?)
-                            .min(oj_core::MAX_CHANNELS as u32),
-                        main_out: num(main_out)?
-                            .min(num(outs)?)
-                            .min(oj_core::MAX_CHANNELS as u32),
+                        main_in: sounds(num(main_in)?.min(num(ins)?)),
+                        main_out: sounds(num(main_out)?.min(num(outs)?)),
                         notes: num(notes)? > 0,
-                        instrument: *instrument == "1",
-                        features: feature_words(features),
+                        gives_notes,
+                        instrument,
+                        features: features_said,
                         params: Vec::new(),
                         others: Vec::new(),
                     },
@@ -540,6 +560,9 @@ fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
             "out audio stream formats={} fail={fail}\n",
             plugin.main_out
         ));
+    }
+    if plugin.gives_notes {
+        text.push_str("out notes event note\n");
     }
     plugin.params = params;
     plugin.others = others;
@@ -956,7 +979,7 @@ fn candidates(
 
 /// How plugins are read. A part of every stamp: count it up when a probe
 /// finds more or other things in the same file, and all are read once more.
-const PROBE: u64 = 3;
+const PROBE: u64 = 4;
 
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time
@@ -2002,6 +2025,8 @@ struct Ports {
     song: Option<usize>,
     /// The first parameter; they follow in the plugin's order.
     params: usize,
+    /// Where the notes it makes come out, among the step's outputs.
+    made: Option<usize>,
 }
 
 /// One node of a plugin kind.
@@ -2039,6 +2064,8 @@ struct Node {
     /// The keys let go of in blocks its plugin did not run, a bit for each
     /// by channel: it is told with its next block, or they would sound on.
     let_go: [u128; 16],
+    /// The notes that came out of the node.
+    made: Made,
     /// The patch let go of a value, so that the default went over what the
     /// state says: the state is to be kept again.
     owes: bool,
@@ -2071,6 +2098,83 @@ struct Node {
     /// the other follow without a click.
     heard: Heard,
     cover: Cover,
+}
+
+/// The notes a node gave: which of them sound, so that none sounds on when its
+/// plugin stops, and which are to end in the next block, for want of room.
+#[derive(Debug, Clone, Copy, Default)]
+struct Made {
+    sounding: [u128; 16],
+    ending: [u128; 16],
+    /// Those it was played go through, as its plugin makes none.
+    through: bool,
+}
+
+impl Made {
+    /// Give a note, or the end of one.
+    fn give(&mut self, io: &mut oj_core::Io<'_>, out: Slot, event: oj_core::Event) {
+        let Some((on, key, channel)) = key_of(&event) else {
+            return;
+        };
+        let (key, channel) = (1u128 << key, channel as usize);
+        let given = io.emit(out, event);
+        match (on, given) {
+            (true, true) => self.sounding[channel] |= key,
+            (true, false) => {}
+            (false, true) => self.sounding[channel] &= !key,
+            (false, false) => self.ending[channel] |= key,
+        }
+    }
+
+    /// End those of `keys` that sound, on one channel.
+    fn end(&mut self, io: &mut oj_core::Io<'_>, out: Slot, frame: u32, channel: usize, keys: u128) {
+        let mut keys = keys & self.sounding[channel];
+        while keys != 0 {
+            let key = keys.trailing_zeros();
+            keys &= keys - 1;
+            self.give(io, out, note_event(frame, false, key, channel as u32, 0.0));
+        }
+    }
+
+    /// End every note that sounds.
+    fn end_all(&mut self, io: &mut oj_core::Io<'_>, out: Slot) {
+        for channel in 0..16 {
+            self.end(io, out, 0, channel, u128::MAX);
+        }
+    }
+
+    /// End those there was no room for in the block before.
+    fn end_owed(&mut self, io: &mut oj_core::Io<'_>, out: Slot) {
+        for (channel, keys) in std::mem::take(&mut self.ending).into_iter().enumerate() {
+            self.end(io, out, 0, channel, keys);
+        }
+    }
+
+    /// Give what the plugin made in the block done last: on the frames it
+    /// says, or all of it `at` one, when that block is over already.
+    fn take(&mut self, io: &mut oj_core::Io<'_>, out: Slot, region: &Region, at: Option<u32>) {
+        for i in 0..region.notes() {
+            let note = region.note(i);
+            let frame = at.unwrap_or(note.frame);
+            match note.kind {
+                wire::NOTE_ON if note.a < 128 && note.b < 16 && note.value.is_finite() => {
+                    self.give(io, out, note_event(frame, true, note.a, note.b, note.value));
+                }
+                wire::NOTE_OFF => {
+                    let keys = match note.a {
+                        0..128 => 1 << note.a,
+                        _ => u128::MAX,
+                    };
+                    for channel in 0..16 {
+                        if note.b == channel || note.b > 15 {
+                            self.end(io, out, frame, channel as usize, keys);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// What a plugin node's sound is made of.
@@ -2204,6 +2308,9 @@ impl Hosts {
                     .first()
                     .and_then(|(name, _)| at(name))
                     .unwrap_or(spec.ins.len()),
+                made: (spec.outs.iter())
+                    .position(|p| p.name == "notes")
+                    .filter(|_| plugin.gives_notes),
             };
             if let Some(old) = self.nodes.get_mut(node) {
                 if old.kind == *kind && old.plugin == *plugin {
@@ -2295,6 +2402,7 @@ impl Hosts {
                     since: None,
                     first: false,
                     let_go: [0; 16],
+                    made: Made::default(),
                     owes: false,
                     loose: vec![true; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
@@ -3139,6 +3247,7 @@ impl Hosts {
         if heard != Heard::Plugin {
             silence(step, io);
         }
+        self.give_notes(node, step, io, heard);
         let Some(n) = self.nodes.get_mut(node).filter(|_| self.live) else {
             return;
         };
@@ -3163,6 +3272,38 @@ impl Hosts {
                     *out = sample;
                 }
             }
+        }
+    }
+
+    /// Give the notes of a node for this block: those its plugin made. While
+    /// it has none, those that it was played go through, so that a keyboard is
+    /// not silent for want of its chords.
+    fn give_notes(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>, heard: Heard) {
+        let Some(n) = self.nodes.get_mut(node) else {
+            return;
+        };
+        let Some(out) = n.ports.made.map(|at| step.outs[at]) else {
+            return;
+        };
+        n.made.end_owed(io, out);
+        let through = match heard {
+            Heard::Covered => return,
+            Heard::Plugin => false,
+            Heard::Instead => true,
+        };
+        if through != n.made.through {
+            n.made.end_all(io, out);
+            n.made.through = through;
+        }
+        match (&n.region, n.ports.notes) {
+            (Some(region), _) if !through => n.made.take(io, out, region, None),
+            (_, Some(at)) if through => {
+                for i in 0..io.events(&step.ins[at]).len() {
+                    let event = io.events(&step.ins[at])[i];
+                    n.made.give(io, out, event);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -3256,6 +3397,10 @@ impl Hosts {
         if n.waiting {
             if region.done() == n.seq {
                 n.waiting = false;
+                // The notes of the late block, or one would never end.
+                if let Some(at) = n.ports.made {
+                    n.made.take(io, step.outs[at], region, Some(0));
+                }
             } else {
                 n.late += 1;
                 if let Err(why) = self.alive(node) {
@@ -3544,6 +3689,20 @@ fn key_of(event: &oj_core::Event) -> Option<(bool, u32, u32)> {
         _ => return None,
     };
     Some((on, first >> 8 & 0x7f, first >> 16 & 0xf))
+}
+
+/// A key pressed or let go of, as the engine's events say it.
+fn note_event(frame: u32, on: bool, key: u32, channel: u32, velocity: f64) -> oj_core::Event {
+    let status = if on { 0x4090_0000 } else { 0x4080_0000 };
+    // A press of no strength at all would be a letting go in older MIDI.
+    let velocity = match on {
+        true => ((velocity.clamp(0.0, 1.0) * 65535.0).round() as u32).max(1),
+        false => 0,
+    };
+    oj_core::Event {
+        frame,
+        data: [status | channel << 16 | key << 8, velocity << 16, 0],
+    }
 }
 
 /// How a status reads.
