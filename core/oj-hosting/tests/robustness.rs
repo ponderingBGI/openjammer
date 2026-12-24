@@ -17,7 +17,8 @@ fn probe_binary() -> &'static Path {
             .status()
             .unwrap()
             .success());
-        let dylib = workspace.join("target/debug").join(if cfg!(windows) {
+        let target = std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into());
+        let dylib = workspace.join(target).join("debug").join(if cfg!(windows) {
             "oj_hosting_probes.dll"
         } else if cfg!(target_os = "macos") {
             "liboj_hosting_probes.dylib"

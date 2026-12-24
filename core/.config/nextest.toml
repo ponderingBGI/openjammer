@@ -1,5 +1,5 @@
 # How `cargo nextest run` runs the tests: one per processor core, each in a
-# process of its own.
+# process of its own. `--profile ci` is for GitHub's machines.
 
 [test-groups]
 alone = { max-threads = 1 }
@@ -47,3 +47,16 @@ binary(notes) & (
 '''
 test-group = "alone"
 threads-required = "num-test-threads"
+
+# On a machine of four cores that does nothing else. The tests of jobs, pictures,
+# plugins and the sound card wait most of their time, so eight of those run at
+# once. Any other counts as two, so there are four of them, as above.
+[profile.ci]
+test-threads = 8
+fail-fast = false
+
+# Without the programs that hold a test of the group `alone`: what is said here
+# comes before the list above.
+[[profile.ci.overrides]]
+filter = 'not (binary(jobs) | binary(pictures) | binary(plugins) | binary(sound) | binary(notes) | binary(render) | binary(next))'
+threads-required = 2

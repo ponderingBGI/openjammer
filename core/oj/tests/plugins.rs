@@ -129,6 +129,32 @@ impl Scratch {
     }
 
     /// Render a patch and read back its samples and channels.
+    /// Leave `kind` in the index as it was made before plugins were told of
+    /// the bar and the meter, to be read anew by the next scan.
+    fn read_as_before(&self, kind: &str) {
+        let index = self.0.join("index");
+        let manifest = index.join(kind).join("kind.oj");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let since = [
+            "song_bar ",
+            "song_bar_start ",
+            "song_per_bar ",
+            "song_unit ",
+        ];
+        let old: String = (text.split_inclusive('\n'))
+            .filter(|line| {
+                !since
+                    .iter()
+                    .any(|port| line.get(4..).is_some_and(|l| l.starts_with(port)))
+            })
+            .collect();
+        assert_eq!(text.lines().count(), old.lines().count() + since.len());
+        std::fs::write(&manifest, old).unwrap();
+        let files = index.join("files");
+        let known = std::fs::read_to_string(&files).unwrap();
+        std::fs::write(&files, known.replace("ok\t", "ok\tbefore-")).unwrap();
+    }
+
     fn render(&self, patch: &str, seconds: &str) -> (bool, String, Vec<f32>, usize) {
         let out = format!("{patch}.wav");
         let (ok, said) = self.oj(&[
@@ -212,6 +238,10 @@ fn a_scan_makes_kinds_of_plugins_and_survives_a_file_that_crashes() {
             "in  song_playing value default=0 min=0 max=1 from=ctl.transport.playing",
             "in  song_position value default=0 unit=beats from=ctl.transport.position",
             "in  song_bpm value default=0 min=0 max=999 unit=BPM from=ctl.transport.bpm",
+            "in  song_bar value default=1 from=ctl.transport.bar_number",
+            "in  song_bar_start value default=0 unit=beats from=ctl.transport.bar_start",
+            "in  song_per_bar value default=4 min=1 max=64 from=ctl.transport.per_bar",
+            "in  song_unit value default=4 min=1 max=64 from=ctl.transport.unit",
             "in  gain value default=1 min=0 max=2",
             "out audio stream formats=2 fail=bypass",
         ]
@@ -601,7 +631,8 @@ fn a_plugin_hears_where_the_song_is_with_no_wire() {
     const SONG: &str = "clap.org.openjammer.test.song";
     let s = Scratch::new("song");
     s.scan();
-    // What it hears, as beats and tempo by frame.
+    // What it hears: the beat on the left, and on the right in turn the tempo,
+    // the bar, where that starts, and the meter.
     let heard = |name: &str, clock: &str| {
         let patch = s.write(
             name,
@@ -616,16 +647,64 @@ fn a_plugin_hears_where_the_song_is_with_no_wire() {
     for (frame, at) in plays.as_chunks::<2>().0.iter().enumerate() {
         let beat = frame as f32 * 90.0 / 60.0 / 48_000.0;
         assert!((at[0] * 100.0 - beat).abs() < 1e-4, "frame {frame}: {at:?}");
-        assert!((at[1] - 0.09).abs() < 1e-6, "frame {frame}: {at:?}");
     }
+    // What is said in the block of 64 frames that `second` is in.
+    let said = |got: &[f32], second: f32| -> Vec<f32> {
+        let block = (second * 48_000.0) as usize / 64 * 64;
+        let right = got.iter().skip(1).step_by(2).skip(block);
+        right.take(5).map(|x| (x * 1000.0).round()).collect()
+    };
+    assert_eq!(said(&plays, 0.0), [90.0, 0.0, 0.0, 4.0, 4.0]);
+    // A bar of two quarters, then one of six eighths.
+    let odd = heard(
+        "odd.oj",
+        "node clock ctl.transport map=\"tempo 0 180; meter 0 2/4; meter 2 6/8\"\n",
+    );
+    assert_eq!(said(&odd, 0.6), [180.0, 0.0, 0.0, 2.0, 4.0]);
+    assert_eq!(said(&odd, 0.7), [180.0, 1.0, 2.0, 6.0, 8.0]);
     let stands = heard("stands.oj", "node clock ctl.transport bpm=90 autoplay=0\n");
-    assert!(stands
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .all(|at| *at == [0.0, 0.09]));
+    assert!(stands.as_chunks::<2>().0.iter().all(|at| at[0] == 0.0));
+    assert_eq!(said(&stands, 0.9), [90.0, 0.0, 0.0, 4.0, 4.0]);
     // Nothing keeps time: no tempo is made up.
     assert!(heard("none.oj", "").iter().all(|x| *x == -1.0));
+    // A kind made before plugins were told of the bar hears the rest.
+    s.read_as_before(SONG);
+    let before = heard("before.oj", "node clock ctl.transport bpm=90\n");
+    assert_eq!(said(&before, 0.9), [90.0, 0.0, 0.0, 4.0, 4.0]);
+}
+
+#[test]
+fn a_plugin_that_plays_keeps_its_dials_when_a_scan_gives_its_kind_more_inputs() {
+    let s = Scratch::new("read-anew");
+    s.scan();
+    s.read_as_before(GAIN);
+    let patch = s.write(
+        "p.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN} gain=0.25\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        ),
+    );
+    let (capture, clap, addons) = (s.path("p.wav"), s.path("clap"), s.path("addons"));
+    let env = [
+        ("OJ_CLAP_DIRS", clap.as_str()),
+        ("OJ_ADDONS", addons.as_str()),
+    ];
+    let mut served = Serving::start_with(&s, &patch, &["--capture", &capture], &env);
+    let listener = Listener::join(&patch);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    served.tell(&["addon", "add", "clap"]);
+    std::thread::sleep(Duration::from_millis(300));
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(heard.iter().any(|l| l.contains(" probed=1 ")), "{heard:#?}");
+    std::thread::sleep(Duration::from_millis(500));
+    served.stop();
+    let (samples, _) = read_wav(Path::new(&capture));
+    // The sine is at 0.5: what is heard last is a quarter of that.
+    let last = samples[samples.len() - 9_600..].iter();
+    let level = last.fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!((level - 0.125).abs() < 0.002, "{level}");
 }
 
 #[test]
@@ -637,6 +716,11 @@ fn the_notes_a_plugin_makes_play_an_instrument() {
     assert!(manifest.contains("in  notes event note\n"), "{manifest}");
     assert!(manifest.ends_with("out notes event note\n"), "{manifest}");
     assert!(!manifest.contains("audio"), "{manifest}");
+    // One with a sound of its own gives both.
+    let synth = s.0.join("index/clap.org.openjammer.test.miditone/kind.oj");
+    let synth = std::fs::read_to_string(synth).unwrap();
+    assert!(synth.contains("out audio stream"), "{synth}");
+    assert!(synth.ends_with("out notes event note\n"), "{synth}");
     // One key of what comes out of `lines`, whose last node is `c`.
     let heard = |name: &str, lines: &str, key: u32| {
         let patch = s.write(

@@ -33,7 +33,7 @@ pub use pulses::{Pulse, Pulses, PER_BEAT};
 
 use oj_core::{Blob, Event, Io, Slot, Step, EVENTS_PER_BLOCK};
 use std::collections::BTreeMap;
-use tempo::{Map, Tick, MAX_BEAT};
+use tempo::{Map, Meter, Tick, MAX_BEAT};
 
 /// The most requests a transport keeps for its next block.
 pub const PENDING: usize = 64;
@@ -73,6 +73,9 @@ const OUT_BPM: usize = 6;
 const OUT_BAR_NUMBER: usize = 7;
 const OUT_BEAT_NUMBER: usize = 8;
 const OUT_PHASE: usize = 9;
+const OUT_BAR_START: usize = 10;
+const OUT_PER_BAR: usize = 11;
+const OUT_UNIT: usize = 12;
 
 /// What a transport is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -271,6 +274,10 @@ pub struct Head {
     pub bar: i64,
     /// The beat of the meter it was on in that bar, 1 for the first.
     pub beat: u32,
+    /// Where that bar starts, in beats.
+    pub bar_start: f64,
+    /// The meter there.
+    pub meter: Meter,
 }
 
 /// What one block of a transport gave.
@@ -436,6 +443,13 @@ impl Transport {
                 bpm: 120.0,
                 bar: 1,
                 beat: 1,
+                bar_start: 0.0,
+                meter: Meter {
+                    beat: 0.0,
+                    bar: 1,
+                    per_bar: 4,
+                    unit: 4,
+                },
             },
             news: 0,
             problem: None,
@@ -591,12 +605,15 @@ impl Transport {
                 }
                 let position = self.position();
                 let place = self.map.place(position);
+                let meter = self.map.meter_at(position);
                 self.head = Head {
                     motion: self.motion,
                     position,
                     bpm: self.bpm(),
                     bar: place.bar,
                     beat: place.beat,
+                    bar_start: meter.beat + (place.bar - meter.bar) as f64 * meter.bar_len(),
+                    meter,
                 };
             }
             let end = events.get(next).map_or(frames, |e| e.0.min(frames));
@@ -1331,6 +1348,9 @@ impl Transports {
             (OUT_BPM, head.bpm as f32),
             (OUT_BAR_NUMBER, head.bar as f32),
             (OUT_BEAT_NUMBER, head.beat as f32),
+            (OUT_BAR_START, head.bar_start as f32),
+            (OUT_PER_BAR, head.meter.per_bar as f32),
+            (OUT_UNIT, head.meter.unit as f32),
         ];
         for (i, v) in values {
             if let Some(slot) = out(i) {
