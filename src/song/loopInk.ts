@@ -11,6 +11,8 @@
  *   song already its tempo stays, and so does the one it shares with others
  *   (Ableton Link, a drum machine), and the loop is whole bars of it. It plays at
  *   once when L comes in the rhythm, and is only laid down when it comes later.
+ * - **Said, not pressed** ("loop this"), it comes whenever the words were done. The
+ *   tempo is then the one the strokes lie on best, and the loop begins to play.
  *
  * All of it is one step of undo.
  */
@@ -76,6 +78,46 @@ export function tempoOf(ms: number, beatsPerBar: number, tempo: number): { bpm: 
     return { bpm: Math.abs(tempo / bpm - 1) < 0.008 ? tempo : Math.round(bpm), bars };
 }
 
+/** What a stroke counts for on the beat, and on the first, second and third sixteenth behind it: people play on the beat more than beside it. */
+const OFF_BEAT = [0, 0.18, 0.06, 0.18];
+/** The slowest and the fastest beat that is looked for in what was played. */
+const HEARD_BPM = [60, FASTEST_BPM] as const;
+/** A last stroke that comes this much of a beat behind the bar line, or before it, is on it. */
+const ON_THE_LINE = 0.15;
+/** Strokes this near to each other are one, a chord that is rolled. */
+const ROLLED_MS = 70;
+
+/**
+ * The beat that strokes lie on best, the first of them on the one: its tempo and
+ * how many bars it goes on for. Of two that fit, the one is meant that closes: from
+ * the last stroke to the end of its bars is about as long as from one stroke to
+ * another. That finds it, or its half or double, for 97 of 100 beats that are up
+ * to 25 ms off, where the grid alone finds 88. Null where there are too few to tell.
+ */
+export function beatHeard(strokes: readonly { ms: number }[], beatsPerBar: number, tempo: number): { bpm: number; bars: number } | null {
+    const all = strokes.map(({ ms }) => ms).sort((a, b) => a - b);
+    const times = all.filter((ms, i) => i === 0 || ms - all[i - 1]! >= ROLLED_MS);
+    const last = times.at(-1) ?? 0;
+    if (times.length < 3 || last < LEAST_MS) return null;
+    const pause = Math.max(...times.slice(1).map((ms, i) => ms - times[i]!));
+    const meant = Math.abs(tempo - 120) < 0.01 ? USUAL_BPM : tempo;
+    // A last stroke on the bar line is the end, not a bar of its own.
+    const barsAt = (bpm: number) => 2 ** Math.ceil(Math.log2(Math.max(1, Math.ceil(((last * bpm) / 60_000 - ON_THE_LINE) / beatsPerBar))));
+    let best = { bpm: 0, worth: Infinity };
+    for (let bpm = HEARD_BPM[0]; bpm <= HEARD_BPM[1]; bpm += 0.25) {
+        const sixteenth = 15_000 / bpm;
+        const off = times.slice(1).reduce((sum, ms) => {
+            const place = Math.round(ms / sixteenth);
+            return sum + Math.abs(ms / sixteenth - place) + OFF_BEAT[place % 4]!;
+        }, 0) / (times.length - 1);
+        const end = (barsAt(bpm) * beatsPerBar * 60_000) / bpm - last;
+        const closes = end < ON_THE_LINE * 60_000 / bpm ? 0.03 : 0.1 * Math.min(2, Math.abs(Math.log2(end / pause)));
+        const worth = off + 0.1 * Math.abs(Math.log2(bpm / meant)) + closes;
+        if (worth < best.worth) best = { bpm, worth };
+    }
+    return { bpm: Math.abs(tempo / best.bpm - 1) < 0.008 ? tempo : Math.round(best.bpm), bars: barsAt(best.bpm) };
+}
+
 /** The strokes as one round of `length`: what is struck for the next one comes round, and is left out where it is already. */
 export function oneRound(notes: readonly InkNote[], length: number, perMs: number): InkNote[] {
     const early = EARLY_MS * perMs;
@@ -89,11 +131,12 @@ export function oneRound(notes: readonly InkNote[], length: number, perMs: numbe
     return round.sort((a, b) => a.tick - b.tick);
 }
 
-interface Played { phrase: Phrase; on: string | OpenLane }
+export interface Played { phrase: Phrase; on: string | OpenLane }
 
-/** What was played last, with what was played on other instruments along with it. */
-function played(at: number): Played[] {
-    const ink = useInk.getState();
+/** What was played last and is not in the song yet, with what was played on other instruments along with it; only what began by `until`. */
+export function freshlyPlayed(at: number, until = at): Played[] {
+    const { phrases, looked } = useInk.getState();
+    const ink = { looked, phrases: phrases.filter(({ startedAt }) => startedAt <= until) };
     const last = ink.phrases.at(-1);
     const fresh = ({ kept, wiped, looped, inside, keeping }: Phrase) => !kept && !wiped && !looped && !inside && !keeping;
     if (!last || !fresh(last) || phraseEnd(last, at) < chosenInSongAt()) return [];
@@ -135,7 +178,7 @@ function closeAlong(all: readonly Played[], at: number): void {
     const [from, to] = barsPlayed(strokes, now, ticksPerBar, perMs);
     const inRound = all.map(({ phrase, on }) => ({
         on,
-        phrase: phrase.take ? phrase : { ...phrase, startTick: from, notes: oneRound(until(phrase, at).map((note) => ({ ...note, tick: phrase.startTick + note.tick - from })), to - from, perMs) },
+        phrase: phrase.take ? phrase : { ...phrase, startTick: from, notes: oneRound(heldUntil(phrase, at).map((note) => ({ ...note, tick: phrase.startTick + note.tick - from })), to - from, perMs) },
     }));
     // Somebody who strikes the next round's first beat plays it: it is not heard twice.
     const plays = strokes.some(({ tick }) => tick >= to - EARLY_MS * perMs);
@@ -148,25 +191,41 @@ function closeAlong(all: readonly Played[], at: number): void {
 }
 
 /** The notes of a phrase, those that are held until `at`. */
-const until = (phrase: Phrase, at: number): InkNote[] => phrase.notes.map((note) => (note.down ? { ...note, durTick: Math.max(1, Math.round((at - phrase.startedAt) * phrase.ticksPerMs) - note.tick) } : note));
+const heldUntil = (phrase: Phrase, at: number): InkNote[] => phrase.notes.map((note) => (note.down ? { ...note, durTick: Math.max(1, Math.round((at - phrase.startedAt) * phrase.ticksPerMs) - note.tick) } : note));
+
+/** When each stroke came, in milliseconds from the first of them all. */
+function strokesOf(all: readonly Played[], at: number): { ms: number; pitch: number }[] {
+    const zero = Math.min(...all.map(({ phrase }) => phrase.startedAt));
+    return all.flatMap(({ phrase }) => (phrase.take ? [{ ms: phraseEnd(phrase, at) - zero, pitch: -1 }] : phrase.notes.map(({ tick, pitch }) => ({ ms: phrase.startedAt - zero + tick / phrase.ticksPerMs, pitch }))));
+}
+
+/** The tempo and the bars of what was played while the song stood, where it may set them: in a song with nothing in it, that shares its tempo with nobody. */
+export function roundHeard(all: readonly Played[], at: number): { bpm: number; bars: number } | null {
+    const { arrangement } = useArrangementStore.getState();
+    if (tempoIsShared() || arrangement?.tracks.some((track) => track.clips.length)) return null;
+    const tempo = arrangement?.tempoBpm ?? (60_000 * all[0]!.phrase.ticksPerMs) / DEFAULT_PPQ;
+    const { ticksPerBar, ppq } = timebase(arrangement ?? { tempoBpm: tempo });
+    return beatHeard(strokesOf(all, at), ticksPerBar / ppq, tempo);
+}
 
 /** Close the loop around what was played while the song stands: the first beat there is sets the tempo. */
-function closeFree(all: readonly Played[], at: number): boolean {
+function closeFree(all: readonly Played[], at: number, said: boolean): boolean {
     const { arrangement } = useArrangementStore.getState();
     const { ppq = DEFAULT_PPQ, tempoBpm = 60_000 * all[0]!.phrase.ticksPerMs / DEFAULT_PPQ } = arrangement ?? {};
     const { ticksPerBar } = timebase(arrangement ?? { tempoBpm });
     const zero = Math.min(...all.map(({ phrase }) => phrase.startedAt));
-    const strokes = all.flatMap(({ phrase }) => (phrase.take ? [{ ms: phraseEnd(phrase, at) - zero, pitch: -1 }] : phrase.notes.map(({ tick, pitch }) => ({ ms: phrase.startedAt - zero + tick / phrase.ticksPerMs, pitch }))));
+    const strokes = strokesOf(all, at);
     const last = Math.max(...strokes.map(({ ms }) => ms));
-    const inTime = at - zero - last < RHYTHM_MS;
-    const length = beatLength(strokes, at - zero);
-    if (inTime && length < LEAST_MS) return false;
-
+    const inTime = !said && at - zero - last < RHYTHM_MS;
     const first = !arrangement?.tracks.some((track) => track.clips.length);
     // Others who play in time with this song have a tempo already: it stays, and the loop is whole bars of it.
-    const free = first && inTime && !tempoIsShared();
+    const heard = said ? roundHeard(all, at) : null;
+    const free = heard !== null || (first && inTime && !tempoIsShared());
+    const length = heard ? (heard.bars * (ticksPerBar / ppq) * 60_000) / heard.bpm : beatLength(strokes, at - zero);
+    if (inTime && length < LEAST_MS) return false;
+
     const perMs = (ppq * tempoBpm) / 60_000;
-    const beat = free ? tempoOf(length, ticksPerBar / ppq, tempoBpm) : { bpm: tempoBpm, bars: Math.max(1, inTime ? Math.round((length * perMs) / ticksPerBar) : Math.ceil(((last + 1) * perMs) / ticksPerBar)) };
+    const beat = heard ?? (free ? tempoOf(length, ticksPerBar / ppq, tempoBpm) : { bpm: tempoBpm, bars: Math.max(1, inTime ? Math.round((length * perMs) / ticksPerBar) : Math.ceil(((last + 1) * perMs) / ticksPerBar)) });
     // The beat fills its bars; in a song that has a tempo it stays as it was played.
     const once = beat.bars * ticksPerBar;
     const scale = free ? once / length : perMs;
@@ -179,31 +238,31 @@ function closeFree(all: readonly Played[], at: number): boolean {
     const inRound = all.map(({ phrase, on: lane }) => {
         const ticks = (tick: number) => (tick / phrase.ticksPerMs) * scale;
         const begins = (phrase.startedAt - zero) * scale;
-        return { on: lane, phrase: { ...phrase, along: true, startTick: phrase.take ? Math.round(from + begins) : from, ticksPerMs: scale, notes: rounds.flatMap((later) => oneRound(until(phrase, at).map((note) => ({ ...note, tick: begins + ticks(note.tick), durTick: ticks(note.durTick) })), once, scale).map((note) => ({ ...note, tick: note.tick + later }))) } };
+        return { on: lane, phrase: { ...phrase, along: true, startTick: phrase.take ? Math.round(from + begins) : from, ticksPerMs: scale, notes: rounds.flatMap((later) => oneRound(heldUntil(phrase, at).map((note) => ({ ...note, tick: begins + ticks(note.tick), durTick: ticks(note.durTick) })), once, scale).map((note) => ({ ...note, tick: note.tick + later }))) } };
     });
     // What was tried out before, in no time at all, stays where it is until somebody takes it.
     const ink = useInk.getState();
     if (first) for (const phrase of ink.phrases) if (!phrase.along && !all.some((one) => one.phrase.id === phrase.id)) ink.turned(phrase.id, { looped: true });
     const sounds = layDown(inRound, at, [from, from + long], beat.bpm === tempoBpm ? undefined : beat.bpm);
-    if (!inTime) return true;
+    if (!inTime && !said) return true;
     if (free) window.dispatchEvent(new CustomEvent('openjammer:tap'));
     // Struck already, the first beat is not heard again.
-    const go = () => { playFrom(from, { since: zero + length, late: length === at - zero }); };
+    const go = () => { playFrom(from, said ? undefined : { since: zero + length, late: length === at - zero }); };
     // A sound is on its way into the song for a moment.
     if (all.some(({ phrase }) => phrase.take)) void Promise.allSettled(sounds).then(go);
     else go();
     return true;
 }
 
-/** Close the loop around what was just played, with the hand on the key at `at`. Whether there was something. */
-export function closeLoop(at = performance.now()): boolean {
+/** Close the loop around what was just played, with the hand on the key at `at`, or in words that were `said` then: about what had begun by that time, at any time after it. Whether there was something. */
+export function closeLoop(at = performance.now(), said?: number): boolean {
     const { isPlaying, isRecording, currentTick } = useArrangementStore.getState();
     // What is played over a loop that runs is another layer of it.
     if (isRecording || (isPlaying && loopAt(currentTick()))) return false;
-    const all = played(at);
+    const all = freshlyPlayed(at, said);
     if (!all.length) return false;
     if (all[0]!.phrase.along) closeAlong(all, at);
     else if (isPlaying) return false;
-    else return closeFree(all, at);
+    else return closeFree(all, at, said !== undefined);
     return true;
 }

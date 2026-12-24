@@ -656,6 +656,10 @@ function noteLines(tb: Timebase, id: string, held: readonly Held[], drums: boole
     return lines;
 }
 
+/** Notes of one clip in the lines that write them, or null when they are more than an agent is told of unasked. */
+export const printHeld = (tb: Timebase, id: string, held: Held, kind: string | undefined): string[] | null =>
+    (held.notes.length <= MOST_CHOSEN ? noteLines(tb, id, [held], DRUM_KINDS.has(kind ?? ''), MOST_CHOSEN) : null);
+
 /** What they have chosen on the timeline, a line for each clip; empty when it is not there any more. */
 export function printChosen(song: Arrangement, chosen: ChosenInSong, kindOf: (node: string) => string | undefined): string {
     const tb = timebase(song);
@@ -668,8 +672,7 @@ export function printChosen(song: Arrangement, chosen: ChosenInSong, kindOf: (no
             const { track, clip, whole, notes } = held;
             const id = songId(nameOf(track));
             if (whole) return `${id}, ${bars(clip.startTick, clip.startTick + clip.lengthTick)}: ${song.sources?.[clip.sourceId]?.kind === 'audio' ? 'the recording' : 'the clip'} ${clip.name ?? ''}`.trimEnd();
-            if (notes.length <= MOST_CHOSEN) return noteLines(tb, id, [held], DRUM_KINDS.has(kindOf(track.ref) ?? ''), MOST_CHOSEN);
-            return `${id}, ${bars(Math.min(...notes.map(({ at }) => at)), Math.max(...notes.map(({ note, at }) => at + note.durTick)))}: ${notes.length} notes`;
+            return printHeld(tb, id, held, kindOf(track.ref)) ?? `${id}, ${bars(Math.min(...notes.map(({ at }) => at)), Math.max(...notes.map(({ note, at }) => at + note.durTick)))}: ${notes.length} notes`;
         })
         .join('\n');
 }

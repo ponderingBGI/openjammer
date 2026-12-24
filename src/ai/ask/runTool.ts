@@ -15,6 +15,7 @@ import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
 import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { songEditsSent } from '../../core/coreSongQueue';
 import { parseBlobRef } from '../../core/coreLive';
 import { findSong, foundSong } from '../../core/coreSongs';
 import { linesCutAtHits, SLICER } from '../../core/sampleHits';
@@ -34,6 +35,7 @@ import { chosenInSong, type ChosenInSong } from '../../song/chosen';
 import type { Arrangement } from '../../song/types';
 import { heldOf } from './chosen';
 import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './music';
+import { printPlayed, takePlayed } from './played';
 import { editSong, readSong, whyNoMusic, writeMusic } from './song';
 import { isAskToolName } from './toolbox';
 import { writeNode } from './writeNode';
@@ -67,6 +69,8 @@ export interface ToolPlace {
     label?: string;
     /** What they had chosen on the timeline then; with none, what is chosen there now. */
     inSong?: ChosenInSong;
+    /** When they asked: what they had just played is what they had played by then. */
+    asked?: number;
 }
 
 /** The longest answer an agent is given: past it, the end is left out and said so. */
@@ -137,7 +141,23 @@ const levelInSight = () => useCanvasNavigationStore.getState().currentViewNodeId
 let changedAt = -Infinity;
 const HEARD_AFTER_MS = 400;
 
+/** An edit, after what they have just played where it says so: the rest may build on that. */
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
+    const played = [...lines.matchAll(PLAYED)];
+    if (!played.length) return change(binding, lines, place);
+    const why = await takePlayed(place.asked ?? performance.now(), played.some(([, looped]) => looped));
+    if (why) return no(`Nothing was changed: ${why}`);
+    const refused = await songEditsSent();
+    if (refused.length) return no(`the engine did not take what they played: ${refused.join('; ')}`);
+    const rest = lines.replace(PLAYED, '');
+    if (!rest.trim()) return { ok: true, text: 'What they played is in the song.', changed: true };
+    const answer = await change(binding, rest, place);
+    return answer.ok ? answer : { ...answer, changed: true, text: `What they played is in the song now, so leave out that line. The rest: ${answer.text}` };
+}
+
+const PLAYED = /^[ \t]*played(?:[ \t]+(loop))?[ \t]*(?:#.*)?$/gm;
+
+async function change(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
     const music = splitMusic(lines, useArrangementStore.getState().arrangement, titleOf);
     if ('refused' in music) return no(`Nothing was changed: ${music.refused}`);
     const { now, late, wired: taken, made } = afterTracks(music.rest, music.ops, binding);
@@ -260,7 +280,8 @@ function chosenNow(binding: CoreGraphBinding): string {
     const nodes = [...useGraphStore.getState().selectedNodeIds].join(', ');
     const notes = printInSong(binding, chosenInSong());
     const inside = levelInSight();
-    return [inside && `# they are inside ${inside}`, nodes && `# they have chosen: ${nodes}`, notes && `# they have chosen on the timeline, and \`chosen\` lines work on it:\n${notes.replace(/^/gm, '# ')}`].filter(Boolean).join('\n');
+    const played = printPlayed(binding, performance.now());
+    return [inside && `# they are inside ${inside}`, nodes && `# they have chosen: ${nodes}`, notes && `# they have chosen on the timeline, and \`chosen\` lines work on it:\n${notes.replace(/^/gm, '# ')}`, played && `# they have just played this, and it is not in the song yet: the line \`played\` puts it there, \`played loop\` loops it too\n${played.replace(/^(?!#)/gm, '# ')}`].filter(Boolean).join('\n');
 }
 
 /** Says when nothing of what an edit added is heard, the mistake no engine refuses. */
