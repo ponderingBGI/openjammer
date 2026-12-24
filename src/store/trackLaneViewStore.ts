@@ -49,6 +49,8 @@ interface TrackLaneViewStore {
     /** By track: the lane of the clip one is inside of, and those still on their way back. */
     openLanes: Record<string, OpenLaneClip>;
     automationLaneByTrack: Record<string, string>;
+    /** The tracks whose takes lie open under them. */
+    takesByTrack: Record<string, true>;
     /** By group: 0 its lanes lie under it, 1 they are folded into it. */
     folds: Record<string, number>;
     headerWidth: number;
@@ -61,6 +63,7 @@ interface TrackLaneViewStore {
     /** Other pitches or rows in the clip one is inside of. */
     lookInside: (look: Pick<OpenLaneClip, 'pitches' | 'drums'>) => void;
     showAutomationLane: (trackId: string, laneId: string | null) => void;
+    showTakes: (trackId: string, on: boolean) => void;
 }
 
 export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
@@ -69,6 +72,7 @@ export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
     inside: null,
     openLanes: {},
     automationLaneByTrack: {},
+    takesByTrack: {},
     folds: {},
     headerWidth: 148,
     rememberPitchRange: (trackId, range) => {
@@ -99,5 +103,11 @@ export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
         if (laneId === null) delete automationLaneByTrack[trackId];
         else automationLaneByTrack[trackId] = laneId;
         return { automationLaneByTrack };
+    }),
+    showTakes: (trackId, on) => set((state) => {
+        const takesByTrack = { ...state.takesByTrack };
+        if (on) takesByTrack[trackId] = true;
+        else delete takesByTrack[trackId];
+        return { takesByTrack };
     }),
 }));

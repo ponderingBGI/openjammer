@@ -73,7 +73,7 @@ describe('GuardedEngine', () => {
         expect(guarded.give('ab', new Uint8Array(1))).toBe('ok');
         expect(guarded.givePiece('ab', 2, 0, new Uint8Array(1))).toBe('ok');
         expect([...guarded.asks()!, ...guarded.made()!]).toEqual([5, 6]);
-        expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toBe('ok');
+        expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4), attacks: new Uint32Array(0) })).toBe('ok');
         expect(guarded.unplayable('ab', 'no sound')).toBe('ok');
         expect([...guarded.pixels()]).toEqual([1, 2, 3, 4]);
         expect(guarded.block(128)?.channels).toBe(2);
@@ -93,7 +93,7 @@ describe('GuardedEngine', () => {
         const asked = engine.asked;
         expect(guarded.say('patch')).toBe('why the engine in this page stopped: unreachable\nrefused');
         expect(guarded.give('ab', new Uint8Array(1))).toMatch(/refused$/);
-        expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toMatch(/refused$/);
+        expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4), attacks: new Uint32Array(0) })).toMatch(/refused$/);
         expect(guarded.unplayable('ab', 'no sound')).toMatch(/refused$/);
         expect(guarded.pixels()).toHaveLength(0);
         expect(guarded.asks()).toBeNull();

@@ -8,7 +8,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { timebase } from '../../song/time';
 import { gainAt, gainHeight, movedInDb } from './clipShape';
 import { scrollAtEdge } from './edgeScroll';
-import { isGroup } from '../../song/groups';
+import { hearsOthers } from '../../song/groups';
 import { pointAt } from '../../song/pointed';
 import { clipEdgeZone, createRafPreview, ownPointerGesture, thresholdAxis, type GestureAxis } from './pointerGestureLifetime';
 
@@ -125,8 +125,8 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         const horizontalAllowed = !shiftLock || g.axis === 'horizontal';
         const verticalAllowed = !shiftLock || g.axis === 'vertical';
         const under = verticalAllowed ? (document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-track-id]') as HTMLElement | null)?.dataset.trackId : trackId;
-        // A group has no clips of its own: over it a clip stays where it is.
-        const hoveredTrackId = under && isGroup(g.previewBase.tracks, under) ? trackId : under;
+        // A group has no clips of its own, nor has an effect that tracks share: over it a clip stays where it is.
+        const hoveredTrackId = under && hearsOthers(g.previewBase.tracks, under) ? trackId : under;
         const below = !under && !g.edge && !g.slip && context.editMode !== 'ripple' && isBelow(g.scroll, event);
         if (below && !g.below) {
             const from = g.previewBase.tracks.filter((track) => track.clips.some((item) => item.id && !item.locked && g.selectedIds.includes(item.id)));

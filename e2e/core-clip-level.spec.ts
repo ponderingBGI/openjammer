@@ -7,7 +7,7 @@ import { loudness, settleField, showArrangement } from './journeys/coreSupport';
  * on the page's own engine while the song plays.
  */
 
-interface Clip { id: string; startTick: number; gain?: number }
+interface Clip { id: string; startTick: number; lengthTick: number; gain?: number; envelope?: { tick: number; gain: number }[] }
 type Bridge = { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean }>; snapshot(): { tracks: { clips: Clip[] }[] } } };
 
 const clip = (page: Page) => page.locator('.arrangement-clip[data-clip-id]');
@@ -65,4 +65,37 @@ test('a double-click on the line brings a clip back to 0 dB', async ({ page }) =
     await expect.poll(async () => (await only(page)).gain ?? 1).toBe(1);
     // It stayed outside: the double-click was the line's.
     await expect(page.locator('.piano-roll-note')).toHaveCount(0);
+});
+
+test('Alt+click puts points on the line, and pulled down one takes the held chord along', async ({ page }) => {
+    const { startTick, lengthTick } = await only(page);
+    const envelope = async () => (await only(page)).envelope ?? [];
+    const box = (await clip(page).boundingBox())!;
+    const own = (await line(page).boundingBox())!;
+    const y = own.y + own.height / 2;
+    await page.keyboard.down('Alt');
+    for (const part of [0.25, 0.5]) await page.mouse.click(box.x + box.width * part, y);
+    await page.keyboard.up('Alt');
+    // On the grid, and as loud as it was.
+    expect((await envelope()).map(({ tick, gain }) => [tick / lengthTick, gain])).toEqual([[0.25, 1], [0.5, 1]]);
+    const last = page.getByRole('slider', { name: /^Point 2/ });
+    const at = (await last.boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width / 2 + 3, at.y + 200, { steps: 8 });
+    await page.mouse.up();
+    // Up and down it stays on its beat.
+    expect((await envelope()).map(({ tick, gain }) => [tick / lengthTick, gain])).toEqual([[0.25, 1], [0.5, 0]]);
+    expect(startTick).toBe((await only(page)).startTick);
+    await page.locator('.oj-transport__play').click();
+    await page.waitForTimeout(600);
+    const full = await loudness(page);
+    expect(full).toBeGreaterThan(0.005);
+    // The clip is eight bars, sixteen seconds: silent from its middle on, though the chord is still held.
+    await expect.poll(() => loudness(page), { timeout: 12_000, intervals: [100] }).toBeLessThan(full / 50);
+    await page.locator('.oj-transport__play').click();
+    await last.focus();
+    await page.keyboard.press('Delete');
+    expect((await envelope()).map(({ gain }) => gain)).toEqual([1]);
+    await expect(clip(page)).toHaveCount(1);
 });

@@ -58,3 +58,9 @@ export function chosenLane(): string | undefined {
     if (trackIds.length) return trackIds.length === 1 ? trackIds[0] : undefined;
     return clipIds.length ? trackOfClips(clipIds) : useTrackLaneViewStore.getState().inside?.trackId;
 }
+
+/** The whole clips that are chosen, and no head of a lane with them: what is added goes on them alone. None while one is inside of one. */
+export function chosenClipIds(): readonly string[] {
+    const { trackIds, clipIds, noteIds } = useEditingContextStore.getState().viewports.arrangement.selection;
+    return trackIds.length || noteIds.length || useTrackLaneViewStore.getState().inside ? [] : clipIds;
+}

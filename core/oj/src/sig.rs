@@ -1082,7 +1082,7 @@ impl<'a> Gen<'a> {
         // Each event input: its count, the next event, and for a trigger
         // whether it fires at this frame.
         let mut events = Vec::new();
-        for (p, port) in spec.ins.iter().enumerate() {
+        for (p, port) in spec.written().iter().enumerate() {
             match (port.flow, port.ty.as_str()) {
                 (Flow::Stream, _) => {
                     self.names.insert(port.name.clone(), Var::Stream(addr[p]));
@@ -1263,7 +1263,12 @@ impl<'a> Gen<'a> {
     /// Whether `name` may be bound here: not a port, not bound already.
     fn bindable(&self, name: &str, pos: Pos) -> Result<(), Error> {
         let spec = self.spec;
-        if spec.ins.iter().chain(&spec.outs).any(|p| p.name == *name) {
+        if spec
+            .written()
+            .iter()
+            .chain(&spec.outs)
+            .any(|p| p.name == *name)
+        {
             return fail(
                 pos,
                 format!("'{name}' is a port of kind.oj: bind another name"),
@@ -1371,7 +1376,7 @@ impl<'a> Gen<'a> {
             return fail(pos, why);
         }
         let Some(o) = spec.outs.iter().position(|p| p.name == *name) else {
-            let input = spec.ins.iter().any(|p| p.name == *name);
+            let input = spec.written().iter().any(|p| p.name == *name);
             let what = match self.names.get(name) {
                 Some(_) if input => format!("'{name}' is an input, and only an output is set"),
                 Some(_) => format!("'{name}' is a binding, and only an output or a var is set (write 'var {name} = ...' to set it again)"),
@@ -1416,7 +1421,7 @@ impl<'a> Gen<'a> {
             ]);
         }
         self.outs[o].3 = Some(pos);
-        if !spec.ins.iter().any(|p| p.name == *name) {
+        if !spec.written().iter().any(|p| p.name == *name) {
             self.names.insert(name.to_string(), Var::Local(l));
         }
         Ok(())

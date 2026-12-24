@@ -3,7 +3,8 @@
  * mixing desk, so that its level turns what is heard and not how hard it goes
  * into them, and its mute silences their tails too. Where the sound goes two
  * ways, as to a speaker and to an echo beside it, the mix stands before the
- * two part, and turns both.
+ * two part, and turns both. What a track sends to an effect it shares with
+ * others is taken behind its mix, and is no second way.
  *
  * An edit that puts an effect on the sound or takes one off is followed by the
  * lines that move the mix along. A patch that has it elsewhere stays as it
@@ -11,7 +12,7 @@
  */
 
 import { effectOf, kindOf } from './passes';
-import { patchAfter } from './joins';
+import { hears, patchAfter } from './joins';
 import { MASTER } from './master';
 import { splitRef, type CoreDoc, type Kind } from './protocol';
 
@@ -22,9 +23,6 @@ interface Mix {
     pan: string;
     gain: string;
 }
-
-/** The inputs that hear the output `from`. */
-const hears = (patch: CoreDoc, from: string): string[] => [...patch.wires].flatMap(([to, by]) => (by === from ? [to] : []));
 
 /** The mixes of the track nodes of `patch`, those of `node` alone when it is said. */
 export function mixesOf(patch: CoreDoc, node?: string): Mix[] {

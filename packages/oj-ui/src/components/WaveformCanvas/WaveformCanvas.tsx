@@ -5,7 +5,8 @@ export interface WaveformCanvasProps {
     peaks?: Float32Array | null;
     width: number;
     height: number;
-    gain?: number;
+    /** How loud it is, all of it or by how far along it is (0 to 1). */
+    gain?: number | ((at: number) => number);
     /** The stretch of it to draw, in pixels: a wave far wider than the screen draws only what is seen. */
     part?: { left: number; width: number };
     className?: string;
@@ -36,8 +37,9 @@ export function WaveformCanvas({ peaks, width, height, gain = 1, part, className
         const count = Math.floor(peaks.length / 2);
         for (let x = Math.floor(left); x < Math.ceil(left + wide); x++) {
             const index = Math.min(count - 1, Math.floor(x / width * count)) * 2;
-            const min = Math.max(-1, peaks[index]! * gain);
-            const max = Math.min(1, peaks[index + 1]! * gain);
+            const loud = typeof gain === 'number' ? gain : gain(Math.max(0, Math.min(1, x / width)));
+            const min = Math.max(-1, peaks[index]! * loud);
+            const max = Math.min(1, peaks[index + 1]! * loud);
             const clipped = Math.abs(min) >= 0.999 || Math.abs(max) >= 0.999;
             context.fillStyle = styles.getPropertyValue(clipped ? '--accent-danger' : '--timeline-waveform-fill');
             if (Math.abs(max - min) < 0.0001) { context.globalAlpha = 0.5; context.fillRect(x, Math.round(center), 1, 1); context.globalAlpha = 1; }

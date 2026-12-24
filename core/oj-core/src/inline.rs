@@ -1,7 +1,7 @@
 //! Kinds made of a patch. A node of such a kind is replaced by the nodes of
 //! its patch before anything is scheduled, so it costs nothing while running.
 
-use crate::kind::{Flow, KindSpec, Kinds};
+use crate::kind::{Flow, KindSpec, Kinds, ON};
 use crate::order::gathered;
 use crate::patch::{put, Node, Patch, PortRef, Wire};
 use crate::text::{Const, Error};
@@ -30,6 +30,7 @@ pub(crate) fn flatten(patch: &Patch, kinds: &Kinds) -> Result<Flat, Vec<Error>> 
     let mut errors = Vec::new();
     let flat = replace(
         patch,
+        &[],
         kinds,
         &mut Vec::new(),
         &mut BTreeSet::new(),
@@ -71,14 +72,24 @@ pub(crate) struct Flat {
     pub(crate) ways: Vec<(Port, (f32, f32))>,
 }
 
+/// `open` are the inputs of `patch` that the kind it is inside of lets out.
 fn replace(
     patch: &Patch,
+    open: &[PortRef],
     kinds: &Kinds,
     within: &mut Vec<String>,
     checked: &mut BTreeSet<String>,
     errors: &mut Vec<Error>,
 ) -> Flat {
     let mut flat = Flat::default();
+    // What is taken out as one goes past everything inside it.
+    let (switched, moved) = if crate::switch::needed(patch, kinds, open) {
+        let (patch, moved) = crate::switch::around(patch, kinds, open, true);
+        (Some(patch), moved)
+    } else {
+        Default::default()
+    };
+    let patch = switched.as_ref().unwrap_or(patch);
     for node in &patch.nodes {
         let made = kinds
             .get(&node.kind)
@@ -102,7 +113,8 @@ fn replace(
             check(spec, body, kinds, errors);
         }
         within.push(spec.id.clone());
-        let sub = replace(body, kinds, within, checked, errors);
+        let open: Vec<PortRef> = spec.ins.iter().flat_map(|p| p.inner.clone()).collect();
+        let sub = replace(body, &open, kinds, within, checked, errors);
         within.pop();
 
         let inside = |port: &PortRef| PortRef {
@@ -188,6 +200,20 @@ fn replace(
             to,
         });
         flat.patch.wires.extend(wires);
+    }
+    // From outside its sound goes into the switch and comes from behind it.
+    for crate::switch::Moved { node, ear, out } in moved {
+        let sound = crate::switch::sound(&node);
+        if let Some(made) = flat.made.iter_mut().find(|made| made.id == node) {
+            made.outs.insert(out.clone(), sound.clone());
+        }
+        for (input, to) in [
+            (ON.into(), crate::switch::on(&node)),
+            (ear, crate::switch::ear(&node)),
+        ] {
+            flat.ins.insert((node.clone(), input), vec![to]);
+        }
+        flat.outs.insert((node, out), sound);
     }
     flat
 }

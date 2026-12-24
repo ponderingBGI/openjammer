@@ -51,6 +51,7 @@ pub mod order;
 pub mod past;
 mod patch;
 mod shared;
+mod switch;
 mod sync;
 mod tap;
 mod text;
@@ -61,7 +62,7 @@ pub use compile::{
 };
 pub use exec::{Blob, Engine, Event, Io, Runner, EVENTS_PER_BLOCK};
 pub use kind::{
-    as_it_runs, parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec, MAX_CHANNELS, MAX_LATENCY,
+    as_it_runs, parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec, MAX_CHANNELS, MAX_LATENCY, ON,
 };
 pub use layout::{
     check_layout, drawn as drawn_layout, layout_kinds, stale_places, taken_ids, tidy_layout,
