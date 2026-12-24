@@ -1,0 +1,42 @@
+/**
+ * What a pad, a button or a pedal of a device can press, by the word its
+ * `midi.in` keeps for it (`midi/does.ts`). Each does what the button on the
+ * screen does, and one more button is one more line here.
+ */
+
+import { loopFromSelection } from '../song/editingActions';
+import { recordNow } from '../song/recordNow';
+import { tapTempo } from '../song/tapTempo';
+import { useArrangementStore } from '../store/arrangementStore';
+import type { Does } from '../midi/does';
+import { useCoreTransport, transportRolling } from './coreTransport';
+import { toggleTransport } from './toggleTransport';
+
+const rolling = () => useArrangementStore.getState().isPlaying || transportRolling(useCoreTransport.getState());
+
+const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
+    /** Beside a Stop of its own Play only ever plays: pressed twice on a stage, it must not end the song. */
+    play: (does) => {
+        if (!does.has('stop') || !rolling()) toggleTransport();
+    },
+    stop: () => {
+        if (rolling()) toggleTransport();
+    },
+    record: () => {
+        const { isRecording, transportPending } = useArrangementStore.getState();
+        // Its start is on its way: another press would end the take before it began.
+        if (!isRecording || transportPending !== 'play') recordNow();
+    },
+    loop: () => void loopFromSelection(),
+    click: () => {
+        const { arrangement, clickEnabled, setClick } = useArrangementStore.getState();
+        if (arrangement) setClick(!clickEnabled);
+    },
+    tap: () => tapTempo(),
+};
+
+/** Press a button by its word, and what it is about where it says so: `section.chorus`. */
+export function press(word: string, does: Does): void {
+    const [name = '', about = ''] = word.split('.');
+    PRESSES[name]?.(does, about);
+}

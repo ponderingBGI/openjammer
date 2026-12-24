@@ -97,6 +97,9 @@ pub struct Mapped {
     pub or: Option<u8>,
     /// The channel it is heard on, 1 to 16, or 0 for every one (`@2`).
     pub channel: u8,
+    /// Whether each press changes it from one end to the other (`t`), as a
+    /// switch does.
+    pub toggle: bool,
     /// For an endless knob, what it sends (`r1` to `r3`).
     pub steps: Option<Steps>,
     /// What it gives at its two ends (`:200..8000`): 0 and 1 without.
@@ -138,6 +141,10 @@ impl Mapped {
             Some(_) => return None,
             None => (word, None),
         };
+        let (word, toggle) = match word.strip_suffix('t') {
+            Some(word) => (word, true),
+            None => (word, false),
+        };
         let digits = |text: &str| {
             let plain = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
             text.parse::<u8>().ok().filter(|_| plain)
@@ -159,6 +166,7 @@ impl Mapped {
             follows,
             or,
             channel,
+            toggle,
             steps,
             low,
             high,
@@ -272,6 +280,28 @@ pub fn read_map(text: &[u8]) -> [Option<Mapped>; MAPPED.len()] {
         }
     }
     map
+}
+
+/// The keys, by channel, and whether the pedal, of a `midi.in` node's `does`: `<what>=<control>`,
+/// split as a map is, such as `play=107 loop=n40@10`. What they do is for who
+/// serves the patch; here such a key plays no note and the
+/// pedal holds none. Makes no memory.
+fn read_does(text: &[u8]) -> ([u128; 16], bool) {
+    let mut keys = [0; 16];
+    let mut pedal = false;
+    let split = |c: char| c.is_ascii_whitespace() || c == ',' || c == ';';
+    let words = std::str::from_utf8(text).unwrap_or("").split(split);
+    for mapped in words.filter_map(|word| Mapped::read(word.split_once('=')?.1)) {
+        pedal |= mapped.is(Follows::Control(SUSTAIN as u8));
+        if let Follows::Key(key) = mapped.follows {
+            for (c, keys) in keys.iter_mut().enumerate() {
+                if mapped.hears(c as u8) {
+                    *keys |= 1 << key | mapped.or.map_or(0, |key| 1 << key);
+                }
+            }
+        }
+    }
+    (keys, pedal)
 }
 
 /// The open input a `midi.in` node's `name` chooses: the one with that
@@ -663,7 +693,7 @@ impl Held {
                 *slot = None;
                 continue;
             };
-            let follows = |m: &Mapped| (m.follows, m.channel, m.steps);
+            let follows = |m: &Mapped| (m.follows, m.channel, m.toggle, m.steps);
             let range = |m: &Mapped| (m.low, m.high, m.ratio);
             let was = slot.filter(|old| follows(&old.mapped) == follows(&new));
             let stands = was.map_or_else(
@@ -679,7 +709,7 @@ impl Held {
             );
             let place = match was {
                 Some(was) if new.start.is_none() || range(&was.mapped) == range(&new) => was.place,
-                None if new.start.is_none() && new.steps.is_none() => stands,
+                None if new.start.is_none() && new.steps.is_none() && !new.toggle => stands,
                 _ => None,
             };
             // A map written down a moment ago says where a hand was, not where
@@ -709,6 +739,14 @@ impl Held {
             if !mapped.is(moved) || !mapped.hears(c) {
                 continue;
             }
+            // A switch waits for the next press: to let go of it is none.
+            let pressed = match moved {
+                Follows::Key(_) => v > 0.0,
+                _ => v >= 0.5,
+            };
+            if mapped.toggle && !pressed {
+                continue;
+            }
             // A worn knob that trembles between two places is no hand.
             let trembles = i < DEGREES && mapped.steps.is_none() && slot.stood == Some(v);
             slot.by_hand |= !trembles;
@@ -716,6 +754,7 @@ impl Held {
             slot.stood = before;
             let from = slot.place.or(mapped.start.map(|start| mapped.place(start)));
             let to = match (mapped.steps, from) {
+                _ if mapped.toggle => (from.unwrap_or(0.0) < 0.5) as u8 as f32,
                 (Some(steps), _) => {
                     let step = steps.of((v * 127.0).round() as u8) / 127.0;
                     (from.unwrap_or(0.0) + step).clamp(0.0, 1.0)
@@ -746,7 +785,7 @@ impl Held {
     /// What an entry of the map gives now.
     fn gives(&self, Turned { mapped, place, .. }: &Turned) -> f32 {
         let place = match mapped.follows {
-            Follows::Key(key) => {
+            Follows::Key(key) if !mapped.toggle => {
                 let down = |key: &u8| {
                     (0..16).any(|c| mapped.hears(c as u8) && self.keys[c] >> *key & 1 == 1)
                 };
@@ -1012,7 +1051,7 @@ impl Inbox {
     /// Run one note source node: give the notes due for it on their frames,
     /// and its controllers' values on its value outputs.
     ///
-    /// Inputs: `midi.in` has `device`, `channel`, `cc`, `name` and `map`;
+    /// Inputs: `midi.in` has `device`, `channel`, `cc`, `name`, `map` and `does`;
     /// `keys.in` has `channel` and `cc`. Outputs: `notes`, `bend`, `wheel`,
     /// `sustain` and `control`, and on `midi.in` the [`MAPPED`] outputs and
     /// `pads`, which takes the notes of channel 10 from `notes` while it is wired, on
@@ -1072,16 +1111,18 @@ impl Inbox {
             Source::Midi => rows[ROWS] = step.outs.get(5 + MAPPED.len()).copied(),
         }
         // A pad that is wired to something of its own, such as the button that
-        // records, does that and plays no note.
-        let mut jobs = 0u128;
+        // records, does that and plays no note, and so does any key in `does`.
+        let mut jobs = [0u128; 16];
+        let mut pedal = false;
         if source == Source::Midi {
+            (jobs, pedal) = read_does(text(5));
             let taken = held.map.iter().zip(step.taken.iter().skip(5));
             for Turned { mapped, .. } in taken
                 .filter(|(_, t)| **t)
                 .filter_map(|(slot, _)| slot.as_ref())
             {
                 if let (Follows::Key(key), true) = (mapped.follows, mapped.hears(DRUMS)) {
-                    jobs |= 1 << key | mapped.or.map_or(0, |key| 1 << key);
+                    jobs[DRUMS as usize] |= 1 << key | mapped.or.map_or(0, |key| 1 << key);
                 }
             }
         }
@@ -1137,7 +1178,7 @@ impl Inbox {
         }
         let held = give.held;
         let outs = &step.outs;
-        let sustain = (held.controls[SUSTAIN] >= 0.5) as u8 as f32;
+        let sustain = (held.controls[SUSTAIN] >= 0.5 && !pedal) as u8 as f32;
         let values = [held.bend, held.controls[WHEEL], sustain, held.controls[cc]];
         for (slot, value) in outs.iter().skip(1).zip(values) {
             io.set_value(*slot, value);
@@ -1174,8 +1215,8 @@ struct Give<'a> {
     counts: &'a mut Counts,
     /// Whether `pads` leads anywhere.
     pads: bool,
-    /// The drum keys that do something else than play.
-    jobs: u128,
+    /// The keys that do something else than play, by channel.
+    jobs: [u128; 16],
 }
 
 impl Give<'_> {
@@ -1224,7 +1265,7 @@ impl Give<'_> {
                     }
                     None => held.plain[c as usize] |= 1 << key,
                 }
-                let job = c == DRUMS && self.jobs & bit != 0;
+                let job = self.jobs[c as usize] & bit != 0;
                 let pad = match on_plain {
                     true => was_pad,
                     false => self.pads && c == DRUMS && !job,
@@ -1612,6 +1653,37 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_changes_with_each_press_and_not_as_it_is_let_go() {
+        let to = |v: f32| Play::Control(0, 74, v);
+        let presses = [to(1.0), to(0.0), to(1.0), to(0.0)];
+        assert_eq!(turned("b1=74t", &presses), [0.0, 1.0, 1.0, 0.0, 0.0]);
+        // It goes on from what it was put at, from the screen or the file.
+        assert_eq!(turned("b1=74t~1", &presses[..2]), [1.0, 0.0, 0.0]);
+        assert_eq!(
+            turned("b1=74t", &[Play::Put(40, 1.0), to(1.0)]),
+            [0.0, 1.0, 0.0]
+        );
+        // However softly a pad is hit it is a press, and it stays.
+        let mut held = Held::default();
+        held.read_map(b"p1=n36|44@10t");
+        let gives = |held: &Held| held.gives(held.map[24].as_ref().unwrap());
+        for (key, now) in [(36, 1.0), (44, 0.0), (36, 1.0)] {
+            held.turn(DRUMS, Follows::Key(key), 0.02);
+            held.turn(DRUMS, Follows::Key(key), 0.0);
+            assert_eq!(gives(&held), now);
+        }
+    }
+
+    #[test]
+    fn what_a_key_does_outside_the_patch_is_read_by_channel() {
+        let (keys, pedal) = read_does(b"play=107 loop=n40|48@10, next=n60; far=n200 x");
+        assert_eq!(keys[DRUMS as usize], 1 << 40 | 1 << 48 | 1 << 60);
+        assert_eq!((keys[0], pedal), (1 << 60, false));
+        assert!(read_does(b"loop=64").1);
+        assert_eq!(read_does(b"\xff"), ([0; 16], false));
+    }
+
+    #[test]
     fn an_endless_knob_turns_on_from_where_the_value_is() {
         let raw = |n: u8| Play::Control(0, 16, n as f32 / 127.0);
         for (steps, up, down) in [("r1", 1, 127), ("r2", 65, 63), ("r3", 1, 65)] {
@@ -1726,7 +1798,7 @@ mod tests {
             start: 0,
             counts: &mut counts,
             pads: false,
-            jobs: 0,
+            jobs: [0; 16],
         };
         let mut said = Vec::new();
         let mut emit = |event: Event, notes: bool, rows: u8| {
@@ -1832,7 +1904,7 @@ mod tests {
                 start: 0,
                 counts: &mut counts,
                 pads: false,
-                jobs: 0,
+                jobs: [0; 16],
             };
             give.give(waiting(Play::On(0, 59, 1.0), 0), &mut emit);
             give.give(waiting(Play::On(0, 60, 1.0), 1), &mut emit);
@@ -1846,7 +1918,7 @@ mod tests {
                 start: 0,
                 counts: &mut counts,
                 pads: false,
-                jobs: 0,
+                jobs: [0; 16],
             };
             for waiting in carried {
                 next.give(waiting, &mut emit);

@@ -15,6 +15,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import { heldLoopers, loopersIn, readAllInsides, toggleLoopers, unreadInsides } from '../coreLoopers';
+import { useInk } from '../../song/ink';
 import { attachLooperTakes, goesIntoLoop } from '../looperTakes';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
@@ -224,6 +225,24 @@ describe('what is played while a looper records', () => {
             tell({ 'loop.state': state });
             expect(heard()).toEqual(nodes);
         }
+    });
+
+    it('has the note struck as the looper began, before the page heard of it', () => {
+        const session = attach(modelOf(['node synth audio.poly', 'node drums audio.drums', 'node loop audio.looper', 'wire synth.audio -> loop.audio']));
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async () => ({ ok: true, lines: [], undo: [], reasons: [] }));
+        tell({ 'loop.kept': '0', 'loop.state': '0' });
+        const { press, clear } = useInk.getState();
+        clear();
+        const now = performance.now();
+        const place = { tick: 0, rolling: true, ticksPerMs: 1 };
+        press('early', 60, 100, now - 2000, place, 'synth');
+        press('keys', 60, 100, now - 40, place, 'synth');
+        press('pads', 36, 100, now - 40, place, 'drums');
+        tell({ 'loop.state': '2' });
+        expect(useInk.getState().phrases.map(({ node, looped }) => [node, looped ?? false])).toEqual([['early', false], ['keys', true], ['pads', false]]);
+        press('keys', 64, 100, now + 200, { ...place, tick: 240, looped: true }, 'synth');
+        expect(useInk.getState().phrases.find(({ node }) => node === 'keys')!.notes.map(({ pitch }) => pitch)).toEqual([60, 64]);
+        clear();
     });
 
     it('is heard by a looper inside a group too', async () => {

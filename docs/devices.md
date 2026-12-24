@@ -12,6 +12,8 @@ Plug a device in and play. Nothing is chosen, mapped or confirmed.
 - **A device that sends other numbers in another mode is one device.** A control may say both (`82|14`), and moves in either mode; nobody has to know which one is on.
 - **Pads play the drums.** A controller whose pads send on channel 10 plays a drum kit with them, and the chosen instrument with its keys (`src/core/drumPads.ts`). The cable comes by itself when the kit or the controller does, starts at the pads, and shows only while it is there; without it the pads play what the keys play. A pad that does something else, such as record, hits no drum.
 - **Hold a dial, move a control.** That control turns that dial from now on. The dial then moves with the hand on the device, and turning it on screen turns the same thing. This works for every dial of an input (`PortDial.tsx`). Turned while the song plays, the movement can stay in the song ([timeline.md](timeline.md)).
+- **Hold a button, hit a pad.** That pad, button or pedal presses that button from now on: Play, Record, Loop, the metronome, a tap of the tempo (hold the number), a mute. Hit it again while the button is held and it lets go of it. The pad plays no note any more, a mute goes on and off with each hit, and the hint of the button names the pad beside its key. It is one step of undo and kept in the project, so each project has its own.
+- **Its own transport is the song's.** Play, Stop, Record, Loop and Tap of a device that has them work as it is plugged in. Beside a Stop of its own Play never stops the song.
 - **A device nobody knows is learned by playing it** (`src/midi/learn.ts`): a knob goes through values, a button jumps from end to end, an endless knob repeats a small step. What was learned is kept on this computer, and a knob that was found takes a dial still free, as a known one does.
 - **The AI draws it meanwhile.** Once a hand has touched such a device and there is an account to ask (`src/ai/unknownDevices.ts`), the device's name and what was learned of it go to that account, once per device, and the card becomes the whole device. Nothing waits for it and nothing asks for an account. It is a guess: a control it drew is faint until it is touched, no dial is given to it before that, and what it sends is always as it was heard. An agent draws one better, or joins its controls, with the tool `devices` ([agent-tools.md](agent-tools.md)).
 - **A game controller is a device too** (`src/midi/gamepads.ts`). Its buttons play one scale, a stick bends, and the other stick and the triggers join any dial that is held. They take no dial by themselves: a stick let go would pull it to its middle. The page asks it every 4 ms, on the desktop as well. One with a layout of its own is learned by playing it.
@@ -25,6 +27,7 @@ In a browser nothing sounds before the first click or key on the page: a note fr
 | The library, and what a port's name says | `src/midi/library.json`, `src/midi/devices.ts` |
 | A device drawn here by hand, and its picture | `src/midi/minilab3.ts`, `src/components/Nodes/looks/MiniLab3.tsx` |
 | Controls to outputs, and the map | `src/midi/controls.ts` |
+| What a pad or a button presses: kept, and done | `src/midi/does.ts`, `src/core/presses.ts` |
 | The edits to the patch (pure) | `src/core/deviceEdits.ts` |
 | Devices coming, going and heard | `src/core/coreDevices.ts` |
 | Having an unknown one drawn, and the agent's tool | `src/ai/unknownDevices.ts`, `src/ai/ask/devices.ts` |
@@ -32,6 +35,10 @@ In a browser nothing sounds before the first click or key on the page: a note fr
 | The map as the engine reads it | [`midi.in`](../core/oj/host/midi.in/README.md) |
 
 The range of what a control turns is written into the `map` of its `midi.in` as the cable lands (`k1=74:20..20000x~1000`), so nothing stands between a knob and a cutoff.
+
+## Let a pad press one more button
+
+Give the button `data-press="<word>"`, and it can be held while a pad is hit. What the word does is one line in `src/core/presses.ts`, and what it is called on a card one in `PRESSES` (`src/midi/does.ts`). A word can say what it is about behind a dot, `section.chorus`, so that buttons that come and go with the song need no line each. The transport of a device in the library is a line in `OWN` in the same file.
 
 ## Draw a device as it is
 

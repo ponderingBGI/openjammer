@@ -927,18 +927,19 @@ fn a_pad_with_a_job_of_its_own_plays_no_note() {
     let _beside = quiet::beside();
     let scratch = Scratch::new("pad-job");
     let keys = To::Node("m".into());
-    let mapped = from_midi("map=\"p1=n36|44@10 p2=n37@10\"");
+    let mapped = from_midi("map=\"p1=n36|44@10 p2=n37@10\" does=\"loop=n40@10 next=n61@1\"");
     let mut patch = Offline::new(
         &scratch,
         &format!("{mapped}node job ctl.scale\nwire m.p1 -> job.value\n"),
     );
-    for key in [36, 44] {
-        patch.put(keys.clone(), Play::On(9, key, 1.0));
+    // Wired to something, or named in `does`, where a key can be too.
+    for (c, key) in [(9, 36), (9, 44), (9, 40), (0, 61)] {
+        patch.put(keys.clone(), Play::On(c, key, 1.0));
         assert!(patch.falls_silent(), "pad {key} has a job");
-        patch.put(keys.clone(), Play::Off(9, key));
+        patch.put(keys.clone(), Play::Off(c, key));
     }
     // The next pad has none, and the same key of the keyboard is no pad.
-    for (c, key) in [(9, 37), (0, 36)] {
+    for (c, key) in [(9, 37), (0, 36), (0, 40)] {
         patch.put(keys.clone(), Play::On(c, key, 1.0));
         assert!(!patch.falls_silent(), "key {key} plays");
         patch.put(keys.clone(), Play::Off(c, key));

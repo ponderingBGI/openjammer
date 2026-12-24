@@ -67,7 +67,8 @@ pub fn find(bytes: Arc<[u8]>) -> Result<Found, String> {
 }
 
 impl Found {
-    /// The answer to `wave <hash>`: what was found in a line, and then the
+    /// The answer to `wave <hash>`: what was found in a line, the frames its
+    /// hits begin on in another, the strongest first, and then the
     /// drawing in `bands` lines of at most 48 KiB of it each.
     pub fn lines(&self, key: &Key) -> Vec<String> {
         let mut lines = vec![format!(
@@ -82,6 +83,10 @@ impl Found {
             self.loud,
             self.peak
         )];
+        if !self.hits.is_empty() {
+            let hits: Vec<String> = self.hits.iter().map(u32::to_string).collect();
+            lines.push(format!("hits {}", hits.join(" ")));
+        }
         const PIECE: usize = 48 * 1024;
         for (n, piece) in self.bands.chunks(PIECE).enumerate() {
             let text = oj_core::base64::encode(piece);
