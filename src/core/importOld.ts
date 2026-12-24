@@ -27,6 +27,7 @@ import { playsOld } from './recorded';
 import { faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
+import { isKeptFree } from './keptFree';
 import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { inputShown } from './shownInputs';
 import { outputShownAtRest } from './shownOutputs';
@@ -375,7 +376,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
 
     const claim = (base: string) => {
         let id = base;
-        for (let n = 2; taken.has(id); n++) id = `${base}${n}`;
+        for (let n = 2; taken.has(id) || isKeptFree(id); n++) id = `${base}${n}`;
         taken.add(id);
         return id;
     };
@@ -572,7 +573,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
             extra,
             nodeById,
             claim,
-            free: (id) => !taken.has(id),
+            free: (id) => !taken.has(id) && !isKeptFree(id),
             ...(options.song ? { patchSong: options.song } : {}),
             transport: options.transport ?? null,
             ...(options.sound ? { sound: options.sound } : {}),

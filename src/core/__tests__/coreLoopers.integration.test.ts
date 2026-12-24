@@ -12,7 +12,8 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -20,7 +21,10 @@ import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { looperSets, loopersIn, toggleLoopers } from '../coreLoopers';
+import { useCoreRuntime } from '../coreRuntime';
+import { writeWav } from '../coreSamples';
 import { CoreSession } from '../CoreSession';
+import { looperSeen } from '../looperTakes';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { engineEnv, OJ, skipWithoutOj } from './ojBinary';
@@ -202,5 +206,21 @@ describe.skipIf(SKIP)('a looper\'s mutes and Pause loopers on a served patch', (
         await until('the group read again', () => looperSets(page, path) !== null);
         await later.idle();
         expect(looperSets(page, path)?.get('layer1')).toMatch(/^blob:/);
+    }, 60_000);
+
+    it('draws a layer that comes from a file as the file is: eight clicks, and nothing between them', async () => {
+        const rate = 48_000;
+        const sound = new Float32Array(4.8 * rate);
+        for (let click = 0; click < 8; click++) for (let i = 0; i < 480; i++) sound[Math.round(click * 0.6 * rate) + i] = Math.sin(i * 0.3) * Math.exp(-i / 80);
+        const bytes = writeWav([sound], rate);
+        const hash = createHash('sha256').update(bytes).digest('hex');
+        mkdirSync(`${patchFile}.blobs`, { recursive: true });
+        writeFileSync(join(`${patchFile}.blobs`, hash), bytes);
+        const clicks = await binding.addKind('audio.looper', { x: 900, y: 0 });
+        const set = await binding.applyEdit(() => [`set ${clicks}.layer1 blob:${hash}:clicks.wav`], 'Clicks');
+        expect(set.ok).toBe(true);
+        expect((await page.fire(`${clicks}.play`)).ok).toBe(true);
+        const shape = await until('its shape', () => looperSeen(useCoreRuntime.getState().hub, clicks!)?.memory.layers.get(1) ?? undefined, 10_000);
+        expect([...shape.keys()].filter((part) => !Number.isNaN(shape[part]!))).toEqual([0, 12, 24, 36, 48, 60, 72, 84]);
     }, 60_000);
 });

@@ -1,6 +1,7 @@
 /** What a hand does to the song all the time, by its name: typed or said, it is done at once and nobody is asked. */
 
 import { coreParts } from '../../core/coreParts';
+import { backwards, toFullLevel } from '../../core/workOnSounds';
 import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong, laneOf } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
@@ -38,7 +39,7 @@ import { useUiViewStore } from '../../store/uiViewStore';
 import { cardsTaking, endTakes } from './cardCommands';
 import { endMidiLearn, midiLearn } from './midiLearn';
 import { openAsk } from './openAsk';
-import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
+import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, reverseTunes, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
 
 const song = () => useArrangementStore.getState();
 /** Something to loop: a song, or what was just played. */
@@ -238,6 +239,13 @@ export function songCommands(): Action[] {
             })),
         ...(['in', 'out'] as const).map((edge) =>
             command(`clip.fade-${edge}`, `Fade ${edge}`, () => fadeSelection(edge), { enabled: () => clipsChosen() && chosenSounds().length > 0 })),
+        command('clip.normalize', 'Normalize', () => void toFullLevel(), {
+            aka: ['normalise', 'full level', 'as loud as it goes', 'too quiet', 'make it louder', 'normalize clip', 'gain staging'], enabled: () => clipsChosen() && chosenSounds().length > 0,
+        }),
+        command('clip.reverse', 'Reverse', () => {
+            reverseTunes();
+            if (!notesChosen()) void backwards();
+        }, { aka: ['backwards', 'play it backwards', 'reversed', 'flip', 'reverse clip', 'reverse notes'], enabled: () => notesChosen() || clipsChosen() }),
         command('clip.mute', 'Mute clip', muteSelection, { aka: ['silence'], enabled: clipsChosen }),
         // By what other programs call it too.
         ...SHARED.map((one) => {

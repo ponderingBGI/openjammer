@@ -1,19 +1,23 @@
-/** One sound of the shelf: its wave, its name, its tempo and how long it is. A press plays it. */
+/** One sound of the shelf: its wave, its name, its tempo and how long it is. A press plays it. A song on the web has a line for its wave, which fills as it is kept, and says how good its file is. */
 
 import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
-import { Hint, IconWarning, ListRow } from '@openjammer/oj-ui';
+import { Hint, IconButton, IconDownload, IconWarning, ListRow } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { heardOf, isShort, keptInfo, readyFile, readySound, useHearing } from '../../core/audition';
 import type { CoreSession } from '../../core/CoreSession';
 import { inUse, placesOf } from '../../core/coreLibrary';
-import { lacksTempo, tempoInSight, waveInSight } from '../../folders/waves';
+import { lacksHearing, listenInSight, waveInSight } from '../../folders/waves';
 import { everyFrame } from '../../motion/spring';
+import { useSongsComing } from '../../songs/keepSong';
+import { mayNot } from '../../songs/licence';
 import { fileOfSound } from '../../store/folderStore';
 import { formatClock, formatSampleDuration } from '../../utils/audioMetadata';
 import { wavePath } from '../Nodes/drawn/pads';
 import { heardAs, type ShelfRow } from './shelf';
 
 const WAVE = { x: 0, y: 0, width: 72, height: 24 };
+/** The line in place of a wave that is not known. */
+const FLAT = `M0 11.4H${WAVE.width}V12.6H0Z`;
 /** A sound this long is judged by its middle too: a press along its wave starts there. In seconds. */
 const LONG = 10;
 
@@ -29,10 +33,12 @@ interface SoundRowProps {
     onPress: (row: ShelfRow, event: MouseEvent, part?: number) => void;
     onUse: (row: ShelfRow) => void;
     onHold: (row: ShelfRow, transfer: DataTransfer) => void;
+    /** Keep a song that is on the web. */
+    onKeep: (row: ShelfRow) => void;
 }
 
-export const SoundRow = memo(function SoundRow({ session, row, current, chosen, said, style, onPress, onUse, onHold }: SoundRowProps) {
-    const { kept, file } = row;
+export const SoundRow = memo(function SoundRow({ session, row, current, chosen, said, style, onPress, onUse, onHold, onKeep }: SoundRowProps) {
+    const { kept, file, web, licence, lacks } = row;
     const missing = kept?.blob.where === 'missing';
     const hash = missing ? undefined : kept?.blob.hash;
     const ref = useRef<HTMLDivElement>(null);
@@ -42,6 +48,8 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
     const folder = file?.folder;
     const sound = file?.sound;
     const drawn = shape !== null;
+    /** How much of a song that is being kept is here. */
+    const here = useSongsComing((coming) => (web ? coming[web.from] : undefined));
 
     // Read once it comes into sight; a file is read once it rests there, or is heard.
     useEffect(() => {
@@ -51,7 +59,7 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
             void read.then((found) => { if (found && inSight()) setShape(found); });
         });
     }, [session, hash, folder, sound, drawn, heard]);
-    useEffect(() => (folder && sound && lacksTempo(sound) ? whileInSight(ref.current!, (inSight) => void tempoInSight(folder, sound, inSight)) : undefined), [folder, sound]);
+    useEffect(() => (folder && sound && lacksHearing(sound) ? whileInSight(ref.current!, (inSight) => void listenInSight(folder, sound, inSight)) : undefined), [folder, sound]);
 
     const seconds = row.seconds ?? shape?.seconds;
     const ready = () => {
@@ -64,17 +72,19 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
         return seconds && seconds > LONG && box.width && event.clientX <= box.right ? Math.max(0, (event.clientX - box.left) / box.width) : undefined;
     };
 
-    const hint = missing ? HINTS.soundMissing : kept && inUse(kept.blob) ? { ...HINTS.librarySound, hint: placesOf(kept.blob) } : HINTS.librarySound;
+    const d = shape ? wavePath(shape.peaks, WAVE, 0, 1) : FLAT;
+    const not = licence && mayNot(licence);
+    const hint = missing ? HINTS.soundMissing : web ? HINTS.freeSong : lacks ? HINTS.songLacking : kept && inUse(kept.blob) ? { ...HINTS.librarySound, hint: placesOf(kept.blob) } : HINTS.librarySound;
     return <ListRow
         ref={ref}
         role="option"
         tabIndex={current ? 0 : -1}
         selected={chosen}
-        className={`sound-row${missing ? ' is-missing' : ''}${heard ? ' is-heard' : ''}`}
+        className={`sound-row${missing ? ' is-missing' : ''}${lacks ? ' is-lacking' : ''}${heard ? ' is-heard' : ''}`}
         style={style}
         data-sound={row.id}
         aria-label={row.artist ? `${row.name}, ${row.artist}` : row.name}
-        draggable={!missing}
+        draggable={!missing && !lacks}
         onPointerEnter={() => { if (!missing) ready(); }}
         onClick={(event) => onPress(row, event, partOf(event))}
         onDoubleClick={() => onUse(row)}
@@ -82,16 +92,23 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
     >
         {/* On the wave only: a bubble under the whole row would cover the next one as the keys walk along. */}
         <Hint {...hint} describe={false}><span ref={wave} className="sound-row__wave"><svg viewBox={`0 0 ${WAVE.width} ${WAVE.height}`} width={WAVE.width} height={WAVE.height} aria-hidden="true">
-            {shape ? <path d={wavePath(shape.peaks, WAVE, 0, 1)} /> : !missing && <path d={`M0 11.4H${WAVE.width}V12.6H0Z`} />}
-            {shape && heard && <HeardPart d={wavePath(shape.peaks, WAVE, 0, 1)} />}
+            {!missing && <path d={d} />}
+            {here !== undefined && <path className="sound-row__heard" d={FLAT} style={{ clipPath: `inset(0 ${(1 - here) * 100}% 0 0)` }} />}
+            {(shape || web) && heard && here === undefined && <HeardPart d={d} />}
         </svg></span></Hint>
-        <span className="sound-row__name">{row.name}{row.artist && <span className="sound-row__artist">{row.artist}</span>}</span>
+        {row.artist || web
+            ? <span className="sound-row__name is-two"><span className="sound-row__title">{row.name}</span><span className="sound-row__under"><span className="sound-row__by">{row.artist}</span>{not && <span className="sound-row__not">{not}</span>}</span></span>
+            : <span className="sound-row__name">{row.name}</span>}
         {said
             ? <span className="sound-row__said" role="status">{said}</span>
             : missing ? <span className="sound-row__said"><IconWarning size={14} /></span>
                 : <>
+                    {lacks?.times && <span className="sound-row__tempo" aria-label={`Heard ${lacks.times} times`}>{lacks.times}×</span>}
+                    {web && web.grade !== 'MP3' && <span className="sound-row__tempo">{web.grade}</span>}
                     {row.bpm && <span className="sound-row__tempo" aria-label={`${Math.round(row.bpm)} BPM`}>{Math.round(row.bpm)}</span>}
+                    {row.key && <span className="sound-row__key">{row.key}</span>}
                     <span className="sound-row__length">{seconds ? (seconds < 60 ? formatSampleDuration(seconds) : formatClock(seconds)) : null}</span>
+                    {web && <IconButton className="sound-row__keep" tabIndex={-1} label={`Keep ${row.name}`} hint={HINTS.freeSongKeep} disabled={here !== undefined} icon={<IconDownload size={15} />} onClick={(event) => { event.stopPropagation(); onKeep(row); }} onDoubleClick={(event) => event.stopPropagation()} />}
                 </>}
     </ListRow>;
 });

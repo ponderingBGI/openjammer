@@ -20,6 +20,7 @@ import { unboundTracks } from '../song/trackBinding';
 import type { Arrangement, ArrangementClip, AudioSource } from '../song/types';
 import type { TakenNote } from '../song/takenNotes';
 import type { TempoMap } from '../core/wire';
+import { isKeptFree } from '../core/keptFree';
 import { framesPerTick, playedTo } from '../song/loopTempo';
 import { logger } from '../utils/log';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb, type TransportSnapshot } from './historyStore';
@@ -904,6 +905,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         },
 
         mintId: (prefix) => {
+            while (isKeptFree(`${prefix}-${idCounter}`)) idCounter++;
             const id = `${prefix}-${idCounter++}`;
             const arrangement = get().arrangement;
             if (previewBase) previewBase = { ...previewBase, idCounter };

@@ -46,7 +46,8 @@ test('one button records round after round, and shows that it does, until it is 
     await expect(tape(page)).toHaveClass(/is-recording/);
     await expect(press).toHaveAttribute('aria-pressed', 'true');
     // What comes in is drawn as it comes.
-    await expect.poll(() => page.locator('.loop-tape__row.is-take path').getAttribute('d')).toMatch(/\d/);
+    // It grows along the loop as it goes.
+    await expect.poll(async () => (await page.locator('.loop-tape__row.is-take path').getAttribute('d'))?.split('M').length ?? 0).toBeGreaterThan(8);
     // The loop is a second long: it goes on with a layer, and another.
     await state(page, '4');
     await expect(layer(page, 2)).toBeVisible({ timeout: 15_000 });
