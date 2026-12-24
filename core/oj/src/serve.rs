@@ -2889,6 +2889,22 @@ const EDIT_EVERY: Duration = Duration::from_millis(100);
 /// this long.
 const EDIT_SETTLES: Duration = Duration::from_millis(500);
 
+/// Whether a node's plugin has the state the patch names for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    /// It has: what it holds is that, or newer.
+    Has,
+    /// It is still to be given it, or taking it.
+    Waits,
+    /// It plays without it: its bytes are not here, or it did not take them.
+    /// What it holds is its default, or what a person made of that.
+    Without,
+}
+
+/// Why what a plugin holds is not kept when it is [`Stands::Without`].
+const WITHOUT: &str = "it plays without the state the patch names for it, \
+                       which stays until another sound is picked";
+
 /// How long a sound waits at most for what the pick before it left to be
 /// named, so that each is a step of its own.
 const LEFT_PATIENCE: Duration = Duration::from_millis(400);
@@ -2930,6 +2946,10 @@ impl Service {
                 }
                 Edited::Perhaps => {
                     self.unkept.perhaps(&edit.node, now);
+                    // It has no state to speak late of.
+                    if self.stands(&edit.node) == Stands::Without {
+                        self.picked(&edit.node);
+                    }
                     continue;
                 }
                 Edited::Sound(Err(why)) => {
@@ -3407,7 +3427,9 @@ impl Service {
         let mut result = Ok(());
         for (node, (client, since, [file, key])) in std::mem::take(&mut self.to_load) {
             let running = self.stage.player.sandbox.plugins.running(&node).is_ok();
-            if only.is_some_and(|only| only != node) || (running && !self.has_its_state(&node)) {
+            // While the patch does not play as it is written, nothing comes.
+            let waits = running && !self.broken && self.stands(&node) == Stands::Waits;
+            if only.is_some_and(|only| only != node) || waits {
                 self.to_load.insert(node, (client, since, [file, key]));
                 continue;
             }
@@ -3437,13 +3459,22 @@ impl Service {
         result
     }
 
-    /// Whether a node's plugin was given what the patch names for it, so that
-    /// what it holds is that, or newer.
-    fn has_its_state(&self, node: &str) -> bool {
-        let hash = self.given(node).named;
+    /// How a node's plugin stands to the state that the patch names for it.
+    fn stands(&self, node: &str) -> Stands {
+        let plugins = &self.stage.player.sandbox.plugins;
+        // One that something drives has what comes from there.
+        let hash = (self.given(node).named).filter(|_| self.fed(node, "state").is_none());
         let named = hash.and_then(|hash| self.store.held(&hash));
-        let coming = hash.is_some_and(|hash| self.stocking.contains(&hash));
-        !coming && (self.stage.player.sandbox.plugins).settled(node, named.as_ref())
+        let lacks = |hash: [u8; 32]| self.lacking.contains_key(&hash);
+        if !plugins.settled(node, named.as_ref()) {
+            return Stands::Waits;
+        }
+        match (hash, named) {
+            (Some(hash), None) if !lacks(hash) => Stands::Waits,
+            (Some(_), None) => Stands::Without,
+            (Some(_), Some(_)) if plugins.refused(node) => Stands::Without,
+            _ => Stands::Has,
+        }
     }
 
     /// Before a node's editor opens or it loads a sound: what its plugin
@@ -3539,10 +3570,22 @@ impl Service {
         for node in self.unkept.due(Instant::now()) {
             let given = self.given(&node);
             // What it had before, or its default, is not to take the place
-            // of what the patch names.
-            if !self.has_its_state(&node) {
-                self.unkept.holds_nothing(&node);
-                continue;
+            // of what the patch names. A sound picked since is.
+            match self.stands(&node) {
+                Stands::Has => {}
+                // The patch is in the middle of an edit, or to be mended.
+                Stands::Waits if self.owed || self.broken => {
+                    self.unkept.later(&node);
+                    continue;
+                }
+                Stands::Without if self.unkept.is_pick(&node) => {}
+                stands => {
+                    self.unkept.holds_nothing(&node);
+                    if stands == Stands::Without {
+                        self.say_not_kept(&node, WITHOUT);
+                    }
+                    continue;
+                }
             }
             // One that cannot be asked has ended, which is said on its own.
             if let Ok(instance) = self.stage.player.sandbox.plugins.ask_state(&node) {
@@ -3598,19 +3641,28 @@ impl Service {
                 if let Some(hand) = picker {
                     self.say(hand, Message::one(format!("named {node}")));
                 }
+                // It is still a pick when it is tried again.
+                if kept.is_err() {
+                    self.unkept.still_owes(&node);
+                }
             }
             match kept {
                 Ok(()) => drop(self.unkept_said.remove(&node)),
-                // Said once, not after every change.
-                Err(why) if self.unkept_said.get(&node) != Some(&why) => {
-                    self.tell_all(&format!(
-                        "problem what the plugin of {node} holds is not kept: {why}"
-                    ));
-                    self.unkept_said.insert(node, why);
-                }
-                Err(_) => {}
+                Err(why) => self.say_not_kept(&node, &why),
             }
         }
+    }
+
+    /// Say why what a node's plugin holds is not kept: once, not after every
+    /// change.
+    fn say_not_kept(&mut self, node: &str, why: &str) {
+        if self.unkept_said.get(node).is_some_and(|said| said == why) {
+            return;
+        }
+        self.tell_all(&format!(
+            "problem what the plugin of {node} holds is not kept: {why}"
+        ));
+        self.unkept_said.insert(node.to_string(), why.to_string());
     }
 
     /// What a node's plugin has been given so far: by the patch, and by the
@@ -3657,6 +3709,14 @@ impl Service {
         let Some(_turn) = turn else {
             return Ok(Some(kept));
         };
+        // The file may hold an edit that this has not heard of.
+        if kind.is_none() {
+            self.catch_up("the state was not kept")?;
+            let there = self.written(&node).is_some() && self.fed(&node, "state").is_none();
+            if !there || self.given(&node) != asked {
+                return Ok(None);
+            }
+        }
         if self.store.locate(&kept.hash).is_none() {
             self.store.put(&kept.bytes).map_err(|e| vec![e])?;
         }
@@ -6481,17 +6541,31 @@ impl Service {
     /// set the node's `state` to it with an op, which can be undone and is
     /// merged like any other.
     fn save_plugin(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
+        // What was named in the file a moment ago counts.
+        let turn = |service: &mut Service| {
+            let turn = crate::turn(&service.path)
+                .map_err(|e| vec![format!("{}: {e}", service.path.display())])?;
+            service.catch_up("the state was not kept")?;
+            Ok::<_, Vec<String>>(turn)
+        };
+        drop(turn(self)?);
         // What it holds before it was given what the patch names is not to
         // take that one's place.
-        let named = self.given(node).named;
-        let coming = named.is_some_and(|hash| self.stocking.contains(&hash));
-        let named = named.and_then(|hash| self.store.held(&hash));
-        let plugins = &self.stage.player.sandbox.plugins;
-        if plugins.instance(node).is_some() && (coming || !plugins.settled(node, named.as_ref())) {
-            return Err(vec![format!(
-                "node '{node}' is still taking its state: ask again"
-            )]);
+        if self.stage.player.sandbox.plugins.instance(node).is_some() {
+            let why = match self.stands(node) {
+                Stands::Has => None,
+                Stands::Waits => Some("is still taking its state: ask again"),
+                Stands::Without if self.unkept.is_pick(node) => None,
+                Stands::Without => Some(
+                    "plays without the state the patch names for it, which stays: \
+                     `unset` that first to keep what the plugin holds now",
+                ),
+            };
+            if let Some(why) = why {
+                return Err(vec![format!("node '{node}' {why}")]);
+            }
         }
+        let given = self.given(node);
         let bytes = self
             .stage
             .player
@@ -6501,8 +6575,12 @@ impl Service {
             .map_err(|e| vec![e])?;
         // One turn for the bytes and the op that names them, so that a
         // `blob gc` between the two cannot take the bytes away.
-        let _turn =
-            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        let _turn = turn(self)?;
+        if self.given(node) != given {
+            return Err(vec![format!(
+                "node '{node}' was given another state meanwhile: ask again"
+            )]);
+        }
         let hash = self.store.put(&bytes).map_err(|e| vec![e])?;
         let constant = Const::Blob {
             hash,

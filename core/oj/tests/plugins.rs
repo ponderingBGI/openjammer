@@ -2686,6 +2686,98 @@ fn a_sound_right_after_another_is_a_step_of_its_own() {
 }
 
 #[test]
+fn a_state_named_in_the_file_a_moment_ago_is_not_saved_over() {
+    let s = Scratch::new("state-outside");
+    s.scan();
+    let patch = gain_patch(&s, "outside.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let mut mine = Listener::join(&patch);
+    for shape in 1..=8 {
+        // Another program names a state, as `oj blob add` does, and the
+        // engine is asked to save before it has looked at the file.
+        let state = format!("ojtest1 value=0.5 shape={shape} played=0");
+        let file = s.write("a.state", &state);
+        let (ok, said) = s.oj(&["blob", "add", &patch, &file, "g.state"]);
+        assert!(ok, "{said}");
+        mine.ask("save g");
+        // Taken, or refused while the plugin takes the new one.
+        let asked = Instant::now();
+        while !served.tell(&["save", "g"]).trim_end().ends_with("ok") {
+            assert!(asked.elapsed() < Duration::from_secs(20), "never saved");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let kept = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
+        assert!(
+            kept.contains(&format!(" shape={shape} ")),
+            "{state}: {kept}"
+        );
+    }
+}
+
+#[test]
+fn a_default_never_takes_the_place_of_a_state_the_plugin_is_without() {
+    let s = Scratch::new("state-without");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    // One names bytes the plugin does not take, the other bytes that are
+    // not here.
+    let gone = format!("blob:{}:gone", "ab".repeat(32));
+    for (name, there) in [("refused", true), ("missing", false)] {
+        let without = |patch: &str, node: &str| {
+            match there {
+                true => {
+                    let file = s.write("other.state", "a state of another version");
+                    let (ok, said) = s.oj(&["blob", "add", patch, &file, &format!("{node}.state")]);
+                    assert!(ok, "{said}");
+                }
+                false => {
+                    let text = std::fs::read_to_string(patch).unwrap();
+                    std::fs::write(patch, format!("{text}set {node}.state {gone}\n")).unwrap();
+                }
+            }
+            let text = std::fs::read_to_string(patch).unwrap();
+            let line = text.lines().rfind(|l| l.contains(".state blob:"));
+            line.unwrap().to_string()
+        };
+        let last = |patch: &str| {
+            let text = std::fs::read_to_string(patch).unwrap();
+            let line = text.lines().rfind(|l| l.contains(".state blob:"));
+            line.unwrap().to_string()
+        };
+
+        let patch = gain_patch(&s, &format!("{name}.oj"), false);
+        let named = without(&patch, "g");
+        let mut served = Serving::start(&s, &patch, &[]);
+        served.wait_for("plugins", "running", patience);
+        let said = served.tell(&["save", "g"]);
+        assert!(said.contains("plays without the state"), "{name}: {said}");
+        // A knob turned in its window is kept as a value, and is no sound:
+        // what else it holds is said not to be kept.
+        let listener = Listener::join(&patch);
+        served.tell(&["editor-open", "g"]);
+        listener.until("edited g ", patience);
+        served.tell(&["editor-close", "g"]);
+        listener.until("problem what the plugin of g holds is not kept", patience);
+        served.stop();
+        assert_eq!(last(&patch), named, "{name}");
+
+        // A sound picked for it is the person's, and is kept.
+        let patch = gain_patch(&s, &format!("{name}-pick.oj"), false);
+        let named = without(&patch, "g");
+        let served = Serving::start(&s, &patch, &[]);
+        served.wait_for("plugins", "running", patience);
+        let mut mine = Listener::join(&patch);
+        mine.ask("sound g \"\" \"warm\"");
+        mine.until("op set g.state blob:", patience);
+        assert_ne!(last(&patch), named, "{name}");
+        // From then on that is what it has.
+        let said = served.tell(&["save", "g"]);
+        assert!(said.trim_end().ends_with("ok"), "{name}: {said}");
+    }
+}
+
+#[test]
 fn a_value_outside_its_range_stays_in_the_plugin_and_is_no_trouble() {
     let s = Scratch::new("editor-sound-wide");
     s.scan();
@@ -3140,8 +3232,12 @@ fn a_plugin_that_takes_long_leaves_the_rest_of_the_patch_playing() {
     assert_eq!(underruns(), before);
     // It has taken the last of them: until then there is nothing to save.
     let asked = Instant::now();
-    while !served.tell(&["save", "p"]).trim_end().ends_with("ok") {
-        assert!(asked.elapsed() < Duration::from_secs(20), "never saved");
+    loop {
+        let said = served.tell(&["save", "p"]);
+        if said.trim_end().ends_with("ok") {
+            break;
+        }
+        assert!(asked.elapsed() < Duration::from_secs(20), "{said}");
         std::thread::sleep(Duration::from_millis(100));
     }
     let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
