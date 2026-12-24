@@ -28,7 +28,7 @@
     flex-direction: column;
     align-items: flex-end;
     gap: 7px;
-    min-width: 92px;
+    min-width: 74px;
 }
 
 /* The one number on this card. Tabular so the digits do not dance while the
