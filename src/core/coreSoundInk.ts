@@ -2,7 +2,8 @@
  * What the microphones on the canvas hear goes into the ink (`song/ink.ts`):
  * each `audio.in` has an ear (`song/soundInk.ts`), which is given every sample
  * the engine heard (`tap`), so what is kept is what was sung, on the beat it
- * was sung on. What a track records itself is not kept twice.
+ * was sung on. What a track records itself is not kept twice, and neither is
+ * what two microphones hear of one input: it goes to the one that was chosen last.
  *
  * A voice comes later into the engine than the song it is sung to: by as much
  * as the song is on its way to the ear, and the voice on its way in. Both are
@@ -14,6 +15,8 @@ import { useInk } from '../song/ink';
 import { playsTrack } from '../song/beginSong';
 import { DEFAULT_PPQ as PPQ } from '../song/time';
 import { songClock, useArrangementStore } from '../store/arrangementStore';
+import { useEditingContextStore } from '../store/editingContextStore';
+import { useGraphStore } from '../store/graphStore';
 import { useCoreLive } from './coreLiveStore';
 import type { CoreSession } from './CoreSession';
 import { heardOf } from './coreSong';
@@ -98,6 +101,17 @@ function onlyMeasured(patch: CoreDoc, input: string): boolean {
     return into.length > 0 && into.every((kind) => MEASURES.has(kind));
 }
 
+/** The microphones that hear the same input as `mic`, itself too: one sound is one take. */
+function sameInput(patch: CoreDoc, mic: string): string[] {
+    const channel = (sets: ReadonlyMap<string, string>) => Number(sets.get('channel') ?? 1);
+    const hears = channel(patch.nodes.get(mic)!.sets);
+    return [...patch.nodes].flatMap(([id, { kind, sets }]) => (id === mic || (kind === INPUT_KIND && channel(sets) === hears && !Number(sets.get('mute') ?? 0) && !onlyMeasured(patch, id)) ? [id] : []));
+}
+
+/** Whether a microphone is chosen, by its card or by its lane. */
+const isChosen = (mic: string): boolean =>
+    useGraphStore.getState().selectedNodeIds.has(mic) || useEditingContextStore.getState().viewports.arrangement.selection.trackIds.some((track) => playsTrack(mic, track));
+
 /** Listens `every` so many ms. */
 export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | 'kinds' | 'tap' | 'time' | 'on'>, every = LISTENS): () => void {
     const clock = new SongClock();
@@ -105,6 +119,8 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
     /** How many frames the engine is ahead of what is heard. */
     let ahead = 0;
     let asked = -Infinity;
+    /** The microphone that was chosen last. */
+    let chosen: string | undefined;
     let gone = false;
 
     const ticksPerBeat = () => useArrangementStore.getState().arrangement?.ppq ?? PPQ;
@@ -115,7 +131,8 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
     };
 
     const begins = (node: string, hearing: Hearing, take: Take) => {
-        if (isTaken(node)) return;
+        const same = sameInput(session.patch, node);
+        if (same.some(isTaken) || (chosen !== undefined && same.includes(chosen) ? chosen : same.at(-1)) !== node) return;
         const { arrangement, playheadTick, playOriginTick, transportPending } = useArrangementStore.getState();
         const late = ahead + ((useCoreLive.getState().input?.latencyMs ?? 0) / 1000) * take.rate;
         const from = take.at + take.lead - late;
@@ -193,6 +210,7 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
         const open = session.status === 'live' && useCoreLive.getState().input !== null;
         const mics = open ? [...session.patch.nodes].filter(([id, node]) => node.kind === INPUT_KIND && !onlyMeasured(session.patch, id)).map(([id]) => id) : [];
         for (const node of [...hearings.keys()]) if (!mics.includes(node) || hearings.get(node)!.ref !== heardOf(session.patch, node)) quit(node);
+        chosen = mics.find(isChosen) ?? chosen;
         if (!mics.length) return;
         for (const node of mics) if (!hearings.has(node)) hearings.set(node, { ref: heardOf(session.patch, node), ear: null, seen: 0, busy: false });
         if (performance.now() - asked > ASKS) {
