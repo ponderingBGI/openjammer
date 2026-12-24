@@ -463,7 +463,7 @@ async function fakeMidi(page: import('@playwright/test').Page) {
     await page.addInitScript(() => {
         type Input = { name: string; state: string; onmidimessage: null | ((event: { data: Uint8Array }) => void) };
         const inputs = new Map<string, Input>();
-        const access = { inputs, onstatechange: null as null | (() => void) };
+        const access = { inputs, outputs: new Map(), onstatechange: null as null | (() => void) };
         Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
         const query = navigator.permissions.query.bind(navigator.permissions);
         navigator.permissions.query = async (asked) => ((asked.name as string) === 'midi' ? { state: 'granted' } as PermissionStatus : query(asked));
@@ -637,7 +637,7 @@ test('the page asks for MIDI only on a click, and then the device takes the midi
         Object.defineProperty(navigator, 'requestMIDIAccess', {
             value: async () => {
                 target.__midiAsked++;
-                return { inputs: new Map([['1', input]]), onstatechange: null };
+                return { inputs: new Map([['1', input]]), outputs: new Map(), onstatechange: null };
             },
         });
     });

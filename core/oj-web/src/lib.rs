@@ -35,6 +35,7 @@
 //! | `run <sample rate> sound`, `run <sample rate> pictures` | the same, but this engine runs only the clocks that carry no picture, or only those that do: a page has one of each, see [`Half`] |
 //! | `parts` | `ok` when the patch has pictures for another engine to make |
 //! | `leave <hash>` | `ok` when only the engine of the pictures reads this blob: its bytes are not asked for here |
+//! | `machines` with a name on each line of its body | the MIDI outputs of the computer, which `midi.out` nodes play ([`oj_sent`]) |
 //! | `photo` | the bytes of a photo file the page is to decode, at [`oj_bytes`]; none when there is none |
 //! | `cameras` | `camera <node> live=<0\|1> side=<pixels> from=<name>` for each `video.in` node: what it wants of the page's cameras |
 //! | `camera <node> <width> <height>` with the pixels as its body, `camera <node> said` with words | a frame for that node, and what comes in or why nothing does |
@@ -675,6 +676,10 @@ impl Session {
                 Some((k, at)) => Ok(vec![format!("holds {k} {at} {}", self.stage.sample_rate())]),
                 None => Err(vec![format!("node '{node}' holds no sound")]),
             },
+            ["machines"] if !layout => {
+                self.stage.machines(body.lines());
+                Ok(Vec::new())
+            }
             ["cameras"] if !layout => {
                 self.settle();
                 Ok(self.stage.cameras())
@@ -1371,7 +1376,16 @@ pub extern "C" fn oj_made() -> *const u8 {
     message(Stage::made)
 }
 
-/// How many bytes the last [`oj_asks`], [`oj_gives`] or [`oj_made`] said.
+/// What the `midi.out` nodes said in the last block, for the page to send to
+/// synthesizers and drum machines: a line `<frame> <bytes in hex> <port>` for
+/// each message. See [`Stage::sent`].
+#[no_mangle]
+pub extern "C" fn oj_sent() -> *const u8 {
+    message(Stage::sent)
+}
+
+/// How many bytes the last [`oj_asks`], [`oj_gives`], [`oj_made`] or
+/// [`oj_sent`] said.
 #[no_mangle]
 pub extern "C" fn oj_message_len() -> usize {
     MESSAGE.with(std::cell::Cell::get)
@@ -1602,6 +1616,40 @@ mod tests {
         assert!(s.say("note k on 200", 0).ends_with("refused"));
         // Playing is not editing: the patch is as it was.
         assert!(!s.say("patch", 0).contains("note"));
+    }
+
+    #[test]
+    fn what_a_midi_out_is_given_is_handed_to_the_page_for_the_machine_it_names() {
+        let mut s = Session::new();
+        for manifest in [
+            include_str!("../../oj/host/keys.in/kind.oj"),
+            include_str!("../../oj/host/midi.out/kind.oj"),
+            "kind audio.out\nin audio stream",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        }
+        let patch = "node k keys.in\nnode synth midi.out name=\"Minilogue\" channel=3 program=5\n\
+                     node out audio.out\nwire k.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        let sent = |s: &mut Session| {
+            block(s);
+            String::from_utf8(s.stage.sent().to_vec()).unwrap()
+        };
+        // It is not plugged in yet.
+        assert_eq!(s.say("note k on 60 1", 0), "ok");
+        assert_eq!(sent(&mut s), "");
+        assert_eq!(s.say("note k off 60", 0), "ok");
+        assert_eq!(sent(&mut s), "");
+        assert_eq!(s.say("machines\nLoop\nMinilogue MIDI 2", 0), "ok");
+        // The sound it was set to first, then what is played.
+        assert_eq!(s.say("note k on 60 1", 0), "ok");
+        let to = "Minilogue MIDI 2";
+        assert_eq!(sent(&mut s), format!("0 c204 {to}\n0 923c7f {to}\n"));
+        assert_eq!(sent(&mut s), "");
+        // Its card goes while a key is down: the key is let go.
+        assert!(s.say("del synth", 0).ends_with("ok"));
+        assert_eq!(sent(&mut s), format!("0 823c00 {to}\n"));
     }
 
     #[test]

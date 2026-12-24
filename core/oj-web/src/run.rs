@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 mod arriving;
 #[path = "camera.rs"]
 mod camera;
+#[path = "machines.rs"]
+mod machines;
 #[path = "pasts.rs"]
 mod pasts;
 #[path = "photo.rs"]
@@ -150,6 +152,8 @@ enum Target {
     /// `keys.in` or `midi.in`: gives the notes the page plays to it, as on
     /// the `oj` host (`note`).
     Notes(oj_notes::Source),
+    /// `midi.out`: what it is given goes to a machine, through the page.
+    Machine,
     /// `timeline.track`: plays a track of the song, as on the `oj` host;
     /// whether its `notes` output leads anywhere.
     Track(bool),
@@ -330,6 +334,8 @@ pub struct Stage {
     recorders: recorder::Recorders,
     /// What each `audio.out` node played last.
     pasts: pasts::Pasts,
+    /// What its `midi.out` nodes say, for the page to send.
+    machines: machines::Machines,
     /// Sound its nodes made, for the page to take away and keep.
     pieces: pieces::Pieces,
 }
@@ -642,6 +648,7 @@ impl Stage {
                 // and the browser's MIDI devices passed on by the page.
                 ("keys.in", _) => Target::Notes(oj_notes::Source::Keys),
                 ("midi.in", _) => Target::Notes(oj_notes::Source::Midi),
+                (machines::KIND, _) => Target::Machine,
                 ("ctl.transport", _) => Target::Transport,
                 (player::PLAYER, _) => Target::Player,
                 // Whether its notes lead anywhere is known below.
@@ -731,6 +738,7 @@ impl Stage {
         self.timeline.prepare(&followed);
         self.prepare_pasts(&program);
         self.prepare_recorders(&program);
+        self.prepare_machines(&program);
         let lanes = self.timeline.lanes();
         // What a hand or a lane gives the pictures comes with their numbers.
         if self.half != Half::Pictures {
@@ -1094,6 +1102,11 @@ impl Stage {
             Target::Notes(source) => {
                 let node = self.names[step.node as usize].as_str();
                 self.notes.run(node, source, step, io);
+                return false;
+            }
+            Target::Machine => {
+                let node = self.names[step.node as usize].as_str();
+                self.machines.outbox.run(node, step, io);
                 return false;
             }
             Target::Track(connected) => {

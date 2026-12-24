@@ -37,6 +37,7 @@ import { insidesOf, setRenderSource } from './webRender';
 import { ShippedSounds } from './shippedSounds';
 import { soundIs, useSoundsComing } from './soundsComing';
 import { engineKinds, soundDecoder } from './webDecode';
+import { WebMachines } from './webMachines';
 import { MadeSounds } from './webMade';
 import { WebPictures } from './webPictures';
 import { WebInputs } from './webInputs';
@@ -46,6 +47,7 @@ import { SongReader } from './webWaves';
 import { unquoteDevice } from '../coreLive';
 import type { WebKind } from './webEngine';
 import type { Kind } from '../protocol';
+import { useDevices } from '../../midi/deviceStore';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 
 /** The patch a page's first project starts with, and that project's name. */
@@ -206,6 +208,11 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     const made = new MadeSounds(async ({ bytes, ...sound }) => {
         node.port.postMessage({ type: 'kept', ...sound, hash: await desk.make(bytes) });
     });
+    // What it plays on synthesizers and drum machines goes out through the browser's MIDI.
+    const machines = new WebMachines(context);
+    const tellMachines = () => node.port.postMessage({ type: 'machines', names: useDevices.getState().outputs });
+    const letGo = () => machines.letGo();
+    window.addEventListener('pagehide', letGo);
     // The patch's pictures are made in a worker of their own, once it has any.
     const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
     pictures.named = (names) => node.port.postMessage({ type: 'videos', names });
@@ -257,6 +264,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     const stop = (why: string) => {
         if (stopped !== null) return;
         stopped = why;
+        letGo();
         for (const [id, resolve] of answers) resolve({ type: 'failed', ask: id, why });
         answers.clear();
         endEngine(why);
@@ -316,6 +324,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                 void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', own: said.own ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
             } else if (said.type === 'made' && said.piece) {
                 made.take(said.piece);
+            } else if (said.type === 'sent' && said.said && said.at !== undefined) {
+                machines.play(said.at, said.said);
             } else if (said.type === 'lacking' && said.hashes) {
                 void give(said.hashes);
             } else if (said.type === 'pictures') {
@@ -361,6 +371,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     const tell = () => {
         const running = context.state === 'running';
         if (running) acted = true;
+        // Nothing would let go of its keys while the page is silent.
+        else letGo();
         node.port.postMessage({ type: 'sound', running, latencyMs: latencyMs() });
         // The page's own sound: an update must not reload a page that plays (`PwaUpdatePrompt`).
         useWebProject.setState({ sounding: running });
@@ -372,6 +384,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     const unwatch = watchDelay(context, () => told, tell);
 
     const problems = await booted;
+    tellMachines();
+    const unplugged = useDevices.subscribe((now, before) => { if (now.outputs !== before.outputs) tellMachines(); });
     // A render is made of what the page plays, in a worker of its own.
     setRenderSource({
         engine: engineBytes,
@@ -406,6 +420,9 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         acted: () => acted,
         close() {
             window.removeEventListener('pagehide', spill);
+            window.removeEventListener('pagehide', letGo);
+            unplugged();
+            letGo();
             window.removeEventListener('storage', addonsElsewhere);
             keeper?.stop();
             unlisten();
@@ -476,6 +493,8 @@ interface Said {
     context?: BlobContext;
     hashes?: string[];
     piece?: Uint8Array;
+    at?: number;
+    said?: Uint8Array;
     lacking?: string[];
     sounds?: string[];
     songs?: string[];

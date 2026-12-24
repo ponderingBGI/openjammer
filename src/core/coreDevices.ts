@@ -25,6 +25,7 @@ import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPort
 import { deviceKey, faceFor, followButtons, heldButton, heldDial, heldIsJoined, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
 import { followGamepads } from '../midi/gamepads';
 import { drawnSize, touched, type Sent } from '../midi/learn';
+import { openWebMidi, pluggedIn, webMidi } from '../midi/webMidi';
 import { knobTurned } from '../song/turns';
 import { logger } from '../utils/log';
 import { stepBackForCards } from '../utils/stepBack';
@@ -54,41 +55,6 @@ const TOGETHER_MS = 250;
 const RESTS_MS = 900;
 /** How long after a knob's last word what it gives is still its hand's: less than the engine leaves its dial to it (`HOLDS` in `oj-timeline`'s `host.rs`). */
 const HAND_MS = 400;
-interface Access {
-    inputs: Map<string, { name: string | null; state?: string; onmidimessage: ((event: { data: Uint8Array | null }) => void) | null }>;
-    onstatechange: ((event: unknown) => void) | null;
-}
-
-/** The browser's MIDI, once it was allowed: one for the page, whatever is attached to it. */
-let access: Access | null = null;
-/** Whether it was given without a person being asked: its devices were there before. */
-let quiet = false;
-
-/**
- * Ask the browser for its MIDI devices. Quiet where it was allowed before;
- * with `ask` false nothing is asked that a person would have to answer.
- */
-export async function openWebMidi(ask = true): Promise<void> {
-    if (access) return;
-    const request = (navigator as Navigator & { requestMIDIAccess?: () => Promise<unknown> }).requestMIDIAccess;
-    if (!request) {
-        useDevices.setState({ access: 'none' });
-        return;
-    }
-    if (!ask) {
-        const allowed = await navigator.permissions?.query({ name: 'midi' as PermissionName }).then((status) => status.state === 'granted', () => false);
-        if (!allowed) return;
-    }
-    try {
-        access = (await request.call(navigator)) as Access;
-    } catch (error) {
-        log.info(`the browser did not give its MIDI devices: ${error instanceof Error ? error.message : String(error)}`);
-        useDevices.setState({ access: 'refused' });
-        return;
-    }
-    quiet = !ask;
-    useDevices.setState({ access: 'on' });
-}
 
 /** The control at an output of `node` was turned: the song hears of it, for the dials its cables lead to. */
 function tellTurned(binding: CoreGraphBinding, node: string, output: string, value: number, before: number): void {
@@ -455,40 +421,43 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     if (web) {
         let known = new Set<string>();
         const listen = () => {
+            const access = webMidi()?.access;
             if (!access) return;
-            const now = new Set<string>();
             for (const input of access.inputs.values()) {
-                if (input.state === 'disconnected' || !input.name) continue;
-                const name = input.name;
-                now.add(name);
+                const { name, state } = input;
+                if (state === 'disconnected' || !name) continue;
                 input.onmidimessage = (event) => {
                     if (event.data) heardFrom(name, [...event.data]);
                 };
             }
+            const now = new Set(pluggedIn(access.inputs));
             // Those there when MIDI was allowed by a press arrive too: the press asked for them.
             for (const name of now) if (!known.has(name)) came(name);
             for (const name of known) if (!now.has(name)) went(name);
             known = now;
+            useDevices.setState({ outputs: pluggedIn(access.outputs) });
         };
         const start = (before: boolean) => {
+            const access = webMidi()?.access;
             if (!access) return;
             // Devices that were here before this patch opened wait for a hand; a person who was asked for them wants them now.
             if (before) {
-                known = new Set([...access.inputs.values()].flatMap(({ name, state }) => (name && state !== 'disconnected' ? [name] : [])));
+                known = new Set(pluggedIn(access.inputs));
                 setHere([...known]);
             } else asked = true;
             access.onstatechange = () => listen();
             listen();
         };
         const onAccess = useDevices.subscribe((state, before) => {
-            if (state.access === 'on' && before.access !== 'on') start(quiet);
+            if (state.access === 'on' && before.access !== 'on') start(webMidi()?.quiet ?? true);
         });
         offs.push(onAccess, () => {
+            const access = webMidi()?.access;
             if (!access) return;
             access.onstatechange = null;
             for (const input of access.inputs.values()) input.onmidimessage = null;
         });
-        if (access) start(true);
+        if (webMidi()) start(true);
         else void openWebMidi(false);
     } else {
         useDevices.setState({ access: 'engine' });

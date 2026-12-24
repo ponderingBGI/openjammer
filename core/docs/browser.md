@@ -174,6 +174,10 @@ A node of the engine that makes a sound to be kept, such as a take of an `audio.
 
 In the app the worklet posts each piece as `{ type: 'made', piece }`. `src/core/web/webMade.ts` joins them, `BlobDesk.make` keeps the file, and the worklet is told `{ type: 'kept', node, hash, seconds }`: the engine hears `made`, and every client `recorded <node> blob:<hash>:<name>.wav <seconds>`, as from `oj serve`.
 
+## Machines played from a page
+
+The page opens the MIDI outputs and says their names (`machines`, a name on each line of the body). After each block `oj_sent()` holds what the `midi.out` nodes said in it, `oj_message_len()` bytes: a line `<frame> <bytes in hex> <port>` for each message, in order. In the app the worklet posts it with the time its block began, and `src/core/web/webMachines.ts` gives each message to the browser with the time its frame is heard. A render says nothing.
+
 ## Pictures beside the sound
 
 A picture takes longer to make than a block of sound lasts, so neither `oj serve` nor a page makes one where the sound is made.

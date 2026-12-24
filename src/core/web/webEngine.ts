@@ -34,6 +34,7 @@ export interface OjWebExports {
     oj_gives(): number;
     oj_take(): void;
     oj_made(): number;
+    oj_sent(): number;
     oj_message_len(): number;
 }
 
@@ -385,6 +386,11 @@ export class WebEngine {
         return this.takeOn();
     }
 
+    /** What `midi.out` nodes said in the last block, a line `<frame> <bytes in hex> <port>` for each message, or null. */
+    sent(): Uint8Array<ArrayBuffer> | null {
+        return this.message(this.wasm.oj_sent());
+    }
+
     /** The sounds being handed over, one after another, and whether the last block's piece of one went. */
     private readonly takings: Taking[] = [];
     private taken = 0;
@@ -691,6 +697,7 @@ export interface RunsBlocks {
     pixels(): Uint8Array;
     asks(): Uint8Array<ArrayBuffer> | null;
     made(): Uint8Array<ArrayBuffer> | null;
+    sent(): Uint8Array<ArrayBuffer> | null;
     takeSound(node: string, number: number): string;
     take(given: Uint8Array): void;
     block(frames: number, input?: readonly Float32Array[]): Heard;
@@ -768,6 +775,11 @@ export class GuardedEngine implements Required<Engine> {
     /** The next piece of sound a node handed over, or null. */
     made(): Uint8Array<ArrayBuffer> | null {
         return this.message(() => this.engine.made());
+    }
+
+    /** What `midi.out` nodes said in the last block, or null. */
+    sent(): Uint8Array<ArrayBuffer> | null {
+        return this.message(() => this.engine.sent());
     }
 
     private message(ask: () => Uint8Array<ArrayBuffer> | null): Uint8Array<ArrayBuffer> | null {

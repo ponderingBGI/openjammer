@@ -26,8 +26,6 @@ const ROOM: usize = 1024;
 pub struct Said {
     /// The frame of the block it belongs to.
     pub frame: u32,
-    /// Counted up, so that messages of one frame stay in order.
-    pub nth: u32,
     /// The machine, by the name of its port.
     pub to: Arc<str>,
     /// The message; `len` of its bytes count.
@@ -113,21 +111,21 @@ impl Default for Speaker {
 #[derive(Default)]
 struct Pile {
     said: Vec<Said>,
-    nth: u32,
 }
 
 impl Pile {
     fn say(&mut self, to: &Arc<str>, frame: u32, bytes: [u8; 3]) {
         // A program change and the pressure of a channel have two bytes.
         let len = if matches!(bytes[0] >> 4, 0xc | 0xd) { 2 } else { 3 };
-        self.said.push(Said {
+        let said = Said {
             frame,
-            nth: self.nth,
             to: to.clone(),
             bytes,
             len,
-        });
-        self.nth = self.nth.wrapping_add(1);
+        };
+        // Those of one frame stay in the order they were said.
+        let before = self.said.iter().rposition(|other| other.frame <= frame);
+        self.said.insert(before.map_or(0, |n| n + 1), said);
     }
 }
 
@@ -262,10 +260,7 @@ impl Outbox {
 
     /// What was said since this was last emptied, in the order it is sent.
     pub fn said(&mut self) -> &mut Vec<Said> {
-        self.pile.nth = 0;
-        let said = &mut self.pile.said;
-        said.sort_unstable_by_key(|said| (said.frame, said.nth));
-        said
+        &mut self.pile.said
     }
 
     /// One block of the node: `notes`, `name`, `channel`, `program`, `map`,
