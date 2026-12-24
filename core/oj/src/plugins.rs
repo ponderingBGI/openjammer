@@ -2299,18 +2299,19 @@ impl Hosts {
         for (node, kind, plugin, spec) in nodes {
             keep.insert(node.clone());
             let at = |name: &str| spec.ins.iter().position(|p| p.name == name);
+            let params = (plugin.params.first())
+                .and_then(|(name, _)| at(name))
+                .unwrap_or(spec.ins.len());
             let ports = Ports {
                 audio: at("audio").filter(|_| plugin.main_in > 0),
                 notes: at("notes").filter(|_| plugin.notes),
                 state: at("state").unwrap_or(0),
                 ramp: at("ramp"),
                 more: at("more"),
-                song: SONG.map(|(port, ..)| at(port)),
-                params: plugin
-                    .params
-                    .first()
-                    .and_then(|(name, _)| at(name))
-                    .unwrap_or(spec.ins.len()),
+                // A kind from before some of these can have a parameter of
+                // that name, among the parameters.
+                song: SONG.map(|(port, ..)| at(port).filter(|i| *i < params)),
+                params,
                 made: (spec.outs.iter())
                     .position(|p| p.name == "notes")
                     .filter(|_| plugin.gives_notes),
@@ -3789,6 +3790,30 @@ mod tests {
         assert_eq!(kept.file, None);
         assert!(parse_probe("plugin\tx", Path::new("/x")).is_err());
         assert!(parse_probe("", Path::new("/x")).is_err(), "no end line");
+    }
+
+    #[test]
+    fn a_parameter_named_like_the_song_is_not_taken_for_it() {
+        let text = "plugin\tcom.acme.verb\tVerb\tAcme\t0\t2\t2\t4\t2\t0\taudio-effect\n\
+                    param\t0\t7\t32\t0\t1\t0.5\t\tUnit\n\
+                    end\n";
+        let found = parse_probe(text, Path::new("/x/verb.clap")).unwrap();
+        let (now, mut plugin) = manifest(&found[0], None);
+        // As it was made before plugins were told of the meter.
+        let before: String = (now.split_inclusive('\n'))
+            .filter(|line| !line.contains(" song_unit "))
+            .collect::<String>()
+            .replace(" unit ", " song_unit ");
+        plugin.params[0].0 = "song_unit".to_string();
+        plugin.file = None;
+        let spec = oj_core::parse_kind(&before).unwrap();
+        assert_eq!(spec.ins.last().unwrap().name, "song_unit");
+        let mut hosts = Hosts::new(64);
+        hosts.prepare(&[("p".to_string(), spec.id.clone(), plugin, &spec)]);
+        let ports = &hosts.nodes["p"].ports;
+        assert_eq!(ports.params, spec.ins.len() - 1);
+        assert_eq!(ports.song.iter().filter(|at| at.is_some()).count(), 6);
+        assert_eq!(ports.song[6], None);
     }
 
     #[test]
