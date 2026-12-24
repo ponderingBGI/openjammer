@@ -2,7 +2,8 @@
  * What the microphones on the canvas hear goes into the ink (`song/ink.ts`):
  * each `audio.in` has an ear (`song/soundInk.ts`), which is given every sample
  * the engine heard (`tap`), so what is kept is what was sung, on the beat it
- * was sung on. What a track records itself is not kept twice, and neither is
+ * was sung on. What a track records itself is not kept twice (in a page it
+ * records none: a take there is this ink, `playInk.ts`), and neither is
  * what two microphones hear of one input: it goes to the one that was chosen last.
  *
  * A voice comes later into the engine than the song it is sung to: by as much
@@ -18,6 +19,7 @@ import { tempoNow, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useGraphStore } from '../store/graphStore';
 import { useCoreLive } from './coreLiveStore';
+import { inWebCore } from './coreSwitch';
 import type { CoreSession } from './CoreSession';
 import { heardOf } from './coreSong';
 import { goesIntoLoop } from './looperTakes';
@@ -32,6 +34,8 @@ const LISTENS = 50;
 const ASKS = 1000;
 /** As far as this from where the song would have gone on to, in seconds, it is another pass of a loop, or somewhere else. */
 const LOST = 0.4;
+/** Nearer than this to an edge of the punch, in beats, it is on it. */
+const NEAR = 0.001;
 /** The song has begun this soon after Play, in seconds, also where something is kept for it first. */
 const BEGUN = 2;
 
@@ -86,8 +90,8 @@ interface Hearing {
     /** The frame to ask for next. */
     next?: number;
     ear: Ear | null;
-    /** Its phrase in the ink, by how many frames it came in late, and whether it goes on from the one before without a gap. */
-    phrase?: { id: number; take: Take; late: number; goesOn: boolean };
+    /** Its phrase in the ink, by how many frames it came in late, whether the song rolled as it began, and whether it goes on from the one before without a gap. */
+    phrase?: { id: number; take: Take; late: number; rolling: boolean; goesOn: boolean };
     /** The frame the last phrase ended at. */
     ended?: number;
     /** Until where the place in the song was looked at. */
@@ -124,29 +128,45 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
     let gone = false;
 
     const ticksPerBeat = () => useArrangementStore.getState().arrangement?.ppq ?? PPQ;
-    /** Whether the engine records this microphone into its track. */
-    const isTaken = (node: string) => {
+    /** Where a take of what is sung begins and ends inside the song, in beats. */
+    const punch = (): number[] => {
+        const { isRecording, punchEnabled, arrangement } = useArrangementStore.getState();
+        const range = isRecording && punchEnabled ? arrangement?.locations?.find(({ kind }) => kind === 'punch') : undefined;
+        return range?.endTick === undefined ? [] : [range.startTick / ticksPerBeat(), range.endTick / ticksPerBeat()];
+    };
+    /** Whether the engine records this microphone into its track. A page's engine records no sound. */
+    const isTaken = (node: string) => !inWebCore() && isArmed(node);
+    const isArmed = (node: string) => {
         const { isRecording, armedTrackIds } = useArrangementStore.getState();
         return isRecording && armedTrackIds.some((track) => playsTrack(node, track));
     };
+    /** How many frames later than the song it is sung to a voice comes into the engine. */
+    const lateness = (rate: number) => ahead + ((useCoreLive.getState().input?.latencyMs ?? 0) / 1000) * rate;
 
     const begins = (node: string, hearing: Hearing, take: Take) => {
         const same = sameInput(session.patch, node);
-        if (same.some(isTaken) || (chosen !== undefined && same.includes(chosen) ? chosen : same.at(-1)) !== node) return;
+        if (same.some(isTaken) || (same.find(isArmed) ?? (chosen !== undefined && same.includes(chosen) ? chosen : same.at(-1))) !== node) return;
         const { playheadTick, playOriginTick, transportPending } = useArrangementStore.getState();
-        const late = ahead + ((useCoreLive.getState().input?.latencyMs ?? 0) / 1000) * take.rate;
-        const from = take.at + take.lead - late;
-        const beats = clock.at(from, take.rate);
+        const late = lateness(take.rate);
+        let from = take.at + take.lead - late;
+        const goesOn = hearing.ended === take.at + take.lead;
+        let beats = clock.at(from, take.rate);
+        if (beats !== null && beats < 0) {
+            // Sung before the song's start: it begins there on its beat, and what came before is in its lead.
+            const early = Math.round(((-beats * 60) / clock.bpm) * take.rate);
+            take.lead += early;
+            from += early;
+            beats = 0;
+        }
         const ppq = ticksPerBeat();
         const place = {
             rolling: beats !== null,
-            // What was sung just before the song's start is on it.
-            tick: beats === null ? (transportPending === 'seek' ? playOriginTick : playheadTick) : Math.max(0, beats * ppq),
+            tick: beats === null ? (transportPending === 'seek' ? playOriginTick : playheadTick) : beats * ppq,
             ticksPerMs: ((tempoNow() ?? 120) * ppq) / 60000,
             looped: goesIntoLoop(session, node) || undefined,
         };
         useInk.getState().sound(node, take, performance.now(), place);
-        hearing.phrase = { id: useInk.getState().phrases.at(-1)!.id, take, late, goesOn: hearing.ended === take.at + take.lead };
+        hearing.phrase = { id: useInk.getState().phrases.at(-1)!.id, take, late, rolling: beats !== null, goesOn };
         hearing.seen = from;
     };
     const told = (node: string, hearing: Hearing, take: Take) => {
@@ -160,16 +180,30 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
         }
     };
 
+    /** In a page a take is what the ear hears of it: all of it, from where the song is recorded on, or from the punch, to where that ends. */
+    const record = (node: string, { ear }: Hearing, rate: number) => {
+        if (!inWebCore() || !ear) return;
+        const { recordStartTick } = useArrangementStore.getState();
+        const late = lateness(rate);
+        const beats = isArmed(node) ? clock.at(ear.next - late, rate) : null;
+        if (beats === null) return ear.rest(ear.next);
+        const [from, to] = punch();
+        const since = (beat: number) => Math.round(ear.next - ((beats - beat) * 60 * rate) / clock.bpm);
+        if (to !== undefined && beats >= to) ear.rest(since(to));
+        else if (from === undefined || beats >= from) ear.record(since(from ?? Math.min(beats, (recordStartTick ?? 0) / ticksPerBeat())));
+    };
     /** Where the song went elsewhere under a phrase, or began to play, the phrase ends and the next begins. One that rings on after the stop is still the same. */
     const follow = (hearing: Hearing) => {
         const { phrase, ear } = hearing;
         if (!phrase || !ear || ear.take !== phrase.take) return;
         const { rate } = phrase.take;
         const to = ear.next - phrase.late;
-        const was = clock.at(hearing.seen, rate);
+        // What began before the song did ends where that begins, also where it is told only later how near that was.
+        const was = phrase.rolling ? clock.at(hearing.seen, rate) : null;
+        const edges = punch();
         const turned = (frame: number) => {
             const beats = clock.at(frame, rate);
-            return beats !== null && (was === null || Math.abs(((beats - was) * 60) / clock.bpm - (frame - hearing.seen) / rate) > LOST);
+            return beats !== null && (was === null || edges.some((edge) => was < edge - NEAR && beats >= edge) || Math.abs(((beats - was) * 60) / clock.bpm - (frame - hearing.seen) / rate) > LOST);
         };
         if (!turned(to)) {
             hearing.seen = Math.max(hearing.seen, to - LOST * rate);
@@ -182,8 +216,8 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             else before = middle;
         }
         // Sung on over Play: what came before was kept with the press, and this is only what it took
-        // the song to begin. It stays in the lead of what comes now.
-        if (was === null && phrase.goesOn && phrase.take.seconds < BEGUN) useInk.getState().wipe(phrase.id);
+        // the song to begin; in a count-in, it is a breath or a pickup. It stays in the lead of what comes now.
+        if (was === null && (phrase.goesOn || useArrangementStore.getState().isRecording) && phrase.take.seconds < BEGUN) useInk.getState().wipe(phrase.id);
         ear.cut(Math.round(after + phrase.late));
     };
 
@@ -198,6 +232,7 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             if (!piece.samples.length) return;
             hearing.ear ??= new Ear(piece.rate, piece.channels, (take) => told(node, hearing, take));
             hearing.ear.hear(piece.frame, piece.samples);
+            record(node, hearing, piece.rate);
             follow(hearing);
         } finally {
             hearing.busy = false;

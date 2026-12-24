@@ -1,13 +1,14 @@
 /** What a hand does to the song all the time, by its name: typed or said, it is done at once and nobody is asked. */
 
 import { coreParts } from '../../core/coreParts';
+import { backwards, toFullLevel } from '../../core/workOnSounds';
 import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong, laneOf } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
 import { carryPart, chosenClips, chosenSounds, chosenTracks, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
 import { playedOn, useInk } from '../../song/ink';
-import { addMarker, deleteTime, duplicateClips } from '../../song/ops';
+import { addMarker, deleteTime, moveTime } from '../../song/ops';
 import { fadedOut } from '../../song/fadeOut';
 import { goBySections, goTo, plainName, sectionMeant, sectionNamed, stayHere, stayIn, staying } from '../../song/goTo';
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
@@ -38,7 +39,7 @@ import { useUiViewStore } from '../../store/uiViewStore';
 import { cardsTaking, endTakes } from './cardCommands';
 import { endMidiLearn, midiLearn } from './midiLearn';
 import { openAsk } from './openAsk';
-import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
+import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, reverseTunes, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
 
 const song = () => useArrangementStore.getState();
 /** Something to loop: a song, or what was just played. */
@@ -64,16 +65,17 @@ const barNow = () => tickToBarBeat(timebase(song().arrangement ?? { tempoBpm: bp
 /** The clips of the song itself, without the finished one it is compared with. */
 const clipsOfSong = () => (song().arrangement?.tracks ?? []).filter((track) => !track.aside).flatMap((track) => track.clips);
 const endOfSong = () => Math.max(0, ...clipsOfSong().map((clip) => clip.startTick + clip.lengthTick));
-/** All of the song once more behind it, from the next bar line on: the copy is chosen, so that the next word is about it. */
+/** All of the song once more behind it, from the next bar line on, with its tempos, its meters and what it moves: the clips of the copy are chosen, so that the next word is about them. */
 const repeatSong = () => {
-    const { arrangement, mintId, apply } = song();
+    const { arrangement, apply } = song();
     const clips = clipsOfSong();
-    if (!arrangement || !clips.length) return;
+    const there = new Set(clips.map(({ id }) => id));
+    if (!arrangement || !there.size) return;
     const tb = timebase(arrangement);
-    const from = barStart(tb, Math.min(...clips.map((clip) => clip.startTick)));
-    const result = duplicateClips(arrangement, clips.flatMap(({ id }) => id ?? []), barEnd(tb, endOfSong()) - from, mintId);
-    apply(result.verbs);
-    useEditingContextStore.getState().setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+    const from = barStart(tb, Math.min(...clips.map(({ startTick }) => startTick)));
+    const to = barEnd(tb, endOfSong());
+    apply(moveTime(arrangement, from, to, to, true).verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds: clipsOfSong().flatMap(({ id }) => (id === undefined || there.has(id) ? [] : id)) });
 };
 /** The clip whose notes are meant: the chosen one, else the one under the playhead, else the first, of the chosen track if there is one. */
 const clipToOpen = () => {
@@ -237,6 +239,13 @@ export function songCommands(): Action[] {
             })),
         ...(['in', 'out'] as const).map((edge) =>
             command(`clip.fade-${edge}`, `Fade ${edge}`, () => fadeSelection(edge), { enabled: () => clipsChosen() && chosenSounds().length > 0 })),
+        command('clip.normalize', 'Normalize', () => void toFullLevel(), {
+            aka: ['normalise', 'full level', 'as loud as it goes', 'too quiet', 'make it louder', 'normalize clip', 'gain staging'], enabled: () => clipsChosen() && chosenSounds().length > 0,
+        }),
+        command('clip.reverse', 'Reverse', () => {
+            reverseTunes();
+            if (!notesChosen()) void backwards();
+        }, { aka: ['backwards', 'play it backwards', 'reversed', 'flip', 'reverse clip', 'reverse notes'], enabled: () => notesChosen() || clipsChosen() }),
         command('clip.mute', 'Mute clip', muteSelection, { aka: ['silence'], enabled: clipsChosen }),
         // By what other programs call it too.
         ...SHARED.map((one) => {

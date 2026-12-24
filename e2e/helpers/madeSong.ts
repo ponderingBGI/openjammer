@@ -3,7 +3,10 @@
 const RATE = 22_050;
 /** What plays in each part of it, a share of the song each: how much of the drums, the bass and the chords. */
 const PARTS = [[0.55, 0, 0.5], [1, 0.8, 0.6], [1, 1, 1], [0, 0, 0.9], [1, 1, 1], [0.55, 0, 0.5]] as const;
-const ROOTS = [45, 41, 48, 43];
+/** The chords of its bars: the key each stands on, and what is over that. */
+const CHORDS = { roots: [45, 41, 48, 43], over: [12, 15, 19, 22] };
+/** Chords that are in A minor and in no other key. */
+export const A_MINOR: typeof CHORDS = { roots: [45, 50, 52, 45], over: [12, 15, 19] };
 
 const hz = (key: number) => 440 * 2 ** ((key - 69) / 12);
 /** The same noise every time. */
@@ -16,7 +19,7 @@ function noise(seed: number): () => number {
 }
 
 /** Drums on the beat from the first sample, a bass between them and four chords, with a quiet part in the middle. `lift` moves its keys. */
-export function madeSong(bpm: number, seconds: number, lift = 0): Buffer {
+export function madeSong(bpm: number, seconds: number, lift = 0, harmony = CHORDS): Buffer {
     const beat = 60 / bpm;
     const frames = Math.round(seconds * RATE);
     const [hiss, sound] = [noise(7 + lift), new Float32Array(frames)];
@@ -30,7 +33,7 @@ export function madeSong(bpm: number, seconds: number, lift = 0): Buffer {
         const inBeat = t % beat;
         const inHalf = t % (beat / 2);
         const n = Math.floor(t / beat);
-        const root = ROOTS[bar % 4]! + lift;
+        const root = harmony.roots[bar % 4]! + lift;
         const white = hiss();
         const bright = white - last;
         last = white;
@@ -39,7 +42,7 @@ export function madeSong(bpm: number, seconds: number, lift = 0): Buffer {
         const hat = bright * Math.exp(-Math.abs(inBeat - beat / 2) * (inBeat < beat / 2 ? 900 : 38)) * 0.2;
         const line = Math.sign(Math.sin(2 * Math.PI * hz(root - 12) * t)) * Math.exp(-inHalf * 5) * (inBeat < beat / 2 ? 0.35 : 1);
         low += (line - low) * 0.09;
-        const chord = [12, 15, 19, 22].reduce((sum, up) => sum + Math.sin(2 * Math.PI * hz(root + up) * t + up) * (0.6 + 0.4 * Math.sin(2 * Math.PI * hz(root + up) * 2 * t)), 0);
+        const chord = harmony.over.reduce((sum, up) => sum + Math.sin(2 * Math.PI * hz(root + up) * t + up) * (0.6 + 0.4 * Math.sin(2 * Math.PI * hz(root + up) * 2 * t)), 0);
         const breathes = Math.min(1, inBeat / (beat * 0.6));
         sound[i] = drums * (0.62 * kick + clap + hat) + bass * low * 0.5 + chords * chord * 0.055 * (0.35 + 0.65 * breathes);
     }

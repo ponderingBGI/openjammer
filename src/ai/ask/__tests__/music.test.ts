@@ -171,6 +171,61 @@ describe('music lines', () => {
         expect(write('del beat', song).song.tracks).toEqual([]);
     });
 
+    /** Eight seconds, four bars: something in seconds 1 to 3 and 5 to 6, with a breath in the first, over the noise of a room. */
+    const levels: number[] = Array.from({ length: 256 }, (_, i) => (i >= 32 && i < 96 && i !== 60 ? 200 : i >= 160 && i < 192 ? 120 : 6));
+    const sung = (clip = {}, peaks = levels): Arrangement => ({
+        ...EMPTY,
+        sources: { voice: { id: 'voice', kind: 'audio', name: 'Voice', assetId: '1', frames: 384_000, sampleRate: 48_000, channels: 1, peaks: peaks.map((level) => level.toString(16).padStart(2, '0')).join('') } },
+        tracks: [{ id: 'voice', name: 'Voice', ref: 'mic', clips: [{ id: 'take', sourceId: 'voice', startTick: 0, lengthTick: 15_360, ...clip }] }],
+    });
+
+    describe('about a recording', () => {
+        const said = (song: Arrangement) => print(song).find((line) => line.includes('has the recording'));
+
+        it('say where in it something sounds, a breath left out', () => {
+            expect(said(sung())).toBe('# voice has the recording take from 1 to 5; it sounds from 1.3 to 2.3, 3.3 to 4');
+            expect(said(sung({ startTick: 3840 }))).toContain('it sounds from 2.3 to 3.3, 4.3 to 5');
+            // What was cut in thirds ends where it ends, not a tenth of a beat after.
+            const late = levels.map((level, i) => (i >= 200 ? 200 : level));
+            expect(said(sung({ startTick: 481, lengthTick: 14_879, sourceStart: 12_025 }, late))).toMatch(/ to 5$/);
+        });
+
+        it('hold a quiet word in a piece without a rest for a word', () => {
+            const soft = levels.map((level, i) => (i >= 64 && i < 96 ? 30 : level));
+            expect(said(sung({ startTick: 0, lengthTick: 3840, sourceStart: 48_000 }, soft))).toBe('# voice has the recording take from 1 to 2');
+        });
+
+        it('say nothing more of one that sounds all along, and that nothing is in a silent one', () => {
+            expect(said(sung({}, levels.map(() => 90)))).toBe('# voice has the recording take from 1 to 5');
+            expect(said(sung({}, levels.map(() => 0)))).toContain(', and nothing sounds in it');
+        });
+
+        it('cut it from one beat to another, and what is left stays where it was', () => {
+            const cut = write('clear voice from 1 to 1.2.5\nclear voice from 3 to 3.3', sung()).song.tracks[0]!.clips;
+            expect(cut.map(({ startTick, lengthTick, sourceStart = 0 }) => [startTick, lengthTick, sourceStart])).toEqual([[1440, 6240, 36_000], [9600, 5760, 240_000]]);
+            expect(write('clear voice 2 4', sung()).song.tracks[0]!.clips.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 3840]]);
+        });
+    });
+
+    it('take a line that was sung somewhere else, and have it sung again, in place of what was there', () => {
+        const clips = (line: string) => write(line, sung()).song.tracks[0]!.clips.map(({ startTick, lengthTick, sourceStart = 0 }) => [startTick, lengthTick, sourceStart]).sort(([a], [b]) => a! - b!);
+        // The second line, from 3.3 on, begins two beats sooner: over the rest that was before it.
+        expect(clips('bars from 3.3 to 4 voice move 3')).toEqual([[0, 7680, 0], [7680, 1920, 240_000], [11_520, 3840, 288_000]]);
+        // A copy leaves the take in one piece.
+        expect(clips('bars from 1.3 to 2.3 voice copy 9')).toEqual([[0, 15_360, 0], [30_720, 3840, 48_000]]);
+        expect(clips('bars from 1.3 to 2.3 copy 3.3')).toEqual([[0, 9600, 0], [9600, 3840, 48_000], [13_440, 1920, 336_000]]);
+        expect(clips('bars 2 2 voice del')).toEqual([[0, 3840, 0], [7680, 7680, 192_000]]);
+        expect(clips('bars from 1.3 to 2.3 voice move 1.4')).toEqual([[0, 1920, 0], [2880, 3840, 48_000], [6720, 8640, 168_000]]);
+        expect(plan('bars from 7.2 to 8 voice move 1', sung())).toEqual({ refused: 'there is nothing from 7.2 to 8.1 of voice' });
+        for (const wrong of ['bars from 2 to 2 voice del', 'bars from 2 voice del', 'bars from 2 to 3 voice']) expect(typeof parseMusic(wrong), wrong).toBe('string');
+    });
+
+    it('clear notes from one beat to another', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 kick snare kick snare');
+        expect(notesOf(write('clear beat from 1.2 to 1.4', song).song).map(([tick]) => tick)).toEqual([0, 2880]);
+        for (const wrong of ['clear beat from 2 to 2', 'clear beat from 1.0 to 2', 'clear beat from 1', 'clear beat from 1 to x']) expect(parseMusic(wrong)).toContain('a line is one of');
+    });
+
     it('set how loud a track is and its side, also of one the same edit makes', () => {
         const { song } = write('set beat.gain -6 # softer\ntrack beat -> drums\nset beat.pan -0.35');
         expect(song.tracks[0]).toMatchObject({ gainDb: -6, pan: -0.35 });

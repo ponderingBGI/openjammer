@@ -58,6 +58,7 @@ pub mod sound;
 pub mod sounds;
 mod stage;
 mod states;
+pub mod steps;
 pub mod sync;
 pub mod timeline;
 pub mod trust;

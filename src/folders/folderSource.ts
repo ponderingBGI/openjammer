@@ -44,8 +44,19 @@ export interface FolderSource {
     list(had: ReadonlyMap<string, Listed>): AsyncIterable<Listed[]>;
     /** One of its files. Rejects when it is not there. */
     at(path: string): Promise<Readable>;
+    /** Have `changed` called whenever something changes in it, with the paths of what did where they are known. Rejects where this cannot be heard; absent where a page cannot. */
+    watch?(changed: (paths: readonly string[]) => void): Promise<() => void | Promise<void>>;
+    /** What is found in a song by listening to it. Null for one that cannot be read. Absent where the page listens itself. */
+    hear?(path: string): Promise<HeardSong | null>;
     /** Put a new file into it, asking the person if need be, and answer what it is called there. Absent where a page cannot. */
     add?(name: string, bytes: Bytes): Promise<string>;
+}
+
+/** What is found in a song by listening to it: `bpm` is 0 without a beat, and without a key there is none. */
+export interface HeardSong {
+    seconds: number;
+    bpm: number;
+    key: string | null;
 }
 
 /** What a hand picked. */
@@ -136,6 +147,15 @@ function handleSource(root: FileSystemDirectoryHandle): FolderSource {
             last = added.catch(() => undefined);
             return added;
         },
+        ...(window.FileSystemObserver && {
+            async watch(changed: (paths: readonly string[]) => void) {
+                const observer = new window.FileSystemObserver!((records) => {
+                    changed(records.flatMap(({ relativePathComponents: to, relativePathMovedFrom: from }) => [to, from ?? []].map((steps) => steps.join('/')).filter(Boolean)));
+                });
+                await observer.observe(root, { recursive: true });
+                return () => observer.disconnect();
+            },
+        }),
     };
 }
 
@@ -180,6 +200,18 @@ function appSource(id: string): FolderSource {
             sent.set(bytes, line.length);
             return app!.invoke<string>('folder_add', sent);
         },
+        async watch(changed) {
+            const leave = await app!.listen<string>('folder-changed', (which) => { if (which === id) changed([]); });
+            await app!.invoke('folder_watch', { id, on: true }).catch((error: unknown) => {
+                leave();
+                throw error;
+            });
+            return async () => {
+                leave();
+                await app!.invoke('folder_watch', { id, on: false });
+            };
+        },
+        hear: (path) => app!.invoke<HeardSong | null>('folder_hear', { id, path }),
     };
 }
 
@@ -241,6 +273,19 @@ export async function pickFolder(): Promise<Picked | null> {
     if (!files.length) return null;
     const inside = (file: File) => file.webkitRelativePath.split('/').slice(1).join('/');
     return filesFolder(files[0]!.webkitRelativePath.split('/')[0]!, files.map((file) => [inside(file), file] as const));
+}
+
+/** The folder of the songs Openjammer keeps for the person, made when it is not there: in their music on the computer, in a page in the browser's own files. */
+export async function songsFolder(): Promise<Picked> {
+    const app = tauriBridge();
+    if (app) {
+        const { id, name } = await app.invoke<{ id: string; name: string }>('folder_songs');
+        return { name, place: { app: id } };
+    }
+    const handle = await navigator.storage.getDirectory().then((root) => root.getDirectoryHandle('Songs', { create: true }));
+    // So that the browser does not clear them away when the disk is full. It may say no, or ask.
+    void navigator.storage.persist?.().catch(() => false);
+    return { name: handle.name, place: { handle } };
 }
 
 /** A folder that a drag let go. Call it while the drop is heard. Where the browser hands over none to keep, its files are read now. */

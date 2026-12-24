@@ -1357,6 +1357,8 @@ struct Service {
     rendered: std::collections::HashSet<[u8; 32]>,
     /// The results its job nodes made, beside the patch.
     history: crate::history::History,
+    /// The client that writes the project's steps down (`steps.rs`).
+    pen: Option<u64>,
     /// Pictures of results being kept beside the patch as PNG files
     /// (`results keep`), made on threads of their own: for whom, the
     /// result's picture, and the blob's hash or why there is none.
@@ -1799,6 +1801,7 @@ fn serve_one(
     let written = loaded.library.written_versions();
     let mut service = Service {
         history: crate::history::History::open(path),
+        pen: None,
         kept_pictures: std::sync::mpsc::channel(),
         keeping_results: 0,
         thumbs: Default::default(),
@@ -5584,6 +5587,45 @@ impl Service {
         Some((*client, line, at))
     }
 
+    /// The steps the project came by (`steps.rs`): `steps [<from>]` reads a
+    /// piece of them, and gives the pen to a client when nobody has it, as
+    /// `steps pen` does alone; `steps add <json>` writes one down, for the
+    /// client with the pen.
+    fn steps(&mut self, client: u64, ask: &[&str], line: &str) -> Result<Vec<String>, Vec<String>> {
+        // A file is read or written here: the sound does not wait for it.
+        self.stage.leave();
+        let from = match ask {
+            ["add", ..] if self.pen != Some(client) => {
+                return Err(vec!["another page writes the steps down".to_string()]);
+            }
+            ["add", ..] => {
+                return crate::steps::add(&self.path, line)
+                    .map(|()| Vec::new())
+                    .map_err(|e| vec![e]);
+            }
+            [] => Some(0),
+            ["pen"] => None,
+            [from] if from.parse::<u64>().is_ok() => from.parse().ok(),
+            _ => {
+                return Err(vec![
+                    "expected: steps [<from>], steps pen or steps add <json>".to_string(),
+                ]);
+            }
+        };
+        let (lines, next) = match from {
+            Some(from) => crate::steps::read(&self.path, from).map_err(|e| vec![e])?,
+            None => Default::default(),
+        };
+        let mine = *self.pen.get_or_insert(client) == client;
+        let mut said: Vec<String> = lines
+            .iter()
+            .map(|line| format!("steps-line {line}"))
+            .collect();
+        said.extend(next.map(|next| format!("steps-next {next}")));
+        said.push(format!("steps-pen {}", if mine { "yes" } else { "no" }));
+        Ok(said)
+    }
+
     /// Let a client go, and the keys it holds down.
     fn drop_client(&mut self, client: u64) {
         if self.kept_by.left(client) {
@@ -5591,6 +5633,10 @@ impl Service {
         }
         self.arriving.retain(|(from, _), _| *from != client);
         self.keeping.retain(|(from, _)| *from != client);
+        if self.pen == Some(client) {
+            self.pen = None;
+            self.tell_all("steps free");
+        }
         if self.holding.remove(&client) && self.holding.is_empty() {
             self.tell_unplayed();
         }
@@ -7736,6 +7782,7 @@ impl Service {
                 "'stop' takes nothing after it and ends the engine; 'cancel <node>' stops a node's job"
                     .to_string(),
             ]),
+            ["steps", ..] => self.steps(client, &words[1..], rest_of(line, 2)),
             ["results", "keep", hash] if crate::hash::parse_hex(hash).is_some() => {
                 self.keep_result(client, hash)
             }

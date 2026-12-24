@@ -208,3 +208,19 @@ test('a guitar is added by name, and hearing yourself leads it to the speaker be
     await page.keyboard.type('hear yourself');
     await expect(page.getByRole('option', { name: 'Hear yourself' })).toHaveCount(0);
 });
+
+test('a voice is recorded into its track from bar 1, with a count-in', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('openjammer-input', 'off'));
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    // It is heard through nothing but what is recorded of it, so Record opens it: no string to pluck.
+    expect(await edit(page, ['node mic audio.in', 'track voice -> mic', 'tempo 240', 'record voice 1'])).toMatchObject({ ok: true });
+    const ink = page.getByTestId('ink');
+    await expect(ink).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(2500);
+    expect(await edit(page, ['stop'])).toMatchObject({ ok: true });
+    // Nobody pressed anything to keep it.
+    const clip = page.locator('.arrangement-clip[data-clip-id]');
+    await expect(clip).toHaveCount(1, { timeout: 10_000 });
+    await expect(ink).toHaveCount(0);
+});

@@ -14,6 +14,8 @@ export interface FoundSong {
     /** 0 when no beat was found. */
     bpm: number;
     first: number;
+    /** Such as `Am` or `Db`, null when none can be told. */
+    key: string | null;
     /** How loud it is, in LUFS, -70 for silence, and its highest sample, 1 at full scale. */
     loud: number;
     peak: number;
@@ -39,7 +41,7 @@ export function parseWave(lines: ReadonlyArray<{ head: string; rest: string }>):
     const bands = new Uint8Array(pieces.reduce((most, { offset, bytes }) => Math.max(most, offset + bytes.length), 0));
     for (const { offset, bytes } of pieces) bands.set(bytes, offset);
     const hits = lines.find((line) => line.head === 'hits')?.rest.split(' ').map((frame) => Number(frame) / number('rate')) ?? [];
-    return { seconds: number('frames') / number('rate'), bpm: number('bpm'), first: number('first'), loud: number('loud'), peak: number('peak'), bands, hits };
+    return { seconds: number('frames') / number('rate'), bpm: number('bpm'), first: number('first'), key: (fields.get('key') ?? '-').replace('-', '') || null, loud: number('loud'), peak: number('peak'), bands, hits };
 }
 
 /** The same of the engine's own lines. */

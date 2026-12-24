@@ -72,7 +72,7 @@ impl Found {
     /// drawing in `bands` lines of at most 48 KiB of it each.
     pub fn lines(&self, key: &Key) -> Vec<String> {
         let mut lines = vec![format!(
-            "wave {} frames={} rate={} channels={} bpm={} first={} sure={:.3} loud={:.2} peak={:.4}",
+            "wave {} frames={} rate={} channels={} bpm={} first={} sure={:.3} key={} loud={:.2} peak={:.4}",
             oj_core::hash::hex(key),
             self.frames,
             self.rate,
@@ -80,6 +80,7 @@ impl Found {
             self.grid.bpm,
             self.grid.first,
             self.sure,
+            self.key.unwrap_or("-"),
             self.loud,
             self.peak
         )];

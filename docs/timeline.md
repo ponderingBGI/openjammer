@@ -93,6 +93,14 @@ loud as it plays. Pulling the line of a marked part does not cut the clip: the l
 part begins and back up where it ends, over a hundredth of a second before each edge, so a beat on it
 is as loud as it should be from its start. A trim, a split or a move takes the line along with the music.
 
+**Two words for a chosen clip** (`src/core/workOnSounds.ts`, `src/song/turnedRound.ts`). "Normalize" sets the
+gain so that the loudest place that is heard, along the line drawn on the clip, is a decibel below full
+level. A sound too quiet for the 12 dB a line can add is made as a louder one instead. "Reverse" plays a
+clip backwards, with its fades, its line and its round: the turned sound is a sound of its own in the
+song, with up to ten seconds on either side of what the clip plays, so its edges still pull out. Said
+again, it plays forwards. Of notes it turns round the chosen ones in the time they take, or all that the
+chosen clip plays. Each is one step of undo, and other clips of the same sound stay as they are.
+
 **Sound files into the song.** Hold rows of the library, or sound files from the computer, over
 the timeline: the lanes part and a ghost lies where each will be. Over a track of sound they go
 on it, on the grid, one after the other. Anywhere else each gets a track of its own, called what
@@ -766,7 +774,8 @@ before it lets go (`LanesToBe`). It sounds as it did: the track brings a copy of
 set now, turned by what turns that one, and is heard where the track it comes from is, behind effects of
 its own, set and turned alike (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`,
 `src/core/effectsLike.ts`), as is a track doubled with **Ctrl/Cmd+D**: the two are two channels, and the
-fader of one moves nothing of the other. What more than one sound goes through stays shared, and as much
+fader of one moves nothing of the other. The curves drawn for a dial of its instrument or its effects are
+drawn for those of the new one too. What more than one sound goes through stays shared, and as much
 of the new track goes to the effects that tracks share. Clips of several tracks get one each.
 
 **At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
@@ -1042,7 +1051,7 @@ follow BC-39/40, including collision stops and commit-time thinning.
 
 ## Recording
 
-Tracks can be armed for MIDI everywhere and for audio in the desktop app. Count-in and click
+Tracks can be armed for MIDI and for sound, in the desktop app and in the browser. Count-in and click
 belong to the transport timeline. A recording pass commits clips and sources through the
 same reversible arrangement verbs as manual editing. Loop recording stacks takes with
 increasing `layerIndex`; the highest layer is the current take.
@@ -1074,9 +1083,16 @@ MIDI take. The track's `audio` output plays the audio clips through the transpor
 map, at the sound's own speed; sounds are read and decoded off the audio thread. While a
 pass records, what the recorder holds is kept beside the journal
 (`<patch>.song.take.<pass>.f32`), so a killed engine's take is recovered on the next start.
-There is no input latency compensation and no input chooser per track yet (the
-first `audio.in` is used); taking the recorder away on the canvas makes it a MIDI track
-again.
+There is no input latency compensation for a recorder yet; taking it away on the canvas
+makes its track a MIDI track again.
+
+**A voice.** Record (or "record mic") is enough: a microphone that is chosen, was sung into last,
+or is all there is on the canvas gets a track of its own, and its sound goes through that, ahead of
+its effects, so the take is dry. Record opens the microphone first and says why where it stays shut;
+one that would come out of the speaker as it is sung is not opened by it. In the browser version the
+take is what the ink heard (`docs/browser-core.md`, "Recording"): it is on the beat it was sung on,
+with the way through the sound card taken off, and a breath or a pickup before the first beat is in
+its lead, where the clip's edge finds it. All of it is kept from there to Stop, however quiet.
 
 ### Choosing the best take
 
