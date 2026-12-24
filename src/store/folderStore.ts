@@ -457,11 +457,21 @@ export async function heardIn(folder: string, path: string): Promise<HeardSong |
 /** Whether a sound can be put into a folder. */
 export const takesSounds = (folder: Folder): boolean => !('files' in folder.place);
 
+/** A name as every disk takes it: no longer than 255 bytes with what is added to a name that is taken. */
+export function fileNameOf(name: string): string {
+    const [, stem, ending] = /^(.*?)(\.[^.]*)?$/su.exec(name)!;
+    let bare = stem!.replace(/[/\\:*?"<>|\p{Cc}]/gu, '-').replace(/^[. ]+|[. ]+$/g, '');
+    const long = new TextEncoder().encode(bare);
+    // Cut between two letters: what is left of a half one is no letter.
+    if (long.length > 200) bare = new TextDecoder().decode(long.subarray(0, 200)).replace(/\uFFFD+$/, '').trimEnd();
+    return `${bare || 'Sound'}${ending ?? ''}`;
+}
+
 /** Put a sound into a folder of the person, as a file of its own, and answer where it is in it. `details`: what the file says of itself, where that is known. */
 export async function addToFolder(id: string, name: string, bytes: Bytes, details?: SoundDetails): Promise<string | null> {
     const folder = useFolderStore.getState().folders[id];
     if (!folder) return null;
-    const path = await sourceOfFolder(folder).add!(name.replace(/[/\\:*?"<>|]/g, '-').replace(/^\.+/, ''), bytes);
+    const path = await sourceOfFolder(folder).add!(fileNameOf(name), bytes);
     const there = () => useFolderStore.getState().folders[id]?.sounds.some((sound) => sound.path === path);
     await lookThrough(id);
     // A look that had begun before may have passed it by.

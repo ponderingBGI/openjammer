@@ -11,7 +11,11 @@
 
 import type { Bytes, SoundDetails } from '../core/soundFiles';
 
-type Words = Required<Pick<SoundDetails, 'title' | 'artist' | 'licence' | 'from'>>;
+interface Words extends Required<Pick<SoundDetails, 'title' | 'artist'>>, Pick<SoundDetails, 'licence' | 'from'> {
+    album?: string;
+    /** Which song of the album it is. */
+    track?: string;
+}
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
 const ascii = (bytes: Uint8Array, at: number, length: number) => String.fromCharCode(...bytes.subarray(at, at + length));
@@ -38,7 +42,7 @@ const synchsafe = (length: number) => Uint8Array.of(length >>> 21 & 127, length 
 const COMMENTS = 4;
 
 /** The comments of a FLAC with the words among them. What it says of its title and artist itself stays. */
-function comments(old: Uint8Array | null, { title, artist, licence, from }: Words): Uint8Array {
+function comments(old: Uint8Array | null, { title, artist, album, track, licence, from }: Words): Uint8Array {
     const view = old && new DataView(old.buffer, old.byteOffset, old.byteLength);
     const maker = view ? old!.subarray(4, 4 + view.getUint32(0, true)) : utf8('OpenJammer');
     const kept: Uint8Array[] = [];
@@ -53,7 +57,7 @@ function comments(old: Uint8Array | null, { title, artist, licence, from }: Word
     const fieldOf = (line: Uint8Array) => new TextDecoder().decode(line.subarray(0, 32)).split('=')[0]!.toUpperCase();
     const lines = kept.filter((line) => !['LICENSE', 'SOURCE'].includes(fieldOf(line)));
     const there = new Set(lines.map(fieldOf));
-    for (const [field, words] of [['TITLE', title], ['ARTIST', artist], ['LICENSE', licence], ['SOURCE', from]] as const) {
+    for (const [field, words] of [['TITLE', title], ['ARTIST', artist], ['ALBUM', album], ['TRACKNUMBER', track], ['LICENSE', licence], ['SOURCE', from]] as const) {
         if (words && !there.has(field)) lines.push(utf8(`${field}=${words}`));
     }
     return joined(number(maker.length, true), maker, number(lines.length, true), ...lines.flatMap((line) => [number(line.length, true), line]));
@@ -81,13 +85,12 @@ function flac(bytes: Bytes, words: Words): Bytes {
 // ---- MP3 and WAV ------------------------------------------------------------------------
 
 /** The frames of an ID3 tag of a version for the words that `had` does not say. */
-function frames({ title, artist, licence, from }: Words, version: number, had: ReadonlySet<string>): Uint8Array {
-    const texts = [['TIT2', title], ['TPE1', artist]].filter(([id, words]) => words && !had.has(id!));
+function frames({ title, artist, album, track, licence, from }: Words, version: number, had: ReadonlySet<string>): Uint8Array {
+    const texts = [['TIT2', title], ['TPE1', artist], ['TALB', album], ['TRCK', track]].filter(([id, words]) => words && !had.has(id!));
     const all: Array<[id: string, body: Uint8Array]> = [
         // Version 3 knows no UTF-8: UTF-16 with its mark.
         ...texts.map(([id, words]): [string, Uint8Array] => [id!, version === 4 ? joined(Uint8Array.of(3), utf8(words!)) : joined(Uint8Array.of(1, 0xff, 0xfe), new Uint8Array(Uint16Array.from(words!, (char) => char.charCodeAt(0)).buffer))]),
-        ['WCOP', utf8(licence)],
-        ['WOAS', utf8(from)],
+        ...[['WCOP', licence], ['WOAS', from]].flatMap(([id, words]): Array<[string, Uint8Array]> => (words ? [[id!, utf8(words)]] : [])),
     ];
     return joined(...all.flatMap(([id, body]) => [utf8(id), version === 4 ? synchsafe(body.length) : number(body.length, false), new Uint8Array(2), body]));
 }
