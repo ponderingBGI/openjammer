@@ -10,6 +10,7 @@ const EMPTY: Arrangement = { name: 'Song', tempoBpm: 120, ppq: 960, timeSignatur
 const kindOf = (node: string) => (node === 'drums' ? 'instrument.drums' : 'instrument.piano');
 const players: Players = {
     kindOf,
+    instruments: () => ['piano', 'bass'],
     whyNot: (node) => (['drums', 'piano', 'bass'].includes(node) ? null : `there is no node ${node}`), taken: (id) => id === 'piano',
     whyNoLane: (node, port, values) => (port === 'cutoff' && values.every((value) => value <= 2000) ? null : `${node}.${port} cannot be moved`),
     reaches: (track, node) => track.ref === 'bass' && node === 'lp',
@@ -137,7 +138,12 @@ describe('music lines', () => {
         expect([...both.lanes].map(([track]) => track)).toEqual(['low', 'beat']);
         expect(both.gone).toHaveLength(3);
 
-        expect(plan('automate lp.cutoff 1=200')).toEqual({ refused: expect.stringContaining('no track yet') });
+        // A song with no track gets the one it belongs to, else any: a DJ's decks have none.
+        const first = write('automate lp.cutoff 1=200 5=2000\nautomate eq.cutoff 1=0 2=1');
+        expect(first.song.tracks).toMatchObject([{ id: 'bass', ref: 'bass', automation: [{ ref: 'lp.cutoff' }, { ref: 'eq.cutoff' }] }]);
+        expect(first.said).toEqual(['What moves lp is kept on a new track bass, which plays bass.']);
+        expect(write('automate eq.cutoff 1=0 2=1').song.tracks).toMatchObject([{ id: 'piano-2', name: 'Piano', ref: 'piano' }]);
+        expect(planMusic(EMPTY, [{ op: 'automate', node: 'lp', port: 'cutoff', steps: false, points: [{ bar: 1, beat: 1, value: 200 }] }], { ...players, instruments: () => [] }, String)).toEqual({ refused: expect.stringContaining('no track yet') });
         expect(plan('automate lp.cutoff 1=9000', song)).toEqual({ refused: 'lp.cutoff cannot be moved' });
         expect(plan('automate beat.gain 1=20', song)).toEqual({ refused: expect.stringContaining('-60 to 12 dB') });
         expect(plan('automate lp.cutoff 0=200', song)).toEqual({ refused: expect.stringContaining('0=200 is no place and value') });

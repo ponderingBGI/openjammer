@@ -1209,3 +1209,83 @@ fn text_lyrics_gives_the_line_that_is_sung() {
         [2.0, 3.0, 0.0, 5.0, 0.0]
     );
 }
+
+#[test]
+fn an_isolator_takes_a_band_out_and_leaves_the_rest() {
+    let scratch = Scratch::new("isolator");
+    // How loud a tone comes out, against how loud it went in.
+    let through = |freq: f32, knobs: &str| {
+        let out = scratch.render(
+            &format!(
+                "node tone audio.sine freq={freq}\nnode eq audio.isolator {knobs}\nnode out audio.out\n\
+                 wire tone.audio -> eq.audio\nwire eq.audio -> out.audio\n"
+            ),
+            "0.6",
+        );
+        let plain = scratch.render(
+            &format!(
+                "node tone audio.sine freq={freq}\nnode out audio.out\nwire tone.audio -> out.audio\n"
+            ),
+            "0.6",
+        );
+        let loud = |all: &[f32]| {
+            let late = &all[all.len() / 3..];
+            (late.iter().map(|x| x * x).sum::<f32>() / late.len() as f32).sqrt()
+        };
+        loud(&out) / loud(&plain)
+    };
+    for freq in [
+        40.0, 120.0, 250.0, 500.0, 1_000.0, 2_500.0, 6_000.0, 12_000.0,
+    ] {
+        let was = through(freq, "");
+        assert!(
+            (was - 1.0).abs() < 0.01,
+            "{freq} Hz with every knob at 1: {was}"
+        );
+    }
+    // (the knobs, a tone that is gone, a tone that stays)
+    for (knobs, gone, stays) in [
+        ("low=0", 60.0, 1_000.0),
+        ("mid=0", 800.0, 40.0),
+        ("high=0", 10_000.0, 100.0),
+    ] {
+        assert!(
+            through(gone, knobs) < 0.02,
+            "{knobs}: {}",
+            through(gone, knobs)
+        );
+        assert!(
+            (through(stays, knobs) - 1.0).abs() < 0.03,
+            "{knobs}: {}",
+            through(stays, knobs)
+        );
+    }
+    assert!((through(60.0, "low=2") - 2.0).abs() < 0.03);
+    // Whatever comes in, what goes out is a number.
+    let out = scratch.render(
+        "node wild test.wild\nnode eq audio.isolator\nnode out audio.out\nwire wild.audio -> eq.audio\nwire eq.audio -> out.audio\n",
+        "0.1",
+    );
+    assert!(out.iter().all(|x| x.is_finite()));
+}
+
+#[test]
+fn a_knob_of_an_isolator_turns_without_a_click() {
+    let scratch = Scratch::new("isolator-knob");
+    let out = scratch.render(
+        "node one test.dc v=0.5\nnode knob test.step low=1 high=0 at=0.1\nnode eq audio.isolator\nnode out audio.out\n\
+         wire one.audio -> eq.audio\nwire knob.value -> eq.low\nwire eq.audio -> out.audio\n",
+        "0.2",
+    );
+    let late = &out[out.len() * 2 / 5..];
+    let most = late
+        .windows(3)
+        .fold(0.0f32, |m, w| m.max((w[2] - w[0]).abs()));
+    assert!(
+        late[0].abs() > 0.4 && late.last().unwrap().abs() < 0.001,
+        "{} {}",
+        late[0],
+        late.last().unwrap()
+    );
+    assert!(most < 0.003, "{most}");
+}
