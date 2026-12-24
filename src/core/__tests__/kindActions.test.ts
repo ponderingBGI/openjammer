@@ -23,7 +23,7 @@ describe('kind actions', () => {
         expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.drums', 'audio.level', 'audio.mix', 'audio.poly', 'audio.send', 'audio.voice', 'ctl.sway', 'ctl.trigger', 'ctl.vibrato', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui', 'timeline.track'].map(kindActionId));
         const groups = [...new Set(actions.map((a) => a.group))];
         // Families the table does not know come last, their prefix title-cased.
-        expect(groups).toEqual(['Sound', 'Instruments', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Caption', 'Dataset', 'Lora']);
+        expect(groups).toEqual(['Sound', 'Instruments', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Light', 'Caption', 'Dataset', 'Lora']);
         expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys', 'Add MIDI in', 'Add MIDI out']);
         const sound = actions.filter((a) => a.group === 'Sound' && !a.from).map((a) => a.title);
         expect(sound).toEqual([...sound].sort((a, b) => a.localeCompare(b)));

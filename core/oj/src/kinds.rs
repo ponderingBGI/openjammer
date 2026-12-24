@@ -84,6 +84,8 @@ const HOST_KINDS: &[&str] = &[
     // program (`video.rs`).
     include_str!("../host/video.in/kind.oj"),
     include_str!("../host/video.out/kind.oj"),
+    // Light, sent to lamps over the network (`light.rs`).
+    include_str!("../host/light.out/kind.oj"),
     // Sources of notes played live. Their manifests and READMEs lie in
     // `oj/host`, because there is no source to keep beside them.
     include_str!("../host/keys.in/kind.oj"),

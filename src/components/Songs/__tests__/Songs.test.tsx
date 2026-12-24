@@ -117,7 +117,7 @@ describe('the songs', () => {
             useSetList.setState({ songs: [harbour, rain, night] });
             render(<Songs open onGone={gone} />);
             const filling = () => [...document.querySelectorAll('.song-comes')].map((edge) => edge.closest('button')!.getAttribute('aria-label'));
-            // Whole milliseconds: a clock with fractions gives 8999.999999999996 on some computers.
+            // Whole milliseconds: a fraction would come back as 9000.000000000004.
             const from = Math.floor(performance.now()) - 1000;
             act(() => useSetList.setState({ pressed: harbour, waits: { from, until: from + 9000 } }));
             expect(filling()).toEqual(['Harbour']);
