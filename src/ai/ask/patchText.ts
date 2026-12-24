@@ -23,7 +23,7 @@ import { recordedOf } from '../../core/recorded';
 import { fromCards } from '../../core/cards';
 import { restSockets, sidePort } from '../../core/restSockets';
 import { isAsideOutput } from '../../core/shownOutputs';
-import { BELOW, cableBetween, freePlace, isBehind, type Behind, type CardBox, type CardSize } from '../../utils/spawnPlacement';
+import { BELOW, freePlace, inSight, stepsBack, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
@@ -142,8 +142,6 @@ export interface EditPlace {
     view?: { left: number; top: number; right: number; bottom: number };
     /** What else no node may lie under. */
     kept?: readonly CardBox[];
-    /** Points along the cables they see, which nothing new lies on either. */
-    cables?: readonly Position[];
 }
 
 /** `name <id> <words>`, the words quoted or not. */
@@ -424,27 +422,27 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
                 (placed.has(id) ? placed : pushed).set(id, box);
             }
         }
-        // How often a cable would pass behind a card with the group at a place. What it goes to may just have moved on.
-        const goes = fed.map(({ from, to }) => ({ from, box: boxes.get(to)! }));
-        const there = joins.flatMap(({ from, to }) => (boxes.has(from) && boxes.has(to) ? [cableBetween(boxes.get(from)!, boxes.get(to)!)] : []));
-        const others = [...boxes.values()];
-        const behind: Behind = ({ x, y }, most) => {
-            const put = (id: string) => ({ ...spots.get(id)!, x: x + spots.get(id)!.x, y: y + spots.get(id)!.y });
-            let count = 0;
-            for (const id of group) {
-                const card = put(id);
-                for (const cable of there) if (isBehind(cable, card) && ++count >= most) return count;
-            }
-            for (const [box, cable] of [...heard.map(({ to, box }) => [box, cableBetween(box, put(to))] as const), ...goes.map(({ from, box }) => [box, cableBetween(put(from), box)] as const)]) {
-                for (const other of others) if (other !== box && isBehind(cable, other) && ++count >= most) return count;
-            }
-            return count;
-        };
-        const taken = [...others, ...(place.kept ?? [])];
+        const goes = fed.map(({ to }) => boxes.get(to)!);
+        const taken = [...boxes.values(), ...(place.kept ?? [])];
         // In the middle there is room now, in sight or not, unless another stands there.
         const middle = between && !taken.some((box) => overlap(box, { ...wish, ...size }));
-        const order = { ...(heard.length ? { after: before } : {}), ...(between || !heard.length ? { before: Math.min(...goes.map(({ box }) => box.x)) } : {}) };
-        const at = middle ? wish : freePlace(wish, size, taken, place.view, order, place.cables, behind);
+        const order = { ...(heard.length ? { after: before } : {}), ...(between || !heard.length ? { before: Math.min(...goes.map(({ x }) => x)) } : {}) };
+        let at = middle ? wish : freePlace(wish, size, taken, place.view, order);
+        // Rather than one long column, seen from far away, they begin another: what they feed moves on once more.
+        if (fed.length && place.view && !middle && !inSight(place.view, { ...at, ...size })) {
+            const { left, top, right, bottom } = place.view;
+            const seen = [...boxes.keys()].filter((id) => overlap(boxes.get(id)!, { x: left, y: top, width: right - left, height: bottom - top }));
+            const moved = push(boxes, fed.map(({ to }) => to), 'x', size.width + BESIDE);
+            const now = (id: string) => moved.get(id) ?? boxes.get(id)!;
+            const aside = freePlace({ x: Math.min(...goes.map(({ x }) => x)), y: Math.min(...goes.map(({ y }) => y)) }, size, [...[...boxes.keys()].map(now), ...(place.kept ?? [])]);
+            if (stepsBack(place.view, [...seen.map(now), { ...aside, ...size }]) < stepsBack(place.view, [...seen.map((id) => boxes.get(id)!), { ...at, ...size }]) - 0.01) {
+                for (const [id, box] of moved) {
+                    boxes.set(id, box);
+                    (placed.has(id) ? placed : pushed).set(id, box);
+                }
+                at = aside;
+            }
+        }
         for (const [id, spot] of spots) {
             const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
             boxes.set(id, box);
