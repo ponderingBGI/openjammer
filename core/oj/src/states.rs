@@ -360,6 +360,11 @@ impl Unkept {
             n.changed = None;
             n.now = false;
             n.pick = None;
+            // So is a sound it loaded: nothing of that is left to be kept,
+            // and what changes later is no part of it.
+            if n.loads == Loads::Done {
+                n.loads = Loads::No;
+            }
         }
     }
 
@@ -597,6 +602,21 @@ mod tests {
         unkept.loaded("other", false);
         unkept.answered("other");
         assert!(unkept.waiting().is_empty() && !unkept.loads("other"));
+    }
+
+    #[test]
+    fn a_sound_that_a_given_state_took_the_place_of_does_not_load_forever() {
+        let mut unkept = Unkept::default();
+        let now = Instant::now();
+        unkept.opened("synth", 3);
+        unkept.load("synth", 3);
+        unkept.loaded("synth", true);
+        unkept.owed("synth", 3, now);
+        // The state that takes its place is on its way when it is to be kept.
+        unkept.holds_nothing("synth");
+        assert!(!unkept.loads("synth"));
+        unkept.picked("synth", || None);
+        assert_eq!(unkept.picks(), ["synth"]);
     }
 
     #[test]
