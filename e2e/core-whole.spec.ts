@@ -65,16 +65,23 @@ test('Alt+0, the keys and a pinch all go out until the whole of a large song is 
     await expect(page.locator('.songs')).toHaveCount(0);
 });
 
-test('Tab still comes to a socket of each card when it is a tile', async ({ page }) => {
+test('the cards are walked to by Tab as tiles too', async ({ page }) => {
     await largeSong(page);
     await page.mouse.move(760, 300);
     await page.keyboard.press('Alt+0');
     await expect(page.locator('.node-canvas-content[data-tiles]')).toHaveCount(1);
-    for (const id of ['n0', 'n1']) {
-        const socket = card(page, id).locator('.oj-port[tabindex="0"]');
-        await socket.focus();
-        await expect(socket).toBeFocused();
+    const socketsOf = () => page.evaluate(() => document.activeElement?.closest('.oj-port')?.getAttribute('data-node-id') ?? null);
+    const come = new Set<string>();
+    await page.keyboard.press('Shift+Tab');
+    for (let turn = 0; turn < 80 && come.size < 2; turn++) {
+        await page.keyboard.press('Tab');
+        const node = await socketsOf();
+        if (node) come.add(node);
     }
+    expect(come.size).toBe(2);
+    // A press ends the walk.
+    await page.mouse.click(760, 60);
+    await expect(page.locator('html[data-walking]')).toHaveCount(0);
 });
 
 test('from far away a card is a tile: it is carried by any part of it, pressed you fly to it, and Alt+0 twice comes back', async ({ page }) => {

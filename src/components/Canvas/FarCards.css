@@ -6,13 +6,15 @@
     transition: none;
 }
 /* Nothing in them is painted or goes anywhere by itself: WebKit puts the window together again for every meter that
-   does, seen or not. What is being typed into stays: it would lose the keys. So does the socket Tab comes to in each card. */
+   does, seen or not. What is being typed into stays: it would lose the keys. */
 .node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn]) > .oj-node:not(:focus-within) * {
     visibility: hidden;
     transition: none;
     animation: none;
 }
-.node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn]) > .oj-node .oj-port[tabindex="0"] { visibility: visible; }
+/* While the controls are walked by Tab, each card has its socket. Not always: a card with anything visible in it is a
+   picture of its own to put together, and a large song then has a third fewer of them a second. */
+:root[data-walking] .node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn]) > .oj-node .oj-port[tabindex="0"] { visibility: visible; }
 /* All of a card is one thing to press, and nothing on it. */
 .node-canvas-content[data-tiles] .oj-node::after {
     content: '';
