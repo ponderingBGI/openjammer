@@ -6,16 +6,16 @@
 import { useEffect } from 'react';
 import { Button, Hint, ListRow, StatusPill } from '@openjammer/oj-ui';
 import { tauriBridge } from '../../core/desktopBridge';
-import { forgetJob, holdJob, readHeldJobs, useHeldJobs } from '../../core/heldJobs';
+import { followHeldJobs, forgetJob, holdJob, useHeldJobs } from '../../core/heldJobs';
 
-const WHAT = 'This computer runs it by itself from time to time, and it can stop the sound for a moment. Held back, it runs once you close OpenJammer. The computer may ask for your password.';
+const WHAT = 'This computer runs it by itself from time to time, and it can stop the sound for a moment. Held back, it waits until you close OpenJammer. The computer may ask for your password.';
 
 /** `job` is the one that was at work at the last gap. */
 export function HeldJobRows({ job }: { job?: string }) {
-    const { known, held, asking, refused } = useHeldJobs();
-    useEffect(() => void readHeldJobs(), []);
+    const { known, held, free, asking, refused } = useHeldJobs();
+    useEffect(followHeldJobs, []);
     if (!tauriBridge()) return null;
-    return [...new Set([...(job ? [job] : []), ...held, ...known])].map((name) => (
+    return [...new Set([...(job ? [job] : []), ...held, ...free])].map((name) => (
         <Hint key={name} hint={WHAT}>
             <ListRow className="ah-row" actions={actions(name)}>
                 <span className="ah-label">{name}</span>

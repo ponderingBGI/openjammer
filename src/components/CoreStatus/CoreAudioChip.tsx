@@ -13,7 +13,7 @@
 
 import { Hint, StatusPill } from '@openjammer/oj-ui';
 import { useEffect } from 'react';
-import { readHeldJobs, useHeldJobs } from '../../core/heldJobs';
+import { followHeldJobs, useHeldJobs } from '../../core/heldJobs';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { describeAudio, describeLosses, NO_CARD } from '../../core/coreLive';
 import './CoreAudioChip.css';
@@ -25,8 +25,8 @@ export function CoreAudioChip() {
     const known = useCoreLive((state) => state.audioKnown);
     const none = !audio || audio.device === NO_CARD;
     // A job held back in an earlier set runs again since the app was closed.
-    const job = useHeldJobs((state) => state.known.find((name) => !state.held.includes(name)));
-    useEffect(() => void readHeldJobs(), []);
+    const job = useHeldJobs((state) => state.free.find((name) => state.known.includes(name)));
+    useEffect(followHeldJobs, []);
     const well = !none && audio.underruns === 0 && !audio.losses;
     if (!known || (well && !job)) return null;
 

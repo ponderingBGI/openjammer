@@ -9,16 +9,16 @@ import { CoreAudioChip } from '../../CoreStatus/CoreAudioChip';
 import { HeldJobRows } from '../HeldJobRows';
 
 /** An app that holds back what it is asked to, or refuses it. */
-function app(refuses?: string) {
+function app(refuses?: string, runs = true) {
     const held: string[] = [];
-    const invoke = vi.fn(async (command: string, args?: { timer?: string }) => {
-        if (command === 'jobs_held') return [...held];
+    const invoke = vi.fn(async (command: string, args?: { timer?: string; known?: string[] }) => {
+        if (command === 'jobs_held') return { held: [...held], free: runs ? args!.known!.filter((timer) => !held.includes(timer)) : [] };
         if (refuses) throw refuses;
         held.push(args!.timer!);
         return null;
     });
     vi.stubGlobal('__TAURI__', { core: { invoke }, event: { listen: async () => () => undefined } });
-    return invoke;
+    return Object.assign(invoke, { ends: () => void held.splice(0) });
 }
 
 afterEach(() => {
@@ -26,7 +26,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
     act(() => {
-        useHeldJobs.setState({ known: [], held: [], asking: null, refused: null });
+        useHeldJobs.setState({ known: [], held: [], free: [], asking: null, refused: null });
         useCoreLive.setState({ audio: null, audioKnown: false });
     });
 });
@@ -35,8 +35,7 @@ describe('HeldJobRows', () => {
     it('holds the job back that ran at the last gap, and remembers it', async () => {
         const invoke = app();
         render(<HeldJobRows job="snapper-cleanup" />);
-        await waitFor(() => expect(invoke).toHaveBeenCalledWith('jobs_held', undefined));
-        expect(invoke).not.toHaveBeenCalledWith('job_hold', expect.anything());
+        expect(invoke).not.toHaveBeenCalled();
         fireEvent.click(screen.getByRole('button', { name: 'Hold it back' }));
         await waitFor(() => expect(screen.getByText('waits until you close')).toBeTruthy());
         expect(invoke).toHaveBeenCalledWith('job_hold', { timer: 'snapper-cleanup.timer' });
@@ -69,5 +68,28 @@ describe('HeldJobRows', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Let it run' }));
         expect(screen.queryByTestId('core-audio')).toBeNull();
         expect(screen.queryByText('snapper-cleanup')).toBeNull();
+    });
+
+    it('says so when a job runs again after half a day, and offers none that this computer no longer has', async () => {
+        vi.useFakeTimers();
+        try {
+            const invoke = app();
+            act(() => useHeldJobs.setState({ known: ['snapper-cleanup'] }));
+            const { unmount } = render(<HeldJobRows />);
+            await act(() => vi.advanceTimersByTimeAsync(1));
+            fireEvent.click(screen.getByRole('button', { name: 'Hold it back' }));
+            await act(() => vi.advanceTimersByTimeAsync(1));
+            expect(screen.getByText('waits until you close')).toBeTruthy();
+            invoke.ends();
+            await act(() => vi.advanceTimersByTimeAsync(60_000));
+            expect(screen.getByRole('button', { name: 'Hold it back' })).toBeTruthy();
+            unmount();
+            app(undefined, false);
+            render(<HeldJobRows />);
+            await act(() => vi.advanceTimersByTimeAsync(1));
+            expect(screen.queryByText('snapper-cleanup')).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

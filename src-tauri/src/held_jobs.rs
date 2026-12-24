@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 /// Hold a timer back while the app is open. The system may ask for the
-/// password meanwhile, so this can take as long as the person does.
+/// password meanwhile, and gives up on that by itself.
 #[tauri::command]
 pub async fn job_hold(timer: String, held: tauri::State<'_, HeldJobs>) -> Result<(), String> {
     let held = held.0.clone();
@@ -25,12 +25,21 @@ pub async fn job_hold(timer: String, held: tauri::State<'_, HeldJobs>) -> Result
     asked.await.map_err(|e| e.to_string())?
 }
 
-/// The timers that are held back now.
+/// The timers that are held back now, and which of `known` are not and run.
 #[tauri::command]
-pub async fn jobs_held(held: tauri::State<'_, HeldJobs>) -> Result<Vec<String>, String> {
+pub async fn jobs_held(
+    known: Vec<String>,
+    held: tauri::State<'_, HeldJobs>,
+) -> Result<Jobs, String> {
     let held = held.0.clone();
-    let asked = tauri::async_runtime::spawn_blocking(move || held.list());
+    let asked = tauri::async_runtime::spawn_blocking(move || held.look(&known));
     asked.await.map_err(|e| e.to_string())
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct Jobs {
+    held: Vec<String>,
+    free: Vec<String>,
 }
 
 /// What is held back.
@@ -48,8 +57,8 @@ mod system {
             Err("jobs are held back on Linux only".into())
         }
 
-        pub fn list(&self) -> Vec<String> {
-            Vec::new()
+        pub fn look(&self, _: &[String]) -> super::Jobs {
+            super::Jobs::default()
         }
     }
 }
@@ -86,47 +95,65 @@ mod system {
             }
             // One at a time: the password is asked for once.
             let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            if held.get(timer).is_some_and(holds) {
-                return Ok(());
+            // One asked for earlier may still be on its way.
+            held.retain(|_, by| told(by).is_some());
+            if !held.contains_key(timer) {
+                let (bus, own) = running(timer).ok_or("it does not run now")?;
+                let holder = holder(timer, std::process::id());
+                start(&bus, own, &holder, timer, std::process::id())?;
+                held.insert(timer.to_string(), (holder, own));
             }
-            // The system's timers, then the person's own.
-            let runs = |bus: &Connection| state(bus, timer).as_deref() == Some("active");
-            let system = Connection::system().ok().filter(runs);
-            let (bus, own) = match system {
-                Some(system) => (system, false),
-                None => {
-                    let person = Connection::session().ok().filter(runs);
-                    (person.ok_or(format!("{timer} does not run"))?, true)
-                }
-            };
-            let holder = holder(timer, std::process::id());
-            start(&bus, own, &holder, timer, std::process::id())?;
             let since = Instant::now();
             // The timer is stopped first, and then its holder begins.
-            while runs(&bus) || state(&bus, &holder).as_deref() != Some("active") {
+            while told(&held[timer]).as_deref() != Some("active") {
                 if since.elapsed() > SOON {
-                    return Err(format!("{timer} goes on"));
+                    return Err("the computer is slow to answer, look again soon".into());
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
-            held.insert(timer.to_string(), (holder, own));
             Ok(())
         }
 
-        /// The timers that are held back now.
-        pub fn list(&self) -> Vec<String> {
-            let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            held.retain(|_, by| holds(by));
-            held.keys().cloned().collect()
+        /// The timers that are held back now, and which of `known` run.
+        pub fn look(&self, known: &[String]) -> super::Jobs {
+            let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let active = held
+                .iter()
+                .filter(|(_, by)| told(by).as_deref() == Some("active"));
+            let held: Vec<String> = active.map(|(timer, _)| timer.clone()).collect();
+            let free = known.iter().filter(|timer| is_timer(timer));
+            let free = free.filter(|timer| !held.contains(timer) && running(timer).is_some());
+            super::Jobs {
+                free: free.cloned().collect(),
+                held,
+            }
         }
     }
 
-    fn holds((holder, own): &(String, bool)) -> bool {
+    /// What systemd says of a unit that holds a timer back; nothing once it
+    /// has ended, for then it is forgotten.
+    fn told((holder, own): &(String, bool)) -> Option<String> {
         let bus = match own {
             true => Connection::session(),
             false => Connection::system(),
         };
-        bus.is_ok_and(|bus| state(&bus, holder).as_deref() == Some("active"))
+        state(&bus.ok()?, holder, "ActiveState")
+    }
+
+    /// Where a timer runs that has a next time: among the system's, else among
+    /// the person's own (`true`).
+    fn running(timer: &str) -> Option<(Connection, bool)> {
+        let runs = |bus: &Connection| {
+            let is = |what: &str| state(bus, timer, what);
+            // One that has done all it was for would begin anew.
+            is("ActiveState").as_deref() == Some("active")
+                && is("SubState").as_deref() != Some("elapsed")
+        };
+        let system = Connection::system().ok().filter(runs);
+        system.map(|bus| (bus, false)).or_else(|| {
+            let person = Connection::session().ok().filter(runs);
+            person.map(|bus| (bus, true))
+        })
     }
 
     /// A name systemd gives a timer, and nothing that could be anything else in
@@ -157,16 +184,22 @@ mod system {
             {
                 "this computer did not allow it".to_string()
             }
+            // The system waits half a minute for the password, and no longer.
+            zbus::Error::MethodError(name, _, _)
+                if name.contains("NoReply") || name.contains("Timeout") =>
+            {
+                "no password came, press again".to_string()
+            }
             _ => e.to_string(),
         }
     }
 
-    /// What systemd says of a unit it has loaded: `active` when it runs.
-    fn state(bus: &Connection, unit: &str) -> Option<String> {
+    /// What systemd says of a unit it has loaded.
+    fn state(bus: &Connection, unit: &str, what: &str) -> Option<String> {
         let manager = Proxy::new(bus, SYSTEMD, "/org/freedesktop/systemd1", MANAGER).ok()?;
         let path: OwnedObjectPath = manager.call("GetUnit", &unit).ok()?;
         let unit = Proxy::new(bus, SYSTEMD, path, UNIT).ok()?;
-        unit.get_property("ActiveState").ok()
+        unit.get_property(what).ok()
     }
 
     /// Ask for the unit that waits for `app` in the timer's place.
@@ -257,10 +290,12 @@ mod system {
         fn a_timer_waits_until_this_process_ends() {
             let timer = std::env::var("OJ_HOLD").unwrap();
             let held = Held::default();
-            assert_eq!(held.list(), Vec::<String>::new());
+            let known = [timer.clone()];
+            assert_eq!(held.look(&known).free, known);
             held.hold(&timer).unwrap();
             held.hold(&timer).unwrap();
-            assert_eq!(held.list(), [timer]);
+            assert_eq!(held.look(&known).held, known);
+            assert!(held.look(&known).free.is_empty());
             let ms = std::env::var("OJ_HOLD_FOR").map_or(0, |ms| ms.parse().unwrap());
             std::thread::sleep(Duration::from_millis(ms));
         }

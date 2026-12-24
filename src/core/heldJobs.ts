@@ -15,6 +15,8 @@ interface HeldJobs {
     known: string[];
     /** Those held back now. */
     held: string[];
+    /** Those known that run now, as the app said: one that is gone from this computer is not offered. */
+    free: string[];
     /** The one being asked for now, while the computer may want the password. */
     asking: string | null;
     /** Why the last one was not held back. */
@@ -30,7 +32,7 @@ function kept(): string[] {
     }
 }
 
-export const useHeldJobs = create<HeldJobs>(() => ({ known: kept(), held: [], asking: null, refused: null }));
+export const useHeldJobs = create<HeldJobs>(() => ({ known: kept(), held: [], free: [], asking: null, refused: null }));
 
 function know(known: string[]): void {
     useHeldJobs.setState({ known });
@@ -43,10 +45,21 @@ function know(known: string[]): void {
 
 const nameOf = (timer: string) => timer.replace(/\.timer$/, '');
 
-/** Ask the app what is held back: a page loaded again does not know. */
+const timerOf = (job: string) => `${job}.timer`;
+
+/** Ask the app what is held back: a page loaded again does not know, and after half a day a job runs again. */
 export async function readHeldJobs(): Promise<void> {
-    const timers = await tauriBridge()?.invoke<string[]>('jobs_held').catch(() => []);
-    if (timers) useHeldJobs.setState({ held: timers.map(nameOf) });
+    const { known } = useHeldJobs.getState();
+    if (!known.length) return;
+    const jobs = await tauriBridge()?.invoke<{ held: string[]; free: string[] }>('jobs_held', { known: known.map(timerOf) }).catch(() => undefined);
+    if (jobs) useHeldJobs.setState({ held: jobs.held.map(nameOf), free: jobs.free.map(nameOf) });
+}
+
+/** Look every minute, as long as somebody shows it. */
+export function followHeldJobs(): () => void {
+    void readHeldJobs();
+    const every = setInterval(() => void readHeldJobs(), 60_000);
+    return () => clearInterval(every);
 }
 
 /** Hold a job back until the app closes. */
@@ -55,10 +68,10 @@ export async function holdJob(job: string): Promise<void> {
     if (!bridge || useHeldJobs.getState().asking) return;
     useHeldJobs.setState({ asking: job, refused: null });
     try {
-        await bridge.invoke('job_hold', { timer: `${job}.timer` });
-        const { known, held } = useHeldJobs.getState();
+        await bridge.invoke('job_hold', { timer: timerOf(job) });
+        const { known, held, free } = useHeldJobs.getState();
         know([...new Set([...known, job])]);
-        useHeldJobs.setState({ held: [...new Set([...held, job])] });
+        useHeldJobs.setState({ held: [...new Set([...held, job])], free: free.filter((name) => name !== job) });
     } catch (error) {
         useHeldJobs.setState({ refused: { job, why: String(error) } });
     } finally {
@@ -68,5 +81,7 @@ export async function holdJob(job: string): Promise<void> {
 
 /** No longer offer to hold a job back. */
 export function forgetJob(job: string): void {
-    know(useHeldJobs.getState().known.filter((name) => name !== job));
+    const { known, free } = useHeldJobs.getState();
+    know(known.filter((name) => name !== job));
+    useHeldJobs.setState({ free: free.filter((name) => name !== job) });
 }
