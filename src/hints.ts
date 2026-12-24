@@ -59,6 +59,7 @@ export const HINTS = {
     cardUnplug: { hint: 'Unplug', explain: 'Pulls all of its cables out.' },
     cardGroup: { hint: 'Group', explain: 'Puts them into one node that you can go inside.' },
     cardUngroup: { hint: 'Ungroup' },
+    morphEnd: { hint: 'Set this end', explain: 'Press it, then turn any dial: the fader takes the dial here. Press it again when done.' },
     cardLearn: { hint: 'Learn a control', explain: 'Then move a control in the plugin’s window: it comes onto the node.' },
     cardRestart: { hint: 'Start it again' },
     clipMute: { hint: 'Mute' },

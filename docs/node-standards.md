@@ -35,6 +35,7 @@ Under the controls an open card reads out the number, text and colour outputs. A
 | a name that says more than the id's last word | `KIND_NAMES` in `src/core/projection.ts`: the field and the card both use it, and no two kinds have the same |
 | a picture of a note of an instrument, or of what an effect does to the sound, with beads to turn it by | a `Drawing` in `src/components/Nodes/drawn/` (`note.ts`, `effects.ts`), and the inputs its beads turn in `PICTURED_INPUTS` (`src/core/liveFaces.ts`) |
 | something that is drawn in by hand, as a sequencer's steps or an organ's drawbars are | a component of its own in `drawn/` (`StepGrid.tsx`, its arithmetic in `steps.ts`), one gesture one undo, each part a `slider` for the keyboard |
+| to turn dials of other cards, as the fader between two moods does | outputs wired to them, and a case in `useDialled` (`src/components/Nodes/useDialled.ts`) if a hand may still turn them |
 | something that is played where it stands, as the drum kit is | `pressKey` and `releaseKey` with the node's own id (`src/core/coreKeys.ts`): the engine takes a note straight to an instrument. `useStruck` (`src/core/useStruck.ts`) says what anything else plays on it |
 | one of the older hand-made faces (multiplier, speaker) | a row in `FACE_TABLE`, `src/core/faces.ts` |
 

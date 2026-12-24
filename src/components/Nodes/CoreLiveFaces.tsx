@@ -59,6 +59,7 @@ import { TunerPanel } from './CoreTuner';
 import { Drawbars } from './drawn/Drawbars';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopTape } from './drawn/LoopTape';
+import { MorphFader } from './drawn/MorphFader';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -574,6 +575,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <div className="core-voice"><Drawbars node={node} kind={kind} /><VoicesPanel node={node} kind={kind} /></div>;
         case 'note.steps':
             return <StepGrid node={node} />;
+        case 'ctl.morph':
+            return <MorphFader node={node} />;
         case 'audio.sampler':
             return <SamplerPanel node={node}><VoicesPanel node={node} kind={kind} /></SamplerPanel>;
         case 'audio.voice':
@@ -600,6 +603,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <VideoOutPanel node={node} sockets={sockets} />;
         case 'audio.gain':
         case 'audio.filter':
+        case 'audio.eq':
+        case 'audio.pitch':
         case 'audio.distortion':
         case 'audio.delay':
         case 'audio.reverb':

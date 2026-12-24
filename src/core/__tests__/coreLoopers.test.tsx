@@ -68,7 +68,7 @@ function attach(model: CoreModel) {
         status: 'live',
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
-    useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
+    useCoreRuntime.setState({ hub, binding: { session, model: () => model } as never, status: 'live' });
     return session;
 }
 
@@ -118,6 +118,15 @@ describe('the looper card on the core', () => {
         tell({ 'wired.kept': '1', 'wired.state': '3', 'pad.value': '1' });
         fireEvent.click(screen.getByRole('button', { name: 'Layer 1, muted, by pad.value' }));
         expect(updateNodeData).not.toHaveBeenCalled();
+    });
+
+    it('lets a hand mute a layer that a fader between two moods holds', () => {
+        const held = modelOf(['node loop audio.looper', 'node mood ctl.morph', 'wire mood.v1 -> loop.mute1']);
+        attach(held);
+        render(<CoreLivePanel kind="audio.looper" node={projectGraph(held, emptyOverlay()).nodes.get('loop')!} />);
+        tell({ 'loop.kept': '1', 'loop.state': '3', 'mood.v1': '1' });
+        fireEvent.click(screen.getByRole('button', { name: 'Layer 1, muted' }));
+        expect(updateNodeData).toHaveBeenCalledWith('loop', { mute1: 0 });
     });
 
     it('takes a layer away by its number, with the cross or the Delete key', () => {

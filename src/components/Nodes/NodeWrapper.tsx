@@ -52,13 +52,14 @@ import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from
 import { outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
-import { refWords } from '../../core/portWords';
+import { portWords, refWords } from '../../core/portWords';
 import { panelShows } from '../../core/liveFaces';
 import { restSockets, sidePort } from '../../core/restSockets';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useCoreWritten } from '../../core/coreWritten';
 import { inputShown } from '../../core/shownInputs';
+import { isMorphPlace, MORPH_KIND, placeOfCable } from '../../core/morph';
 import { SocketContext } from './sockets';
 import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
@@ -195,7 +196,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const ends = { in: new Map<string, Set<string>>(), out: new Map<string, Set<string>>() };
         const note = (side: 'in' | 'out', port: string, other: string) => ends[side].set(port, (ends[side].get(port) ?? new Set()).add(other));
         connections.forEach((conn) => {
-            if (conn.sourceNodeId === node.id) note('out', conn.sourcePortId, conn.targetNodeId);
+            if (conn.sourceNodeId === node.id) note('out', conn.sourcePortId, placeOfCable(coreKind?.id, conn.sourcePortId, conn.targetNodeId));
             if (conn.targetNodeId === node.id) note('in', conn.targetPortId, conn.sourceNodeId);
         });
         const [ins, outs] = (['in', 'out'] as const).map((side) => {
@@ -470,6 +471,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const onFace = (portId: string) => {
         // A wired input always shows, and so does one that takes the cable in the hand, so it can be wired before it is of use.
         if (hasConnection(portId) || rest.aimed(portId)) return true;
+        if (isMorphPlace(coreKind?.id, portId)) return false;
         if (!fit?.all.has(portId) && !inputOfUse(portId)) return false;
         if (!faceParams || !coreKind) return true;
         const port = coreKind.in.find((p) => p.name === portId);
@@ -495,9 +497,15 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const onPictureRow = (portId: string) => (pictureGenerator !== null && [pictureGenerator.made.name, pictureGenerator.said?.name].includes(corePortName(portId))) || Boolean(photo) || Boolean(video) || (Boolean(soundTrack) && portId === 'audio');
     // What a device's own controls send starts at the control, on its drawing (`DeviceFace.tsx`).
     const onDevice = (portId: string) => isMappedOutput(coreKind?.id, portId) || (drawnOutputs.has(portId) && coreKind?.id === 'midi.in');
+    // A fader between two moods has one free output to start from, not sixteen.
+    const freeOutput = coreKind?.id === MORPH_KIND ? node.ports.find((port) => isMorphPlace(MORPH_KIND, port.id) && port.direction === 'output' && !hasConnection(port.id))?.id : undefined;
+    const startsHere = (portId: string) => (isMorphPlace(coreKind?.id, portId) ? (portId === freeOutput && (isOpen || fit?.all.has(portId))) || rest.aimed(portId) : fit?.all.has(portId));
     // One that shows only once wired (a `keys.in`'s rows) shows too while a cable that could start there is in the hand.
-    const outputOnFace = (portId: string) => fit?.all.has(portId) || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
+    const outputOnFace = (portId: string) => startsHere(portId) || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));
+    // An output of such a fader is called what the dial it turns is, once each has a socket of its own.
+    const turnedBy = coreKind?.id === MORPH_KIND ? new Map([...connections.values()].flatMap((conn) => (conn.sourceNodeId === node.id ? [[conn.sourcePortId, portWords(conn.targetPortId)] as const] : []))) : undefined;
+    const outputSocket = (port: GraphNode['ports'][number]) => renderPort({ ...port, name: turnedBy ? ((isOpen || turnedBy.size === 1) && turnedBy.get(port.id)) || 'Dials' : port.name }, 'output');
     // The outputs the old app bundled (a keyboard's rows), picked up as one from a handle under the sockets.
     const cableParts = coreKind ? coreParts()?.cables : undefined;
     const bundled = cableParts && coreKind ? cableParts.bundleOutputs(coreKind) : [];
@@ -747,7 +755,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 agentPending={isAgentPending}
                 headerProps={{ onMouseDown: handleHeaderMouseDown }}
                 inputs={inputPorts.map((port) => renderPort(port, 'input'))}
-                outputs={bundleHandle ? [...outputPorts.map((port) => renderPort(port, 'output')), bundleHandle] : outputPorts.map((port) => renderPort(port, 'output'))}
+                outputs={bundleHandle ? [...outputPorts.map(outputSocket), bundleHandle] : outputPorts.map(outputSocket)}
             >
                 <SocketContext value={socketAt}>{renderNodeContent()}</SocketContext>
             </NodeShell>
