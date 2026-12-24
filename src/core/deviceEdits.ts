@@ -13,7 +13,7 @@ import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
 import { padLines } from './drumPads';
 import { flips } from './flips';
-import { dialOf, holdOf, jointsOf, patchAfter, tidyLines } from './joins';
+import { dialOf, holdOf, isHands, jointsOf, patchAfter, tidyLines, wiresInto } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
 import { DRAWBARS } from './kindPorts';
 import { folded, panelDraws, pictured } from './liveFaces';
@@ -147,12 +147,16 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
         const at = [says(([, , source]) => source), says(controlName), says(([type, label]) => `${type} ${label}`), says(([, label]) => label)].find((found) => found >= 0);
         if (at === undefined || controls[at]![0] === 'keys') return { refused: `${id} has no control ${control} to join` };
         const [target, input] = splitRef(to);
-        if (!model.kinds.get(patch.nodes.get(target)?.kind ?? '')?.in.some((port) => port.name === input)) return { refused: `there is no input ${to}` };
+        const port = model.kinds.get(patch.nodes.get(target)?.kind ?? '')?.in.find((one) => one.name === input);
+        if (!port) return { refused: `there is no input ${to}` };
         const output = outputsOf(controls, readMap(textOf(now, id, 'map')), at)[at]?.[0];
         if (!output) return { refused: `${id} has no output left for ${control}` };
         const wire = controlWire(now, controls, at, `${id}.${output}`, to);
         const hold = holdOf(patch, to);
-        const next = [...(patch.wires.has(hold) ? [`unwire ${hold}`] : []), ...wire.lines, `wire ${wire.from} -> ${hold}`];
+        // What plays along with the notes goes on beside it.
+        const next = isHands(port)
+            ? [...wire.lines, ...connectLines(now, wire.from, to)]
+            : [...(patch.wires.has(hold) ? [`unwire ${hold}`] : []), ...wire.lines, `wire ${wire.from} -> ${hold}`];
         for (const line of next) applyOp(patch, parseOp(line)!);
         lines.push(...next);
     }
@@ -214,15 +218,23 @@ function playedFrom(model: CoreModel, id: string): string[] {
     return [...played];
 }
 
-/** Wires from a device's wheels and pedal to what it plays, where nothing else is wired. */
-function bendLines(model: CoreModel, id: string, targets = playedFrom(model, id)): string[] {
-    return targets.flatMap((target) => {
+/** Wires from a device's wheels and pedal to what it plays, beside those of the others that play it, where nothing else is wired. */
+function bendLines(model: CoreModel, id: string, targets = playedFrom(model, id), reserved?: ReadonlySet<string>): string[] {
+    const lines: string[] = [];
+    for (const target of targets) {
         const inputs = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '')?.in ?? [];
-        return ['bend', 'sustain', 'wheel'].flatMap((output) => {
+        for (const output of ['bend', 'sustain', 'wheel']) {
             const input = inputNameFor(output, inputs);
-            return inputs.some((port) => port.name === input) && !model.patch.wires.has(`${target}.${input}`) ? [`wire ${id}.${output} -> ${target}.${input}`] : [];
-        });
-    });
+            if (!inputs.some((port) => port.name === input)) continue;
+            const now = { ...model, patch: patchAfter(model.patch, lines) };
+            const byHand = wiresInto(now.patch, `${target}.${input}`).every(({ from }) => {
+                const [node, port] = splitRef(from);
+                return port === output && [MIDI, KEYS].includes(now.patch.nodes.get(node)?.kind ?? '');
+            });
+            if (byHand) lines.push(...connectLines(now, `${id}.${output}`, `${target}.${input}`, reserved));
+        }
+    }
+    return lines;
 }
 
 /** An input of the computer: its number, as the engine lists it, and its name. */
@@ -490,5 +502,7 @@ function placedLines(model: CoreModel, overlay: CoreOverlay, name: string, face:
     // The others keep the places they are seen at.
     const places = moveLines(model, overlay, new Map());
     if (!target) return { node: id, lines: [...places, ...lines] };
-    return { node: id, lines: [...places, ...lines, ...connectLines(model, `${id}.notes`, into(target), new Set([...reserved, id])), ...bendLines(model, id, [target]), ...dialLines(model, id, new Map(), has, target)] };
+    const taken = new Set([...reserved, id]);
+    const joined = [...lines, ...connectLines(model, `${id}.notes`, into(target), taken)];
+    return { node: id, lines: [...places, ...joined, ...bendLines({ ...model, patch: patchAfter(model.patch, joined) }, id, [target], taken), ...dialLines(model, id, new Map(), has, target)] };
 }

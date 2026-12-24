@@ -76,7 +76,8 @@ const chosenCards = once((tracks: readonly ArrangementTrack[], trackIds: readonl
 ));
 
 const NONE: readonly ArrangementTrack[] = [];
-const tintOf = (card: string) => {
+/** The colour of the lane of a card, now. */
+export const cardTint = (card: string): string | undefined => {
     const { phrases, looked } = useInk.getState();
     const graph = useGraphStore.getState();
     return tints(lanes(useArrangementStore.getState().arrangement?.tracks, graph.connections, phrases, looked, everyInstrument(graph))).get(card);
@@ -97,5 +98,5 @@ const onChoice = (heard: () => void) => {
 
 /** The colour of the lane of the card `card`, if it has one, and whether that lane or a clip in it is chosen. */
 export function useCardLane(card: string): { tint: string | undefined; chosen: boolean } {
-    return { tint: useSyncExternalStore(onLanes, () => tintOf(card)), chosen: useSyncExternalStore(onChoice, () => isChosen(card)) };
+    return { tint: useSyncExternalStore(onLanes, () => cardTint(card)), chosen: useSyncExternalStore(onChoice, () => isChosen(card)) };
 }

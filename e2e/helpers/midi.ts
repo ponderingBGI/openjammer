@@ -64,6 +64,16 @@ export class VirtualMidiInput {
         }
     }
 
+    /** Push the pitch bend from one place to another, each from -1 to 1. */
+    async bend(from: number, to: number, durationMs = 400): Promise<void> {
+        const steps = Math.max(1, Math.round(durationMs / 20));
+        for (let step = 0; step <= steps; step++) {
+            const raw = Math.round(8192 + 8191 * (from + (to - from) * step / steps));
+            await this.send([0xe0, raw & 0x7f, raw >> 7]);
+            await this.page.waitForTimeout(durationMs / steps);
+        }
+    }
+
     async sustain(down: boolean): Promise<void> { await this.send([0xb0, 64, down ? 127 : 0]); }
 
     async noteStorm(options: { notes?: number; startNote?: number; jitterMs?: number } = {}): Promise<void> {

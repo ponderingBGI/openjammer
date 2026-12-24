@@ -15,7 +15,8 @@ import { readCable } from '../../../core/cableFeed';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { holdDial } from '../../../midi/deviceStore';
-import { everyFrame, prefersReducedMotion, Spring } from '../../../motion/spring';
+import { everyLive } from '../../../motion/live';
+import { prefersReducedMotion, Spring } from '../../../motion/spring';
 import { useGraphStore } from '../../../store/graphStore';
 import { useGestureBracket } from '../nodeControls';
 import { SocketContext } from '../sockets';
@@ -289,7 +290,7 @@ function useSpeaker(svg: { current: SVGSVGElement | null }, node: string, rotor:
         const wake = () => {
             now.current.since = 0;
             if (stop.current || prefersReducedMotion() || typeof requestAnimationFrame !== 'function') return;
-            stop.current = everyFrame((seconds) => {
+            stop.current = everyLive((seconds) => {
                 const at = now.current;
                 const by = Math.min(0.064, Math.max(0, seconds));
                 at.since += by;

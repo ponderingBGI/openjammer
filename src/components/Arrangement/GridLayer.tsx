@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type { Location } from '../../song/types';
 import { GRID_MIN_PX, gridTicks, type GridUnit } from '../../store/editingContextStore';
 import { barsInSight, crispLineX } from '../../song/rulerMarks';
@@ -14,7 +14,7 @@ interface GridLayerProps {
     sections: Location[];
 }
 
-export function GridLayer(props: GridLayerProps) {
+export const GridLayer = memo(function GridLayer(props: GridLayerProps) {
     const ref = useRef<HTMLCanvasElement>(null);
     useEffect(() => {
         const canvas = ref.current;
@@ -60,4 +60,4 @@ export function GridLayer(props: GridLayerProps) {
         context.setLineDash([]);
     }, [props]);
     return <canvas ref={ref} className="arrangement-grid-layer" aria-hidden="true" style={{ width: props.width, height: props.height }} />;
-}
+});

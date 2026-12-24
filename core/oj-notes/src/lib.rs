@@ -54,6 +54,12 @@ pub fn by_hand(kind: &str, output: &str) -> bool {
     kind == "midi.in" && MAPPED.contains(&output)
 }
 
+/// Whether an output of a kind is the pitch strip or the modulation wheel of
+/// a keyboard, which is where the hand has it, whatever a song bends.
+pub fn is_strip(kind: &str, output: &str) -> bool {
+    matches!(kind, "midi.in" | "keys.in") && matches!(output, "bend" | "wheel")
+}
+
 /// What of a device a [`Mapped`] output follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Follows {
@@ -455,6 +461,16 @@ impl Play {
             Play::Control(c, n, v) => format!("cc {n} {v}{}", channel(c)),
             Play::Put(i, v) => format!("put {} {v}", MAPPED[i as usize]),
             Play::Release => "off all".to_string(),
+        }
+    }
+
+    /// Whether the clients of an engine are told of it: a key, the pedal and
+    /// what a strip bends are what is played.
+    pub fn is_told(&self) -> bool {
+        match *self {
+            Play::Control(_, n, _) => matches!(n as usize, SUSTAIN | WHEEL),
+            Play::Put(..) => false,
+            _ => true,
         }
     }
 
