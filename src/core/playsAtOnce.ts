@@ -56,6 +56,8 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
 
 /** What a new node of a kind is set to, so that it has something to play: `plays` is the kind of what it plays. */
 export function firstSets(kind: string, plays = ''): ReadonlyMap<string, number> {
+    // As long as a new looper has always been: its tape shows how far a take has got.
+    if (kind === 'audio.looper') return new Map([['length', 10]]);
     if (kind !== STEPS) return new Map();
     const pattern = PLAYED_BY_HAND.has(plays) ? BEAT : MELODY;
     return new Map([...pattern.map((key, i): [string, number] => [stepInput(i + 1), key]), ['beats', 0.25]]);

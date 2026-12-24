@@ -3,8 +3,9 @@
  * further right the louder it is, and is pulled along with the head.
  */
 
-import { dbFromGain, gainFromDb, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
+import { dbFromGain, gainFromDb, outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
 import { trackIsBound } from '../../song/trackBinding';
+import { letGo, movedBySong, turnInSong, valueInSong } from '../../song/turns';
 import type { ArrangementTrack } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -46,21 +47,31 @@ function levelled(tracks: readonly ArrangementTrack[], trackId: string, db: numb
     }));
 }
 
+/** The dial of a track's level, where the song moves it: a hand on it writes into the song then (`song/turns.ts`). */
+function inSong(trackId: string): string | undefined {
+    const track = useArrangementStore.getState().arrangement?.tracks.find((item) => idOf(item) === trackId);
+    const ref = track && outputStageRefs(track).gain;
+    return ref && movedBySong(ref) ? ref : undefined;
+}
+
 /** Say how loud `trackId` is: one step of undo. */
 export function setLevel(trackId: string, db: number): void {
+    const ref = inSong(trackId);
+    if (ref) return void turnInSong(ref, db);
     useArrangementStore.getState().apply(levelled(together(trackId), trackId, db));
 }
 
 /** The lid of `trackId` in a hand, on a head of `width` px: one step of undo however far it goes. */
 export function holdLevel(trackId: string, width: number, fromX: number): { move: (event: PointerEvent) => void; end: (kept: boolean) => void } {
     const { beginGesture, previewGesture, commitGesture, abortGesture } = useArrangementStore.getState();
+    const ref = inSong(trackId);
     const tracks = together(trackId);
-    const from = tracks.find((track) => idOf(track) === trackId)?.gainDb ?? 0;
+    const from = (ref ? valueInSong(ref) : undefined) ?? tracks.find((track) => idOf(track) === trackId)?.gainDb ?? 0;
     const middle = placeOfDb(0);
     let place = placeOfDb(from);
     let x = fromX;
     let now = from;
-    beginGesture('Adjust track gain');
+    if (!ref) beginGesture('Adjust track gain');
     return {
         move(event) {
             place += ((event.clientX - x) / width) * (event.shiftKey ? FINE : 1);
@@ -68,8 +79,9 @@ export function holdLevel(trackId: string, width: number, fromX: number): { move
             const db = !event.shiftKey && Math.abs(place - middle) * width < HOLDS_PX ? 0 : dbAt(place);
             if (db === now) return;
             now = db;
-            previewGesture(levelled(tracks, trackId, db));
+            if (ref) turnInSong(ref, db);
+            else previewGesture(levelled(tracks, trackId, db));
         },
-        end: (kept) => (kept ? commitGesture() : abortGesture()),
+        end: (kept) => (ref ? letGo(kept) : kept ? commitGesture() : abortGesture()),
     };
 }

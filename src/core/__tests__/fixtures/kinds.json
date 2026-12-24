@@ -979,6 +979,16 @@
         "type": "trigger"
       },
       {
+        "name": "drop",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "back",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
         "name": "beat",
         "flow": "event",
         "type": "trigger",
@@ -1133,6 +1143,13 @@
         "fail": "hold"
       },
       {
+        "name": "kept",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
         "name": "position",
         "flow": "value",
         "type": "number",
@@ -1146,9 +1163,18 @@
         "default": 0,
         "unit": "s",
         "fail": "hold"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
       }
     ],
-    "shipped": true
+    "memory": 512,
+    "shipped": true,
+    "addon": "looper"
   },
   {
     "id": "audio.lowpass",
