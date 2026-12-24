@@ -1687,6 +1687,14 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const left = (before?.tracks ?? []).filter((track) => !stay.has(trackOf(track)));
         const gone = left.map((track) => songId(trackOf(track), names));
         const withTheirs = left.filter((track) => track.voice).map((track) => songId(trackOf(track), names));
+        // The effects that clips alone go through are where the clips are, behind the mix of the track.
+        const alongside = before && before.tracks !== arr.tracks ? effectsAlong(before, arr) : undefined;
+        const goAlong = () => {
+            if (alongside && (alongside.come.length || alongside.go.length)) patchEdit(() => effects.lines(session, alongside, placesOnCanvas()), (lines) => effects.done(alongside, lines, session.patch.wires));
+        };
+        // Those of a track that goes are taken off it first: an undo has the track before them, cabled as it is without them.
+        const goFirst = gone.length > 0 && !alongside?.come.length;
+        if (goFirst) goAlong();
         if (gone.length) {
             for (const id of gone) asked.delete(id);
             patchEdit(() => handedOn(session, takenOutLines(session.patch, session.layout, gone, withTheirs, goWithTheirs, { of: left.filter((track) => track.shared).map((track) => songId(trackOf(track), names)), kinds: session.kinds })), (back) => {
@@ -1759,12 +1767,10 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Into another group, or out of one: its sound goes there, after its own mix.
         const were = new Map(before?.tracks.map((track) => [trackOf(track), track.into]));
         const moved = arr.tracks.filter((track) => track.into !== were.get(trackOf(track)));
-        // The effects that clips alone go through are where the clips are, behind the mix of the track.
-        const alongside = before && before.tracks !== arr.tracks ? effectsAlong(before, arr) : undefined;
         const strips = [...new Set([...mixed, ...moved.map(trackOf), ...alongside?.come.map(({ track }) => track) ?? []])];
         if (strips.length) giveStrips(strips);
         if (moved.length) patchEdit(() => groupLines(session, moved.map((track) => ({ node: nodeOf(track), into: track.into === undefined ? undefined : songId(track.into, names) })), (base, patch) => freeId(patch, base, new Set())));
-        if (alongside && (alongside.come.length || alongside.go.length)) patchEdit(() => effects.lines(session, alongside, placesOnCanvas()), (lines) => effects.done(alongside, lines, session.patch.wires));
+        if (!goFirst) goAlong();
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);
