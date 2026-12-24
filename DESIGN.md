@@ -880,13 +880,21 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   on the canvas that is ink and not paper, so it stands off anything it lies on. An accent bead
   rolls to the tool that is meant.
 - **Sound picture** (`.sound-picture`, `src/components/Nodes/drawn/`) — what a card does with
-  sound, drawn on `--bg-canvas` in the colour of sound. An instrument is one note of it: it
+  sound, drawn on `--bg-canvas` in the colour of sound. A synth is one note of it: it
   rises, falls to what it holds and dies away, and the wave inside is what it is made of. An
   effect is what becomes of a sound: a filter's curve, a bent wave, echoes, a tail; there, what
   came in is `--border-strong`. A 13px paper bead with a 2px ring of the sound's
   colour is where a hand takes hold; it fills while it is held, and is small and full where a
   cable has hold of it. The fill is as strong as the sound that comes out is loud. What a bead
   turns has its dial in the fold, for the exact number.
+- **Played body** (`.played-body`, `src/components/Nodes/drawn/PlayedBody.tsx`) — a recorded
+  instrument as the thing it is, in ink on `--bg-canvas`, played with the hand: strings over a
+  neck, keys with their strings behind them, a harp, bars, tubes with holes or valves. Over a
+  guitar's neck the fingers lie where they would press before anything sounds, and a hand that
+  goes across strums them; a bow goes to and fro for as long as a string is held; what is plucked
+  rings on when the hand has gone. Whatever sounds is in the colour of sound and swings, whoever
+  plays it. Nothing is written on it but the chord under the hand. The same drawing plays a few
+  notes on the shelf. Reduced motion leaves the light alone.
 - **Drum kit** (`.drum-kit`, `src/components/Nodes/drawn/DrumKit.tsx`) — drums and cymbals from
   above, on `--bg-canvas`, played by hitting them: harder in the middle, a snare's rim, an open
   hat at the edge, a ride's bell, and a hand that slides strikes what it comes to. A skin dips

@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { keyboardOn } from './helpers/keyboardOn';
 import { openCard } from './helpers/openCard';
-import { loudness, showCanvas } from './journeys/coreSupport';
+import { loudness, showArrangement, showCanvas } from './journeys/coreSupport';
 
 /**
  * A recorded instrument the way a person comes by it: its name typed on the
@@ -24,6 +24,14 @@ const holds = (page: Page, id: string) => page.evaluate((id) => {
     const { nodes, wires } = (window as unknown as Core).__ojCore.session.patch;
     return { kind: nodes.get(id)?.kind, notes: wires.get(`${id}.notes`), heard: [...wires.values()].includes(`${id}.audio`) };
 }, id);
+
+/** A card that has come to rest: it steps aside for others when it is new. */
+async function still(page: Page, id: string): Promise<void> {
+    let last = '';
+    await expect.poll(async () => { const now = JSON.stringify(await card(page, id).boundingBox()); const rests = now === last; last = now; return rests; }, { intervals: [150] }).toBe(true);
+}
+/** How bright the brightest string of an instrument is. */
+const glow = (page: Page, id: string) => card(page, id).locator('[data-played-body] path').evaluateAll((paths) => Math.max(...paths.map((path) => Number((path as SVGPathElement).style.getPropertyValue('--lit') || 0))));
 
 async function type(page: Page, words: string): Promise<void> {
     await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
@@ -83,4 +91,43 @@ test('drums that are typed are hit on their card, each drum with a sound', async
         await expect.poll(() => loudness(page), { intervals: [20], message: drum }).toBeGreaterThan(0.001);
         await page.mouse.up();
     }
+});
+
+test('a guitar is strummed on its card with no keyboard, what is played is drawn in the timeline, and the song is seen on its strings', async ({ page }) => {
+    await page.goto('/?core=web');
+    await type(page, 'acoustic guitar');
+    await page.keyboard.press('Enter');
+    const guitar = () => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes].find(([, { kind }]) => kind === 'instrument.acoustic-guitar')?.[0] ?? '');
+    await expect.poll(guitar).not.toBe('');
+    const id = await guitar();
+    await expect(card(page, id)).toBeVisible();
+    await loaded(page, id);
+    await showArrangement(page);
+    await still(page, id);
+    // Out from under the timeline.
+    await page.mouse.move(20, 300);
+    await page.mouse.wheel(0, (await card(page, id).boundingBox())!.y - 110);
+    await still(page, id);
+    const strings = card(page, id).locator('[data-played-body]');
+    const at = async (x: number, y: number) => { const box = (await strings.boundingBox())!; return [box.x + box.width * x, box.y + box.height * y] as const; };
+    const before = (await card(page, id).boundingBox())!;
+    // Over the neck the fingers lie where they would press, before anything sounds, and the chord says its name.
+    await page.mouse.move(...await at(0.3, 0.06));
+    await expect(strings.locator('text')).toHaveText(/^[A-G]m?$/);
+    expect(await loudness(page)).toBeLessThan(0.001);
+    await page.mouse.down();
+    await page.mouse.move(...await at(0.3, 0.97), { steps: 4 });
+    await page.mouse.up();
+    // It rings on when the hand has gone, and the card stays where it is.
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
+    expect(await card(page, id).boundingBox()).toEqual(before);
+    // All six strings are drawn in its lane.
+    await expect(page.locator('.arrangement-ink__notes > *')).toHaveCount(6);
+    await page.mouse.move(5, 300);
+    await expect(strings.locator('text')).toHaveCount(0);
+    await expect.poll(() => glow(page, id), { timeout: 10_000 }).toBeLessThan(0.05);
+    // Played back, the same strings swing.
+    await page.keyboard.press('Space');
+    await expect.poll(() => glow(page, id)).toBeGreaterThan(0.3);
+    await page.keyboard.press('Space');
 });

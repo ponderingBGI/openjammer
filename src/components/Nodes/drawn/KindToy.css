@@ -40,6 +40,30 @@
 .kind-toy .kind-toy__ring { stroke: var(--border-strong); }
 .kind-toy .kind-toy__cone { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 35%), var(--bg-tertiary)); stroke: var(--border-strong); }
 
+/* ---- the body of an instrument (`bodies.ts`): what lies still is quiet, what sounds is lit ---- */
+.kind-toy :is(.kind-toy__board, .kind-toy__frame) { fill: color-mix(in oklab, var(--text-primary) 7%, var(--bg-node)); stroke: var(--border-subtle); stroke-width: 1; }
+.kind-toy .kind-toy__hole { fill: color-mix(in oklab, var(--text-primary) 16%, var(--bg-canvas)); }
+.kind-toy .kind-toy__groove { stroke: color-mix(in oklab, var(--border-strong) 60%, transparent); stroke-width: 1; }
+.kind-toy .kind-toy__mark { fill: var(--border-strong); }
+.kind-toy .kind-toy__cut { stroke: var(--border-strong); stroke-width: 1.75; }
+.kind-toy .kind-toy__bridge { stroke: var(--border-strong); stroke-width: 2.5; }
+.kind-toy .kind-toy__rail { fill: var(--border-strong); }
+.kind-toy :is(.kind-toy__cord, .kind-toy__thread) { stroke: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 100%), var(--text-muted)); }
+.kind-toy .kind-toy__cord { stroke-width: 2; }
+.kind-toy .kind-toy__sweep { fill: var(--audio-connection); fill-opacity: calc(var(--lit) * 0.3); }
+.kind-toy .kind-toy__finger { fill: color-mix(in oklab, var(--audio-connection) calc(40% + var(--lit) * 60%), var(--bg-node)); stroke: var(--audio-connection); }
+.kind-toy .kind-toy__ivory { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 70%), var(--key-white)); stroke: var(--border-strong); stroke-width: 1; }
+.kind-toy .kind-toy__ebony { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 90%), var(--key-black)); }
+.kind-toy .kind-toy__key { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 100%), var(--bg-canvas)); stroke: var(--border-strong); stroke-width: 1; }
+.kind-toy .kind-toy__bar { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 85%), color-mix(in oklab, var(--text-primary) 15%, var(--bg-node))); stroke: var(--border-strong); stroke-width: 1; }
+.kind-toy .kind-toy__under { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 85%), color-mix(in oklab, var(--text-primary) 32%, var(--bg-node))); }
+.kind-toy .kind-toy__reed { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 85%), var(--key-black)); }
+.kind-toy .kind-toy__air { fill: var(--audio-connection); fill-opacity: calc(var(--lit) * 0.35); }
+.kind-toy .kind-toy__breath { stroke: var(--audio-connection); stroke-opacity: calc(var(--lit) * 1); stroke-width: 1.75; }
+.kind-toy .kind-toy__hair { stroke: var(--border-strong); stroke-width: 2.5; }
+.kind-toy .kind-toy__stick { stroke: var(--text-muted); stroke-width: 2; }
+.kind-toy .kind-toy__frog { fill: var(--text-muted); }
+
 .kind-toy .kind-toy__turned { stroke: var(--control-connection); stroke-width: 2; }
 .kind-toy .kind-toy__handle { fill: var(--text-secondary); }
 
