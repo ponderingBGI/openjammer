@@ -163,11 +163,12 @@ pub fn tidy_layout(patch: &Patch, layout: &Patch) -> Vec<Op> {
     for _ in 0..patch.nodes.len() {
         let mut moved = false;
         for wire in &patch.wires {
-            if let (Some(from), Some(to)) = (at(&wire.from.node), at(&wire.to.node)) {
-                if column[to] <= column[from] && column[from] + 1 < patch.nodes.len() {
-                    column[to] = column[from] + 1;
-                    moved = true;
-                }
+            if let (Some(from), Some(to)) = (at(&wire.from.node), at(&wire.to.node))
+                && column[to] <= column[from]
+                && column[from] + 1 < patch.nodes.len()
+            {
+                column[to] = column[from] + 1;
+                moved = true;
             }
         }
         if !moved {

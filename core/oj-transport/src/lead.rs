@@ -272,11 +272,11 @@ impl Transport {
             let left = until - beat;
             left < -LATE || left > bar * (bars + 1.0) + HAIR
         };
-        if let Some((to, until)) = led.jump {
-            if astray(until, 0.0) {
-                let (phase, bar) = phase(&self.map, to);
-                led.jump = Some((to, first_at(phase, beat, bar)));
-            }
+        if let Some((to, until)) = led.jump
+            && astray(until, 0.0)
+        {
+            let (phase, bar) = phase(&self.map, to);
+            led.jump = Some((to, first_at(phase, beat, bar)));
         }
         if let Motion::Waiting { until, clicks } = self.motion {
             let bars = clicks as f64 * self.map.meter_at(at).beat_len() / bar;

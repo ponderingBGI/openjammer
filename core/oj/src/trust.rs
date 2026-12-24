@@ -87,10 +87,11 @@ pub fn used(patch: &Patch, library: &Library) -> BTreeSet<String> {
         let Some(found) = library.kinds.get(id) else {
             continue;
         };
-        if found.dir.is_some() && ids.insert(id.to_string()) {
-            if let Some(inner) = &found.spec.patch {
-                open.extend(inner.nodes.iter().map(|n| n.kind.as_str()));
-            }
+        if found.dir.is_some()
+            && ids.insert(id.to_string())
+            && let Some(inner) = &found.spec.patch
+        {
+            open.extend(inner.nodes.iter().map(|n| n.kind.as_str()));
         }
     }
     if let Ok(program) = oj_core::compile(patch, &library.specs()) {

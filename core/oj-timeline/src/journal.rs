@@ -298,10 +298,10 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                     }
                     if spilling.as_ref().is_none_or(|(at, _)| *at != path) {
                         // The file left behind is flushed until it is.
-                        if let Some(left) = spilling.take() {
-                            if !unflushed.iter().any(|(at, _)| *at == left.0) {
-                                unflushed.push(left);
-                            }
+                        if let Some(left) = spilling.take()
+                            && !unflushed.iter().any(|(at, _)| *at == left.0)
+                        {
+                            unflushed.push(left);
                         }
                         let made = std::fs::OpenOptions::new()
                             .create(true)
@@ -324,10 +324,10 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                             let _ = say.send(why.clone());
                             lost.insert(at.clone(), why);
                             // Kept to be flushed: what it holds is whole.
-                            if let Some(left) = spilling.take() {
-                                if !unflushed.iter().any(|(at, _)| *at == left.0) {
-                                    unflushed.push(left);
-                                }
+                            if let Some(left) = spilling.take()
+                                && !unflushed.iter().any(|(at, _)| *at == left.0)
+                            {
+                                unflushed.push(left);
                             }
                         }
                         wrote = true;
@@ -382,10 +382,10 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                 true
             }
         });
-        if let Some(problem) = &why {
-            if unflushed_why.is_none() {
-                let _ = say.send(problem.clone());
-            }
+        if let Some(problem) = &why
+            && unflushed_why.is_none()
+        {
+            let _ = say.send(problem.clone());
         }
         unflushed_why = why;
         // A journal that could not be removed is tried again.

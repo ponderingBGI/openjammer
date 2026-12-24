@@ -599,15 +599,15 @@ fn scan_helper_path() -> Option<PathBuf> {
     if let Some(path) = SCAN_HELPER_OVERRIDE.get() {
         return Some(path.clone());
     }
-    if let Some(path) = std::env::var_os("OJHOST_SCAN_HELPER").map(PathBuf::from) {
-        if path.is_file() {
-            return Some(path);
-        }
+    if let Some(path) = std::env::var_os("OJHOST_SCAN_HELPER").map(PathBuf::from)
+        && path.is_file()
+    {
+        return Some(path);
     }
-    if let Some(path) = option_env!("CARGO_BIN_EXE_oj-hosting-scan-helper").map(PathBuf::from) {
-        if path.is_file() {
-            return Some(path);
-        }
+    if let Some(path) = option_env!("CARGO_BIN_EXE_oj-hosting-scan-helper").map(PathBuf::from)
+        && path.is_file()
+    {
+        return Some(path);
     }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;

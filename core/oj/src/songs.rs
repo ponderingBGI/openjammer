@@ -243,15 +243,15 @@ impl Songs {
         if given.is_empty() {
             return None;
         }
-        if let Slot::Blob(slot) = slot {
-            if let Some(key) = self.stored.get(&slot) {
-                return Some(*key);
-            }
+        if let Slot::Blob(slot) = slot
+            && let Some(key) = self.stored.get(&slot)
+        {
+            return Some(*key);
         }
-        if let Some((blob, key)) = self.made.get(node) {
-            if Blob::ptr_eq(blob, given) {
-                return Some(*key);
-            }
+        if let Some((blob, key)) = self.made.get(node)
+            && Blob::ptr_eq(blob, given)
+        {
+            return Some(*key);
         }
         self.names += 1;
         let mut key = [0; 32];

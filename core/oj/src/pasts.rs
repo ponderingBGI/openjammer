@@ -95,10 +95,10 @@ impl Pasts {
     pub fn collect(&mut self) {
         let Some(rate) = self.rate else { return };
         for held in self.nodes.values_mut() {
-            if let Held::Coming(made) = held {
-                if let Ok(memory) = made.try_recv() {
-                    *held = Held::Here(Past::with(rate, memory));
-                }
+            if let Held::Coming(made) = held
+                && let Ok(memory) = made.try_recv()
+            {
+                *held = Held::Here(Past::with(rate, memory));
             }
         }
     }

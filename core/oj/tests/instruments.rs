@@ -436,10 +436,10 @@ fn old_sampler(
                         best = Some(i);
                     }
                 }
-                if let Some(i) = best {
-                    if voices[i].env.stage != Stage::Idle {
-                        voices[i].env.stage = Stage::Release;
-                    }
+                if let Some(i) = best
+                    && voices[i].env.stage != Stage::Idle
+                {
+                    voices[i].env.stage = Stage::Release;
                 }
             }
         }
@@ -900,7 +900,7 @@ fn soundfont(samples: &[FontSample], presets: &[FontPreset]) -> Vec<u8> {
         Vec::new(),
         Vec::new(),
     );
-    let gen = |list: &mut Vec<u8>, n: u16, a: u16| {
+    let put = |list: &mut Vec<u8>, n: u16, a: u16| {
         list.extend_from_slice(&n.to_le_bytes());
         list.extend_from_slice(&a.to_le_bytes());
     };
@@ -915,7 +915,7 @@ fn soundfont(samples: &[FontSample], presets: &[FontPreset]) -> Vec<u8> {
                 pbag.extend_from_slice(&((pgen.len() / 4) as u16).to_le_bytes());
                 pbag.extend_from_slice(&[0, 0]);
                 for (n, a) in &preset_gens[..split] {
-                    gen(&mut pgen, *n, *a);
+                    put(&mut pgen, *n, *a);
                 }
                 &preset_gens[split + 1..]
             }
@@ -924,16 +924,16 @@ fn soundfont(samples: &[FontSample], presets: &[FontPreset]) -> Vec<u8> {
         pbag.extend_from_slice(&((pgen.len() / 4) as u16).to_le_bytes());
         pbag.extend_from_slice(&[0, 0]);
         for (n, a) in local {
-            gen(&mut pgen, *n, *a);
+            put(&mut pgen, *n, *a);
         }
-        gen(&mut pgen, 41, i as u16);
+        put(&mut pgen, 41, i as u16);
         inst.extend_from_slice(&name(&format!("i{i}")));
         inst.extend_from_slice(&((ibag.len() / 4) as u16).to_le_bytes());
         for zone in zones {
             ibag.extend_from_slice(&((igen.len() / 4) as u16).to_le_bytes());
             ibag.extend_from_slice(&[0, 0]);
             for (n, a) in zone {
-                gen(&mut igen, *n, *a);
+                put(&mut igen, *n, *a);
             }
         }
     }
@@ -2496,10 +2496,10 @@ fn old_string(notes: &[(usize, u8, f32)], frames: usize) -> Vec<f32> {
                         best = Some(i);
                     }
                 }
-                if let Some(i) = best {
-                    if voices[i].env.stage != Stage::Idle {
-                        voices[i].env.stage = Stage::Release;
-                    }
+                if let Some(i) = best
+                    && voices[i].env.stage != Stage::Idle
+                {
+                    voices[i].env.stage = Stage::Release;
                 }
             }
         }
