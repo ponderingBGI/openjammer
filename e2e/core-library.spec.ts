@@ -78,13 +78,14 @@ test('a sampler opens the shelf, and the sound chosen there goes into it', async
     await expect(library).toHaveCount(0);
     await page.evaluate(() => (window as unknown as { __ojCore: { session: { edit: (lines: string[]) => Promise<unknown> } } }).__ojCore.session.edit(['node smp audio.sampler', 'layout node smp place x=700 y=40 text="Hits"']));
     const card = page.locator('[data-canvas-node-root="smp"]');
+    await card.locator('.oj-node__header').click();
     await card.getByRole('button', { name: 'Library…' }).click();
     await expect(library).toBeVisible();
     await expect(card.locator('.sampler-slot')).toHaveClass(/is-drop-target/);
     // A press hears it; the arrow on its row puts it where one waits.
     await row(page, 'Lead one').click();
     await row(page, 'Lead one').getByRole('button', { name: 'Into Hits' }).click();
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('smp')?.sets.get('zone1'))).toMatch(/:Lead one\.wav$/);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('smp')?.sets.get('zone1'))).toMatch(/:Lead-one\.wav$/);
     // It was opened for the card, and goes once the card has its sound.
     await expect(library).toHaveCount(0);
     await expect(card.locator('.sampler-slot')).not.toHaveClass(/is-drop-target/);
