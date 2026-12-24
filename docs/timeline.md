@@ -234,7 +234,7 @@ the canvas, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
-`src/song/ink.ts`, `src/song/playInk.ts`, `src/core/coreInk.ts`,
+`src/song/ink.ts`, `src/song/playInk.ts`, `src/song/inkLeft.ts`, `src/core/coreInk.ts`,
 `src/components/Arrangement/InkView.tsx`.
 
 There is no need to press Record. Whatever is played on a keyboard of the patch, or sung into a
@@ -263,6 +263,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
   would be heard twice. A press or `Enter` still makes it a clip.
 - **What is done to the whole song is done to it too.** "Quantize", "swing", "octave up", "turn up bass",
   "from the top" and Export take what the lanes show, as Play does. With clips or notes chosen only those are meant.
+- **It is still there when the project is opened again.** The notes each lane shows come back as ink
+  after a reload, another project, or the app closed: kept in this browser, not in the project. What
+  was sung is not, unless it is a clip.
 - **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
   with the canvas alone, a loop stays as it is under any solo.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,

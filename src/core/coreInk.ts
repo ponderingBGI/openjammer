@@ -11,6 +11,7 @@ import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { instrumentPlayed, playerOf, playsTrack } from '../song/beginSong';
 import { useInk, type InkPlace } from '../song/ink';
+import { followLeft } from '../song/inkLeft';
 import { followSong } from '../song/playInk';
 import { followShow } from '../song/show';
 import { followHands } from '../song/turns';
@@ -23,6 +24,7 @@ import { PADS, padHasJob } from './drumPads';
 import { inputNamed, nodesHearingInput, type MidiInput } from './deviceEdits';
 import { goesIntoLoop } from './looperTakes';
 import { CORE_KIND_KEY } from './nodeKeys';
+import { openPatchKey } from './patchKey';
 
 const KEYBOARDS = new Set(['keys.in', 'midi.in']);
 const SUSTAIN = 64;
@@ -167,7 +169,9 @@ export function attachCoreInk(session: CoreSession): () => void {
             if (cursor !== before.cursor && entries === before.entries) follow(entries[Math.min(cursor, before.cursor)], cursor > before.cursor);
         }),
     ];
-    const unfollow = [followSong(), followHands(), followShow()];
+    const key = openPatchKey();
+    // Behind a door it is not known whose patch it is.
+    const unfollow = [followSong(), followHands(), followShow(), ...(key === 'door' ? [] : [followLeft(key)])];
     if (session.status === 'live') void list();
     return () => {
         gone = true;

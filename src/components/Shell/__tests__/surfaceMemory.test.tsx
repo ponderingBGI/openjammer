@@ -4,7 +4,8 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { useUiViewStore } from '../../../store/uiViewStore';
-import { applyChrome, chromeHidden, patchKey, showsTransport, recallSurface, rememberSurface, useSurfaceMemory, viewFromAddress } from '../surfaceMemory';
+import { applyChrome, chromeHidden, showsTransport, recallSurface, rememberSurface, useSurfaceMemory, viewFromAddress } from '../surfaceMemory';
+import { patchKey } from '../../../core/patchKey';
 
 // The view is fitted once the patch is read; no engine reads one here.
 vi.mock('../../../core/liveBinding', () => ({ liveBinding: () => new Promise(() => undefined) }));

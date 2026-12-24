@@ -178,3 +178,29 @@ test('a copy of a card is heard beside the first, and one of an effect behind it
     await byName(page, 'duplicate');
     await expect.poll(wires).toEqual(expect.arrayContaining(['reverb.audio > reverb2.audio', 'reverb2.audio > out.audio']));
 });
+
+test('a song is named, left for another and opened by its name, and what was played in it is still there', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await keyboardOn(page);
+    for (const key of ['z', 'c', 'b']) await page.keyboard.press(key, { delay: 80 });
+    await page.keyboard.press('Escape');
+    const ink = page.locator('.arrangement-ink');
+    await expect(ink).toHaveCount(1);
+    const name = page.getByTestId('web-project-name');
+    await byName(page, 'rename project');
+    await page.keyboard.type('Night drive');
+    await page.keyboard.press('Enter');
+    await expect(name).toHaveText('Night drive');
+
+    await byName(page, 'new project');
+    await expect(name).toHaveText('Song 2', { timeout: 30_000 });
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    await expect(ink).toHaveCount(0);
+
+    await byName(page, 'night drive');
+    await expect(name).toHaveText('Night drive', { timeout: 30_000 });
+    await expect(ink).toHaveCount(1, { timeout: 30_000 });
+    // Drawn, so it is heard: Play takes it into the song.
+    await byName(page, 'play');
+    await expect(page.locator('[data-clip-id]')).toHaveCount(1);
+});
