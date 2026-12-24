@@ -8,7 +8,8 @@ import { emptySong } from '../emptySong';
 
 const BAR = 3840;
 const WAV = writeWav([new Float32Array(100)], 100);
-const project = (bpm = 60, tempos = '') => new File([zipSync({
+const VOICE = '<Audio duration="1" sampleRate="100" channels="1"><File path="audio/voice.wav"/></Audio>';
+const project = (bpm = 60, voice = `<Clip time="0" duration="0.5" contentTimeUnit="seconds" playStart="0.25">${VOICE}</Clip>`, tempos = '') => new File([zipSync({
     'project.xml': strToU8(`<Project version="1.0"><Application name="Other" version="5"/>
         <Transport><Tempo unit="bpm" value="${bpm}"/><TimeSignature numerator="3" denominator="4"/></Transport>
         <Structure><Track id="g" name="Rhythm" contentType="tracks"><Channel id="gc" role="submix"><Volume id="gv" unit="linear" value="0.5"/></Channel>
@@ -16,7 +17,7 @@ const project = (bpm = 60, tempos = '') => new File([zipSync({
         <Arrangement>${tempos}<Lanes timeUnit="beats">
             <Lanes track="g"><Points unit="linear"><Target parameter="gv"/><RealPoint time="0" value="1"/><RealPoint time="4" value="0.5"/></Points></Lanes>
             <Lanes track="a"><Clips><Clip time="3" duration="3"><Notes><Note time="0" duration="1" channel="0" key="36" vel="1"/></Notes></Clip></Clips></Lanes>
-            <Lanes track="b"><Clips><Clip time="0" duration="0.5" contentTimeUnit="seconds" playStart="0.25"><Audio duration="1" sampleRate="100" channels="1"><File path="audio/voice.wav"/></Audio></Clip></Clips></Lanes>
+            <Lanes track="b"><Clips>${voice}</Clips></Lanes>
         </Lanes><Markers timeUnit="beats"><Marker time="3" name="In"/></Markers></Arrangement></Project>`),
     'audio/voice.wav': WAV,
 }) as BlobPart], 'Song.dawproject');
@@ -74,7 +75,7 @@ describe('a DAWproject let go on the timeline', () => {
     it('brings its changes of tempo, and leaves a song that has clips its own', async () => {
         const slows = '<TempoAutomation unit="bpm"><RealPoint time="0" value="60" interpolation="hold"/><RealPoint time="4" value="60" interpolation="linear"/><RealPoint time="8" value="40"/></TempoAutomation>';
         const tempos = [{ tick: 0, bpm: 60 }, { tick: BAR, bpm: 60, glide: true }, { tick: BAR * 2, bpm: 40 }];
-        await dropMusic([project(60, slows)], 0, {});
+        await dropMusic([project(60, undefined, slows)], 0, {});
         expect(song().tempos).toEqual(tempos);
         // Half a second at 60 is as long at 40.
         await dropMusic([project()], BAR * 2, {});
@@ -88,10 +89,21 @@ describe('a DAWproject let go on the timeline', () => {
     it('brings its changes of meter', async () => {
         const turns = '<TimeSignatureAutomation timeUnit="beats"><TimeSignaturePoint time="0" numerator="3" denominator="4"/><TimeSignaturePoint time="6" numerator="7" denominator="8"/></TimeSignatureAutomation>';
         const meters = [{ tick: 0, beats: 3, unit: 4 }, { tick: 6 * 960, beats: 7, unit: 8 }];
-        await dropMusic([project(60, turns)], 0, {});
+        await dropMusic([project(60, undefined, turns)], 0, {});
         expect([song().timeSignature, song().meters]).toEqual([[3, 4], meters]);
         useHistoryStore.getState().undo();
         expect([song().timeSignature, song().meters]).toEqual([[4, 4], undefined]);
+    });
+
+    it('has the sounds that followed the tempo there follow it here', async () => {
+        const follows = (beats: number) => project(60, `<Clip time="0" duration="2"><Warps contentTimeUnit="seconds" timeUnit="beats">${VOICE}<Warp time="0" contentTime="0"/><Warp time="${beats}" contentTime="1"/></Warps></Clip>`);
+        await dropMusic([follows(2)], 0, {});
+        expect(song().sources!['src:audio:aa']).toMatchObject({ naturalBpm: 120 });
+        useArrangementStore.getState().apply({ kind: 'setTempo', tempoBpm: 90 });
+        const { problems } = await dropMusic([follows(2)], BAR, {});
+        expect(song().tracks.at(-1)!.clips).toMatchObject([{ startTick: BAR, lengthTick: 1920 }]);
+        expect(problems).toEqual([]);
+        expect((await dropMusic([follows(3)], BAR, {})).problems).toEqual(['voice.wav was in the song already and plays at the pace it has there.']);
     });
 
     it('says what is no project', async () => {

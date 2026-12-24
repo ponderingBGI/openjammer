@@ -23,6 +23,8 @@ const spanAt = (tick: number): SectionSpan | undefined => spansNow().filter(({ f
 
 /** The part a jump asked for here goes to: the loop goes there with it. */
 let bound: string | null = null;
+/** Whether it goes round that part from then on, also when it went round none before. */
+let toStay = false;
 
 /** Go to a section: in time while the song plays (with `now` on the next bar line), at once while it stands. The tick it goes there on, or `null` when there is none. */
 export function goTo(id: string, now = false): number | null {
@@ -37,6 +39,7 @@ export function goTo(id: string, now = false): number | null {
     const at = currentTick();
     const line = nextLine(at, timebase(arrangement), partsOf(arrangement, loopEnabled), now);
     bound = id;
+    toStay = false;
     // Of the next song and another part of this one, what was pressed last comes.
     const { pressed } = useSetList.getState();
     if (pressed) goToSong(pressed);
@@ -55,6 +58,22 @@ export function sectionNamed(name: string): string | undefined {
     const found = exact.length ? exact : spans.filter(({ location }) => plainName(location.name).toLowerCase() === said);
     const at = song().currentTick();
     return (found.find(({ fromTick }) => fromTick > at) ?? found[0])?.location.id;
+}
+
+/** The section somebody means who works on the song: the one it is in, when it is called that, else the next of that name. */
+export function sectionMeant(name: string): SectionSpan | undefined {
+    const here = spanAt(song().currentTick());
+    if (here && [here.location.name, plainName(here.location.name)].includes(name)) return here;
+    const id = sectionNamed(name);
+    return spansNow().find(({ location }) => location.id === id);
+}
+
+/** So many sections on from here, or back: in time while the song plays. */
+export function goBySections(by: number): void {
+    const spans = spansNow();
+    const now = song().currentTick();
+    const id = spans[spans.filter(({ fromTick }) => fromTick <= now).length - 1 + by]?.location.id;
+    if (id) goTo(id);
 }
 
 /** The section a button is about: its id, or as somebody writes it, by name (`last-chorus`). */
@@ -100,11 +119,26 @@ export function stayHere(): void {
     if (span) goRound(span);
 }
 
+/** Go round that part: from its beginning while the song stands, and once it is there in time while another plays. */
+export function stayIn(id: string): void {
+    const span = spansNow().find(({ location }) => location.id === id);
+    if (!span) return;
+    const { isPlaying, currentTick, comesNext, goOn } = song();
+    if (isPlaying && spanAt(currentTick())?.location.id !== id) {
+        goTo(id);
+        toStay = true;
+        return;
+    }
+    if (!isPlaying) goTo(id);
+    else if (comesNext) goOn(null);
+    goRound(span);
+}
+
 // It got there: who stayed in the part before stays in this one.
 useArrangementStore.subscribe((now, before) => {
     if (!before.comesNext || now.comesNext || !bound) return;
     const span = spansNow().find(({ location }) => location.id === bound);
     bound = null;
     // Called off, it is not there.
-    if (now.loopEnabled && span && span.fromTick <= now.playheadTick && now.playheadTick < span.toTick) goRound(span);
+    if ((now.loopEnabled || toStay) && span && span.fromTick <= now.playheadTick && now.playheadTick < span.toTick) goRound(span);
 });

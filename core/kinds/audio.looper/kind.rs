@@ -89,6 +89,10 @@ pub struct State {
     kept: u32,
     /// Which places hold a whole take of this loop, there or taken away.
     whole: u32,
+    /// 1 for a loop whose last layer was taken away. It goes on with nothing
+    /// in it, as it was, until another begins: a layer that comes back is
+    /// where it would have been.
+    cleared: u32,
     /// When each place was last recorded or taken away, counted by `moves`.
     moved: [u32; MOST_LAYERS],
     moves: u32,
@@ -169,6 +173,10 @@ pub struct State {
     /// which bytes the sound in each place is: 0 for none.
     given: [u32; MOST_LAYERS],
     of: [u32; MOST_LAYERS],
+    /// The places a first take was recorded over while they held a file's
+    /// sound, and those whose layer went because its bytes did.
+    over: u32,
+    went: u32,
     /// The place whose bytes are being read, from 1, and the frames read.
     reading: u32,
     read: u32,
@@ -184,6 +192,22 @@ impl State {
     /// Take every layer away. Their sound stays until another first take, so
     /// `back` can bring them back.
     fn clear(&mut self) {
+        if !matches!(self.doing(), PLAYING | OVERDUBBING | STOPPED) {
+            self.let_go();
+            return;
+        }
+        for mode in [&mut self.mode, &mut self.held] {
+            if *mode == OVERDUBBING {
+                *mode = PLAYING;
+            }
+        }
+        (self.kept, self.cleared) = (0, 1);
+        (self.pending, self.rolling, self.late, self.twice) = (0, 0, 0, 0);
+    }
+
+    /// Empty the looper, with no loop that goes on.
+    fn let_go(&mut self) {
+        self.cleared = 0;
         (self.mode, self.kept, self.at, self.pending) = (IDLE, 0, 0, 0);
         (self.pausing, self.keeping, self.rolling, self.waiting) = (0, 0, 0, 0);
     }
@@ -227,15 +251,22 @@ impl State {
     }
 
     /// Bring a layer back that was taken away, if its sound is still there.
-    /// An empty looper plays again with it, from the beginning.
-    fn bring_back(&mut self, i: usize) {
+    /// The loop is then as it would be had it stayed: where the beat has got
+    /// to, held or stopped. With no beat it plays from its beginning, and
+    /// where nobody knows its place it waits for the first beat of a bar.
+    fn bring_back(&mut self, i: usize, timed: bool) {
         let there = i < MOST_LAYERS && self.whole & !self.kept & (1 << i) != 0;
         if !there || matches!(self.mode, ARMED | RECORDING) {
             return;
         }
         self.kept |= 1 << i;
+        self.went &= !(1 << i);
         self.touch(i);
-        if self.mode == IDLE {
+        let cleared = core::mem::take(&mut self.cleared) != 0;
+        if self.mode == IDLE && timed {
+            (self.held, self.mode, self.at) = (PLAYING, PAUSED, 0);
+            (self.waiting, self.away) = (1, 1);
+        } else if self.mode == IDLE || (cleared && self.mode == PLAYING && !timed) {
             (self.mode, self.at) = (PLAYING, 0);
         }
     }
@@ -276,6 +307,9 @@ impl State {
             self.pending,
         ) = (RECORDING, channels as u32, 0, 0, 0);
         (self.kept, self.whole, self.loudest) = (0, 0, 0.0);
+        for i in 0..MOST_LAYERS {
+            self.over |= ((self.of[i] != 0) as u32) << i;
+        }
         (self.of, self.reading) = ([0; MOST_LAYERS], 0);
         (self.counted, self.bar, self.ahead) = (0, 0, NO_BEAT_YET);
     }
@@ -736,7 +770,7 @@ impl State {
     /// Look at the `layer` inputs: bytes that are new become the layer of
     /// that place, a few frames a block, and bytes that are gone take the
     /// layer they gave with them. Whether the loop jumps for it.
-    fn look(&mut self, p: &Ports) -> bool {
+    fn look(&mut self, p: &Ports, timed: bool) -> bool {
         let ports = [
             IN_LAYER1, IN_LAYER2, IN_LAYER3, IN_LAYER4, IN_LAYER5, IN_LAYER6, IN_LAYER7, IN_LAYER8,
         ];
@@ -760,11 +794,13 @@ impl State {
                 continue;
             }
             self.given[i] = print;
+            self.over &= !(1 << i);
             if reading {
                 self.reading = 0;
             }
             if print == 0 {
                 if core::mem::take(&mut self.of[i]) != 0 {
+                    self.went |= self.kept & (1 << i);
                     self.drop_layer(i);
                 }
                 continue;
@@ -775,11 +811,24 @@ impl State {
             if self.holds(i, &wav, p.sample_rate) {
                 // The bytes a layer was kept as: it stays as it is.
                 self.of[i] = print;
+                if self.went & (1 << i) != 0 {
+                    self.bring_back(i, timed);
+                }
             } else {
                 self.start_reading(i, &wav, p);
             }
         }
         self.heard() != before
+    }
+
+    /// Whether the bytes given for a place are not what is there any more:
+    /// their layer was taken away, or another was recorded in its place.
+    /// Not so while they wait to be read, or when they are no sound.
+    fn is_old(&self, i: usize) -> bool {
+        let (given, of) = (self.given[i], self.of[i]);
+        let mine = given != 0 && given == of;
+        let there = self.kept & (1 << i) != 0;
+        self.over & (1 << i) != 0 || (given != 0 && there != mine)
     }
 
     /// Whether the layer in a place is this very sound.
@@ -813,6 +862,9 @@ impl State {
         }
         self.kept &= !(1 << i);
         if self.kept == 0 {
+            if self.cleared != 0 {
+                self.let_go();
+            }
             if self.mode == OVERDUBBING {
                 (self.mode, self.rolling) = (PLAYING, 0);
             }
@@ -922,7 +974,8 @@ pub fn sound(state: &State, number: usize) -> Option<Sound<'_>> {
 
 pub fn process(state: &mut State, p: &Ports) {
     let rate = p.sample_rate;
-    let mut arrived = state.look(p);
+    let beat_frames = (BEAT_SECONDS * rate) as u32;
+    let mut arrived = state.look(p, state.beaten != 0 && state.since_beat < beat_frames);
     let playing = p.value(IN_PLAYING) >= 0.5;
     let position = p.value(IN_POSITION);
     if state.running != 0 && !playing {
@@ -945,7 +998,6 @@ pub fn process(state: &mut State, p: &Ports) {
     let (wet, dry) = (p.value(IN_WET), p.value(IN_DRY));
     let ins = p.channels(IN_AUDIO).min(2);
     let outs = p.channels(OUT_AUDIO).min(2);
-    let beat_frames = (BEAT_SECONDS * rate) as u32;
     let step = 1.0 / (FADE_SECONDS * rate).max(1.0);
     let mutes = [
         IN_MUTE1, IN_MUTE2, IN_MUTE3, IN_MUTE4, IN_MUTE5, IN_MUTE6, IN_MUTE7, IN_MUTE8,
@@ -980,6 +1032,14 @@ pub fn process(state: &mut State, p: &Ports) {
                 // A layer is named by its number, from 1.
                 let named = (events[*next].value() + 0.5) as usize;
                 *next += 1;
+                if state.cleared != 0 {
+                    // Nothing is there but what may come back.
+                    match *port {
+                        IN_PRESS | IN_RECORD => state.let_go(),
+                        IN_BACK => {}
+                        _ => continue,
+                    }
+                }
                 // A pause has a fade of its own; one for the transport has none.
                 let paused = state.mode == PAUSED && state.waiting == 0;
                 let before = state.heard();
@@ -987,7 +1047,7 @@ pub fn process(state: &mut State, p: &Ports) {
                     IN_CLEAR => state.clear(),
                     IN_PAUSE => state.pause(),
                     IN_DROP => state.drop_layer(named.wrapping_sub(1)),
-                    IN_BACK => state.bring_back(named.wrapping_sub(1)),
+                    IN_BACK => state.bring_back(named.wrapping_sub(1), timed),
                     IN_PLAY => state.play(timed),
                     IN_PRESS => state.press(timed, ins, rate),
                     _ => {
@@ -1190,16 +1250,24 @@ pub fn process(state: &mut State, p: &Ports) {
     }
 
     let length = state.length as f32 / rate;
+    let empty = state.cleared != 0;
     let (position, seconds) = match state.doing() {
+        _ if empty => (0.0, 0.0),
         RECORDING => (0.0, state.at as f32 / rate),
         IDLE | ARMED => (0.0, 0.0),
         _ if state.length > 0 => (state.at as f32 / state.length as f32, length),
         _ => (0.0, 0.0),
     };
-    let shown = if state.keeping != 0 { PAUSED } else { state.mode };
+    let shown = match state.keeping {
+        _ if empty => IDLE,
+        0 => state.mode,
+        _ => PAUSED,
+    };
+    let old = (0..MOST_LAYERS).filter(|&i| state.is_old(i));
     p.set(OUT_STATE, shown as f32);
     p.set(OUT_LAYERS, state.kept.count_ones() as f32);
     p.set(OUT_KEPT, state.kept as f32);
+    p.set(OUT_OLD, old.map(|i| 1 << i).sum::<u32>() as f32);
     p.set(OUT_POSITION, position);
     p.set(OUT_LOOP, seconds);
     p.set(OUT_LEVEL, state.level.min(1.0));

@@ -122,16 +122,27 @@ the root of how many they are, so a song of ten parts is about as loud as one in
 
 **A project of another program into the song** (`src/song/dropProject.ts`,
 `src/song/files/readDawproject.ts`). A DAWproject, the open format Bitwig Studio, Studio One and Cubase
-save, is let go like a MIDI file: on the canvas or on the timeline. Its tracks come in the groups they
+save, is let go like a MIDI file: on the canvas or on the timeline. So is a set of Ableton Live, with the
+folder of its project or a zip of that, because its sounds lie beside it. Its tracks come in the groups they
 are in, with their names, colours, levels and pan, the lines that move those, their clips with loops,
 fades and levels, their notes, their sounds and the marks. A track of notes is played by the instrument
 its name says (`playsOld` in `src/core/recorded.ts`), and by a piano when it says none. In a song with no
-clip yet it begins at the first bar, at its own tempo and meter, with every change of them; in any other it goes where it was let go,
-the notes on that song's beat and the sounds at their own speed. All of it is one step of undo.
-What stays behind is said on the timeline: a sound that was stretched there plays at its own speed,
+clip yet it begins at the first bar, at its own tempo and meter, with every change of them; in any
+other it goes where it was let go, the notes on that song's beat and the sounds at their own speed. A
+sound that was stretched to the tempo there follows it here too, and the line of a clip's gain comes
+along. All of it is one step of undo.
+What stays behind is said on the timeline: a sound that was stretched more in one place than in
+another is stretched evenly, one that is played at two paces keeps the one most of it has,
 and a sound that is not in the file is missing. Plugins,
-sends, the clip launcher and tracks with nothing on them are left out. Pro Tools and Ableton Live
-do not write this format: bring their songs as one sound file per track and a MIDI file.
+sends, the clip launcher and tracks with nothing on them are left out. Pro Tools does not write a
+format others read: bring its songs as one sound file per track and a MIDI file.
+
+A set of Live (`src/song/files/readLiveSet.ts`) is said again as a DAWproject and read as one, so both
+end up the same. A clip that is tuned there becomes a sound of its own, at that pitch. When nothing is
+on the arrangement, the scenes of the Session View come one after another, each with a mark. In a
+folder with several sets the newest at the top opens; Live's own `Backup` folder is not looked in
+(`src/song/files/liveFolders.ts`). The files are read when they are wanted, one at a time
+(`src/utils/fileSet.ts`), so a zip of a gigabyte opens too.
 
 **A track of sound has a card** on the canvas (`src/components/Nodes/TrackFace.tsx`): its clips as
 one wave on the track's colour, with the playhead; a press or a drag on the wave moves the song
@@ -218,6 +229,12 @@ its level is first moved.
 The old app's states are kept in the song: Write as Off, Touch and Latch as Play. Not on the
 core: curves other than steps and straight lines, a value finer than a block (64 frames, 1.3 ms at 48 kHz), and
 the inputs of a group or inside one.
+
+**"Fade the song out"**, typed or said, draws such a line on the level of each track that something
+lies on (`src/song/fadeOut.ts`): over the last four bars, or over half of a short song, from the level it
+has there down to nothing. A track in a group goes with its group. The lines are shown, so the fade is
+made longer or shorter by their points. Past the end of the song its instruments are silent then, as the
+line says.
 
 ### An old project's song (on the core)
 
@@ -569,6 +586,8 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   group stands between the two. The canvas does not show it: the cables run on as if it were not
   there. The first track's way to the speaker becomes the group's. Taken apart, its tracks stay in
   the effects it had; one that leaves it goes where the group goes, without them.
+  A cable drawn there from an instrument of the group, or from an effect of its own, leads through the
+  group (`keptInGroups`); one drawn to anywhere else goes just there.
 - **An effect on a lane**: with the head of a lane or a clip on it chosen, what is added from the field
   (`Ctrl+K`, or up in the ring) goes on that track, behind what is on it already. On a group it is for
   all in it.
@@ -578,9 +597,11 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   ([An effect on a clip](../core/docs/timeline.md#an-effect-on-a-clip)). Its name is in the corner of
   each such clip (`ClipEffects.tsx`): a press shows the card, the cross or Delete takes it off, and off
   the last clip the card goes too. The button on the card puts all of the track through it. A copy, and
-  each part of a clip that is cut, keeps it on its own track. Moved or pasted to another track, a clip goes
-  without it, because the effect stands on the track it was put on; undo gives it back. What is added
-  behind such a card is for the same clips.
+  each part of a clip that is cut, keeps it on its own track. Moved or pasted to another track, a clip takes
+  it along: a card like it, with its dials as they are, comes on that track, one for all the clips that
+  come from there, and the card before goes when no clip needs it any more. Undo puts both back
+  (`throughOn` in `src/song/through.ts`, `effectsAlong`). What is added behind such a card is for the
+  same clips.
 
 ## An effect that tracks share
 
@@ -1083,12 +1104,22 @@ has them, and Export works while they are on.
 cargo run --release -p oj -- render my.oj --seconds 30 --out song.wav
 ```
 
-**The song and each track** writes a file of every track beside the song's, for a mix somewhere
+**Each track** writes a file of every track beside the song's, for a mix somewhere
 else: as one zip in a page, into a new folder on the desktop. A track's file is what it adds to the
 song, through its effects, its level and its groups, and without the master. All files begin at bar 1
 and are as long as the song's, so they line up wherever they are put, and laid on each other they are
 the song before its master. A track that is not heard, a group (its tracks have files) and a finished
-song to compare with have none (`src/components/Export/trackFiles.ts`).
+song to compare with have none (`src/components/Export/trackFiles.ts`). A MIDI file with the notes, the
+tempos, the meters and the marks lies beside them (`src/song/files/writeMidi.ts`): Pro Tools, Ableton Live
+and any other program take the song from these.
+
+**Other program** writes one file, a DAWproject, which Bitwig Studio, Studio One and Cubase open as
+a project of their own (`src/song/files/writeDawproject.ts`, `src/components/Export/otherPrograms.ts`).
+Those have none of the instruments and effects here, so each track plays its file, and its notes or clips
+lie on a muted track under it, to go on with. The tempos and meters of the song are in it, and a sound that
+follows them follows them there. The groups are there at 0 dB, for the files went through
+them. A track that is not heard has its clips and no file. The desktop app makes the zip itself, from the
+files beside the patch (`core_save_packed`).
 
 Export does not yet freeze a track. A hosted plugin's latency is made up
 for, so tracks stay in time with each other. What a plugin that stops does to the sound is in

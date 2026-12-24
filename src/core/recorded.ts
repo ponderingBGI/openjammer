@@ -57,12 +57,12 @@ const FAMILIES: ReadonlyArray<{ dies: boolean; rows: readonly Row[] }> = [
             ['nylon-guitar', 'Nylon guitar', [38, 90], 6, 'classical guitar, spanish guitar, ukulele'],
             ['guitar', 'Electric guitar', [36, 90], 6, 'clean guitar, strat, telecaster'],
             ['bass', 'Bass', [23, 72], 7, 'bass guitar, electric bass, bassline, bass line'],
-            ['double-bass', 'Double bass', [23, 67], 7, 'upright bass, contrabass, stand-up bass, standup bass, acoustic bass, jazz bass'],
+            ['double-bass', 'Double bass', [23, 67], 7, 'upright bass, contrabass, basses, stand-up bass, standup bass, acoustic bass, jazz bass'],
         ],
     },
     {
         dies: false, rows: [
-            ['strings', 'Strings', [26, 100], 8, 'orchestra, string section, ensemble'],
+            ['strings', 'Strings', [26, 100], 8, 'orchestra, string section, ensemble, celli'],
             ['violin', 'Violin', [52, 100], 8, 'fiddle'],
             ['pizzicato', 'Pizzicato', [26, 100], 6, 'pizz, plucked strings'],
             ['harp', 'Harp', [23, 104], 6, 'lyre'],
@@ -107,7 +107,7 @@ const FAMILIES: ReadonlyArray<{ dies: boolean; rows: readonly Row[] }> = [
     },
     {
         dies: true, rows: [
-            ['drums', 'Drums', [22, 81], 14, 'drum kit, acoustic drums, kick, snare, hi hat, hihat, beat, drum loop, percussion, cymbal, congas, bongos'],
+            ['drums', 'Drums', [22, 81], 14, 'drum kit, drum rack, kit, acoustic drums, kick, snare, hi hat, hihat, beat, drum loop, percussion, perc, hat, tom, ride, crash, cymbal, congas, bongos'],
             ['drum-machine', 'Drum machine', ALL, 14, '808, 909, beat maker, make a beat, electronic drums, synth drums, clap, techno, trap'],
         ],
     },
@@ -169,13 +169,18 @@ export function playsOld(instrumentId: string): Choice {
     const program = GM_PROGRAMS.findIndex(({ id }) => id === instrumentId);
     if (program >= 0) return playsProgram(program);
     if (OWN[instrumentId]) return choiceNamed(OWN[instrumentId]);
-    const said = ` ${instrumentId.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
+    return playsNamed(instrumentId) ?? choiceNamed('piano');
+}
+
+/** What a word in a name says plays it, if any does. */
+export function playsNamed(name: string): Choice | undefined {
+    const said = ` ${name.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
     // The longest word that is in it: an "electric piano" is no piano.
-    const found = RECORDED
+    return RECORDED
         .flatMap((choice) => wordsOf(choice).map((word) => ({ choice, word })))
-        .filter(({ word }) => said.includes(` ${word.replace(/[^a-z0-9]+/g, ' ')} `))
-        .sort((a, b) => b.word.length - a.word.length)[0];
-    return found?.choice ?? choiceNamed('piano');
+        // One or several of them: violins, horns.
+        .filter(({ word }) => ['', 's'].some((more) => said.includes(` ${word.replace(/[^a-z0-9]+/g, ' ')}${more} `)))
+        .sort((a, b) => b.word.length - a.word.length)[0]?.choice;
 }
 
 const listed = (words: string) => words.split(',').map((word) => word.trim());

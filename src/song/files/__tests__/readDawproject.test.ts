@@ -1,7 +1,10 @@
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { writeWav } from '../../../core/coreSamples';
-import { readDawproject } from '../readDawproject';
+import { zipSet } from '../../../utils/fileSet';
+import { readDawproject as read } from '../readDawproject';
+
+const readDawproject = async (zip: Uint8Array) => read(await zipSet(new Blob([zip.slice()])));
 
 /** Two seconds: four beats at 120. */
 const WAV = writeWav([new Float32Array(96_000).fill(0.5)], 48_000);
@@ -31,12 +34,21 @@ describe('a DAWproject', () => {
             .toEqual([{ startTick: 9 * 960, lengthTick: 1920, name: 'Beat', plays: { sound: 'audio/hit.wav', start: 0 } }]);
     });
 
-    it('says when a sound was stretched or a file is missing', async () => {
+    it('goes with the tempo where it was stretched to it, and says when a file is missing', async () => {
         const warped = `<Warps contentTimeUnit="seconds" timeUnit="beats">${HIT}<Warp time="0" contentTime="0"/><Warp time="8" contentTime="2"/></Warps>`;
         const outside = '<Audio duration="2" sampleRate="48000" channels="1"><File path="/home/me/voice.wav" external="true"/></Audio>';
         const read = await readDawproject(project(`<Clips><Clip time="0" duration="8">${warped}</Clip><Clip time="8" duration="2" contentTimeUnit="seconds">${outside}</Clip></Clips>`));
-        expect(read.lost).toEqual(['voice.wav is not in the file.', 'A sound was stretched there and plays at its own speed here.']);
+        expect(read.lost).toEqual(['voice.wav is not in the file.']);
+        expect([...read.paces]).toEqual([['audio/hit.wav', 240]]);
         expect(read.tracks[0]!.clips.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 8 * 960]]);
+    });
+
+    it('says when it cannot follow a sound that was stretched unevenly, or at two paces', async () => {
+        const warped = (...points: Array<[number, number]>) => `<Warps contentTimeUnit="seconds" timeUnit="beats">${HIT}${points.map(([time, at]) => `<Warp time="${time}" contentTime="${at}"/>`).join('')}</Warps>`;
+        const bent = await readDawproject(project(`<Clips><Clip time="0" duration="4">${warped([0, 0], [1, 1], [4, 2])}</Clip></Clips>`));
+        expect([bent.lost, [...bent.paces]]).toEqual([['A sound was stretched more in one place than in another there, and is evenly here.'], [['audio/hit.wav', 120]]]);
+        const two = await readDawproject(project(`<Clips><Clip time="0" duration="8">${warped([0, 0], [8, 2])}</Clip><Clip time="8" duration="3">${warped([0, 0], [3, 2])}</Clip></Clips>`));
+        expect([two.lost, [...two.paces]]).toEqual([['A clip plays its sound faster or slower there than most of that sound, and like the rest of it here.'], [['audio/hit.wav', 240]]]);
     });
 
     it('has the tempos of the song, and its sounds as long as they are there', async () => {
@@ -60,6 +72,22 @@ describe('a DAWproject', () => {
         const structure = `<Track contentType="tracks" id="f" name="Folder"><Track id="in" name="In it"><Channel role="regular" id="c2"/></Track></Track><Track id="e" name="Empty"><Channel role="regular" id="c3"/></Track>`;
         const read = await readDawproject(project(`<Notes>${NOTE}</Notes></Lanes><Lanes track="in"><Clips><Clip time="0" duration="1"><Notes>${NOTE}</Notes></Clip></Clips>`, { structure }));
         expect(read.tracks.map(({ name, gainDb, into }) => [name, gainDb, into])).toEqual([['One', -6, undefined], ['In it', 0, undefined]]);
+    });
+
+    it('has the tracks of a group whose channel is a master, on the group as Bitwig writes it or on a track in it as Reaper does', async () => {
+        const master = (id: string) => `<Channel role="master" id="${id}"><Volume unit="linear" value="0.5" id="v${id}"/></Channel>`;
+        const structure = `<Track contentType="tracks" id="g" name="Winds">${master('gc')}<Track id="in" name="Flute"><Channel role="regular" id="c2" destination="gc"/></Track></Track>
+            <Track contentType="tracks" id="h" name="Drums"><Track id="hm" name="Drums Master">${master('hc')}</Track><Track id="kick" name="Kick"><Channel role="regular" id="c3"/></Track></Track>`;
+        const clip = `<Clips><Clip time="0" duration="1"><Notes>${NOTE}</Notes></Clip></Clips>`;
+        const { tracks } = await readDawproject(project(`</Lanes><Lanes track="in">${clip}</Lanes><Lanes track="kick">${clip}`, { structure }));
+        expect(tracks.map(({ id, name, gainDb, into }) => [name, Number(gainDb.toFixed(1)), tracks.find((track) => track.id === into)?.name, id === into]))
+            .toEqual([['Winds', -6, undefined, false], ['Flute', 0, 'Winds', false], ['Drums', -6, undefined, false], ['Kick', 0, 'Drums', false]]);
+    });
+
+    it('has meters said in seconds, as Cubase does, and marks among the lanes', async () => {
+        const arrangement = '<TimeSignatureAutomation unit="seconds"><TimeSignaturePoint time="0" numerator="4" denominator="4"/><TimeSignaturePoint time="4" numerator="12" denominator="8"/></TimeSignatureAutomation>';
+        const read = await readDawproject(project(`<Notes>${NOTE}</Notes></Lanes><markers timeUnit="seconds"><Marker time="2" name="Verse"/></markers><Lanes>`, { arrangement }));
+        expect([read.meters, read.marks]).toEqual([[{ tick: 0, beats: 4, unit: 4 }, { tick: 8 * 960, beats: 12, unit: 8 }], [{ tick: 4 * 960, name: 'Verse' }]]);
     });
 
     it('has a loop of one sound as one clip that comes round, with its level and fades', async () => {

@@ -21,7 +21,8 @@ import { toast } from 'sonner';
 import { showWhole } from '../components/Canvas/showWhole';
 import type { Position } from '../engine/types';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
-import { droppedFiles } from '../utils/droppedFiles';
+import { liveSetsIn } from '../song/files/liveFolders';
+import { droppedFiles, type Dropped } from '../utils/droppedFiles';
 import { unzipped } from '../utils/unzipped';
 import { change, dismissAsk, nothing, put, useAddonAsks, type NotTaken } from './addonAsks';
 import { addAddon, COMFY_PICTURE, isAddonOn, openerOf, setAlways, type Opener } from './addons';
@@ -274,10 +275,12 @@ function pluginsTogether(plugins: DroppedPlugin[][], on: string | undefined): To
 }
 
 /** Files, or what a drag let go, on the canvas at a place, or there on a cable or a card (`onto`), at the level it showed then. */
-export async function dropFiles(source: DataTransfer | readonly File[], at: Position, holder: string | null, onto: { wire?: string; card?: string } = {}): Promise<void> {
+export async function dropFiles(source: DataTransfer | readonly (File | Dropped)[], at: Position, holder: string | null, onto: { wire?: string; card?: string } = {}): Promise<void> {
     const binding = useCoreRuntime.getState().binding;
     if (!binding) return;
-    const dropped = await unzipped(Array.isArray(source) ? source.map((file: File) => ({ path: file.name, file })) : await droppedFiles(source as DataTransfer));
+    // A folder of Ableton Live is its set, whose sounds are read as they are played.
+    const { sets, folders, rest: loose } = await liveSetsIn(Array.isArray(source) ? source.map((one: File | Dropped) => (one instanceof File ? { path: one.name, file: one } : one)) : await droppedFiles(source as DataTransfer));
+    const dropped = [...sets.map((file) => ({ path: file.name, file })), ...await unzipped(loose)];
     // The state as the engine has it now, not as a page last heard it.
     const said = await binding.session.addons().catch((error: Error) => error);
     if (said instanceof Error) return sayFailed(dropped.map(({ file }) => ({ file, why: said.message })), at, holder);
@@ -305,7 +308,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
                 rows: 0,
                 needs: opener && !opener.addon.on ? [opener.addon] : [],
                 not: !opener ? { state: 'unknown' } : opensOnDesktop(opener) ? { state: 'desktop' } : undefined,
-                place: key === OPENS_SONG ? () => dropInSong(files, onto.card) : opener ? (bound, here, level) => place(bound, files, opener, here, level, kinds, onto.card) : nothing,
+                place: key === OPENS_SONG ? () => dropInSong(files, onto.card, folders) : opener ? (bound, here, level) => place(bound, files, opener, here, level, kinds, onto.card) : nothing,
             };
             byInput.set(key, group);
             groups.push(group);
