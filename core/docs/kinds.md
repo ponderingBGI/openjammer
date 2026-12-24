@@ -264,7 +264,7 @@ out audio  stream formats=as:audio   # gives what it was given
 - `audio.out` takes one or two channels. A render is stereo as soon as one `audio.out` gets a stereo stream, and a mono output is then heard on both sides.
 - `audio.out` also has a fader and a meter: `volume` (0 to 4) and `mute` move its level at a steady pace, silence to full in 10 ms, so they never click, and `peak_left`, `peak_right`, `rms_left` and `rms_right` say how loud it is after them, 30 times a second (`oj/host/audio.out/README.md`).
 
-`audio.pan` places a mono sound in stereo at equal power and turns a stereo one towards a side, `audio.gain` works on either, `audio.mix` is stereo when one of its two sounds is, and `examples/wide.oj` is a stereo patch. The effects `audio.filter`, `audio.distortion`, `audio.delay` and `audio.looper` take mono or stereo and give what they got, and `audio.reverb` takes either and gives stereo. The other shipped audio kinds are mono; a stereo stream wired into one is mixed down by `audio.mono`.
+`audio.pan` makes a mono sound stereo and turns a sound towards a side, as loud in the middle as without it, `audio.gain` works on either, `audio.mix` is stereo when one of its two sounds is, and `examples/wide.oj` is a stereo patch. The effects `audio.filter`, `audio.distortion`, `audio.delay` and `audio.looper` take mono or stereo and give what they got, and `audio.reverb` takes either and gives stereo. The other shipped audio kinds are mono; a stereo stream wired into one is mixed down by `audio.mono`.
 
 ## The shipped kinds
 
@@ -277,17 +277,21 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.voice` | the old app's drawn instrument voices (keys, piano, strings, reed, ...) in sixteen families, played across the keyboard with no sample file (the old keys, strings and winds nodes) |
 | `audio.drums` | a drum kit drawn from sines, squares and noise, played by the General MIDI drum keys (36 kick, 38 snare, 42 closed hat, ...) |
 | `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
-| `audio.looper` | records a phrase and loops it, with layers laid over it, all from one pedal on `press`, or with `record`, `undo` of the last one, `stop`, `play`, `pause` and `clear`, and a mute for each layer that fades; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
+| `audio.looper` | records a phrase and loops it, round after round, each a layer over the others, until `press` comes again; `drop` and `back` take one layer away and bring it back, beside `undo`, `stop`, `play`, `pause`, `clear` and a mute for each layer that fades; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
 | `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room (Freeverb) |
 | `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
+| `audio.chorus`, `audio.flanger`, `audio.phaser` | one sound made into several, a jet, a swirl; the flanger is a kind made of a patch, around a chorus |
+| `audio.tremolo` | louder and softer, smooth or chopped, both sides together or from side to side |
+| `audio.compressor`, `audio.duck` | evens a sound out; makes one sound step back while another is heard, as a pad under a kick |
+| `audio.tuner` | the key a sound is nearest to and how many cents off, to tune a string or a voice by |
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
 | `audio.vocoder` | a synth that speaks what is said into it, the robot voice |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.envelope`, `audio.level`, `audio.sweep` | follow a level as a value; a number between two ends by how loud a sound is, as an ear hears it; a filter swept by an LFO (a kind made of a patch) |
-| `ctl.lfo`, `ctl.cycle`, `ctl.pulse`, `note.steps`, `note.range`, `note.arp`, `note.sing`, `note.mix` | a slow wave, a wave of so many beats in time with the song (from the patch's `ctl.transport` with no wire), a steady beat of triggers, a step sequence of notes in time with the song or by triggers, the notes between two keys (a split keyboard), a held chord played one key after the other in time with the song, the notes of a melody that is hummed, the notes of two sources together |
+| `ctl.lfo`, `ctl.cycle`, `ctl.pulse`, `note.steps`, `note.range`, `note.arp`, `note.chord`, `note.sing`, `note.mix` | a slow wave, a wave of so many beats in time with the song (from the patch's `ctl.transport` with no wire), a steady beat of triggers, a step sequence of notes in time with the song or by triggers, the notes between two keys (a split keyboard), a held chord played one key after the other in time with the song, a chord of the song's key for each key, the notes of a melody that is hummed, the notes of two sources together |
 | `ctl.transport` | the patch's clock of beats: play, pause, stop, seek, tempo with glides, meter, loop, count-in and tempo maps; beats and bars as triggers on their exact frames (a host kind; see [The transport](#the-transport)) |
 | `audio.click` | a metronome: a click on each beat of the transport, louder and higher on the first of a bar, with no wire needed |
 | `note.trigger`, `ctl.trigger` | press a button: with each note that begins, or each time a number rises past a half, such as a pedal going down |

@@ -716,6 +716,7 @@ impl Stage {
                 self.seam.changed();
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
                 engine.carry(&going.engine);
+                oj_timeline::host::take_held(&mut self.timeline, &mut engine);
                 // A clock that is new has not run yet: like at the start, it
                 // runs once for no frames so that its rate is known.
                 self.unprimed.extend(fresh);

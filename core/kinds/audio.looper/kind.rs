@@ -1,6 +1,6 @@
 /// Samples the looper holds for its layers and the take being recorded:
-/// 32 MiB, made once with the node.
-const POOL: usize = 1 << 23;
+/// 64 MiB, made once with the node.
+const POOL: usize = 1 << 24;
 
 /// The most layers a loop has.
 const MOST_LAYERS: usize = 8;
@@ -24,6 +24,14 @@ const SEAM_SECONDS: f32 = 0.004;
 /// seconds; in a short loop, a quarter of the way round.
 const LATE_SECONDS: f32 = 0.3;
 
+/// A round no louder than this (50 dB under full) is one in which nothing
+/// was played: recording that goes on by itself keeps none of it.
+const NOTHING: f32 = 0.003;
+
+/// How long `level` takes to fall to a third, in seconds: a hit is still
+/// seen when the output is read 30 times a second.
+const FALL_SECONDS: f32 = 0.06;
+
 const IDLE: u32 = 0;
 const ARMED: u32 = 1;
 const RECORDING: u32 = 2;
@@ -37,24 +45,41 @@ const CLOSE: u32 = 1;
 /// And then start a layer.
 const THEN_LAYER: u32 = 2;
 
-/// Every layer, one after another in `pool`: layer `i` holds `length` frames
-/// of `channels` samples from `i * length * channels` on. While the first
-/// take records, it is written from the start and `at` counts its frames.
+/// Every layer has a place of its own in `pool`: layer `i` holds `length`
+/// frames of `channels` samples from `i * length * channels` on. While the
+/// first take records, it is written from the start and `at` counts its
+/// frames. A layer that is taken away keeps its place and its sound until
+/// another take needs the place, so it can come back.
 pub struct State {
     pool: [f32; POOL],
     /// Where in the loop each layer starts, and how many frames it holds.
     starts: [u32; MOST_LAYERS],
     lengths: [u32; MOST_LAYERS],
-    layers: u32,
+    /// Which layers there are, a bit for each.
+    kept: u32,
+    /// Which places hold a whole take of this loop, there or taken away.
+    whole: u32,
+    /// When each place was last recorded or taken away, counted by `moves`.
+    moved: [u32; MOST_LAYERS],
+    moves: u32,
     mode: u32,
     channels: u32,
     /// Frames in the loop, 0 until the first take is closed.
     length: u32,
     /// The play head; during the first take, the frames recorded.
     at: u32,
-    /// Where the layer being recorded started, and the frames it holds.
+    /// The layer being recorded: its place, where in the loop it started,
+    /// and the frames it holds.
+    take: u32,
     take_start: u32,
     take_frames: u32,
+    /// 1 while recording goes on by itself, round after round, until the
+    /// next press.
+    rolling: u32,
+    /// The loudest sample of the take being recorded.
+    loudest: f32,
+    /// How loud the sound coming in is, falling back slowly.
+    level: f32,
     /// Whether a beat has come, and frames since the last one.
     beaten: u32,
     since_beat: u32,
@@ -79,9 +104,62 @@ pub struct State {
 }
 
 impl State {
+    /// Take every layer away. Their sound stays until another first take, so
+    /// `back` can bring them back.
     fn clear(&mut self) {
-        (self.mode, self.layers, self.length, self.at, self.pending) = (IDLE, 0, 0, 0, 0);
-        (self.pausing, self.keeping) = (0, 0);
+        (self.mode, self.kept, self.at, self.pending) = (IDLE, 0, 0, 0);
+        (self.pausing, self.keeping, self.rolling) = (0, 0, 0);
+    }
+
+    /// Note that something happened to layer `i` now.
+    fn touch(&mut self, i: usize) {
+        self.moves += 1;
+        self.moved[i] = self.moves;
+    }
+
+    /// The layer recorded last of the ones there are.
+    fn newest(&self) -> Option<usize> {
+        (0..MOST_LAYERS)
+            .filter(|i| self.kept & (1 << i) != 0)
+            .max_by_key(|&i| self.moved[i])
+    }
+
+    /// Where the next layer goes: a place never used, or else the one whose
+    /// layer was taken away the longest ago.
+    fn free(&self) -> Option<usize> {
+        let slot = self.length as usize * self.channels as usize;
+        let room = (POOL / slot.max(1)).min(MOST_LAYERS);
+        let unused = (0..room).find(|i| self.whole & (1 << i) == 0);
+        unused.or_else(|| {
+            (0..room)
+                .filter(|i| self.kept & (1 << i) == 0)
+                .min_by_key(|&i| self.moved[i])
+        })
+    }
+
+    /// Take one layer away. The last one to go leaves the looper empty.
+    fn drop_layer(&mut self, i: usize) {
+        if i < MOST_LAYERS && self.kept & (1 << i) != 0 {
+            self.kept &= !(1 << i);
+            self.touch(i);
+            if self.kept == 0 {
+                self.clear();
+            }
+        }
+    }
+
+    /// Bring a layer back that was taken away, if its sound is still there.
+    /// An empty looper plays again with it, from the beginning.
+    fn bring_back(&mut self, i: usize) {
+        let there = i < MOST_LAYERS && self.whole & !self.kept & (1 << i) != 0;
+        if !there || matches!(self.mode, ARMED | RECORDING) {
+            return;
+        }
+        self.kept |= 1 << i;
+        self.touch(i);
+        if self.mode == IDLE {
+            (self.mode, self.at) = (PLAYING, 0);
+        }
     }
 
     /// Hold the loop: it fades out, and then nothing is heard or recorded
@@ -117,9 +195,9 @@ impl State {
             self.channels,
             self.at,
             self.length,
-            self.layers,
             self.pending,
-        ) = (RECORDING, channels as u32, 0, 0, 0, 0);
+        ) = (RECORDING, channels as u32, 0, 0, 0);
+        (self.kept, self.whole, self.loudest) = (0, 0, 0.0);
     }
 
     /// End the first take: the loop is as long as what it recorded. A take
@@ -131,7 +209,9 @@ impl State {
             return;
         }
         self.length = self.at;
-        (self.starts[0], self.lengths[0], self.layers) = (0, self.length, 1);
+        (self.starts[0], self.lengths[0]) = (0, self.length);
+        (self.kept, self.whole) = (1, 1);
+        self.touch(0);
         (self.at, self.mode) = (0, PLAYING);
         if self.pending & THEN_LAYER != 0 {
             self.start_layer();
@@ -139,29 +219,37 @@ impl State {
         self.pending = 0;
     }
 
-    /// The most layers this loop has room for.
-    fn room(&self) -> u32 {
-        let slot = self.length as usize * self.channels as usize;
-        (POOL / slot.max(1)).min(MOST_LAYERS) as u32
-    }
-
     /// Record a layer from the play head on, for one time round the loop.
     /// With no room left, the loop plays on as it is.
     fn start_layer(&mut self) {
         self.mode = PLAYING;
-        if self.layers < self.room() {
-            (self.mode, self.take_start, self.take_frames) = (OVERDUBBING, self.at, 0);
+        if let Some(i) = self.free() {
+            // What was there is written over: it does not come back.
+            self.whole &= !(1 << i);
+            (self.mode, self.take) = (OVERDUBBING, i as u32);
+            (self.take_start, self.take_frames, self.loudest) = (self.at, 0, 0.0);
         }
     }
 
-    /// Keep the layer being recorded, however much of the loop it holds.
+    /// Keep the layer being recorded, however much of the loop it holds. Of
+    /// recording that goes on by itself, a round with nothing in it goes.
     fn commit(&mut self) {
-        if self.take_frames > 0 {
-            let i = self.layers as usize;
+        let i = self.take as usize;
+        if self.take_frames > 0 && (self.rolling == 0 || self.loudest > NOTHING) {
             (self.starts[i], self.lengths[i]) = (self.take_start, self.take_frames);
-            self.layers += 1;
+            self.kept |= 1 << i;
+            self.whole |= 1 << i;
+            self.touch(i);
         }
         self.mode = PLAYING;
+    }
+
+    /// The end of a take that recording goes on after by itself.
+    fn next_round(&mut self) {
+        if self.rolling != 0 {
+            self.start_layer();
+            self.rolling = (self.mode == OVERDUBBING) as u32;
+        }
     }
 
     fn record(&mut self, timed: bool, channels: usize) {
@@ -201,6 +289,12 @@ impl State {
         }
     }
 
+    /// Whether recording that goes on by itself has heard nothing so far: a
+    /// first take then begins again.
+    fn nothing_yet(&self) -> bool {
+        self.rolling != 0 && self.loudest <= NOTHING
+    }
+
     fn play(&mut self, timed: bool) {
         // Play goes on from where a pause held the loop, or takes the pause back.
         if self.pausing != 0 || self.keeping != 0 || self.mode == PAUSED {
@@ -222,32 +316,45 @@ impl State {
     /// What is heard of the loop: a trigger that changes it makes a jump.
     fn heard(&self) -> (bool, u32, u32) {
         let looping = matches!(self.mode, PLAYING | OVERDUBBING);
-        (looping, self.layers, self.at)
+        (looping, self.kept, self.at)
     }
 
     /// Whether the loop jumps at the frame it plays now: its start, or the
     /// first or last frame of a layer.
     fn at_an_edge(&self) -> bool {
         self.at == 0
-            || (0..self.layers as usize).any(|i| {
+            || (0..MOST_LAYERS).any(|i| {
                 let into = (self.at + self.length - self.starts[i]) % self.length;
-                into == 0 || into == self.lengths[i]
+                self.kept & (1 << i) != 0 && (into == 0 || into == self.lengths[i])
             })
     }
 
-    /// The one pedal: whatever a player means next.
+    /// The one pedal: whatever a player means next. Recording it starts goes
+    /// on, a layer each time round, until it is pressed again.
     fn press(&mut self, timed: bool, channels: usize) {
-        if core::mem::take(&mut self.late) != 0 && self.mode == PLAYING {
-            return;
+        if core::mem::take(&mut self.late) != 0 {
+            // It was meant to end the take that has just ended by itself.
+            if self.mode == OVERDUBBING && self.rolling != 0 {
+                (self.mode, self.rolling) = (PLAYING, 0);
+            }
+            if self.mode == PLAYING {
+                return;
+            }
         }
         if self.pausing != 0 || self.keeping != 0 || self.mode == PAUSED {
             self.go_on();
             return;
         }
         match self.mode {
-            IDLE | PLAYING => self.record(timed, channels),
+            IDLE | PLAYING => {
+                self.record(timed, channels);
+                self.rolling = (self.mode != PLAYING) as u32;
+            }
             STOPPED => self.play(timed),
-            _ => self.stop(timed),
+            _ => {
+                self.stop(timed);
+                self.rolling = 0;
+            }
         }
     }
 
@@ -256,9 +363,8 @@ impl State {
             ARMED | RECORDING => self.clear(),
             OVERDUBBING => self.mode = PLAYING,
             PLAYING | STOPPED => {
-                self.layers -= 1;
-                if self.layers == 0 {
-                    self.clear();
+                if let Some(i) = self.newest() {
+                    self.drop_layer(i);
                 }
             }
             _ => {}
@@ -301,9 +407,10 @@ pub fn process(state: &mut State, p: &Ports) {
     // The ports a trigger can come on, in the order that triggers on one
     // frame act in.
     let ports = [
-        IN_CLEAR, IN_UNDO, IN_STOP, IN_PAUSE, IN_PLAY, IN_PRESS, IN_RECORD,
+        IN_CLEAR, IN_UNDO, IN_DROP, IN_BACK, IN_STOP, IN_PAUSE, IN_PLAY, IN_PRESS, IN_RECORD,
     ];
-    let mut next = [0usize; 7];
+    let mut next = [0usize; 9];
+    let fall = 1.0 - 1.0 / (FALL_SECONDS * rate).max(1.0);
     let mut next_beat = 0;
     let beats = p.events(IN_BEAT);
     let seam_step = 1.0 / (SEAM_SECONDS * rate).max(1.0);
@@ -315,15 +422,20 @@ pub fn process(state: &mut State, p: &Ports) {
         for (port, next) in ports.iter().zip(next.iter_mut()) {
             let events = p.events(*port);
             while *next < events.len() && events[*next].frame as usize <= frame {
+                // A layer is named by its number, from 1.
+                let named = (events[*next].value() + 0.5) as usize;
                 *next += 1;
                 let (paused, before) = (state.mode == PAUSED, state.heard());
                 match *port {
                     IN_CLEAR => state.clear(),
                     IN_PAUSE => state.pause(),
+                    IN_DROP => state.drop_layer(named.wrapping_sub(1)),
+                    IN_BACK => state.bring_back(named.wrapping_sub(1)),
                     IN_PLAY => state.play(timed),
                     IN_PRESS => state.press(timed, ins),
                     _ => {
                         state.go_on();
+                        state.rolling = 0;
                         match *port {
                             IN_UNDO => state.undo(),
                             IN_STOP => state.stop(timed),
@@ -342,8 +454,12 @@ pub fn process(state: &mut State, p: &Ports) {
         if beat {
             (state.beaten, state.since_beat) = (1, 0);
             let by_itself = state.mode == RECORDING && state.pending & CLOSE == 0;
+            if by_itself && fixed > 0 && state.at >= fixed && state.nothing_yet() {
+                state.at = 0;
+            }
             state.beat(ins, fixed);
             if by_itself && state.mode == PLAYING {
+                state.next_round();
                 state.ended(rate);
             }
         } else if !timed {
@@ -360,8 +476,13 @@ pub fn process(state: &mut State, p: &Ports) {
         if state.mode == RECORDING {
             let most = (POOL / 2 / state.channels as usize) as u32;
             let due = fixed > 0 && state.at >= fixed && !timed;
-            if due || state.at >= most {
+            if due && state.nothing_yet() {
+                state.at = 0;
+            } else if due || state.at >= most {
                 state.close_first();
+                if state.mode == PLAYING {
+                    state.next_round();
+                }
                 state.ended(rate);
             }
         }
@@ -410,7 +531,10 @@ pub fn process(state: &mut State, p: &Ports) {
         for c in 0..outs {
             let mut sum = 0.0f32;
             if looping {
-                for i in 0..state.layers as usize {
+                for i in 0..MOST_LAYERS {
+                    if state.kept & (1 << i) == 0 {
+                        continue;
+                    }
                     let into = (state.at + state.length - state.starts[i]) % state.length;
                     if into < state.lengths[i] && state.quiet[i] < 1.0 {
                         let at = i * slot + state.at as usize * channels;
@@ -435,6 +559,11 @@ pub fn process(state: &mut State, p: &Ports) {
 
         // A loop held on the beat records silence: nothing that comes in.
         let take = if state.keeping != 0 { [0.0; 2] } else { x };
+        let loud = x[0].abs().max(x[1].abs());
+        state.level = loud.max(state.level * fall);
+        if state.keeping == 0 {
+            state.loudest = state.loudest.max(loud);
+        }
         match state.mode {
             RECORDING => {
                 let at = state.at as usize * channels;
@@ -444,7 +573,7 @@ pub fn process(state: &mut State, p: &Ports) {
                 state.at += 1;
             }
             OVERDUBBING => {
-                let at = state.layers as usize * slot + state.at as usize * channels;
+                let at = state.take as usize * slot + state.at as usize * channels;
                 for c in 0..channels {
                     state.pool[at + c] = take[c.min(ins - 1)];
                 }
@@ -452,6 +581,7 @@ pub fn process(state: &mut State, p: &Ports) {
                 state.take_frames += 1;
                 if state.take_frames >= state.length {
                     state.commit();
+                    state.next_round();
                     state.ended(rate);
                 }
             }
@@ -463,12 +593,15 @@ pub fn process(state: &mut State, p: &Ports) {
     let length = state.length as f32 / rate;
     let (position, seconds) = match state.doing() {
         RECORDING => (0.0, state.at as f32 / rate),
+        IDLE | ARMED => (0.0, 0.0),
         _ if state.length > 0 => (state.at as f32 / state.length as f32, length),
         _ => (0.0, 0.0),
     };
     let shown = if state.keeping != 0 { PAUSED } else { state.mode };
     p.set(OUT_STATE, shown as f32);
-    p.set(OUT_LAYERS, state.layers as f32);
+    p.set(OUT_LAYERS, state.kept.count_ones() as f32);
+    p.set(OUT_KEPT, state.kept as f32);
     p.set(OUT_POSITION, position);
     p.set(OUT_LOOP, seconds);
+    p.set(OUT_LEVEL, state.level.min(1.0));
 }
