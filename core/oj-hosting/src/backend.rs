@@ -247,6 +247,11 @@ pub trait HostedBackend: Send {
     /// many as `into` has room for; the rest wait for the next call.
     fn drain_param_gestures(&mut self, _into: &mut Vec<ParamGesture>) {}
 
+    /// Move the notes the plugin made since the last call into `into`, as
+    /// many as it has room for and in their order, for the thread that runs
+    /// blocks: nothing is allocated.
+    fn drain_output_events(&mut self, _into: &mut Vec<HostedEvent>) {}
+
     /// The plugin's main-thread half.
     fn main_side(&self) -> Box<dyn MainSide> {
         Box::new(NoMainSide)
