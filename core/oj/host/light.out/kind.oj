@@ -1,0 +1,13 @@
+kind light.out
+clock own
+in  rate     value default=40 min=1 max=44 unit=Hz
+in  picture  value picture
+in  level    value default=1 min=0 max=1
+in  lamps    value default=0 min=0 max=170 step=1
+in  makes    value default=0 min=0 max=5 choices=rgb,rgbw,dimmer_rgb,dimmer_rgbw,rgb_dimmer,dimmer
+in  first    value default=1 min=1 max=512 step=1
+in  apart    value default=0 min=0 max=512 step=1
+in  universe value default=1 min=1 max=63999 step=1
+in  over     value default=0 min=0 max=1 choices=sacn,art-net
+in  to       value text default=""
+out said     value text

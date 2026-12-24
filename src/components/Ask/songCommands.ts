@@ -37,7 +37,7 @@ import { isAddonOn } from '../../core/addons';
 import { useDevices } from '../../midi/deviceStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { cardsTaking, endTakes, hearOnly, muteSpeakers, openSpeaker, someSilent, speakerIs } from './cardCommands';
+import { canRecordMix, cardsTaking, endTakes, hearOnly, muteSpeakers, openSpeaker, recordMix, someSilent, speakerIs } from './cardCommands';
 import { INTERVALS, type Mode } from '../../music/scale';
 import { findKey, keyName, MODE_NAMES, type Key } from '../../music/key';
 import { endMidiLearn, midiLearn } from './midiLearn';
@@ -144,6 +144,10 @@ export function songCommands(): Action[] {
         command('transport.next-bar', 'Next bar', () => goToBar(barNow() + 1), { aka: ['forward', 'skip ahead', 'go forward'] }),
         command('transport.previous-bar', 'Previous bar', () => goToBar(barNow() - 1), { aka: ['back a bar', 'go back a bar'] }),
         command('transport.record', 'Record', () => recordNow(), { aka: ['start recording'], enabled: () => !song().isRecording }),
+        command('transport.record-mix', 'Record the mix', () => void recordMix(), {
+            aka: ['record my set', 'record the set', 'record set', 'record my mix', 'record mix', 'record everything', 'record all', 'record the jam', 'record my jam', 'record the whole song', 'record what i hear', 'record the speaker'],
+            enabled: canRecordMix,
+        }),
         command('transport.record-stop', 'Stop recording', () => {
             endTakes();
             if (song().isRecording) recordNow();

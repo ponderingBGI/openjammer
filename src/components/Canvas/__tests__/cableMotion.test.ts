@@ -1,3 +1,4 @@
+import { useCanvasStore } from '../../../store/canvasStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cableHang, cablePath, type CableLook } from '@openjammer/oj-ui';
 import { CableMotion } from '../cableMotion';
@@ -13,12 +14,15 @@ beforeEach(() => {
     frames = [];
     reduced = false;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.stubGlobal('requestAnimationFrame', (call: FrameRequestCallback) => frames.push(call));
     vi.stubGlobal('matchMedia', () => ({ matches: reduced }));
 });
 afterEach(() => {
     for (const cable of made.splice(0)) cable.leave();
+    useCanvasStore.setState({ zoom: 1 });
     run(3000);
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -27,6 +31,7 @@ afterEach(() => {
 function run(ms: number): number {
     let ran = 0;
     for (const until = now + ms; now < until; now += 16) {
+        vi.advanceTimersByTime(16);
         const due = frames.splice(0);
         ran += due.length;
         for (const call of due) call(now);
@@ -52,6 +57,28 @@ const B = { x: 300, y: 0 };
 const FAR = { x: 300, y: 200 };
 
 describe('CableMotion', () => {
+    it('is not drawn at every frame where a wave would be a hair wide: it says how much it carries in a few steps', () => {
+        useCanvasStore.setState({ zoom: 0.12 });
+        const { motion, looks, look } = cable();
+        const { source, say } = feed();
+        motion.to(A, B);
+        motion.follow([source]);
+        run(100);
+        const from = looks.length;
+        for (let i = 0; i < 25; i++) {
+            say({ carries: 'sound', peak: 0.3 + (i % 5) * 0.01, wave: [0, 1, 0, -1, 0] });
+            run(40);
+        }
+        const drawn = looks.slice(from);
+        expect(drawn.every(({ line, wire }) => wire === line)).toBe(true);
+        expect(look().signal).toBeGreaterThan(0.5);
+        expect(drawn.length).toBeLessThan(4);
+        useCanvasStore.setState({ zoom: 1 });
+        say({ carries: 'sound', peak: 0.3, wave: [0, 1, 0, -1, 0] });
+        run(120);
+        expect(look().wire).not.toBe(look().line);
+    });
+
     it('is at rest when it is the first to come, and then asks for no frame', () => {
         const { motion, look } = cable();
         motion.to(A, B);

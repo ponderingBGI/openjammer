@@ -52,7 +52,8 @@ describe('the master', () => {
     });
 
     it('is recorded as it leaves', () => {
-        expect(way(add(song, 'audio.recorder'), 'voice')).toBe('voice master out | recorder');
+        // With no cable it hears what goes into the speaker: what leaves the master.
+        expect(way(add(song, 'audio.recorder'), 'voice')).toBe('voice master out');
         expect(way(add(song, 'audio.recorder', 'voice'), 'voice')).toBe('voice master out | recorder');
     });
 

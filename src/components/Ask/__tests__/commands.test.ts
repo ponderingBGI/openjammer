@@ -12,6 +12,8 @@ import { sectionCommands, songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
 import { useSettingsPanel } from '../../Settings/settingsOpen';
 import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
+import { useCoreRuntime } from '../../../core/coreRuntime';
+import { useSetList } from '../../../core/setList';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
@@ -111,6 +113,19 @@ describe('the commands that fit', () => {
         expect(fitting('example')).toEqual([['New from Loop station', false]]);
         commandNamed('Open Late Train.', buildPaletteCtx())!.run(buildPaletteCtx());
         expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('go on in the set or back, where it has such a song', () => {
+        registerAll(projectCommands([], []));
+        expect(fitting('next song')).toEqual([]);
+        useSetList.setState({ songs: [{ id: 'a.oj', name: 'A' }, { id: 'b.oj', name: 'B' }] });
+        useCoreRuntime.setState({ engine: { state: 'starting', patch: 'b.oj', attempt: 1 } });
+        expect(fitting('next song')).toEqual([]);
+        expect(fitting('previous song')).toEqual([['Previous song', true]]);
+        useCoreRuntime.setState({ engine: { state: 'starting', patch: 'a.oj', attempt: 1 } });
+        expect(fitting('skip')).toEqual([['Next song', true]]);
+        useCoreRuntime.setState({ engine: undefined });
+        useSetList.setState({ songs: [] });
     });
 
     it('bring back a song that was thrown away', () => {
