@@ -81,3 +81,24 @@ test('a finger that stays opens the tools of a card, and on the paper an ask', a
     await finger.up();
     await expect(page.getByRole('dialog', { name: 'Ask' })).toBeVisible();
 });
+
+test('two fingers zoom the timeline, also on a clip, which stays where it is', async ({ page }) => {
+    const finger = await hand(page);
+    const key = (await card(page, 'keys').locator('[data-core-key]').nth(4).boundingBox())!;
+    const note: Spot = [key.x + key.width / 2, key.y + key.height * 0.85];
+    await finger.pull([note, note]);
+    const drawn = page.locator('.arrangement-ink__keep');
+    await expect(drawn).toBeAttached();
+    await page.keyboard.press('Enter');
+    const clip = page.locator('.arrangement-clip');
+    await expect(clip).toHaveCount(1);
+
+    const before = (await clip.boundingBox())!;
+    const y = before.y + before.height * 0.6;
+    const starts = () => page.evaluate(() => (window as unknown as { __openjammerE2E: { snapshot(): { tracks: { clips: { startTick: number; lengthTick: number }[] }[] } } }).__openjammerE2E.snapshot().tracks.flatMap(({ clips }) => clips.map(({ startTick, lengthTick }) => [startTick, lengthTick])));
+    const was = await starts();
+    const [from, to] = [before.x + before.width * 0.3, before.x + before.width * 0.7];
+    await finger.pull([[from, y], [from - 10, y]], [[to, y], [to + 60, y]]);
+    await expect.poll(async () => (await clip.boundingBox())!.width / before.width).toBeGreaterThan(1.8);
+    expect(await starts()).toEqual(was);
+});
