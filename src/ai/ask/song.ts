@@ -226,7 +226,8 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         refused = armed.ok ? await songEditsSent() : [armed.message ?? 'the track could not be armed'];
         if (!refused.length) {
             store.setCountIn(then.countIn);
-            await store.record();
+            if (then.from !== undefined) store.seek(then.from);
+            if (!then.ready) await store.record();
             const { recordError } = useArrangementStore.getState();
             if (recordError) refused = [recordError];
         }

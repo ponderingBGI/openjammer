@@ -157,7 +157,7 @@ export function followSong(): () => void {
             const on = laneOf(phrase.on);
             if (!phrase.take || !phrase.along || phrase.kept || phrase.startedAt < recorded.since || typeof on !== 'string' || !recorded.into.includes(on)) continue;
             if (phrase.startTick < recorded.from || phrase.startTick >= recorded.to) continue;
-            if (phrase.take.over) void keepPhrase(phrase, on, { choose: false });
+            if (phrase.take.over) void keepPhrase(phrase, on, { choose: false, over: true });
             else ringing.add(phrase.id);
         }
     };
@@ -194,7 +194,7 @@ export function followSong(): () => void {
         }),
         useInk.subscribe(({ phrases }, before) => {
             const { isPlaying, isRecording, transportMotion, currentTick } = useArrangementStore.getState();
-            if (ringing.size && phrases !== before.phrases) for (const phrase of phrases) if (phrase.take?.over && ringing.delete(phrase.id)) void keepPhrase(phrase, laneOf(phrase.on), { choose: false });
+            if (ringing.size && phrases !== before.phrases) for (const phrase of phrases) if (phrase.take?.over && ringing.delete(phrase.id)) void keepPhrase(phrase, laneOf(phrase.on), { choose: false, over: true });
             if (phrases === before.phrases || !isPlaying || isRecording || transportMotion !== 1) return;
             // Told that it is over, and not that keeping it failed, which would be tried for ever.
             const ended = phrases.filter((phrase) => phrase.take?.over && !phrase.kept && !phrase.keeping && before.phrases.some((was) => was !== phrase && was.id === phrase.id && !was.keeping));

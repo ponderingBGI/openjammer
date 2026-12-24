@@ -179,6 +179,37 @@ describe('music lines', () => {
         tracks: [{ id: 'voice', name: 'Voice', ref: 'mic', clips: [{ id: 'take', sourceId: 'voice', startTick: 0, lengthTick: 15_360, ...clip }] }],
     });
 
+    describe('about takes', () => {
+        const clips = (more: object[] = []) => [{ id: 'one', sourceId: 'voice', startTick: 0, lengthTick: 15_360 }, { id: 'two', sourceId: 'again', startTick: 0, lengthTick: 15_360, layerIndex: 1 }, ...more];
+        const twice = (): Arrangement => {
+            const song = sung({}, levels.map(() => 90));
+            return { ...song, sources: { ...song.sources, again: { ...song.sources!.voice!, id: 'again' } }, tracks: [{ ...song.tracks[0]!, clips: clips() }] } as Arrangement;
+        };
+        const takes = (song: Arrangement) => print(song).filter((line) => line.includes(' take '));
+        const after = (song: Arrangement, text: string) => write(text, song).song;
+
+        it('says which is heard, and lets another be heard, all along or for some bars', () => {
+            expect(takes(twice())).toEqual(['# voice has take 1 of 2 from 1 to 5, not heard: another take is', '# voice has take 2 of 2 from 1 to 5']);
+            const first = after(twice(), 'take voice 1');
+            expect(takes(first)).toEqual(['# voice has take 1 of 2 from 1 to 5', '# voice has take 2 of 2 from 1 to 5, not heard: another take is']);
+            expect(takes(after(first, 'take voice 2'))).toEqual(takes(twice()));
+            expect(takes(after(twice(), 'take voice 1 2 3'))).toEqual(['# voice has take 1 of 2 from 1 to 5, heard from 2 to 4', '# voice has take 2 of 2 from 1 to 5, heard from 1 to 2, 4 to 5']);
+        });
+
+        it('says what there is where there is no such take', () => {
+            expect(plan('take voice 3', twice())).toEqual({ refused: 'voice has 2 takes, and no more' });
+            expect(plan('take voice 1 8 9', twice())).toEqual({ refused: 'voice has 2 takes, and take 1 does not lie in those bars' });
+            expect(plan('take voice 1', sung())).toEqual({ refused: 'voice has no takes that lie over each other: record one over what is there, with: record voice' });
+        });
+
+        it('are recorded from a bar, at once or when they press Record', () => {
+            expect(plan('record voice 1 from 3', sung())).toMatchObject({ then: { record: 'voice', countIn: 1, from: 7680 } });
+            expect(plan('record voice from 1 ready', sung())).toMatchObject({ then: { countIn: 0, from: 0, ready: true } });
+            expect(plan('record voice', sung())).toMatchObject({ then: { record: 'voice', countIn: 0 } });
+            for (const line of ['record voice 3', 'record voice from 0', 'record voice soon', 'take voice', 'take voice 0', 'take voice 1 3', 'take voice 1 4 2']) expect(typeof parseMusic(line)).toBe('string');
+        });
+    });
+
     describe('about a recording', () => {
         const said = (song: Arrangement) => print(song).find((line) => line.includes('has the recording'));
 
