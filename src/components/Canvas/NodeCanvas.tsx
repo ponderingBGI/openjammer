@@ -33,6 +33,7 @@ import { bundleGeometry, getHintState, Hint, type CableBundleWire } from '@openj
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
+import { farness } from './farness';
 import { drawnSize } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
@@ -1157,7 +1158,7 @@ export function NodeCanvas() {
     const [waysFound] = useState<WaysFound>(() => ({ cards: '', of: new Map() }));
     const ways = useMemo(() => {
         if (!contentRef.current) return new Map<string, CableWay>();
-        const cards = cardsDrawn(contentRef.current, isDraggingCards ? selectedNodeIds : null);
+        const cards = cardsDrawn(contentRef.current);
         const run = (key: string, wires: readonly Connection[]): CableRun[] => {
             const ends = wires.flatMap((wire) => {
                 const start = getPortPosition(wire.sourceNodeId, wire.sourcePortId);
@@ -1170,7 +1171,7 @@ export function NodeCanvas() {
         };
         return waysAround(cableLayout
             ? [...cableLayout.single.flatMap((wire) => run(wire.id, [wire])), ...cableLayout.ropes.flatMap((rope) => run(rope.key, rope.wires))]
-            : [...connections.values()].flatMap((wire) => run(wire.id, [wire])), cards, waysFound);
+            : [...connections.values()].flatMap((wire) => run(wire.id, [wire])), cards, waysFound, isDraggingCards ? selectedNodeIds : undefined);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: the cards are read from the DOM
     }, [cableLayout, connections, getPortPosition, portLayoutVersion, isDraggingCards, selectedNodeIds, waysFound]);
 
@@ -1776,6 +1777,7 @@ export function NodeCanvas() {
                 <div
                     ref={contentRef}
                     className="node-canvas-content"
+                    data-far={farness(zoom)}
                     style={{
                         transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
                     }}
