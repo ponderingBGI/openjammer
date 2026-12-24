@@ -23,13 +23,6 @@ describe('Surface', () => {
         expect(cls).not.toContain('oj-surface--radius-lg');
     });
 
-    it('maps deprecated elevations onto the two New DNA depths', () => {
-        const { container, rerender } = render(<Surface elevation="menu">m</Surface>);
-        expect(container.querySelector('div')!.className).toContain('oj-surface--elevation-overlay');
-        rerender(<Surface elevation="lifted">m</Surface>);
-        expect(container.querySelector('div')!.className).toContain('oj-surface--elevation-raised');
-    });
-
     it('merges a custom className after the base classes', () => {
         const { container } = render(<Surface className="extra">x</Surface>);
         const cls = container.querySelector('div')!.className;

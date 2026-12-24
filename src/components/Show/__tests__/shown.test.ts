@@ -87,6 +87,12 @@ describe('what the hand shows', () => {
         expect(ends).toEqual([[true, '200 40'], [true, '100 60'], [true, '76 132']]);
     });
 
+    it('pulls the metronome back, one bar', () => {
+        stand('<button class="oj-transport__click" id="it" data-box="86 46 28 28"></button><button id="other"></button>');
+        expect(shows('#it')).toEqual([{ says: 'shownCount', at: AT, to: { x: 76, y: 60 } }]);
+        expect(shows('#other')).toEqual([]);
+    });
+
     it('shows on empty paper that two presses bring something', () => {
         stand('<div class="node-canvas"><div id="it"></div></div>');
         expect(shows('#it')).toEqual([{ says: 'shownAdd', at: AT, press: 'twice', brings: AT }]);

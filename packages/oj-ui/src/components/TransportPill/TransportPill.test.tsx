@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { swingRod } from './swingRod';
 import { TransportPill } from './TransportPill';
 
 afterEach(() => vi.useRealTimers());
@@ -218,36 +219,72 @@ describe('TransportPill', () => {
         });
     });
 
-    it('opens the count-in popover on right-click and reports the choice', () => {
-        const onCountIn = vi.fn();
-        const onToggle = vi.fn();
-        render(
-            <TransportPill
-                playing={false}
-                onPlayToggle={() => {}}
-                metronome={{ on: false, countInBars: 0, onToggle, onCountIn }}
-            />,
-        );
-        const button = screen.getByRole('button', { name: 'Metronome' });
-        fireEvent.contextMenu(button);
-        fireEvent.click(screen.getByRole('menuitemradio', { name: '2 bars' }));
-        expect(onCountIn).toHaveBeenCalledWith(2);
-        expect(onToggle).not.toHaveBeenCalled();
-    });
+    describe('the metronome is pulled back for the bars it counts in', () => {
+        const pulled = (countInBars: 0 | 1 | 2, ...way: number[]) => {
+            const [onCountIn, onToggle] = [vi.fn(), vi.fn()];
+            render(<TransportPill playing={false} onPlayToggle={() => {}} metronome={{ on: false, countInBars, onToggle, onCountIn }} />);
+            const button = screen.getByRole('button', { name: /^Metronome/ });
+            fireEvent.pointerDown(button, { button: 0, clientX: 100 });
+            for (const clientX of way) fireEvent.pointerMove(window, { clientX });
+            fireEvent.pointerUp(window);
+            fireEvent.click(button);
+            return { counts: onCountIn.mock.calls.flat(), onToggle };
+        };
 
-    it('opens the count-in down when there is no room above the pill', () => {
-        const place = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
-        render(<TransportPill playing={false} onPlayToggle={() => {}} metronome={{ on: false, countInBars: 0, onToggle: () => {}, onCountIn: () => {} }} />);
-        const button = screen.getByRole('button', { name: 'Metronome' });
-        const below = () => screen.getByRole('menu', { name: 'Count-in' }).classList.contains('is-below');
-        place.mockReturnValue(new DOMRect(0, 40, 80, 90));
-        fireEvent.contextMenu(button);
-        expect(below()).toBe(false);
-        fireEvent.click(screen.getByRole('menuitemradio', { name: 'Off' }));
-        place.mockReturnValue(new DOMRect(0, -80, 80, 90));
-        fireEvent.contextMenu(button);
-        expect(below()).toBe(true);
-        place.mockRestore();
+        it('a bar for each notch, no further than two, and the press that pulled it starts nothing', () => {
+            const { counts, onToggle } = pulled(0, 95, 76, 60, 0);
+            expect(counts).toEqual([1, 2]);
+            expect(onToggle).not.toHaveBeenCalled();
+        });
+
+        it('to the right it is let go again', () => {
+            expect(pulled(2, 122, 180).counts).toEqual([1, 0]);
+        });
+
+        it('a hand that trembles only presses it', () => {
+            const { counts, onToggle } = pulled(1, 96, 103);
+            expect(counts).toEqual([]);
+            expect(onToggle).toHaveBeenCalledOnce();
+        });
+
+        it('leans further back for each bar, and says how many', () => {
+            const lean = (countInBars: 0 | 1 | 2) => {
+                const { container, unmount } = render(<TransportPill playing={false} onPlayToggle={() => {}} metronome={{ on: false, countInBars, onToggle: () => {}, onCountIn: () => {} }} />);
+                const said = [parseFloat(container.querySelector<SVGGElement>('.oj-transport__lean')!.style.rotate), screen.getByRole('button', { name: /^Metronome/ }).getAttribute('aria-label')] as const;
+                unmount();
+                return said;
+            };
+            const all = ([0, 1, 2] as const).map(lean);
+            expect(all.map(([, name]) => name)).toEqual(['Metronome', 'Metronome, 1 bar count-in', 'Metronome, 2 bar count-in']);
+            expect(all[1]![0]).toBeLessThan(all[0]![0]);
+            expect(all[2]![0]).toBeLessThan(all[1]![0]);
+        });
+
+        it('stands upright while it swings, until a hand pulls it', () => {
+            const { container } = render(<TransportPill playing onPlayToggle={() => {}} metronome={{ on: true, countInBars: 2, onToggle: () => {}, onCountIn: () => {}, swings: true }} />);
+            const lean = () => parseFloat(container.querySelector<SVGGElement>('.oj-transport__lean')!.style.rotate);
+            expect(lean()).toBe(0);
+            fireEvent.pointerDown(screen.getByRole('button', { name: /^Metronome/ }), { button: 0, pointerId: 1, clientX: 100 });
+            fireEvent.pointerMove(window, { clientX: 122 });
+            expect(lean()).toBeLessThan(0);
+            fireEvent.pointerUp(window);
+        });
+
+        it('by the arrow keys too', () => {
+            const onCountIn = vi.fn();
+            render(<TransportPill playing={false} onPlayToggle={() => {}} metronome={{ on: false, countInBars: 1, onToggle: () => {}, onCountIn }} />);
+            const button = screen.getByRole('button', { name: /^Metronome/ });
+            fireEvent.keyDown(button, { key: 'ArrowLeft' });
+            fireEvent.keyDown(button, { key: 'ArrowRight' });
+            expect(onCountIn.mock.calls).toEqual([[2], [0]]);
+        });
+
+        it('swings from one end on a beat to the other on the next, and stands still when it is over', () => {
+            const rod = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+            const at = (beats: number | null) => { swingRod(rod, beats); return rod.style.rotate; };
+            expect([at(0), at(1), at(2), at(null)]).toEqual(['26deg', '-26deg', '26deg', '']);
+            expect(Math.abs(parseFloat(at(0.5)))).toBe(0);
+        });
     });
 
     it('toggles the click on a plain press', () => {
