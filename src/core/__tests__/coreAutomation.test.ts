@@ -237,6 +237,21 @@ describe('what a lane can move on the core', () => {
         expect(refs.filter((ref) => ref.startsWith('swing.'))).toEqual([]);
     });
 
+    it('leaves a dial that swings to the fader it is held by, and shares it with a knob of a device', () => {
+        const held = (by: string, from: string) => docFromLines([
+            'node lead timeline.track', 'node lp audio.lowpass', 'node out audio.out', 'node wave ctl.lfo', 'node swing ctl.sway rest=0.5 depth=0.3', `node ${by}`,
+            'wire lead.audio -> lp.audio', 'wire lp.audio -> out.audio', 'wire wave.value -> swing.by', `wire ${from} -> swing.at`, 'wire swing.move -> lp.cutoff',
+        ]);
+        const refs = (patch: ReturnType<typeof held>) => coreTrackParams(patch, KINDS, { ...SONG.tracks[0]!, automation: [] }).map((p) => p.ref);
+        const fader = held('morph ctl.morph', 'morph.v1');
+        expect(refs(fader)).not.toContain('lp.cutoff');
+        expect(refs(fader)).toContain('morph.at');
+        expect(laneTrouble(fader, KINDS, 'lp.cutoff')).toMatch(/^Wired/);
+        const knob = held('box midi.in', 'box.k1');
+        expect(refs(knob)).toContain('lp.cutoff');
+        expect(laneTrouble(knob, KINDS, 'lp.cutoff')).toBeNull();
+    });
+
     it('offers the dials of a recorded instrument\'s card, not what its keyboard brings along', () => {
         const patch = docFromLines([
             'node lead timeline.track',

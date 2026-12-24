@@ -118,11 +118,19 @@ export function laneSets(lane: AutomationLane, trackName: string): Array<[string
     ];
 }
 
-/** Whether what is wired into an input leaves it to a lane too: a control of a device, whose hand has it while it moves (`part_hands` in `oj-timeline`), and what moves it around where it is (an output that says `as=offset`, such as that of `ctl.sway`). */
+/** Whether what is wired into an input leaves it to a lane too: a control of a device, whose hand has it while it moves (`part_hands` in `oj-timeline`), and what moves it around where it is (an output that says `as=offset`, such as that of `ctl.sway`), unless something that is no such control says where that is. As `lane_notes` in the engine has it. */
 function leftToLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ref: string): boolean {
     const [node, output] = splitRef(patch.wires.get(ref)!);
-    const kind = patch.nodes.get(node)?.kind;
-    return isMappedOutput(kind, output) || Boolean(kinds.get(kind ?? '')?.out.find((port) => port.name === output)?.offset);
+    const id = patch.nodes.get(node)?.kind;
+    if (isMappedOutput(id, output)) return true;
+    const kind = kinds.get(id ?? '');
+    if (!kind?.out.find((port) => port.name === output)?.offset) return false;
+    return kind.in.every((port) => {
+        const by = port.own ? patch.wires.get(`${node}.${port.name}`) : undefined;
+        if (by === undefined) return true;
+        const [hand, control] = splitRef(by);
+        return isMappedOutput(patch.nodes.get(hand)?.kind, control);
+    });
 }
 
 /** Why a lane's target is not heard, or null when it is: a short word for the lane's pill, then after a colon the rest for its hover hint. */

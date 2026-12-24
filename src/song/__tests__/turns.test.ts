@@ -231,6 +231,20 @@ describe('a dial the song does not move', () => {
         expect(useMove.getState().move).toBeNull();
     });
 
+    it('is kept when its track is only just being made, right after Play', () => {
+        const known = [...PARAMS];
+        setTrackParamSource((_song, track) => [...trackOutputParams(track)]);
+        hand('pointerdown');
+        for (const q of [200, 900, 4000]) {
+            dialTurned('f', { cutoff: q }, { cutoff: 20 });
+            passes(150);
+        }
+        expect(useMove.getState().move).toBeNull();
+        setTrackParamSource((_song, track) => [...trackOutputParams(track), ...known]);
+        hand('pointerup');
+        expect(useMove.getState().move).toMatchObject({ node: 'f', dials: [{ ref: CUTOFF, trackId: 'lead', before: 20 }] });
+    });
+
     it('goes away when nobody takes it', () => {
         held(() => { for (let i = 1; i <= 50; i++) { turn({ cutoff: 1000 + i * 10 }); passes(10); } });
         expect(useMove.getState().move).not.toBeNull();
