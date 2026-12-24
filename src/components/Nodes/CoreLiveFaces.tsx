@@ -393,7 +393,9 @@ function RecorderPanel({ node }: { node: GraphNode }) {
         if (!session) return;
         setSaid(null);
         const port = recording ? 'stop' : 'start';
-        if (!recording) setSaid(await openInputFor(session, node.id));
+        const shut = recording ? null : await openInputFor(session, node.id);
+        if (shut) setSaid(shut.why);
+        if (shut?.silent) return;
         const answer = await session.fire(`${node.id}.${port}`);
         if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
     };

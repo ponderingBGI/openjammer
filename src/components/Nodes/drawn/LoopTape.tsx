@@ -10,7 +10,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { Hint, IconButton, IconClose, IconMute, Input } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
-import { openInputFor } from '../../../core/coreInput';
+import { openInputFor, type Unheard } from '../../../core/coreInput';
+import { useCoreLive } from '../../../core/coreLiveStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { soundLetGo } from '../../../core/coreSamples';
 import { LOOPER_LAYERS, LOOPER_STATES, looperLayer, looperMute } from '../../../core/liveFaces';
@@ -51,6 +52,9 @@ export function LoopTape({ node }: { node: GraphNode }) {
     const layers = layersIn(kept);
     const length = useDialled(node.id, 'length', from.length, Number(data.length ?? 0));
     const [problem, setProblem] = useState('');
+    /** Why the last take had no microphone in it, until one is open. */
+    const [closed, setClosed] = useState('');
+    const hears = useCoreLive((state) => state.input !== null);
     const [over, setOver] = useState(false);
 
     const nothing = useMemo(() => new LoopMemory(), []);
@@ -109,14 +113,14 @@ export function LoopTape({ node }: { node: GraphNode }) {
         // Pressed again while the browser still asks about the microphone.
         if (openingRef.current) return;
         const opening = session ? openInputFor(session, node.id) : null;
-        let shut: string | null = null;
+        let shut: Unheard | null = null;
         if (opening) {
             openingRef.current = true;
             shut = await opening;
             openingRef.current = false;
         }
-        await (state === LOOPING.stopped || state === LOOPING.held ? fire('play', 'press') : fire('press'));
-        if (shut) setProblem(shut);
+        if (!shut?.silent) await (state === LOOPING.stopped || state === LOOPING.held ? fire('play', 'press') : fire('press'));
+        setClosed(shut?.why ?? '');
     };
 
     const busy = recording || state === LOOPING.waiting;
@@ -191,7 +195,7 @@ export function LoopTape({ node }: { node: GraphNode }) {
             </Hint>
         </div>
         <span className="loop-tape__says" role="status">{LOOPER_STATES[state]}</span>
-        {problem && <p className="loop-tape__problem" role="alert">{problem}</p>}
+        {(problem || (closed && !hears)) && <p className="loop-tape__problem" role="alert">{problem || closed}</p>}
     </div>;
 }
 

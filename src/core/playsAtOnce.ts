@@ -8,7 +8,8 @@
  *   already, and on a group's for all that is in it.
  *   One that listens to a second sound, a duck, hears the drum kit there is.
  *   A looper behind a microphone nobody hears goes to the speaker with what it
- *   recorded, and leaves out the voice as it is sung: that would howl.
+ *   recorded, and leaves out the voice as it is sung: that would howl. An input
+ *   that is called something else, a guitar, is heard as it is played.
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`). One that is played on its own card (`playedByHand.ts`)
@@ -41,7 +42,7 @@ import { PLAYED_BY_HAND, stepInput } from './liveFaces';
 import { MORPH_KIND } from './morph';
 import { leavesKeys, playedByHand } from './playedByHand';
 import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
-import { connectLines, freeId, freeName, startSets, type CoreModel } from './projection';
+import { connectLines, freeId, freeName, givenName, startSets, type CoreModel } from './projection';
 import { parseOp, splitRef, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
@@ -64,7 +65,7 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
     if (!joins.length) return null;
     const first = parseOp(joins[0]!);
     const player = first?.op === 'wire' ? kindOf(model, splitRef(first.to)[0])?.id : undefined;
-    const quiet: [string, number][] = kind === LOOPER && loopsUnheardMic(model, beside) ? [['dry', 0]] : [];
+    const quiet: [string, number][] = kind === LOOPER && unheardInputs(model, beside).some((input) => isVoice(model, input)) ? [['dry', 0]] : [];
     const set = startSets(kind, new Map([...firstSets(kind, player), ...quiet, ...sets]));
     return [[`node ${id} ${kind}`, ...[...set].map(([port, value]) => `${port}=${value}`)].join(' '), ...joins];
 }
@@ -169,7 +170,7 @@ function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | 
     const { in: into, out } = effectOf(spec)!;
     const heardAt = soundAt(model, beside);
     if (!heardAt.from) return [];
-    const speaker = spec.id === LOOPER && loopsUnheardMic(model, beside) ? speakerIn(model) : undefined;
+    const speaker = spec.id === LOOPER && unheardInputs(model, beside).length ? speakerIn(model) : undefined;
     const place = speaker ? { ...heardAt, to: [speaker] } : heardAt;
     const ears = spec.in.filter((port) => isSound(port) && port !== into);
     const drums = ears.length ? only([...model.patch.nodes].filter(([, { kind }]) => PLAYED_BY_HAND.has(kind)).map(([node]) => node)) : undefined;
@@ -180,12 +181,14 @@ function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | 
     return [`wire ${from} -> ${id}.${into.name}`, ...to.map((input) => `wire ${id}.${out.name} -> ${input}`), ...heard];
 }
 
-/** Whether the card pointed at gives the sound of a microphone that goes nowhere yet, or only to a speaker that is still free. */
-function loopsUnheardMic(model: CoreModel, beside: string | undefined): boolean {
-    if (beside === undefined) return false;
-    const heard = soundAt(model, beside).to.some((input) => model.patch.wires.has(input));
-    return !heard && [...model.patch.nodes].some(([node, { kind }]) => kind === MICROPHONE && comesFrom(model, beside, node));
+/** The sound inputs in what the card pointed at gives, where that goes nowhere yet. */
+function unheardInputs(model: CoreModel, beside: string | undefined): string[] {
+    if (beside === undefined || soundAt(model, beside).to.some((input) => model.patch.wires.has(input))) return [];
+    return [...model.patch.nodes].flatMap(([node, { kind }]) => (kind === MICROPHONE && comesFrom(model, beside, node) ? [node] : []));
 }
+
+/** An input is a microphone until it is called something else. */
+const isVoice = (model: CoreModel, input: string) => /mic|voice|vocal|sing/i.test(givenName(model.layout, input) ?? 'mic');
 
 /** Whether `node` is heard in the sound of `card`. */
 function comesFrom(model: CoreModel, card: string, node: string): boolean {

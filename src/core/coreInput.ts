@@ -32,30 +32,43 @@ export async function openInput(session: CoreSession | null): Promise<boolean> {
     return changeAudio(session, 'input', 'default');
 }
 
-/** Whether what `node` hears comes from the sound input, through whatever stands in between. */
-function hearsInput({ patch }: CoreSession, node: string): boolean {
-    const before = new Map<string, string[]>();
-    for (const [to, from] of patch.wires) {
-        const [target] = splitRef(to);
-        before.set(target, [...(before.get(target) ?? []), splitRef(from)[0]]);
-    }
-    const seen = new Set([node]);
+/** The nodes `start` leads to by `next`, itself included, through whatever stands in between. */
+function reached(start: string, next: (node: string) => readonly string[]): Set<string> {
+    const seen = new Set([start]);
     // A set goes on over what is added to it meanwhile.
-    for (const at of seen) {
-        if (patch.nodes.get(at)?.kind === AUDIO_IN_KIND) return true;
-        for (const from of before.get(at) ?? []) seen.add(from);
-    }
-    return false;
+    for (const at of seen) for (const one of next(at)) seen.add(one);
+    return seen;
+}
+
+/** Why a take has no microphone in it, and whether there is nothing else in it either. */
+export interface Unheard {
+    why: string;
+    silent: boolean;
 }
 
 /**
  * A person records with `node`: a microphone on its way is opened first, or the
  * take would be silent. Null where there is nothing to wait for, so that a take
- * begins with the finger; else why it stays shut, if it does.
+ * begins with the finger. One that would come out of the speaker as it is sung
+ * stays shut, for in a room it would howl: that one opens by its own string.
  */
-export function openInputFor(session: CoreSession, node: string): Promise<string | null> | null {
-    if (useCoreLive.getState().input || !hearsInput(session, node)) return null;
-    return openInput(session).then((open) => (open ? null : useCoreAudioSettings.getState().refused));
+export function openInputFor(session: CoreSession, node: string): Promise<Unheard | null> | null {
+    if (useCoreLive.getState().input) return null;
+    const { nodes, wires } = session.patch;
+    const cables = [...wires].map(([to, from]) => [splitRef(from)[0], splitRef(to)[0]] as const);
+    const before = (at: string) => cables.flatMap(([from, to]) => (to === at ? [from] : []));
+    const after = (at: string) => cables.flatMap(([from, to]) => (from === at ? [to] : []));
+    const isInput = (at: string) => nodes.get(at)?.kind === AUDIO_IN_KIND;
+    const heard = reached(node, before);
+    const inputs = [...heard].filter(isInput);
+    if (!inputs.length) return null;
+    const silent = [...heard].every((at) => isInput(at) || before(at).length > 0);
+    const isAt = (at: string, input: string, value: number) => !wires.has(`${at}.${input}`) && Number(nodes.get(at)?.sets.get(input)) === value;
+    // Muted, or a looper that lets nothing through but its loop.
+    const stops = (at: string) => (isInput(at) ? isAt(at, 'mute', 1) : nodes.get(at)?.kind === 'audio.looper' && isAt(at, 'dry', 0));
+    const aloud = inputs.some((input) => [...reached(input, (at) => (stops(at) ? [] : after(at)))].some((at) => nodes.get(at)?.kind === 'audio.out'));
+    if (aloud) return Promise.resolve({ why: 'The microphone is closed. Pluck its string to open it.', silent });
+    return openInput(session).then((open) => (open ? null : { why: useCoreAudioSettings.getState().refused ?? 'The microphone did not open.', silent }));
 }
 
 /** Hear the input a person chose, or none (`off`). */

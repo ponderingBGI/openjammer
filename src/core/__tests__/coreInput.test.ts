@@ -41,6 +41,20 @@ it('leaves it shut for a take of something else, and goes round no circle', asyn
     expect(asked).toEqual([]);
 });
 
-it('says why it stays shut', async () => {
-    expect(await openInputFor(session(SUNG, [], 'no microphone here'), 'loop')).toBe('no microphone here');
+it('says why it stays shut, and whether the take has anything else in it', async () => {
+    expect(await openInputFor(session(SUNG, [], 'no microphone here'), 'loop')).toEqual({ why: 'no microphone here', silent: true });
+    const played = [...SUNG, 'node keys keys.in', 'node voice audio.voice', 'node both audio.mix', 'node tape audio.recorder', 'wire keys.notes -> voice.notes', 'wire voice.audio -> both.a', 'wire mic.audio -> both.b', 'wire both.audio -> tape.audio'];
+    expect(await openInputFor(session(played, [], 'no microphone here'), 'tape')).toEqual({ why: 'no microphone here', silent: false });
+});
+
+it('opens none that would howl: one that comes out of the speaker as it is sung', async () => {
+    const heard = (lines: string[]) => [...SUNG, 'node out audio.out', 'wire loop.audio -> out.audio', ...lines];
+    const asked: string[] = [];
+    expect((await openInputFor(session(heard([]), asked), 'loop'))?.why).toContain('closed');
+    expect((await openInputFor(session(heard(['node lfo ctl.lfo', 'set loop.dry 0', 'wire lfo.value -> loop.dry']), asked), 'loop'))?.why).toContain('closed');
+    expect(asked).toEqual([]);
+    expect(await openInputFor(session(heard(['set loop.dry 0']), asked), 'loop')).toBeNull();
+    useCoreLive.setState({ input: null });
+    expect(await openInputFor(session(heard(['set mic.mute 1']), asked), 'loop')).toBeNull();
+    expect(asked).toEqual(['input default', 'input default']);
 });

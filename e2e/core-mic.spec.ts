@@ -118,3 +118,18 @@ test('record on a looper opens its microphone, and the loop is heard without the
     expect(sung).toBeLessThan(0.001);
     await expect.poll(() => loudness(page), { timeout: 12_000 }).toBeGreaterThan(0.005);
 });
+
+test('record leaves a microphone shut that would come straight out of the speaker, and says so', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('openjammer-input', 'off'));
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    expect((await edit(page, ['node mic audio.in', 'node loop audio.looper', 'wire mic.audio -> loop.audio', 'wire loop.audio -> out.audio'])).ok).toBe(true);
+    await page.locator('[data-looper-press]').click();
+    await expect(page.locator('[data-looper-state]').getByRole('alert')).toContainText('The microphone is closed');
+    await expect(page.locator('[data-looper-state]')).toHaveAttribute('data-looper-state', '0');
+    const string = page.locator('[data-canvas-node-root="mic"]').getByRole('button', { name: /^Listen with/ });
+    await expect(string).toBeVisible();
+    if (process.env.OJ_SHOT) await page.screenshot({ path: process.env.OJ_SHOT });
+    await string.click();
+    await expect(page.locator('[data-looper-state]').getByRole('alert')).toHaveCount(0);
+});

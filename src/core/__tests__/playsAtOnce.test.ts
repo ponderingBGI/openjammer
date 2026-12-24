@@ -56,6 +56,10 @@ describe('an effect', () => {
         expect(add('audio.looper', mic, 'mic')).toEqual([looper, 'wire mic.audio -> looper.audio', 'wire looper.audio -> out.audio']);
         expect(add('audio.looper', ['node out audio.out', 'node mic audio.in'], 'mic')).toEqual([looper, 'wire mic.audio -> looper.audio', 'wire looper.audio -> out.audio']);
         expect(add('audio.looper', [...mic, 'node room audio.reverb', 'wire mic.audio -> room.audio'], 'room')).toEqual([looper, 'wire room.audio -> looper.audio', 'wire looper.audio -> out.audio']);
+        // A guitar in the same socket is heard as it is played.
+        const called = (name: string) => playsAtOnce({ kinds: KINDS, patch: docFromLines(mic), layout: docFromLines([`node mic place x=0 y=0 text="${name}"`]) }, new Set(), 'audio.looper', undefined, 'mic');
+        expect(called('Guitar')).toEqual(['node looper audio.looper length=10', 'wire mic.audio -> looper.audio', 'wire looper.audio -> out.audio']);
+        expect(called('Mic Anna')![0]).toBe(looper);
         // Somebody who hears the microphone already goes on hearing it.
         expect(add('audio.looper', ['node out audio.out', 'node mic audio.in', 'wire mic.audio -> out.audio'], 'mic')).toEqual(['node looper audio.looper length=10', 'wire mic.audio -> looper.audio', 'wire looper.audio -> out.audio']);
         expect(add('audio.looper')![0]).toBe('node looper audio.looper length=10');
