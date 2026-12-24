@@ -26,6 +26,8 @@ export interface Made {
 export interface ExportedFile {
     fileName: string;
     made: Made;
+    /** The track it is the sound of; none for the song. */
+    trackId?: string;
 }
 
 /** The file of one track. */
@@ -83,7 +85,7 @@ const PIECE = 4 * 1024 * 1024;
 /** The most a zip without its 64-bit parts holds, with room for its lists. */
 const ZIP_LIMIT = 4 * 1024 ** 3 - 1024 ** 2;
 
-/** Files in one zip, in a folder named `folder`. Sound hardly packs, so it lies there as it is. */
+/** Files in one zip, in a folder named `folder`, or in none (`''`). Sound hardly packs, so it lies there as it is. */
 export async function zipOf(folder: string, files: ReadonlyArray<{ fileName: string; file: Blob }>): Promise<Blob> {
     if (files.reduce((sum, { file }) => sum + file.size, 0) > ZIP_LIMIT) {
         throw new Error('All files together are more than the 4 GB one download holds. Choose FLAC or fewer bits, or export in the desktop app.');
@@ -96,7 +98,7 @@ export async function zipOf(folder: string, files: ReadonlyArray<{ fileName: str
         else parts.push(new Blob([bytes]));
     });
     for (const { fileName, file } of files) {
-        const entry = new ZipPassThrough(`${folder}/${fileName}`);
+        const entry = new ZipPassThrough(folder ? `${folder}/${fileName}` : fileName);
         zip.add(entry);
         for (let at = 0; at < file.size; at += PIECE) entry.push(new Uint8Array(await file.slice(at, at + PIECE).arrayBuffer()));
         entry.push(new Uint8Array(0), true);

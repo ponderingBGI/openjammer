@@ -115,11 +115,11 @@ test('record on a looper opens its microphone, and the loop is heard without the
     await state('2');
     let sung = 0;
     await expect.poll(async () => {
-        const heard = await loudness(page);
-        const is = await page.locator('[data-looper-state]').getAttribute('data-looper-state');
-        // Measured over the end of the take, it is the loop that is heard.
-        if (is === '2') sung = Math.max(sung, heard);
-        return is;
+        const level = await loudness(page);
+        const now = await page.locator('[data-looper-state]').getAttribute('data-looper-state');
+        // Listened to into the first round of the loop, it is the loop that is heard.
+        if (now === '2') sung = Math.max(sung, level);
+        return now;
     }, { timeout: 15_000 }).not.toBe('2');
     expect(sung).toBeLessThan(0.001);
     await expect.poll(() => loudness(page), { timeout: 12_000 }).toBeGreaterThan(0.005);
