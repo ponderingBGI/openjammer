@@ -290,6 +290,7 @@ impl Player {
         // Notes played live are given in the block that holds their frame.
         self.sandbox.notes.begin(self.beat.done(), frames);
         self.sandbox.transports.begin(self.beat.done(), frames);
+        self.sandbox.song_comes(frames);
         self.sandbox.timeline.begin_block(frames);
         self.engine.block(&mut self.sandbox, frames);
         self.sandbox.notes.end();

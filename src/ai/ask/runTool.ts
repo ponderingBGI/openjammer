@@ -38,9 +38,10 @@ import { changeSettings, readSettings, type AskSettingsPatch } from './settings'
 import { chosenInSong, type ChosenInSong } from '../../song/chosen';
 import type { Arrangement } from '../../song/types';
 import { heldOf } from './chosen';
+import { CUE_KIND } from '../../core/cue';
 import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './music';
 import { printPlayed, takePlayed } from './played';
-import { EDIT_SONG, editSong, readSong, whyNoMusic, writeMusic } from './song';
+import { EDIT_SONG, editSong, printWaits, readSong, waitUntil, whyNoMusic, writeMusic } from './song';
 import { isAskToolName } from './toolbox';
 import { WRITE, writeNode } from './writeNode';
 
@@ -167,7 +168,7 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
 const PLAYED = /^[ \t]*played(?:[ \t]+(loop))?[ \t]*(?:#.*)?$/gm;
 
 async function change(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
-    const music = splitMusic(lines, useArrangementStore.getState().arrangement, titleOf);
+    const music = splitMusic(lines, useArrangementStore.getState().arrangement, titleOf, binding.model().kinds);
     if ('refused' in music) return no(`Nothing was changed: ${music.refused}`);
     const { now, late, wired: taken, made } = afterTracks(music.rest, music.ops, binding);
     const wrong = firstNoOp(late);
@@ -280,7 +281,7 @@ export function printAll(binding: CoreGraphBinding): string {
     const model = binding.model();
     const { arrangement, loopEnabled } = useArrangementStore.getState();
     const music = arrangement?.tracks.length ? printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind, sendsOf(model.patch)) : '';
-    return [printLevels(model, binding.session.insides), music].filter(Boolean).join('\n');
+    return [printLevels(model, binding.session.insides), music, printWaits()].filter(Boolean).join('\n');
 }
 
 /** What they have chosen on the timeline, in words: what `chosen` lines work on. */
@@ -323,19 +324,24 @@ function unheardAt({ model, prefix }: Scope, added: readonly string[], patch: Co
         const kind = model.kinds.get(node.kind);
         return kind?.in.some(isSound) && !kind.out.some(isSound) ? [id] : [];
     });
-    const heard = new Set([...outs, ...ends]);
     const wires = [...patch.wires].map(([to, from]) => [to.slice(0, to.indexOf('.')), from.slice(0, from.indexOf('.'))] as const);
-    for (let grew = true; grew; ) {
-        grew = false;
-        for (const [to, from] of wires) {
-            if (heard.has(to) && !heard.has(from)) {
-                heard.add(from);
-                grew = true;
-            }
+    const reaching = (these: readonly string[]) => {
+        const all = new Set(these);
+        for (let size = -1; size < all.size; ) {
+            size = all.size;
+            for (const [to, from] of wires) if (all.has(to)) all.add(from);
         }
-    }
-    const silent = sounds.filter((id) => !heard.has(id)).map((id) => prefix + id);
-    return silent.length ? ` Not heard, since it reaches no ${group ? 'output of its group' : 'audio.out'}: ${silent.join(', ')}.` : '';
+        return all;
+    };
+    // The headphones are for one pair of ears, and not for the room.
+    const isPhones = (id: string) => patch.nodes.get(id)?.kind === CUE_KIND;
+    const heard = reaching([...outs, ...ends.filter((id) => !isPhones(id))]);
+    const cued = reaching(ends.filter(isPhones));
+    const quiet = sounds.filter((id) => !heard.has(id));
+    const named = (ids: readonly string[]) => ids.map((id) => prefix + id).join(', ');
+    const [phones, silent] = [quiet.filter((id) => cued.has(id)), quiet.filter((id) => !cued.has(id))];
+    return (phones.length ? ` Heard in the headphones only, not in the room: ${named(phones)}.` : '')
+        + (silent.length ? ` Not heard, since it reaches no ${group ? 'output of its group' : 'audio.out'}: ${named(silent)}.` : '');
 }
 
 async function look(binding: CoreGraphBinding, what: string, of: string): Promise<ToolAnswer> {
@@ -365,6 +371,9 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
     }
 }
 
+/** How long one call waits for a place in the song: other programs give up on a tool after a minute. */
+const WAITS_MS = 45_000;
+
 async function transport(binding: CoreGraphBinding, args: Record<string, unknown>): Promise<ToolAnswer> {
     const view = useCoreTransport.getState();
     const session = binding.session;
@@ -383,6 +392,8 @@ async function transport(binding: CoreGraphBinding, args: Record<string, unknown
             const answer = await session.transport(`seek ${at}`, view.node);
             return answer.ok ? { ok: true, text: `At ${bar}.${beat}.` } : no(answer.reasons.join('; '));
         }
+        case 'wait':
+            return said(await waitUntil(String(args.at ?? 'next').trim(), WAITS_MS));
         case 'tempo': {
             const bpm = Number(args.bpm);
             if (!(bpm > 0)) return no('tempo: bpm is a number over 0.');
@@ -404,7 +415,7 @@ async function transport(binding: CoreGraphBinding, args: Record<string, unknown
             return { ok: true, text: `Pressed ${input}. ${await saysNow(binding, node)}`.trim(), touched: [node] };
         }
         default:
-            return no('transport: do is play, pause, seek, tempo or press.');
+            return no('transport: do is play, pause, seek, wait, tempo or press.');
     }
 }
 

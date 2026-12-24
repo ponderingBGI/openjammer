@@ -8,5 +8,16 @@
 }
 /* The name stays on top of what fills it. */
 .arrangement-section-chip:has(> .arrangement-comes-next) { isolation: isolate; border-color: var(--accent-primary); color: var(--text-primary); }
+.arrangement-comes-in {
+    position: absolute;
+    inset: 0;
+    border-right: 1px solid var(--track-tint);
+    background: color-mix(in oklab, var(--track-tint) 25%, var(--timeline-chrome-bg));
+    transform-origin: left;
+    pointer-events: none;
+    animation: comes-next linear both;
+}
+/* What goes takes its colour along, to the left. */
+.arrangement-comes-in.is-going { animation-direction: reverse; }
 @keyframes comes-next { from { transform: scaleX(0); } }
-@media (prefers-reduced-motion: reduce) { .arrangement-comes-next { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .arrangement-comes-next, .arrangement-comes-in { animation: none; } }

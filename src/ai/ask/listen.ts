@@ -286,7 +286,7 @@ async function level(binding: CoreGraphBinding, nodeId: string, reads: Readonly<
         : useCoreLive.getState().audio?.muted
           ? `The sound is stopped, so nobody hears it: \`transport\` with do "play" gives it back. ${nodeId} reads ${peak.toFixed(3)}${at}.`
           : hasSignal
-            ? `${nodeId} reads ${peak.toFixed(3)}${at}: ${sounds ? 'it is making sound' : via ? 'there is sound there, whether it comes from this node or not' : 'it is running'}.`
+            ? `${nodeId} reads ${peak.toFixed(3)}${at}: ${via ? 'there is sound there, whether it comes from this node or not (look at `mix` tells who plays)' : sounds ? 'it is making sound' : 'it is running'}.`
             : `${nodeId} reads ~0${at} right now: silent, or between notes; look again.`;
     return { summary, peak };
 }

@@ -638,6 +638,78 @@ fn the_playhead_goes_along_with_the_song_a_held_edit_moves() {
     served.join().unwrap();
 }
 
+/// Tracks that wait come in on their beat, and that goes into the song: every
+/// client hears what waits, and an edit meanwhile takes nothing from it.
+#[test]
+fn a_track_comes_in_on_a_beat_and_that_is_in_the_song() {
+    let scratch = Scratch::new("serve-cue");
+    let path = scratch.write("p.oj", &PATCH.replace("bpm=120", "bpm=120 autoplay=0"));
+    let song = scratch.write("p.oj.song", &format!("{SONG}\nnode more track mute=1\n"));
+    let served = serving(&path);
+    let (mut one, other) = (Client::new(&path), Client::new(&path));
+    assert_eq!(one.ask("cue"), (vec!["cue off".to_string()], true));
+    assert!(!one.ask("cue 4 set nobody.mute 0").1);
+    assert!(one.ask("transport t play").1);
+    one.until("transport t playing");
+    assert!(one
+        .ask("cue 2 set more.mute 0; node riff midi len=960; node n note of=\"riff\" at=0 key=40; node new clip track=\"more\" source=\"riff\" at=1920 len=960")
+        .1);
+    assert_eq!(other.until("cue "), "cue off");
+    assert!(other.until("cue ").starts_with("cue 2 set more.mute 0; "));
+    assert!(one.ask("song node late track").1);
+    other.until("song set more.mute 0");
+    other.until("song node new clip");
+    assert_eq!(other.until("cue "), "cue off");
+    let text = std::fs::read_to_string(&song).unwrap();
+    assert!(
+        text.contains("set more.mute 0") && text.contains("node new clip"),
+        "{text}"
+    );
+    let (lines, _) = one.ask("transport t");
+    let status = lines.iter().find(|l| l.starts_with("transport t")).unwrap();
+    let beat: f64 = (status.split_once("position=").unwrap().1.split(' ').next())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1.9..3.5).contains(&beat), "{status}");
+
+    // Its beat comes right after an edit of its own track, asked for by
+    // another client: neither is lost, to the ear or in the song.
+    let at = |line: &str| {
+        let position = line.split_once("position=").unwrap().1;
+        position.split(' ').next().unwrap().parse::<f64>().unwrap()
+    };
+    for round in 1..=5 {
+        let (lines, _) = one.ask("transport t");
+        let beat = at(lines.iter().find(|l| l.starts_with("transport t")).unwrap()) + 0.4;
+        assert!(one.ask(&format!("cue {beat} set more.pan 0.{round}")).1);
+        for edit in 0..40 {
+            assert!(one.ask(&format!("song set more.gain 0.{round}{edit:02}")).1);
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        other.until(&format!("song set more.pan 0.{round}"));
+        let text = std::fs::read_to_string(&song).unwrap();
+        assert!(text.contains(&format!("set more.pan 0.{round}")), "{text}");
+        assert_eq!(other.until("cue "), "cue off");
+    }
+
+    // Called off, it stays as it is; and what a track that went waited for
+    // is left out, and the rest waits on.
+    assert!(one.ask("cue 1000 set more.mute 1").1);
+    other.until("cue 1000");
+    assert!(one.ask("cue off").1);
+    assert_eq!(other.until("cue "), "cue off");
+    assert!(one.ask("cue 1000 set late.mute 1").1);
+    assert!(one.ask("cue 2000 set more.mute 1").1);
+    other.until("cue 2000");
+    assert!(one.ask("song del late").1);
+    assert_eq!(other.until("cue "), "cue off");
+    assert_eq!(other.until("cue "), "cue 2000 set more.mute 1");
+    other.until("problem ");
+    one.ask("stop");
+    served.join().unwrap();
+}
+
 /// Serve `path` on a thread of its own, once it listens.
 fn serving(path: &Path) -> std::thread::JoinHandle<()> {
     let options = oj::serve::Options {

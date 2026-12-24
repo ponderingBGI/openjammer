@@ -539,6 +539,45 @@ impl Transport {
         self.map.beat_at(self.frame as f64)
     }
 
+    /// The beat it is on once it played `frames` more, with what it was asked
+    /// for done first, as the next block does it; `None` when it stands then.
+    pub fn ahead(&self, frames: i64) -> Option<f64> {
+        let (mut rolls, mut frame) = (self.motion.rolls(), self.frame);
+        for &command in &self.pending {
+            let here = self.map.beat_at(frame as f64);
+            let further = |command| self.along(command).map(|beats| here + beats);
+            let to = match command {
+                Command::Seek(beat) => Some(beat),
+                Command::SeekBar(bar, beat) => self.map.beat_of(bar, beat),
+                Command::Round(from, to, _) => further(Command::Into(from, to)),
+                _ => further(command),
+            };
+            frame = to.map_or(frame, |to| self.map.frame_at(to));
+            rolls = match command {
+                Command::Play | Command::PlayOn(_) => true,
+                Command::Pause | Command::Stop => false,
+                _ => rolls,
+            };
+        }
+        rolls.then(|| self.map.beat_at((frame + frames) as f64))
+    }
+
+    /// The beat it comes to `beat` on, or leaves for elsewhere before that: at
+    /// the end of its loop, or where it goes on to another place, which it may
+    /// have been asked for a moment ago.
+    pub fn line(&self, beat: f64) -> f64 {
+        let here = self.ahead(0).unwrap_or_else(|| self.position());
+        let looped = self.seen.looped.map(|(_, end)| end);
+        let round = looped.filter(|end| *end > here);
+        let goes = (self.pending.iter()).fold(self.goes, |goes, command| match *command {
+            Command::SeekAt(to, on) => Some((to, on)),
+            Command::Stay | Command::Pause => None,
+            _ => goes,
+        });
+        let goes = goes.map(|(_, on)| on);
+        round.into_iter().chain(goes).fold(beat, f64::min)
+    }
+
     /// Where it is, for an engine after this one to go on from; `None`
     /// while it stands at the start, as a new one does.
     pub fn left(&self) -> Option<Left> {

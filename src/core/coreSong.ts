@@ -50,12 +50,13 @@ import { setSongTransportDriver, songTransportDriven, tempoPlayedTo, useArrangem
 import { buildTempoMap, mapText, readMap, tempoAt, tickToSample, tidyMeters, tidyTempos } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, SongMeter, SongTempo, Source } from '../song/types';
 import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
-import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, sameConst, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
+import { applyOp, cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, parseOp, quoteText, sameConst, songOpGroups, splitOps, splitRef, type CoreConst, type CoreDoc, type CoreNode, type CoreOp, type Kind } from './protocol';
 import { backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
 import { EffectsFollow, effectsAlong } from './clipEffects';
 import { goesAlong } from '../song/show';
 import { goneTo } from '../song/shiftTime';
+import { applyVerbs, type Verb } from '../song/verbs';
 import { LONGEST_LOOP, loopBpm } from '../song/loopTempo';
 import { findSong } from './coreSongs';
 import { isGroup, removeTracks } from '../song/groups';
@@ -624,6 +625,32 @@ export function songOps(from: CoreDoc, to: CoreDoc): string[] {
 /** Whether two songs hold the same, whatever order their nodes came in and however their numbers were written. */
 export function sameSong(a: CoreDoc, b: CoreDoc): boolean {
     return songOps(a, b).length === 0;
+}
+
+/** How long after the first of its lines all that waits is said: the engine tells them one after another. */
+const WAITS_SAID_MS = 20;
+
+/** The tracks that `ops` of the song change, by their names there: whether they come in or go out, and else that they play something else. */
+export function tracksIn(song: CoreDoc, ops: readonly CoreOp[]): [track: string, how: boolean | 'anew'][] {
+    const made = new Map(ops.flatMap((op) => (op.op === 'node' ? [[op.id, op] as const] : [])));
+    const nodeOf = (id: string): CoreNode | undefined => song.nodes.get(id) ?? (made.has(id) ? { kind: made.get(id)!.kind, sets: new Map(made.get(id)!.sets) } : undefined);
+    const clips = new Map<string, Set<string>>();
+    for (const id of [...song.nodes.keys(), ...made.keys()]) {
+        const one = nodeOf(id)!;
+        if (one.kind === 'clip') clips.set(text(one, 'source'), (clips.get(text(one, 'source')) ?? new Set()).add(text(one, 'track')));
+    }
+    const tracks = new Map<string, boolean | 'anew'>();
+    for (const op of ops) {
+        const [id, port] = op.op === 'set' || op.op === 'unset' ? splitRef(op.ref) : ['id' in op ? op.id : '', ''];
+        const one = nodeOf(id);
+        if (one?.kind === 'track' && port === 'mute') {
+            tracks.set(id, op.op === 'unset' || Number(op.op === 'set' && op.value) < 0.5);
+            continue;
+        }
+        const whose = one?.kind === 'track' ? [id] : one?.kind === 'clip' || one?.kind === 'automation' ? [text(one, 'track')] : one?.kind === 'note' ? clips.get(text(one, 'of')) : clips.get(id);
+        for (const track of whose ?? []) if (track && !tracks.has(track)) tracks.set(track, 'anew');
+    }
+    return [...tracks];
 }
 
 // ---- the patch around the song ----------------------------------------------------
@@ -2104,11 +2131,54 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (next?.toTick !== comesNext?.toTick || next?.atTick !== comesNext?.atTick) store.setState({ comesNext: next });
     };
 
+    /** The edits of the song that wait for a beat, the nearest first. */
+    let waits: { beat: number; ops: CoreOp[] }[] = [];
+    let waitsSaid: ReturnType<typeof setTimeout> | undefined;
+    /** How many of the page's own are on their way: what they do is shown already, and the engine does not know of it yet. */
+    let waitsAsked = 0;
+    /** The engine says all that waits, line by line (`off`, and then each edit): it is shown once the last one is here. */
+    const hearWaits = (rest: string) => {
+        const [, beat, ops] = /^(\S+) (.*)$/.exec(rest) ?? [];
+        waits = beat === undefined ? [] : [...waits, { beat: Number(beat), ops: splitOps(ops!).flatMap((op) => parseOp(op) ?? []) }];
+        waitsSaid ??= setTimeout(showWaits, WAITS_SAID_MS);
+    };
+    const showWaits = () => {
+        clearTimeout(waitsSaid);
+        waitsSaid = undefined;
+        if (waitsAsked) return;
+        const { arrangement: arr, comesIn } = store.getState();
+        // Each is an edit of the song that those before it have made.
+        const then = cloneDoc(session.song);
+        const ids = new Map((arr?.tracks ?? []).map((track) => [songId(trackOf(track)), trackOf(track)]));
+        const next = waits.flatMap(({ beat, ops }) => {
+            const said = tracksIn(then, ops);
+            for (const op of ops) applyOp(then, op);
+            const tracks = said.flatMap(([name, how]) => (ids.has(name) ? [[ids.get(name)!, how] as const] : []));
+            return tracks.length ? [{ atTick: Math.round(beat * (arr?.ppq ?? PPQ)), tracks: Object.fromEntries(tracks) }] : [];
+        });
+        if (!disposed && JSON.stringify(next) !== JSON.stringify(comesIn)) store.setState({ comesIn: next });
+    };
+    /** The song from a beat on, once what waits before it came, and what waits for it too if `itself`. */
+    const songFrom = (beat: number, itself: boolean): CoreDoc => {
+        const song = cloneDoc(sent);
+        for (const { beat: at, ops } of waits) if (at < beat || (itself && at === beat)) for (const op of ops) applyOp(song, op);
+        return song;
+    };
+    /** `song` with `verbs` done, and nothing else in it changed. */
+    const doneTo = (song: CoreDoc, verbs: readonly Verb[]): CoreDoc => {
+        const names = songNames(song.nodes.keys(), followedNames());
+        const written = (arr: Arrangement) => keepGains(keepHidden(songFromArrangement(arr, names, songHeader(song), hiddenNodes(song).keys()), song), song);
+        const arr = arrangementFromSong(song, context());
+        const done = cloneDoc(song);
+        for (const op of songOps(written(arr), written(applyVerbs(arr, [...verbs]).next))) applyOp(done, parseOp(op)!);
+        return done;
+    };
+
     /** The transport went with the last track: nothing plays, and what it was asked last it does not answer. A play asked for makes the next one. */
     const standStill = () => {
         const { isPlaying, isRecording, transportPending, playOriginTick } = store.getState();
         if (isRecording || transportPending === 'play' || (!isPlaying && transportPending === null)) return;
-        store.setState({ isPlaying: false, playheadTick: playOriginTick, transportMotion: 0, transportPending: null, pendingSeekSample: null, comesNext: null });
+        store.setState({ isPlaying: false, playheadTick: playOriginTick, transportMotion: 0, transportPending: null, pendingSeekSample: null, comesNext: null, comesIn: [] });
     };
 
     let reading: Promise<boolean> | null = null;
@@ -2129,6 +2199,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         asked.clear();
         coming.clear();
         adopt();
+        // What waits for its beat was said before this page came, or came back.
+        void session.cue();
         // The first song read is a document opened, which arms nothing: the
         // patch says what is armed.
         syncRecording();
@@ -2211,6 +2283,35 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             const beat = (tick: number) => formatNumber(Math.round(tick) / (arr.ppq ?? PPQ));
             if (node) void session.transport(toTick === null ? 'stay' : `seek ${beat(toTick)} at ${beat(atTick)}`, node);
         },
+        later: async (arr, atTick, verbs) => {
+            let refused: string[] = [];
+            waitsAsked++;
+            // Behind the edits before it: a track made a moment ago is in the engine's song by then.
+            queue = queue.then(async () => {
+                if (disposed) return;
+                try {
+                    const beat = Number(formatNumber(Math.round(atTick) / (arr.ppq ?? PPQ)));
+                    // What waits is heard with the answer: what the engine tells of it by itself may still be on its way.
+                    await session.cue();
+                    const ops = verbs ? songOps(songFrom(beat, false), doneTo(songFrom(beat, true), verbs)) : [];
+                    const answer = await session.cue(verbs ? `${beat} ${ops.join('; ')}`.trim() : 'off');
+                    if (!answer.ok) refused = answer.reasons.length ? answer.reasons : ['the engine went away before it answered'];
+                    else await session.cue();
+                } catch (error) {
+                    refused = [error instanceof Error ? error.message : String(error)];
+                } finally {
+                    waitsAsked--;
+                }
+                if (disposed) return;
+                if (!refused.length) return showWaits();
+                store.setState({ transportError: `The song refused that: ${refused.join('; ')}` });
+                // What was shown ahead of the answer is not so.
+                void session.cue();
+            });
+            await queue;
+            return refused;
+        },
+        songAt: (atTick) => arrangementFromSong(songFrom(atTick / (store.getState().arrangement?.ppq ?? PPQ), true), context()),
         loop: loopMoved,
         comeRound: (late) => {
             // Behind the edits that make the loop, however long they take: the engine knows where it is by then.
@@ -2417,6 +2518,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 store.setState({ isRecording: true, recordStartTick: state.currentTick() });
             }
         }),
+        session.on('cue', hearWaits),
+        () => clearTimeout(waitsSaid),
         session.on('song', (op) => {
             if (op.op === 'node' && op.kind === 'audio') soundsMade.add(op.id);
             settle();

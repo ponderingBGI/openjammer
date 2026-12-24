@@ -26,6 +26,8 @@ import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
 import { KEYS_KIND } from '../../core/keysModes';
 import type { sendsOf } from '../../core/sends';
+import { isNotes, isSound } from '../../core/passes';
+import type { Kind } from '../../core/protocol';
 import { hearsOthers } from '../../song/groups';
 import { isKeptFree } from '../../core/keptFree';
 import { DRUM_KITS } from '../../core/recorded';
@@ -73,6 +75,12 @@ export const MUSIC_LINES = [
     'stop',
     'go <section> [now]',
     'stay',
+    'bring <track> <track> ...',
+    'drop <track> <track> ...',
+    'at next',
+    'at <bar>',
+    'at <section>',
+    'at off',
     'record <track> [<bars of count-in>] [from <bar>] [ready]',
     'take <track> <number> [<first bar> <last bar>]',
     'automate <node>.<input> <bar.beat>=<value> <bar.beat>=<value> ...',
@@ -118,6 +126,8 @@ export type MusicOp =
     | { op: 'section'; name: string; bars: [number, number] | null }
     | { op: 'go'; section: string; now: boolean }
     | { op: 'stay' }
+    | { op: 'bring' | 'drop'; tracks: string[] }
+    | { op: 'at'; when: number | string }
     | { op: 'record'; track: string; countIn: 0 | 1 | 2; bar?: number; ready?: true }
     | { op: 'take'; track: string; take: number; bars?: [number, number] }
     | { op: 'click'; on: boolean }
@@ -130,10 +140,10 @@ export type MusicOp =
     | { op: 'name'; track: string; name: string }
     | ChosenOp;
 
-const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'share']);
+const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'bring', 'drop', 'share', 'at']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
-export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
+export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined, kinds?: ReadonlyMap<string, Kind>): { ops: MusicOp[]; rest: string } | { refused: string } {
     const ops: MusicOp[] = [];
     const rest: string[] = [];
     const lines = text.split('\n');
@@ -141,8 +151,25 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     const [newTracks, newNodes, newShared] = [says(/^track (\S+) -> /), says(/^(?:node|group) (\S+) /), says(/^share (\S+) /)];
     /** The lane of an effect that tracks share goes by the name of the effect, which is a node too. */
     const isShared = (id: string) => newShared.has(id) || Boolean(song?.tracks.some((track) => track.shared && isCalled(track, id)));
-    const names: MusicOp[] = [];
+    const names: { op: Extract<MusicOp, { op: 'name' }>; part: number }[] = [];
+    /** Which part of the edit a line is in: what is so at once, and one for each `at`. */
+    const part = () => ops.filter(({ op }) => op === 'at').length;
     const gone = new Set<string>();
+    const kindOfNew = new Map([...text.matchAll(/^\s*node (\S+) (\S+)/gm)].map(([, id, kind]) => [id!, kinds?.get(kind!)]));
+    /**
+     * Whether a line of the patch changes what sounds before any music comes to
+     * it: all that changes what is there does, and of what is new what plays by
+     * itself, what what is there goes into, and what moves a dial that is there.
+     */
+    const isHeardAtOnce = (line: string): boolean => {
+        const [op, ...about] = line.trim().split(/\s+/).filter((one) => one !== '->').map((one, i) => (i ? one.split('.')[0]! : one));
+        if (!about.some((id) => newNodes.has(id))) return true;
+        const kind = kindOfNew.get(about[0]!);
+        if (op === 'node') return kind !== undefined && playsByItself(kind);
+        if (op !== 'wire') return false;
+        const [from, to] = about;
+        return !newNodes.has(to!) ? kind !== undefined && !kind.out.some((port) => isSound(port) || isNotes(port)) : !newNodes.has(from!) && !newTracks.has(from!);
+    };
     // What `gain` and `pan` are said of: a node of that name has inputs of its own.
     const isTrack = (id: string) => !newNodes.has(id) && (isShared(id) || song?.tracks.some((track) => track.id !== undefined && songId(track.id) === id) || (titleOf(id) === undefined && (newTracks.has(id) || song?.tracks.some((track) => isCalled(track, id)))));
     for (const [i, line] of lines.entries()) {
@@ -166,7 +193,7 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             const name = NAME_LINE.exec(withoutRemark(line).trim())?.[2] ?? '';
             // A track the edit itself makes: called so once it is there, and a node of that id beside it too.
             if (name && newTracks.has(id!)) {
-                names.push({ op: 'name', track: id!, name });
+                names.push({ op: { op: 'name', track: id!, name }, part: part() });
                 if (newNodes.has(id!) || titleOf(id!) !== undefined) rest.push(line);
                 continue;
             }
@@ -180,6 +207,7 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             if (typeof op === 'string') return { refused: `line ${i + 1}, ${line.trim()}: ${op}` };
             ops.push(op);
         } else {
+            if (part() && isHeardAtOnce(line)) return { refused: `line ${i + 1}, ${line.trim()}: only music waits for its place, and this would change the patch at once: write it above the line \`at\`` };
             rest.push(line);
             if (word === 'del' && !newNodes.has(id!)) gone.add(id!);
         }
@@ -192,8 +220,18 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     });
     // What moves over time needs its track, which may be made further down.
     const turn = ({ op }: MusicOp) => (op === 'automate' || op === 'level' || op === 'heard' ? 2 : op === 'share' ? 1 : 0);
-    return { ops: [...ops.sort((a, b) => turn(a) - turn(b)), ...still, ...names], rest: rest.join('\n') };
+    const parts = byWhen(ops);
+    // Where it is said, and not before the track is there.
+    const madeIn = (track: string) => parts.findIndex(({ ops }) => ops.some((op) => op.op === 'track' && op.id === track));
+    const inTurn = parts.flatMap(({ when, ops }, at) => {
+        const mine = names.filter(({ op, part }) => at === Math.max(part, madeIn(op.track))).map(({ op }) => op);
+        return [...(when === null ? [] : [{ op: 'at' as const, when }]), ...ops.sort((a, b) => turn(a) - turn(b)), ...(when === null ? still : []), ...mine];
+    });
+    return { ops: inTurn, rest: rest.join('\n') };
 }
+
+/** Whether something is heard as soon as it is there, or plays what it is joined to: a tone, a sequencer. */
+const playsByItself = (kind: Kind) => [isSound, isNotes].some((carries) => kind.out.some(carries)) && !kind.in.some((port) => isSound(port) || isNotes(port));
 
 /** A track's own loudness or side, and whether it is heard. */
 const LEVEL = /^([^\s.]+)\.(gain|pan|mute|solo)$/;
@@ -311,6 +349,11 @@ export function parseMusic(line: string): MusicOp | string {
             const [from, to] = [bar(words[0]), bar(words[1])];
             return words.length > 2 && from && to && from <= to ? { op, name: words.slice(2).join(' '), bars: [from, to] } : shape;
         }
+        case 'bring':
+        case 'drop':
+            return words.length ? { op, tracks: words } : shape;
+        case 'at':
+            return words.length ? { op, when: (words.length === 1 && bar(words[0])) || words.join(' ') } : shape;
         case 'go': {
             const now = words.length > 1 && words.at(-1) === 'now';
             const section = (now ? words.slice(0, -1) : words).join(' ');
@@ -433,8 +476,12 @@ export interface Players {
 
 export interface PlannedMusic {
     verbs: Verb[];
+    /** The song with them done. */
+    after: Arrangement;
     /** The loop switched on or off, when it was asked for. */
     loop?: boolean;
+    /** The tracks that come in or go out on the next bar line. */
+    brings?: { trackIds: string[]; heard: boolean }[];
     /** What the song does then: play, from a tick when one was said, or pause. */
     then?: { play: true; from?: number } | { play: false } | { go: string; now: boolean } | { stay: true } | { record: string; countIn: 0 | 1 | 2; from?: number; ready?: true };
     /** The metronome switched on or off. */
@@ -472,10 +519,29 @@ function outOfRange(track: string, port: 'gain' | 'pan', values: readonly number
     return values.some((value) => value < least || value > most) ? `${track}.${port} goes from ${least} to ${most}${port === 'gain' ? ' dB, 0 as it is played' : ', left to right'}` : null;
 }
 
-/** The verbs for the music of an edit, or why it cannot be done. Nothing is changed here. */
-export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: Players, mint: (prefix: string) => string): PlannedMusic | { refused: string } {
+/** The music of an edit by when it is to be so: at first what is so at once, and then what comes `at` a place in the song. */
+export function byWhen(ops: readonly MusicOp[]): { when: number | string | null; ops: MusicOp[] }[] {
+    const groups: { when: number | string | null; ops: MusicOp[] }[] = [{ when: null, ops: [] }];
+    for (const op of ops) {
+        if (op.op === 'at') groups.push({ when: op.when, ops: [] });
+        else groups.at(-1)!.ops.push(op);
+    }
+    return groups;
+}
+
+/** What can wait for a place in the song, for the rest is about the whole of it, or done by who plays it. */
+const CAN_WAIT = new Set<MusicOp['op']>(['track', 'notes', 'clear', 'automate', 'level', 'heard', 'name', 'take', 'chosen', 'section', 'bring', 'drop']);
+const INSTEAD: Partial<Record<MusicOp['op'], string>> = {
+    tempo: 'a tempo that changes on the way is said by its bars: tempo 1=120 17=140 steps',
+    del: 'drop the track there, and take it out later',
+};
+
+/** The verbs for the music of an edit, or why it cannot be done; with `waits` it is for a place in the song to come. Nothing is changed here. */
+export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: Players, mint: (prefix: string) => string, waits = false): PlannedMusic | { refused: string } {
+    const early = waits && ops.find(({ op }) => !CAN_WAIT.has(op));
+    if (early) return { refused: `${early.op} is said before the line \`at\`, for it cannot wait${INSTEAD[early.op] ? `; ${INSTEAD[early.op]}` : ''}` };
     let now = song;
-    const plan: PlannedMusic = { verbs: [], lanes: new Map(), gone: [], tracks: new Map(), sends: [], moves: [], said: [] };
+    const plan: PlannedMusic = { verbs: [], after: song, lanes: new Map(), gone: [], tracks: new Map(), sends: [], moves: [], said: [] };
     const put = (...verbs: Verb[]) => {
         now = applyVerbs(now, verbs).next;
         plan.verbs.push(...verbs);
@@ -536,6 +602,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 // What is left of a recording stays where it is.
                 put(...cutSounds(now, [nameOf(track)], [from, to], mint));
                 put(...clearing(now, find(op.track)!, from, to));
+                put(...unplayed(now, track));
                 break;
             }
             case 'notes': {
@@ -585,6 +652,14 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 if (!sections().length) return noSection('here');
                 plan.then = { stay: true };
                 break;
+            case 'bring':
+            case 'drop': {
+                const lost = op.tracks.find((word) => !find(word));
+                if (lost) return lacks(lost);
+                if (waits) put(...op.tracks.map((word): Verb => ({ kind: 'setTrackMute', trackId: nameOf(find(word)!), mute: op.op === 'drop' })));
+                else (plan.brings ??= []).push({ trackIds: op.tracks.map((word) => nameOf(find(word)!)), heard: op.op === 'bring' });
+                break;
+            }
             case 'record': {
                 const track = find(op.track);
                 if (!track) return lacks(op.track);
@@ -640,6 +715,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 const [to, from] = one && other?.shared && !one.shared ? [other, one] : [one, other];
                 if (to?.shared && from && from !== to) {
                     if (op.points.some(({ value }) => value < 0 || value > 1)) return { refused: `${op.node}.${op.port} is how much goes there: 0 to 1` };
+                    if (waits) return { refused: `how much of ${op.node} goes to ${op.port} cannot wait: write that line above the line \`at\`, with the bars it moves in` };
                     plan.moves.push({ from: songId(nameOf(from)), to: songId(nameOf(to)), line: op });
                     break;
                 }
@@ -710,6 +786,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
     }
     const tb = timebase(now);
     for (const [id, end] of written) plan.said.push(`${id} is written up to the end of bar ${barOf(tb, end - 1)}.`);
+    plan.after = now;
     return plan;
 
     /** A new last track that plays `ref`, called what `word` says. Its id is free. */
@@ -851,6 +928,12 @@ function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: 
         }
     }
     return verbs;
+}
+
+/** The verbs that take out the notes of clips `track` had, when no clip plays them any more: a part written anew every few bars would fill the song with them. */
+function unplayed(song: Arrangement, track: ArrangementTrack): Verb[] {
+    const plays = new Set(song.tracks.flatMap(({ clips }) => clips.map(({ sourceId }) => sourceId)));
+    return [...new Set(track.clips.map(({ sourceId }) => sourceId))].flatMap((sourceId): Verb[] => (song.sources?.[sourceId]?.kind === 'midi' && !plays.has(sourceId) ? [{ kind: 'removeSource', sourceId }] : []));
 }
 
 const tickOf = (tb: Timebase, { bar, beat }: Place) => {

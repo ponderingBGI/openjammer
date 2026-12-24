@@ -505,6 +505,9 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         const tuned = await edit('node guitar audio.sine freq=110', 'node tuner audio.tuner', 'wire guitar.audio -> tuner.audio');
         expect(tuned).toMatchObject({ ok: true, text: 'Done.' });
         expect((await edit('node loose audio.sine')).text).toContain('Not heard, since it reaches no audio.out: loose');
+        const cued = await edit('node next audio.sine', 'node soft audio.gain', 'node ears audio.cue', 'wire next.audio -> soft.audio', 'wire soft.audio -> ears.audio');
+        expect(cued.text).toContain('Heard in the headphones only, not in the room: next, soft.');
+        expect(cued.text).not.toContain('Not heard');
         expect((await tool('look', { what: 'node', of: 'tuner' })).text).toMatch(/^tuner makes no sound, it reads key \S+, cents \S+\./);
     });
 
@@ -619,6 +622,69 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect((await tool('devices')).text).toMatch(/box: Box One .*drawn by an agent.*\nknob 74 Cutoff -> osc\.freq\nfader 7 -> osc\.level/);
         expect(await tool('devices', { device: 'box', join: [{ control: 'Wheel', to: 'osc.freq' }] })).toMatchObject({ ok: false, text: 'Nothing was joined: box has no control Wheel to join' });
         useDevices.setState({ here: [], learned: {}, drawn: {} });
+    });
+
+    it('writes a part anew while it goes round, and it comes on the bar', async () => {
+        const song = useArrangementStore.getState;
+        const keysOf = (name: string) => song().arrangement!.tracks.find((track) => track.id === name || track.name === name)?.clips.flatMap((clip) => {
+            const source = song().arrangement!.sources?.[clip.sourceId];
+            return source?.kind === 'midi' ? source.notes.map(({ pitch }) => pitch) : [];
+        }) ?? [];
+        await given(['node anew audio.synth']);
+        const made = await edit('track anew-lead -> anew', 'tempo 240', 'clear anew-lead', 'notes anew-lead 1 C4 D4 E4 F4 C4 D4 E4 F4', 'loop 1 2', 'play 1');
+        expect(made, made.text).toMatchObject({ ok: true });
+        await until('the song to play', () => song().isPlaying);
+        const lead = song().arrangement!.tracks.find((track) => track.id === 'anew-lead' || track.name === 'Anew lead')!.id!;
+
+        // Nothing of what waits is in the song yet, and an agent and the person see that it waits.
+        const next = await edit('at 2', 'clear anew-lead 1 2', 'notes anew-lead 1 x2 G5 A5 B5 C6', 'set anew-lead.gain -6');
+        expect(next, next.text).toMatchObject({ ok: true });
+        expect(next.text).toMatch(/That comes at bar \d/);
+        const later = await edit('at 3', 'drop anew-lead');
+        expect(later.ok, later.text).toBe(true);
+        const patch = await tool('look', { what: 'patch' });
+        expect(patch.text).toMatch(/# at bar \d: anew-lead plays what was written for it/);
+
+        await until('the new part', () => keysOf(lead).includes(79));
+        expect(keysOf(lead)).not.toContain(60);
+        expect(song().arrangement!.tracks.find((track) => track.id === lead)?.gainDb).toBeCloseTo(-6);
+        await until('the lead to go', () => song().arrangement!.tracks.find((track) => track.id === lead)?.mute);
+        await until('nothing to wait any more', () => song().comesIn.length === 0);
+        await until('the file', () => [...songFile()!.nodes.values()].some((node) => node.kind === 'track' && node.sets.get('mute') === '1'));
+
+        // Called off, it stays as it is. Lines right below that would be lost, so nothing of such an edit is done.
+        expect((await edit('at next', 'bring anew-lead')).ok).toBe(true);
+        const refused = await edit('set anew-lead.gain 3', 'at off', 'bring anew-lead');
+        expect(refused).toMatchObject({ ok: false, text: expect.stringContaining('below `at off`') as string });
+        expect((await edit('set anew-lead.gain 3', 'at 900', 'bring nobody')).ok).toBe(false);
+        expect(song().arrangement!.tracks.find((track) => track.id === lead)?.gainDb).toBeCloseTo(-6);
+        expect(await edit('at off')).toMatchObject({ ok: true, text: expect.stringContaining('Nothing waits') as string });
+        expect((await tool('transport', { do: 'wait', at: 'next' })).text).toContain('It is there: bar');
+        expect((await tool('transport', { do: 'wait', at: 'next' })).text).toContain('It is there: bar');
+        expect(song().arrangement!.tracks.find((track) => track.id === lead)?.mute).toBe(true);
+
+        // A part of this very edit is a place to wait for, and what comes sooner is there for what comes later.
+        const parts = await edit('node other audio.synth', 'section 1 2 Riff', 'at Riff', 'track echo -> other', 'notes echo 1 C5', 'at 40', 'clear echo', 'set echo.gain -3');
+        expect(parts.ok, parts.text).toBe(true);
+        expect((await edit('set anew-lead.gain 2', 'at 40', 'set nobody.gain 1')).ok).toBe(false);
+        expect(song().arrangement!.tracks.find((track) => track.id === lead)?.gainDb).toBeCloseTo(-6);
+        expect((await edit('at off')).ok).toBe(true);
+
+        // What would be heard before the bar is not made below the line: a tone, a sound that is there sent into something new, a dial that is there moved.
+        for (const heard of [['node fifth audio.sine freq=330'], ['node room audio.reverb', 'wire other.audio -> room.audio'], ['node sway ctl.lfo', 'wire sway.value -> other.cutoff']]) {
+            expect((await edit('at 40', ...heard)).text).toContain('above the line `at`');
+        }
+        expect(binding.model().patch.nodes.has('fifth')).toBe(false);
+
+        // What is about the whole song is said before the line.
+        expect((await edit('at next', 'tempo 90')).text).toContain('tempo 1=120 17=140 steps');
+        expect((await edit('at Nowhere', 'bring anew-lead')).text).toContain('there is no section Nowhere');
+        await edit('stop');
+        expect((await tool('transport', { do: 'wait' })).text).toContain('stands');
+        await until('the song to stand', () => !song().isPlaying);
+        expect((await edit('at 5', 'bring anew-lead')).text).toContain('The song stands');
+        expect(song().arrangement!.tracks.find((track) => track.id === lead)?.mute).toBeFalsy();
+        await edit('loop off', 'del anew-lead', 'del echo', 'del anew', 'del other');
     });
 
     describe('write_node', () => {

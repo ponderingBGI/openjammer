@@ -335,7 +335,9 @@ export function useCommandSources(): void {
   const tracks = useArrangementStore((state) => state.arrangement?.tracks);
   // By name, so that a note more of the same lane changes nothing here.
   const played = useInk((state) => playedForSong(state).join(" "));
-  useEffect(() => registerAll([...trackCommands(tracks ?? []), ...(played ? laneCommands() : [])]), [tracks, played]);
+  // "Bring back the bass" waits for the bar while the song plays; while it stands it unmutes, whatever muted it.
+  const playing = useArrangementStore((state) => state.isPlaying);
+  useEffect(() => registerAll([...trackCommands(tracks ?? [], playing), ...(played ? laneCommands() : [])]), [tracks, played, playing]);
   const locations = useArrangementStore((state) => state.arrangement?.locations);
   useEffect(() => registerAll(sectionCommands(locations)), [locations]);
 }

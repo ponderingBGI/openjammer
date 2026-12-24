@@ -15,6 +15,7 @@ import { buildTempoMap, tickToSample } from '../../song/tempoMap';
 import { followShow, pullOut } from '../../song/show';
 import type { Arrangement, MidiSource } from '../../song/types';
 import { trackParamsRevision } from '../../song/automation';
+import type { Verb } from '../../song/verbs';
 import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { backstage } from '../backstage';
 import { toggleCoreTransport } from '../coreTransport';
@@ -57,6 +58,15 @@ class HeldSession {
 
     /** How many times the page asked whether the engine records: answered at once, as nothing records. */
     recordAsked = 0;
+
+    /** What waits for its beat, said as the engine does whenever a page asks. */
+    waits: string[] = [];
+
+    cue(words = ''): Promise<CoreAnswer> {
+        if (words) return this.request(`cue ${words}`);
+        for (const line of ['off', ...this.waits]) this.emit('cue', line);
+        return Promise.resolve(OK);
+    }
 
     request(line: string): Promise<CoreAnswer> {
         if (line === 'record') {
@@ -184,6 +194,33 @@ describe('the arrangement following a core session', () => {
         says('paused', 6);
         expect(session.transports).toEqual([]);
         expect(useArrangementStore.getState()).toMatchObject({ isPlaying: false, playheadTick: 6 * 960 });
+    });
+
+    it('shows what waited before the page came, each in the song those before it make, and keeps its own until all are answered', async () => {
+        const session = new HeldSession();
+        session.waits = ['4 node more track; node riff midi len=960', '8 node new clip track="lead" source="riff" at=7680 len=960'];
+        attach(session);
+        session.giveSong([...SONG, 'node lead track name="Lead"']);
+        await flush();
+        const comesIn = () => useArrangementStore.getState().comesIn.map(({ atTick, tracks }) => [atTick, tracks]);
+        await vi.waitFor(() => expect(comesIn()).toEqual([[7680, { lead: 'anew' }]]));
+
+        const { later } = useArrangementStore.getState();
+        const verbs = (mute: boolean): Verb[] => [{ kind: 'setTrackMute', trackId: 'lead', mute }];
+        const [first, second] = [later(3840, verbs(true)), later(11520, [])];
+        await vi.waitFor(() => expect(session.requests.at(-1)?.line).toMatch(/^cue 4 .*set lead\.mute 1/));
+        session.waits = [session.requests.at(-1)!.line.replace(/^cue /, ''), session.waits[1]!];
+        // Heard of in the middle of it, by the answer to another: its own stays shown.
+        session.emit('cue', 'off');
+        await new Promise((done) => setTimeout(done, 60));
+        expect(comesIn()[0]).toEqual([3840, { lead: false }]);
+        session.requests.pop()!.answer(OK);
+        expect(await first).toEqual([]);
+        // The engine went away over the second one: that is no yes.
+        await vi.waitFor(() => expect(session.requests.at(-1)?.line).toMatch(/^cue 12/));
+        session.requests.pop()!.answer({ ok: false, lines: [], reasons: [], gone: true });
+        expect(await second).toEqual(['the engine went away before it answered']);
+        await vi.waitFor(() => expect(comesIn()).toEqual([[3840, { lead: false }], [7680, { lead: 'anew' }]]));
     });
 
     describe('the loop switch', () => {

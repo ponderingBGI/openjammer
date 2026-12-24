@@ -153,7 +153,7 @@ export function snapshotOf(engine: Engine): { patch: string; layout: string; son
 }
 
 /** What the engine's answer to `takes` and `news` says, to tell every client: its lines but the last. */
-const NEWS = /^(transport|record|took|song|problem) /;
+const NEWS = /^(transport|record|took|song|problem|cue) /;
 
 const isStamp = (line: string) => line.startsWith('stamped ') || line.startsWith('layout stamped ');
 
@@ -258,13 +258,20 @@ export class WebHub {
             this.sinceWatch = 0;
             this.readWatches();
             // What the transports did, as often as a watched value.
-            this.passOn(this.engine.say('news'));
+            this.passOnNews();
         }
         if (this.sinceTold >= rate / TOLD_HZ) {
             this.sinceTold = 0;
             this.passOnTold();
             if (this.recording) this.collectTakes();
         }
+    }
+
+    /** What came on its beat is in the song now: told and kept before anything that is done to the song after it. */
+    private passOnNews(): void {
+        const news = this.engine.say('news');
+        this.passOn(news);
+        this.keepSong(body(news).lines);
     }
 
     /** A client's edit is whole, or the client is gone: what it changed is heard once nobody else is in the middle of one. */
@@ -285,21 +292,26 @@ export class WebHub {
      * and is told and kept as the ops that put it there, with a `took` line.
      */
     private collectTakes(): boolean {
+        this.passOnNews();
         const answer = this.engine.say('takes');
         const { lines, ok } = body(answer);
         if (!ok) return false;
-        const ops = lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length));
         if (lines.includes('record off')) this.stopping = true;
         this.passOn(answer);
-        if (ops.length) {
-            this.options.keep?.({ patch: [], layout: [], song: ops });
-            this.options.edited?.();
-            if (ops.some((op) => op.includes('blob:'))) this.lookForLacking();
-        }
+        this.keepSong(lines);
         // A pass of another transport ends in a block after the stop: asked for until it is in the song.
         const pending = lines.some((l) => l.startsWith('pending '));
         if (this.stopping && !pending) this.recording = this.stopping = false;
         return pending;
+    }
+
+    /** Keep what the engine put into the song by itself. */
+    private keepSong(lines: readonly string[]): void {
+        const ops = lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length));
+        if (!ops.length) return;
+        this.options.keep?.({ patch: [], layout: [], song: ops });
+        this.options.edited?.();
+        if (ops.some((op) => op.includes('blob:'))) this.lookForLacking();
     }
 
     /** Put what the armed tracks recorded into the song now, so a snapshot taken next holds it. */
@@ -432,6 +444,10 @@ export class WebHub {
                 return this.songEdit(line.replace(/^song\s+/, ''));
             case 'record':
                 return this.record(line, words.slice(1));
+            case 'cue':
+                // What waits goes into the song: a tab that only reads asks what does, and no more.
+                if (words.length > 1 && this.options.readOnly) return refusal(READ_ONLY);
+                return this.transport(line);
             case 'transport':
                 return this.transport(line);
             case 'time':
@@ -591,6 +607,7 @@ export class WebHub {
     /** An op of the song: told to every client as `song <op>` and kept, as a served engine keeps it in the song file. */
     private songEdit(op: string): string {
         if (this.options.readOnly) return refusal(READ_ONLY);
+        this.passOnNews();
         const { lines, ok } = body(this.engine.say(`song ${op}`));
         if (!ok) return [...lines, 'refused'].join('\n');
         this.tellAll(`song ${op}`);
@@ -608,6 +625,7 @@ export class WebHub {
      */
     private songEdits(line: string): string {
         if (this.options.readOnly) return refusal(READ_ONLY);
+        this.passOnNews();
         const { lines, ok } = body(this.engine.say(line));
         if (!ok) return [...lines, 'refused'].join('\n');
         const ops = splitOps(line.replace(/^song\s+ops\s*/, ''));

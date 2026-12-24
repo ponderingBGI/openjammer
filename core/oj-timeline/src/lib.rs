@@ -27,6 +27,7 @@
 //!   `audio.gain` on the track's own sound before a bus other sounds share.
 //! - [`host`]: what a host does to play a song on a patch, the same in the
 //!   `oj` engine and in the engine in a page (`oj-web`).
+//! - [`cue`]: edits of the song that wait for a beat to come.
 //! - [`take`] and [`journal`]: what a recording put down, made into the
 //!   song pass by pass, and kept on disk as it comes so that a take
 //!   survives an engine that is killed.
@@ -40,6 +41,7 @@
 #![warn(missing_docs)]
 
 pub mod conduct;
+pub mod cue;
 pub mod host;
 pub mod journal;
 pub mod song;

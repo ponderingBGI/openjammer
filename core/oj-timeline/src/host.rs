@@ -290,13 +290,30 @@ struct Aim {
 #[derive(Default)]
 pub struct Aims {
     movable: HashMap<String, Vec<Movable>>,
-    aims: Vec<Aim>,
-    /// For each node of the program, where its inputs start in `aims` and
-    /// how many there are.
-    aimed: Vec<(u32, u32)>,
+    now: Aimed,
+    /// What is moved once the song that waits for a beat comes.
+    coming: Option<Aimed>,
     nodes: usize,
     /// What the notes of each `timeline.track` play.
     played: Vec<Reached>,
+}
+
+/// Where the lanes of one song go.
+#[derive(Default)]
+struct Aimed {
+    /// In the order of their nodes.
+    aims: Vec<Aim>,
+    /// For each node of the program, where its inputs start in `aims` and
+    /// how many there are.
+    at: Vec<(u32, u32)>,
+}
+
+impl Aimed {
+    /// The inputs of a node.
+    fn of(&mut self, node: u32) -> &mut [Aim] {
+        let (start, count) = self.at.get(node as usize).copied().unwrap_or_default();
+        &mut self.aims[start as usize..(start + count) as usize]
+    }
 }
 
 /// What the notes of the `timeline.track` node `track` play.
@@ -351,15 +368,16 @@ fn instruments(program: &Program, track: &Step) -> Vec<String> {
 
 impl Aims {
     /// A program was compiled: what its lanes can move is found again, and
-    /// the lanes of the song are aimed at it.
+    /// the lanes of the song are aimed at it, and those of the one that waits.
     pub fn prepare<'k>(
         &mut self,
         program: &Program,
         spec: impl Fn(&str) -> Option<&'k KindSpec>,
         lanes: &[Lane],
+        coming: Option<&[Lane]>,
     ) {
         // A hand that is on a knob while the patch changes stays on it.
-        let held = std::mem::take(&mut self.aims);
+        let held = std::mem::take(&mut self.now).aims;
         let held = |slot: Slot| held.iter().find(|a| a.slot == slot)?.hand;
         let before = std::mem::replace(&mut self.movable, movable(program, &spec));
         self.nodes = program.nodes.len();
@@ -384,7 +402,7 @@ impl Aims {
                 until: was.map_or(0, |was| was.until),
                 left: was.and_then(|was| was.left),
             };
-            self.aims.push(Aim {
+            self.now.aims.push(Aim {
                 node,
                 slot,
                 constant,
@@ -395,7 +413,7 @@ impl Aims {
         }
         let wire = |node: &str, strip: &str| {
             let to = self.movable.get(&format!("{node}.{strip}"))?;
-            let aims = self
+            let aims = (self.now)
                 .aims
                 .iter()
                 .filter(|a| to.iter().any(|m| m.1 == a.slot));
@@ -415,7 +433,32 @@ impl Aims {
             }
         }
         self.played = played;
-        self.aim(lanes);
+        self.aim(lanes, coming);
+    }
+
+    /// Work out which inputs the song's lanes move, and which those of the
+    /// song that waits will.
+    pub fn aim(&mut self, lanes: &[Lane], coming: Option<&[Lane]>) {
+        self.now = self.aimed(lanes);
+        self.wait(coming);
+    }
+
+    /// Another song waits for a beat, or none does any more.
+    pub fn wait(&mut self, coming: Option<&[Lane]>) {
+        self.coming = coming.map(|lanes| self.aimed(lanes));
+    }
+
+    /// The song that waited came. Nothing is made or freed here.
+    pub fn comes(&mut self) {
+        let Some(coming) = &mut self.coming else {
+            return;
+        };
+        // Hands are where they are now, not where they were when it began to wait.
+        for aim in coming.aims.iter_mut().filter(|aim| aim.hand.is_some()) {
+            let now = self.now.of(aim.node).iter().find(|a| a.slot == aim.slot);
+            aim.hand = now.and_then(|now| now.hand).or(aim.hand);
+        }
+        std::mem::swap(&mut self.now, coming);
     }
 
     /// Where the strips of the keyboard are that bends what the notes of the
@@ -427,11 +470,11 @@ impl Aims {
             .map(|wire| wire.map_or(0.0, |v| io.held(Slot::Value(v))))
     }
 
-    /// Work out which inputs the song's lanes move. An input whose lane is
+    /// Which inputs `lanes` move. An input whose lane is
     /// gone is given its constant back on its next run, and kept so until
     /// the program is compiled again.
-    pub fn aim(&mut self, lanes: &[Lane]) {
-        let mut aims: Vec<Aim> = (self.aims.iter())
+    fn aimed(&self, lanes: &[Lane]) -> Aimed {
+        let mut aims: Vec<Aim> = (self.now.aims.iter())
             .map(|aim| Aim { lane: None, ..*aim })
             .collect();
         for (i, lane) in lanes.iter().enumerate() {
@@ -463,17 +506,16 @@ impl Aims {
             }
         }
         sort_by(&mut aims, |a, b| a.node.cmp(&b.node));
-        let mut aimed = vec![(0, 0); self.nodes];
-        for (at, aim) in aims.iter().enumerate() {
-            if let Some(entry) = aimed.get_mut(aim.node as usize) {
+        let mut at = vec![(0, 0); self.nodes];
+        for (i, aim) in aims.iter().enumerate() {
+            if let Some(entry) = at.get_mut(aim.node as usize) {
                 if entry.1 == 0 {
-                    entry.0 = at as u32;
+                    entry.0 = i as u32;
                 }
                 entry.1 += 1;
             }
         }
-        self.aims = aims;
-        self.aimed = aimed;
+        Aimed { aims, at }
     }
 
     /// Before a node runs: the inputs the song's lanes move hold the lanes'
@@ -482,20 +524,18 @@ impl Aims {
     /// long as it moves, and back to its lane when it rests. An effect that
     /// clips go through is on while one is heard, and else as it is set.
     pub fn set(&mut self, node: u32, conductor: &Conductor, notes: &mut Inbox, io: &mut Io<'_>) {
-        if let Some(&(start, count)) = self.aimed.get(node as usize) {
-            for aim in &mut self.aims[start as usize..(start + count) as usize] {
-                let lane = aim.lane.and_then(|lane| conductor.lane_value(lane));
-                let along = lane.filter(|_| !aim.lifts);
-                let own = match &mut aim.hand {
-                    Some(hand) => hand.gives(along, conductor, notes, io),
-                    None => along.unwrap_or(aim.constant),
-                };
-                let value = match lane {
-                    Some(lane) if aim.lifts => lane.max(own),
-                    _ => own,
-                };
-                io.set_value(aim.slot, value);
-            }
+        for aim in self.now.of(node) {
+            let lane = aim.lane.and_then(|lane| conductor.lane_value(lane));
+            let along = lane.filter(|_| !aim.lifts);
+            let own = match &mut aim.hand {
+                Some(hand) => hand.gives(along, conductor, notes, io),
+                None => along.unwrap_or(aim.constant),
+            };
+            let value = match lane {
+                Some(lane) if aim.lifts => lane.max(own),
+                _ => own,
+            };
+            io.set_value(aim.slot, value);
         }
     }
 }

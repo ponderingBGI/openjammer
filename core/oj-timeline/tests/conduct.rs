@@ -4,6 +4,7 @@
 
 use oj_core::{Blob, Event};
 use oj_timeline::conduct::Sound;
+use oj_timeline::cue::Cue;
 use oj_timeline::song::{read, Song};
 use oj_timeline::{Conductor, Mark};
 use oj_transport::tempo::Map;
@@ -77,6 +78,7 @@ struct Lanes {
     after: Option<f32>,
     gain: f32,
     pan: f32,
+    muted: bool,
 }
 
 fn settings(bpm: f32) -> Settings {
@@ -114,6 +116,7 @@ impl Run {
     }
 
     fn block(&mut self, frames: usize, events: &[(usize, Command)]) {
+        self.conductor.comes(Some(&self.transport), frames);
         // As `oj` does: a block begins, and the track's arm is said before
         // its transport runs.
         self.conductor.begin_block(frames);
@@ -139,6 +142,7 @@ impl Run {
             after: self.conductor.lane_value(0),
             gain: mix.gain,
             pan: mix.pan,
+            muted: mix.muted,
         });
         let (start, room) = (self.start, self.room);
         let mut given = 0;
@@ -397,6 +401,208 @@ fn another_part_of_the_song_begins_on_the_line_and_owes_nothing() {
     run.block(64, &[(0, Command::SeekAt(8.0, 4.0))]);
     run.play(48_000, 64);
     assert_eq!(run.ons()[2..], [(at, 40), (120_000, 42)]);
+}
+
+/// The song `text` with its track muted or not, to come on `beat`.
+fn cued(text: &str, beat: f64, mute: u8) -> Option<(f64, Song)> {
+    edited(text, beat, &format!("set t.mute {mute}"))
+}
+
+/// The song `text` with `ops` done, to come on `beat`.
+fn edited(text: &str, beat: f64, ops: &str) -> Option<(f64, Song)> {
+    let cue = Cue::default().after(&format!("{beat} {ops}")).unwrap();
+    let patch = read("song", text).unwrap();
+    let playing = Song::from_patch(&patch);
+    let song = cue.next().unwrap().song(&patch, &playing).unwrap();
+    Some((beat, song))
+}
+
+/// The first frame of the first block from `from` on in which the track is
+/// muted, or is not.
+fn turned(run: &Run, muted: bool, from: u64) -> u64 {
+    let mut blocks = run.lanes.iter().filter(|b| b.frame >= from);
+    blocks.find(|b| b.muted == muted).unwrap().frame
+}
+
+#[test]
+fn a_track_comes_in_and_goes_out_on_the_frame_of_its_beat() {
+    // A note on every half beat, and one just before the line.
+    let mut notes: Vec<(u32, u32, u8)> = (0..32).map(|i| (i * 480, 240, 36)).collect();
+    notes.push((3839, 40, 50));
+    let on = song(&notes);
+    let off = format!("{on}set t.mute 1\n");
+    for block in [64, 128, 1000] {
+        let mut run = Run::new(&off, settings(120.0));
+        run.play(48_000, block);
+        run.conductor.cue(cued(&off, 4.0, 0));
+        run.play(48_000 + 12_000, block);
+        assert!(run.conductor.came());
+        assert_eq!(
+            run.ons().iter().rfind(|(_, key)| *key == 36),
+            Some(&(96_000, 36))
+        );
+        assert_eq!(run.ons().iter().filter(|(_, key)| *key == 36).count(), 1);
+        // Its output is open by then, and no more than a moment before.
+        let open = turned(&run, false, 0);
+        let early = 96_000 - open;
+        assert!(
+            (480..=576 + 2 * block as u64).contains(&early),
+            "{early} frames early"
+        );
+
+        run.conductor.cue(cued(&on, 8.0, 1));
+        run.play(96_000 + 24_000, block);
+        assert_eq!(run.ons().last(), Some(&(180_000, 36)));
+        let shut = turned(&run, true, 108_000);
+        assert!(
+            (192_000 - block as u64..=192_000).contains(&shut),
+            "shut at {shut}"
+        );
+        assert_eq!(run.ons().len(), run.offs().len());
+    }
+}
+
+#[test]
+fn a_track_comes_in_where_a_loop_ends_or_another_part_begins_before_its_beat() {
+    let off = song(&[(0, 240, 36), (960, 240, 37), (7680, 240, 40)]) + "set t.mute 1\n";
+    // Round four beats, and waiting for the eighth.
+    let round = Settings {
+        looped: Some((0.0, 4.0)),
+        ..settings(120.0)
+    };
+    let mut run = Run::new(&off, round);
+    run.play(50_000, 64);
+    run.conductor.cue(cued(&off, 8.0, 0));
+    run.play(80_000, 64);
+    assert_eq!(run.ons(), [(96_000, 36), (120_000, 37)]);
+
+    let mut run = Run::new(&off, settings(120.0));
+    run.play(48_000, 64);
+    run.conductor.cue(cued(&off, 4.0, 0));
+    run.block(64, &[(0, Command::SeekAt(8.0, 4.0))]);
+    run.play(60_000, 64);
+    assert_eq!(run.ons(), [(96_000, 40)]);
+}
+
+#[test]
+fn a_track_that_waits_comes_at_once_when_the_song_stops_or_goes_back() {
+    let off = song(&[(0, 240, 36), (960, 240, 37)]) + "set t.mute 1\n";
+    for command in [Command::Stop, Command::Pause, Command::Seek(0.0)] {
+        let mut run = Run::new(&off, settings(120.0));
+        run.play(48_000, 64);
+        run.conductor.cue(cued(&off, 8.0, 0));
+        run.play(640, 64);
+        assert!(!run.conductor.came());
+        run.block(64, &[(0, command)]);
+        run.play(128, 64);
+        assert!(run.conductor.came());
+    }
+    // And not at all once it was called off.
+    let mut run = Run::new(&off, settings(120.0));
+    run.conductor.cue(cued(&off, 1.0, 0));
+    run.conductor.cue(None);
+    run.play(96_000, 64);
+    assert_eq!(run.ons(), []);
+}
+
+#[test]
+fn what_waits_goes_by_where_the_transport_is_about_to_go() {
+    let off = song(&[(0, 240, 36)]) + "set t.mute 1\n";
+    // Whether it comes with the block after `command`, asked for on beat 2
+    // while it waits for beat 8.
+    let comes = |command: Option<Command>, looped| {
+        let settings = Settings {
+            looped,
+            ..settings(120.0)
+        };
+        let mut run = Run::new(&off, settings);
+        run.play(48_000, 64);
+        run.conductor.cue(cued(&off, 8.0, 0));
+        run.play(64, 64);
+        if let Some(command) = command {
+            run.transport.ask(command).unwrap();
+        }
+        run.conductor.comes(Some(&run.transport), 64)
+    };
+    assert!(!comes(None, None));
+    assert!(!comes(Some(Command::Seek(6.0)), None));
+    assert!(!comes(Some(Command::SeekAt(20.0, 4.0)), None));
+    assert!(!comes(Some(Command::Seek(6.0)), Some((0.0, 4.0))));
+    assert!(comes(Some(Command::Seek(1.0)), None));
+    assert!(comes(Some(Command::Seek(8.0)), None));
+    assert!(comes(Some(Command::SeekBar(4, 1)), None));
+    assert!(comes(Some(Command::Pause), None));
+}
+
+#[test]
+fn a_part_written_anew_comes_on_its_beat_and_lets_go_of_what_it_replaces() {
+    // A riff that goes round, and a long note over the line.
+    let old = song(&[(0, 240, 36), (960, 240, 37), (2880, 4000, 50)]);
+    let new = song(&[(0, 240, 60), (3840, 240, 61), (4800, 240, 62)]);
+    let notes = |text: &str| -> String {
+        let of = |line: &&str| line.contains("note") || line.contains("clip");
+        text.lines().filter(of).collect::<Vec<_>>().join("\n")
+    };
+    assert_ne!(notes(&old), notes(&new));
+    let ops = oj_core::diff(&read("song", &old).unwrap(), &read("song", &new).unwrap());
+    let ops: Vec<String> = ops.iter().map(|op| op.to_string()).collect();
+    for block in [64, 1000] {
+        let mut run = Run::new(&old, settings(120.0));
+        run.play(48_000, block);
+        run.conductor.cue(edited(&old, 4.0, &ops.join("; ")));
+        run.play(96_000, block);
+        assert!(run.conductor.came());
+        assert_eq!(
+            run.ons(),
+            [
+                (0, 36),
+                (24_000, 37),
+                (72_000, 50),
+                (96_000, 61),
+                (120_000, 62)
+            ]
+        );
+        // The long one ends with the part it is in, at most a block early.
+        let end = run.offs().iter().find(|(_, key)| *key == 50).unwrap().0;
+        assert!((96_000 - block as u64..=96_000).contains(&end), "{end}");
+    }
+}
+
+#[test]
+fn what_waits_is_read_as_it_is_said() {
+    let cue = Cue::default().after("16 set beat.mute 1; set low.end.solo 1");
+    let cue = cue
+        .unwrap()
+        .after(" 8 node pad track name=\"a; b\" ")
+        .unwrap();
+    let lines = [
+        "cue off",
+        "cue 8 node pad track name=\"a; b\"",
+        "cue 16 set beat.mute 1; set low.end.solo 1",
+    ];
+    assert_eq!(cue.lines(), lines);
+    // One edit a beat, and none where nothing is asked for.
+    let other = cue.after("8 set low.solo 1").unwrap();
+    assert_eq!(other.lines()[1], "cue 8 set low.solo 1");
+    assert_eq!(cue.after("8").unwrap().lines(), [lines[0], lines[2]]);
+    assert!(cue.after("off").unwrap().is_empty());
+    for wrong in ["x set a.mute 1", "-1 set a.mute 1", "nan", "8 sing"] {
+        assert!(cue.after(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn an_edit_that_no_longer_fits_is_left_out_and_the_others_wait_on() {
+    let patch = read("song", "node beat track\n").unwrap();
+    let cue = Cue::default().after("4 node pad track").unwrap();
+    let cue = cue.after("8 set gone.mute 1").unwrap();
+    let cue = cue.after("12 set pad.mute 1").unwrap();
+    let (fits, problems) = cue.fitting(&patch);
+    assert_eq!(
+        fits.lines()[1..],
+        ["cue 4 node pad track", "cue 12 set pad.mute 1"]
+    );
+    assert_eq!(problems.len(), 1);
 }
 
 #[test]

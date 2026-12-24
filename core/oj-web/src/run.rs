@@ -748,7 +748,9 @@ impl Stage {
         let lanes = self.timeline.lanes();
         // What a hand or a lane gives the pictures comes with their numbers.
         if self.half != Half::Pictures {
-            self.aims.prepare(&program, |kind| kinds.get(kind), lanes);
+            let coming = self.timeline.coming();
+            self.aims
+                .prepare(&program, |kind| kinds.get(kind), lanes, coming);
         }
         let sources = program.all_steps().filter_map(|step| {
             let id = &program.kinds[step.kind as usize];
@@ -982,6 +984,10 @@ impl Stage {
                 // A transport tells the frame its status holds from, as on the `oj` host.
                 self.transports.begin(going.beat.done(), frames);
                 // What each transport says of where it stands is this block's.
+                let transport = self.transports.first();
+                if self.timeline.comes(transport.as_deref(), frames) {
+                    self.aims.comes();
+                }
                 self.timeline.begin_block(frames);
                 self.heard.clear();
                 self.heard.resize(frames * going.channels, 0.0);
@@ -1417,23 +1423,37 @@ impl Stage {
 
     /// The song moves along under the transport `node`, and what plays goes
     /// on where `command` has it: said before that song is given.
-    pub fn along(&mut self, node: &str, command: oj_transport::Command) -> Result<(), String> {
+    pub fn along(&mut self, node: &str, command: oj_transport::Command) -> Result<f64, String> {
         let found = self.transports.get(node);
-        if let Some(beats) = found.and_then(|transport| transport.along(command)) {
-            self.transports
-                .ask(node, oj_transport::Command::Along(beats))?;
-            self.timeline.along(node, beats);
-        }
-        Ok(())
+        let Some(beats) = found.and_then(|transport| transport.along(command)) else {
+            return Ok(0.0);
+        };
+        self.transports
+            .ask(node, oj_transport::Command::Along(beats))?;
+        self.timeline.along(node, beats);
+        Ok(beats)
     }
 
     /// Play `song` from the next block on, its lanes moving the inputs they
     /// name, as the `oj` host plays a song.
     pub fn set_song(&mut self, song: oj_timeline::Song) {
         self.timeline.set_song(song);
-        self.aims.aim(self.timeline.lanes());
+        self.aims.aim(self.timeline.lanes(), self.timeline.coming());
         self.timeline.forget_sounds();
         self.feed_sounds();
+    }
+
+    /// Have `song` come in place of the one that plays on a beat, or nothing.
+    pub fn cue(&mut self, next: Option<(f64, oj_timeline::Song)>) {
+        self.timeline.cue(next);
+        self.aims.wait(self.timeline.coming());
+        self.timeline.forget_sounds();
+        self.feed_sounds();
+    }
+
+    /// Whether the song that waited came (see [`oj_timeline::Conductor::came`]).
+    pub fn came(&self) -> bool {
+        self.timeline.came()
     }
 
     /// The song that plays.

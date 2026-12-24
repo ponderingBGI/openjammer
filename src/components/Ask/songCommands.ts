@@ -5,6 +5,7 @@ import { coreParts } from '../../core/coreParts';
 import { backwards, toFullLevel } from '../../core/workOnSounds';
 import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong, laneOf } from '../../song/beginSong';
+import { bringIn } from '../../song/bringIn';
 import { chosenInSong } from '../../song/chosen';
 import { carryPart, chosenClips, chosenSounds, chosenTracks, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
@@ -294,7 +295,7 @@ export function songCommands(): Action[] {
 const LOUDER_DB = 3;
 
 /** What is done to a track by its name: "mute drums", "turn up the bass". A lane that is no track yet becomes one with it. */
-export function trackCommands(tracks: Arrangement['tracks']): Action[] {
+export function trackCommands(tracks: Arrangement['tracks'], playing = false): Action[] {
     return tracks.flatMap((track) => {
         const trackId = track.id ?? track.ref;
         const isThere = () => song().arrangement?.tracks.find((item) => (item.id ?? item.ref) === trackId || item.ref === track.ref);
@@ -303,8 +304,11 @@ export function trackCommands(tracks: Arrangement['tracks']): Action[] {
             const there = isThere();
             if (there) does(there.id ?? there.ref);
         };
+        // On the bar line while the song plays, and else at once, as what it is then.
+        const back = [`${track.name} back in`, `bring back ${track.name}`, `bring ${track.name} back`];
         return [
-            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute', `${track.name} on`, `${track.name} in`, `${track.name} back in`, `bring back ${track.name}`, `bring ${track.name} back`, `turn on ${track.name}`] : ['silence', `${track.name} off`, `${track.name} out`, `drop ${track.name}`, `turn off ${track.name}`, `no ${track.name}`] }),
+            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute', `${track.name} on`, `turn on ${track.name}`, ...(playing ? [] : back)] : ['silence', `${track.name} off`, `turn off ${track.name}`, `no ${track.name}`] }),
+            command(`track.bring.${trackId}`, `${track.mute ? 'Bring in' : 'Drop'} ${track.name}`, on((trackId) => { bringIn([trackId], Boolean(track.mute)); }), { aka: track.mute ? [`${track.name} in`, `bring ${track.name} in`, ...(playing ? back : [])] : [`${track.name} out`, `take ${track.name} out`, `take out ${track.name}`, `${track.name} away`] }),
             ...(track.shared ? [] : [
                 // With another alone already, solo would add this one to it: then this comes first.
                 command(`track.only.${trackId}`, `Only ${track.name}`, on((trackId) => song().apply(song().arrangement!.tracks.flatMap(({ id, ref, solo }): Verb[] => {
