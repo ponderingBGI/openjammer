@@ -12,6 +12,7 @@ import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
+import { openSongs } from '../Songs/door';
 import { attachTouch } from './touch';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
@@ -739,7 +740,8 @@ export function NodeCanvas() {
                     exitToParent();
                     return;
                 }
-                // At the root there is nowhere to go, silently.
+                // One step further back is all the songs.
+                openSongs();
                 e.preventDefault();
                 return;
             }

@@ -8,12 +8,20 @@
 # cancelled or skipped for another reason, one that nobody listed here, a
 # selection that is missing.
 #
+# One exception: a Mac that froze is stopped at its time limit, and "macOS
+# again" does its work on another. Then that one's result counts.
+#
 # `gate.sh --self-test` proves that, and the gate job runs it first.
 set -euo pipefail
 
 judge() { # $1 = toJSON(needs); prints what is wrong, one line each
   jq -nr '
-    input as $needs
+    input as $given
+    | ($given["macos-native"].result) as $mac
+    | ($given["macos-again"].result) as $again
+    | (if $mac == "cancelled" and $again == "success" then $given | .["macos-native"].result = "success"
+       elif $mac != "cancelled" and $again == "skipped" then $given | .["macos-again"].result = "success"
+       else $given end) as $needs
     # Which answer of the selection asks for each job that may be skipped.
     | {
       "core": "core",
@@ -25,7 +33,7 @@ judge() { # $1 = toJSON(needs); prints what is wrong, one line each
       "macos-native": "native"
     } as $optional
     | ($needs.quick.outputs // {}) as $chosen
-    | (["quick"] + ($optional | keys)) as $known
+    | (["quick", "macos-again"] + ($optional | keys)) as $known
     | ($known - ($needs | keys) | map("\(.): the gate does not wait for it")),
       ($needs | to_entries | map(
         select(.value.result != "success")
@@ -53,7 +61,8 @@ self_test() {
     "quick": {"result": "success", "outputs": {"core": "true", "shell": "true", "app": "true", "native": "true"}},
     "core": {"result": "success"}, "app-core": {"result": "success"}, "desktop": {"result": "success"},
     "shell": {"result": "success"}, "windows-native": {"result": "success"},
-    "arm64-native": {"result": "success"}, "macos-native": {"result": "success"}}'
+    "arm64-native": {"result": "success"}, "macos-native": {"result": "success"},
+    "macos-again": {"result": "skipped"}}'
   check() { # $1 = pass|red, $2 = what it is, $3 = jq change to the all-green results
     local got=red
     if gate "$(jq "$3" <<<"$all")" >/dev/null 2>&1; then got=pass; fi
@@ -74,6 +83,12 @@ self_test() {
   check red "they failed after the selection left all out" '.quick.outputs[] = "false" | map_values(.result = "skipped") | .quick.result = "failure"'
   check red "a job is missing from needs" 'del(.["app-core"])'
   check red "a job without a rule was skipped" '.newcomer.result = "skipped"'
+  check pass "a Mac froze, and another did its work" '.["macos-native"].result = "cancelled" | .["macos-again"].result = "success"'
+  check red "a Mac froze, and no other took over" '.["macos-native"].result = "cancelled"'
+  check red "two Macs froze" '.["macos-native", "macos-again"].result = "cancelled"'
+  check red "a Mac froze, and the other found a fault" '.["macos-native"].result = "cancelled" | .["macos-again"].result = "failure"'
+  check red "a fault on the Mac is not made good by another" '.["macos-native"].result = "failure" | .["macos-again"].result = "success"'
+  check red "the gate does not wait for the other Mac" 'del(.["macos-again"])'
   local job result
   for job in quick core app-core desktop shell windows-native arm64-native macos-native; do
     for result in failure cancelled; do check red "$job: $result" ".[\"$job\"].result = \"$result\""; done

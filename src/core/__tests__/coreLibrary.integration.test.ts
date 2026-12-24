@@ -174,7 +174,7 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         useGraphStore.getState().addConnection('m', 'k1', id, 'level');
         await binding.idle();
         expect(session.patch.wires.get(`${id}.level`)).toBe('m.k1');
-        expect(session.patch.nodes.get('m')!.sets.get('map')).toBe('"k1=74:0..2~0.3"');
+        expect(session.patch.nodes.get('m')!.sets.get('map')).toBe('"k1=74:0..2~0.3 k1!"');
         // One undo takes the cable and the range away.
         useGraphStore.getState().undo();
         await binding.idle();

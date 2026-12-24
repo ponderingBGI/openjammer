@@ -43,6 +43,13 @@ describe('the core’s health in words', () => {
         expect(read.notes?.midiNames).toEqual(['Keys', '(not open)']);
     });
 
+    it("names the computer's own job that ran at the last gap", () => {
+        const audio = parseAudioLine(`${CORE_AUDIO} job="snapper-cleanup.timer" job_gaps=1 job_at=1798116404886`)!;
+        const { verdict, rows } = coreHealthView(facts({ audio }), '1.0');
+        expect(verdict).toMatchObject({ variant: 'warning', title: 'The sound stopped while snapper-cleanup ran' });
+        expect(rows.find((row) => row.label === 'Dropouts')?.hint).toContain('The last gap came while snapper-cleanup ran on this computer');
+    });
+
     it('never says healthy over a latency too long to play against', () => {
         const slow = parseAudioLine(CORE_AUDIO.replace('latency_ms=10.0', 'latency_ms=80.0').replace('underruns=2', 'underruns=0'))!;
         expect(coreHealthView(facts({ audio: slow }), '1.0').verdict).toMatchObject({ variant: 'danger', title: '80 ms is too much to play against' });

@@ -182,4 +182,30 @@ describe('opfsStorage', () => {
         steps.unreadable = false;
         expect(steps.text).toBe(history);
     });
+
+    it('keeps a project that was thrown away, unlisted, until it is brought back or erased', async () => {
+        browser();
+        const storage = await opfsStorage();
+        const [a, b] = [await storage.create('A'), await storage.create('B')];
+        await storage.append(a.id, 'p 1@p node a audio.saw\n');
+        await storage.throwAway(a.id);
+        const ids = async () => [(await storage.list()).map(({ id }) => id), (await storage.thrown()).map(({ id }) => id)];
+        expect(await ids()).toEqual([[b.id], [a.id]]);
+        expect((await storage.thrown())[0]).toMatchObject({ name: 'A', created: a.created, thrown: expect.any(Number) });
+        await storage.throwAway(a.id, false);
+        expect((await ids())[1]).toEqual([]);
+        expect((await storage.list()).find(({ id }) => id === a.id)).toEqual(a);
+        expect(await storage.read(a.id)).toBe('p 1@p node a audio.saw\n');
+        await storage.erase(b.id);
+        expect(await ids()).toEqual([[a.id], []]);
+    });
+
+    it('knows a name the person gave', async () => {
+        browser();
+        const storage = await opfsStorage();
+        const made = await storage.create('A');
+        expect(made.named).toBeUndefined();
+        await storage.touch(await storage.rename(made, 'Rain'));
+        expect((await storage.list())[0]).toMatchObject({ name: 'Rain', named: true });
+    });
 });

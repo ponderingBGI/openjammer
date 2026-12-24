@@ -108,7 +108,7 @@ const FAMILIES: ReadonlyArray<{ dies: boolean; rows: readonly Row[] }> = [
     {
         dies: true, rows: [
             ['drums', 'Drums', [22, 81], 14, 'drum kit, drum rack, kit, acoustic drums, kick, snare, hi hat, hihat, beat, drum loop, percussion, perc, hat, tom, ride, crash, cymbal, congas, bongos'],
-            ['drum-machine', 'Drum machine', ALL, 14, '808, 909, beat maker, make a beat, electronic drums, synth drums, clap, techno, trap'],
+            ['drum-machine', 'Drum machine', ALL, 14, '808, 909, 808 drums, 909 drums, 808 kick, drum computer, beat maker, make a beat, electronic drums, synth drums, clap, techno, trap'],
         ],
     },
 ];

@@ -35,7 +35,7 @@ export interface SetSong {
 /** Whether a song is the patch that is served. */
 export const isPatch = (song: SetSong, patch: string | null): boolean => patch !== null && (song.id === patch || song.path === patch);
 
-/** Where a song that was pressed waits for its line, in milliseconds of `performance.now()`. */
+/** Where a song of the set that was pressed waits for its line, in milliseconds of `performance.now()`; with nothing playing it comes at once. */
 interface Waits {
     from: number;
     until: number;
@@ -228,9 +228,9 @@ async function go(on: CoreSession, song: SetSong): Promise<void> {
         prepare();
         return;
     }
-    if (at) {
+    if (inSet) {
         const from = performance.now();
-        useSetList.setState({ waits: { from, until: from + at.ms } });
+        useSetList.setState({ waits: { from, until: from + (at?.ms ?? 0) } });
     }
     takePadsAlong(on, inSet);
     // It says which one is meant: another program may have changed what comes next.
@@ -257,6 +257,19 @@ export function goToSong(song: SetSong): void {
     const { comesNext, goOn } = useArrangementStore.getState();
     if (comesNext) goOn(null);
     prepare();
+}
+
+/** Play another project, and whether it came: it does not when it cannot be opened, which is said, or is called off. */
+export function comesOn(song: SetSong): Promise<boolean> {
+    if (useSetList.getState().pressed?.id !== song.id) goToSong(song);
+    if (!useSetList.getState().pressed) return Promise.resolve(true);
+    return new Promise((came) => {
+        const off = useSetList.subscribe(({ pressed }) => {
+            if (pressed?.id === song.id) return;
+            off();
+            came(leaving);
+        });
+    });
 }
 
 /** Go on in the set, or back: what the pedal, the keys and a pad do. Either calls off a song that waits. False when there is no such song. */

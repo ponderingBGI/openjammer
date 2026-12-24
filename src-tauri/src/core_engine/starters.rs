@@ -48,13 +48,34 @@ const STARTERS: [Starter; 4] = [
     ),
 ];
 
+fn starter(id: &str) -> Result<&'static Starter, String> {
+    STARTERS
+        .iter()
+        .find(|(known, ..)| *known == id)
+        .ok_or_else(|| format!("there is no starter {id}"))
+}
+
+/// What a project made of the starter `id` begins as.
+pub fn look(id: &str) -> Result<super::Kept, String> {
+    let (_, _, files) = starter(id)?;
+    let of = |ending: &str| {
+        files
+            .iter()
+            .find(|(known, _)| *known == ending)
+            .map(|(_, text)| text.to_string())
+            .unwrap_or_default()
+    };
+    Ok(super::Kept {
+        patch: of(""),
+        layout: of(".layout"),
+        song: of(".song"),
+    })
+}
+
 /// Make a project of the starter `id` in `projects`, in a folder of its own:
 /// `Beat`, then `Beat 2`. The answer is its patch.
 pub fn make(id: &str, projects: &Path) -> Result<PathBuf, String> {
-    let (_, title, files) = STARTERS
-        .iter()
-        .find(|(known, ..)| *known == id)
-        .ok_or_else(|| format!("there is no starter {id}"))?;
+    let (_, title, files) = starter(id)?;
     std::fs::create_dir_all(projects)
         .map_err(|e| format!("cannot create {}: {e}", projects.display()))?;
     for n in 1.. {
@@ -101,6 +122,10 @@ mod tests {
             assert!(make(id, &dir).unwrap().is_file());
         }
         assert!(make("../lofi", &dir).is_err());
+        // It is drawn as it is made.
+        let look = look("lofi").unwrap();
+        assert_eq!(look.patch, std::fs::read_to_string(&second).unwrap());
+        assert!(look.layout.contains(" place ") && look.song.contains(" clip "));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 5);
         std::fs::remove_dir_all(&dir).unwrap();
     }

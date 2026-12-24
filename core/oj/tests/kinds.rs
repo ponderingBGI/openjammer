@@ -101,7 +101,13 @@ fn oj(args: &[&str]) -> (bool, String) {
     )
 }
 
-const SOURCES: [(&str, &str, &str); 9] = [
+const SOURCES: [(&str, &str, &str); 10] = [
+    // Which sample it is: every one another number.
+    (
+        "test.count",
+        "kind test.count\nout audio stream\n",
+        "pub struct State { n: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    for out in p.output(OUT_AUDIO).iter_mut() {\n        *out = s.n as f32 / 1048576.0;\n        s.n += 1;\n    }\n}\n",
+    ),
     // One sample of 1 at the very start, then silence.
     (
         "test.click",
@@ -375,6 +381,55 @@ fn a_crusher_stands_still_between_samples_and_on_its_steps() {
             .zip(&out)
             .fold(0.0f32, |most, (a, b)| most.max((a - b).abs()));
         assert!(apart <= most, "{fx}: {apart}");
+    }
+}
+
+/// A sound of numbers through `fx`, which is held from `from` to `to` seconds
+/// of a song at 120 beats a minute: which sample is heard at each place.
+fn held(scratch: &Scratch, fx: &str, from: f32, to: f32) -> Vec<f32> {
+    let patch = format!(
+        "node song ctl.transport bpm=120 autoplay=1\nnode src test.count\nnode down test.step low=0 high=1 at={from}\n\
+         node up test.step low=0 high=1 at={to}\nnode hand ctl.subtract\nnode fx {fx}\nnode out audio.out\n\
+         wire src.audio -> fx.audio\nwire down.value -> hand.a\nwire up.value -> hand.b\nwire hand.value -> fx.held\nwire fx.audio -> out.audio\n"
+    );
+    let out = scratch.render(&patch, "2");
+    out.iter().map(|s| s * 1_048_576.0).collect()
+}
+
+#[test]
+fn a_repeat_goes_round_on_the_beat_and_lets_go_where_the_song_is() {
+    let scratch = Scratch::new("repeat");
+    // Half a beat is 12000 samples. Pressed in the third half, it is that one.
+    let out = held(&scratch, "audio.repeat length=3", 0.6, 1.3);
+    let heard = |at: usize| out[at].round() as usize;
+    for at in [0, 20_000, 30_000, 35_999, 63_000, 90_000] {
+        assert_eq!(heard(at), at, "the sound itself");
+    }
+    for at in [36_200, 40_000, 47_999, 48_200, 52_000, 60_200, 62_000] {
+        assert_eq!(heard(at), 24_000 + at % 12_000, "at {at}");
+    }
+    // It goes over: from one sample to the next it is never far.
+    let step = out
+        .windows(2)
+        .fold(0.0f32, |most, w| most.max((w[1] - w[0]).abs()));
+    assert!(step < 38_000.0 / 100.0, "{step}");
+    // Pressed just before a line, that line is meant: the next piece goes round.
+    let early = held(&scratch, "audio.repeat length=3", 0.49, 1.3);
+    assert_eq!(early[30_000].round(), 30_000.0);
+    assert_eq!(early[40_000].round(), 28_000.0);
+}
+
+#[test]
+fn a_brake_slows_a_sound_to_a_stop_and_lets_go_at_once() {
+    let scratch = Scratch::new("brake");
+    let out = held(&scratch, "audio.brake time=0.5", 0.5, 1.5);
+    let speed = |at: usize| (out[at + 400] - out[at]) / 400.0;
+    assert_eq!(out[23_000].round(), 23_000.0);
+    // From full speed to none in 24000 samples: half of it half way.
+    assert!((speed(36_000) - 0.5).abs() < 0.02, "{}", speed(36_000));
+    assert!(out[49_000..71_000].iter().all(|s| *s == 0.0), "it stands");
+    for at in [73_000, 90_000] {
+        assert_eq!(out[at].round() as usize, at, "the sound itself");
     }
 }
 
@@ -743,6 +798,8 @@ fn every_effect_gives_finite_sound_whatever_it_is_given() {
         "audio.pitch shift=24 fine=100 mix=1",
         "audio.pitch shift=-24 fine=-100 mix=0.5",
         "audio.crush rate=200 bits=1",
+        "audio.repeat held=1 length=5",
+        "audio.brake held=1 time=0.1",
         "audio.crush rate=48000 bits=16 mix=0.5",
         "audio.distortion drive=1 level=2",
         "audio.distortion drive=0 level=2",
@@ -1088,6 +1145,54 @@ fn an_effect_made_of_a_patch_is_taken_out_and_put_back_as_a_whole() {
     inside("in through value default=1 min=0 max=1 -> comb.on\n", "");
     same("made.wide", "", &swept);
     same("made.wide through=0", "", &dry);
+}
+
+#[test]
+fn what_makes_a_sound_is_silenced_and_heard_again_without_a_click_while_it_plays_on() {
+    let scratch = Scratch::new("silent");
+    let kind = scratch.0.join("kinds/made.tone");
+    std::fs::create_dir_all(&kind).unwrap();
+    std::fs::write(
+        kind.join("kind.oj"),
+        "kind made.tone\nout audio stream <- src.audio\n",
+    )
+    .unwrap();
+    std::fs::write(
+        kind.join("patch.oj"),
+        "node src audio.sine freq=440 level=0.5\n",
+    )
+    .unwrap();
+    std::fs::write(kind.join("README.md"), "A tone in a kind.\n").unwrap();
+    for tone in ["audio.sine freq=440 level=0.5", "made.tone"] {
+        let render = |sets: &str, more: &str| {
+            scratch.render(
+                &format!("node src {tone} {sets}\nnode out audio.out\nwire src.audio -> out.audio\n{more}"),
+                "0.5",
+            )
+        };
+        let heard = render("", "");
+        assert!(render("on=1", "") == heard);
+        assert!(render("on=0", "").iter().all(|s| *s == 0.0), "{tone}");
+        let step = |low: u32| {
+            format!(
+                "node step test.step low={low} high={} at=0.25\nwire step.value -> src.on\n",
+                1 - low
+            )
+        };
+        let ended = render("", &step(1));
+        assert!(ended[..11_900] == heard[..11_900]);
+        assert!(ended[12_600..].iter().all(|s| *s == 0.0));
+        // It is where it would have been.
+        let begun = render("", &step(0));
+        assert!(begun[..11_900].iter().all(|s| *s == 0.0));
+        assert!(begun[12_600..] == heard[12_600..]);
+        for turned in [ended, begun] {
+            let jump = turned
+                .windows(2)
+                .fold(0.0f32, |most, w| most.max((w[1] - w[0]).abs()));
+            assert!(jump < 0.03, "{tone}: {jump}");
+        }
+    }
 }
 
 #[test]

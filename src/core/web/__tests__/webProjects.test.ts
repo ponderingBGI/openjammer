@@ -6,8 +6,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { namedBlobs } from '../webBlobs';
+import { Recipe, writeNotes, type Note } from '../../../steps/recipe';
 import { insidesText, logText, readLog, stampsOf, wholeLog } from '../webLog';
-import { ProjectSaving, ProjectWriter, chooseProject, exampleProjectName, projectFromExample, readStart, stepsOf, startText, type ChooseOptions, type SaveState } from '../webProjects';
+import { KEPT_THROWN_MS, ProjectSaving, ProjectWriter, chooseProject, exampleProjectName, forgetThrown, isUntouched, lookAtProject, projectFromExample, readStart, startText, stepsOf, type ChooseOptions, type SaveState } from '../webProjects';
 import { cleanName, isProjectId, newProjectId, type ProjectStorage } from '../webStorage';
 import { memory } from './memoryStorage';
 
@@ -300,5 +301,68 @@ describe('the save state of a project', () => {
         saving.set('steps', 'unsaved', 'no room for steps');
         saving.set('log', 'saved');
         expect(said[said.length - 1]).toEqual(['unsaved', 'no room for steps']);
+    });
+});
+
+describe('a project that was thrown away', () => {
+    it('is not opened, also when it was the last one open', async () => {
+        const { storage } = memory();
+        const [a, b] = [await storage.create('A'), await storage.create('B')];
+        await storage.throwAway(b.id);
+        const choice = await chooseProject({ storage: async () => storage, example: { name: 'New', patch: '' }, remembered: () => b.id, remember: () => {}, lock: async () => true });
+        expect([choice.meta?.id, choice.recent]).toEqual([a.id, []]);
+    });
+
+    it('is erased a month later, not before', async () => {
+        const { storage } = memory();
+        const { id } = await storage.create('A');
+        await storage.throwAway(id);
+        const { thrown } = (await storage.thrown())[0]!;
+        await forgetThrown(storage, thrown! + KEPT_THROWN_MS);
+        expect(await storage.thrown()).toHaveLength(1);
+        await forgetThrown(storage, thrown! + KEPT_THROWN_MS + 1);
+        expect(await storage.thrown()).toEqual([]);
+    });
+});
+
+describe('a project that is not open', () => {
+    const hash = 'a'.repeat(64);
+    const patch = `node s audio.sample sample=blob:${hash}:kick.wav`;
+    const start = { patch, layout: 'node s place x=1 y=2' };
+    const step = (id: number, line: string, more: { quiet?: true } = {}): Note => ({ k: 'step', id, t: id, says: 'Move Kick', lines: [line], ...more });
+    const by = (...notes: Note[]) => {
+        const recipe = new Recipe();
+        for (const note of notes) recipe.add(note);
+        return recipe;
+    };
+
+    it('is untouched as long as it is as it was made of an example', async () => {
+        const { storage } = memory();
+        const meta = await storage.create('Beat', (id) => storage.writeBlob(id, hash, new Uint8Array(1)));
+        // One that was brought in is a person's own.
+        await storage.writeNote(meta.id, 'start.json', startText(start));
+        expect(await isUntouched(storage, meta, by())).toBe(false);
+        await storage.writeNote(meta.id, 'start.json', startText({ ...start, example: true }));
+        expect(await isUntouched(storage, meta, by())).toBe(true);
+        const base: Note = { k: 'base', t: 1, lines: [patch] };
+        expect(await isUntouched(storage, meta, by(base, step(1, 'layout set s.x 3', { quiet: true })))).toBe(true);
+        expect(await isUntouched(storage, meta, by(base, step(1, 'layout set s.x 3')))).toBe(false);
+        expect(await isUntouched(storage, meta, by(base, { k: 'name', id: 0, name: 'the good one' }))).toBe(false);
+        expect(await isUntouched(storage, await storage.rename(meta, 'Beat'), by())).toBe(false);
+        // What a looper recorded is a sound of the project, in no line of it.
+        await storage.writeBlob(meta.id, 'b'.repeat(64), new Uint8Array(1));
+        expect(await isUntouched(storage, meta, by())).toBe(false);
+    });
+
+    it('is drawn as it was left: from its steps, else from what it was made of', async () => {
+        const { storage } = memory();
+        const meta = await storage.create('Beat');
+        const x = async () => (await lookAtProject(storage, meta.id))?.layout.nodes.get('s')?.sets.get('x');
+        expect(await lookAtProject(storage, meta.id)).toBeNull();
+        await storage.writeNote(meta.id, 'start.json', startText(start));
+        expect(await x()).toBe('1');
+        const notes: Note[] = [{ k: 'base', t: 1, lines: [patch, 'layout node s place x=1 y=2'] }, step(1, 'layout set s.x 3'), step(2, 'layout set s.x 9'), { k: 'off', ids: [2] }];
+        await storage.appendSteps(meta.id, `${writeNotes(notes, 1).join('\n')}\n`);
+        expect(await x()).toBe('3');
     });
 });

@@ -305,7 +305,7 @@ export const KIND_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
-function kindLabel(kind: string): string {
+export function kindLabel(kind: string): string {
     const named = KIND_NAMES[kind] ?? recordedOf(kind)?.name;
     if (named) return named;
     // A group the group command made: `group.3` -> `Group 3`.
@@ -596,12 +596,14 @@ export function hasPlace(model: CoreModel, id: string): boolean {
     return model.layout.nodes.get(id)?.kind === 'place';
 }
 
+/** How tall the cards of a patch without a layout stand at least before more of them go beside, and the room between two of them. */
+const [TALL, BESIDE, UNDER] = [1000, 70, 32];
+
 /**
- * A place for every node the layout has none for: in columns along the wires
- * the first time, and under everything for a node that comes later, so nothing
- * on the paper moves by itself (`settle` in `canvas.js`). Mutates `auto`, and
- * forgets nothing in it: a node whose deletion or first move is undone is back
- * where it was seen.
+ * A place for every node the layout has none for: in columns along the wires,
+ * under everything that has one, so nothing on the paper moves by itself
+ * (`settle` in `canvas.js`). Mutates `auto`, and forgets nothing in it: a node
+ * whose deletion or first move is undone is back where it was seen.
  */
 export function settle(model: CoreModel, auto: Map<string, Position>, hidden: ReadonlySet<string> = new Set()): void {
     const ids = [...model.patch.nodes.keys()].filter((id) => !hidden.has(id));
@@ -609,41 +611,41 @@ export function settle(model: CoreModel, auto: Map<string, Position>, hidden: Re
     if (!loose.length) return;
     // The wires are read once for all the sizes, not once for each node.
     const driven = drivenByNode(model);
-    const sizeOf = (id: string) => nodeSize(model, model.patch.nodes.get(id)!.kind, id, driven);
+    const sizes = new Map(ids.map((id) => [id, nodeSize(model, model.patch.nodes.get(id)!.kind, id, driven)]));
     const unplaced = new Set(loose);
     const at = (id: string) => placeOf(model.layout, id) ?? auto.get(id) ?? { x: 0, y: 0 };
     const settled = ids.filter((id) => !unplaced.has(id));
-    if (settled.length) {
-        let y = Math.max(...settled.map((id) => at(id).y + sizeOf(id).height)) + 40;
-        const x = Math.min(...settled.map((id) => at(id).x));
-        for (const id of loose) {
-            auto.set(id, { x, y });
-            y += sizeOf(id).height + 32;
-        }
-        return;
-    }
+    const top = settled.length ? Math.max(...settled.map((id) => at(id).y + sizes.get(id)!.height)) + 40 : 40;
+    let x = settled.length ? Math.min(...settled.map((id) => at(id).x)) : 40;
     const depth = new Map<string, number>();
     const deep = (id: string, seen: Set<string>): number => {
         const known = depth.get(id);
         if (known !== undefined) return known;
         if (seen.has(id)) return 0;
         seen.add(id);
-        const feeds = Object.values(driven.get(id) ?? {}).map((from) => splitRef(from)[0]);
+        const feeds = Object.values(driven.get(id) ?? {}).map((from) => splitRef(from)[0]).filter((from) => unplaced.has(from));
         const d = feeds.length ? 1 + Math.max(...feeds.map((from) => deep(from, seen))) : 0;
         depth.set(id, d);
         return d;
     };
     const columns: string[][] = [];
     for (const id of loose) (columns[deep(id, new Set())] ??= []).push(id);
-    let x = 40;
+    // As a screen is, wider than tall: what is too many for one column goes on beside it.
+    const area = loose.reduce((sum, id) => sum + (sizes.get(id)!.width + BESIDE) * (sizes.get(id)!.height + UNDER), 0);
+    const tall = Math.max(TALL, Math.sqrt(area / 2));
     for (const column of columns) {
-        if (!column) continue;
-        let y = 40;
-        for (const id of column) {
+        let [y, wide] = [top, 0];
+        for (const id of column ?? []) {
+            const { width, height } = sizes.get(id)!;
+            if (y > top && y + height > top + tall) {
+                x += wide + BESIDE;
+                [y, wide] = [top, 0];
+            }
             auto.set(id, { x, y });
-            y += sizeOf(id).height + 32;
+            y += height + UNDER;
+            wide = Math.max(wide, width);
         }
-        x += Math.max(...column.map((id) => sizeOf(id).width)) + 70;
+        if (wide) x += wide + BESIDE;
     }
 }
 
@@ -944,8 +946,9 @@ export function addNodeLines(
     sets: ReadonlyMap<string, number> = new Map(),
     reserved: ReadonlySet<string> = new Set(),
     texts: ReadonlyMap<string, string> = new Map(),
+    called = kind,
 ): { id: string; lines: string[] } {
-    const id = freeId(model, kind, reserved);
+    const id = freeId(model, called, reserved);
     const spec = model.kinds.get(kind);
     const words = [
         ...[...startSets(kind, sets)].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`),

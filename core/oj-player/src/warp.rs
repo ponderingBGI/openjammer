@@ -1,10 +1,9 @@
 //! A sound heard in time with a beat that is not its own: a clip of the song
 //! that follows its tempo.
 
-use crate::deck::Voice;
-use crate::read::{Kernel, GO};
-use crate::stretch::Search;
-use crate::Song;
+use crate::read::Kernel;
+use crate::stretch::{Reader, GO};
+use crate::{search, Search, Song};
 
 /// What any number of [`Warp`]s are read with: made once, for its tables
 /// and its room are large.
@@ -23,22 +22,22 @@ impl Default for Stretcher {
     fn default() -> Stretcher {
         Stretcher {
             kernel: Kernel::new(),
-            search: Search::new(),
+            search: search(),
         }
     }
 }
 
 /// Where a sound is that keeps its key while it is played faster or slower.
 #[derive(Debug, Clone, Copy)]
-pub struct Warp(Voice);
+pub struct Warp(Reader);
 
 impl Warp {
     /// The sound from its frame `goal` on, heard at `rate` frames a second: on
     /// its own frames where it has as many, so that they are given as they are.
     pub fn new(song: &Song, goal: f64, rate: f64) -> Warp {
-        let mut voice = Voice::new([0; 32], goal);
-        voice.put(goal, song.rate() / rate);
-        Warp(voice)
+        let mut reader = Reader::new(goal);
+        reader.put(goal, song.rate() / rate);
+        Warp(reader)
     }
 
     /// Fill `out` with what is heard next, `rate` frames a second: the sound
@@ -61,8 +60,7 @@ impl Warp {
             while done < out.len() {
                 let run = (out.len() - done).min(self.0.spliced());
                 let out = &mut out[done..done + run];
-                out.fill([0.0; 2]);
-                self.0.make(song, &mut with.kernel, rate, out);
+                self.make(with, song, rate, out);
                 self.0.goal += self.0.moves * run as f64;
                 done += run;
             }
@@ -75,8 +73,15 @@ impl Warp {
     pub fn next(&self, with: &mut Stretcher, song: &Song, rate: f64) -> [f32; 2] {
         let (mut on, mut out) = (*self, [[0.0; 2]]);
         on.0.spliced();
-        on.0.make(song, &mut with.kernel, rate, &mut out);
+        on.make(with, song, rate, &mut out);
         out[0]
+    }
+
+    fn make(&mut self, with: &mut Stretcher, song: &Song, rate: f64, out: &mut [[f32; 2]]) {
+        let kernel = &mut with.kernel;
+        self.0.make(rate, out, |at, pace, out| {
+            kernel.read(song, false, at, pace, out)
+        });
     }
 
     fn aim(&mut self, song: &Song, rate: f64, moves: f64) {

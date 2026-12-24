@@ -83,7 +83,7 @@ describe('what is played inside a clip', () => {
     /** A session that only says what is played. */
     let say: (line: string) => void = () => undefined;
     const session = {
-        patch: docFromLines(['node keys keys.in', 'node bass audio.poly']),
+        patch: docFromLines(['node keys keys.in', 'node bass audio.poly', 'wire keys.notes -> bass.notes']),
         on: (event: string, hear: (line: string) => void) => { if (event === 'noted') say = hear; return () => undefined; },
     } as unknown as CoreSession;
     const play = (key: number) => act(() => { say(`note keys on ${key} 0.8`); say(`note keys off ${key}`); });

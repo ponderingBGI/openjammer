@@ -236,6 +236,15 @@ impl CoreState {
         Ok(patch.display().to_string())
     }
 
+    /// Serve a patch, or only name it: with `serve` false the page has the
+    /// engine that runs go on to it (`next`), so that what plays is not cut.
+    fn found(&self, patch: PathBuf, serve: bool) -> Result<String, String> {
+        if serve {
+            return self.switch(patch);
+        }
+        Ok(patch.display().to_string())
+    }
+
     fn restart(&self, safe: bool) -> Result<(), String> {
         if let Some(supervisor) = self.supervisor().as_ref() {
             if safe {
@@ -264,8 +273,9 @@ fn remember_served(file: Option<&Path>, status: &EngineStatus) {
     }
 }
 
-/// How many projects File ▸ Recent Projects lists.
-const RECENT: usize = 10;
+/// How many projects have a sheet among the songs: more than a person makes in
+/// years, for one that fell off the list could be found by its folder only.
+const RECENT: usize = 200;
 
 /// The list of recent projects lives beside the file that remembers the last.
 fn recent_file(last: &Path) -> PathBuf {
@@ -275,22 +285,40 @@ fn recent_file(last: &Path) -> PathBuf {
 /// The projects served lately, the last first: one patch a line, those that
 /// are still there.
 fn recent(file: &Path) -> Vec<PathBuf> {
+    let mut there = remembered(file);
+    there.retain(|patch| patch.is_file());
+    there
+}
+
+/// The same with those whose drive is not plugged in: they are among the songs
+/// again when it is.
+fn remembered(file: &Path) -> Vec<PathBuf> {
     let text = std::fs::read_to_string(file).unwrap_or_default();
     let mut seen = Vec::<PathBuf>::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let patch = PathBuf::from(line);
-        if patch.is_file() && !seen.contains(&patch) {
+        if (patch.is_file() || drive_is_away(&patch)) && !seen.contains(&patch) {
             seen.push(patch);
         }
     }
     seen
 }
 
+/// Whether nothing is where the project's folder lay: a drive that is out
+/// leaves no folder, or an empty one. Beside a project that was deleted or
+/// moved there is something still.
+fn drive_is_away(patch: &Path) -> bool {
+    let Some(beside) = patch.parent().and_then(Path::parent) else {
+        return false;
+    };
+    std::fs::read_dir(beside).map_or(true, |mut entries| entries.next().is_none())
+}
+
 fn remember_recent(file: &Path, patch: &Path) {
     let mut list = vec![patch.to_path_buf()];
-    list.extend(recent(file).into_iter().filter(|p| p != patch));
+    list.extend(remembered(file).into_iter().filter(|p| p != patch));
     list.truncate(RECENT);
-    if recent(file) == list {
+    if remembered(file) == list {
         return;
     }
     let text: Vec<String> = list.iter().map(|p| p.display().to_string()).collect();
@@ -753,7 +781,33 @@ pub struct RecentProject {
     pub patch: String,
 }
 
-/// What the File menu shows of projects: the recent ones and the default one.
+/// A project as it is kept, for the page to draw it without serving it.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct Kept {
+    pub patch: String,
+    /// Where the cards stand, and the song: empty for a project without.
+    pub layout: String,
+    pub song: String,
+}
+
+impl Kept {
+    /// The patch, with what lies beside it under its name.
+    fn read(patch: &Path) -> Result<Kept, String> {
+        let beside = |ending: &str| {
+            let mut name = patch.as_os_str().to_owned();
+            name.push(ending);
+            std::fs::read_to_string(name).unwrap_or_default()
+        };
+        Ok(Kept {
+            patch: std::fs::read_to_string(patch)
+                .map_err(|e| format!("cannot read {}: {e}", patch.display()))?,
+            layout: beside(".layout"),
+            song: beside(".song"),
+        })
+    }
+}
+
+/// What the page shows of projects: the recent ones and the default one.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Projects {
     /// The projects served lately, the last first.
@@ -790,14 +844,19 @@ impl CoreState {
         }
     }
 
-    /// Serve a project from the recent list again; a path the app did not
+    /// The patch of a project of the recent list; a path the app did not
     /// list is refused, so the page never names a file of its own.
-    fn open_recent(&self, patch: &str) -> Result<String, String> {
+    fn listed(&self, patch: &str) -> Result<PathBuf, String> {
         let asked = PathBuf::from(patch);
         if !self.recent().contains(&asked) {
             return Err(format!("{patch} is not among the recent projects"));
         }
-        self.switch(locate::patch_in(&asked, false)?)
+        locate::patch_in(&asked, false)
+    }
+
+    /// Serve a project from the recent list again.
+    fn open_recent(&self, patch: &str) -> Result<String, String> {
+        self.switch(self.listed(patch)?)
     }
 
     /// The patch served now, if any.
@@ -814,7 +873,7 @@ impl CoreState {
     }
 }
 
-/// The projects File ▸ Recent Projects lists, and the default project.
+/// The projects among the songs, and the default project.
 #[tauri::command]
 pub fn core_projects(state: tauri::State<'_, CoreState>) -> Projects {
     state.projects()
@@ -829,16 +888,30 @@ pub fn core_open_recent(
     state.open_recent(&patch)
 }
 
+/// The files of a project from the recent list, to draw it.
+#[tauri::command]
+pub fn core_look(state: tauri::State<'_, CoreState>, patch: String) -> Result<Kept, String> {
+    Kept::read(&state.listed(&patch)?)
+}
+
+/// The files a starter set makes a project of.
+#[tauri::command]
+pub fn core_look_at_starter(starter: String) -> Result<Kept, String> {
+    starters::look(&starter)
+}
+
 /// Make a new project, plain (`song`) or of a starter set, in
-/// `<Documents>/OpenJammer`, and serve it.
+/// `<Documents>/OpenJammer`, and serve it, or only name it
+/// ([`CoreState::found`]).
 #[tauri::command]
 pub fn core_new_starter(
     state: tauri::State<'_, CoreState>,
     starter: String,
+    serve: bool,
 ) -> Result<String, String> {
     let projects = locate::default_project(&state.documents);
     let projects = projects.parent().unwrap_or(&state.documents);
-    state.switch(starters::make(&starter, projects)?)
+    state.found(starters::make(&starter, projects)?, serve)
 }
 
 /// Copy the served project into a new folder inside one the person picks in
@@ -1513,60 +1586,42 @@ pub async fn core_rust_remove(app: tauri::AppHandle) -> Result<rust::RustSaid, S
         .map_err(|e| e.to_string())?
 }
 
-/// Which project to serve next, as the page asks for it.
-#[derive(Debug, Clone, Copy, serde::Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProjectChoice {
-    /// A folder the person picks that holds a patch.
-    Open,
-    /// The default project, `<Documents>/OpenJammer/Untitled`.
-    Default,
-}
-
-/// Serve another project. Open asks the person for a folder in the system's
-/// chooser; the answer is the patch now served, or `None` when the
-/// person cancelled. The page reloads on the `core-engine` event that names
-/// the new patch.
+/// Serve another project: the person picks its folder in the system's
+/// chooser. The answer is its patch, served now or only named
+/// ([`CoreState::found`]), or `None` when they cancelled. The page reloads on
+/// the `core-engine` event that names the new patch.
 #[tauri::command]
-pub async fn core_project(
-    app: tauri::AppHandle,
-    choice: ProjectChoice,
-) -> Result<Option<String>, String> {
+pub async fn core_project(app: tauri::AppHandle, serve: bool) -> Result<Option<String>, String> {
     let documents = app
         .try_state::<CoreState>()
         .ok_or("the app is still starting")?
         .documents
         .clone();
-    let folder = match choice {
-        ProjectChoice::Default => Some(locate::default_project(&documents)),
-        ProjectChoice::Open => {
-            let ask = app.clone();
-            let start = locate::default_project(&documents)
-                .parent()
-                .map(Path::to_path_buf)
-                .filter(|dir| dir.is_dir())
-                .unwrap_or(documents);
-            tauri::async_runtime::spawn_blocking(move || {
-                use tauri_plugin_dialog::DialogExt;
-                ask.dialog()
-                    .file()
-                    .set_title("Open a project folder")
-                    .set_directory(start)
-                    .blocking_pick_folder()
-                    .and_then(|picked| picked.into_path().ok())
-            })
-            .await
-            .map_err(|e| e.to_string())?
-        }
-    };
+    let start = locate::default_project(&documents)
+        .parent()
+        .map(Path::to_path_buf)
+        .filter(|dir| dir.is_dir())
+        .unwrap_or(documents);
+    let ask = app.clone();
+    let folder = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        ask.dialog()
+            .file()
+            .set_title("Open a project folder")
+            .set_directory(start)
+            .blocking_pick_folder()
+            .and_then(|picked| picked.into_path().ok())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     let Some(folder) = folder else {
         return Ok(None);
     };
-    let patch = locate::patch_in(&folder, choice != ProjectChoice::Open)?;
+    let patch = locate::patch_in(&folder, false)?;
     let state = app
         .try_state::<CoreState>()
         .ok_or("the app is still starting")?;
-    state.switch(patch).map(Some)
+    state.found(patch, serve).map(Some)
 }
 
 #[cfg(test)]
@@ -1996,7 +2051,7 @@ mod tests {
     fn recent_projects_are_the_last_first_and_only_those_still_there() {
         let dir = process::tests::scratch("recent");
         let file = dir.join("config/core-recent-projects");
-        let patches: Vec<PathBuf> = (0..12)
+        let patches: Vec<PathBuf> = (0..RECENT + 2)
             .map(|n| a_patch(&dir, &format!("p{n}"), ""))
             .collect();
         for patch in &patches {
@@ -2007,11 +2062,39 @@ mod tests {
         let listed = recent(&file);
         assert_eq!(listed.len(), RECENT);
         assert_eq!(listed[0], patches[5]);
-        assert_eq!(listed[1], patches[11]);
+        assert_eq!(listed[1], patches[RECENT + 1]);
         assert_eq!(listed.iter().filter(|p| **p == patches[5]).count(), 1);
         // One deleted since is not listed.
-        std::fs::remove_file(&patches[11]).unwrap();
-        assert!(!recent(&file).contains(&patches[11]));
+        std::fs::remove_file(&patches[RECENT + 1]).unwrap();
+        assert!(!recent(&file).contains(&patches[RECENT + 1]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_project_on_a_drive_that_is_out_is_there_again_with_it() {
+        let dir = process::tests::scratch("drive");
+        let file = dir.join("config/core-recent-projects");
+        let drive = dir.join("drive");
+        let [away, gone, here] = [
+            a_patch(&drive, "away", ""),
+            a_patch(&dir, "gone", ""),
+            a_patch(&dir, "here", ""),
+        ];
+        for patch in [&away, &gone] {
+            remember_recent(&file, patch);
+        }
+        std::fs::rename(&drive, dir.join("in a pocket")).unwrap();
+        std::fs::remove_dir_all(gone.parent().unwrap()).unwrap();
+        // Another is served meanwhile, and the list written again. Where a drive
+        // is always put in the same place, that is empty without it.
+        remember_recent(&file, &here);
+        assert_eq!(recent(&file), std::slice::from_ref(&here));
+        std::fs::create_dir(&drive).unwrap();
+        remember_recent(&file, &here);
+        assert_eq!(remembered(&file), [here.clone(), away.clone()]);
+        std::fs::remove_dir(&drive).unwrap();
+        std::fs::rename(dir.join("in a pocket"), &drive).unwrap();
+        assert_eq!(recent(&file), [here, away]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2045,6 +2128,9 @@ mod tests {
             dir.join("Documents/OpenJammer/Untitled/Untitled.oj")
         );
         assert!(state.open_recent("/etc/passwd").is_err());
+        assert!(state.listed("/etc/passwd").is_err());
+        let look = Kept::read(&state.listed(&first.display().to_string()).unwrap()).unwrap();
+        assert_eq!(look.patch, std::fs::read_to_string(&first).unwrap());
         assert_eq!(
             state.open_recent(&first.display().to_string()),
             Ok(first.display().to_string())
@@ -2327,14 +2413,5 @@ mod tests {
         assert_eq!(starts(), 2, "not started again once the take ended");
         state.stop();
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn the_page_names_its_choice_in_kebab_case() {
-        let open: ProjectChoice = serde_json::from_str("\"open\"").unwrap();
-        assert_eq!(open, ProjectChoice::Open);
-        let default: ProjectChoice = serde_json::from_str("\"default\"").unwrap();
-        assert_eq!(default, ProjectChoice::Default);
-        assert!(serde_json::from_str::<ProjectChoice>("\"/etc/passwd\"").is_err());
     }
 }

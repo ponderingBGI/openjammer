@@ -4,8 +4,9 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { loadLibrary, useDevices } from '../../midi/deviceStore';
 import shipped from './fixtures/kinds';
 import { goesOnAWire } from '../kindActions';
-import { jointsOf, patchAfter } from '../joins';
-import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce } from '../playsAtOnce';
+import { planEdit } from '../../ai/ask/patchText';
+import { jointsOf, patchAfter, wiresInto } from '../joins';
+import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce, playsOnCanvas } from '../playsAtOnce';
 import { padHasJob } from '../drumPads';
 import { handLines } from '../keyboardInHand';
 import { againLines, emptyOverlay, takeCopy } from '../projection';
@@ -176,7 +177,10 @@ describe('an instrument', () => {
         expect(add('audio.drums', ['node out audio.out'])).toEqual(['node drums audio.drums', 'wire drums.audio -> out.audio']);
     });
 
-    it('stays loose when nothing plays it', () => expect(add('audio.string', ['node out audio.out'])).toBeNull());
+    it('is heard before a keyboard comes, and stays loose where there are two and none of them plays', () => {
+        expect(add('audio.string', ['node out audio.out'])).toEqual(['node string audio.string', 'wire string.audio -> out.audio']);
+        expect(add('audio.string', ['node out audio.out', 'node keys keys.in', 'node pads midi.in'])).toBeNull();
+    });
 });
 
 it('a plugin is what it says it is, whatever else it takes in', () => {
@@ -187,8 +191,8 @@ it('a plugin is what it says it is, whatever else it takes in', () => {
     expect(add('clap.surge')).toEqual(['node surge clap.surge', 'unwire voice.notes', 'wire keys.notes -> surge.notes', 'wire surge.audio -> out.audio']);
     expect(add('clap.vocoder')).toEqual(['node vocoder clap.vocoder', 'wire voice.audio -> vocoder.audio', 'wire vocoder.audio -> out.audio']);
     // A keyboard that brought a synth when it was plugged into an empty project is taken over from it whole.
-    const plugged = ['node box midi.in name="Box"', 'node synth audio.poly', 'node out audio.out', 'wire box.notes -> synth.notes', 'wire box.bend -> synth.bend', 'wire box.f1 -> synth.level', 'wire synth.audio -> out.audio'];
-    expect(add('clap.surge', plugged)).toEqual(['node surge clap.surge', 'unwire synth.notes', 'unwire synth.bend', 'unwire synth.level', 'wire box.notes -> surge.notes', 'wire surge.audio -> out.audio']);
+    const plugged = ['node box midi.in name="Box"', 'node synth audio.poly', 'node out audio.out', 'wire box.notes -> synth.notes', 'wire box.bend -> synth.bend', 'wire synth.audio -> out.audio'];
+    expect(add('clap.surge', plugged)).toEqual(['node surge clap.surge', 'unwire synth.notes', 'unwire synth.bend', 'wire box.notes -> surge.notes', 'wire surge.audio -> out.audio']);
     expect(['clap.surge', 'clap.vocoder'].map((id) => goesOnAWire(KINDS.get(id)!))).toEqual([false, true]);
 });
 
@@ -350,6 +354,66 @@ describe('a copy', () => {
     it('of what nobody hears is heard by nobody', () => {
         expect(copied(['node voice audio.voice', 'node out audio.out'], 'voice')).toEqual([]);
         expect(copied(START, 'keys')).toEqual([]);
+    });
+});
+
+describe('a canvas somebody emptied', () => {
+    const onto = (kind: string, patch: string[], beside?: string) => playsOnCanvas({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) }, new Set(), kind, undefined, beside);
+
+    it('gets a speaker with its first sound', () => {
+        expect(onto('audio.drums', [])).toEqual(['node drums audio.drums', 'node out audio.out', 'wire drums.audio -> out.audio']);
+        expect(onto('audio.string', ['node keys keys.in'])).toEqual(['node string audio.string', 'node out audio.out', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal', 'wire string.audio -> out.audio']);
+        expect(onto('audio.sample', [])).toEqual(['node sample audio.sample', 'node out audio.out', 'wire sample.audio -> out.audio']);
+    });
+
+    it('has a Decks take what goes on by itself as its first row, and be heard where nothing does', () => {
+        const beat = ['node beat note.steps', 'node kit instrument.drum-machine', 'node out audio.out', 'wire beat.notes -> kit.notes', 'wire kit.audio -> out.audio'];
+        expect(onto('audio.decks', beat)).toEqual(['node decks audio.decks', 'wire kit.audio -> decks.in1', 'wire decks.audio -> out.audio']);
+        expect(onto('audio.decks', ['node song audio.player', 'node out audio.out', 'wire song.audio -> out.audio'])).toEqual(['node decks audio.decks', 'wire song.audio -> decks.in1', 'wire decks.audio -> out.audio']);
+        expect(onto('audio.decks', [])).toEqual(['node decks audio.decks', 'node out audio.out', 'wire decks.audio -> out.audio']);
+    });
+
+    it('has a Decks leave what is played by hand beside it, where no song that comes in makes it silent', () => {
+        const heard = (patch: string[], beside?: string, song: string[] = []) => {
+            const model = { kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]), song: docFromLines(song) };
+            const plan = planEdit(model, new Set(), playsOnCanvas(model, new Set(), 'audio.decks', undefined, beside)!.join('\n'), { placeOf: () => ({ x: 0, y: 0 }) });
+            if ('refused' in plan) throw new Error(plan.refused);
+            const after = patchAfter(model.patch, plan.lines);
+            const at = (input: string) => wiresInto(after, input).map(({ from }) => from).sort();
+            return { speaker: at('out.audio'), row: at('decks.in1') };
+        };
+        expect(heard(START)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: [] });
+        expect(heard(START, 'voice')).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: [] });
+        // Also where its notes are kept on a track.
+        const kept = [...START.slice(0, 3), 'node lead timeline.track', 'wire keys.notes -> lead.input', 'wire lead.notes -> voice.notes', 'wire voice.audio -> out.audio'];
+        expect(heard(kept)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: [] });
+        const clip = ['node song song ppq=960', 'node lead track', 'node c clip track="lead" at=0 len=3840'];
+        expect(heard(kept, undefined, clip)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: [] });
+        // A clip on a track that no hand plays into gives way to a song as a beat does.
+        expect(heard(kept.filter((line) => !line.endsWith('lead.input')), undefined, clip)).toEqual({ speaker: ['decks.audio'], row: ['voice.audio'] });
+        // With a beat, only that is what the next song comes after.
+        const both = [...START.slice(0, 4), 'node beat note.steps', 'node kit instrument.drum-machine', 'wire beat.notes -> kit.notes', 'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire kit.audio -> mix.b', 'wire mix.audio -> out.audio'];
+        expect(heard(both)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: ['kit.audio'] });
+    });
+
+    it('gets none with what is loose or makes no sound, nor a second one', () => {
+        for (const kind of ['audio.sine', 'audio.in', 'keys.in', 'audio.reverb']) expect(onto(kind, []), kind).toBeNull();
+        expect(onto('audio.drums', START)).toEqual(add('audio.drums'));
+        // The metronome's own speaker is no card.
+        expect(onto('audio.drums', ['node transport ctl.transport', 'node click audio.click', 'node ticks audio.out mute=1', 'wire click.audio -> ticks.audio'])).toContain('node out audio.out');
+    });
+
+    it('has its keyboard play the instrument that is there, unless something does already', () => {
+        expect(onto('keys.in', ['node string audio.string', 'node out audio.out'])).toEqual(['node in keys.in', 'wire in.notes -> string.notes', 'wire in.sustain -> string.pedal']);
+        expect(onto('keys.in', ['node one audio.string', 'node two audio.string'])).toBeNull();
+        expect(onto('keys.in', ['node one audio.string', 'node two audio.string'], 'two')).toEqual(['node in keys.in', 'wire in.notes -> two.notes', 'wire in.sustain -> two.pedal']);
+        expect(onto('keys.in', START)).toBeNull();
+    });
+
+    it('has its speaker hear what is there, and neither a microphone nor a tone', () => {
+        const there = ['node string audio.string', 'node room audio.reverb', 'node kit audio.drums', 'node mic audio.in', 'node tone audio.sine', 'node echo audio.delay', 'wire string.audio -> room.audio', 'wire mic.audio -> echo.audio'];
+        expect(onto('audio.out', there)).toEqual(['node out audio.out', 'wire room.audio -> out.audio', 'wire kit.audio -> out.audio']);
+        expect(onto('audio.out', START)).toBeNull();
     });
 });
 

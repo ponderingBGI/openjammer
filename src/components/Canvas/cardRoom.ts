@@ -12,6 +12,10 @@ import { whenLetGo } from './pressed';
 
 /** As long as a card takes to unfold (`--motion-unfold`), and a frame or two. */
 const UNFOLDING_MS = 320;
+/** How long a card that is still growing then is followed: a slow computer begins late to draw it. */
+const FOLLOWED_MS = 2000;
+/** This long as large as it was, it has stopped growing. */
+const SETTLED_MS = 80;
 const CLEAR = 16;
 /** How far it steps back at most: past that the card could not be read. */
 const LEAST = 0.6;
@@ -129,11 +133,14 @@ function spread(): void {
 function follow(nodeId: string | null, view: (card: HTMLElement, from: View) => View): void {
     stay();
     cancelAnimationFrame(frame);
-    const start = performance.now();
+    let start: number | undefined;
+    let size = { width: 0, height: 0 };
+    let grew = 0;
     const during = prefersReducedMotion() ? 0 : UNFOLDING_MS;
     let from = viewNow();
     const step = (now: number) => {
         frame = 0;
+        start ??= now;
         const canvas = useCanvasStore.getState();
         // A hand has moved the canvas since: it stays where it was put.
         if (mine && (canvas.pan !== mine.pan || canvas.zoom !== mine.zoom)) {
@@ -144,13 +151,17 @@ function follow(nodeId: string | null, view: (card: HTMLElement, from: View) => 
         if (card && !home) home = mine = viewNow();
         if (!home) return;
         const to = card ? view(card, home) : home;
+        // In canvas units, which no view changes.
+        const box = card?.getBoundingClientRect();
+        const is = box ? { width: box.width / canvas.zoom, height: box.height / canvas.zoom } : size;
+        if (Math.abs(is.width - size.width) > 0.5 || Math.abs(is.height - size.height) > 0.5) [grew, size] = [now, is];
         const part = during ? 1 - Math.max(0, 1 - (now - start) / during) ** 3 : 1;
         const along = (a: number, b: number) => a + (b - a) * part;
         if (to.zoom !== canvas.zoom || to.pan.x !== canvas.pan.x || to.pan.y !== canvas.pan.y) {
             useCanvasStore.setState({ zoom: along(from.zoom, to.zoom), pan: { x: along(from.pan.x, to.pan.x), y: along(from.pan.y, to.pan.y) } });
             mine = viewNow();
         }
-        if (now - start < during) frame = requestAnimationFrame(step);
+        if (now - start < during || (now - grew < SETTLED_MS && now - start < FOLLOWED_MS)) frame = requestAnimationFrame(step);
         else if (!card) home = mine = null;
     };
     frame = requestAnimationFrame(step);

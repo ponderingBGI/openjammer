@@ -427,8 +427,9 @@ jobs:
     # standard runner — `-large`/`-xlarge` macOS runners BILL even on public repos.
     if: needs.quick.outputs.native == 'true'
     runs-on: macos-26-intel
-    timeout-minutes: 20
-    steps:
+    # It takes 1 to 7. Of 53 Macs in one night two froze and never ended.
+    timeout-minutes: 12
+    steps: &macos-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-core
       - name: Build the engine and render the same sound twice (device-free)
@@ -440,13 +441,24 @@ jobs:
         working-directory: core
         run: cargo test -p oj-link --features link
 
+  macos-again:
+    name: macOS again, on another machine
+    # Only when the first Mac froze: a job stopped at its time limit is
+    # "cancelled". A check that failed is not tried again. `!cancelled()`: not
+    # when the whole run was stopped by a newer push.
+    needs: macos-native
+    if: ${{ !cancelled() && needs.macos-native.result == 'cancelled' }}
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps: *macos-steps
+
   gate:
     name: Merge gate
     # The SINGLE required check. It waits in `needs`, which holds no machine: a
     # job that watched the others kept one busy for as long as they ran, and
     # GitHub gives this repository only so many. `always()`, because a skipped
     # required check would count as passed.
-    needs: [quick, core, app-core, desktop, shell, windows-native, arm64-native, macos-native]
+    needs: [quick, core, app-core, desktop, shell, windows-native, arm64-native, macos-native, macos-again]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

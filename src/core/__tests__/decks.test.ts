@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds';
-import { bringing, follows, glideTo, isKept, onRows, playersIn, rowOf, tempoFor, type DecksSaid, lengthAt, namesRow, SHOWN } from '../decks';
+import { bringing, follows, glideTo, isKept, onRows, playersIn, rowOf, tempoFor, tracksToCome, type DecksSaid, lengthAt, namesRow, SHOWN } from '../decks';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
@@ -33,6 +33,19 @@ describe('the first song after a beat', () => {
                 'set song.start 3',
             ],
         });
+    });
+
+    it('leaves hands beside it also where they play on a track, whose clock runs, until the track plays by itself', () => {
+        const track = [...mixed.filter((line) => line !== 'wire keys.notes -> synth.notes'), 'node t timeline.track', 'wire clock.beat -> t.clock', 'wire keys.notes -> t.input', 'wire t.notes -> synth.notes'];
+        const into = (sounding: string[]) => plan(track, 'song', { sounding })!.lines.filter((line) => line.endsWith('in1'));
+        expect(into([])).toEqual(['wire kit.audio -> decks.in1']);
+        expect(into(['t'])).toEqual(['wire kit.audio -> decks.in1', 'wire synth.audio -> decks.in1']);
+        // A sample that the clock strikes goes on without a hand.
+        const struck = ['node clock ctl.transport', 'node hit audio.sample', 'wire clock.beat -> hit.play', 'node song audio.player song=x', 'node m audio.mix', 'node out audio.out', 'wire hit.audio -> m.a', 'wire song.audio -> m.b', 'wire m.audio -> out.audio'];
+        expect(plan(struck)!.lines).toContain('wire hit.audio -> decks.in1');
+        // A phrase in bar 2 is over in bar 3, and comes again only where the song goes round.
+        const song = docFromLines(['node song song ppq=960', 'node t track', 'node c clip track="t" at=3840 len=3840']);
+        expect([tracksToCome(song, 0, false), tracksToCome(song, 7, false), tracksToCome(song, 8, false), tracksToCome(song, 8, true)]).toEqual([['t'], ['t'], [], ['t']]);
     });
 
     it('puts it before what is done to all of the sound', () => {
