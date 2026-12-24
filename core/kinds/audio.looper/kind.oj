@@ -39,6 +39,7 @@ out audio    stream formats=as:audio fail=bypass
 out state    value
 out layers   value
 out kept     value
+out old      value
 out position value
 out loop     value unit=s
 out level    value
