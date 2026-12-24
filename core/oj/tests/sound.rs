@@ -1055,6 +1055,9 @@ fn a_gate_records_while_it_is_open_and_a_take_stops_at_its_longest() {
     // the render, where it is ended.
     render("node mic audio.in\nnode rec audio.recorder gate=1\nnode out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\n");
     assert_eq!(take(1), input);
+    // With no wire it records what the speaker plays, whatever its volume is.
+    render("node mic audio.in\nnode rec audio.recorder gate=1\nnode out audio.out volume=0.2\nwire mic.audio -> out.audio\n");
+    assert_eq!(take(1), input);
     // At most `seconds`: the take ends there, and a gate still open does
     // not start another.
     let said = render("node mic audio.in\nnode rec audio.recorder gate=1 seconds=0.25\nnode out audio.out\nwire mic.audio -> rec.audio\nwire mic.audio -> out.audio\n");

@@ -1159,8 +1159,9 @@ struct Service {
     /// that is being made, once it is.
     with_edit: Option<(Option<u64>, String)>,
     /// The sounds that plugins are to load once they have the state the patch
-    /// names, by node: the client that asked, and each its file and key.
-    to_load: BTreeMap<String, (u64, [String; 2])>,
+    /// names, and what was picked in them before is named, by node: the client
+    /// that asked and when, and each its file and key.
+    to_load: BTreeMap<String, (u64, Instant, [String; 2])>,
     /// What the editors gave the parameters of nodes inside groups, not set
     /// there yet, and when each node was last given one.
     inner_values: HashMap<String, (Instant, BTreeMap<crate::plugins::Param, f32>)>,
@@ -2888,6 +2889,10 @@ const EDIT_EVERY: Duration = Duration::from_millis(100);
 /// this long.
 const EDIT_SETTLES: Duration = Duration::from_millis(500);
 
+/// How long a sound waits at most for what the pick before it left to be
+/// named, so that each is a step of its own.
+const LEFT_PATIENCE: Duration = Duration::from_millis(400);
+
 impl Service {
     /// Make what the plugins' editors did into ops: one `set` for each
     /// parameter that changed, at most every [`EDIT_EVERY`], all in one
@@ -3391,7 +3396,8 @@ impl Service {
     fn load_sound(&mut self, client: u64, node: &str, file: &str, key: &str) -> Result<(), String> {
         self.stage.player.sandbox.plugins.running(node)?;
         let sound = [file, key].map(String::from);
-        self.to_load.insert(node.to_string(), (client, sound));
+        let asked = (client, Instant::now(), sound);
+        self.to_load.insert(node.to_string(), asked);
         self.load_sounds(Some(node))
     }
 
@@ -3399,10 +3405,10 @@ impl Service {
     /// all.
     fn load_sounds(&mut self, only: Option<&str>) -> Result<(), String> {
         let mut result = Ok(());
-        for (node, (client, [file, key])) in std::mem::take(&mut self.to_load) {
+        for (node, (client, since, [file, key])) in std::mem::take(&mut self.to_load) {
             let running = self.stage.player.sandbox.plugins.running(&node).is_ok();
             if only.is_some_and(|only| only != node) || (running && !self.has_its_state(&node)) {
-                self.to_load.insert(node, (client, [file, key]));
+                self.to_load.insert(node, (client, since, [file, key]));
                 continue;
             }
             // What the sound before it moved is part of that one.
@@ -3410,6 +3416,11 @@ impl Service {
                 e.let_go |= *of == node && e.sound.is_some() && !e.held;
             }
             self.finish_edits(Instant::now());
+            // A step of its own goes back to what that one left.
+            if running && since.elapsed() < LEFT_PATIENCE && self.unkept.leaves(&node) {
+                self.to_load.insert(node, (client, since, [file, key]));
+                continue;
+            }
             let mut ask = || {
                 self.ask_before(&node);
                 let plugins = &mut self.stage.player.sandbox.plugins;
@@ -4943,10 +4954,7 @@ impl Service {
                 _ => {}
             }
         }
-        if matches!(
-            play,
-            Play::On(..) | Play::Off(..) | Play::Control(_, 64, _) | Play::Release
-        ) {
+        if play.is_told() {
             // The row goes with the note, so another canvas lights that row.
             let row = match (row, play) {
                 (1.., Play::On(..) | Play::Off(..)) => format!(" row={row}"),

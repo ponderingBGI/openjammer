@@ -1,0 +1,22 @@
+.lamps {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    width: 100%;
+}
+
+.lamps__row {
+    position: relative;
+    display: grid;
+    min-height: 84px;
+    align-items: center;
+}
+
+/* What goes into the light is on its left edge. */
+.lamps__input {
+    position: absolute;
+    top: 50%;
+    left: -23px;
+    transform: translateY(-50%);
+    z-index: 1;
+}

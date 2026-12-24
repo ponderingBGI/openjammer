@@ -5,6 +5,7 @@
  */
 
 import type { CoreGraphBinding } from '../../core/coreGraph';
+import { setKeysMode, useCoreKeys } from '../../core/coreKeys';
 import { CORE_SONG_LACKS } from '../../core/coreSongNotes';
 import { coreTrackParams, laneTrouble } from '../../core/coreAutomation';
 import { whyNoTrack } from '../../core/coreSong';
@@ -12,6 +13,7 @@ import { songEditsSent } from '../../core/coreSongQueue';
 import { firstTransport } from '../../core/coreTransport';
 import { patchAfter } from '../../core/joins';
 import { freeId } from '../../core/projection';
+import { KEYS_KIND } from '../../core/keysModes';
 import { sendLines, sendsOf } from '../../core/sends';
 import { effectOf } from '../../core/passes';
 import type { CoreDoc, Kind } from '../../core/protocol';
@@ -203,7 +205,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };
     });
     if (!written.ok || 'refused' in plan) return written;
-    const { then, click, sends, moves } = plan as PlannedMusic;
+    const { then, click, keys, sends, moves } = plan as PlannedMusic;
     if (then && 'play' in then) {
         if (then.play && then.from !== undefined) store.seek(then.from);
         if (then.play) playSong();
@@ -221,17 +223,28 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
     let refused = await songEditsSent();
     if (!refused.length && (sends.length || moves.length)) refused = await writeSends(binding, sends, moves, label);
     if (!refused.length && click !== undefined) store.setClick(click);
+    if (!refused.length && keys && !(await switchKeys(keys))) refused = [`there is no keyboard to switch on: add one, node keys ${KEYS_KIND}`];
     if (!refused.length && then && 'record' in then) {
         const armed = store.armTrack(then.record, true);
         refused = armed.ok ? await songEditsSent() : [armed.message ?? 'the track could not be armed'];
         if (!refused.length) {
             store.setCountIn(then.countIn);
-            await store.record();
+            if (then.from !== undefined) store.seek(then.from);
+            if (!then.ready) await store.record();
             const { recordError } = useArrangementStore.getState();
             if (recordError) refused = [recordError];
         }
     }
     return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : { ...written, summary: [written.summary, when].filter(Boolean).join(' '), tracks: (plan as PlannedMusic).tracks };
+}
+
+/** The keys of the computer play a keyboard, or are shortcuts again. One that came with this edit has its number in a moment. */
+async function switchKeys({ on, node }: NonNullable<PlannedMusic['keys']>): Promise<boolean> {
+    const number = () => { const { modes } = useCoreKeys.getState(); return node === undefined ? [...modes.values()][0] : modes.get(node); };
+    for (let tries = 20; on && tries && number() === undefined; tries--) await new Promise((later) => setTimeout(later, 50));
+    const mode = on ? number() : 1;
+    if (mode !== undefined) setKeysMode(mode);
+    return mode !== undefined;
 }
 
 /** Let as much of each track go to the effect it shares as was said, and the song move what it is to move. What was refused. */

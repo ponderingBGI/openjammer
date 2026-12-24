@@ -24,6 +24,7 @@ import { useBindingSet } from '../../keymap/useKeymap';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { pressSpace } from '../../core/toggleTransport';
+import { useExportPress } from '../Export/useExportPress';
 import { askDesktopProjectOrSay } from '../Shell/newProjectDialog';
 import { useThrownProjects } from '../Shell/otherProjects';
 import { Shake } from '../Canvas/shake';
@@ -99,6 +100,7 @@ function Sheet({ song, width, height, view, go, held, hand }: {
     const [look, setLook] = useState<SongLook | null>(null);
     const sheet = useRef<HTMLButtonElement>(null);
     const near = useNear(sheet);
+    const waits = useSetList((state) => (state.pressed?.id === song.id ? state.waits : null));
     useTakesOver(sheet);
     const at = song.look && ('project' in song.look ? song.look.project : song.look.example);
     useEffect(() => {
@@ -122,9 +124,29 @@ function Sheet({ song, width, height, view, go, held, hand }: {
             onClick={(event) => { if (event.detail < 2) go(event.currentTarget, song); }}
         >
             {near && look && <SongPicture look={look} width={width} view={view} />}
+            {waits && <Comes waits={waits} width={width} height={height} />}
             {song.id === 'new' && <IconPlus size={28} />}
         </button>
     );
+}
+
+/** Fills up until the line on which the song that was pressed begins, and has come as far as that when the table is opened meanwhile. */
+function useFills({ from, until }: { from: number; until: number }): CSSProperties {
+    const [since] = useState(() => performance.now());
+    return { '--set-wait': `${Math.max(0, until - from)}ms`, animationDelay: `${Math.min(0, from - since)}ms` } as CSSProperties;
+}
+
+/** The edge of a sheet that was pressed, wherever in the set it lies. */
+function Comes({ waits, width, height }: { waits: { from: number; until: number }; width: number; height: number }) {
+    return (
+        <svg className="song-comes" width={width} height={height} aria-hidden="true">
+            <rect className="set-fills" pathLength={1} x={2} y={2} width={Math.max(0, width - 4)} height={Math.max(0, height - 4)} style={useFills(waits)} />
+        </svg>
+    );
+}
+
+function CableFills({ waits }: { waits: { from: number; until: number } }) {
+    return <path className="set-fills" pathLength={1} style={useFills(waits)} />;
 }
 
 /** The name of the open song, given another in place where it is kept by the page. */
@@ -176,9 +198,10 @@ function Empty({ name, width, height, back }: { name: string; width: number; hei
 /** The song itself, as a file and as a project of its own. */
 function Out() {
     const sounds = useArrangementStore((state) => state.arrangement !== null);
+    const exporting = useExportPress();
     return (
         <span className="songs__out">
-            {sounds && <IconButton label="Export song" hint={HINTS.exportSong} icon={<IconDownload />} onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))} />}
+            {sounds && <IconButton label="Export song" hint={HINTS.exportSong} icon={<IconDownload />} {...exporting} />}
             <IconButton label="Save a copy" hint={HINTS.saveCopy} icon={<IconDuplicate />} onClick={() => void saveCopy()} />
         </span>
     );
@@ -194,9 +217,7 @@ function SetCables({ order }: { order: readonly string[] }) {
                 {order.slice(1).map((to, at) => (
                     <g key={to}>
                         <path className="set-cable" data-from={order[at]} data-to={to} />
-                        {waits && order[at] === 'now' && to === pressed && (
-                            <path className="set-cable__fills" pathLength={1} style={{ '--set-wait': `${Math.max(0, waits.until - waits.from)}ms` } as CSSProperties} />
-                        )}
+                        {waits && order[at] === 'now' && to === pressed && <CableFills waits={waits} />}
                         <circle r={5} />
                         <circle r={5} />
                     </g>

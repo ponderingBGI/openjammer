@@ -42,7 +42,7 @@
 //! the beats of each frame, the marks of a take and the stretches of sound
 //! to play are made once, at their full size, and a sound is only read.
 
-use crate::song::{Curve, Lane, Note, Song, Target};
+use crate::song::{Curve, Lane, Note, Song, Target, STRIPS};
 use oj_core::Event;
 use oj_player::{Stretcher, Warp};
 use oj_transport::tempo::Map;
@@ -90,6 +90,8 @@ struct Stand {
     block: u64,
     /// Whether it ran at all yet.
     known: bool,
+    /// Whether it plays.
+    plays: bool,
 }
 
 /// A recorded sound, decoded, as a track plays it.
@@ -403,6 +405,15 @@ pub enum Mark {
         /// The MIDI key.
         key: u8,
     },
+    /// A strip of the keyboard is somewhere else.
+    Strip {
+        /// Where.
+        beat: f64,
+        /// Which, as [`STRIPS`] counts them.
+        strip: u8,
+        /// Where it is now.
+        value: f32,
+    },
     /// The pass ends: at a stop, a jump of the playhead (the wrap of a
     /// loop), the end of the punch, or when recording stops.
     End {
@@ -535,6 +546,10 @@ struct Player {
     marks: Vec<Mark>,
     /// Marks lost since the host last read them: there was no room.
     lost: usize,
+    /// Where the strips of the keyboard that plays its instrument are, and
+    /// what of that the pass knows.
+    strips: [f32; STRIPS.len()],
+    said: [f32; STRIPS.len()],
     /// The stretches of sound to play in this block.
     segments: Vec<Segment>,
     /// The gain each clip that plays is at, as it moves.
@@ -581,6 +596,8 @@ impl Player {
             taken_to: None,
             marks: Vec::with_capacity(MARKS),
             lost: 0,
+            strips: [0.0; STRIPS.len()],
+            said: [0.0; STRIPS.len()],
             segments: Vec::with_capacity(SEGMENTS),
             levels: Vec::with_capacity(SEGMENTS),
             // Its start and its end for each, and what the last block owes.
@@ -831,6 +848,7 @@ impl Conductor {
                     next: 0.0,
                     block: 0,
                     known: false,
+                    plays: false,
                 });
             }
         }
@@ -913,11 +931,18 @@ impl Conductor {
     /// target on the first frame of the block under way, or nothing: the
     /// lane is `Off`, has no points, or follows no transport that ran yet.
     /// It plays whether the transport plays or not: a playhead that stands
-    /// still, or is put somewhere, gives the value where it is.
+    /// still, or is put somewhere, gives the value where it is. But a strip
+    /// that the song bends ([`Target::Played`]) it bends only while it
+    /// plays, with the notes: who plays along with a song that stands is in
+    /// tune.
     pub fn lane_value(&self, lane: usize) -> Option<f32> {
         let lane = self.song.lanes.get(lane).filter(|l| l.playing)?;
-        let beat = self.beat_of(self.lane_transport(lane)?)?;
-        lane.value(beat)
+        let transport = self.lane_transport(lane)?;
+        let plays = |s: &Stand| s.node == transport && s.plays;
+        if matches!(lane.target, Target::Played(_)) && !self.stands.iter().any(plays) {
+            return None;
+        }
+        lane.value(self.beat_of(transport)?)
     }
 
     /// The value the first lane of `track` that plays and moves `target`,
@@ -1398,6 +1423,17 @@ impl Conductor {
                         pass: player.pass,
                     });
                     player.edge(f, true);
+                    player.said = [0.0; STRIPS.len()];
+                }
+                if player.capturing {
+                    for strip in 0..STRIPS.len() {
+                        let value = player.strips[strip];
+                        if value != player.said[strip] {
+                            player.said[strip] = value;
+                            let strip = strip as u8;
+                            player.mark(Mark::Strip { beat, strip, value });
+                        }
+                    }
                 }
                 while next < input.len() && input[next].frame as usize <= f {
                     let event = input[next];
@@ -1475,6 +1511,14 @@ impl Conductor {
         for queued in &mut player.queue {
             queued.frame = 0;
             queued.rank = 0;
+        }
+    }
+
+    /// Where the strips of the keyboard are that plays the instrument of the
+    /// track node `node`, for the pass it records.
+    pub fn stripped(&mut self, node: &str, strips: [f32; STRIPS.len()]) {
+        if let Some(player) = self.player_mut(node) {
+            player.strips = strips;
         }
     }
 
@@ -1753,6 +1797,9 @@ impl Follower for Conductor {
                 self.stopped = true;
             }
             clock.playing = playing;
+        }
+        if let Some(stand) = self.stands.iter_mut().find(|s| s.node == node) {
+            stand.plays = playing;
         }
         for player in &mut self.players {
             if player.transport.as_deref() != Some(node) {

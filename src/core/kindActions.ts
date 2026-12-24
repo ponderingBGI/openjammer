@@ -30,6 +30,7 @@ const KIND_GROUPS: Readonly<Record<string, string>> = {
     colour: 'Colour',
     picture: 'Picture',
     video: 'Video',
+    light: 'Light',
     comfy: 'ComfyUI',
     clap: 'CLAP',
     vst3: 'VST3',

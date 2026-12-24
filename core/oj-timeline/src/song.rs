@@ -90,7 +90,9 @@ in aside value default=0 min=0 max=1
 in shared value default=0 min=0 max=1",
     "kind midi
 in name value text
-in len value default=3840 min=0 max=16777216 unit=ticks",
+in len value default=3840 min=0 max=16777216 unit=ticks
+in bend value text
+in wheel value text",
     "kind audio
 in name value text
 in sound value bytes
@@ -135,6 +137,12 @@ in state value text
 in interp value text
 in points value text",
 ];
+
+/// What a hand does beside the keys, by the output of the keyboard and the
+/// input of the instrument it plays, and how far each goes: the pitch strip
+/// and the modulation wheel. A `midi` source holds the line of each along its
+/// notes under the same name.
+pub const STRIPS: [(&str, f32, f32); 2] = [("bend", -1.0, 1.0), ("wheel", 0.0, 1.0)];
 
 /// Where the song of a patch is kept: beside it, with `.song` added.
 pub fn file(patch: &Path) -> PathBuf {
@@ -222,6 +230,17 @@ pub fn check_part(part: &Patch, heads: &[&str]) -> Result<(), Vec<String>> {
     }
     for node in song.nodes.iter().filter(|n| n.kind == "automation") {
         problems.extend(lane_problems(node));
+    }
+    for node in song.nodes.iter().filter(|n| n.kind == "midi") {
+        for (port, min, max) in STRIPS {
+            let wrong = match parse_points(text(node, port)) {
+                Err(why) => Some(why),
+                Ok(points) => (points.iter())
+                    .find(|(_, v)| !(min..=max).contains(v))
+                    .map(|(at, v)| format!("the point {at}:{v} is not from {min} to {max}")),
+            };
+            problems.extend(wrong.map(|why| format!("{}.{port}: {why}", node.id)));
+        }
     }
     for node in &song.nodes {
         let Some((_, ports)) = TICKS.iter().find(|(kind, _)| *kind == node.kind) else {
@@ -387,6 +406,9 @@ pub enum Target {
     Pan,
     /// A value input of the patch, written `node.port` as an op names it.
     Input(String),
+    /// The input of this name, one of [`STRIPS`], of whatever the notes of
+    /// its track play: a lane made of the clips on it ([`strips`]).
+    Played(&'static str),
 }
 
 impl Target {
@@ -454,21 +476,14 @@ impl Lane {
     /// it), and so a step of a `Discrete` lane falls on its beat. Nothing
     /// for a lane of no points.
     pub fn at(&self, beat: f64) -> Option<f32> {
-        let points = &self.points;
-        let first = points.first()?;
-        let k = points.partition_point(|(at, _)| *at <= beat);
-        if k == 0 {
-            return Some(first.1);
-        }
-        let (a, va) = points[k - 1];
-        let Some(&(b, vb)) = points.get(k) else {
-            return Some(va);
-        };
-        if !self.linear || b <= a {
-            return Some(va);
-        }
-        let x = (beat - a) / (b - a);
-        Some((va as f64 + (vb as f64 - va as f64) * x) as f32)
+        on_line(&self.points, self.linear, beat)
+    }
+
+    /// Whether the line lies at 0 around `beat`, and says nothing there.
+    fn rests(&self, beat: f64) -> bool {
+        let k = self.points.partition_point(|(at, _)| *at <= beat);
+        let around = &self.points[k.saturating_sub(1)..(k + 1).min(self.points.len())];
+        around.iter().all(|(_, v)| *v == 0.0)
     }
 
     /// What the lane gives its target at `beat`: a gain from its decibels
@@ -480,8 +495,29 @@ impl Lane {
             Target::Gain => gain_of_db(v as f64),
             Target::Pan => v.clamp(-1.0, 1.0),
             Target::Input(_) => v,
+            // Between two bends the strip is the hand's.
+            Target::Played(_) if self.rests(beat) => return None,
+            Target::Played(_) => v,
         })
     }
+}
+
+/// What a line of points gives at `at`: see [`Lane::at`].
+fn on_line(points: &[(f64, f32)], linear: bool, at: f64) -> Option<f32> {
+    let first = points.first()?;
+    let k = points.partition_point(|(point, _)| *point <= at);
+    if k == 0 {
+        return Some(first.1);
+    }
+    let (a, va) = points[k - 1];
+    let Some(&(b, vb)) = points.get(k) else {
+        return Some(va);
+    };
+    if !linear || b <= a {
+        return Some(va);
+    }
+    let x = (at - a) / (b - a);
+    Some((va as f64 + (vb as f64 - va as f64) * x) as f32)
 }
 
 /// A gain from decibels, as the old app's mixer and lanes read them.
@@ -836,34 +872,12 @@ fn uncovered(from: f64, to: f64, over: &[(f64, f64)]) -> Vec<(f64, f64)> {
 /// one for each effect, at 1 while a clip that names it is heard and at 0
 /// while none is.
 fn through(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
-    let clips = || {
-        (song.nodes.iter())
-            .filter(|n| n.kind == "clip" && number(n, "mute", 0.0) < 0.5)
-            .map(|clip| {
-                let at = number(clip, "at", 0.0);
-                (
-                    clip,
-                    text(clip, "track"),
-                    at,
-                    at + number(clip, "len", 3840.0),
-                )
-            })
-    };
-    let heard = |id: &str| {
-        (song.nodes.iter())
-            .find(|n| n.kind == "track" && n.id == id)
-            .is_some_and(|n| number(n, "mute", 0.0) < 0.5 && (aside(n) || solo.lets(id)))
-    };
-    let layer = |clip: &Node| number(clip, "layer", 0.0);
     /// The track an effect of clips is on, and the ticks it is heard in.
     type On<'a> = (&'a str, Vec<(f64, f64)>);
     let mut on: BTreeMap<&str, On> = BTreeMap::new();
-    for (clip, track, from, to) in clips().filter(|(clip, ..)| !text(clip, "through").is_empty()) {
-        let over: Vec<(f64, f64)> = clips()
-            .filter(|(other, on, ..)| *on == track && layer(other) > layer(clip))
-            .map(|(_, _, from, to)| (from, to))
-            .collect();
-        let heard = heard(track).then(|| uncovered(from, to, &over));
+    for (clip, from, to) in unmuted(song).filter(|(clip, ..)| !text(clip, "through").is_empty()) {
+        let track = text(clip, "track");
+        let heard = heard(song, solo, track).then(|| uncovered(from, to, &above(song, clip)));
         for effect in text(clip, "through").split_whitespace() {
             let (_, spans) = on.entry(effect).or_insert((track, Vec::new()));
             spans.extend(heard.iter().flatten().filter(|(from, to)| to > from));
@@ -891,6 +905,122 @@ fn through(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
         }
     };
     on.into_iter().map(lane).collect()
+}
+
+/// The clips that are not muted, each from which tick to which it lies.
+fn unmuted(song: &Patch) -> impl Iterator<Item = (&Node, f64, f64)> {
+    (song.nodes.iter())
+        .filter(|n| n.kind == "clip" && number(n, "mute", 0.0) < 0.5)
+        .map(|clip| {
+            let at = number(clip, "at", 0.0);
+            (clip, at, at + number(clip, "len", 3840.0))
+        })
+}
+
+/// Whether the track `id` is heard.
+fn heard(song: &Patch, solo: &Solo, id: &str) -> bool {
+    (song.nodes.iter())
+        .find(|n| n.kind == "track" && n.id == id)
+        .is_some_and(|n| number(n, "mute", 0.0) < 0.5 && (aside(n) || solo.lets(id)))
+}
+
+/// Where clips of a higher layer lie on the track of `clip`, which is not
+/// heard there.
+fn above(song: &Patch, clip: &Node) -> Vec<(f64, f64)> {
+    let layer = |clip: &Node| number(clip, "layer", 0.0);
+    unmuted(song)
+        .filter(|(other, ..)| {
+            text(other, "track") == text(clip, "track") && layer(other) > layer(clip)
+        })
+        .map(|(_, from, to)| (from, to))
+        .collect()
+}
+
+/// The lanes of what was bent and wheeled as the notes of the song were
+/// played: for each track and each of [`STRIPS`] the lines its clips' sources
+/// hold, where the clips play them and in every round, and 0 between them.
+fn strips(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
+    let mut lanes = Vec::new();
+    let bent = |n: &&Node| n.kind == "midi" && STRIPS.iter().any(|(s, ..)| !text(n, s).is_empty());
+    let sources: Vec<&Node> = song.nodes.iter().filter(bent).collect();
+    if sources.is_empty() {
+        return lanes;
+    }
+    for track in song.nodes.iter().filter(|n| n.kind == "track") {
+        if !heard(song, solo, &track.id) {
+            continue;
+        }
+        // Where the source of each clip is heard, and its first tick falls.
+        let mut parts: Vec<(f64, f64, f64, &Node)> = Vec::new();
+        for (clip, ..) in unmuted(song).filter(|(clip, ..)| text(clip, "track") == track.id) {
+            let Some(source) = sources.iter().find(|n| n.id == text(clip, "source")) else {
+                continue;
+            };
+            let over = above(song, clip);
+            for round in rounds(clip) {
+                let origin = round.origin - number(clip, "start", 0.0);
+                for (from, to) in uncovered(round.from, round.to, &over) {
+                    parts.push((from, to, origin, source));
+                }
+            }
+        }
+        sort_by(&mut parts, |a, b| a.0.total_cmp(&b.0));
+        for (strip, ..) in STRIPS {
+            let points = strip_line(&parts, strip, ppq);
+            if !points.is_empty() {
+                lanes.push(Lane {
+                    id: String::new(),
+                    track: track.id.clone(),
+                    target: Target::Played(strip),
+                    playing: true,
+                    linear: true,
+                    points,
+                    lifts: false,
+                });
+            }
+        }
+    }
+    lanes
+}
+
+/// The line of one strip along `parts` ([`strips`]), in beats.
+fn strip_line(parts: &[(f64, f64, f64, &Node)], strip: &str, ppq: f64) -> Vec<(f64, f32)> {
+    let mut points: Vec<(f64, f32)> = Vec::new();
+    // The rounds of a loop read one line.
+    let mut read: (&str, Vec<(f64, f32)>) = ("", Vec::new());
+    let mut end = 0.0f64;
+    for (from, to, origin, source) in parts {
+        // Of two that lie on each other the first is bent to its end.
+        let from = from.max(end);
+        if text(source, strip).is_empty() || from >= *to {
+            continue;
+        }
+        if read.0 != source.id {
+            read = (
+                &source.id,
+                parse_points(text(source, strip)).unwrap_or_default(),
+            );
+        }
+        let line = &read.1;
+        let mut put = |tick: f64, value: f32| points.push((tick / ppq, value));
+        put(from, 0.0);
+        put(from, on_line(line, true, from - origin).unwrap_or(0.0));
+        let mut last = on_line(line, true, to - origin).unwrap_or(0.0);
+        for (tick, value) in line {
+            let tick = origin + tick;
+            if tick > from && tick < *to {
+                put(tick, *value);
+            } else if tick == *to {
+                last = *value;
+                break;
+            }
+        }
+        // Cut in the middle of a bend, the strip is let go there.
+        put(*to, last);
+        put(*to, 0.0);
+        end = *to;
+    }
+    points
 }
 
 impl Default for Song {
@@ -1145,6 +1275,7 @@ impl Song {
             .collect();
         sort_by(&mut lanes, |a, b| a.id.cmp(&b.id));
         lanes.extend(through(song, &solo, ppq));
+        lanes.extend(strips(song, &solo, ppq));
         for track in tracks.values_mut() {
             sort_by(&mut track.notes, |a, b| {
                 a.on.total_cmp(&b.on).then(a.key.cmp(&b.key))

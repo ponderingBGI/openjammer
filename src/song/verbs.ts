@@ -21,6 +21,7 @@ import { partOf, shorter } from './rounds';
 import { moveTime, type MoveTime } from './moveTime';
 import { markShift, movedIn, shiftTime, undone, type Moved } from './shiftTime';
 import { tidyMeters, tidyTempos } from './tempoMap';
+import type { Strip } from './strips';
 import { throughOn } from './through';
 
 export interface NotePatch {
@@ -37,6 +38,7 @@ export type Verb =
     | { kind: 'removeSource'; sourceId: string }
     /** A sound made at `bpm` follows the song's tempo in its own key; without one it plays at its own speed. */
     | { kind: 'setSourceBpm'; sourceId: string; bpm?: number }
+    | { kind: 'setSourceStrip'; sourceId: string; strip: Strip; points?: readonly AutomationPoint[] }
     | { kind: 'addTrack'; index: number; track: ArrangementTrack }
     | { kind: 'removeTrack'; trackId: string }
     | { kind: 'moveTrack'; trackId: string; index: number }
@@ -253,6 +255,12 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             if (verb.bpm !== undefined && !(verb.bpm > 0 && verb.bpm <= 1000)) fail('a tempo is over 0 and at most 1000');
             const sources = { ...arr.sources, [verb.sourceId]: withOptional(source, 'naturalBpm', verb.bpm) };
             return { next: { ...arr, sources }, inverse: { kind: 'setSourceBpm', sourceId: verb.sourceId, bpm: source.naturalBpm } };
+        }
+        case 'setSourceStrip': {
+            const source = locateSource(arr, verb.sourceId);
+            if (source.kind !== 'midi') fail('only notes are bent');
+            const next = withOptional(source, verb.strip, verb.points?.length ? verb.points : undefined);
+            return { next: { ...arr, sources: { ...arr.sources, [verb.sourceId]: next } }, inverse: { kind: 'setSourceStrip', sourceId: verb.sourceId, strip: verb.strip, points: source[verb.strip] } };
         }
         case 'addTrack': {
             if (!verb.track.id) fail('addTrack needs an id');

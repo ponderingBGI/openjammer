@@ -5,7 +5,7 @@ const rows = (port: string) => Array.from({ length: 8 }, (_, i) => `${port}${i +
 const CLOCK = ['clock', 'tempo', 'beats', 'bar', 'counting'];
 
 export default {
-    words: 'dj mixer, dj, crossfader, transition, blend, mix songs, next song',
+    words: 'dj mixer, dj, crossfader, transition, blend, mix songs, next song, sync, beat match, beatmatch, beatmatching, match the beats',
     panel: { extraHeight: 190, width: 384 },
     tallAtRest: 234,
     panelDials: [...rows('in'), ...rows('go')],

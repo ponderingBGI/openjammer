@@ -255,6 +255,17 @@ impl Unkept {
         self.nodes.get(node).is_some_and(|n| n.owes)
     }
 
+    /// Whether what a node's last pick left is still to be named, before
+    /// another goes over it. Its plugin is asked for that at once.
+    pub fn leaves(&mut self, node: &str) -> bool {
+        let Some(n) = self.nodes.get_mut(node) else {
+            return false;
+        };
+        let told = n.pick.is_none() && n.loads == 0;
+        n.now |= told && n.owes && n.asked.is_none();
+        !told || n.owes
+    }
+
     /// The client `by` has a node's plugin load a sound.
     pub fn load(&mut self, node: &str, instance: u32, by: u64) {
         let n = (self.nodes.entry(node.to_string())).or_insert_with(|| Changing::of(instance));

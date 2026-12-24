@@ -28,6 +28,7 @@ import { laneOf, type OpenLane } from './beginSong';
 import { chosenInSongAt } from './chosen';
 import { EARLY_MS, keepPhrase, phraseEnd, phraseWindow, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
 import { lanesInSight, loopAt, playFrom, type Loop } from './playInk';
+import { moved, roundsWritten, written, type StripLines } from './strips';
 import { barEnd, barStart, DEFAULT_PPQ, meterAt, timebase, type Timebase } from './time';
 
 /** A hand on L this late still means the beat that has just gone by, and what began there is heard at once. */
@@ -191,7 +192,7 @@ function closeAlong(all: readonly Played[], at: number): void {
     const [from, to] = barsPlayed(strokes, now, timebase(arrangement!), perMs);
     const inRound = all.map(({ phrase, on }) => ({
         on,
-        phrase: phrase.take ? phrase : { ...phrase, startTick: from, notes: oneRound(heldUntil(phrase, at).map((note) => ({ ...note, tick: phrase.startTick + note.tick - from })), to - from, perMs) },
+        phrase: phrase.take ? phrase : { ...phrase, startTick: from, notes: oneRound(heldUntil(phrase, at).map((note) => ({ ...note, tick: phrase.startTick + note.tick - from })), to - from, perMs), strips: written(null, phrase.strips, roundsWritten(phrase.startTick - from, phrase.startTick - from + lastTick(phrase, at), to - from)) },
     }));
     // Somebody who strikes the next round's first beat plays it: it is not heard twice.
     const plays = strokes.some(({ tick }) => tick >= to - EARLY_MS * perMs);
@@ -204,6 +205,8 @@ function closeAlong(all: readonly Played[], at: number): void {
 }
 
 /** The notes of a phrase, those that are held until `at`. */
+/** How far a phrase goes, its held notes until `at`. */
+const lastTick = (phrase: Phrase, at: number): number => Math.max(...heldUntil(phrase, at).map(({ tick, durTick }) => tick + durTick));
 const heldUntil = (phrase: Phrase, at: number): InkNote[] => phrase.notes.map((note) => (note.down ? { ...note, durTick: Math.max(1, Math.round((at - phrase.startedAt) * phrase.ticksPerMs) - note.tick) } : note));
 
 /** When each stroke came, in milliseconds from the first of them all. */
@@ -280,7 +283,8 @@ function closeFree(all: readonly Played[], at: number, said: boolean): boolean {
     const inRound = all.map(({ phrase, on: lane }) => {
         const ticks = (tick: number) => (tick / phrase.ticksPerMs) * scale;
         const begins = (phrase.startedAt - zero) * scale;
-        return { on: lane, phrase: { ...phrase, along: true, startTick: phrase.take ? Math.round(from + begins) : from, ticksPerMs: scale, notes: rounds.flatMap((later) => oneRound(heldUntil(phrase, at).map((note) => ({ ...note, tick: begins + ticks(note.tick), durTick: ticks(note.durTick) })), once, scale).map((note) => ({ ...note, tick: note.tick + later }))) } };
+        const strips = () => written(null, moved(phrase.strips, ticks), rounds.flatMap((later) => roundsWritten(begins, begins + ticks(lastTick(phrase, at)), once).map((stretch) => ({ ...stretch, at: stretch.at + later }))));
+        return { on: lane, phrase: { ...phrase, along: true, startTick: phrase.take ? Math.round(from + begins) : from, ticksPerMs: scale, notes: rounds.flatMap((later) => oneRound(heldUntil(phrase, at).map((note) => ({ ...note, tick: begins + ticks(note.tick), durTick: ticks(note.durTick) })), once, scale).map((note) => ({ ...note, tick: note.tick + later }))), ...(!phrase.take && { strips: strips() }) } };
     });
     // What was tried out before, in no time at all, stays where it is until somebody takes it.
     const ink = useInk.getState();
@@ -327,7 +331,11 @@ function layOver(loop: Loop, at: number): boolean {
                 const passed = now + (phrase.startedAt + note.tick / perMs - at) * perMs - tick;
                 return phrase.startedAt + (note.tick + note.durTick) / perMs < since ? [] : [{ ...note, tick: tick - loop.startTick + (2 + Math.round(passed / length)) * length }];
             })), length, perMs);
-            void keepPhrase({ ...last, startTick: loop.startTick, notes }, laneOf(on), { at, choose: false });
+            const strips = mine.reduce<StripLines>((under, phrase) => {
+                const start = phrase.startTick - loop.startTick;
+                return { ...under, ...written(under, phrase.strips, roundsWritten(start, start + lastTick(phrase, at), length)) };
+            }, {});
+            void keepPhrase({ ...last, startTick: loop.startTick, notes, strips }, laneOf(on), { at, choose: false });
             for (const phrase of mine) if (phrase !== last) wipe(phrase.id);
         }
     } finally {

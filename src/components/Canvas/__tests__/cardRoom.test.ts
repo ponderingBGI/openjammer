@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { comeClose, makeRoomFor, stepBack } from '../cardRoom';
-import { MIN_ZOOM, useCanvasStore } from '../../../store/canvasStore';
+import { comeClose, LEAST_NEAR, makeRoomFor, stepBack } from '../cardRoom';
+import { useCanvasStore } from '../../../store/canvasStore';
 
 /** A card where the canvas puts it, 100 wide and as high as `height` says. */
 function card(id: string, height: () => number): HTMLElement {
@@ -127,7 +127,7 @@ describe('room for an opened card', () => {
         useCanvasStore.setState({ canvasRect: { left: 0, top: 0, width: 800, height: 60 } as DOMRect });
         comeClose('a');
         vi.advanceTimersByTime(500);
-        expect(useCanvasStore.getState().zoom).toBeCloseTo(MIN_ZOOM);
+        expect(useCanvasStore.getState().zoom).toBeCloseTo(LEAST_NEAR);
     });
 
     it('comes close to a card until it fills the canvas, and steps back to where it was', () => {

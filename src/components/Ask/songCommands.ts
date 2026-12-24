@@ -21,13 +21,13 @@ import { barEnd, barStart, barToTick, meterAt, tickToBarBeat, timebase } from '.
 import type { Arrangement } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
-import { useCanvasStore } from '../../store/canvasStore';
 import type { Action } from '../../store/commandRegistry';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
+import { zoomBy } from '../Canvas/zoomBy';
 import { panOf, sayPan, setPan, turnUp } from '../Arrangement/laneLevel';
 import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
@@ -36,7 +36,7 @@ import { isAddonOn } from '../../core/addons';
 import { useDevices } from '../../midi/deviceStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { cardsTaking, endTakes, hearOnly, muteSpeakers, openSpeaker, someSilent, speakerIs } from './cardCommands';
+import { canRecordMix, cardsTaking, endTakes, hearOnly, muteSpeakers, openSpeaker, recordMix, someSilent, speakerIs } from './cardCommands';
 import { INTERVALS, type Mode } from '../../music/scale';
 import { findKey, keyName, MODE_NAMES, type Key } from '../../music/key';
 import { endMidiLearn, midiLearn } from './midiLearn';
@@ -103,11 +103,6 @@ const deselect = () => {
     useGraphStore.getState().clearSelection();
     useEditingContextStore.getState().clearSelection('arrangement');
 };
-/** A step nearer or further away, about the middle of the canvas. */
-const zoomBy = (times: number) => {
-    const { zoom, zoomTo, canvasRect } = useCanvasStore.getState();
-    zoomTo(zoom * times, { x: canvasRect.width / 2, y: canvasRect.height / 2 });
-};
 
 /** The song fades out, and the lines that make it are shown: there it is made longer or shorter. */
 const fadeOut = () => {
@@ -148,6 +143,10 @@ export function songCommands(): Action[] {
         command('transport.next-bar', 'Next bar', () => goToBar(barNow() + 1), { aka: ['forward', 'skip ahead', 'go forward'] }),
         command('transport.previous-bar', 'Previous bar', () => goToBar(barNow() - 1), { aka: ['back a bar', 'go back a bar'] }),
         command('transport.record', 'Record', () => recordNow(), { aka: ['start recording'], enabled: () => !song().isRecording }),
+        command('transport.record-mix', 'Record the mix', () => void recordMix(), {
+            aka: ['record my set', 'record the set', 'record set', 'record my mix', 'record mix', 'record everything', 'record all', 'record the jam', 'record my jam', 'record the whole song', 'record what i hear', 'record the speaker'],
+            enabled: canRecordMix,
+        }),
         command('transport.record-stop', 'Stop recording', () => {
             endTakes();
             if (song().isRecording) recordNow();
