@@ -21,7 +21,7 @@ describe('kind actions', () => {
     it('groups by the id prefix, in a fixed order, sorted by name within a group', () => {
         const actions = kindActions(kinds, () => {});
         // What stands on a cable is no card to pick, and one that another replaced, or an instrument that ships, only runs where a patch has it.
-        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.drums', 'audio.level', 'audio.mix', 'audio.poly', 'audio.voice', 'ctl.sway', 'ctl.trigger', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui'].map(kindActionId));
+        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.drums', 'audio.level', 'audio.mix', 'audio.poly', 'audio.send', 'audio.voice', 'ctl.sway', 'ctl.trigger', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui'].map(kindActionId));
         const groups = [...new Set(actions.map((a) => a.group))];
         // A family the table does not know (the song's `timeline.track`) comes last, its prefix title-cased.
         expect(groups).toEqual(['Sound', 'Instruments', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Timeline']);
