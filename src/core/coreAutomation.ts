@@ -26,6 +26,7 @@ import { songId, type SongNames } from './coreSongNotes';
 import type { CoreInside } from './CoreSession';
 import { isGroupKind } from './coreGroups';
 import { faceInputs, groupDials } from './faceInputs';
+import { SWAY_KIND } from './joins';
 import { inputShown } from './shownInputs';
 
 /** What a lane of the song moves, as its `target` says it. */
@@ -232,7 +233,8 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
     const reached = downstream(patch, node);
     const offer = (id: string, turns: boolean) => {
         const n = patch.nodes.get(id);
-        const kind = n && n.kind !== TRACK_KIND ? kinds.get(n.kind) : undefined;
+        // What swings a dial stands on its cable, unseen: its numbers are the swing's, and no card shows them.
+        const kind = n && n.kind !== TRACK_KIND && n.kind !== SWAY_KIND ? kinds.get(n.kind) : undefined;
         if (!kind) return;
         const has = offered(kind, kinds, insides);
         for (const port of kind.in) {

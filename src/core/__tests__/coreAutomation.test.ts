@@ -227,6 +227,16 @@ describe('what a lane can move on the core', () => {
         expect(laneTrouble(patch, KINDS, 'morph.at')).toBeNull();
     });
 
+    it('offers the dial something swings and the rate of the wave behind it, not the unseen node between them', () => {
+        const patch = docFromLines([
+            'node lead timeline.track', 'node lp audio.lowpass', 'node out audio.out', 'node wave ctl.lfo', 'node swing ctl.sway rest=0.5 depth=0.3',
+            'wire lead.audio -> lp.audio', 'wire lp.audio -> out.audio', 'wire wave.value -> swing.by', 'wire swing.move -> lp.cutoff',
+        ]);
+        const refs = coreTrackParams(patch, KINDS, { ...SONG.tracks[0]!, automation: [] }).map((p) => p.ref);
+        expect(refs).toEqual(expect.arrayContaining(['lp.cutoff', 'wave.rate']));
+        expect(refs.filter((ref) => ref.startsWith('swing.'))).toEqual([]);
+    });
+
     it('offers the dials of a recorded instrument\'s card, not what its keyboard brings along', () => {
         const patch = docFromLines([
             'node lead timeline.track',
