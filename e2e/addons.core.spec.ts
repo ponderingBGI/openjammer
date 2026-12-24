@@ -212,7 +212,8 @@ test('short sounds dropped together are pads to hit, and the keyboard goes on pl
     const pads = page.locator('[data-pad]');
     await expect(pads).toHaveCount(5);
     expect(await pads.evaluateAll((all) => all.map((pad) => pad.getAttribute('aria-label')))).toEqual(['kick', 'snare', 'clap', 'hat', 'bell']);
-    expect(await page.evaluate(() => [...window.__ojCore!.session.patch.wires.keys()].filter((to) => to.startsWith('sampler')))).toEqual([]);
+    const played = () => page.evaluate(() => [...window.__ojCore!.session.patch.wires].filter(([, from]) => from === 'hands.notes').map(([to]) => to));
+    expect(await played()).toEqual(['tune.notes']);
 
     // Hit, it sounds, is lit and rings on after the hand is gone.
     const card = page.locator('[data-canvas-node-root="sampler"]');
@@ -231,6 +232,9 @@ test('short sounds dropped together are pads to hit, and the keyboard goes on pl
     await drop(page, 'gong.wav', { x: box.x + box.width / 2, y: box.y + box.height / 2 }, hit(1, 220, 0), '.pads');
     await expect(pads.nth(4)).toHaveAttribute('aria-label', 'gong');
     await expect(pads).toHaveCount(5);
+    // The card is chosen since it was dropped, and the keyboard stays all the same.
+    await expect(card.locator('.oj-node')).toHaveClass(/selected/);
+    expect(await played()).toEqual(['tune.notes']);
 
     // One more is a pad of its own.
     await card.locator('.core-sampler__add + input, .core-sampler__zones input[data-core-blob-input$="zone6"]').first().setInputFiles({ name: 'cowbell.wav', mimeType: 'audio/wav', buffer: Buffer.from(hit(0.2, 560, 0.1), 'base64') });
