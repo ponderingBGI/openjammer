@@ -361,8 +361,8 @@ const ANSWER_HEADS = new Set([
     'you',
     // `workflow add` answers `workflow <kind>`.
     'workflow',
-    // `wave <hash>` answers what was found in a song, and a `bands` line for each piece of its drawing.
-    'wave', 'bands',
+    // `wave <hash>` answers what was found in a song, the frames of its hits, and a `bands` line for each piece of its drawing.
+    'wave', 'hits', 'bands',
     // `song sound <hash>` answers what the song says of a sound kept beside the patch.
     'sound',
     // `render` answers with the render's number, `render cancel` with the one it stops.

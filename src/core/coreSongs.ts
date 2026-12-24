@@ -1,6 +1,6 @@
 /**
- * What `audio.player` found in a song: its tempo, its first downbeat and its
- * wave in three bands (`wave <hash>`, `core/docs/service.md`). Asked once for
+ * What was found in a song or a sample: its tempo, its first downbeat, its hits
+ * and its wave in three bands (`wave <hash>`, `core/docs/service.md`). Asked once for
  * each file; one that is still looked at is asked again when the engine says
  * it was (`waved`).
  */
@@ -18,6 +18,8 @@ export interface FoundSong {
     peak: number;
     /** For each 150th of a second the peak of the lows, the mids and the highs, 0 to 255. */
     bands: Uint8Array;
+    /** When its strong attacks begin, in seconds, the strongest first. */
+    hits: number[];
 }
 
 /** A song that is read, one that cannot be, with why, or one that is still looked at. */
@@ -35,7 +37,8 @@ export function parseWave(lines: ReadonlyArray<{ head: string; rest: string }>):
     });
     const bands = new Uint8Array(pieces.reduce((most, { offset, bytes }) => Math.max(most, offset + bytes.length), 0));
     for (const { offset, bytes } of pieces) bands.set(bytes, offset);
-    return { seconds: number('frames') / number('rate'), bpm: number('bpm'), first: number('first'), loud: number('loud'), peak: number('peak'), bands };
+    const hits = lines.find((line) => line.head === 'hits')?.rest.split(' ').map((frame) => Number(frame) / number('rate')) ?? [];
+    return { seconds: number('frames') / number('rate'), bpm: number('bpm'), first: number('first'), loud: number('loud'), peak: number('peak'), bands, hits };
 }
 
 /** The same of the engine's own lines. */
@@ -91,6 +94,12 @@ export function useSong(session: CoreSession | undefined, hash: string | undefin
     const all = session && songsOf(session);
     useEffect(() => { if (all && hash && here) all.want(hash); }, [all, hash, here]);
     return useSyncExternalStore(all?.subscribe ?? nothing, () => (all && hash ? all.get(hash) : null));
+}
+
+/** What was found in a song that was looked at already: null when nothing can be, undefined when nobody has looked. */
+export function foundSong(session: CoreSession, hash: string): FoundSong | null | undefined {
+    const song = songsOf(session).get(hash);
+    return song ? ('why' in song ? null : song) : undefined;
 }
 
 /** What was found in a song, once it was looked at, or null after `within` milliseconds. */

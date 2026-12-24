@@ -5,14 +5,14 @@ import type { CoreValueHub } from '../coreValues';
 import { useStruck } from '../useStruck';
 
 /** A hub whose one listener is told what the engine says. */
-function listening(from: string | undefined, node = 'kit', stands?: string) {
+function listening(from: string | undefined, node = 'kit', stands?: string, holds?: (keys: readonly number[]) => void) {
     let tell: ((said: string | undefined) => void) | undefined;
     let ref: string | undefined;
     const hub = { listening: () => stands !== undefined, get: () => stands, subscribe: (of: string, listener: typeof tell) => { ref = of; tell = listener; return () => { tell = undefined; }; } };
     act(() => { useCoreRuntime.setState({ hub: hub as unknown as CoreValueHub }); });
     const heard: [number, number][] = [];
     const hear = (key: number, velocity: number) => { heard.push([key, Math.round(velocity * 127)]); };
-    const { unmount } = renderHook(() => { useStruck(node, from, hear); });
+    const { unmount } = renderHook(() => { useStruck(node, from, hear, holds); });
     return { say: (said: string) => tell?.(said), heard, ref: () => ref, isHeard: () => Boolean(tell), unmount };
 }
 
@@ -33,6 +33,18 @@ describe('the notes that come into a node', () => {
         expect(heard.slice(2)).toEqual([[49, 127]]);
         unmount();
         expect(isHeard()).toBe(false);
+    });
+
+    it('tell who shows what is held which keys are down, those too that were before it looked', () => {
+        const down: (readonly number[])[] = [];
+        const holds = (keys: readonly number[]) => { down.push(keys); };
+        const { say, heard } = listening('song.notes', 'guitar', undefined, holds);
+        say('3 45 52 +40:60 +45:88 +52:100');
+        expect(heard).toEqual([[45, 88], [52, 100]]);
+        say('4 52 57 +40:60 +45:88 +52:100 +57:70');
+        say('4 +40:60 +45:88 +52:100 +57:70');
+        expect(heard.slice(2)).toEqual([[57, 70]]);
+        expect(down).toEqual([[45, 52], [52, 57], []]);
     });
 
     it('are heard from the first on when the output was followed already, as a cable does', () => {

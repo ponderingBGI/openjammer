@@ -10,16 +10,11 @@ import { HEIGHT, WIDTH, clamp, steps, type Values } from './drawing';
 import { DRAWINGS } from './drawings';
 import { KIT, KIT_HEIGHT, KIT_WIDTH } from './kit';
 import { PADS_WIDTH, padsLaid, wavePath } from './pads';
+import { BODIES } from './bodies';
+import { tuneOf, type Body } from './body';
+import { box, disc, type Shape } from './shapes';
 import { COLUMN, GRID, STEPS, WIDTH as STEPS_WIDTH, yOf } from './steps';
 import { HEIGHT as STRING_HEIGHT, SWING, stringPath } from './string';
-
-/** One shape: how it is painted is its `make`, in `KindToy.css`. */
-export interface Shape {
-    make: string;
-    d: string;
-    /** How lit it is, 0 to 1. */
-    lit?: number;
-}
 
 export interface Toy {
     width: number;
@@ -33,10 +28,6 @@ export interface Toy {
 const TURN = 2 * Math.PI;
 /** To and fro between 0 and 1, `often` times a second. */
 const sway = (time: number, often: number) => 0.5 - 0.5 * Math.cos(TURN * often * time);
-
-const box = (x: number, y: number, width: number, height: number, r: number) =>
-    `M${x + r} ${y}h${width - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${height - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - width}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - height}a${r} ${r} 0 0 1 ${r} ${-r}Z`;
-const round = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
 
 /** How bright something struck at one of `beats` is, which come again every `bar` seconds, and dies away within `rings`. */
 function struck(time: number, beats: readonly number[], bar: number, rings: number): number {
@@ -107,7 +98,7 @@ const drums: Toy = {
     height: KIT_HEIGHT,
     shapes: (time, alive) => KIT.map(({ name, make, x, y, r }): Shape => {
         const lit = BEAT[name] ? alive * struck(time, BEAT[name], 1, 0.22) : 0;
-        return { make: make === 'cymbal' ? 'cymbal' : 'skin', d: round(x, y, r * (1 - 0.07 * lit)), lit };
+        return { make: make === 'cymbal' ? 'cymbal' : 'skin', d: disc(x, y, r * (1 - 0.07 * lit)), lit };
     }),
 };
 
@@ -145,7 +136,7 @@ const looper: Toy = {
             const r = RING - 13 + 7 * Math.abs(Math.sin(t * TURN * 4)) * Math.abs(Math.cos(t * TURN * 1.5));
             return `${(middle + r * Math.cos(t * TURN)).toFixed(1)} ${(middle + r * Math.sin(t * TURN)).toFixed(1)}`;
         });
-        return [{ make: 'ring', d: round(middle, middle, RING) }, { make: 'body', d: `M${blob.join('L')}Z${round(middle, middle, RING - 20)}` }, { make: 'solid', d: round(middle + RING * Math.cos(turn), middle + RING * Math.sin(turn), 6) }];
+        return [{ make: 'ring', d: disc(middle, middle, RING) }, { make: 'body', d: `M${blob.join('L')}Z${disc(middle, middle, RING - 20)}` }, { make: 'solid', d: disc(middle + RING * Math.cos(turn), middle + RING * Math.sin(turn), 6) }];
     },
 };
 
@@ -193,9 +184,20 @@ const speaker: Toy = {
     height: HEIGHT,
     shapes: (time, alive) => {
         const [middle, out] = [HEIGHT / 2, alive * struck(time, [0, 0.5], 1, 0.4)];
-        return [{ make: 'ring', d: round(middle, middle, 46) }, { make: 'cone', d: round(middle, middle, 33 + 5 * out), lit: out }, { make: 'solid', d: round(middle, middle, 11 + 4 * out) }];
+        return [{ make: 'ring', d: disc(middle, middle, 46) }, { make: 'cone', d: disc(middle, middle, 33 + 5 * out), lit: out }, { make: 'solid', d: disc(middle, middle, 11 + 4 * out) }];
     },
 };
+
+/** An instrument that plays a few notes by itself. */
+const bodyToy = (body: Body): Toy => ({
+    width: WIDTH,
+    height: HEIGHT,
+    cut: true,
+    shapes: (time, alive) => {
+        const { tones, stroke } = tuneOf(body, time, alive);
+        return body.shapes(tones, stroke);
+    },
+});
 
 // ── Everything else ─────────────────────────────────────────────────────────
 
@@ -205,7 +207,7 @@ function card(kind: Kind | undefined): Toy {
     const [left, top, width, height] = [36, 8, WIDTH - 72, HEIGHT - 16];
     const sockets = (ports: Kind['in'], x: number): Shape[] => {
         const shown = ports.slice(0, 3);
-        return shown.map(({ flow, type }, i) => ({ make: type === 'audio' || flow !== 'stream' ? PLUGS[flow] : 'universal', d: round(x, top + (height * (i + 1)) / (shown.length + 1), 9) }));
+        return shown.map(({ flow, type }, i) => ({ make: type === 'audio' || flow !== 'stream' ? PLUGS[flow] : 'universal', d: disc(x, top + (height * (i + 1)) / (shown.length + 1), 9) }));
     };
     const shapes: Shape[] = [{ make: 'card', d: box(left, top, width, height, 14) }, ...sockets(kind?.in ?? [], left), ...sockets(kind?.out ?? [], left + width)];
     return { width: WIDTH, height: HEIGHT, shapes: () => shapes };
@@ -214,4 +216,4 @@ function card(kind: Kind | undefined): Toy {
 const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'instrument.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.organ': organ, 'instrument.organ': organ, 'audio.looper': looper, 'note.steps': sequencer, 'ctl.morph': morph, 'audio.out': speaker };
 
 /** The picture of a kind; of something that is none, an empty card. */
-export const toyOf = (kind: Kind | undefined): Toy => (kind && (TOYS[kind.id] ?? drawn(kind))) || card(kind);
+export const toyOf = (kind: Kind | undefined): Toy => (kind && (TOYS[kind.id] ?? (BODIES[kind.id] ? bodyToy(BODIES[kind.id]!) : drawn(kind)))) || card(kind);

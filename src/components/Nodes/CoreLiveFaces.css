@@ -128,6 +128,10 @@
 /* The drawbars of an organ go down to the edge: both are under its speaker. */
 .core-voice__picture--organ > .core-voice__turn { top: 82px; bottom: auto; width: 24px; }
 .core-voice__picture--organ > .core-voice__turn--back { left: auto; right: 24px; }
+/* What is played is all its own: they are between the sockets above it. */
+.core-voice__picture--body > .core-voice__turn { top: -38px; bottom: auto; }
+.core-voice__picture--body > .core-voice__turn--back { left: calc(50% - 28px); }
+.core-voice__picture--body > .core-voice__turn--on { right: calc(50% - 28px); }
 .core-voice__turn svg { width: 16px; height: 16px; }
 .core-voice__turn--back svg { rotate: 180deg; }
 .core-voice__picture:hover > .core-voice__turn,

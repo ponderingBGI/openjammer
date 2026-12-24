@@ -90,6 +90,7 @@ export const useAskStore = create<AskState>()((set, get) => {
                 kinds: work.printKinds(kinds),
                 patch: work.printAll(binding),
                 inSong: work.printInSong(binding, ask.inSong),
+                played: ask.asked === undefined ? '' : work.printPlayed(binding, ask.asked),
                 ask,
                 before: earlier.slice(-TOLD_BEFORE),
                 run: work.runAskTool,
@@ -126,7 +127,7 @@ export const useAskStore = create<AskState>()((set, get) => {
         }
     }
 
-    const wordsOf = ({ words, spoken, at, inside, pointing, chosen, inSong }: AskWords): AskWords => ({ words, spoken, at, inside, pointing, chosen, inSong });
+    const wordsOf = ({ words, spoken, at, inside, pointing, chosen, inSong, asked }: AskWords): AskWords => ({ words, spoken, at, inside, pointing, chosen, inSong, asked });
 
     async function whoPays(): Promise<Account | null> {
         const { account } = useAccount.getState();

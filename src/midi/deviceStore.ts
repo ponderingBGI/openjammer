@@ -7,7 +7,8 @@
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import { deviceOf, keptName, playedPorts, shownName, type Control, type Device, type Drawing, type Heard } from './devices';
+import { PEDAL, readDoes } from './does';
+import { controlName, deviceOf, keptName, nameMatches, playedPorts, sameSource, shownName, type Control, type Device, type Drawing, type Heard } from './devices';
 import { GAME_CONTROLLER } from './gamepads';
 import { MINILAB_3 } from './minilab3';
 import { faceOf, type Face } from './learn';
@@ -102,21 +103,70 @@ export function undrawn({ library, learned, drawn, here }: DevicesState): string
     });
 }
 
-/** The dial a pointer is on now: a control moved on a device while it is held is joined to it. */
-let dial: { node: string; port: string } | null = null;
+/** What a pointer is on now, a dial or a button: a control moved on a device while it is held is joined to it. */
+let held: { node: string; port: string } | { button: string; at: HTMLElement } | null = null;
+/** Whether a pad was joined to it meanwhile: to let go of it is no press then. */
+let joinedHeld = false;
 
-export const heldDial = () => dial;
+export const heldDial = () => (held && 'port' in held ? held : null);
+/** The button held, by the word for it (`does.ts`). */
+export const heldButton = () => (held && 'button' in held ? held.button : null);
 
-/** A pointer went down on a dial; it is held until the pointer comes up, wherever that is. */
-export function holdDial(node: string, port: string): void {
-    dial = { node, port };
-    const letGo = () => {
-        dial = null;
+/** A pad was joined to what is held. A dial has a cable to show for it; a button answers with a nod. */
+export function heldIsJoined(): void {
+    joinedHeld = true;
+    if (held && 'at' in held && !matchMedia('(prefers-reduced-motion: reduce)').matches) held.at.animate([{ transform: 'scale(1.3)' }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
+}
+
+const noClick = (event: Event) => {
+    event.preventDefault();
+    event.stopPropagation();
+};
+
+/** A pointer went down on something; it is held until the pointer comes up, wherever that is. */
+function hold(what: NonNullable<typeof held>): void {
+    held = what;
+    joinedHeld = false;
+    const letGo = (event: Event) => {
+        held = null;
         window.removeEventListener('pointerup', letGo, true);
         window.removeEventListener('pointercancel', letGo, true);
+        if (!joinedHeld) return;
+        event.preventDefault();
+        window.addEventListener('click', noClick, true);
+        setTimeout(() => window.removeEventListener('click', noClick, true), 50);
     };
     window.addEventListener('pointerup', letGo, true);
     window.addEventListener('pointercancel', letGo, true);
+}
+
+/**
+ * The controls that press the buttons on the screen, by the word for each, as
+ * the cards of the devices plugged in keep them (`does.ts`).
+ */
+export function pressedBy(state: DevicesState, cards: Iterable<{ name?: unknown; does?: unknown }>): Record<string, string> {
+    const by: Record<string, string> = {};
+    for (const { name, does } of cards) {
+        if (typeof name !== 'string' || typeof does !== 'string' || !state.here.some((port) => nameMatches(name, port))) continue;
+        const controls = faceFor(state, name)?.controls ?? [];
+        for (const [word, source] of readDoes(does)) {
+            const control = controls.find(([, , other]) => sameSource(other, source));
+            if (control) by[word] = controlName(control);
+            else if (source === PEDAL) by[word] = 'Pedal';
+        }
+    }
+    return by;
+}
+
+export const holdDial = (node: string, port: string): void => hold({ node, port });
+/** A button says what it is with `data-press="loop"`: that is all it takes to be put on a pad. */
+export function followButtons(): () => void {
+    const down = (event: PointerEvent) => {
+        const at = event.button === 0 && (event.target as Element).closest?.<HTMLElement>('[data-press]');
+        if (at) hold({ button: at.dataset.press!, at });
+    };
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
 }
 
 type Listener = (port: string, heard: Heard) => void;
