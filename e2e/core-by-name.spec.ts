@@ -428,3 +428,22 @@ test('a looper is recorded on, stopped and cleared by name, and the next instrum
     await byName(page, 'clear the looper', 'clear looper');
     await expect(loop).toHaveAttribute('data-looper-state', '0');
 });
+
+test('a part of the song is looped, doubled and taken out by its name', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await page.evaluate(() => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<unknown> } }).__openjammerE2E.agentTool('edit', {
+        lines: 'track riff -> synth\nnotes riff 1 x8 C3 E3 G3 E3\nsection 1 4 Verse\nsection 5 8 Chorus',
+    }));
+    const parts = (names: string[]) => expect.poll(() => page.locator('.arrangement-section-chip').evaluateAll((all) => all
+        .toSorted((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((part) => part.textContent))).toEqual(names);
+    await parts(['Verse', 'Chorus']);
+    await byName(page, 'double the verse', 'double verse');
+    await parts(['Verse', 'Verse', 'Chorus']);
+    await byName(page, 'remove chorus', 'Remove section Chorus');
+    await parts(['Verse', 'Verse']);
+    await byName(page, 'undo');
+    await byName(page, 'undo');
+    await parts(['Verse', 'Chorus']);
+    await byName(page, 'loop the chorus', 'loop chorus');
+    await expect.poll(async () => [await clock(page, 'loop'), await clock(page, 'loop_from'), await clock(page, 'loop_to')]).toEqual(['1', '16', '32']);
+});

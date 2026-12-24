@@ -332,6 +332,44 @@ describe('the commands that fit', () => {
         expect(fitting('chorus now').some(([, whole]) => whole)).toBe(false);
     });
 
+    it('do to a part of the song what is said with its name', () => {
+        const { getState } = useArrangementStore;
+        const part = (name: string, startTick: number, endTick: number) => ({ id: name, name, kind: 'section' as const, startTick, endTick });
+        getState().setArrangement({ ...structuredClone(SONG), locations: [part('Verse', 0, 3840), part('Chorus', 3840, 7680)] });
+        registerAll([...songCommands(), ...sectionCommands(getState().arrangement!.locations)]);
+        const ctx = buildPaletteCtx();
+        const say = (words: string) => commandNamed(words, ctx)!.run(ctx);
+        const parts = () => getState().arrangement!.locations!.filter(({ kind }) => kind === 'section').map(({ name, startTick }) => [name, startTick]);
+        say('next section');
+        expect(getState().currentTick()).toBe(3840);
+        say('double the chorus');
+        expect(parts()).toEqual([['Verse', 0], ['Chorus', 3840], ['Chorus', 7680]]);
+        say('remove the verse');
+        expect(parts()).toEqual([['Chorus', 0], ['Chorus', 3840]]);
+        getState().undo();
+        getState().undo();
+        expect(parts()).toEqual([['Verse', 0], ['Chorus', 3840]]);
+        say('loop the verse');
+        expect([getState().currentTick(), getState().loopEnabled, getState().arrangement!.locations!.find(({ kind }) => kind === 'loop')?.endTick]).toEqual([0, true, 3840]);
+    });
+
+    it('leave one track alone, and bring all of them back', () => {
+        const { getState } = useArrangementStore;
+        getState().setArrangement(structuredClone(SONG));
+        const say = (words: string) => {
+            registerAll([...songCommands(), ...trackCommands(getState().arrangement!.tracks)]);
+            commandNamed(words, buildPaletteCtx())!.run(buildPaletteCtx());
+            return getState().arrangement!.tracks.map(({ mute, solo }) => `${mute ? 'm' : ''}${solo ? 's' : ''}`);
+        };
+        expect(say('only drums')).toEqual(['', 's']);
+        // The one and not both.
+        expect(say('just the bass')).toEqual(['s', '']);
+        expect(say('drums off')).toEqual(['s', 'm']);
+        expect(say('unmute everything')).toEqual(['', '']);
+        getState().undo();
+        expect(getState().arrangement!.tracks.map(({ mute, solo }) => [mute, solo])).toEqual([[undefined, true], [true, undefined]]);
+    });
+
     it('turn a track up or down, and take it away, by its name', () => {
         const { getState } = useArrangementStore;
         getState().setArrangement(structuredClone(SONG));
