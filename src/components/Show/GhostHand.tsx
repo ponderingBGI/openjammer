@@ -10,7 +10,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Kbd } from '@openjammer/oj-ui';
 import { pointerNow } from '../../utils/pointer';
-import { shownOn, TURN_MS, type Box, type Shown } from './shown';
+import { SHAKES, shownOn, TURN_MS, type Box, type Shown } from './shown';
 import './GhostHand.css';
 
 /** The pointer has come to rest on something. */
@@ -66,7 +66,7 @@ function Drawing({ shown }: { shown: Shown }) {
                 </div>
             )}
             {shown.widens && <div className="oj-shown__widens" style={place(shown.widens)} />}
-            {shown.carries && <Twin of={shown.carries} className="oj-shown__carries" />}
+            {shown.carries && <Twin of={shown.carries} className="oj-shown__carries" style={press === 'shake' ? { offsetPath: `path("M 0 0 ${SHAKES}")` } : undefined} />}
             {turns && <Twin of={turns.dial} className="oj-shown__turns" style={{ '--shown-by': `${turns.by * 60}deg` } as CSSProperties} />}
             {brings && <div className="oj-shown__brings" style={{ left: brings.x, top: brings.y }}>{Array.from({ length: THINGS }, (_, i) => <span key={i} />)}</div>}
             {shown.cable && <svg><path className={`oj-shown__cable oj-cable oj-cable--${shown.cable}`} d={way} pathLength={1} /></svg>}

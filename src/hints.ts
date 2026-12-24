@@ -37,6 +37,8 @@ export const HINTS = {
     shownOut: { hint: 'Pull it out' },
     shownTurn: { hint: 'Pull to turn' },
     shownMove: { hint: 'Move it' },
+    shownShake: { hint: 'Shake it out of its cable' },
+    shownLay: { hint: 'Lay it on a cable' },
     shownInside: { hint: 'Go inside' },
     shownAdd: { hint: 'Add something here' },
     shownPlay: { hint: 'Play' },
