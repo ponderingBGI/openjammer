@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { intoPads, nodesOfSounds, noteIn, soundInput, type KeptSound } from '../dropSounds';
+import { playedByHand } from '../playedByHand';
+import { docFromLines } from '../protocol';
 import { freePad, padsOf, zonesOf } from '../coreSampler';
 
 const sound = (name: string, seconds = 0.4, root: number | null = null): KeptSound => ({ name, constant: `blob:${name.replaceAll(' ', '-')}`, seconds, root });
 /** What each node is set to, by input. */
-const read = (sounds: readonly KeptSound[]) => nodesOfSounds(sounds).map(({ kind, set, byHand = false }) => ({ kind, byHand, in: Object.fromEntries(set.split(' ').map((one) => one.split('='))) as Record<string, string> }));
+const read = (sounds: readonly KeptSound[]) => nodesOfSounds(sounds).map(({ kind, set }) => ({ kind, byHand: playedByHand(docFromLines([`node new ${kind} ${set}`]).nodes.get('new')!), in: Object.fromEntries(set.split(' ').map((one) => one.split('='))) as Record<string, string> }));
 const zones = (ports: Record<string, string>) => Array.from({ length: 8 }, (_, i) => ports[`zone${i + 1}`]).filter(Boolean);
 const roots = (ports: Record<string, string>) => zones(ports).map((_, i) => Number(ports[`root${i + 1}`]));
 
