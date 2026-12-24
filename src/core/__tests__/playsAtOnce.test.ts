@@ -304,14 +304,13 @@ describe('an arpeggiator', () => {
 });
 
 describe('a recorder', () => {
-    it('listens beside the speaker to all that goes into it, or to the card that is chosen', () => {
-        expect(add('audio.recorder')).toEqual(['node recorder audio.recorder', 'wire voice.audio -> recorder.audio']);
+    it('hears what the speaker does with no cable, or the card that is chosen', () => {
+        expect(add('audio.recorder')).toBeNull();
         const two = ['node a audio.sine', 'node b audio.sine', 'node mix audio.mix', 'node out audio.out', 'wire a.audio -> mix.a', 'wire b.audio -> mix.b', 'wire mix.audio -> out.audio'];
-        expect(add('audio.recorder', two)!.slice(1)).toEqual(['wire a.audio -> recorder.audio', 'wire b.audio -> recorder.audio']);
+        expect(add('audio.recorder', two)).toBeNull();
+        expect(add('audio.recorder', two, 'out')).toBeNull();
         expect(add('audio.recorder', two, 'b')!.slice(1)).toEqual(['wire b.audio -> recorder.audio']);
     });
-
-    it('stays loose where nothing goes into a speaker', () => expect(add('audio.recorder', ['node out audio.out'])).toBeNull());
 });
 
 describe('a copy', () => {
