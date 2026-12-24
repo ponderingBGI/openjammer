@@ -12,6 +12,11 @@ inputs:
       all caches of the repository share 10 GB, and the oldest go first.
     required: false
     default: 'true'
+  save:
+    description: >
+      'false' for a job that shares its cache with one that builds more.
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -29,5 +34,5 @@ runs:
         prefix-key: v2-rust
         # Only a push to canari saves. A pull request takes what canari saved: no
         # other one could read its own, and all caches share 10 GB.
-        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/canari' }}
+        save-if: ${{ inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/canari' }}
         workspaces: core -> target
