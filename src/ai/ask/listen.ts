@@ -205,6 +205,13 @@ async function readings(binding: CoreGraphBinding, nodeId: string, kind: Kind | 
     return Object.fromEntries(read.filter((one): one is readonly [string, string] => one[1] !== null));
 }
 
+/** The numbers a node gives now, in words, and nothing for a node that gives none. */
+export async function saysNow(binding: CoreGraphBinding, nodeId: string): Promise<string> {
+    const { model, local } = levelOf(binding, nodeId);
+    const reads = Object.entries(await readings(binding, nodeId, model.kinds.get(model.patch.nodes.get(local)?.kind ?? '')));
+    return reads.length ? `${nodeId} reads ${reads.map(([name, value]) => `${name} ${value}`).join(', ')}.` : '';
+}
+
 /** Whether a picture can be seen at a node: the one it makes, or the one a screen is wired to. */
 async function seen(binding: CoreGraphBinding, nodeId: string, ref: string): Promise<{ summary: string; peak: null; hidden?: true }> {
     const says = (summary: string) => ({ summary, peak: null });
