@@ -629,6 +629,60 @@ fn a_plugin_hears_where_the_song_is_with_no_wire() {
 }
 
 #[test]
+fn the_notes_a_plugin_makes_play_an_instrument() {
+    const CHORD: &str = "clap.org.openjammer.test.chord";
+    let s = Scratch::new("chord");
+    s.scan();
+    let manifest = std::fs::read_to_string(s.0.join("index").join(CHORD).join("kind.oj")).unwrap();
+    assert!(manifest.contains("in  notes event note\n"), "{manifest}");
+    assert!(manifest.ends_with("out notes event note\n"), "{manifest}");
+    assert!(!manifest.contains("audio"), "{manifest}");
+    // One key of what comes out of `lines`, whose last node is `c`.
+    let heard = |name: &str, lines: &str, key: u32| {
+        let patch = s.write(
+            name,
+            &format!(
+                "node beat ctl.pulse rate=4\n\
+                 node seq note.steps s1=60 s2=-1 length=2 velocity=0.8\n\
+                 {lines}\nnode r note.range low={key} high={key}\n\
+                 node tone audio.poly\nnode out audio.out\n\
+                 wire beat.tick -> seq.step\nwire seq.notes -> c.notes\n\
+                 wire c.notes -> r.notes\nwire r.notes -> tone.notes\n\
+                 wire tone.audio -> out.audio\n"
+            ),
+        );
+        let (ok, said, got, _) = s.render(&patch, "2");
+        // A render says so when a plugin stopped.
+        assert_eq!(ok, !lines.contains("after="), "{said}");
+        got
+    };
+    let level = |part: &[f32]| part.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    // The key itself and the third are to the sample what a kind of our own
+    // makes of them; the fifth came as MIDI 1.0, whose velocity is coarser.
+    for (up, off) in [(0, 0.0), (4, 0.0), (7, 0.01)] {
+        let plugin = heard("chord.oj", &format!("node c {CHORD}"), 60 + up);
+        let own = heard(
+            "own.oj",
+            &format!("node c note.range transpose={up}"),
+            60 + up,
+        );
+        assert!(level(&own) > 0.05);
+        assert_eq!(plugin.len(), own.len());
+        let apart = plugin.iter().zip(&own).map(|(a, b)| (a - b).abs());
+        assert!(apart.fold(0.0, f32::max) <= off, "{up} half steps up");
+    }
+    // Its plugin stops in the middle of the first chord: what it made ends,
+    // and what is played goes on without it.
+    let stops = format!("node c {CHORD} after=20");
+    let third = heard("third.oj", &stops, 64);
+    let (before, after) = third.split_at(third.len() / 2);
+    assert!(level(before) > 0.05);
+    assert!(level(after) < 1e-3, "a note hangs: {}", level(after));
+    let key = heard("key.oj", &stops, 60);
+    assert!(level(&key[key.len() / 2..]) > 0.05, "silent without it");
+}
+
+#[test]
 fn a_plugin_that_will_not_start_is_said_and_not_played_silent() {
     let s = Scratch::new("inactive");
     s.scan();
@@ -3059,7 +3113,7 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     );
     assert!(heard.iter().any(|l| l.starts_with(&left_out)), "{heard:#?}");
     assert!(
-        heard.contains(&"scanned kinds=10 probed=2 known=0 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=11 probed=2 known=0 left-out=1".to_string()),
         "{heard:#?}"
     );
     // The patch runs on the kinds the scan made, with their features.
@@ -3076,20 +3130,20 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     served.tell(&["scan"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=10 probed=0 known=2 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=11 probed=0 known=2 left-out=1".to_string()),
         "{heard:#?}"
     );
     let file = named.display().to_string();
     served.tell(&["scan", "retry", &file]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=10 probed=1 known=1 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=11 probed=1 known=1 left-out=1".to_string()),
         "{heard:#?}"
     );
     served.tell(&["scan", "retry", "all"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=10 probed=1 known=1 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=11 probed=1 known=1 left-out=1".to_string()),
         "{heard:#?}"
     );
     // A file that is fixed comes back on a retry.
@@ -3119,7 +3173,7 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     served.tell(&["scan"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=10 probed=0 known=2 left-out=0".to_string()),
+        heard.contains(&"scanned kinds=11 probed=0 known=2 left-out=0".to_string()),
         "{heard:#?}"
     );
 }

@@ -1613,6 +1613,12 @@ impl HostedBackend for ClapBackend {
         into.extend(self.pending_gestures.drain(..n));
     }
 
+    fn drain_output_events(&mut self, into: &mut Vec<HostedEvent>) {
+        let room = into.capacity() - into.len();
+        let n = room.min(self.pending_output_events.len());
+        into.extend(self.pending_output_events.drain(..n));
+    }
+
     fn main_side(&self) -> Box<dyn MainSide> {
         Box::new(Arc::clone(&self.instance))
     }
@@ -1837,7 +1843,7 @@ fn capture_output_events(
     notes: &mut Vec<HostedEvent>,
 ) {
     use clack_host::events::event_types::{
-        NoteChokeEvent, NoteEndEvent, NoteOffEvent, NoteOnEvent, ParamGestureBeginEvent,
+        MidiEvent, NoteChokeEvent, NoteEndEvent, NoteOffEvent, NoteOnEvent, ParamGestureBeginEvent,
         ParamGestureEndEvent, ParamValueEvent,
     };
     for event in events {
@@ -1882,6 +1888,11 @@ fn capture_output_events(
             push_note_output(notes, note.pckn(), event.header().time(), 2, 0.0);
         } else if let Some(note) = event.as_event::<NoteEndEvent>() {
             push_note_output(notes, note.pckn(), event.header().time(), 3, 0.0);
+        } else if let Some(midi) = event.as_event::<MidiEvent>() {
+            let note = super::note_of_midi(event.header().time(), midi.data());
+            if notes.len() < notes.capacity() {
+                notes.extend(note);
+            }
         }
     }
 }

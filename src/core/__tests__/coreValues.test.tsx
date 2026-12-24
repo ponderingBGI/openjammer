@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CoreOutputs } from '../../components/Nodes/CoreOutputs';
 import { readout } from '../readout';
 import { useCoreRuntime } from '../coreRuntime';
-import { CoreValueHub, WATCH_RETRIES, WATCH_RETRY_MS } from '../coreValues';
+import { CoreValueHub, HAND_RESTS_MS, WATCH_RETRIES, WATCH_RETRY_MS } from '../coreValues';
 import type { KindPort } from '../protocol';
 
 class FakeSession {
@@ -64,6 +64,40 @@ describe('CoreValueHub', () => {
         frame.run();
         expect(seen).toEqual(['49']);
         expect(hub.stats).toMatchObject({ lines: 51, flushes: 1, delivered: 1 });
+    });
+
+    it('keeps where a hand has an output while older words of the engine come in, until the hand rests', () => {
+        vi.useFakeTimers();
+        const session = new FakeSession();
+        const frame = frames();
+        const hub = hubOf(session, frame.schedule);
+        const seen: Array<string | undefined> = [];
+        session.say('keys.f1', '0.5');
+        hub.subscribe('keys.f1', (value) => seen.push(value));
+        hub.turned('keys.f1', 0.54);
+        hub.turned('keys.f1', 0.58);
+        session.say('keys.f1', '0.54');
+        frame.run();
+        expect(hub.get('keys.f1')).toBe('0.58');
+        session.say('keys.f1', '0.58');
+        vi.advanceTimersByTime(HAND_RESTS_MS);
+        frame.run();
+        expect(seen).toEqual(['0.54', '0.58']);
+        // It went somewhere else meanwhile: said once the hand rests.
+        hub.turned('keys.f1', 0.7);
+        session.say('keys.f1', '0.9');
+        vi.advanceTimersByTime(HAND_RESTS_MS);
+        frame.run();
+        expect([seen.at(-1), hub.get('keys.f1')]).toEqual(['0.9', '0.9']);
+        // As long as its edit is on its way, and until the engine's word on that is there.
+        let going = true;
+        hub.turned('keys.f1', 0.2, () => going);
+        vi.advanceTimersByTime(3 * HAND_RESTS_MS);
+        going = false;
+        vi.advanceTimersByTime(HAND_RESTS_MS);
+        expect(hub.get('keys.f1')).toBe('0.2');
+        vi.advanceTimersByTime(HAND_RESTS_MS);
+        expect(hub.get('keys.f1')).toBe('0.9');
     });
 
     it('asks again for a watch the engine refused while something still listens, until it is taken', async () => {

@@ -15,9 +15,16 @@
  * node just made is in the patch before it runs (a page's engine runs it from
  * its next block), and a face that showed it at once would otherwise never
  * hear it.
+ *
+ * What a hand on the screen turns goes to the engine and comes back a moment
+ * later, with older words before it. A dial that took one of those would turn on
+ * from there, and lose what the hand did since. So {@link CoreValueHub.turned}
+ * says where the hand has it, and the engine is heard again once the hand
+ * rests ({@link HAND_RESTS_MS}).
  */
 
 import type { CoreSession } from './CoreSession';
+import { formatNumber } from './protocol';
 
 /** Schedules one call, before the next paint. Defaults to `requestAnimationFrame`. */
 type FrameScheduler = (flush: () => void) => void;
@@ -50,6 +57,9 @@ export const WATCH_RETRY_MS = 50;
 /** How many times a refused watch is asked again (about 6 s of waits in all) before it is left refused. */
 export const WATCH_RETRIES = 7;
 
+/** How long after a hand's last turn the engine's word on it is waited for. */
+export const HAND_RESTS_MS = 300;
+
 export class CoreValueHub {
     private readonly listeners = new Map<string, Set<Listener>>();
     private readonly changed = new Set<string>();
@@ -58,6 +68,8 @@ export class CoreValueHub {
     private detached = false;
     /** The waits before refused watches are asked again, by output. */
     private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
+    /** What a hand has outputs at, until it rests. */
+    private readonly inHand = new Map<string, { said: string; rests: ReturnType<typeof setTimeout> }>();
     private readonly off: () => void;
     readonly stats: CoreValueStats = { lines: 0, flushes: 0, delivered: 0, flushMs: 0, maxFlushMs: 0 };
 
@@ -69,15 +81,26 @@ export class CoreValueHub {
         this.schedule = schedule;
         this.off = session.on('value', (ref) => {
             this.stats.lines++;
-            if (!this.listeners.has(ref)) return;
+            if (!this.listeners.has(ref) || this.inHand.has(ref)) return;
             this.changed.add(ref);
             this.wake();
         });
     }
 
-    /** The newest value the engine said for an output, as text. */
+    /** Where a hand has an output, else the newest value the engine said for it, as text. */
     get(ref: string): string | undefined {
-        return this.session.values.get(ref);
+        return this.inHand.get(ref)?.said ?? this.session.values.get(ref);
+    }
+
+    /**
+     * A hand on the screen has what an output gives at `value`: its listeners hear so at once.
+     * `going` says whether the edit that tells the engine is still on its way, where it is one.
+     */
+    turned(ref: string, value: number, going: () => boolean = () => false): void {
+        clearTimeout(this.inHand.get(ref)?.rests);
+        this.inHand.set(ref, { said: formatNumber(value), rests: this.rests(ref, going) });
+        this.changed.delete(ref);
+        this.deliver(ref);
     }
 
     /** Whether something listens to an output now, so that {@link get} is what it holds. */
@@ -112,6 +135,8 @@ export class CoreValueHub {
         this.changed.clear();
         for (const timer of this.retries.values()) clearTimeout(timer);
         this.retries.clear();
+        for (const { rests } of this.inHand.values()) clearTimeout(rests);
+        this.inHand.clear();
     }
 
     /** Ask the engine to watch `ref`; refused while it is still listened to, ask again later (`tries` asked before). */
@@ -123,6 +148,25 @@ export class CoreValueHub {
                 if (!this.detached && this.listeners.has(ref)) this.watch(ref, tries + 1);
             }, WATCH_RETRY_MS * 2 ** tries));
         });
+    }
+
+    /** Wait until the hand rests; after an edit that took longer, once more for the engine's word on it. */
+    private rests(ref: string, going: () => boolean, went = false): ReturnType<typeof setTimeout> {
+        return setTimeout(() => {
+            const goes = going();
+            if (goes || went) this.inHand.get(ref)!.rests = this.rests(ref, going, goes);
+            else this.rested(ref);
+        }, HAND_RESTS_MS);
+    }
+
+    /** The hand rests: the engine's word counts again, and is told where it is another. */
+    private rested(ref: string): void {
+        const said = Number(this.get(ref));
+        this.inHand.delete(ref);
+        // The engine's numbers are single precision.
+        if (Math.fround(Number(this.get(ref))) === Math.fround(said)) return;
+        this.changed.add(ref);
+        this.wake();
     }
 
     private wake(): void {
@@ -140,20 +184,22 @@ export class CoreValueHub {
         const started = now();
         const refs = [...this.changed];
         this.changed.clear();
-        for (const ref of refs) {
-            const value = this.get(ref);
-            for (const listener of this.listeners.get(ref) ?? []) {
-                this.stats.delivered++;
-                try {
-                    listener(value);
-                } catch (error) {
-                    console.error('[CoreValueHub] listener failed', error);
-                }
-            }
-        }
+        for (const ref of refs) this.deliver(ref);
         const took = now() - started;
         this.stats.flushes++;
         this.stats.flushMs += took;
         this.stats.maxFlushMs = Math.max(this.stats.maxFlushMs, took);
+    }
+
+    private deliver(ref: string): void {
+        const value = this.get(ref);
+        for (const listener of this.listeners.get(ref) ?? []) {
+            this.stats.delivered++;
+            try {
+                listener(value);
+            } catch (error) {
+                console.error('[CoreValueHub] listener failed', error);
+            }
+        }
     }
 }

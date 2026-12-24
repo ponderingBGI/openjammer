@@ -247,6 +247,11 @@ pub trait HostedBackend: Send {
     /// many as `into` has room for; the rest wait for the next call.
     fn drain_param_gestures(&mut self, _into: &mut Vec<ParamGesture>) {}
 
+    /// Move the notes the plugin made since the last call into `into`, as
+    /// many as it has room for and in their order, for the thread that runs
+    /// blocks: nothing is allocated.
+    fn drain_output_events(&mut self, _into: &mut Vec<HostedEvent>) {}
+
     /// The plugin's main-thread half.
     fn main_side(&self) -> Box<dyn MainSide> {
         Box::new(NoMainSide)
@@ -330,6 +335,38 @@ pub enum HostedEvent {
         port: u16,
         data: [u8; 3],
     },
+}
+
+/// What a MIDI 1.0 message a plugin made says of notes: `None` for one about
+/// anything else. The end of every note of a channel names no key (-1).
+#[cfg(any(feature = "clap-host", feature = "juce"))]
+fn note_of_midi(at_frame: u32, [status, key, value]: [u8; 3]) -> Option<HostedEvent> {
+    let (port, note_id) = (0, -1);
+    let channel = i16::from(status & 0xf);
+    let velocity = f64::from(value & 0x7f) / 127.0;
+    let key = i16::from(key & 0x7f);
+    let off = |key| HostedEvent::NoteOff {
+        at_frame,
+        port,
+        channel,
+        key,
+        note_id,
+        velocity: 0.0,
+    };
+    match status & 0xf0 {
+        0x90 if velocity > 0.0 => Some(HostedEvent::NoteOn {
+            at_frame,
+            port,
+            channel,
+            key,
+            note_id,
+            velocity,
+        }),
+        0x80 | 0x90 => Some(off(key)),
+        // All sound off, and all notes off.
+        0xb0 if key == 120 || key == 123 => Some(off(-1)),
+        _ => None,
+    }
 }
 
 /// One plugin-originated parameter transaction event.
