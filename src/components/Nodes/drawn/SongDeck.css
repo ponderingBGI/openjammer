@@ -9,6 +9,7 @@
     flex-direction: column;
     gap: 6px;
     width: 352px;
+    padding-bottom: 6px;
 }
 .song-deck button:focus-visible,
 .song-deck__whole:focus-visible {
@@ -16,10 +17,12 @@
     box-shadow: var(--focus-ring);
 }
 
-/* ---- Name and tempo ------------------------------------------------------ */
+/* ---- Name and tempo: between the sockets, as a looper's time ------------- */
 .song-deck__top {
+    position: relative;
+    margin: -43px 28px 2px;
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-sm);
     height: 36px;
     line-height: 36px;
@@ -46,7 +49,7 @@
     font-size: var(--text-2xl);
     font-weight: 600;
 }
-.song-deck__now small { font-size: 0.6em; }
+.song-deck__now small { font-size: var(--text-lg); }
 .song-deck__own,
 .song-deck__scale button {
     height: 26px;
@@ -67,7 +70,7 @@
     color: var(--text-primary);
 }
 .song-deck__own:disabled { cursor: default; }
-.song-deck__scale button { font-size: var(--text-md); }
+
 
 /* ---- The wave ------------------------------------------------------------ */
 .song-deck__wave {
@@ -202,6 +205,9 @@ path.song-deck__mark {
     background: var(--audio-connection);
     color: var(--bg-node);
 }
+
+/* It needs the room of the sockets' names: their colour says what they are. */
+.oj-node:has(.song-deck__top) .oj-port-row:first-child .oj-port-row__label { display: none; }
 
 /* ---- Without a song ------------------------------------------------------ */
 .song-deck__empty {

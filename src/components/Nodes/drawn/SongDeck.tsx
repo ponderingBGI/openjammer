@@ -139,6 +139,8 @@ export function SongDeck({ node }: { node: GraphNode }) {
     useEffect(() => { from.current = begins; });
     const pull = useRef<{ bar: number; x: number; at: number; grid: Grid } | null>(null);
     const drag = useRef<{ x: number; at: number } | null>(null);
+    /** The hand moved something: letting go is no press on the card, which would open it. */
+    const turned = useRef(false);
     const moved = useRef(-Infinity);
     const waveRef = useRef<HTMLCanvasElement>(null);
     const wholeRef = useRef<HTMLCanvasElement>(null);
@@ -186,10 +188,10 @@ export function SongDeck({ node }: { node: GraphNode }) {
                 if (time < -1e-3) continue;
                 const bar = beat % BAR === 0;
                 const held = bar && near === beat / BAR;
-                to.globalAlpha = held ? 1 : bar ? 0.55 : 0.16;
+                to.globalAlpha = held ? 1 : bar ? 0.6 : 0.16;
                 to.fillStyle = held && onHit ? colours.sound : colours.ink;
-                const wide = held ? 4 : 2;
-                to.fillRect(x - wide / 2, 0, wide, tall);
+                const wide = held ? 4 : bar ? 3 : 2;
+                to.fillRect(x - (wide >> 1), 0, wide, tall);
                 if (!bar) continue;
                 // What a hand takes it by.
                 const cap = held ? 9 : 6;
@@ -340,6 +342,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         if (event.button !== 0 || !song) return;
         const x = xIn(event);
         const bar = lineAt(x);
+        turned.current = false;
         if (bar !== null) pull.current = { bar, x, at: timeOf(grid, bar * BAR), grid };
         else if (!playing && !waits && !driven.cue) drag.current = { x, at: head.current.at };
         else return;
@@ -355,11 +358,14 @@ export function SongDeck({ node }: { node: GraphNode }) {
             const to = at + (x - taken) / PIXELS;
             const hit = hitNear(song.bands, to, HIT / PIXELS);
             const next = pulled(was, bar, hit);
+            turned.current = true;
             begin();
             // The whole grid moved, or only its tempo: the other stays as it is.
             updateNodeData<NodeData>(node.id, next.first === was.first ? { bpm: next.bpm } : { first: next.first });
             show(bar, hit !== to);
         } else if (drag.current && song) {
+            if (x === drag.current.x) return;
+            turned.current = true;
             const at = Math.min(song.seconds, Math.max(0, drag.current.at - (x - drag.current.x) / PIXELS));
             begin();
             head.current.put(at);
@@ -425,7 +431,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         ref={root}
         className={`song-deck${over ? ' is-drop-target' : ''}${empty ? ' is-empty' : ''}`}
         data-core-live-panel="audio.player"
-        data-player-state={playing ? 'playing' : waits || asked ? 'waiting' : song ? 'ready' : empty ? 'empty' : 'reading'}
+        data-player-state={playing ? 'playing' : waits || asked ? 'waiting' : song ? 'ready' : empty ? 'empty' : read ? 'refused' : 'reading'}
         style={{ '--ahead': `${LINE}px` } as CSSProperties}
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={keepKeys}
@@ -453,7 +459,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
                     {missing ? <EmptyCue glyph="⤓" words={HINTS.songSupply} withControl>{songName(ref!.name)}</EmptyCue> : <EmptyCue glyph="⤓" words={HINTS.emptySong} withControl>Drop a song</EmptyCue>}
                 </button>
                 : <>
-                    <div className={`song-deck__ahead${hand ? ` is-${hand}` : ''}${song && !playing && !waits ? ' is-loose' : ''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { if (!pull.current && !drag.current) { show(null); setHand(null); } }}>
+                    <div className={`song-deck__ahead${hand ? ` is-${hand}` : ''}${song && !playing && !waits ? ' is-loose' : ''}`} onClick={(event) => { if (turned.current) event.stopPropagation(); }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { if (!pull.current && !drag.current) { show(null); setHand(null); } }}>
                         <canvas ref={waveRef} {...canvases} aria-hidden="true" />
                     </div>
                     <span className="song-deck__line" />
