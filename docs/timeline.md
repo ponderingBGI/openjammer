@@ -695,7 +695,7 @@ leaves it alone. A song that plays is not thrown off by it: a quiet line shows w
 back to. Pressed twice, an empty bar becomes a clip with the playhead at its start, and a clip is
 gone into ([Inside a clip](#inside-a-clip)).
 
-**Stop goes back to where you put the playhead.** `Space` and the transport's button make the
+**Stop goes back to where you put the playhead.** `Space` and the transport's button make the Songs that Stop stopped begin again with the next Play, except those you stopped yourself and those the timeline has by now.
 same call: play from the playhead, and stop there again. So a phrase is tried again with two
 presses. To jump while it plays, press the ruler there. Without a loop
 the song plays on past its last clip, so there is always room to play into. A loop is there only

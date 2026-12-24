@@ -1,12 +1,12 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 # The native desktop shell. `core/`, the engine it runs, is its own workspace.
 members = ["src-tauri"]
 # What the shell takes from it stays in that workspace.
 exclude = ["core"]
 
 [workspace.package]
-edition = "2021"
+edition = "2024"
 version = "0.0.0"
 license = "AGPL-3.0-only"
 

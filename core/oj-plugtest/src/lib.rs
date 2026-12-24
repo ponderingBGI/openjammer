@@ -461,10 +461,11 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
             let ms = self.shared.value();
             std::thread::sleep(std::time::Duration::from_secs_f64(ms / 1000.0));
         }
-        if which == Which::MidiTone && self.blocks == 1 {
-            if let Ok(mut hand) = self.shared.hand.try_lock() {
-                hand.push(Hand::Value(1, self.shared.value()));
-            }
+        if which == Which::MidiTone
+            && self.blocks == 1
+            && let Ok(mut hand) = self.shared.hand.try_lock()
+        {
+            hand.push(Hand::Value(1, self.shared.value()));
         }
         // What the editor did goes to the host first, on the first frame.
         give_hand(self.shared, events.output);
@@ -1221,10 +1222,10 @@ impl PluginTimerImpl for Main<'_> {
             return;
         }
         let timer = (self.editor.borrow_mut().as_mut()).and_then(|editor| editor.timer.take());
-        if let Some(timer) = timer {
-            if let Some(ext) = self.host.get_extension::<HostTimer>() {
-                let _ = ext.unregister_timer(&self.host, timer);
-            }
+        if let Some(timer) = timer
+            && let Some(ext) = self.host.get_extension::<HostTimer>()
+        {
+            let _ = ext.unregister_timer(&self.host, timer);
         }
         if which == Which::Delay {
             // As when a person closes the window.

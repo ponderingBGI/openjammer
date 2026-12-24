@@ -617,13 +617,14 @@ pub fn fit(patch: &Patch, id: &str, old: Option<&KindSpec>, new: &KindSpec) -> V
 
 /// A patch holds only numbers and blob names its text form can carry.
 pub(crate) fn finite(port: &str, value: &Const) -> Result<(), Error> {
-    if let Const::Blob { name, .. } = value {
-        if !name.is_empty() && !crate::text::is_name(name) {
-            return Err(Error::new(format!(
-                "{port}: the name after a blob's hash is letters, digits, '.', '_' and '-' \
+    if let Const::Blob { name, .. } = value
+        && !name.is_empty()
+        && !crate::text::is_name(name)
+    {
+        return Err(Error::new(format!(
+            "{port}: the name after a blob's hash is letters, digits, '.', '_' and '-' \
                  (found '{name}')"
-            )));
-        }
+        )));
     }
     let ok = match value {
         Const::Number(v) => v.is_finite(),

@@ -312,11 +312,11 @@ impl Link {
 
         let since = self.told.map_or(Duration::MAX, |told| told.elapsed());
         if self.leads {
-            if let Some(wish) = self.wish.filter(|_| since >= TEMPOS) {
-                if (wish - session.bpm).abs() < SAME || self.ask(Ask::Tempo(wish), heard) {
-                    self.told = Some(Instant::now());
-                    self.wish = None;
-                }
+            if let Some(wish) = self.wish.filter(|_| since >= TEMPOS)
+                && ((wish - session.bpm).abs() < SAME || self.ask(Ask::Tempo(wish), heard))
+            {
+                self.told = Some(Instant::now());
+                self.wish = None;
             }
             return;
         }

@@ -104,7 +104,7 @@ const OJ_FORMAT_VST3: c_int = 1;
 const OJ_FORMAT_CLAP: c_int = 2;
 const OJ_FORMAT_AU: c_int = 3;
 
-extern "C" {
+unsafe extern "C" {
     fn ojhost_probe(path: *const c_char, format: c_int, err: *mut *const c_char) -> OjProbeResult;
     fn ojhost_free_probe(result: OjProbeResult);
     fn ojhost_load(

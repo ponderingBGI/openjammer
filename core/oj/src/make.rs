@@ -867,12 +867,11 @@ fn keep_preview(news: &JobNews, out: &Path, preview: &mut Option<PathBuf>) -> Re
             *preview = Some(file);
         }
         JobNews::Finished(_) => {
-            if let Some(file) = preview.take() {
-                if let Err(e) = std::fs::remove_file(&file) {
-                    if e.kind() != std::io::ErrorKind::NotFound {
-                        return Err(format!("{}: {e}", file.display()));
-                    }
-                }
+            if let Some(file) = preview.take()
+                && let Err(e) = std::fs::remove_file(&file)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(format!("{}: {e}", file.display()));
             }
         }
         JobNews::Failed { .. } | JobNews::Stopped { .. } => *preview = None,

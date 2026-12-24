@@ -1,11 +1,11 @@
 # The new Openjammer core. A separate workspace on purpose: its lockfile is the
 # core's whole dependency budget, and nothing here depends on the app.
 [workspace]
-resolver = "2"
+resolver = "3"
 members = ["oj-core", "oj", "oj-transport", "oj-notes", "oj-group", "oj-timeline", "oj-sound", "oj-player", "oj-render", "oj-web", "oj-web-files", "oj-wire", "oj-comfy", "oj-hosting", "oj-hosting-probes", "oj-plughost", "oj-plugtest", "oj-video", "oj-link"]
 
 [workspace.package]
-edition = "2021"
+edition = "2024"
 version = "0.0.0"
 license = "AGPL-3.0-only"
 publish = false

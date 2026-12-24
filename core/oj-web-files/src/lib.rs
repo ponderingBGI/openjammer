@@ -127,7 +127,7 @@ thread_local! {
 // computer holds both in one program.
 
 /// Make room for a request of `len` bytes and say where to write it.
-#[cfg_attr(target_family = "wasm", no_mangle)]
+#[cfg_attr(target_family = "wasm", unsafe(no_mangle))]
 pub extern "C" fn oj_request(len: usize) -> *mut u8 {
     REQUEST.with_borrow_mut(|request| {
         request.clear();
@@ -138,7 +138,7 @@ pub extern "C" fn oj_request(len: usize) -> *mut u8 {
 
 /// Answer the request that was written: its first line, and what follows as
 /// bytes. Returns the length of the answer, at [`oj_answer`] until the next.
-#[cfg_attr(target_family = "wasm", no_mangle)]
+#[cfg_attr(target_family = "wasm", unsafe(no_mangle))]
 pub extern "C" fn oj_say() -> usize {
     // Taken, not borrowed: a long song's file is not held once it is read.
     let request = REQUEST.take();
@@ -156,20 +156,20 @@ pub extern "C" fn oj_say() -> usize {
 }
 
 /// Where the last answer is, as UTF-8.
-#[cfg_attr(target_family = "wasm", no_mangle)]
+#[cfg_attr(target_family = "wasm", unsafe(no_mangle))]
 pub extern "C" fn oj_answer() -> *const u8 {
     ANSWER.with_borrow(|answer| answer.as_ptr())
 }
 
 /// Where the samples the last request left are. [`oj_bytes_len`] says how
 /// many bytes. They stay until the next request.
-#[cfg_attr(target_family = "wasm", no_mangle)]
+#[cfg_attr(target_family = "wasm", unsafe(no_mangle))]
 pub extern "C" fn oj_bytes() -> *const u8 {
     FILES.with_borrow(|files| files.bytes().as_ptr())
 }
 
 /// How many bytes are at [`oj_bytes`].
-#[cfg_attr(target_family = "wasm", no_mangle)]
+#[cfg_attr(target_family = "wasm", unsafe(no_mangle))]
 pub extern "C" fn oj_bytes_len() -> usize {
     FILES.with_borrow(|files| files.bytes().len())
 }
