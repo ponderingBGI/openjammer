@@ -162,6 +162,7 @@ A wire joins two ports of the same flow and the same type. Anything else needs a
 - `choices=up,down,up_and_down` is for a value that chooses. Of a number the value is the place in the list, from 0, and the line says that range too: three choices need `min=0 max=2`. Of a text the word itself is the value (`in fit value text default="contain" choices=contain,cover`); the kind still says what it does with any other. `choices=off,on` is a switch. A word is letters, digits, `-`, `.` and `_`, which is shown as a space. An output can have them too, to be read out as a word.
 - `step=1` is for a number that counts: a dial on it goes by ones.
 - `as=offset` on a number output says that it gives no value but a movement: a part of the whole way of the input it goes to, from -1 to 1. The input keeps the value it is set to, which a hand, a lane of the song or a knob goes on turning, and the engine adds the two where the kind reads it, within the input's own `min` and `max`. An input whose `max` is a hundred times its `min` or more, both above 0, is moved by equal ratios. `ctl.sway` does this.
+- `as=own` on a number input of such a kind is for what turns that input by a wire: a knob of a device, a fader. The movement goes around what is wired there, in place of the value the input is set to, and with nothing wired it goes around that. The kind itself has no use for it.
 
 `kinds` gives both as `"choices"` and `"step"`. They are left out of the hash a kind is pinned and allowed by, so a kind that gains them is the version it was.
 
@@ -310,6 +311,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
 | `audio.decks` | up to eight sounds, one in front; `go` brings another in on the transport's next phrase, over so many bars: it rises without its lows, the basses change hands half way, the old one falls away (`kinds/audio.decks/README.md`, `examples/decks.oj`) |
 | `audio.isolator` | a DJ mixer's three knobs, low, mid and high, each from gone to twice as loud |
+| `audio.tune` | puts a voice in tune while it is sung, a few milliseconds late: natural, or hard from key to key |
 | `audio.vocoder` | a synth that speaks what is said into it, the robot voice |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.envelope`, `audio.level`, `audio.sweep` | follow a level as a value; a number between two ends by how loud a sound is, as an ear hears it; a filter swept by an LFO (a kind made of a patch) |

@@ -10,7 +10,8 @@
  *
  * A MIDI file is the other way round: over an instrument it is for that
  * instrument, and elsewhere its parts get tracks (`song/dropNotes.ts`). How
- * many they are shows once it is let go.
+ * many they are shows once it is let go. So does a project of another program
+ * (`song/dropProject.ts`), whose tracks are all its own.
  */
 
 import { useRef, useState, type DragEvent } from 'react';
@@ -18,7 +19,7 @@ import { isSoundFile } from '../../core/coreSamples';
 import { whenKept } from '../../core/keptDrag';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { holdsSound, openLanes, soundTracks } from '../../song/beginSong';
-import { dropNotes, isMidiFile } from '../../song/dropNotes';
+import { dropMusic, isMusicFile } from '../../song/dropProject';
 import { timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { dropSounds, songTakesSounds, soundName, useArrangementStore, type SoundDrop } from '../../store/arrangementStore';
@@ -164,17 +165,17 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             event.preventDefault();
             const blob = event.dataTransfer.getData(BLOB_DRAG_TYPE);
             const files = [...event.dataTransfer.files];
-            const notes = blob ? [] : files.filter(isMidiFile);
+            const notes = blob ? [] : files.filter(isMusicFile);
             const shelf = heldSounds(event.dataTransfer);
             const sounds: SoundDrop[] = blob ? [{ blob }] : files.filter(isSoundFile).map((file) => ({ file }));
             letGo();
-            if (!blob && sounds.length + notes.length < files.length) filesToCanvas(files.filter((file) => !isSoundFile(file) && !isMidiFile(file)));
+            if (!blob && sounds.length + notes.length < files.length) filesToCanvas(files.filter((file) => !isSoundFile(file) && !isMusicFile(file)));
             if (notes.length) {
                 const { tick, on, under } = placeAt(event, notes.length, true);
                 // The lane of an instrument that is in no track yet.
                 const lane = on !== undefined && !inSong(on) ? openLanes()[0] : on;
                 setParting(false);
-                void dropNotes(notes, tick, { ...(lane ? { on: lane } : {}), ...(under ? { under } : {}) }).then(told);
+                void dropMusic(notes, tick, { ...(lane ? { on: lane } : {}), ...(under ? { under } : {}) }).then(told);
             }
             if (!sounds.length && !shelf.length) return;
             const place = placeAt(event, sounds.length || shelf.length, false);

@@ -4,11 +4,12 @@ import { coreParts } from '../../core/coreParts';
 import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
-import { chosenClips, deleteSelection, duplicateSelection, editPoint, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoint, fadeSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { addMarker } from '../../song/ops';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
 import type { Arrangement } from '../../song/types';
-import { useArrangementStore } from '../../store/arrangementStore';
+import { songClock, useArrangementStore } from '../../store/arrangementStore';
 import type { Action } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { openFiles } from '../Canvas/filesToCanvas';
@@ -21,6 +22,9 @@ const loops = () => song().arrangement?.locations?.some(({ kind, endTick }) => k
 const oneCard = () => useGraphStore.getState().selectedNodeIds.size === 1;
 const notesChosen = () => 'noteIds' in (chosenInSong() ?? {});
 const clipsChosen = () => !notesChosen() && chosenClips().length > 0;
+/** The tempos that can be said, in beats a minute. */
+const [SLOWEST, FASTEST] = [20, 300];
+const bpm = () => song().arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120;
 const tempo = (bpm?: number) => window.dispatchEvent(new CustomEvent('openjammer:tempo', { detail: bpm }));
 
 const command = (id: string, title: string, run: () => void, more: Pick<Action, 'aka' | 'enabled' | 'keywords'> = {}): Action =>
@@ -44,6 +48,12 @@ export function songCommands(): Action[] {
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
         ...[1, 2, 4, 8].map((bars) => command(`heard.bars${bars}`, bars === 1 ? 'Keep the last bar' : `Keep the last ${bars} bars`, () => void coreParts()?.keepLast(bars), { aka: [`loop ${bars === 1 ? 'that bar' : `the last ${bars} bars`}`], keywords: ['loop', 'heard', 'resample', 'skip back'] })),
+        ...([['half', 'Half time', 0.5], ['double', 'Double time', 2]] as const).map(([id, title, by]) =>
+            command(`transport.${id}-time`, title, () => tempo(bpm() * by), { enabled: () => bpm() * by >= SLOWEST && bpm() * by <= FASTEST })),
+        command('song.marker', 'Add marker', () => {
+            const { arrangement, currentTick, mintId, apply } = song();
+            apply(addMarker(arrangement ?? beginSong(), currentTick(), mintId).verbs);
+        }, { aka: ['marker', 'mark this', 'cue point', 'mark here'], keywords: ['cue', 'section', 'verse', 'chorus part'] }),
         ...[[4, 4], [3, 4], [6, 8], [5, 4], [7, 8]].map(([beats, unit]) => meter(beats!, unit!)),
         command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
@@ -59,6 +69,8 @@ export function songCommands(): Action[] {
             command(`clip.${id}`, `${does} clip`, clips, { aka, enabled: clipsChosen }),
             command(`note.${id}`, `${does} notes`, notes, { aka, enabled: notesChosen }),
         ]),
+        ...(['in', 'out'] as const).map((edge) =>
+            command(`clip.fade-${edge}`, `Fade ${edge}`, () => fadeSelection(edge), { enabled: () => clipsChosen() && chosenSounds().length > 0 })),
         command('clip.mute', 'Mute clip', muteSelection, { aka: ['silence'], enabled: clipsChosen }),
     ];
 }
@@ -88,5 +100,5 @@ export function timeSaid(words: string): Action | undefined {
     if (Number(beats) > 0 && Number(beats) <= 32) return { ...meter(Number(beats), Number(unit)), aka: [said] };
     const [, after, before] = /^(?:(?:set )?(?:the )?(?:tempo|bpm)(?: to)? (\d{2,3})(?: bpm)?|(\d{2,3}) ?bpm)$/.exec(said) ?? [];
     const bpm = Number(after ?? before);
-    return bpm >= 20 && bpm <= 300 ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+    return bpm >= SLOWEST && bpm <= FASTEST ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
 }

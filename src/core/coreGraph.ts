@@ -75,7 +75,7 @@ import { goesOnAWire, kindActions } from './kindActions';
 import { attachAutoGain } from './autoGain';
 import { attachDecks } from './decksRun';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
-import { asHeld, MORPH_KIND, morphLines, morphWire } from './morph';
+import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
 import { listenWith, useListening } from './morphStore';
 import { faderLines } from './faderLast';
 import { songId } from './coreSongNotes';
@@ -111,7 +111,7 @@ import {
 import { recordedOf, type Choice } from './recorded';
 import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
-import { cardsOn, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
+import { cardsOn, holdOf, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
 import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
@@ -1142,11 +1142,23 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
     useHistoryStore.setState({ undo: () => moveHistory('undo'), redo: () => moveHistory('redo') });
 
+    /** The cards that were not `there` before are in the hand: the next key is about them. */
+    const chooseNew = (there: ReadonlySet<string>) => {
+        const come = [...session.patch.nodes.keys()].filter((id) => !there.has(id));
+        // What has no card leaves the choice as the cards are drawn (`reproject`).
+        if (come.length && !detached) store.setState({ selectedNodeIds: new Set(come), selectedConnectionIds: new Set() });
+    };
+
     const unregisterDriver = registerHistoryDriver((verbs) => {
         const step = moving;
         // One step may hold several edits: what each leaves is noted into one map, the step back's.
         const noted = new Map<string, string>();
         const asked = coreVerbs(verbs);
+        let there: ReadonlySet<string> | undefined;
+        const answered = (result: CoreEditResult) => {
+            if (result.ok && there) chooseNew(there);
+            moved(step, result, noted);
+        };
         // The other way is what the engine says takes this back, not what was asked for once: what came to a
         // node since (its track's cables) went with it, and comes back with it. The last of them is the first back.
         const back = step ? coreVerbs(step.move === 'undo' ? step.entry.verbs : step.entry.inverse).reverse() : [];
@@ -1156,10 +1168,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const arr = step?.under.has(verb) ? useArrangementStore.getState().arrangement : null;
             if (!arr) {
                 enqueue({
-                    ...edit, build: () => leftToDo(session.patch, lines),
+                    ...edit,
+                    build: () => {
+                        there ??= new Set(session.patch.nodes.keys());
+                        return leftToDo(session.patch, lines);
+                    },
                     answered: (result) => {
                         if (result.ok && back.length === asked.length) back[n]!.lines = result.undo;
-                        moved(step, result, noted);
+                        answered(result);
                     },
                 });
                 return;
@@ -1168,6 +1184,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             enqueue({
                 ...edit, together: true,
                 build: () => {
+                    there ??= new Set(session.patch.nodes.keys());
                     const under = stepUnderSong(session, lines, arr, followedNames());
                     left = under.left;
                     return under.lines;
@@ -1176,7 +1193,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     // The step back is about the patch without the song too.
                     noted.clear();
                     for (const [thing, holds] of noteHolds({ ...guardModel(), patch: left }, touchedBy(lines))) noted.set(thing, holds);
-                    moved(step, result, noted);
+                    answered(result);
                 },
             });
         });
@@ -1420,6 +1437,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             // One that joins a fader goes there, and is not the song's to keep.
             if (!ear) dialTurned(nodeId, fields, store.getState().nodes.get(nodeId)?.data ?? {});
             const sets = showSets(key, asked.lines, local);
+            // What a fader holds shows what the fader gives: that comes back from the engine.
+            const going = () => queue.some((item) => sets.some((set) => item.sets?.includes(set)));
+            for (const [port, value] of Object.entries(fields)) {
+                const from = level.model.patch.wires.get(holdOf(level.model.patch, `${local}.${port}`));
+                if (typeof value === 'number' && morphAt(level.model, from)) hub.turned(`${level.prefix}${from}`, value, going);
+            }
             const swap = asked.lines.some((line) => line.startsWith('kind '));
             // Made again when its turn comes, against the patch without what this
             // screen shows ahead of the engine, so nothing is skipped as "unchanged".
@@ -1838,8 +1861,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return false;
             }
             let done = false;
+            const there = new Set(session.patch.nodes.keys());
             enqueue({ build: () => [`ungroup ${id}`], record: true, label: 'Ungroup', after: (ok) => (done = ok) });
             await this.idle();
+            if (done) chooseNew(there);
             return !detached && done;
         },
         claimed: () => reserved,

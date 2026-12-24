@@ -25,7 +25,11 @@ impl Place {
     fn write(&self, name: &str, text: &str) -> String {
         let file = self.0.join(name);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, text).unwrap();
+        // In one move, as an editor saves: a served engine may look between
+        // the emptying of a file and its new text.
+        let part = file.with_extension("part");
+        std::fs::write(&part, text).unwrap();
+        std::fs::rename(&part, &file).unwrap();
         file.display().to_string()
     }
 

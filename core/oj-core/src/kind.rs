@@ -108,6 +108,10 @@ pub struct PortSpec {
     /// but moves that around the value it has, by a part of its whole way
     /// from -1 to 1. Written `as=offset`.
     pub offset: bool,
+    /// For a number input: what is wired into it is not for this kind but for
+    /// the input its `as=offset` output goes to, which has it in place of the
+    /// value it is set to. Written `as=own`.
+    pub own: bool,
     /// For an output: what it does once the kind has failed. Written
     /// `fail=zero`, `fail=hold` or `fail=bypass`.
     pub fail: Fail,
@@ -513,6 +517,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 unit: String::new(),
                 choices: Vec::new(),
                 offset: false,
+                own: false,
                 step: None,
                 fail: Fail::Zero,
                 inner: Vec::new(),
@@ -791,6 +796,7 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
         unit: String::new(),
         choices: Vec::new(),
         offset: false,
+        own: false,
         step: None,
         fail: match flow {
             Flow::Value => Fail::Hold,
@@ -998,12 +1004,15 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             }
             "as" => {
                 numeric("as")?;
-                if w[0] != "out" || v != "offset" {
-                    return Err(Error::new(format!(
-                        "port '{name}': only an output says as=, and only as=offset"
-                    )));
+                match (w[0], v) {
+                    ("out", "offset") => p.offset = true,
+                    ("in", "own") => p.own = true,
+                    _ => {
+                        return Err(Error::new(format!(
+                            "port '{name}': an output says as=offset, and an input as=own"
+                        )))
+                    }
                 }
-                p.offset = true;
             }
             other => {
                 return Err(Error::new(format!(

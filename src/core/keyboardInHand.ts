@@ -37,10 +37,10 @@ export const isEmptySampler = ({ patch }: CoreModel, node: string): boolean => {
     return one?.kind === 'audio.sampler' && ![...one.sets].some(([port, value]) => filled(port) && value) && ![...patch.wires.keys()].some((to) => splitRef(to)[0] === node && filled(splitRef(to)[1]));
 };
 
-/** What a person plays: notes come out, and none go in. */
+/** What a person plays: notes come out, and none go in. A sequencer plays them with the song, by itself. */
 const players = (model: CoreModel): string[] => [...model.patch.nodes.keys()].filter((node) => {
     const kind = kindOf(model, node);
-    return kind?.out.some(isNotes) && kind.in.every((port) => port.flow === 'value');
+    return kind?.out.some(isNotes) && kind.in.every((port) => port.flow === 'value' && port.from !== 'ctl.transport.playing');
 });
 
 /** Whether a keyboard plays something. */

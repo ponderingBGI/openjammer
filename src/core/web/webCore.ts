@@ -35,7 +35,7 @@ import { waveOf } from '../coreSongs';
 import { setSongLook } from '../songLook';
 import { insidesOf, setRenderSource } from './webRender';
 import { ShippedSounds } from './shippedSounds';
-import { useSoundsComing } from './soundsComing';
+import { soundIs, useSoundsComing } from './soundsComing';
 import { engineKinds, soundDecoder } from './webDecode';
 import { MadeSounds } from './webMade';
 import { WebPictures } from './webPictures';
@@ -166,22 +166,25 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         unspill: unspillProject,
     });
     // The sounds of the instruments that ship: fetched once the patch has one, and no project's own.
-    useSoundsComing.setState({ coming: {}, ofKind: soundsOfKinds(kindsKept) });
-    const shipped = new ShippedSounds(folder(), bundle.sounds, (hash, now) => {
-        const { [hash]: _, ...others } = useSoundsComing.getState().coming;
-        useSoundsComing.setState({ coming: now ? { ...others, [hash]: now } : others });
-    });
+    // Each is on its way from the start, so a card says so from its first moment, before the engine asks for it.
+    useSoundsComing.setState({ coming: Object.fromEntries(bundle.sounds.map((hash) => [hash, 'loading'])), ofKind: soundsOfKinds(kindsKept) });
+    const shipped = new ShippedSounds(folder(), bundle.sounds, soundIs);
     const { writer, desk, saving } = projectSavers(project, setSave, decoder.decode, shipped);
     await desk.open().catch((error: unknown) => console.warn('[core] the project’s sounds could not be read:', error));
     // A copy goes: the desk may hold these bytes in memory.
     const held = async (hash: string) => (await desk.bytes(hash))?.slice() ?? (await shipped.kept(hash));
-    const hand = (hash: string, bytes: Uint8Array) => node.port.postMessage({ type: 'give', hash, bytes }, [bytes.buffer]);
+    const hand = (hash: string, bytes: Uint8Array) => {
+        node.port.postMessage({ type: 'give', hash, bytes }, [bytes.buffer]);
+        soundIs(hash, null);
+    };
     /** Being read: the engine may say again that it lacks them, and gets them once. */
     const giving = new Set<string>();
     const give = async (hashes: Iterable<string>) => {
         for (const hash of hashes) {
             if (giving.has(hash)) continue;
             giving.add(hash);
+            // One the engine let go of is on its way again.
+            if (shipped.has(hash) && !useSoundsComing.getState().coming[hash]) soundIs(hash, 'loading');
             const bytes = await held(hash).finally(() => giving.delete(hash));
             if (bytes) hand(hash, bytes);
             // Not waited for: the app opens and plays the rest, and this one is heard once it is here.

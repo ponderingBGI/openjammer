@@ -59,7 +59,9 @@ async function withInstrument(page: Page): Promise<void> {
     await showCanvas(page);
 }
 
+/** Played once its card no longer says that its sound is on its way: a key pressed before that is silent. */
 async function heard(page: Page): Promise<void> {
+    await expect(pill(page)).toHaveCount(0, { timeout: 30_000 });
     await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.005);

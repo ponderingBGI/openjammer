@@ -1,0 +1,8 @@
+kind audio.tune
+in  audio  stream formats=1,2
+in  notes  event note
+in  key    value default=0 min=0 max=11 choices=C,C_sharp,D,E_flat,E,F,F_sharp,G,A_flat,A,B_flat,B
+in  scale  value default=0 min=0 max=4 choices=all_keys,major,minor,major_pentatonic,minor_pentatonic
+in  amount value default=1 min=0 max=1
+in  time   value default=0.06 min=0 max=0.5 unit=s
+out audio  stream formats=as:audio fail=bypass

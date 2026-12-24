@@ -1719,6 +1719,11 @@ export function NodeCanvas() {
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
+            onDoubleClick={(event) => {
+                // On the bare paper, as the right button: whoever patches elsewhere adds that way.
+                if (event.altKey || !(event.target as Element).matches('.node-canvas, .node-canvas-stage, .node-canvas-world, .node-canvas-content')) return;
+                openAsk({ at: screenToCanvas({ x: event.clientX, y: event.clientY }) });
+            }}
             onTransitionEnd={isConnecting || bundleInHand ? () => setPortLayoutVersion((version) => version + 1) : undefined}
             onMouseLeave={() => {
                 pointerRef.current = null;

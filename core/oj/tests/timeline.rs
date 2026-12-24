@@ -2289,12 +2289,32 @@ fn a_lane_of_an_input_a_devices_knob_turns_is_heard_while_the_knob_rests() {
         let loaded = oj::load(&path, &[]).unwrap();
         let song = oj_core::Patch::parse(&song(lane)).unwrap();
         let notes = oj::timeline::lane_notes(&loaded.patch, &loaded.library.specs(), &song);
-        assert!(notes.is_empty(), "{notes:?}");
-        oj::render(&loaded, 0.25, RATE).unwrap().samples[20_000]
+        (
+            notes,
+            oj::render(&loaded, 0.25, RATE).unwrap().samples[20_000],
+        )
     };
-    assert!((render("") - 1.0).abs() < 1e-6);
     let lane = "node lane automation track=\"b\" target=\"g.gain\" points=\"0:0.25\"\n";
-    assert!((render(lane) - 0.25).abs() < 1e-6);
+    let heard = |lane: &str| {
+        let (notes, sample) = render(lane);
+        assert!(notes.is_empty(), "{notes:?}");
+        sample
+    };
+    assert!((heard("") - 1.0).abs() < 1e-6);
+    assert!((heard(lane) - 0.25).abs() < 1e-6);
+    // Through what moves it by a tenth of its way, which ends at 4: around
+    // where the knob is, and around the lane.
+    let sway = "node by ctl.scale value=1 high=0.5\nnode sway ctl.sway depth=0.2\nwire by.value -> sway.by\nwire sway.move -> g.gain\n";
+    let knob = "node m midi.in map=\"k1=74:0..1~1\"\nwire m.k1 -> sway.at\n";
+    scratch.write("p.oj", &format!("{GAINED}{sway}{knob}"));
+    assert!((heard("") - 1.4).abs() < 1e-5);
+    assert!((heard(lane) - 0.65).abs() < 1e-5);
+    // What is no hand holds it against the lane, there as on a wire of its own.
+    let held = "node m ctl.scale value=1 high=0.5\nwire m.value -> sway.at\n";
+    scratch.write("p.oj", &format!("{GAINED}{sway}{held}"));
+    let (notes, sample) = render(lane);
+    assert!((sample - 0.9).abs() < 1e-5, "{sample}");
+    assert!(notes[0].contains("g.gain, which is wired"), "{notes:?}");
 }
 
 #[test]

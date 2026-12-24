@@ -267,6 +267,24 @@ describe.each([['two memories at once', undefined], ['one memory only, as in Saf
         expect(heard.samples[255]).toBe(0.25);
     });
 
+    it('makes an instance of a kind once a node of it runs, when the index said its size', () => {
+        const instance = vi.spyOn(WebAssembly, 'Instance');
+        try {
+            const hand = handEngine(todos);
+            const engine = new WebEngine(hand.exports, copier);
+            engine.loadModule('nothing', NOTHING_KIND, { memory: 65536, state: 0 });
+            expect(instance).not.toHaveBeenCalled();
+            engine.block(128);
+            const made = instance.mock.calls.length;
+            expect(made).toBeGreaterThan(0);
+            engine.block(128);
+            expect(instance).toHaveBeenCalledTimes(made);
+            expect(hand.failed).toEqual([]);
+        } finally {
+            instance.mockRestore();
+        }
+    });
+
     it('zeroes what was there, and not the memory it grows for it, which is zeros', () => {
         const { engine, memory, failed } = start();
         const page = 65536;

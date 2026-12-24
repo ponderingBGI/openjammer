@@ -5,6 +5,7 @@ A step sequencer with up to eight steps, in time with the song. Each step stops 
 - `s1` to `s8` are MIDI keys (60 is middle C). A step set to -1 is a rest.
 - `length` is how many steps play before it starts again, and `velocity` how hard they are played.
 - `beats` is the length of a step when it keeps time with the song: 0.25 is a sixteenth note, 0.5 an eighth. At 0, the default, only `step` moves it.
+- `swing` makes every second step late, and so the pairs uneven: 0 is straight, 0.67 the swing of three (the first of a pair is twice as long as the second), 1 is dotted. It counts from the start of the song, and needs `beats`.
 - `playing`, `position` and `bpm` follow the patch's `ctl.transport` with no wire. The steps are counted from the start of the song, so a seek lands on the step that belongs there. When the song stops, so does the note, and the first step is next.
 - A trigger on `step` plays the next step. With a wire into `step` the song is not followed, whatever `beats` says.
 - Every step is a value input, so a step's key can be set, or wired to anything that outputs a number.

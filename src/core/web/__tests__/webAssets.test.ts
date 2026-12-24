@@ -38,7 +38,7 @@ function index(over: Record<string, unknown> = {}) {
         version: 1,
         engine: { file: 'oj_web.wasm', sha256: hash('engine') },
         addons: { file: 'addons.json', sha256: hash(ADDONS) },
-        kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.saw.oj', sha256: hash('kind audio.saw') }, module: { file: 'kinds/audio.saw.wasm', sha256: hash('saw') } }],
+        kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.saw.oj', sha256: hash('kind audio.saw') }, module: { file: 'kinds/audio.saw.wasm', sha256: hash('saw'), memory: 65536, state: 4 } }],
         examples: [{ name: 'wobble', patch: { file: 'examples/wobble.oj', sha256: hash('node out audio.out') } }],
         sounds: [],
         ...over,
