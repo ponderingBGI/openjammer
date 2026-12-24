@@ -14,16 +14,18 @@ import { useGraphStore } from '../../store/graphStore';
 import { cardTint, useCardLane } from '../Arrangement/cardLanes';
 import { KindToy } from '../Nodes/drawn/KindToy';
 import { paintedNow } from './farness';
-import { namesWithRoom, type FarCard } from './farNames';
+import { cableSides, namesWithRoom, type FarCard, type NameAt } from './farNames';
 import { drawnSizes } from './levelBounds';
 import { holdTile } from './stepAside';
 import { showTiles } from './turnCards';
 import './FarCards.css';
 
+/** Where a sound begins: a chain of cards is found by the first of them. */
+const MADE_THERE: ReadonlySet<string> = new Set(['instruments', 'input']);
 /** The sizes of the names change in steps of this many to a doubling. */
 const FINE = 4;
 
-const Tile = memo(function Tile({ node, width, height, named, pointed }: { node: GraphNode; width: number; height: number; named: boolean; pointed: boolean }) {
+const Tile = memo(function Tile({ node, width, height, named, pointed }: { node: GraphNode; width: number; height: number; named: NameAt | undefined; pointed: boolean }) {
     const kind = useCoreRuntime((state) => state.binding?.session.kinds.get(String((node.data as Record<string, unknown>)[CORE_KIND_KEY])));
     const chosen = useGraphStore((state) => state.selectedNodeIds.has(node.id));
     const lane = useCardLane(node.id);
@@ -37,7 +39,7 @@ const Tile = memo(function Tile({ node, width, height, named, pointed }: { node:
             style={{ left: node.position.x, top: node.position.y, width, height, ...(lane.tint ? { '--track-tint': lane.tint } : {}) } as React.CSSProperties}
         >
             <KindToy kind={kind} lively={pointed} />
-            {(named || pointed || chosen) && <span className="far-card__name">{nodeName(node)}</span>}
+            {(named || pointed || chosen) && <span className="far-card__name" data-at={named ?? 'above'}>{nodeName(node)}</span>}
         </span>
     );
 });
@@ -57,10 +59,12 @@ export function FarCards({ nodes }: { nodes: ReadonlyMap<string, GraphNode> }) {
         setSizes(new Map(all.split(' ').flatMap((id) => { const node = drawn.get(id); return node ? [[id, { ...sizeOf(node), asDrawn: asDrawn.has(id) }] as const] : []; })));
     }, [all]);
     useLayoutEffect(showTiles, [sizes]);
+    const connections = useGraphStore((state) => state.connections);
+    const cables = useMemo(() => cableSides(connections.values()), [connections]);
     const named = useMemo(() => namesWithRoom([...nodes.values()].flatMap((node): FarCard[] => {
         const size = sizes.get(node.id);
-        return size ? [{ id: node.id, name: nodeName(node), ...node.position, ...size, weight: cardTint(node.id) ? 1 : 0 }] : [];
-    }), zoom), [nodes, sizes, zoom]);
+        return size ? [{ id: node.id, name: nodeName(node), ...node.position, ...size, weight: cardTint(node.id) ? 2 : MADE_THERE.has(node.category) ? 1 : 0, cables: cables.get(node.id) }] : [];
+    }), zoom), [nodes, sizes, zoom, cables]);
 
     const [pointed, setPointed] = useState<string | null>(null);
     useEffect(() => {
@@ -73,7 +77,7 @@ export function FarCards({ nodes }: { nodes: ReadonlyMap<string, GraphNode> }) {
         <div className="far-cards" style={{ transform: `scale(${1 / painted})` }} aria-hidden="true"><div style={{ transform: `scale(${painted})`, '--away': 1 / zoom } as React.CSSProperties}>
             {[...nodes.values()].map((node) => {
                 const size = sizes.get(node.id);
-                return size && !size.asDrawn && <Tile key={node.id} node={node} width={size.width} height={size.height} named={named.has(node.id)} pointed={pointed === node.id} />;
+                return size && !size.asDrawn && <Tile key={node.id} node={node} width={size.width} height={size.height} named={named.get(node.id)} pointed={pointed === node.id} />;
             })}
         </div></div>
     );

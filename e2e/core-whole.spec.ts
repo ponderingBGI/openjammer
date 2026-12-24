@@ -97,11 +97,18 @@ test('from far away a card is a tile: it is carried by any part of it, pressed y
     const whole = await zoom(page);
     const tiles = page.locator('.far-card');
     await expect(tiles).toHaveCount(await page.locator('[data-canvas-node-root]').count());
-    // Names that can be read, none on another.
+    // Names that can be read, none on another, and none on a card that is not its own.
     const names = await page.locator('.far-card__name').evaluateAll((all) => all.map((one) => { const { left, right, top, bottom } = one.getBoundingClientRect(); return { left, right, top, bottom }; }));
     expect(names.length).toBeGreaterThan(20);
     for (const { top, bottom } of names) expect(bottom - top).toBeGreaterThan(10);
     expect(names.filter((a, i) => names.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom - 1 && b.top < a.bottom - 1))).toEqual([]);
+    expect(await page.evaluate(() => [...document.querySelectorAll('.far-card__name')].filter((name) => {
+        const a = name.getBoundingClientRect();
+        return [...document.querySelectorAll('.far-card')].some((other) => {
+            const b = other.getBoundingClientRect();
+            return !other.contains(name) && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+        });
+    }).map((name) => name.textContent))).toEqual([]);
 
     // Its lower edge, which is no handle near by.
     const box = () => card(page, 'n77').locator('.oj-node').boundingBox();

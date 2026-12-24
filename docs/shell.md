@@ -611,8 +611,8 @@ in steps (`farness.ts`), and the cables get wider with them. No card changes its
 moves. What could not be read any more, the names of the dials, goes.
 
 **From further away it is a tile** (`FarCards.tsx`, below a zoom of 0.22): the picture of what it is, in the
-colour of its lane, and its name wherever that lies on nothing else, those with a lane first
-(`farNames.ts`). The one pointed at always says its name, and its picture moves. Any part of it is its
+colour of its lane, and its name: above it, or else below or beside it, wherever that lies on nothing else
+and under no cable. Those with a lane come first, then those that make a sound (`farNames.ts`). The one pointed at always says its name, and its picture moves. Any part of it is its
 handle, and pressed the canvas flies to it. The card itself is still there, only not seen, so a cable
 finds it. A device drawn by hand, a picture and a video are seen as they are.
 

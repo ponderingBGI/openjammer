@@ -43,8 +43,6 @@
 
 .far-card__name {
     position: absolute;
-    bottom: 100%;
-    left: 0;
     overflow: hidden;
     max-width: 135px;
     color: var(--text-primary);
@@ -54,9 +52,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     transform: scale(var(--away));
-    transform-origin: 0 100%;
     transition: opacity var(--motion-fast);
 }
+.far-card__name[data-at='above'] { bottom: 100%; left: 0; transform-origin: 0 100%; }
+.far-card__name[data-at='below'] { top: 100%; left: 0; transform-origin: 0 0; }
+.far-card__name:is([data-at='right'], [data-at='left']) { top: 50%; transform: translateY(-50%) scale(var(--away)); }
+.far-card__name[data-at='right'] { left: calc(100% + var(--px) * 4); transform-origin: 0 50%; }
+.far-card__name[data-at='left'] { right: calc(100% + var(--px) * 4); transform-origin: 100% 50%; }
 /* The one pointed at says all of its name, over whatever is there. */
 .is-pointed .far-card__name {
     max-width: none;
