@@ -142,6 +142,9 @@ export interface BeatGoingOn {
     late: boolean;
 }
 
+/** The tracks that come in (`true`) or go out on a tick, by their ids. */
+export interface ComesIn { atTick: number; tracks: Record<string, boolean> }
+
 export interface SongTransportDriver {
     /** The song being read for the first time: what is done to it before that is lost. Whether it was read, or `null` when it is not under way. */
     opening?: () => Promise<boolean> | null;
@@ -153,6 +156,8 @@ export interface SongTransportDriver {
     seek: (arr: Arrangement, tick: number) => void;
     /** Go to `toTick` once the playhead gets to `atTick`; `null` calls it off. Absent: it goes there at once. */
     goOn?: (arr: Arrangement, toTick: number | null, atTick: number) => void;
+    /** Have tracks heard or silent from a tick on, in place of what waited, or nothing wait. Absent: they are at once. */
+    cue?: (arr: Arrangement, next: ComesIn | null) => void;
     /** The song's loop was switched on or off (`loopEnabled`). */
     loop: () => void;
     /** Be in the loop, as far into a round as it is now (`comeRound`). Absent: it plays on. */
@@ -455,6 +460,8 @@ interface ArrangementStore {
     playOriginTick: number;
     /** Where the song goes next, and the tick it goes there on: another part of it, asked for while it plays. */
     comesNext: { toTick: number; atTick: number } | null;
+    /** The tracks that come in or go out on a bar line to come. */
+    comesIn: ComesIn | null;
     loopOn: boolean;
     loopEnabled: boolean;
     armedTrackIds: string[];
@@ -534,6 +541,8 @@ interface ArrangementStore {
     seek: (tick: number) => void;
     /** Go to `toTick` once the song gets to `atTick`; `null` calls that off. The engine says so (`comesNext`). */
     goOn: (toTick: number | null, atTick?: number) => void;
+    /** Have tracks heard or silent from a tick on (`comesIn`); `null` calls that off. */
+    cue: (next: ComesIn | null) => void;
     returnToStart: () => void;
     setTempo: (tempoBpm: number) => void;
     setLoopEnabled: (on: boolean) => void;
@@ -666,6 +675,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         pendingSeekSample: null,
         playOriginTick: 0,
         comesNext: null,
+        comesIn: null,
         loopOn: false,
         loopEnabled: false,
         armedTrackIds: [],
@@ -710,7 +720,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 docVersion: get().docVersion + 1,
                 arrangement: normalized,
                 selectedClipId: null,
-                ...(goesOn ? {} : { isPlaying: false, playheadTick: 0, transportSample: 0, transportMotion: 0, transportFrameAtMs: null, playOriginTick: 0, comesNext: null }),
+                ...(goesOn ? {} : { isPlaying: false, playheadTick: 0, transportSample: 0, transportMotion: 0, transportFrameAtMs: null, playOriginTick: 0, comesIn: null, comesNext: null }),
                 transportPending: null,
                 transportError: null,
                 transportAwaitedCommand: null,
@@ -1006,6 +1016,17 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             if (!arrangement) return;
             if (songTransport?.goOn) songTransport.goOn(arrangement, toTick, atTick);
             else if (toTick !== null) seek(toTick);
+        },
+        cue: (next) => {
+            const { arrangement, apply } = get();
+            if (!arrangement) return;
+            if (!songTransport?.cue) {
+                if (next) apply(Object.entries(next.tracks).map(([trackId, heard]) => ({ kind: 'setTrackMute', trackId, mute: !heard })));
+                return;
+            }
+            // Shown at once, and pressed twice in a hurry the second press knows of the first.
+            set({ comesIn: next });
+            songTransport.cue(arrangement, next);
         },
         returnToStart: () => get().seek(0),
         setTempo: (tempoBpm) => {

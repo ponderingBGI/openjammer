@@ -638,6 +638,48 @@ fn the_playhead_goes_along_with_the_song_a_held_edit_moves() {
     served.join().unwrap();
 }
 
+/// Tracks that wait come in on their beat, and that goes into the song: every
+/// client hears what waits, and an edit meanwhile takes nothing from it.
+#[test]
+fn a_track_comes_in_on_a_beat_and_that_is_in_the_song() {
+    let scratch = Scratch::new("serve-cue");
+    let path = scratch.write("p.oj", &PATCH.replace("bpm=120", "bpm=120 autoplay=0"));
+    let song = scratch.write("p.oj.song", &format!("{SONG}\nnode more track mute=1\n"));
+    let served = serving(&path);
+    let (mut one, other) = (Client::new(&path), Client::new(&path));
+    assert_eq!(one.ask("cue"), (vec!["cue off".to_string()], true));
+    assert!(!one.ask("cue 4 nobody.mute=0").1);
+    assert!(!one.ask("cue 4 more.gain=0").1);
+    assert!(one.ask("transport t play").1);
+    one.until("transport t playing");
+    assert!(one.ask("cue 2 more.mute=0").1);
+    assert_eq!(other.until("cue "), "cue 2 more.mute=0");
+    assert!(one.ask("song node late track").1);
+    other.until("song unset more.mute");
+    assert_eq!(other.until("cue "), "cue off");
+    let text = std::fs::read_to_string(&song).unwrap();
+    assert!(text.trim_end().ends_with("unset more.mute"), "{text}");
+    let (lines, _) = one.ask("transport t");
+    let status = lines.iter().find(|l| l.starts_with("transport t")).unwrap();
+    let beat: f64 = (status.split_once("position=").unwrap().1.split(' ').next())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1.9..3.5).contains(&beat), "{status}");
+
+    // Called off, it stays as it is; and a track that goes waits for nothing.
+    assert!(one.ask("cue 1000 more.mute=1").1);
+    other.until("cue 1000");
+    assert!(one.ask("cue off").1);
+    assert_eq!(other.until("cue "), "cue off");
+    assert!(one.ask("cue 1000 late.mute=1").1);
+    other.until("cue 1000");
+    assert!(one.ask("song del late").1);
+    assert_eq!(other.until("cue "), "cue off");
+    one.ask("stop");
+    served.join().unwrap();
+}
+
 /// Serve `path` on a thread of its own, once it listens.
 fn serving(path: &Path) -> std::thread::JoinHandle<()> {
     let options = oj::serve::Options {

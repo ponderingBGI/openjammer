@@ -167,6 +167,8 @@ export interface CoreSessionEvents {
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
     problem: (reason: string) => void;
+    /** The tracks that come in or go out on a beat to come: `off`, or `<beat> <track>.mute=0 ...`. */
+    cue: (rest: string) => void;
     /** What comes after this patch: `off`, `opens|ready|waits "<patch>"`, `on "<patch>" <door>` or `failed "<patch>" "<why>"`. */
     next: (rest: string) => void;
     /** `allowed <kind>`: the person allowed a worker or a written kind; the kinds are read again. */
@@ -472,7 +474,7 @@ export class CoreSession {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), stepsFree: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), next: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
-        played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
+        played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), cue: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), step: new Set(), named: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
         waved: new Set(), taken: new Set(),
         scanned: new Set(), soundsRead: new Set(), sounded: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), insideRead: new Set(), kinds: new Set(), kindsRead: new Set(),
@@ -967,6 +969,10 @@ export class CoreSession {
                 // What plays after this patch, said to everyone when it changes; also the answer to `next` alone.
                 if (this.waiting[0]?.line === 'next') this.waiting[0].lines.push(said);
                 this.emit('next', rest);
+                return;
+            case 'cue':
+                if (this.waiting[0]?.line === 'cue') this.waiting[0].lines.push(said);
+                this.emit('cue', rest);
                 return;
             case 'link':
             case 'clock':
@@ -1668,6 +1674,11 @@ export class CoreSession {
      */
     transport(words: string, node?: string): Promise<CoreAnswer> {
         return this.request(['transport', node, words].filter(Boolean).join(' '));
+    }
+
+    /** Have tracks come in or go out on a beat, in place of what waited: `16 beat.mute=0`, or `off`. */
+    cue(words: string): Promise<CoreAnswer> {
+        return this.request(`cue ${words}`);
     }
 
     /**

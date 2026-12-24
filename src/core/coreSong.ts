@@ -2039,11 +2039,24 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (next?.toTick !== comesNext?.toTick || next?.atTick !== comesNext?.atTick) store.setState({ comesNext: next });
     };
 
+    /** The tracks that come in or go out, and when, as the engine says it. */
+    const sayWaits = (rest: string) => {
+        const [beat, ...words] = rest.split(' ');
+        const { arrangement: arr, comesIn } = store.getState();
+        const tracks = Object.fromEntries((arr?.tracks ?? []).flatMap((track) => {
+            const id = track.id ?? track.ref;
+            const word = words.find((word) => word.startsWith(`${songId(id)}.mute=`));
+            return word ? [[id, word.endsWith('0')]] : [];
+        }));
+        const next = Object.keys(tracks).length ? { atTick: Math.round(Number(beat) * (arr?.ppq ?? PPQ)), tracks } : null;
+        if (JSON.stringify(next) !== JSON.stringify(comesIn)) store.setState({ comesIn: next });
+    };
+
     /** The transport went with the last track: nothing plays, and what it was asked last it does not answer. A play asked for makes the next one. */
     const standStill = () => {
         const { isPlaying, isRecording, transportPending, playOriginTick } = store.getState();
         if (isRecording || transportPending === 'play' || (!isPlaying && transportPending === null)) return;
-        store.setState({ isPlaying: false, playheadTick: playOriginTick, transportMotion: 0, transportPending: null, pendingSeekSample: null, comesNext: null });
+        store.setState({ isPlaying: false, playheadTick: playOriginTick, transportMotion: 0, transportPending: null, pendingSeekSample: null, comesNext: null, comesIn: null });
     };
 
     let reading: Promise<boolean> | null = null;
@@ -2144,6 +2157,15 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             const node = transportNode();
             const beat = (tick: number) => formatNumber(Math.round(tick) / (arr.ppq ?? PPQ));
             if (node) void session.transport(toTick === null ? 'stay' : `seek ${beat(toTick)} at ${beat(atTick)}`, node);
+        },
+        cue: (arr, next) => {
+            const waits = next && Object.entries(next.tracks).map(([track, heard]) => `${songId(track)}.mute=${heard ? 0 : 1}`);
+            // Behind the edits before it: a track made a moment ago is in the engine's song by then.
+            queue = queue.then(async () => {
+                if (disposed) return;
+                const answer = await session.cue(waits ? `${formatNumber(Math.round(next.atTick) / (arr.ppq ?? PPQ))} ${waits.join(' ')}` : 'off');
+                if (!answer.ok && !disposed) store.setState({ comesIn: null, transportError: `The song refused that: ${answer.reasons.join('; ')}` });
+            });
         },
         loop: loopMoved,
         comeRound: (late) => {
@@ -2349,6 +2371,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 store.setState({ isRecording: true, recordStartTick: state.currentTick() });
             }
         }),
+        session.on('cue', (rest) => sayWaits(rest)),
         session.on('song', (op) => {
             if (op.op === 'node' && op.kind === 'audio') soundsMade.add(op.id);
             settle();

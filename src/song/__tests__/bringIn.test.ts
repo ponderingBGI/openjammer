@@ -1,0 +1,52 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { setSongTransportDriver, useArrangementStore, type ComesIn } from '../../store/arrangementStore';
+import { bringIn, bringInOrOut } from '../bringIn';
+import type { Arrangement } from '../types';
+
+const BAR = 3840;
+const asked: (ComesIn | null)[] = [];
+const song = () => useArrangementStore.getState();
+const muted = () => song().arrangement!.tracks.filter(({ mute }) => mute).map(({ id }) => id);
+const track = (id: string, mute?: true) => ({ id, ref: id, name: id, clips: [], ...(mute && { mute }) });
+
+beforeEach(() => {
+    asked.length = 0;
+    setSongTransportDriver({ play() {}, pause() {}, seek() {}, loop() {}, lacks: () => '', cue: (_, next) => asked.push(next) });
+    song().setArrangement({
+        title: 'Live', tempoBpm: 120, timeSignature: [4, 4], ppq: 960, graph: { nodes: [], edges: [] },
+        tracks: [track('beat', true), track('low', true), track('lead')],
+    } as unknown as Arrangement);
+});
+afterEach(() => setSongTransportDriver(null));
+
+const plays = (tick: number) => useArrangementStore.setState({ isPlaying: true, playheadTick: tick, transportFrameAtMs: null });
+
+it('comes in on the next bar line while the song plays, together with what waits', () => {
+    plays(2 * BAR + 100);
+    expect(bringIn(['beat'], true)).toBe(3 * BAR);
+    expect(bringIn(['lead', 'gone'], false)).toBe(3 * BAR);
+    expect(asked).toEqual([
+        { atTick: 3 * BAR, tracks: { beat: true } },
+        { atTick: 3 * BAR, tracks: { beat: true, lead: false } },
+    ]);
+    // It is the engine that writes it into the song, on that line.
+    expect(muted()).toEqual(['beat', 'low']);
+});
+
+it('comes at once while the song stands, as one step', () => {
+    expect(bringIn(['beat', 'low', 'lead'], true)).toBeNull();
+    expect([muted(), asked]).toEqual([[], []]);
+    song().undo();
+    expect(muted()).toEqual(['beat', 'low']);
+});
+
+it('stays as it is when it is pressed again before the line', () => {
+    plays(100);
+    bringInOrOut('beat');
+    bringInOrOut('low');
+    bringInOrOut('beat');
+    expect(asked.at(-1)).toEqual({ atTick: BAR, tracks: { low: true } });
+    bringInOrOut('low');
+    expect(asked.at(-1)).toBeNull();
+    expect(song().comesIn).toBeNull();
+});

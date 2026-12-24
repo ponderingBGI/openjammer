@@ -73,6 +73,8 @@ export const MUSIC_LINES = [
     'stop',
     'go <section> [now]',
     'stay',
+    'bring <track> <track> ...',
+    'drop <track> <track> ...',
     'record <track> [<bars of count-in>] [from <bar>] [ready]',
     'take <track> <number> [<first bar> <last bar>]',
     'automate <node>.<input> <bar.beat>=<value> <bar.beat>=<value> ...',
@@ -118,6 +120,7 @@ export type MusicOp =
     | { op: 'section'; name: string; bars: [number, number] | null }
     | { op: 'go'; section: string; now: boolean }
     | { op: 'stay' }
+    | { op: 'bring' | 'drop'; tracks: string[] }
     | { op: 'record'; track: string; countIn: 0 | 1 | 2; bar?: number; ready?: true }
     | { op: 'take'; track: string; take: number; bars?: [number, number] }
     | { op: 'click'; on: boolean }
@@ -130,7 +133,7 @@ export type MusicOp =
     | { op: 'name'; track: string; name: string }
     | ChosenOp;
 
-const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'share']);
+const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'bring', 'drop', 'share']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
 export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
@@ -311,6 +314,9 @@ export function parseMusic(line: string): MusicOp | string {
             const [from, to] = [bar(words[0]), bar(words[1])];
             return words.length > 2 && from && to && from <= to ? { op, name: words.slice(2).join(' '), bars: [from, to] } : shape;
         }
+        case 'bring':
+        case 'drop':
+            return words.length ? { op, tracks: words } : shape;
         case 'go': {
             const now = words.length > 1 && words.at(-1) === 'now';
             const section = (now ? words.slice(0, -1) : words).join(' ');
@@ -435,6 +441,8 @@ export interface PlannedMusic {
     verbs: Verb[];
     /** The loop switched on or off, when it was asked for. */
     loop?: boolean;
+    /** The tracks that come in or go out on the next bar line. */
+    brings?: { trackIds: string[]; heard: boolean }[];
     /** What the song does then: play, from a tick when one was said, or pause. */
     then?: { play: true; from?: number } | { play: false } | { go: string; now: boolean } | { stay: true } | { record: string; countIn: 0 | 1 | 2; from?: number; ready?: true };
     /** The metronome switched on or off. */
@@ -585,6 +593,13 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 if (!sections().length) return noSection('here');
                 plan.then = { stay: true };
                 break;
+            case 'bring':
+            case 'drop': {
+                const lost = op.tracks.find((word) => !find(word));
+                if (lost) return lacks(lost);
+                (plan.brings ??= []).push({ trackIds: op.tracks.map((word) => nameOf(find(word)!)), heard: op.op === 'bring' });
+                break;
+            }
             case 'record': {
                 const track = find(op.track);
                 if (!track) return lacks(op.track);

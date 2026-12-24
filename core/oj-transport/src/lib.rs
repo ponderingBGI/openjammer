@@ -539,6 +539,19 @@ impl Transport {
         self.map.beat_at(self.frame as f64)
     }
 
+    /// The beat it comes to `beat` on, or leaves for elsewhere before that: at
+    /// the end of its loop, or where it goes on to another place.
+    pub fn line(&self, beat: f64) -> f64 {
+        let here = self.position();
+        let round = self
+            .seen
+            .looped
+            .map(|(_, end)| end)
+            .filter(|end| *end > here);
+        let goes = self.goes.map(|(_, on)| on);
+        round.into_iter().chain(goes).fold(beat, f64::min)
+    }
+
     /// Where it is, for an engine after this one to go on from; `None`
     /// while it stands at the start, as a new one does.
     pub fn left(&self) -> Option<Left> {

@@ -60,6 +60,7 @@ import { useEditingContextStore, type GridUnit } from '../../store/editingContex
 import { copySelection, cutSelection, duplicateSelectedRange, paste } from '../../song/editingActions';
 import { useClipboardStore } from '../../store/clipboardStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { bringIn } from '../../song/bringIn';
 import { goTo, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { playSong } from '../../song/playInk';
 import { barOf, timebase } from '../../song/time';
@@ -205,7 +206,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };
     });
     if (!written.ok || 'refused' in plan) return written;
-    const { then, click, keys, sends, moves } = plan as PlannedMusic;
+    const { then, brings, click, keys, sends, moves } = plan as PlannedMusic;
     if (then && 'play' in then) {
         if (then.play && then.from !== undefined) store.seek(then.from);
         if (then.play) playSong();
@@ -218,6 +219,10 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         const at = id ? goTo(id, then.now) : null;
         const { arrangement, isPlaying } = useArrangementStore.getState();
         if (at !== null && isPlaying) when = `It goes there at bar ${barOf(timebase(arrangement!), at)}.`;
+    }
+    for (const { trackIds, heard } of brings ?? []) {
+        const at = bringIn(trackIds, heard);
+        if (at !== null) when = `${when} That comes at bar ${barOf(timebase(useArrangementStore.getState().arrangement!), at)}.`.trim();
     }
     // The next edit, and the next look, find the tracks in the patch; so do the click and the record.
     let refused = await songEditsSent();

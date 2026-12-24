@@ -1911,6 +1911,12 @@ impl Sandbox {
         self.aims.aim(self.timeline.lanes());
     }
 
+    /// A block of `seconds` is next: the song that waits for a beat in it comes.
+    pub fn lanes_come(&mut self, seconds: f64) {
+        let transport = self.transports.first();
+        self.timeline.comes(transport.as_deref(), seconds);
+    }
+
     /// The song it plays.
     pub fn song(&self) -> &crate::timeline::Song {
         self.timeline.song()

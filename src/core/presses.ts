@@ -4,6 +4,7 @@
  * screen does, and one more button is one more line here.
  */
 
+import { bringInOrOut } from '../song/bringIn';
 import { loopFromSelection } from '../song/editingActions';
 import { goToSection, sectionOf, stayHere } from '../song/goTo';
 import { recordNow } from '../song/recordNow';
@@ -56,6 +57,11 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
         const track = trackOf(about);
         if (track) useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId: track.id ?? track.ref, mute: !track.mute });
     },
+    /** In or out on the next bar line. */
+    bring: (_, about) => {
+        const track = trackOf(about);
+        if (track) bringInOrOut(track.id ?? track.ref);
+    },
     solo: (_, about) => {
         const track = trackOf(about);
         if (track) useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId: track.id ?? track.ref, solo: !track.solo });
@@ -68,8 +74,9 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
 /** What a button is called: a part of the song and a track by their own names. */
 export function pressName(word: string): string {
     const [name, about] = read(word);
-    const track = name === 'mute' || name === 'solo' ? trackOf(about) : undefined;
-    if (track) return `${name === 'mute' ? 'Mute' : 'Solo'} ${track.name}`;
+    const does = { mute: 'Mute', solo: 'Solo', bring: 'Bring in' }[name];
+    const track = does && trackOf(about);
+    if (track) return `${does} ${track.name}`;
     return NAMES[name] ?? (name === 'section' ? partOf(about)?.name : undefined) ?? word;
 }
 

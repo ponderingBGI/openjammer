@@ -978,6 +978,9 @@ impl Stage {
                 // A transport tells the frame its status holds from, as on the `oj` host.
                 self.transports.begin(going.beat.done(), frames);
                 // What each transport says of where it stands is this block's.
+                let seconds = frames as f64 / f64::from(self.sample_rate);
+                self.timeline
+                    .comes(self.transports.first().as_deref(), seconds);
                 self.timeline.begin_block(frames);
                 self.heard.clear();
                 self.heard.resize(frames * going.channels, 0.0);
@@ -1423,6 +1426,17 @@ impl Stage {
         self.aims.aim(self.timeline.lanes());
         self.timeline.forget_sounds();
         self.feed_sounds();
+    }
+
+    /// Have `song` come in place of the one that plays on a beat, or nothing.
+    pub fn cue(&mut self, next: Option<(f64, oj_timeline::Song)>) {
+        self.timeline.cue(next);
+        self.feed_sounds();
+    }
+
+    /// Whether the song that waited came (see [`oj_timeline::Conductor::came`]).
+    pub fn came(&self) -> bool {
+        self.timeline.came()
     }
 
     /// The song that plays.

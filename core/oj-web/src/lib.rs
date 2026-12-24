@@ -147,6 +147,10 @@ pub struct Session {
     held: bool,
     /// The song as such an edit leaves it so far, played with the rest of it.
     owed: Option<oj_timeline::Song>,
+    /// The tracks that come in and go out on a beat to come (`cue`).
+    cue: Option<oj_timeline::cue::Waits>,
+    /// What became of them, for the page's next `news`.
+    cue_said: Vec<String>,
     /// The transports it moves along with that song.
     along: Vec<(String, oj_transport::Command)>,
 }
@@ -449,6 +453,8 @@ impl Session {
             Some(rest) if rest.is_empty() || rest.starts_with(' ') => (true, rest.trim()),
             _ => (false, head),
         };
+        // What came in on its beat is in the song before anything is asked of it.
+        self.see_to_cue();
         let words: Vec<&str> = rest.split_whitespace().collect();
         match words.as_slice() {
             ["kind"] if !layout => {
@@ -534,6 +540,11 @@ impl Session {
                 Ok(Vec::new())
             }
             ["kinds"] if !layout => Ok(self.kinds_json()),
+            ["cue"] if !layout => Ok(vec![oj_timeline::cue::line(self.cue.as_ref())]),
+            ["cue", words @ ..] if !layout => {
+                self.wait_for(oj_timeline::cue::Waits::parse(words)?)?;
+                Ok(Vec::new())
+            }
             ["song"] if !layout => {
                 let ops = self.song.ops();
                 Ok(ops.iter().map(|op| format!("at {op}")).collect())
@@ -579,6 +590,7 @@ impl Session {
                 let mut lines = transports.news(true);
                 let problems = std::mem::take(&mut transports.problems);
                 lines.extend(problems.iter().map(|p| format!("problem {p}")));
+                lines.append(&mut self.cue_said);
                 Ok(lines)
             }
             ["time"] if !layout => {
@@ -811,7 +823,55 @@ impl Session {
             None => oj_timeline::Song::from_patch(&self.song),
         };
         self.play_song(song);
+        self.wait_on();
         Ok(changed.undo.iter().map(|op| format!("undo {op}")).collect())
+    }
+
+    /// Have the song ready that `waits` makes, or have nothing wait.
+    fn wait_for(&mut self, waits: Option<oj_timeline::cue::Waits>) -> Result<(), Vec<String>> {
+        let next = match &waits {
+            None => None,
+            Some(waits) => {
+                let playing = self.owed.as_ref().unwrap_or(self.stage.song()).clone();
+                Some((waits.beat, waits.song(&mut self.song, &playing)?))
+            }
+        };
+        self.stage.cue(next);
+        if self.cue != waits {
+            self.cue = waits;
+            let line = oj_timeline::cue::line(self.cue.as_ref());
+            self.cue_said.push(line);
+        }
+        Ok(())
+    }
+
+    /// The song changed under what waits: it waits on in the song as it is.
+    fn wait_on(&mut self) {
+        let Some(waits) = self.cue.clone() else {
+            return;
+        };
+        if let Err(problems) = self.wait_for(Some(waits)) {
+            let said = problems.iter().map(|p| format!("problem {p}"));
+            self.cue_said.extend(said);
+            let _ = self.wait_for(None);
+        }
+    }
+
+    /// The tracks that waited came in or went out: that goes into the song.
+    fn see_to_cue(&mut self) {
+        if !self.stage.came() {
+            return;
+        }
+        self.stage.cue(None);
+        let waits = self.cue.take();
+        let ops = waits.map_or(Vec::new(), |waits| waits.ops(&self.song));
+        match self.change_song(&ops) {
+            Ok(_) => (self.cue_said).extend(ops.iter().map(|op| format!("song {op}"))),
+            Err(problems) => {
+                (self.cue_said).extend(problems.iter().map(|p| format!("problem {p}")))
+            }
+        }
+        self.cue_said.push("cue off".to_string());
     }
 
     /// Apply ops to the song, all or none, knowing whether it was sound.
@@ -2607,6 +2667,40 @@ mod tests {
         assert_eq!(s.say("song", 0), "ok");
         // One op alone is answered as it always was.
         assert_eq!(s.say("song node bass track", 0), "undo del bass\nok");
+    }
+
+    #[test]
+    fn a_track_comes_in_on_its_beat_and_the_page_hears_of_it() {
+        let mut s = song_session();
+        assert_eq!(s.say("load\nnode clock ctl.transport autoplay=0\nnode bass timeline.track\nwire clock.beat -> bass.clock", 0), "ok");
+        assert!(s
+            .say("song load\nnode bass track mute=1", 0)
+            .ends_with("ok"));
+        assert_eq!(s.say("transport play", 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say("cue 0.1 bass.mute=0", 0), "ok");
+        assert_eq!(s.say("cue", 0), "cue 0.1 bass.mute=0\nok");
+        assert!(s.say("news", 0).contains("cue 0.1 bass.mute=0"));
+        assert_eq!(
+            s.say("song set bass.gain 0.5", 0),
+            "undo unset bass.gain\nok"
+        );
+        let blocks = 48_000 / 20 / BLOCK;
+        for _ in 0..blocks - 4 {
+            block(&mut s);
+        }
+        assert!(!s.say("news", 0).contains("unset"));
+        for _ in 0..8 {
+            block(&mut s);
+        }
+        let news = s.say("news", 0);
+        let said: Vec<&str> = news
+            .lines()
+            .filter(|l| !l.starts_with("transport"))
+            .collect();
+        assert_eq!(said, ["song unset bass.mute", "cue off", "ok"]);
+        assert!(!s.say("song", 0).contains("mute"));
+        assert!(s.say("song", 0).contains("gain=0.5"));
     }
 
     #[test]

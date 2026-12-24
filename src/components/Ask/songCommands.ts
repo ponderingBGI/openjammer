@@ -3,6 +3,7 @@
 import { coreParts } from '../../core/coreParts';
 import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong, laneOf } from '../../song/beginSong';
+import { bringIn } from '../../song/bringIn';
 import { chosenInSong } from '../../song/chosen';
 import { carryPart, chosenClips, chosenSounds, chosenTracks, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
@@ -263,7 +264,8 @@ export function trackCommands(tracks: Arrangement['tracks']): Action[] {
             if (there) does(there.id ?? there.ref);
         };
         return [
-            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute', `${track.name} on`, `${track.name} back in`, `bring back ${track.name}`] : ['silence', `${track.name} off`, `${track.name} out`, `drop ${track.name}`] }),
+            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute', `${track.name} on`] : ['silence', `${track.name} off`] }),
+            command(`track.bring.${trackId}`, `${track.mute ? 'Bring in' : 'Drop'} ${track.name}`, on((trackId) => bringIn([trackId], Boolean(track.mute))), { aka: track.mute ? [`${track.name} in`, `${track.name} back in`, `bring back ${track.name}`, `bring ${track.name} in`, `bring ${track.name} back`] : [`${track.name} out`, `take ${track.name} out`, `take out ${track.name}`, `${track.name} away`] }),
             ...(track.shared ? [] : [
                 // With another alone already, solo would add this one to it: then this comes first.
                 command(`track.only.${trackId}`, `Only ${track.name}`, on((trackId) => song().apply(song().arrangement!.tracks.flatMap(({ id, ref, solo }): Verb[] => {

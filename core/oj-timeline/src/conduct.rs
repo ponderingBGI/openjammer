@@ -46,8 +46,8 @@ use crate::song::{Curve, Lane, Note, Song, Target};
 use oj_core::Event;
 use oj_player::{Stretcher, Warp};
 use oj_transport::tempo::Map;
-use oj_transport::Follower;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use oj_transport::{Follower, Transport};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// The most notes one track holds on at once. A note past these is not
@@ -745,10 +745,30 @@ pub struct Conductor {
     passes: u32,
     /// Where each transport of the patch stands.
     stands: Vec<Stand>,
+    /// The song that comes on a beat, if one waits.
+    cue: Option<Cue>,
     /// The blocks begun so far.
     block: u64,
     /// The frames begun so far, this block's among them.
     now: u64,
+}
+
+/// How long before its beat a track that comes in is let through, in seconds:
+/// an output opens in 10 ms, which would take the edge off the first note.
+const OPENS: f64 = 0.012;
+
+/// A song that comes in place of the one that plays, on a beat.
+#[derive(Debug)]
+struct Cue {
+    beat: f64,
+    /// The one that comes, and once it came the one that went, for the host
+    /// to free where it likes.
+    song: Song,
+    /// Where the playhead was before the last block, once it rolled.
+    last: Option<f64>,
+    /// Whether its beat is near enough for the tracks that come in to open.
+    opens: bool,
+    came: bool,
 }
 
 /// What a velocity on a note event is, from 0 to 1.
@@ -953,11 +973,18 @@ impl Conductor {
         }
     }
 
+    /// The sounds of its song, and of the one that waits.
+    fn sounds_played(&self) -> BTreeSet<[u8; 32]> {
+        let mut all = self.song.sounds();
+        all.extend(self.cue.iter().flat_map(|cue| cue.song.sounds()));
+        all
+    }
+
     /// The sounds its song plays that it was not given yet, for the host
     /// to decode and give with [`Conductor::give_sound`].
     pub fn sounds_wanted(&self) -> Vec<[u8; 32]> {
-        let all = self.song.sounds();
-        all.into_iter()
+        self.sounds_played()
+            .into_iter()
             .filter(|hash| !self.sounds.contains_key(hash))
             .collect()
     }
@@ -1017,7 +1044,7 @@ impl Conductor {
     /// Let go of the sounds its song no longer plays, and give them, so
     /// that a host frees them where it likes. Not called while a block runs.
     pub fn forget_sounds(&mut self) -> Vec<Sound> {
-        let used = self.song.sounds();
+        let used = self.sounds_played();
         let gone: Vec<[u8; 32]> = (self.sounds.keys())
             .filter(|hash| !used.contains(*hash))
             .copied()
@@ -1196,10 +1223,17 @@ impl Conductor {
             Some(track) => Mix {
                 gain: (self.track_lane(node, &Target::Gain).unwrap_or(track.gain) * clip).min(4.0),
                 pan: self.track_lane(node, &Target::Pan).unwrap_or(track.pan),
-                muted: !track.audible,
+                muted: !track.audible && !self.opens(node),
             },
             None => Mix::default(),
         }
+    }
+
+    /// Whether `node` is a track that comes in on a beat that is almost here.
+    fn opens(&self, node: &str) -> bool {
+        let cue = self.cue.as_ref().filter(|cue| cue.opens && !cue.came);
+        cue.and_then(|cue| cue.song.tracks.get(node))
+            .is_some_and(|track| track.audible)
     }
 
     /// Whether the track node `node` is recording a pass now.
@@ -1289,6 +1323,56 @@ impl Conductor {
             stand.now += beats;
             stand.next += beats;
         }
+        if let Some(cue) = &mut self.cue {
+            cue.beat += beats;
+            cue.last = cue.last.map(|last| last + beats);
+        }
+    }
+
+    /// Have `song` come in place of the one that plays on `beat`, in place of
+    /// what waited, or have nothing come. It is the same song with other
+    /// tracks heard: what its lanes move is the same. Not called while a block
+    /// runs.
+    pub fn cue(&mut self, next: Option<(f64, Song)>) {
+        self.cue = next.map(|(beat, song)| Cue {
+            beat,
+            song,
+            last: None,
+            opens: false,
+            came: false,
+        });
+    }
+
+    /// Whether the song that waited came. The host then says so, and lets go
+    /// of the one before with [`Conductor::cue`].
+    pub fn came(&self) -> bool {
+        self.cue.as_ref().is_some_and(|cue| cue.came)
+    }
+
+    /// A block of `seconds` is next, in which `transport` goes on: the song
+    /// that waits comes with the block that holds its beat, so that its notes
+    /// begin on their own frames. At the end of a loop and where the transport
+    /// goes elsewhere before that beat it comes there, and at once when the
+    /// transport stands or was moved back. Nothing is made or freed here.
+    pub fn comes(&mut self, transport: Option<&Transport>, seconds: f64) {
+        let Some(cue) = self.cue.as_mut().filter(|cue| !cue.came) else {
+            return;
+        };
+        if let Some(transport) = transport.filter(|t| t.motion().rolls()) {
+            let here = transport.position();
+            let beats = |seconds: f64| seconds * transport.bpm() / 60.0;
+            let line = transport.line(cue.beat);
+            let back = cue.last.is_some_and(|last| here < last - SAME);
+            cue.last = Some(here);
+            cue.opens = here + beats(seconds + OPENS) > line;
+            // A tempo that glides may be faster within the block.
+            if !back && here + beats(seconds) * 1.01 <= line {
+                return;
+            }
+        }
+        cue.came = true;
+        std::mem::swap(&mut self.song, &mut cue.song);
+        self.keep_sounding();
     }
 
     /// Play another song from the next block on. A note that is on and is
@@ -1296,11 +1380,21 @@ impl Conductor {
     /// muted, it was moved) is let go on the first frame of the next block;
     /// one whose end moved ends at its new end. Not called while a block runs.
     pub fn set_song(&mut self, song: Song) {
+        self.song = song;
+        self.keep_sounding();
+        self.mixing.clear();
+        for (i, lane) in self.song.lanes.iter().enumerate() {
+            if lane.playing && matches!(lane.target, Target::Gain | Target::Pan) {
+                self.mixing.entry(lane.track.clone()).or_default().push(i);
+            }
+        }
+    }
+
+    /// The song is another one: let go of the notes that are on and not in it.
+    fn keep_sounding(&mut self) {
         for player in &mut self.players {
-            let notes: &[Note] = song
-                .tracks
-                .get(&player.node)
-                .map_or(&[], |t| t.notes.as_slice());
+            let track = self.song.tracks.get(&player.node);
+            let notes: &[Note] = track.map_or(&[], |t| t.notes.as_slice());
             let mut i = 0;
             while i < player.sounding.len() {
                 let on = player.sounding[i];
@@ -1320,13 +1414,6 @@ impl Conductor {
             }
             player.changed = true;
         }
-        self.mixing.clear();
-        for (i, lane) in song.lanes.iter().enumerate() {
-            if lane.playing && matches!(lane.target, Target::Gain | Target::Pan) {
-                self.mixing.entry(lane.track.clone()).or_default().push(i);
-            }
-        }
-        self.song = song;
     }
 
     /// Give the events due for the track node `node` to `emit`, in order. An

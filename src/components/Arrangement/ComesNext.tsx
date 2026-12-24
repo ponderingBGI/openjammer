@@ -9,6 +9,12 @@ export function ComesNext({ startTick }: { startTick: number }) {
     return at === null ? null : <Filling key={at} until={at} />;
 }
 
+/** Over a track's M: it fills until the track comes in or goes out. */
+export function ComesIn({ trackId }: { trackId: string }) {
+    const at = useArrangementStore(({ comesIn }) => (comesIn?.tracks[trackId] === undefined ? null : comesIn.atTick));
+    return at === null ? null : <Filling key={at} until={at} />;
+}
+
 function Filling({ until }: { until: number }) {
     const [seconds] = useState(() => {
         const { arrangement, currentTick } = useArrangementStore.getState();

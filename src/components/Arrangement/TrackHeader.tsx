@@ -11,6 +11,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { MuteButton } from './MuteButton';
 import { NameField } from '../Nodes/NameField';
 import { nameTrack, useNaming } from '../Nodes/naming';
 import { carryLane, type Pull } from './carryLane';
@@ -186,7 +187,7 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
             {!blank && <div className="arrangement-track__controls">
                 {track.aside ? <CompareButton /> : bound ? (
                     <>
-                        <LaneButton tone="mute" data-press={`mute.${songId(trackId)}`} aria-label={`Mute ${name}`} aria-pressed={track.mute === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })}>M</LaneButton>
+                        <MuteButton trackId={trackId} name={name} mute={track.mute === true} />
                         {/* Alone, there would be nothing to hear of what tracks share. */}
                         {!track.shared && <LaneButton tone="solo" data-press={`solo.${songId(trackId)}`} aria-label={`Solo ${name}`} aria-pressed={track.solo === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })}>S</LaneButton>}
                         <Knob className={`arrangement-track__pan${pan ? ' is-on' : ''}`} label={`${name} pan`} title="Left and right" size={22} min={-1} max={1} step={0.05} defaultValue={0} value={pan} format={sayPan} onChange={turnPan} onCommit={leavePan} />

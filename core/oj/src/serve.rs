@@ -1229,6 +1229,10 @@ struct Service {
     owed_song: Option<crate::timeline::Song>,
     /// The transports that edit moves along with the song.
     owed_along: Vec<(String, crate::transport::Command)>,
+    /// The tracks that come in and go out on a beat to come (`cue`).
+    cue: Option<oj_timeline::cue::Waits>,
+    /// Whether the song changed under what waits: it is made ready again.
+    cue_due: bool,
     /// Where a thread that worked for a client off the engine's thread
     /// hands its answer back.
     back: Sender<Said>,
@@ -1868,6 +1872,8 @@ fn serve_one(
         owed: false,
         owed_song: None,
         owed_along: Vec::new(),
+        cue: None,
+        cue_due: false,
         unsaid: Vec::new(),
         back,
         gave_way,
@@ -4333,6 +4339,7 @@ impl Service {
             if self.stage.gone {
                 self.went_on();
             }
+            self.see_to_cue();
             // One that has rung out behind the next patch is done, and so is
             // one that was made ready for nothing.
             if self.stage.over.load(Ordering::SeqCst)
@@ -6237,6 +6244,66 @@ impl Service {
         self.owed_song = None;
         self.stage.player.sandbox.set_song(song);
         self.sounds_due = true;
+        self.cue_due = self.cue.is_some();
+    }
+
+    /// `cue ...`: what waits for a beat, or have this wait in its place.
+    fn cue(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        if words.is_empty() {
+            return Ok(vec![oj_timeline::cue::line(self.cue.as_ref())]);
+        }
+        // What came a moment ago is in the song first.
+        self.see_to_cue();
+        let waits = oj_timeline::cue::Waits::parse(words)?;
+        self.wait_for(waits)?;
+        Ok(Vec::new())
+    }
+
+    /// Have the song ready that `waits` makes, and tell everyone.
+    fn wait_for(&mut self, waits: Option<oj_timeline::cue::Waits>) -> Result<(), Vec<String>> {
+        let next = match &waits {
+            None => None,
+            Some(waits) => {
+                let (_, mut song) = crate::timeline::read_file(&crate::timeline::file(&self.path))?;
+                let playing = self.stage.player.sandbox.song();
+                Some((waits.beat, waits.song(&mut song, playing)?))
+            }
+        };
+        self.stage.player.sandbox.timeline.cue(next);
+        self.sounds_due = true;
+        self.cue_due = false;
+        if self.cue != waits {
+            self.cue = waits;
+            self.tell_all(&oj_timeline::cue::line(self.cue.as_ref()));
+        }
+        Ok(())
+    }
+
+    /// The tracks that waited came in or went out: that goes into the song. Or
+    /// the song changed meanwhile, and they wait on as it is now.
+    fn see_to_cue(&mut self) {
+        let said = if self.stage.player.sandbox.timeline.came() {
+            self.stage.player.sandbox.timeline.cue(None);
+            let waits = self.cue.take();
+            let file = crate::timeline::file(&self.path);
+            let went = crate::timeline::read_file(&file).and_then(|(_, song)| {
+                let ops = waits.map_or(Vec::new(), |waits| waits.ops(&song));
+                self.change_song(None, &ops).map(|_| ())
+            });
+            self.tell_all("cue off");
+            went
+        } else if std::mem::take(&mut self.cue_due) {
+            let again = self.wait_for(self.cue.clone());
+            if again.is_err() {
+                let _ = self.wait_for(None);
+            }
+            again
+        } else {
+            return;
+        };
+        for why in said.err().into_iter().flatten() {
+            self.tell_all(&format!("problem {why}"));
+        }
     }
 
     /// Transports go along with the song that is about to be played. One
@@ -7863,6 +7930,7 @@ impl Service {
             }
             ["go"] => self.go(client).map(|()| Vec::new()),
             ["next", ask @ ..] => self.next(ask, rest_of(line, 1)),
+            ["cue", ask @ ..] => self.cue(ask),
             ["learn", node] => match self.stage.player.sandbox.plugins.plugin_of(node) {
                 Some(_) => {
                     self.learning.insert(node.to_string());
@@ -8178,6 +8246,12 @@ impl Service {
     /// is the ops as everyone is told them, then the undo lines of them
     /// all, last first.
     fn song_ops(&mut self, client: u64, ops: &[Op]) -> Result<Vec<String>, Vec<String>> {
+        self.see_to_cue();
+        self.change_song(Some(client), ops)
+    }
+
+    /// The same, asked by that client or done by the engine itself.
+    fn change_song(&mut self, client: Option<u64>, ops: &[Op]) -> Result<Vec<String>, Vec<String>> {
         let file = crate::timeline::file(&self.path);
         // The text is held while the file is written, so that the thread
         // that looks at files never takes this write for someone else's.
@@ -8228,7 +8302,7 @@ impl Service {
         // it hears them before its undo lines, as with every edit, and a
         // batch is never two long messages to it at once.
         let mut told: Vec<String> = ops.iter().map(|op| format!("song {op}")).collect();
-        self.tell_all_but(Some(client), &Message::all(&told));
+        self.tell_all_but(client, &Message::all(&told));
         told.extend(changed.undo.iter().map(|op| format!("undo {op}")));
         Ok(told)
     }

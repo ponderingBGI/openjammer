@@ -153,7 +153,7 @@ export function snapshotOf(engine: Engine): { patch: string; layout: string; son
 }
 
 /** What the engine's answer to `takes` and `news` says, to tell every client: its lines but the last. */
-const NEWS = /^(transport|record|took|song|problem) /;
+const NEWS = /^(transport|record|took|song|problem|cue) /;
 
 const isStamp = (line: string) => line.startsWith('stamped ') || line.startsWith('layout stamped ');
 
@@ -258,7 +258,10 @@ export class WebHub {
             this.sinceWatch = 0;
             this.readWatches();
             // What the transports did, as often as a watched value.
-            this.passOn(this.engine.say('news'));
+            const news = this.engine.say('news');
+            this.passOn(news);
+            // Tracks came in on their beat: that is in the song now.
+            this.keepSong(body(news).lines);
         }
         if (this.sinceTold >= rate / TOLD_HZ) {
             this.sinceTold = 0;
@@ -288,18 +291,22 @@ export class WebHub {
         const answer = this.engine.say('takes');
         const { lines, ok } = body(answer);
         if (!ok) return false;
-        const ops = lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length));
         if (lines.includes('record off')) this.stopping = true;
         this.passOn(answer);
-        if (ops.length) {
-            this.options.keep?.({ patch: [], layout: [], song: ops });
-            this.options.edited?.();
-            if (ops.some((op) => op.includes('blob:'))) this.lookForLacking();
-        }
+        this.keepSong(lines);
         // A pass of another transport ends in a block after the stop: asked for until it is in the song.
         const pending = lines.some((l) => l.startsWith('pending '));
         if (this.stopping && !pending) this.recording = this.stopping = false;
         return pending;
+    }
+
+    /** Keep what the engine put into the song by itself. */
+    private keepSong(lines: readonly string[]): void {
+        const ops = lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length));
+        if (!ops.length) return;
+        this.options.keep?.({ patch: [], layout: [], song: ops });
+        this.options.edited?.();
+        if (ops.some((op) => op.includes('blob:'))) this.lookForLacking();
     }
 
     /** Put what the armed tracks recorded into the song now, so a snapshot taken next holds it. */
@@ -432,6 +439,7 @@ export class WebHub {
                 return this.songEdit(line.replace(/^song\s+/, ''));
             case 'record':
                 return this.record(line, words.slice(1));
+            case 'cue':
             case 'transport':
                 return this.transport(line);
             case 'time':
