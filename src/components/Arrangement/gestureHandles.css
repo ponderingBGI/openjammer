@@ -231,6 +231,7 @@
 }
 
 .arrangement-grid-anchor,
+.arrangement-origin,
 .arrangement-playhead {
     left: var(--arrangement-header-width, 148px);
 }
