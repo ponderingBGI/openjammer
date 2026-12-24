@@ -313,7 +313,7 @@ fn heard<'a>(sandbox: &'a Sandbox, mixed: &'a [f32]) -> (&'a [f32], usize) {
 /// one core nearly busy makes block after block while the card's ring has
 /// room; the kernel counts that as one long run and warns of it
 /// (`oj-wire/src/first.rs`), though every block is in time.
-const AWAKE_MOST: Duration = Duration::from_millis(20);
+const AWAKE_MOST: Duration = Duration::from_millis(10);
 const NAP: Duration = Duration::from_micros(50);
 
 fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {

@@ -144,6 +144,7 @@ mod linux {
         priority: u32,
         /// Whether it runs at one, given or lent by a thread that waits for it.
         ahead: bool,
+        sleeps: bool,
     }
 
     impl Task {
@@ -158,6 +159,7 @@ mod linux {
                 name: name.to_string(),
                 priority: fields.get(37)?.parse().ok()?,
                 ahead: fields.get(15)?.starts_with('-'),
+                sleeps: matches!(*fields.first()?, "S" | "D"),
             })
         }
 
@@ -245,7 +247,7 @@ mod linux {
             place.priority.store(carries as u32, SeqCst);
             held.0.set(Some(place));
             let raised =
-                limit(None).is_ok() && schedule(me, libc::SCHED_RR, carries as u32).is_ok();
+                warn_at(RUNS_MOST).is_ok() && schedule(me, libc::SCHED_RR, carries as u32).is_ok();
             place.raised.store(raised, SeqCst);
             place.thread.store(me, SeqCst);
             keeper.unpark();
@@ -301,7 +303,7 @@ mod linux {
         let watch = Builder::new().name("oj rest".into()).spawn(move || {
             // SAFETY: as in `come_first`.
             let me = unsafe { libc::gettid() } as u32;
-            let _ = raise(me, WATCH);
+            let _ = raise(me, WATCH, RUNS_MOST);
             // When the kernel spoke up and nobody ran that long any more.
             let mut nobody: Option<Instant> = None;
             for _ in signals.forever() {
@@ -309,7 +311,7 @@ mod linux {
                 let ran = let_rest(nobody.is_some_and(|at| at.elapsed() < RUNS_MOST));
                 nobody = ran.is_empty().then(Instant::now);
                 // The kernel moved it up by a second when it said so.
-                let _ = limit(None);
+                let _ = warn_at(RUNS_MOST);
                 if let Some(keeper) = KEEPER.get() {
                     keeper.unpark();
                 }
@@ -359,6 +361,8 @@ mod linux {
             // For the kernel, 0 is the thread that asks: this one.
             tired.retain(|&(thread, _)| thread != 0 && thread != u32::MAX);
         }
+        tired.sort_unstable();
+        tired.dedup_by_key(|t| t.0);
         // Before anything that may wait: the kernel goes on counting.
         for &(thread, _) in &tired {
             let _ = schedule(thread, libc::SCHED_OTHER, 0);
@@ -421,27 +425,36 @@ mod linux {
             }
             back?;
         }
-        rests().retain(|r| !r.over || r.since.elapsed() < AGAIN);
+        rests().retain(|r| match r.over {
+            true => r.since.elapsed() < AGAIN,
+            false => r.tried < TRIED_MOST || pauses(r.thread).is_some(),
+        });
         Ok(())
     }
 
     /// Raise a thread that rested, and see whether it pauses: then the kernel
     /// has forgotten how long it ran before. If not it goes on resting.
     fn come_back(rest: &Rest) -> io::Result<bool> {
-        let done = raise(rest.thread, rest.priority);
-        let _ = warn_at(TRIED_WARNS);
+        let done = raise(rest.thread, rest.priority, TRIED_WARNS);
         let before = pauses(rest.thread);
         let began = Instant::now();
         let mut paused = false;
         while done.is_ok() && !paused && began.elapsed() < TRIED {
             std::thread::sleep(WATCHED);
-            paused = pauses(rest.thread) != before;
+            // One that sleeps already, such as that of a knob nobody turns,
+            // wakes up at this priority.
+            paused =
+                pauses(rest.thread) != before || Task::of(rest.thread).is_none_or(|t| t.sleeps);
         }
         if !paused {
             let _ = schedule(rest.thread, libc::SCHED_OTHER, 0);
         }
-        let _ = limit(None);
-        done.map(|()| paused)
+        let _ = warn_at(RUNS_MOST);
+        match done {
+            // It ended meanwhile, which is no refusal.
+            Err(_) if pauses(rest.thread).is_none() => Ok(true),
+            done => done.map(|()| paused),
+        }
     }
 
     fn is_resting(thread: u32) -> bool {
@@ -468,7 +481,7 @@ mod linux {
                 {
                     continue;
                 }
-                match raise(thread, place.priority.load(SeqCst)) {
+                match raise(thread, place.priority.load(SeqCst), RUNS_MOST) {
                     Ok(()) => {
                         place.asked.store(0, SeqCst);
                         place.raised.store(true, SeqCst);
@@ -478,6 +491,8 @@ mod linux {
                             place.raised.store(false, SeqCst);
                         }
                     }
+                    // It ended meanwhile.
+                    Err(_) if pauses(thread).is_none() => {}
                     Err(_) => {
                         place.asked.fetch_add(1, SeqCst);
                         refused = true;
@@ -525,17 +540,17 @@ mod linux {
     /// Set the limit anew when someone else in this process moved it up.
     fn warned_in_time() -> io::Result<()> {
         match limits()?.rlim_cur > RUNS_MOST.as_micros() as libc::rlim_t {
-            true => limit(None),
+            true => warn_at(RUNS_MOST),
             false => Ok(()),
         }
     }
 
     /// Run `thread`, one of this process, at a real-time priority.
-    fn raise(thread: u32, priority: u32) -> io::Result<()> {
-        limit(None)?;
+    fn raise(thread: u32, priority: u32, warns: Duration) -> io::Result<()> {
+        limit(None, warns)?;
         match schedule(thread, libc::SCHED_RR, priority) {
             Err(e) if e.raw_os_error() == Some(libc::EPERM) => {
-                limit(Some(GRANTED_MOST))?;
+                limit(Some(GRANTED_MOST), warns)?;
                 ask_realtime_kit(thread, priority)
             }
             done => done,
@@ -545,14 +560,14 @@ mod linux {
     /// Have the kernel say when a real-time thread ran [`RUNS_MOST`], and end
     /// the process after `most`. Each time it says so it moves the first of
     /// the two up, so this is set anew before a thread is raised.
-    fn limit(most: Option<Duration>) -> io::Result<()> {
+    fn limit(most: Option<Duration>, warns: Duration) -> io::Result<()> {
         if let Some(most) = most {
             let mut now = limits()?;
             now.rlim_max = now.rlim_max.min(most.as_micros() as libc::rlim_t);
             now.rlim_cur = now.rlim_cur.min(now.rlim_max);
             set(&now)?;
         }
-        warn_at(RUNS_MOST)
+        warn_at(warns)
     }
 
     /// Have the kernel say so after `most`.
@@ -702,10 +717,31 @@ mod linux {
             });
             let library = std::thread::spawn(|| {
                 // SAFETY: gives the calling thread's number.
-                raise(unsafe { libc::gettid() } as u32, 9).unwrap();
+                raise(unsafe { libc::gettid() } as u32, 9, RUNS_MOST).unwrap();
                 runs(Duration::from_millis(100));
                 let rested = policy() == libc::SCHED_OTHER;
                 rested && soon(|| policy() == libc::SCHED_RR)
+            });
+            // One that nobody needs for a while, let rest with the others,
+            // comes back though it does nothing.
+            let idle = std::thread::spawn(|| {
+                come_first(Carries::Keys);
+                assert!(soon(have_come));
+                // SAFETY: gives the calling thread's number.
+                let me = unsafe { libc::gettid() } as u32;
+                schedule(me, libc::SCHED_OTHER, 0).unwrap();
+                HELD.with(|h| h.0.get().unwrap().raised.store(false, SeqCst));
+                rests().push(Rest {
+                    thread: me,
+                    priority: Carries::Keys as u32,
+                    since: Instant::now(),
+                    pauses: 0,
+                    least: REST_LEAST,
+                    tried: TRIED_MOST - 1,
+                    over: false,
+                });
+                std::thread::sleep(Duration::from_millis(600));
+                have_come()
             });
             // And one that pauses for a moment only, again and again: what the
             // kernel counts must not go on from one rest to the next.
@@ -724,6 +760,7 @@ mod linux {
             assert!(paused.elapsed() < REST / 2, "as soon as it has paused");
             assert_eq!(policy(), libc::SCHED_RR);
             assert!(library.join().unwrap(), "a library's thread comes back");
+            assert!(idle.join().unwrap(), "one that sleeps comes back");
             hardly.join().unwrap();
             stop.store(true, SeqCst);
             assert!(pauses.join().unwrap(), "one that pauses never rests");
