@@ -4,7 +4,7 @@
 mod rig;
 
 use oj_player::{Finder, Found};
-use rig::tune::{Song, BREAK, HOP, HOUSE, ROCK};
+use rig::tune::{Song, AMEN, BREAK, HALF, HOP, HOUSE, ROCK};
 use rig::{noise, sine};
 
 impl Song {
@@ -90,6 +90,89 @@ fn the_tempo_and_the_first_downbeat_of_songs_are_found() {
             Song {
                 bpm: 174.0,
                 drums: BREAK,
+                ..song()
+            },
+        ),
+        (
+            "open hats between the beats",
+            Song {
+                bpm: 124.0,
+                open: true,
+                first: 0.03,
+                ..song()
+            },
+        ),
+        (
+            "a bass between the beats",
+            Song {
+                bpm: 118.0,
+                bass: "..x...x...x...x.",
+                first: 0.05,
+                ..song()
+            },
+        ),
+        (
+            "a bass of its own, with parts",
+            Song {
+                bpm: 126.0,
+                bass: "x..x..x...x..x..",
+                open: true,
+                parts: true,
+                seconds: 180.0,
+                ..song()
+            },
+        ),
+        (
+            "breakbeat",
+            Song {
+                bpm: 136.0,
+                drums: AMEN,
+                first: 0.3,
+                parts: true,
+                loose: 0.003,
+                ..song()
+            },
+        ),
+        (
+            "a beat before the first downbeat",
+            Song {
+                bpm: 104.0,
+                drums: ROCK,
+                first: 1.0,
+                pickup: 4,
+                ..song()
+            },
+        ),
+        (
+            "house after an intro of chords",
+            Song {
+                bpm: 121.0,
+                intro: 7,
+                bass: "..x...x...x...x.",
+                first: 0.6,
+                ..song()
+            },
+        ),
+        (
+            "half time",
+            Song {
+                bpm: 140.0,
+                drums: HALF,
+                parts: true,
+                first: 0.02,
+                ..song()
+            },
+        ),
+        (
+            "one chord, and a bass between the beats",
+            Song {
+                bpm: 118.0,
+                first: 0.7,
+                bass: "..x...x...x...x.",
+                open: true,
+                parts: true,
+                still: true,
+                seconds: 180.0,
                 ..song()
             },
         ),
