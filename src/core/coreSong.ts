@@ -1024,7 +1024,12 @@ function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], {
     const row = stand.filter((card) => card.y < speaker.y + speaker.height && speaker.y <= card.y + card.height);
     const y = row.length ? Math.max(...row.map((card) => card.y + card.height)) + BELOW : speaker.y;
     const at = freePlace({ x: x + width - block.width, y }, block, stand);
-    const seen = placeless.length ? [...cards].filter(([id]) => patch.nodes.has(id) && !layout.nodes.has(id) && !nodes.includes(id)) : [];
+    // What stands behind the canvas has none, nor do the song's own transport and tracks: they are cards only until all is wired.
+    const hidden = backstage(patch, layout);
+    const seen = placeless.length ? [...cards].filter(([id]) => {
+        const kind = patch.nodes.get(id)?.kind;
+        return kind && kind !== TRANSPORT_KIND && kind !== TRACK_KIND && !hidden.has(id) && !layout.nodes.has(id) && !nodes.includes(id);
+    }) : [];
     return [
         ...seen.map(([id, card]) => {
             const mode = unkeptMode({ patch, layout }, id);

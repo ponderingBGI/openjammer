@@ -271,6 +271,12 @@ describe('a second instrument the keys play', () => {
         expect(lines.find((line) => line.startsWith('node keys '))).toMatch(/ key=\d$/);
         // Those that have one are not placed again.
         expect(make(lines.filter((line) => !line.startsWith('node low-end'))).map((line) => line.split(' ')[1])).toEqual(['low-end']);
+        // The transport and a track not wired yet are cards for a moment: with a place they would not go with the song.
+        change(patch, ['node next timeline.track', 'wire transport.beat -> next.clock']);
+        const nodes = new Map(useGraphStore.getState().nodes);
+        for (const id of ['transport', 'next']) nodes.set(id, { ...nodes.get('synth')!, id });
+        useGraphStore.setState({ nodes });
+        expect(make([]).map((line) => line.split(' ')[1]).sort()).toEqual(['keys', 'low-end', 'out', 'synth']);
     });
 
     it('is heard where the one it was taken from is, and turned by what turns that', () => {

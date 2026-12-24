@@ -148,16 +148,17 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
 
     test('copy clip and paste twice advances by the clipboard extent', async ({ page }) => {
         await openPaperSketch(page);
-        const originalCount = await page.locator('.arrangement-clip').count();
+        /** Where the clips of the song begin, those out of sight too. */
+        const starts = async () => (await askEngine(page, 'song')).flatMap((line) => / clip\b.*\bat=(\d+)/.exec(line)?.[1] ?? []).map(Number).sort((a, b) => a - b);
+        const before = await starts();
         await page.locator('.arrangement-clip').first().click({ position: { x: 24, y: 35 } });
         await page.keyboard.press('Control+c');
         await page.keyboard.press('Control+v');
-        const firstPaste = page.locator('.arrangement-clip.is-selected').first();
-        const firstLeft = Number.parseFloat(await firstPaste.evaluate((element) => (element as HTMLElement).style.left));
         await page.keyboard.press('Control+v');
-        await expect(page.locator('.arrangement-clip')).toHaveCount(originalCount + 2);
-        const secondLeft = Number.parseFloat(await page.locator('.arrangement-clip.is-selected').first().evaluate((element) => (element as HTMLElement).style.left));
-        expect(secondLeft).toBeGreaterThan(firstLeft);
+        await expect.poll(async () => (await starts()).length).toBe(before.length + 2);
+        const [first, second] = (await starts()).filter((at) => !before.includes(at));
+        expect(first).toBeGreaterThan(0);
+        expect(second).toBeGreaterThan(first!);
     });
 
     test('range delete removes the middle and leaves two clip pieces', async ({ page }) => {
