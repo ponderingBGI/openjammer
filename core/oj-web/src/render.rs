@@ -26,12 +26,25 @@ pub(crate) struct Render {
     /// The samples of the last block, not written yet: the end may fall
     /// inside it.
     held: Vec<f32>,
-    /// The frame of the file `held` starts on.
+    /// The frame run that `held` starts on.
     held_at: usize,
+    /// How many frames after it is run a sound comes out.
+    late: usize,
     /// Frames of the block the page was last told to run.
     asked: usize,
     /// Bytes of the file given to the page so far.
     written: usize,
+}
+
+impl Render {
+    /// The part of the block held that is in the file, which ends after
+    /// `length` frames: what comes before the sound is there is not.
+    fn kept(&self, length: usize) -> &[f32] {
+        let at = |frame: usize| {
+            (frame.saturating_sub(self.held_at) * self.channels).min(self.held.len())
+        };
+        &self.held[at(self.late)..at(length.saturating_add(self.late))]
+    }
 }
 
 impl Session {
@@ -83,11 +96,13 @@ impl Session {
                 Some(oj_timeline::host::followed(&program, &self.song)?)
             }
         };
-        // A page runs no plugin: its sound is never late.
-        course.follow(follow, 0)?;
         self.stage
             .start(program, &self.kinds, settings.rate, crate::Half::Both);
         self.changed = false;
+        // The sound comes out as late as the latest path, a master's look
+        // ahead say: that much more is run, and left out at the start.
+        let late = self.stage.latency() as usize;
+        course.follow(follow, late)?;
         course.play_from_start(self.stage.transports())?;
         let asked = settings.request();
         self.render = Some(Render {
@@ -97,6 +112,7 @@ impl Session {
             channels: 0,
             held: Vec::new(),
             held_at: 0,
+            late,
             asked: 0,
             written: 0,
         });
@@ -142,8 +158,9 @@ impl Session {
             }
             let heard = heard.to_vec();
             // The block before is whole: the end falls in this one at most.
-            if let Some(writer) = &mut render.writer {
-                writer.push(&render.held, &mut body);
+            if let Some(mut writer) = render.writer.take() {
+                writer.push(render.kept(usize::MAX), &mut body);
+                render.writer = Some(writer);
             }
             render.held = heard;
             render.held_at = done - frames;
@@ -179,8 +196,7 @@ impl Session {
                             .to_string(),
                     ]);
                 };
-                let keep = length.saturating_sub(render.held_at) * render.channels;
-                writer.push(&render.held[..keep.min(render.held.len())], &mut body);
+                writer.push(render.kept(length), &mut body);
                 let level = writer.level();
                 let head = writer.finish(&mut body).map_err(|e| vec![e])?;
                 let s = &render.settings;
