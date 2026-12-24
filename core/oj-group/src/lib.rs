@@ -536,11 +536,13 @@ pub fn ungroup(
             Some(wire) => Some(wire.from.clone()),
             None => None,
         };
-        // Whether the group is on is asked of each effect that was in it.
+        // Whether the group is on is asked of each effect that was on in it.
+        let off = Const::Number(0.0);
         let mut leads = port.inner.clone();
         if spec.switched && port.name == ON && (set.is_some() || from.is_some()) {
             let effects = (inner.nodes.iter())
                 .filter(|n| kinds.get(&n.kind).is_some_and(|k| k.switched))
+                .filter(|n| !n.sets.iter().any(|(name, v)| name == ON && *v == off))
                 .map(|n| PortRef {
                     node: n.id.clone(),
                     port: ON.to_string(),
@@ -1271,6 +1273,31 @@ wire lp.audio -> out.audio
             patch.apply(op).unwrap();
         }
         patch
+    }
+
+    #[test]
+    fn an_effect_that_was_off_in_a_group_stays_off_when_it_comes_out() {
+        let mut kinds = kinds();
+        let spec = parse_kind("kind audio.fx\nin audio stream\nout audio stream audio fail=bypass")
+            .unwrap();
+        assert!(spec.switched);
+        kinds.insert(spec.id.clone(), spec);
+        with_group(
+            &mut kinds,
+            "kind audio.g\nin audio stream -> a.audio\nout audio stream audio <- b.audio",
+            "node a audio.fx on=0\nnode b audio.fx\nwire a.audio -> b.audio",
+        );
+        for (on, set) in [("1", "set b.on 1"), ("0", "set b.on 0")] {
+            let patch =
+                format!("node o audio.saw\nnode g audio.g on={on}\nwire o.audio -> g.audio");
+            let patch = Patch::parse(&patch).unwrap();
+            let back = ungroup(&patch, &Patch::default(), &kinds, "g", None).unwrap();
+            let ops: Vec<String> = back.ops.iter().map(ToString::to_string).collect();
+            let said: Vec<&str> = (ops.iter().map(String::as_str))
+                .filter(|op| op.contains("on"))
+                .collect();
+            assert_eq!(said, ["node a audio.fx on=0", set], "{ops:?}");
+        }
     }
 
     #[test]
