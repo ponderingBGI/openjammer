@@ -136,7 +136,7 @@ export class EffectsFollow {
             }
             keepFew(this.gone);
         }
-        const back = this.steps.map((step) => step.come === idsOf(go) && step.go === idsOf(come) && sameWires(step.wires, model.patch.wires)).lastIndexOf(true);
+        const back = this.steps.map((step) => step.come === idsOf(go) && step.go === idsOf(come) && sameWires(step, model.patch.wires)).lastIndexOf(true);
         if (back >= 0) return [...this.steps.splice(back, 1)[0]!.back];
 
         const lines: string[] = [];
@@ -204,4 +204,14 @@ export class EffectsFollow {
 
 const idsOf = (effects: readonly { id: string }[]): string => effects.map(({ id }) => id).sort().join(' ');
 
-const sameWires = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean => a.size === b.size && [...a].every(([to, from]) => b.get(to) === from);
+/** Whether all that the lines `back` name is wired as it was. What the keyboard plays by now, say, is nothing to them. */
+function sameWires({ back, wires }: { back: readonly string[]; wires: ReadonlyMap<string, string> }, now: ReadonlyMap<string, string>): boolean {
+    const named = new Set(back.flatMap((line) => {
+        // Those of the canvas are not of the patch.
+        const op = line.startsWith('layout ') ? null : parseOp(line);
+        return op?.op === 'wire' ? [op.from, op.to].map((end) => splitRef(end)[0]) : op?.op === 'unwire' ? [splitRef(op.to)[0]] : [];
+    }));
+    const theirs = (all: ReadonlyMap<string, string>) => [...all].filter((wire) => wire.some((end) => named.has(splitRef(end)[0])));
+    const were = theirs(wires);
+    return were.length === theirs(now).length && were.every(([to, from]) => now.get(to) === from);
+}
