@@ -146,6 +146,8 @@ pub struct Tail {
     age: usize,
     free: usize,
     quiet: usize,
+    /// How long its last block waited for plugins.
+    waited: Duration,
 }
 
 /// How a patch that rings out went on with a block.
@@ -166,6 +168,7 @@ impl Tail {
             age: 0,
             free: 0,
             quiet: 0,
+            waited: Duration::ZERO,
         }
     }
 
@@ -189,7 +192,9 @@ impl Tail {
         }
         let stage = &mut *self.stage;
         stage.player.sandbox.plugins.until = until;
+        stage.player.sandbox.plugins.waited = Duration::ZERO;
         stage.make(frames, until);
+        self.waited = stage.player.sandbox.plugins.waited;
         let rate = stage.rate as f32;
         let held = stage.player.sandbox.notes.any_held() && self.age < (HELD * rate) as usize;
         self.age += frames;
@@ -413,6 +418,9 @@ impl Stage {
         next.midi = self.midi.take();
         next.link = self.link.take();
         next.clock = std::mem::take(&mut self.clock);
+        // What this patch held on a machine is let go of there.
+        let before = &mut self.player.sandbox.outbox;
+        next.player.sandbox.outbox.follow(before);
         (next.first, next.played) = (self.first, self.played);
         next.tail = Some(Tail::new(from, self.over.clone()));
         let done = next.player.done();
@@ -499,7 +507,8 @@ impl Stage {
             }
         }
         // When what is made now is heard, for those who play along.
-        let heard = (self.link.is_some() || self.clock.works()).then(|| self.next_at());
+        let told = self.link.is_some() || self.clock.works() || self.player.sandbox.outbox.speaks();
+        let heard = told.then(|| self.next_at());
         let transports = &mut self.player.sandbox.transports;
         self.clock.wants(&mut transports.pulses);
         if let Some(heard) = heard {
@@ -519,8 +528,10 @@ impl Stage {
             link.after(heard, seconds, self.player.sandbox.transports.first());
         }
         if let Some(heard) = heard {
-            let pulses = self.player.sandbox.transports.pulses.as_ref();
-            (self.clock).after(heard, frames, f64::from(self.rate), pulses);
+            let sandbox = &mut self.player.sandbox;
+            let pulses = sandbox.transports.pulses.as_ref();
+            let rate = f64::from(self.rate);
+            (self.clock).after(heard, frames, rate, pulses, sandbox.outbox.said());
         }
         let nodes = &self.player.engine().program().nodes;
         let named = (printed.into_iter()).map(|(node, blob)| (nodes[node as usize].clone(), blob));
@@ -538,14 +549,20 @@ impl Stage {
             return false;
         }
         self.player.sandbox.plugins.until = until;
+        self.player.sandbox.plugins.waited = Duration::ZERO;
         self.take_midi();
         self.make(frames, until);
         let sandbox = &self.player.sandbox;
         let (made, channels) = heard(sandbox, &self.mixed);
+        let rang = self
+            .tail
+            .as_ref()
+            .map_or(Duration::ZERO, |tail| tail.waited);
+        let waited = sandbox.plugins.waited + rang;
         if let Some(sound) = &mut self.sound {
             let others = self.sides.on_main(&sandbox.buses, sandbox.channels);
             sound.push_all(made, channels, frames, others);
-            sound.give();
+            sound.give(waited);
             BLOCKS.fetch_add(1, Ordering::Relaxed);
             // The nodes routed to a device of their own, after the main
             // output, so that it has its block first.
@@ -657,6 +674,13 @@ impl Stage {
     pub fn take_midi(&mut self) {
         let Some(midi) = &mut self.midi else { return };
         let seen = midi.changes();
+        let outbox = &mut self.player.sandbox.outbox;
+        if !(outbox.names.iter().map(|(_, name)| name)).eq(&midi.outputs) {
+            outbox.names = (0..).zip(midi.outputs.iter().cloned()).collect();
+        }
+        if let Some(machines) = outbox.wants() {
+            self.clock.play(machines, midi);
+        }
         let notes = &mut self.player.sandbox.notes;
         if !seen.is_empty() || notes.listed != midi.listed {
             // The names a `midi.in` node's `name` is looked for in, in the

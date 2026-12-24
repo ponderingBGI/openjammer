@@ -59,6 +59,7 @@ import {
     parsePiece,
     quoteDevice,
     parseMissingLine,
+    whereNamed,
     parsePluginLine,
     parseStoredLine,
     parseTimeLine,
@@ -1677,7 +1678,7 @@ export class CoreSession {
     }
 
     /**
-     * The blobs the patch names whose bytes are not here, or `null` when the
+     * The blobs the patch, or its song, names whose bytes are not here, or `null` when the
      * engine did not answer (the connection went away, or it refused): an
      * unanswered check says nothing about what is missing.
      */
@@ -1687,7 +1688,8 @@ export class CoreSession {
         return answer.lines
             .filter((l) => l.head === 'missing')
             .map((l) => parseMissingLine(l.rest))
-            .filter((m): m is MissingBlob => m !== null);
+            .filter((m): m is MissingBlob => m !== null)
+            .map((m) => whereNamed(m, this.patch, this.song));
     }
 
     /**

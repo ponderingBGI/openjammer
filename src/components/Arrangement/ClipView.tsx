@@ -1,7 +1,10 @@
 import { useRef, useState } from 'react';
-import { Hint } from '@openjammer/oj-ui';
+import { Hint, IconFolder } from '@openjammer/oj-ui';
+import { parseBlobRef } from '../../core/coreLive';
+import { useCoreLive } from '../../core/coreLiveStore';
 import { HINTS } from '../../hints';
 import type { ArrangementClip, Source } from '../../song/types';
+import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneViewStore';
 import { clipBarSpan, clipStands, partInSight, type Part, type Share } from './geometry';
 import { ClipEffects } from './ClipEffects';
@@ -99,12 +102,14 @@ export function ClipView({
     const enter = (event: React.MouseEvent) => onEnter?.(clip.startTick + (event.clientX - event.currentTarget.getBoundingClientRect().left) / pxPerTick);
     // A clip of sound is played through its fades: they are drawn and edited over it.
     const shaped = source.kind === 'audio';
+    // The project does not hold its file: it is silent, and says so where it lies.
+    const lost = useCoreLive((state) => shaped && state.missing.size > 0 && state.missing.has(parseBlobRef(source.blob ?? '')?.hash ?? ''));
     const rolls = !clip.locked && !beside && !gesture.dragging && (pulling || (until - clip.startTick - clip.lengthTick) * pxPerTick >= ROLL_ROOM_PX);
     return (
         <>
         <button
             type="button"
-            className={`arrangement-clip${selected ? ' is-selected' : ''}${clip.mute ? ' is-muted' : ''}${clip.locked ? ' is-locked' : ''}${faulted ? ' is-faulted' : ''}${beside ? ' is-beside' : ''}${gesture.dragging === 'move' ? ' is-dragging' : gesture.dragging === 'level' ? ' is-levelling' : gesture.dragging ? ' is-trimming' : ''}`}
+            className={`arrangement-clip${selected ? ' is-selected' : ''}${clip.mute ? ' is-muted' : ''}${clip.locked ? ' is-locked' : ''}${faulted ? ' is-faulted' : ''}${lost ? ' is-lost' : ''}${beside ? ' is-beside' : ''}${gesture.dragging === 'move' ? ' is-dragging' : gesture.dragging === 'level' ? ' is-levelling' : gesture.dragging ? ' is-trimming' : ''}`}
             style={{ left: geometry.left, top, width: geometry.width, height }}
             data-shares={share?.of}
             onPointerDown={(event) => {
@@ -153,6 +158,14 @@ export function ClipView({
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => { useTrackLaneViewStore.getState().showTakes(trackId, !takesOpen); if (event.detail > 0) event.currentTarget.blur(); }}
             >{take.at}/{take.of}</button>
+        </Hint>}
+        {lost && !beside && gesture.dragging !== 'move' && <Hint {...HINTS.soundMissing}>
+            <button
+                type="button" className="arrangement-clip-find" style={{ left: geometry.left + geometry.width / 2, top: top + (strip + height) / 2 }}
+                aria-label={`Find ${name ?? trackName}`}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => useCoreRelink.getState().show()}
+            ><IconFolder size={14} /></button>
         </Hint>}
         {clip.through && !beside && gesture.dragging !== 'move' && geometry.width >= EFFECTS_ROOM_PX && <ClipEffects clip={clip} left={geometry.left} bottom={top + height} width={geometry.width - (take ? TAKE_PX : 0)} />}
         {rolls && <ClipRoll clip={clip} left={geometry.left + geometry.width} y={top} height={height} until={until} pxPerTick={pxPerTick} selected={selected} name={name ?? trackName} onPull={setPulling} />}

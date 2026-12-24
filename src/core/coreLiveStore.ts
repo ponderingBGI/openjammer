@@ -10,7 +10,7 @@
 
 import { create } from 'zustand';
 import type { CoreAnswer, CoreSession } from './CoreSession';
-import { parseAudioLine, parseInputLine, parseMissingLine, parseNote, routesOf, type CoreAudio, type CoreInput, type CoreNote, type CorePlugin, type CoreRoute, type MissingBlob } from './coreLive';
+import { parseAudioLine, parseInputLine, parseMissingLine, whereNamed, parseNote, routesOf, type CoreAudio, type CoreInput, type CoreNote, type CorePlugin, type CoreRoute, type MissingBlob } from './coreLive';
 import { keysOfHolds, nextHolds } from './keysModes';
 
 /** A take a recorder kept beside the patch, as `recorded` said it. */
@@ -123,6 +123,9 @@ export function attachCoreLive(session: CoreSession): () => void {
             if (useCoreLive.getState().missing.size > 0) void readMissing();
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') void readPlugins();
         }),
+        session.on('song', () => {
+            if (useCoreLive.getState().missing.size > 0) void readMissing();
+        }),
         session.on('stopped', () => void readPlugins()),
         session.on('editor', (node, open) => {
             const plugins = useCoreLive.getState().plugins;
@@ -144,7 +147,7 @@ export function attachCoreLive(session: CoreSession): () => void {
         session.on('audioChanged', () => void readAudio()),
         session.on('missing', (rest) => {
             const missing = parseMissingLine(rest);
-            if (missing) setMissing([...useCoreLive.getState().missing.values(), missing]);
+            if (missing) setMissing([...useCoreLive.getState().missing.values(), whereNamed(missing, session.patch, session.song)]);
         }),
         session.on('played', (node, words) => {
             const note = parseNote(words.split(/\s+/));

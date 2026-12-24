@@ -4,17 +4,18 @@ import { coreParts } from '../../core/coreParts';
 import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong, laneOf } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
-import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { chosenClips, chosenSounds, chosenTracks, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
 import { playedOn, useInk } from '../../song/ink';
 import { addMarker, duplicateClips } from '../../song/ops';
+import { fadedOut } from '../../song/fadeOut';
 import { goTo, plainName, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
 import { slowedAtEnd, steady, tempoFrom } from '../../song/tempoChanges';
 import { meterFrom, oneBar, oneMeter } from '../../song/meterChanges';
-import { barToTick, meterAt, tickToBarBeat, timebase } from '../../song/time';
+import { barEnd, barStart, barToTick, meterAt, tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
@@ -25,9 +26,13 @@ import { useGraphStore } from '../../store/graphStore';
 import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
-import { turnUp } from '../Arrangement/laneLevel';
+import { panOf, sayPan, setPan, turnUp } from '../Arrangement/laneLevel';
+import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
-import { nameCard } from '../Nodes/naming';
+import { nameCard, nameTrack } from '../Nodes/naming';
+import { isAddonOn } from '../../core/addons';
+import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { useUiViewStore } from '../../store/uiViewStore';
 import { openAsk } from './openAsk';
 import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
 
@@ -52,17 +57,40 @@ const tempo = (bpm?: number) => window.dispatchEvent(new CustomEvent('openjammer
 /** Put the playhead at the beginning of `bar`: the first is 1. */
 const goToBar = (bar: number) => song().seek(barToTick(timebase(song().arrangement ?? { tempoBpm: bpm() }), bar));
 const barNow = () => tickToBarBeat(timebase(song().arrangement ?? { tempoBpm: bpm() }), song().currentTick()).bar;
-const endOfSong = () => Math.max(0, ...(song().arrangement?.tracks ?? []).flatMap(({ clips }) => clips.map((clip) => clip.startTick + clip.lengthTick)));
+/** The clips of the song itself, without the finished one it is compared with. */
+const clipsOfSong = () => (song().arrangement?.tracks ?? []).filter((track) => !track.aside).flatMap((track) => track.clips);
+const endOfSong = () => Math.max(0, ...clipsOfSong().map((clip) => clip.startTick + clip.lengthTick));
 /** All of the song once more behind it, from the next bar line on: the copy is chosen, so that the next word is about it. */
 const repeatSong = () => {
     const { arrangement, mintId, apply } = song();
-    const clips = (arrangement?.tracks ?? []).flatMap((track) => track.clips);
+    const clips = clipsOfSong();
     if (!arrangement || !clips.length) return;
-    const { ticksPerBar } = timebase(arrangement);
-    const from = Math.floor(Math.min(...clips.map((clip) => clip.startTick)) / ticksPerBar) * ticksPerBar;
-    const result = duplicateClips(arrangement, clips.flatMap(({ id }) => id ?? []), Math.ceil((endOfSong() - from) / ticksPerBar) * ticksPerBar, mintId);
+    const tb = timebase(arrangement);
+    const from = barStart(tb, Math.min(...clips.map((clip) => clip.startTick)));
+    const result = duplicateClips(arrangement, clips.flatMap(({ id }) => id ?? []), barEnd(tb, endOfSong()) - from, mintId);
     apply(result.verbs);
     useEditingContextStore.getState().setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+};
+/** The clip whose notes are meant: the chosen one, else the one under the playhead, else the first, of the chosen track if there is one. */
+const clipToOpen = () => {
+    const { arrangement, currentTick } = song();
+    const [chosen] = chosenClips();
+    const [track] = chosenTracks();
+    const clips = (arrangement?.tracks ?? []).filter((one) => !track || one === track)
+        .flatMap((one) => one.clips.filter((clip) => arrangement!.sources?.[clip.sourceId]?.kind === 'midi').map((clip) => ({ trackId: one.id ?? one.ref, clip })));
+    const now = currentTick();
+    return clips.find(({ clip }) => clip.id === chosen?.id) ?? clips.find(({ clip }) => clip.startTick <= now && now < clip.startTick + clip.lengthTick) ?? clips[0];
+};
+const openNotes = () => {
+    const open = clipToOpen();
+    if (!open) return;
+    useUiViewStore.getState().setDockOpen(true);
+    useTrackLaneViewStore.getState().enterClip(open.trackId, open.clip.id!);
+};
+const timelineOpen = () => useUiViewStore.getState().dockOpen;
+const deselect = () => {
+    useGraphStore.getState().clearSelection();
+    useEditingContextStore.getState().clearSelection('arrangement');
 };
 /** A step nearer or further away, about the middle of the canvas. */
 const zoomBy = (times: number) => {
@@ -70,6 +98,16 @@ const zoomBy = (times: number) => {
     zoomTo(zoom * times, { x: canvasRect.width / 2, y: canvasRect.height / 2 });
 };
 
+/** The song fades out, and the lines that make it are shown: there it is made longer or shorter. */
+const fadeOut = () => {
+    const verbs = fadedOut(song().arrangement!, song().mintId);
+    song().apply(verbs);
+    const lanes = new Set(verbs.flatMap((verb) => (verb.kind === 'addAutomationLane' ? [verb.lane.id] : 'laneId' in verb ? [verb.laneId] : [])));
+    for (const track of song().arrangement!.tracks) {
+        const lane = track.automation?.find(({ id }) => lanes.has(id));
+        if (lane?.id) useTrackLaneViewStore.getState().showAutomationLane(track.id ?? track.ref, lane.id);
+    }
+};
 const command = (id: string, title: string, run: () => void, more: Pick<Action, 'aka' | 'enabled' | 'keywords'> = {}): Action =>
     ({ id, title, group: 'Song', targets: ['global'], surfaces: ['palette'], run, ...more });
 
@@ -87,8 +125,8 @@ export function songCommands(): Action[] {
         command('transport.to-end', 'Go to the end', () => song().seek(endOfSong()), { aka: ['go to end', 'end of the song', 'to the end', 'last bar'], enabled: () => endOfSong() > 0 }),
         command('transport.next-bar', 'Next bar', () => goToBar(barNow() + 1), { aka: ['forward', 'skip ahead', 'go forward'] }),
         command('transport.previous-bar', 'Previous bar', () => goToBar(barNow() - 1), { aka: ['back a bar', 'go back a bar'] }),
-        command('transport.record', 'Record', recordNow, { aka: ['start recording'], enabled: () => !song().isRecording }),
-        command('transport.record-stop', 'Stop recording', recordNow, { aka: ['record'], enabled: () => song().isRecording }),
+        command('transport.record', 'Record', () => recordNow(), { aka: ['start recording'], enabled: () => !song().isRecording }),
+        command('transport.record-stop', 'Stop recording', () => recordNow(), { aka: ['record'], enabled: () => song().isRecording }),
         command('transport.silence', 'Stop all sound', silence, { aka: ['panic', 'silence', 'quiet', 'shut up', 'kill', 'all notes off', 'stop everything'] }),
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
@@ -110,6 +148,9 @@ export function songCommands(): Action[] {
         command('song.slow-end', 'Slow down at the end', () => {
             song().apply(slowedAtEnd(song().arrangement!));
         }, { aka: ['ritardando', 'rit', 'slow the end down', 'slow down to the end', 'slower at the end', 'slow ending'], enabled: () => song().arrangement?.tracks.some(({ clips }) => clips.length) ?? false }),
+        command('song.fade-out', 'Fade the song out', fadeOut, {
+            aka: ['fade out at the end', 'fade the end', 'fade ending', 'end with a fade'], enabled: () => clipsOfSong().length > 0,
+        }),
         command('song.steady', 'One tempo all through', () => song().apply(steady(song().arrangement!)), { aka: ['steady tempo', 'same tempo', 'no tempo changes', 'one tempo', 'keep the tempo'], enabled: () => song().arrangement?.tempos !== undefined }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
@@ -126,6 +167,20 @@ export function songCommands(): Action[] {
         command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load', 'import midi', 'import audio', 'import a song'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
         command('card.rename', 'Rename', () => nameCard([...useGraphStore.getState().selectedNodeIds][0]!), { aka: ['name'], enabled: oneCard }),
+        command('track.rename', 'Rename', () => nameTrack(chosenTracks().map((track) => track.id ?? track.ref)[0]!), { aka: ['name', 'rename track', 'name track'], enabled: () => !oneCard() && chosenTracks().length === 1 }),
+        ...([
+            ['group', 'Group tracks', ['group', 'make a group', 'bus']],
+            ['ungroup', 'Ungroup tracks', ['ungroup']],
+            ['duplicate', 'Duplicate track', ['duplicate', 'copy', 'copy track', 'double track', 'layer', 'twice']],
+            ['automation', 'Automation', ['automate', 'level line', 'volume line', 'draw the volume']],
+        ] as const).map(([id, title, aka]) => {
+            const tool = () => oneCard() ? undefined : laneTools().find((one) => one.id === id);
+            return command(`track.${id}`, title, () => tool()?.run(), { aka: [...aka], enabled: () => tool() !== undefined });
+        }),
+        command('song.notes', 'Piano roll', onAll(openNotes), { aka: ['edit notes', 'edit the notes', 'open clip', 'open the clip', 'note editor', 'midi editor'], enabled: () => clipToOpen() !== undefined || justPlayed() }),
+        command('view.timeline', 'Show timeline', () => useUiViewStore.getState().setDockOpen(true), { aka: ['timeline', 'open timeline', 'arrangement', 'tracks', 'mixer', 'mixing board'], enabled: () => isAddonOn('timeline') && !timelineOpen() }),
+        command('view.timeline-away', 'Hide timeline', () => useUiViewStore.getState().setDockOpen(false), { aka: ['timeline', 'close timeline'], enabled: () => isAddonOn('timeline') && timelineOpen() }),
+        command('view.deselect', 'Deselect', deselect, { aka: ['select none', 'deselect all', 'choose nothing'], enabled: () => useGraphStore.getState().selectedNodeIds.size > 0 || chosenTracks().length > 0 || chosenInSong() !== undefined }),
         command('view.show-all', 'Show everything', showAll, { aka: ['zoom to fit', 'zoom out', 'fit', 'reset view', 'show all'], keywords: ['lost', 'where'] }),
         command('view.zoom-in', 'Zoom in', () => zoomBy(1.5), { aka: ['closer', 'bigger', 'nearer'] }),
         command('view.full-screen', 'Full screen', () => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}), { aka: ['fullscreen'], enabled: () => document.fullscreenEnabled }),
@@ -238,6 +293,23 @@ export function timeSaid(words: string): Action | undefined {
     }
     const bpm = bpmSaid(said);
     return bpm ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+}
+
+/** How far further to a side one goes at once, by how it is said. */
+const ASIDE: Readonly<Record<string, number>> = { hard: 2, 'all the way': 2, 'fully': 2, 'a little': 0.15, 'a bit': 0.15, slightly: 0.15 };
+
+/** "pan drums left", "bass a bit to the right", "guitar in the middle", and "pan left" for the tracks that are chosen. */
+export function panSaid(words: string): Action | undefined {
+    const [, pan, name, far, side] = new RegExp(`^(pan |move |put )?(?:(.+?) )??(?:(${Object.keys(ASIDE).join('|')}) )?(?:(?:to|in|on) )?(?:the )?(left|right|middle|cent(?:er|re))$`).exec(words.trim().toLowerCase()) ?? [];
+    if (!side || !(pan || name)) return undefined;
+    const tracks = name ? (song().arrangement?.tracks ?? []).filter((track) => track.name?.toLowerCase() === name).slice(0, 1) : chosenTracks();
+    const ids = tracks.map((track) => track.id ?? track.ref);
+    if (!ids.length) return undefined;
+    const way = { left: -1, right: 1 }[side] ?? 0;
+    // What is on the other side comes over to this one at once.
+    const to = Math.round(way * Math.min(1, Math.max(0, panOf(ids[0]!) * way) + (ASIDE[far ?? ''] ?? 0.3)) * 100) / 100;
+    const what = tracks.length > 1 ? `${tracks.length} tracks` : tracks[0]!.name;
+    return command('track.pan-said', `Pan ${what} ${to ? sayPan(to) : 'to the middle'}`, () => setPan(ids, to), { aka: [words] });
 }
 
 /** What a meter is called: "7/8", "in 3", "a bar of 5", which are as many beats of the kind the song has there. */

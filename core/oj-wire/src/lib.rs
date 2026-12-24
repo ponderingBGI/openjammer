@@ -288,26 +288,32 @@ impl Region {
         }
     }
 
-    /// Wait until block `seq` is done, or `deadline` passes. Spins a little
-    /// first, because a block usually comes back within microseconds.
+    /// Wait until block `seq` is done, or `deadline` passes. Looks without a
+    /// pause at first, because a block usually comes back within
+    /// microseconds, and again shortly before the deadline: a core that fell
+    /// asleep meanwhile takes a while to wake, and the engine has the rest of
+    /// its block to make then.
     pub fn wait_done(&self, seq: u32, deadline: Instant) -> bool {
+        const AT_FIRST: Duration = Duration::from_micros(30);
+        const AT_LAST: Duration = Duration::from_micros(200);
         let word = self.word(DONE_AT);
-        for _ in 0..2000 {
-            if word.load(Ordering::Acquire) == seq {
-                return true;
-            }
-            std::hint::spin_loop();
-        }
+        let began = Instant::now();
         loop {
+            // The time first, so that a block done by the deadline counts.
+            let time = Instant::now();
             let now = word.load(Ordering::Acquire);
             if now == seq {
                 return true;
             }
-            let left = match deadline.checked_duration_since(Instant::now()) {
-                Some(left) if !left.is_zero() => left,
-                _ => return false,
-            };
-            wait_on(word, now, left);
+            let left = deadline.saturating_duration_since(time);
+            if left.is_zero() {
+                return false;
+            }
+            if left <= AT_LAST || time - began < AT_FIRST {
+                (0..32).for_each(|_| std::hint::spin_loop());
+            } else {
+                wait_on(word, now, left - AT_LAST);
+            }
         }
     }
 
@@ -508,6 +514,25 @@ impl Region {
     pub fn read_out(&self, channel: usize, samples: &mut [f32]) {
         self.copy_from(true, channel, samples);
     }
+}
+
+/// How often this thread had to wait for its memory, and how often something
+/// else was run in its place, since it began.
+#[cfg(target_os = "linux")]
+pub fn held_up() -> [i64; 2] {
+    // SAFETY: a struct of plain numbers, for which zeros are fine, that the
+    // kernel fills in.
+    let used = unsafe {
+        let mut used: libc::rusage = std::mem::zeroed();
+        libc::getrusage(libc::RUSAGE_THREAD, &mut used);
+        used
+    };
+    [used.ru_minflt + used.ru_majflt, used.ru_nivcsw]
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn held_up() -> [i64; 2] {
+    [0, 0]
 }
 
 /// Sleep until `word` may no longer hold `expected`, or `timeout` passes. It

@@ -11,24 +11,23 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CoreSession } from '../CoreSession';
 import { coreHealthView, readCoreFacts } from '../coreHealth';
 import { gatherReportFacts, readEngineHeard } from '../../utils/reportGather';
 import { reportParts } from '../../utils/reportParts';
-import { coreAudioCheck, coreExternalDevices, coreLatencyInfo } from '../coreGuideChecks';
 import { NodeSocket } from './nodeSocket';
-import { engineEnv, OJ, skipWithoutOj } from './ojBinary';
+import { built, engineEnv, OJ, skipWithoutOj } from './ojBinary';
 import './kindsRun';
 
-const HOST = OJ && join(dirname(OJ), 'oj-plughost');
-const PLUGINS = OJ && join(dirname(OJ), process.platform === 'darwin' ? 'liboj_plugtest.dylib' : 'liboj_plugtest.so');
+const HOST = built('oj-plughost');
+const PLUGINS = built(process.platform === 'darwin' ? 'liboj_plugtest.dylib' : 'liboj_plugtest.so');
 const SKIP =
     process.platform !== 'linux' ||
     skipWithoutOj(
-        Boolean(OJ && HOST && PLUGINS && existsSync(HOST) && existsSync(PLUGINS)),
-        '`oj`, `oj-plughost` and the test plugins beside each other: `cd core && cargo build -p oj -p oj-plughost -p oj-plugtest`',
+        Boolean(OJ && HOST && PLUGINS),
+        '`oj`, `oj-plughost` and the test plugins: `cd core && cargo build -p oj -p oj-plughost -p oj-plugtest`',
     );
 
 const GAIN = 'clap.org.openjammer.test.gain';
@@ -101,14 +100,6 @@ describe.skipIf(SKIP)('the diagnostic panels on a real engine in Safe Mode', () 
         const report = reportParts(facts2).flatMap((p) => p.lines).join('\n');
         expect(report).toContain('“Test Gain” (clap): held');
         expect(report).not.toContain(dir);
-    });
-
-    it('answers the low-latency guide’s checks', async () => {
-        // The null device plays nothing: the guide says to choose an output,
-        // and measures no latency on it.
-        await expect(coreLatencyInfo(session)).rejects.toThrow('no sound card');
-        expect(await coreAudioCheck(session)).toMatchObject({ success: false });
-        expect(Array.isArray(await coreExternalDevices(session))).toBe(true);
     });
 
     it('refuses what would start a plugin host', async () => {

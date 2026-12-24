@@ -436,6 +436,8 @@ fn main() -> ExitCode {
         ["prebuilt", "build", dir] => prebuilt_build(Path::new(dir)),
         ["prebuilt", "check", dir] => prebuilt_check(Path::new(dir)),
         ["serve", patch] => serve(Path::new(patch), &args),
+        // For the helper of an engine that is gone, not for a person.
+        ["hush", card, by] => oj::hush(card, by).map_err(|why| vec![why]),
         ["devices"] => {
             for line in oj::sound::devices() {
                 println!("{line}");

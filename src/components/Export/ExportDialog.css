@@ -1,7 +1,7 @@
 /*
  * Export dialog.
  *
- * A two-column form of oj-ui Fields, a mono preflight chip, one primary action,
+ * A form of oj-ui Fields, a mono preflight chip, one primary action,
  * and an honest result Callout whose variant IS the verdict (clipped -> danger,
  * hot -> warning, clean -> success). Every exact number is mono.
  *
@@ -26,14 +26,9 @@
 /* ── Form ──────────────────────────────────────────────────────────────── */
 
 .export-dialog__form {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-direction: column;
     gap: var(--space-md);
-}
-
-/* A field that owns the whole row (name, rate, tail, destination). */
-.export-dialog__wide {
-    grid-column: 1 / -1;
 }
 
 .export-dialog__tail {
@@ -150,25 +145,29 @@
     overflow-wrap: anywhere;
 }
 
-.export-stats__actions {
+/* How it went: one under the other, and nothing at all while there is no news. */
+.export-dialog__news {
     display: flex;
-    gap: var(--space-sm);
-    flex-wrap: wrap;
+    flex-direction: column;
+    gap: var(--space-md);
+}
+.export-dialog__news:empty {
+    display: none;
 }
 
-/* ── Footer actions ────────────────────────────────────────────────────── */
+/* ── Foot ──────────────────────────────────────────────────────────────── */
 
-.export-dialog__actions {
+/* Always in sight: how far the export is, and what begins it. */
+.export-dialog__foot {
     display: flex;
-    justify-content: flex-end;
+    flex: none;
+    flex-direction: column;
     gap: var(--space-sm);
-    padding-top: var(--space-xs);
+    padding: var(--space-sm) var(--space-md) var(--space-md);
+    border-top: 1px solid var(--border-subtle);
 }
-
-@media (max-width: 560px) {
-    .export-dialog__form {
-        grid-template-columns: 1fr;
-    }
+.export-dialog__foot > button {
+    justify-content: center;
 }
 
 /* The format control and the hover that carries its advice. */

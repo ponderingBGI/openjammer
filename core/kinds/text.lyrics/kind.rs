@@ -70,7 +70,7 @@ pub fn process(_: &mut State, p: &Ports) {
     // After the last line there is nothing more.
     sung("", 0, end);
 
-    p.set_text(OUT_LINE, line);
+    p.write(OUT_LINE, format_args!("{}", Sung(line)));
     p.set(OUT_ROW, if line.is_empty() { 0.0 } else { row as f32 });
     let along = if from == f32::MIN || to == f32::MAX {
         0.0
@@ -78,6 +78,23 @@ pub fn process(_: &mut State, p: &Ports) {
         (now - from) / (to - from)
     };
     p.set(OUT_ALONG, along.clamp(0.0, 1.0));
+}
+
+/// The words of a line without what stands above them: `[G]Hello [C]you`.
+struct Sung<'a>(&'a str);
+
+impl core::fmt::Display for Sung<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        let mut rest = self.0;
+        while let Some((before, after)) = rest.split_once('[') {
+            let Some((_, words)) = after.split_once(']') else {
+                break;
+            };
+            f.write_str(before)?;
+            rest = words;
+        }
+        f.write_str(rest)
+    }
 }
 
 /// What the brackets at the start of a line hold, and what comes after them.
