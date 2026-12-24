@@ -17,6 +17,7 @@
  *   one is `placeSound` (`dropFiles.ts`), one step of undo.
  */
 
+import { rememberSong } from '../artists/plays';
 import { nodeName } from '../engine/registry';
 import { useGraphStore } from '../store/graphStore';
 import { TRASH, useLibraryStore, type LibraryItem } from '../store/libraryStore';
@@ -248,7 +249,8 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
             async (buffer) => {
                 const bytes = new Uint8Array(buffer);
                 const song = songs ? await songOf(bytes, file.name) : null;
-                if (song) return song;
+                if (typeof song === 'string') return song;
+                if (song) return { ...song, raw: bytes };
                 const sound = await asWav(bytes, file.name);
                 return typeof sound === 'string' ? sound : { ...sound, seconds: sound.wav.frames / sound.wav.rate };
             },
@@ -264,6 +266,7 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
             results.push({ file: file.name, why: answer.reasons.join('; ') || 'the engine did not keep it' });
             continue;
         }
+        if ('raw' in made) rememberSong(hash, made.raw, file.name);
         // The name and the length are the page's to keep: nothing in the patch names it yet.
         const id = itemIdOf(hash);
         syncCoreLibrary([{ hash, size: made.bytes.length, where: 'here', name: made.name, readers: [] }]);

@@ -11,6 +11,9 @@ interface CoreLibraryPanelState {
     open: boolean;
     /** The list of songs it shows (`listStore`), or null for everything. */
     list: string | null;
+    /** The artists that are played most stand in its place (`components/Artists`). */
+    artists: boolean;
+    showArtists: (on: boolean) => void;
     show: () => void;
     close: () => void;
     toggle: () => void;
@@ -22,8 +25,10 @@ interface CoreLibraryPanelState {
 export const useCoreLibraryPanel = create<CoreLibraryPanelState>((set) => ({
     open: false,
     list: null,
-    show: () => set({ open: true }),
+    artists: false,
+    showArtists: (artists) => set({ open: true, artists }),
+    show: () => set({ open: true, artists: false }),
     close: () => set({ open: false }),
-    toggle: () => set((state) => ({ open: !state.open })),
-    showList: (list) => set({ open: true, list }),
+    toggle: () => set((state) => ({ open: !state.open, artists: false })),
+    showList: (list) => set({ open: true, list, artists: false }),
 }));

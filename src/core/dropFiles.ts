@@ -18,6 +18,7 @@
  */
 
 import { toast } from 'sonner';
+import { rememberSong } from '../artists/plays';
 import { showWhole } from '../components/Canvas/showWhole';
 import type { Position } from '../engine/types';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
@@ -100,6 +101,7 @@ async function asSong(binding: CoreGraphBinding, raw: Uint8Array, fileName: stri
     const hash = await sha256Hex(bytes);
     const kept = await binding.session.keepBlob(hash, bytes);
     if (!kept.ok) return { why: kept.reasons[0] ?? 'the engine did not keep it' };
+    rememberSong(hash, raw, fileName);
     const constant = `blob:${hash}:${name}`;
     return { kind: PLAYER, set: `song=${constant}`, sound: { name: fileName, constant, seconds, root: null, song: await comesIn(binding.session, hash, seconds) } };
 }

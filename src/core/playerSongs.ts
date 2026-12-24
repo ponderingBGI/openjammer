@@ -4,6 +4,7 @@
  * the browser hears in it where it does not (Opus).
  */
 
+import { rememberSong } from '../artists/plays';
 import { keptBytes } from './audition';
 import type { CoreGraphBinding } from './coreGraph';
 import { BLOB_MAX, blobName, parseBlobRef, sha256Hex } from './coreLive';
@@ -46,6 +47,7 @@ export async function loadSong(binding: CoreGraphBinding, node: string, file: Fi
     const hash = await sha256Hex(made.bytes);
     const kept = await binding.session.keepBlob(hash, made.bytes);
     if (!kept.ok) return refuse(kept.reasons[0] ?? 'the engine did not keep it');
+    rememberSong(hash, raw, file.name);
     if (!(await setSong(binding, node, `blob:${hash}:${made.name}`))) return refuse(`the engine did not take ${file.name}`);
     await refreshMissing(binding.session);
     report({ stage: 'done', name: made.name, hash });

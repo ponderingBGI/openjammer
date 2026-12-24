@@ -119,6 +119,7 @@ export {
     IconDuplicate,
     IconFolder,
     IconGroup,
+    IconHeart,
     IconKeep,
     IconList,
     IconFold,
