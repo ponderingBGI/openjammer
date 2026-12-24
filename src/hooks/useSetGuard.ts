@@ -20,10 +20,12 @@ export function useSetGuard(bridge: DesktopBridge | null = inDesktopCore() ? tau
         if (!bridge) return undefined;
         let said = -Infinity;
         const tell = (audio: CoreAudio | null) => {
-            if (!plays(audio) || performance.now() - said < SAY_EVERY_MS) return;
-            said = performance.now();
+            const playing = plays(audio);
+            // Nothing known of the sound is no word that it stopped: the engine may be on its way back.
+            if (playing ? performance.now() - said < SAY_EVERY_MS : !audio || said === -Infinity) return;
+            said = playing ? performance.now() : -Infinity;
             // An app without the command keeps nothing awake.
-            bridge.invoke('core_playing').catch(() => undefined);
+            bridge.invoke('core_playing', { playing }).catch(() => undefined);
         };
         tell(useCoreLive.getState().audio);
         const off = useCoreLive.subscribe((state) => tell(state.audio));

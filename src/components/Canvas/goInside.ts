@@ -1,8 +1,9 @@
-/** Going inside a card, whatever is in there: a group's cards, a written node's source, the song. */
+/** Going inside a card, whatever is in there: a group's cards, a written node's source, the song, its words. */
 
 import type { GraphNode } from '../../engine/types';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
+import { isWords, openWords } from '../../core/wordsStay';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { nodeKeys } from '../Nodes/selectedNodeKeys';
@@ -15,6 +16,7 @@ const holdsCards = (node: GraphNode) => resolveNodeDefinition(node).canEnter !==
 export function goInside(node: GraphNode): void {
     if (nodeKeys(node.id)?.inside?.()) return;
     if (isTrack(node)) useUiViewStore.getState().setSurface('arrangement');
+    else if (isWords(node)) openWords(node.id);
     else if (holdsCards(node)) useCanvasNavigationStore.getState().enterNode(node.id);
     else comeClose(node.id);
 }

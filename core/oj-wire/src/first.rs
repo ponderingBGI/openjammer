@@ -24,6 +24,9 @@ pub use other::{come_first, come_first_within, come_last, have_come, start};
 pub enum Carries {
     /// Blocks of the patch, or of one plugin in it.
     Blocks = 10,
+    /// The keys and knobs of a device, each with the time it came: read late,
+    /// a note is heard late.
+    Keys = 11,
     /// The samples a sound card takes or gives, from or to a ring.
     Card = 12,
 }
@@ -375,9 +378,9 @@ mod other {
     }
 
     /// Run the calling thread ahead of ordinary ones. The system runs the
-    /// thread of a sound card so itself.
+    /// threads of a sound card and of a MIDI device so itself.
     pub fn come_first(carries: Carries) {
-        if carries == Carries::Card || COME.get().is_some() {
+        if carries != Carries::Blocks || COME.get().is_some() {
             return;
         }
         COME.set(Some(ask()));

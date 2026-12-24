@@ -2077,16 +2077,26 @@ fn the_plugins_of_the_next_patch_are_open_before_it_plays_and_stay() {
     std::thread::sleep(Duration::from_millis(500));
     let said = served.tell(&["plugins"]);
     assert!(said.contains("running"), "{said}");
+    let audio = served.tell(&["audio"]);
     served.stop();
     let (heard, channels) = read_wav(Path::new(&capture));
     let peak = |sound: &[f32]| sound.iter().fold(0.0f32, |most, x| most.max(x.abs()));
-    // Never silent from the first sound on, and never the sine as it is
-    // without its plugin, which would be a block the plugin was not there for.
     let from = heard.iter().position(|x| x.abs() > 0.05).unwrap();
     let blocks = heard[from..].chunks_exact(480 * channels);
     let loud: Vec<f32> = blocks.map(peak).collect();
     let loud = &loud[..loud.len() - 10];
-    assert!(loud.iter().all(|peak| *peak > 0.08), "{loud:?}");
+    // Never the sine as it is without its plugin (0.5), which would be a
+    // block the plugin was not there for.
+    assert!(loud.iter().all(|peak| *peak < 0.46), "{loud:?}");
+    // Never silent where the one goes over into the other. Before and after
+    // that a busy machine may leave the card short: the engine counts it, and
+    // nothing else is silent.
+    let change = loud.iter().position(|peak| *peak > 0.2).unwrap();
+    let silent = |loud: &[f32]| loud.iter().filter(|peak| **peak <= 0.08).count() as u64;
+    let near = &loud[change.saturating_sub(10)..change + 10];
+    assert_eq!(silent(near), 0, "{near:?}");
+    let short = count(&audio, "silent").div_ceil(480);
+    assert!(silent(loud) <= short, "{audio}: {loud:?}");
     let last = loud[loud.len() - 1];
     assert!((last - 0.35).abs() < 0.01, "{last}");
 }
