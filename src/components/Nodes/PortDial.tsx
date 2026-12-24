@@ -6,7 +6,8 @@
  * - A device's control turns it: hold the dial and move the control, and it
  *   does from now on. Then the dial moves with the hand on the device, and
  *   turning it here turns the same thing.
- * - The song turns it: the dial moves with the song, and a hand on it goes into the song.
+ * - The song turns it: the dial moves with the song, and a hand on it, or on the
+ *   device's control, goes into the song.
  */
 
 import type { PointerEvent, ReactNode } from 'react';

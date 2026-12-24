@@ -2,14 +2,19 @@ import type { Page } from '@playwright/test';
 
 type MidiBytes = readonly [number, number, number];
 
-export async function installWebMidiShim(page: Page): Promise<void> {
-    await page.addInitScript(() => {
+/** `name` is the device's own. `granted`: the browser gave MIDI to this page before, so nothing is asked. */
+export async function installWebMidiShim(page: Page, { name = 'E2E Keys', granted = false } = {}): Promise<void> {
+    if (granted) await page.addInitScript(() => {
+        const query = navigator.permissions.query.bind(navigator.permissions);
+        navigator.permissions.query = async (asked) => ((asked.name as string) === 'midi' ? { state: 'granted' } as PermissionStatus : query(asked));
+    });
+    await page.addInitScript((name) => {
         type Input = {
             id: string; name: string; manufacturer: string; version: string; type: 'input'; state: 'connected'; connection: 'open';
             onmidimessage: ((event: MIDIMessageEvent) => void) | null; open(): Promise<Input>; close(): Promise<Input>;
         };
         const input: Input = {
-            id: 'e2e-keys', name: 'E2E Keys', manufacturer: 'OpenJammer', version: '1.0', type: 'input', state: 'connected', connection: 'open',
+            id: 'e2e-keys', name, manufacturer: 'OpenJammer', version: '1.0', type: 'input', state: 'connected', connection: 'open',
             onmidimessage: null, async open() { return this; }, async close() { return this; },
         };
         const inputs = new Map<string, Input>([[input.id, input]]);
@@ -24,7 +29,7 @@ export async function installWebMidiShim(page: Page): Promise<void> {
                 input.onmidimessage?.(event);
             },
         };
-    });
+    }, name);
 }
 
 export class VirtualMidiInput {
@@ -55,6 +60,15 @@ export class VirtualMidiInput {
         for (const note of notes) await this.send([0x90, note, velocity], tick);
         await this.page.waitForTimeout(durationMs);
         for (const note of notes) await this.send([0x80, note, 0], tick + durationTick);
+    }
+
+    /** Turn the control `controller` from one value to another. */
+    async turn(controller: number, from: number, to: number, durationMs = 400): Promise<void> {
+        const steps = Math.max(1, Math.round(durationMs / 20));
+        for (let step = 0; step <= steps; step++) {
+            await this.send([0xb0, controller, Math.round(from + (to - from) * step / steps)]);
+            await this.page.waitForTimeout(durationMs / steps);
+        }
     }
 
     async sustain(down: boolean): Promise<void> { await this.send([0xb0, 64, down ? 127 : 0]); }

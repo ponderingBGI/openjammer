@@ -199,6 +199,34 @@ fn a_wire_put_through_another_node_cuts_no_note_and_leaves_none_on() {
 }
 
 #[test]
+fn a_wire_that_goes_to_another_instrument_leaves_its_note_on_until_the_key_is_up() {
+    let other = format!("{LOOSE}node other synth\nwire k.notes -> other.notes\n");
+    assert_eq!(moved(PLAYED, &other), (vec![60], vec![]));
+    // Through a node that stays wired to the instrument, too.
+    let line = "node x pass\nwire x.notes -> synth.notes\n";
+    let through = format!("{LOOSE}{line}wire k.notes -> x.a\n");
+    assert_eq!(
+        moved(&through, &format!("{other}{line}")),
+        (vec![60], vec![])
+    );
+    for (last, held) in [
+        // Edited once more, or wired back.
+        (format!("{other}node more synth\n"), vec![60]),
+        (PLAYED.into(), vec![60]),
+        // Its keyboard goes.
+        ("node synth synth\nnode other synth\n".into(), vec![]),
+    ] {
+        let mut set = Set::new(PLAYED);
+        set.play("k", true, 60);
+        set.edit(&other);
+        set.edit(&last);
+        assert_eq!(set.sounds(), held, "{last}");
+        set.play("k", false, 60);
+        assert_eq!(set.sounds(), []);
+    }
+}
+
+#[test]
 fn a_key_two_keyboards_share_ends_only_with_the_wire_that_plays_it() {
     let nodes = format!("{LOOSE}node l keys\nnode x pass\nwire x.notes -> synth.notes\n");
     let both = format!("{nodes}wire k.notes -> x.a\nwire l.notes -> x.b\n");
