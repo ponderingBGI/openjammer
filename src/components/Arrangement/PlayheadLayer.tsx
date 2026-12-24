@@ -14,6 +14,8 @@ export function PlayheadLayer({ pxPerTick, scrollRef, pageWidth, height, within 
 }) {
     const ref = useRef<HTMLDivElement>(null);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
+    /** Where Stop goes back to, while the song plays somewhere else: a press in the timeline moves it. */
+    const origin = useArrangementStore((state) => (state.isPlaying ? state.playOriginTick : null));
     const { from, to } = within ?? {};
     const follow = useCallback((tick: number) => {
         const { followPlayhead, viewports } = useEditingContextStore.getState();
@@ -30,8 +32,9 @@ export function PlayheadLayer({ pxPerTick, scrollRef, pageWidth, height, within 
         const loop = loopOn ? arrangement?.locations?.find(({ kind }) => kind === 'loop') : undefined;
         if (loop?.endTick !== undefined && x >= left && tick < loop.endTick && loop.endTick * pxPerTick <= left + pageWidth) return;
         const scroll = scrollRef.current;
-        if (scroll && (x < left || x > left + pageWidth * 0.85)) scroll.scrollLeft = Math.max(0, x - pageWidth / 6);
-    }, [pxPerTick, scrollRef, pageWidth, from, to]);
+        // A song that plays keeps some way in sight ahead of it. One that stands is where one pointed.
+        if (scroll && (x < left || x > left + pageWidth * (isPlaying ? 0.85 : 1))) scroll.scrollLeft = Math.max(0, x - pageWidth / 6);
+    }, [pxPerTick, scrollRef, pageWidth, from, to, isPlaying]);
     usePlayheadTransform(ref, pxPerTick, isPlaying, follow);
     /*
      * Rolling vs stopped is carried by COLOUR and WIDTH, never by blur: the New
@@ -43,7 +46,10 @@ export function PlayheadLayer({ pxPerTick, scrollRef, pageWidth, height, within 
      * This is the LINE only. Its 9px cap is `PlayheadCap`, inside the ruler's
      * own clipped viewport — see `.arrangement-playhead-cap`.
      */
-    return <div ref={ref} className={`arrangement-playhead${isPlaying ? ' is-rolling' : ''}`} style={{ height }} aria-hidden="true" />;
+    return <>
+        {origin !== null && <div className="arrangement-origin" style={{ height, transform: `translate3d(${origin * pxPerTick}px,0,0)` }} aria-hidden="true" />}
+        <div ref={ref} className={`arrangement-playhead${isPlaying ? ' is-rolling' : ''}`} style={{ height }} aria-hidden="true" />
+    </>;
 }
 
 /**
