@@ -387,8 +387,9 @@ export function genericDefinition(kind: Kind): NodeDefinition {
         ui: 'auto',
         params: kindParams(kind),
         dimensions: { width: 200, height: genericHeight(kind) },
-        // A kind made of a patch is gone into like a container (`coreGroups.ts`).
-        canEnter: Boolean(kind.patch),
+        // A kind made of a patch is gone into like a container (`coreGroups.ts`), but
+        // not a shipped one: nothing in there can be changed, so its card comes close.
+        canEnter: Boolean(kind.patch) && !kind.shipped,
     };
 }
 
