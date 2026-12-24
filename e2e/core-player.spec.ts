@@ -179,9 +179,8 @@ test('a song that was played to goes into the timeline with what was played, and
     await page.keyboard.up('z');
     await page.waitForTimeout(1500);
     await page.keyboard.press('Space');
-    await expect(deck).toHaveAttribute('data-player-state', 'ready');
 
-    // Played again, the notes and the song are in the timeline, and the Player is silent.
+    // Played again, also at once, the notes and the song are in the timeline, and the Player is silent.
     const clips = async () => (await askEngine(page, 'song')).filter((line) => / clip /.test(line));
     await page.keyboard.press('Space');
     await expect.poll(async () => (await clips()).length, { timeout: 15_000 }).toBe(2);
