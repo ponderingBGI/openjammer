@@ -325,6 +325,9 @@ export interface SocketLike {
 
 export type SocketFactory = (url: string) => SocketLike;
 
+/** Opens a sound input by its name, and says whether it is still the choice then. Fails with why not, in words for a person. */
+export type OpenInput = (name: string) => Promise<boolean>;
+
 interface CoreSessionOptions {
     /** The door, such as `ws://127.0.0.1:41234`. */
     url: string;
@@ -334,6 +337,8 @@ interface CoreSessionOptions {
     socket?: SocketFactory;
     /** Where the patch's pictures come from as they change, for an engine in this page. */
     pictures?: PictureSource;
+    /** See {@link CoreSession.openInput}. */
+    openInput?: OpenInput;
     /** Reconnect after the engine goes away (default true). */
     reconnect?: boolean;
     /** Longest wait between reconnect attempts, in ms (default 5000). */
@@ -488,9 +493,17 @@ export class CoreSession {
 
     /** Where the patch's pictures come from as they change, for an engine in this page. */
     readonly pictures?: PictureSource;
+    /**
+     * Opens the sound input of an engine in this page, before `audio input` asks
+     * for it. The browser asks the person, who may take their time or never
+     * answer, and what waited for that on the line would wait with them: every
+     * edit, every note and Stop.
+     */
+    readonly openInput?: OpenInput;
 
     constructor(options: CoreSessionOptions) {
         this.pictures = options.pictures;
+        this.openInput = options.openInput;
         this.url = options.url;
         this.word = options.word;
         this.reconnect = options.reconnect ?? true;
