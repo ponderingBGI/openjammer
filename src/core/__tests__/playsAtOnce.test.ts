@@ -5,7 +5,7 @@ import { loadLibrary, useDevices } from '../../midi/deviceStore';
 import shipped from './fixtures/kinds';
 import { goesOnAWire } from '../kindActions';
 import { jointsOf, patchAfter } from '../joins';
-import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce } from '../playsAtOnce';
+import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce, playsOnCanvas } from '../playsAtOnce';
 import { padHasJob } from '../drumPads';
 import { handLines } from '../keyboardInHand';
 import { againLines, emptyOverlay, takeCopy } from '../projection';
@@ -176,7 +176,10 @@ describe('an instrument', () => {
         expect(add('audio.drums', ['node out audio.out'])).toEqual(['node drums audio.drums', 'wire drums.audio -> out.audio']);
     });
 
-    it('stays loose when nothing plays it', () => expect(add('audio.string', ['node out audio.out'])).toBeNull());
+    it('is heard before a keyboard comes, and stays loose where there are two and none of them plays', () => {
+        expect(add('audio.string', ['node out audio.out'])).toEqual(['node string audio.string', 'wire string.audio -> out.audio']);
+        expect(add('audio.string', ['node out audio.out', 'node keys keys.in', 'node pads midi.in'])).toBeNull();
+    });
 });
 
 it('a plugin is what it says it is, whatever else it takes in', () => {
@@ -350,6 +353,36 @@ describe('a copy', () => {
     it('of what nobody hears is heard by nobody', () => {
         expect(copied(['node voice audio.voice', 'node out audio.out'], 'voice')).toEqual([]);
         expect(copied(START, 'keys')).toEqual([]);
+    });
+});
+
+describe('a canvas somebody emptied', () => {
+    const onto = (kind: string, patch: string[], beside?: string) => playsOnCanvas({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) }, new Set(), kind, undefined, beside);
+
+    it('gets a speaker with its first sound', () => {
+        expect(onto('audio.drums', [])).toEqual(['node drums audio.drums', 'node out audio.out', 'wire drums.audio -> out.audio']);
+        expect(onto('audio.string', ['node keys keys.in'])).toEqual(['node string audio.string', 'node out audio.out', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal', 'wire string.audio -> out.audio']);
+        expect(onto('audio.sample', [])).toEqual(['node sample audio.sample', 'node out audio.out', 'wire sample.audio -> out.audio']);
+    });
+
+    it('gets none with what is loose or makes no sound, nor a second one', () => {
+        for (const kind of ['audio.sine', 'audio.in', 'keys.in', 'audio.reverb']) expect(onto(kind, []), kind).toBeNull();
+        expect(onto('audio.drums', START)).toEqual(add('audio.drums'));
+        // The metronome's own speaker is no card.
+        expect(onto('audio.drums', ['node transport ctl.transport', 'node click audio.click', 'node ticks audio.out mute=1', 'wire click.audio -> ticks.audio'])).toContain('node out audio.out');
+    });
+
+    it('has its keyboard play the instrument that is there, unless something does already', () => {
+        expect(onto('keys.in', ['node string audio.string', 'node out audio.out'])).toEqual(['node in keys.in', 'wire in.notes -> string.notes', 'wire in.sustain -> string.pedal']);
+        expect(onto('keys.in', ['node one audio.string', 'node two audio.string'])).toBeNull();
+        expect(onto('keys.in', ['node one audio.string', 'node two audio.string'], 'two')).toEqual(['node in keys.in', 'wire in.notes -> two.notes', 'wire in.sustain -> two.pedal']);
+        expect(onto('keys.in', START)).toBeNull();
+    });
+
+    it('has its speaker hear what is there, and neither a microphone nor a tone', () => {
+        const there = ['node string audio.string', 'node room audio.reverb', 'node kit audio.drums', 'node mic audio.in', 'node tone audio.sine', 'node echo audio.delay', 'wire string.audio -> room.audio', 'wire mic.audio -> echo.audio'];
+        expect(onto('audio.out', there)).toEqual(['node out audio.out', 'wire room.audio -> out.audio', 'wire kit.audio -> out.audio']);
+        expect(onto('audio.out', START)).toBeNull();
     });
 });
 

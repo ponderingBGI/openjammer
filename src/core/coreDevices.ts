@@ -38,7 +38,7 @@ import { midiLine } from './coreLive';
 import { showPlayed } from './coreLiveStore';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
-import { arriveLines, letGo, midiNodes, takeDials, takenTo, textOf } from './deviceEdits';
+import { arriveLines, cardOf, letGo, midiNodes, takeDials, takenTo, textOf } from './deviceEdits';
 import { flips } from './flips';
 import { openInputFor } from './coreInput';
 import { LOOPER_KIND } from './coreLoopers';
@@ -162,7 +162,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             return;
         }
         bringPads();
-        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([...new Set([node, ...cards])]);
+        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([...new Set([node, ...cards])], new Map([[node, cardOf(face)]]));
         // The keys that brought it are still down: they sound now.
         if (node) for (const [key, bytes] of held) {
             pass(node, bytes);
@@ -503,7 +503,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             const wider = drawnSize(face).width - drawnSize(was).width;
             if (!wider) continue;
             moveNodes(new Map([[id, { x: at.x - wider, y: at.y }]]), { record: false });
-            if (wider > 0 && splitStoreId(id).holder === useCanvasNavigationStore.getState().currentViewNodeId) requestAnimationFrame(() => stepBackForCards([id]));
+            if (wider > 0 && splitStoreId(id).holder === useCanvasNavigationStore.getState().currentViewNodeId) requestAnimationFrame(() => stepBackForCards([id], new Map([[id, cardOf(face)]])));
         }
     }));
 

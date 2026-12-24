@@ -95,7 +95,7 @@ import { chosenClipIds, chosenLane } from '../song/chosen';
 import { effectOnClips, namesTaken, sameClipsAs, type OnClips } from './clipEffects';
 import { closedLines, effectOf } from './passes';
 import { sharedLines, type Part } from './sharedKeys';
-import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
+import { copyBehind, firstSets, heardToo, playsAtOnce, playsOnCanvas } from './playsAtOnce';
 import { corePortName } from './nodeKeys';
 import {
     addNodeLines,
@@ -758,7 +758,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const clips = holder || !session.kinds.get(kind)?.switched ? [] : mine.length ? mine : sameClipsAs(model, song, beside);
             const onClips = song && clips.length ? effectOnClips(model, claimed, kind, sets, song, clips, mine.length ? undefined : beside) : null;
             const taken = namesTaken(song, claimed);
-            return onClips ?? playsAtOnce(model, taken, kind, sets, beside, freeId(model, called, taken));
+            return onClips ?? (holder ? playsAtOnce : playsOnCanvas)(model, taken, kind, sets, beside, freeId(model, called, taken));
         }, holder, `Add ${kind}`, ctx?.point);
         if (id) bring(kind);
         return id;

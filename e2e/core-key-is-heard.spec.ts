@@ -40,6 +40,20 @@ test('a song with nothing free for it gives the keyboard a synth of its own, and
     await heard(page, midi);
 });
 
+test('on an empty canvas the first key brings cards that are seen whole, above the timeline', async ({ page }) => {
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
+    await heard(page, new VirtualMidiInput(page));
+    const cards = page.locator('[data-canvas-node-root] > *:first-child');
+    await expect(cards).toHaveCount(3);
+    const dock = await page.locator('.oj-dock-edge').first().boundingBox();
+    await expect.poll(async () => {
+        const boxes = await cards.evaluateAll((all) => all.map((card) => card.getBoundingClientRect().bottom));
+        return Math.max(...boxes) < dock!.y;
+    }).toBe(true);
+});
+
 test('a keyboard with no cable in it shows where one is missing while it is played, and leaves nothing on the timeline', async ({ page }) => {
     const midi = new VirtualMidiInput(page);
     await heard(page, midi);

@@ -297,7 +297,7 @@ const AROUND = { width: 30, height: 112 };
 const BARE = { width: 0, height: 0 };
 
 /** The size of a device's card. */
-function cardOf(face: Face | null): { width: number; height: number } {
+export function cardOf(face: Face | null): { width: number; height: number } {
     const drawn = face ? drawnSize(face) : { width: 272, height: 72 };
     const around = face?.look ? BARE : AROUND;
     return { width: drawn.width + around.width, height: drawn.height + around.height };
