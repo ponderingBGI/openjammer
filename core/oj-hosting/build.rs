@@ -153,7 +153,8 @@ fn build_juce() {
         .unwrap_or(4)
         .max(1);
     println!("cargo:rerun-if-env-changed=OJHOST_JUCE_JOBS");
-    std::env::set_var("NUM_JOBS", juce_jobs.to_string());
+    // SAFETY: a build script has one thread.
+    unsafe { std::env::set_var("NUM_JOBS", juce_jobs.to_string()) };
     let dst = cfg.build();
 
     // Which JUCE tree was compiled (CMake writes it at configure time), kept
@@ -209,7 +210,8 @@ fn ensure_cmake() {
                 "cargo:warning=oj-hosting: CMake not on PATH; using {}",
                 path.display()
             );
-            std::env::set_var("CMAKE", path);
+            // SAFETY: a build script has one thread.
+            unsafe { std::env::set_var("CMAKE", path) };
         }
     }
 }

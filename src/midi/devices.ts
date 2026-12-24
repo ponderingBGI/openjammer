@@ -88,7 +88,7 @@ export function nameMatches(want: string, port: string): boolean {
 export function shownName(port: string): string {
     const { client, own } = namesIn(port);
     const name = own.toLowerCase().includes(client.toLowerCase()) ? own : client;
-    return name.replace(/(\s+(midi|port|in|input|\d))+$/i, '').trim() || name;
+    return name.replace(/(\s+(midi|port|in|input|out|output|\d))+$/i, '').trim() || name;
 }
 
 const matches = (patterns: readonly string[] | undefined, text: string) => patterns?.some((p) => new RegExp(p, 'i').test(text)) ?? false;

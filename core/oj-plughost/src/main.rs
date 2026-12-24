@@ -120,10 +120,10 @@ fn answers() -> Box<dyn Write> {
     #[cfg(windows)]
     {
         use std::os::windows::io::{AsHandle, AsRawHandle};
-        extern "system" {
+        unsafe extern "system" {
             fn SetStdHandle(which: u32, handle: *mut std::ffi::c_void) -> i32;
         }
-        extern "C" {
+        unsafe extern "C" {
             fn _dup2(from: std::ffi::c_int, to: std::ffi::c_int) -> std::ffi::c_int;
         }
         const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;

@@ -6,8 +6,9 @@
  * played by the instrument its name says, and by a piano when it says none.
  *
  * A song with no clip yet becomes the project, from the first bar on, at its
- * tempo, with every change of it. One that has some keeps its own, and gets the project where it was
- * let go: the notes follow the beat there, and the sounds keep their speed.
+ * tempo, with every change of it. One that has some keeps its own, and gets the
+ * project where it was let go: the notes follow the beat there, as do the sounds
+ * that did in the project, and the others keep their speed.
  */
 
 import { playsOld, reaching, written } from '../core/recorded';
@@ -44,7 +45,7 @@ async function soundsOf(project: DawProject): Promise<{ sources: Map<string, Aud
         const name = path.split('/').at(-1)!;
         const source = await bringSound({ file: new File([bytes.slice()], name) });
         if (typeof source === 'string') problems.push(`${name} could not go into the song: ${source}`);
-        else sources.set(path, source);
+        else sources.set(path, project.paces.has(path) ? { ...source, naturalBpm: project.paces.get(path)! } : source);
     }
     return { sources, problems };
 }
@@ -83,8 +84,10 @@ async function dropProject(file: File, tick: number, under?: string): Promise<{ 
         return (at, ticks) => secondsToTick(here, tickToSeconds(here, from + at) + tickToSeconds(there, at + ticks) - tickToSeconds(there, at)) - from - at;
     })();
 
-    const known = new Set(Object.keys(song.sources ?? {}));
+    const known = new Map(Object.entries(song.sources ?? {}));
     const sourceOf = new Map<DawNotes, string>();
+    /** Sounds the song had already, that go at another pace in it. */
+    const others = new Set<string>();
     const clipOf = (track: DawTrack, { plays, startTick, lengthTick, round, into, fadeIn, fadeOut, gain, ...look }: DawTrack['clips'][number]): ArrangementClip | undefined => {
         const id = mintId('clip');
         const at = { ...look, id, startTick: from + startTick };
@@ -99,9 +102,12 @@ async function dropProject(file: File, tick: number, under?: string): Promise<{ 
         }
         const source = sources.get(plays.sound);
         if (!source) return undefined;
-        if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
-        known.add(source.id);
-        const long = (ticks: number) => Math.max(1, Math.round(lasts(startTick, ticks)));
+        const has = known.get(source.id);
+        if (!has) verbs.push({ kind: 'addSource', source });
+        else if (has.kind === 'audio' && has.naturalBpm !== source.naturalBpm) others.add(source.name);
+        const { naturalBpm } = (has ?? source) as AudioSource;
+        known.set(source.id, has ?? source);
+        const long = (ticks: number) => Math.max(1, Math.round(naturalBpm ? ticks : lasts(startTick, ticks)));
         const start = Math.round(plays.start * source.sampleRate);
         return {
             ...at, ...level, sourceId: source.id, lengthTick: long(lengthTick), ...(start ? { sourceStart: start } : {}),
@@ -146,7 +152,7 @@ async function dropProject(file: File, tick: number, under?: string): Promise<{ 
         useHistoryStore.getState().commit();
     }
     const there = new Set(useArrangementStore.getState().arrangement?.tracks.flatMap(({ clips }) => clips.map(({ id }) => id)));
-    return { clipIds: clipIds.filter((id) => there.has(id)), problems: [...problems, ...project.lost.map((why) => `${file.name}: ${why}`)] };
+    return { clipIds: clipIds.filter((id) => there.has(id)), problems: [...problems, ...[...others].map((name) => `${name} was in the song already and plays at the pace it has there.`), ...project.lost.map((why) => `${file.name}: ${why}`)] };
 }
 
 /** Bring written music into the song: MIDI files together, as {@link dropNotes} does, and each project with all it has. */

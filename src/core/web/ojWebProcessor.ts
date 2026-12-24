@@ -26,6 +26,7 @@
  *   { type: 'waved', line }    a line for every client: a song was looked at
  *   { type: 'input', now, devices }    the page's sound input that is open, and those there are (`webInputs.ts`)
  *   { type: 'pictures', port | why }    the worker that makes the pictures is at the other end of `port`, or it stopped
+ *   { type: 'machines', names }    the MIDI outputs `midi.out` nodes can play
  * and to it:
  *   { type: 'booted', problems, stamped } | { type: 'failed', reasons }
  *                                `failed` also comes later, once, if the engine stops (a trap):
@@ -33,6 +34,7 @@
  *                                with why, and every question asked of it is answered with `why`
  *   { type: 'keep', stamped }    an edit's stamped lines, ops of the song, or changes of the project's own kinds, to append to the project's log
  *   { type: 'made', piece }    a piece of sound a node made, to put together and keep (`webMade.ts`)
+ *   { type: 'sent', at, said }    what `midi.out` nodes said in the block that begins at `at` of the page's sound (`webMachines.ts`)
  *   { type: 'snapshot', ask, patch, layout, song, own }    the answer to `snapshot`; with
  *                                no `ask`, the project just before a destructive edit
  *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
@@ -62,6 +64,7 @@ interface WorkletScope {
     AudioWorkletProcessor: new () => { readonly port: MessagePort };
     registerProcessor(name: string, processor: new () => unknown): void;
     sampleRate: number;
+    currentTime: number;
 }
 const scope = globalThis as unknown as WorkletScope;
 
@@ -90,6 +93,7 @@ type Message =
     | { type: 'give'; hash: string; bytes: Uint8Array }
     | { type: 'pictures'; port?: MessagePort; why?: string }
     | { type: 'videos'; names: string[] }
+    | { type: 'machines'; names: readonly string[] }
     | { type: 'input'; now: InputNow | null; devices: InputDevice[] }
     | { type: 'kept'; node: string; hash: string; seconds: number; past?: MadeSound['past']; held?: number }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
@@ -182,6 +186,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             if (data.port) this.pictures?.connect(data.port);
             else this.pictures?.ended(data.why ?? 'the browser did not say why');
         } else if (data.type === 'videos') this.hub?.videosAre(data.names);
+        else if (data.type === 'machines') this.engine?.say(['machines', ...data.names].join('\n'));
         else if (data.type === 'input') this.hub?.inputIs(data.now, data.devices);
         else if (data.type === 'answered') {
             this.asked.get(data.ask)?.(data.answer);
@@ -313,6 +318,9 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         }
         // What a node recorded leaves this thread as it is made.
         for (let piece = engine.made(); piece; piece = engine.made()) this.port.postMessage({ type: 'made', piece }, [piece.buffer]);
+        // And what is for a synthesizer, to be sent when this block is heard.
+        const said = engine.sent();
+        if (said) this.port.postMessage({ type: 'sent', at: scope.currentTime, said }, [said.buffer]);
         this.played += frames;
         const song = this.songs.shift();
         if (song) engine.giveSong(song.hash, song.news);
