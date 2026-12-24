@@ -6,6 +6,8 @@ import {
     moveNotes,
     noteDragFloor,
     quantizeNotes,
+    SWING_OF_THREE,
+    swingGrid,
     resizeNotes,
     setVelocity,
     transposeNotes,
@@ -204,6 +206,21 @@ describe('BC-37 Ardour-rule quantize', () => {
         expect(quantizeNotes(arr, ['q'], { startGrid: 240, swing: 66 }).verbs).toEqual([
             { kind: 'editNote', noteId: 'q', patch: { tick: 293 } },
         ]);
+    });
+
+    it('counts the pairs that swing in the song, wherever a clip begins', () => {
+        const arr = arrangement([{ id: 'q', tick: 0, durTick: 100, pitch: 60 }, { id: 'r', tick: 240, durTick: 100, pitch: 60 }]);
+        expect(quantizeNotes(arr, ['q', 'r'], { startGrid: 240, position: 240, swing: SWING_OF_THREE }).verbs).toEqual([
+            { kind: 'editNote', noteId: 'q', patch: { tick: 80 } },
+        ]);
+    });
+
+    it('swings eighths, and sixteenths where they are played, straight or swung already', () => {
+        expect(swingGrid([0, 480, 960, 1440], 960)).toBe(480);
+        expect(swingGrid([0, 640, 960, 1600], 960)).toBe(480);
+        expect(swingGrid([10, 470, 975, 1450], 960)).toBe(480);
+        expect(swingGrid([0, 240, 480, 960], 960)).toBe(240);
+        expect(swingGrid([0, 320, 480, 960], 960)).toBe(240);
     });
 
     it('uses inclusive threshold, one end-grid for zero duration, and no verbs with both flags off', () => {
