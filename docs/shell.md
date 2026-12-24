@@ -130,6 +130,9 @@ over the paper, until a word is typed.
 - **It is pulled out by hand.** The card hangs from the hand, as large as it will be, and lies where
   it is let go. Over a cable for sound an effect shows its two plugs, and let go there it goes into
   that cable. A press adds it where the field was opened. Both are one undo.
+- **It goes onto the timeline too** (`goal.ts`). The card makes itself small there. An instrument let go
+  anywhere on it has a track of its own, whose place shows while it is held; an effect goes on the lane
+  or the one clip that lights up under it.
 - Down goes to the shelf, the arrows go along it, Enter adds.
 
 ## Going inside

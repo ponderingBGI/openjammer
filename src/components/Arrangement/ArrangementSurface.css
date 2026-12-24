@@ -380,7 +380,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     opacity: 0;
     transition: opacity var(--motion-fast);
 }
-.arrangement-next-lane:is(:hover, :focus-within) { opacity: 1; }
+.arrangement-next-lane:is(:hover, :focus-within, .is-awaited) { opacity: 1; }
+.arrangement-next-lane.is-awaited .arrangement-next-lane__add { color: var(--text-primary); }
+.arrangement-next-lane.is-awaited .arrangement-next-lane__add svg { scale: 1.25; }
 .arrangement-next-lane__add {
     position: sticky;
     left: 0;
