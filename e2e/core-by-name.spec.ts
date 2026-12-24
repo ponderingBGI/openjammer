@@ -18,7 +18,8 @@ async function byName(page: Page, words: string, title = words): Promise<void> {
     await page.keyboard.type(words);
     await expect(page.getByRole('option').first()).toContainText(title, { ignoreCase: true });
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('option')).toHaveCount(0);
+    // Its own list: a card that was just added may have one too.
+    await expect(page.getByRole('dialog', { name: 'Ask' })).toHaveCount(0);
 }
 
 test('the first tempo of a project stays, and the song plays, stops, clicks and is taken back by name', async ({ page }) => {
@@ -59,6 +60,28 @@ test('a file is opened by name, as the card that plays it', async ({ page }) => 
     await expect(cards).toHaveCount(before + 1);
     await page.keyboard.press('ControlOrMeta+z');
     await expect(cards).toHaveCount(before);
+});
+
+test('what was just played is put on the grid, turned up and exported by name, before anybody made a clip of it', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await keyboardOn(page);
+    for (let i = 0; i < 3; i++) await page.keyboard.press('KeyZ', { delay: 180 });
+    await page.keyboard.press('Escape');
+    const clips = page.locator('[data-clip-id]');
+    await expect(clips).toHaveCount(0);
+    await byName(page, 'quantize');
+    await expect(clips).toHaveCount(1);
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(clips).toHaveCount(0);
+
+    await keyboardOn(page);
+    await page.keyboard.press('KeyC', { delay: 180 });
+    await page.keyboard.press('Escape');
+    const file = page.waitForEvent('download');
+    await byName(page, 'export');
+    expect((await file).suggestedFilename()).toMatch(/\.wav$/);
+    await expect(clips).toHaveCount(1);
 });
 
 test('chords go before the instrument by their name, and when they go the cable closes', async ({ page }) => {

@@ -5,7 +5,7 @@ import { evaluateAutomation } from '../automation';
 import { partOfLine, replaceInLine } from '../lines';
 import { normalizeArrangement } from '../normalize';
 import { pasteCutBuffer } from '../ops';
-import { again, carried, isSilenced, silenced, type Stretch } from '../stretch';
+import { again, carried, isSilenced, lanesDown, levelled, silenced, type Stretch } from '../stretch';
 import type { Arrangement, AutomationLane, AutomationPoint } from '../types';
 import { applyVerbs, type Verb } from '../verbs';
 
@@ -95,6 +95,31 @@ describe('a marked part silenced', () => {
         expect(quiet.tracks[0]!.clips.map((one) => [one.startTick / BEAT, Boolean(one.mute)]).sort()).toEqual([[0, false], [1, true], [3, false]]);
         expect(isSilenced(quiet, part)).toBe(true);
         expect(isSilenced(after(quiet, silenced(quiet, part, mint)), part)).toBe(false);
+    });
+});
+
+describe('the level of a marked part', () => {
+    it('is only that of what is marked, and each clip keeps its distance', () => {
+        const part = stretch(1, 5, 'a', 'c');
+        const [quiet, once] = [levelled(song(), part, (gain) => gain / 2, mint), after(song(), [{ kind: 'setClipGain', clipId: 'first', gain: 0.5 }])];
+        const gains = (arr: Arrangement, id: string) => arr.tracks.find((track) => track.id === id)!.clips.map((one) => [one.startTick / BEAT, one.gain ?? 1]).sort();
+        expect(gains(after(song(), quiet), 'a')).toEqual([[0, 1], [1, 0.5], [5, 1]]);
+        expect(gains(after(once, levelled(once, part, (gain) => gain / 2, mint)), 'c')).toEqual([[1, 0.25], [4, 0.5], [5, 1]]);
+    });
+
+    it('leaves a locked clip, and says nothing of 0 dB', () => {
+        const locked = after(song(), [{ kind: 'setClipLocked', clipId: 'long', locked: true }]);
+        expect(levelled(locked, stretch(0, 8, 'a'), () => 0.5, mint).some(({ kind }) => kind === 'setClipGain')).toBe(false);
+        const loud = after(song(), levelled(song(), stretch(0, 8, 'a'), () => 0.5, mint));
+        expect(after(loud, levelled(loud, stretch(0, 8, 'a'), () => 1, mint)).tracks[0]!.clips[0]).not.toHaveProperty('gain');
+    });
+});
+
+describe('where a part may go', () => {
+    it('is as far as the song has tracks', () => {
+        expect(lanesDown(song(), stretch(0, 1, 'a', 'c'), 1)).toEqual(['b', 'd']);
+        expect(lanesDown(song(), stretch(0, 1, 'a', 'c'), 2)).toBeUndefined();
+        expect(lanesDown(song(), stretch(0, 1, 'a'), -1)).toBeUndefined();
     });
 });
 

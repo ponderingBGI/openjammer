@@ -6,6 +6,7 @@
 import { captureCutBuffer } from '../store/clipboardStore';
 import { emptySelection, type ObjectSelection } from '../store/editingContextStore';
 import { insertTime, deleteRange, pasteCutBuffer, splitRange, wholeSong } from './ops';
+import { isGroup } from './groups';
 import type { Arrangement } from './types';
 import { applyVerbs, type Verb } from './verbs';
 
@@ -44,6 +45,13 @@ export function carried(song: Arrangement, stretch: Stretch, by: number, lanes: 
     return [...gone, ...pasteCutBuffer(next, buffer, { atTick: fromTick + by, targetTrackIds: song.tracks.slice(first).map(idOf), spaced: true, mint }).verbs];
 }
 
+/** The tracks the stretch would go through, `lanes` further down: none where the song has no such track, or a group stands there. */
+export function lanesDown(song: Arrangement, { trackIds }: Stretch, lanes: number): string[] | undefined {
+    const order = song.tracks.map(idOf);
+    const there = trackIds.map((id) => order[order.indexOf(id) + lanes]);
+    return there.every((id): id is string => id !== undefined && !isGroup(song.tracks, id)) ? there : undefined;
+}
+
 /** The clips that lie in the stretch, cut out at its edges. */
 function cutOut(song: Arrangement, { fromTick, toTick, trackIds }: Stretch, mint: Mint) {
     const { verbs } = splitRange(song, fromTick, toTick, trackIds, mint);
@@ -63,4 +71,13 @@ export function silenced(song: Arrangement, stretch: Stretch, mint: Mint): Verb[
     const mute = !isSilenced(song, stretch);
     const { verbs, clips } = cutOut(song, stretch, mint);
     return [...verbs, ...clips.flatMap((clip): Verb[] => (clip.id && Boolean(clip.mute) !== mute ? [{ kind: 'setClipMute', clipId: clip.id, mute }] : []))];
+}
+
+/** What plays in the stretch, as loud as `gainOf` says of the gain each clip has now. The rest of the clip stays as it is. */
+export function levelled(song: Arrangement, stretch: Stretch, gainOf: (gain: number) => number, mint: Mint): Verb[] {
+    const { verbs, clips } = cutOut(song, stretch, mint);
+    return [...verbs, ...clips.flatMap(({ id, gain = 1, locked }): Verb[] => {
+        const next = gainOf(gain);
+        return id && !locked && next !== gain ? [{ kind: 'setClipGain', clipId: id, gain: next === 1 ? undefined : next }] : [];
+    })];
 }
