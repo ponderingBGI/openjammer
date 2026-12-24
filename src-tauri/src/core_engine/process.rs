@@ -175,6 +175,8 @@ impl Engine {
         let mut child = command
             .spawn()
             .map_err(|e| format!("cannot start {}: {e}", spec.oj.display()))?;
+        #[cfg(target_os = "linux")]
+        super::scope::own(child.id());
         #[cfg(windows)]
         let job = super::job::JobObject::create_kill_on_close().filter(|job| job.assign(&child));
 
