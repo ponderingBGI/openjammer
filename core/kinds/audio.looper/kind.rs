@@ -44,6 +44,9 @@ const NEARLY: f64 = 0.02;
 /// there, in beats.
 const SAME_PLACE: f32 = 0.02;
 
+/// How long a `resume` waits for the layers it plays, in seconds.
+const COMING_SECONDS: f32 = 10.0;
+
 const IDLE: u32 = 0;
 const ARMED: u32 = 1;
 const RECORDING: u32 = 2;
@@ -129,6 +132,10 @@ pub struct State {
     keeping: u32,
     /// Frames in which a press only ends the take that has just ended.
     late: u32,
+    /// Frames left in which a `resume` waits for the first layer, and the
+    /// frame the loop would play by now.
+    coming: u32,
+    coming_at: u32,
     /// What the loop gave last, and what is left of the jump from there.
     last: [f32; 2],
     seam: [f32; 2],
@@ -357,6 +364,22 @@ impl State {
         }
     }
 
+    /// Play on from where the loop would be by now, once there is one that
+    /// stands stopped: its layers may still be on their way.
+    fn come_back(&mut self) -> bool {
+        let waits = self.mode == PAUSED && self.waiting != 0;
+        let there = (self.mode == STOPPED || waits) && self.length > 0;
+        if there {
+            (self.mode, self.at) = (PLAYING, self.coming_at % self.length);
+            // It is where it belongs in the song already.
+            (self.away, self.waiting, self.coming) = (0, 0, 0);
+        } else {
+            self.coming -= 1;
+            self.coming_at = self.coming_at.wrapping_add(1);
+        }
+        there
+    }
+
     /// A take has ended by itself, all the way round or at its length.
     fn ended(&mut self, rate: f32) {
         self.late = ((LATE_SECONDS * rate) as u32).min(self.length / 4);
@@ -446,6 +469,7 @@ impl State {
             self.waiting = (core::mem::take(&mut self.pausing) == 0) as u32;
         }
         (self.rolling, self.beaten, self.apart, self.away) = (0, 0, 0, 1);
+        self.coming = 0;
         self.heard() != before
     }
 
@@ -650,7 +674,7 @@ impl State {
                 // The bytes a layer was kept as: it stays as it is.
                 self.of[i] = print;
             } else {
-                self.start_reading(i, &wav, p.sample_rate);
+                self.start_reading(i, &wav, p);
             }
         }
         self.heard() != before
@@ -680,7 +704,8 @@ impl State {
 
     /// Begin to read a file into a place. Alone, it says how long the loop
     /// is; over others it is as long as they are.
-    fn start_reading(&mut self, i: usize, wav: &Wav, rate: f32) {
+    fn start_reading(&mut self, i: usize, wav: &Wav, p: &Ports) {
+        let rate = p.sample_rate;
         if self.mode == OVERDUBBING && self.take as usize == i {
             (self.mode, self.rolling) = (PLAYING, 0);
         }
@@ -701,9 +726,14 @@ impl State {
         if (i + 1) * slot > POOL {
             return;
         }
-        // It can be played from now on, and starts when someone plays it.
+        // It can be played from now on, and starts when someone plays it, or
+        // with the transport.
         if self.mode == IDLE {
             (self.mode, self.at) = (STOPPED, 0);
+            if p.value(IN_WAITS) >= 0.5 {
+                (self.held, self.mode) = (PLAYING, PAUSED);
+                (self.waiting, self.away) = (1, 1);
+            }
         }
         (self.reading, self.read) = (i as u32 + 1, 0);
         (self.lead, self.still, self.longest, self.behind) = (0, 0, 0, 0);
@@ -828,6 +858,8 @@ pub fn process(state: &mut State, p: &Ports) {
         IN_CLEAR, IN_UNDO, IN_DROP, IN_BACK, IN_STOP, IN_PAUSE, IN_PLAY, IN_PRESS, IN_RECORD,
     ];
     let mut next = [0usize; 9];
+    let resumes = p.events(IN_RESUME);
+    let mut next_resume = 0;
     let fall = 1.0 - 1.0 / (FALL_SECONDS * rate).max(1.0);
     let mut next_beat = 0;
     let beats = p.events(IN_BEAT);
@@ -840,6 +872,8 @@ pub fn process(state: &mut State, p: &Ports) {
         for (port, next) in ports.iter().zip(next.iter_mut()) {
             let events = p.events(*port);
             while *next < events.len() && events[*next].frame as usize <= frame {
+                // Whoever plays it now decides what it does.
+                state.coming = 0;
                 // A layer is named by its number, from 1.
                 let named = (events[*next].value() + 0.5) as usize;
                 *next += 1;
@@ -865,6 +899,14 @@ pub fn process(state: &mut State, p: &Ports) {
                 }
                 jumps |= !paused && state.heard() != before;
             }
+        }
+        while next_resume < resumes.len() && resumes[next_resume].frame as usize <= frame {
+            state.coming = (COMING_SECONDS * rate) as u32;
+            state.coming_at = (resumes[next_resume].value().max(0.0) * rate + 0.5) as u32;
+            next_resume += 1;
+        }
+        if state.coming != 0 {
+            jumps |= state.come_back();
         }
         // The number in its bar of the beat that comes here.
         let mut beat = None;
@@ -1031,4 +1073,6 @@ pub fn process(state: &mut State, p: &Ports) {
     p.set(OUT_POSITION, position);
     p.set(OUT_LOOP, seconds);
     p.set(OUT_LEVEL, state.level.min(1.0));
+    let plays = matches!(shown, PLAYING | OVERDUBBING) && state.pausing == 0;
+    p.set(OUT_RESUME, if plays { state.at as f32 / rate } else { -1.0 });
 }

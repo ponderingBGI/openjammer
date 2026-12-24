@@ -92,10 +92,11 @@ const makeViewport = (): SurfaceViewport => ({
     selection: emptySelection(),
 });
 
+/** As close as `pxPerTick`, or as the timeline goes: a bar is 4 px wide at the least, and 4000 at the most. */
+export const asCloseAs = (pxPerTick: number, ticksPerBar: number): number => Math.max(4 / ticksPerBar, Math.min(4000 / ticksPerBar, pxPerTick));
+
 export function zoomAroundPointer(viewport: Pick<SurfaceViewport, 'pxPerTick' | 'leftTick'>, pointerPx: number, factor: number, ticksPerBar: number): Pick<SurfaceViewport, 'pxPerTick' | 'leftTick'> {
-    const min = 4 / ticksPerBar;
-    const max = 4000 / ticksPerBar;
-    const pxPerTick = Math.max(min, Math.min(max, viewport.pxPerTick * factor));
+    const pxPerTick = asCloseAs(viewport.pxPerTick * factor, ticksPerBar);
     const anchorTick = viewport.leftTick + pointerPx / viewport.pxPerTick;
     return { pxPerTick, leftTick: Math.max(0, anchorTick - pointerPx / pxPerTick) };
 }

@@ -145,9 +145,9 @@ export function isNumberInput(port: KindPort): boolean {
 /** Whether a face draws a number as a dial: it has two ends, and is no choice. */
 export const isDial = (port: KindPort): boolean => isNumberInput(port) && !port.choices && port.min !== undefined && port.max !== undefined;
 
-/** The trigger inputs a face offers a button for: event triggers that follow nothing. */
+/** The trigger inputs a face offers a button for: event triggers that follow nothing. `resume` is the engine's, after a crash (`core/docs/kinds.md`). */
 export function triggerInputs(kind: Kind): KindPort[] {
-    return kind.in.filter((port) => port.flow === 'event' && port.type === 'trigger' && !port.from);
+    return kind.in.filter((port) => port.flow === 'event' && port.type === 'trigger' && !port.from && port.name !== 'resume');
 }
 
 /**

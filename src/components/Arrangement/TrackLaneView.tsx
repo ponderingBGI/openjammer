@@ -27,6 +27,7 @@ import { groupsOf, isGroup, membersOf } from '../../song/groups';
 import { GroupLane } from './GroupLane';
 import { TakesView } from './TakesView';
 import { isCovered, picksOf, takesIn } from '../../song/takes';
+import { MarkedPart } from './MarkedPart';
 
 const INK = 'ink';
 /** The least a clip is wide, free of others, to say which take it is. */
@@ -118,7 +119,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const max = drawn.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
     const range = rememberedRange ? growPitchRange(rememberedRange, min, max) : initialPitchRange(min, max);
     const isDrawn = drawn.length > 0;
-    useEffect(() => { if (isDrawn) rememberPitchRange(trackId, range); }, [isDrawn, rememberPitchRange, trackId, range]);
+    // Notes that a hand carries over it are not its own yet.
+    useEffect(() => { if (isDrawn && !useArrangementStore.getState().isGestureOpen()) rememberPitchRange(trackId, range); }, [isDrawn, rememberPitchRange, trackId, range]);
     const layered = track.clips.some((clip) => clip.layerIndex);
     const picks = useMemo(() => picksOf(arrangement, track), [arrangement, track]);
     // What lies whole under other takes is not heard, and is seen where the takes lie open.
@@ -190,7 +192,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                 {ups.map((up, depth) => <span key={up.id ?? up.ref} className="arrangement-track__into" style={{ left: `calc(${depth} * var(--step-in))`, background: trackTint(up) }} />)}
                 {at > 0 && <KeyBed trackRef={track.ref} pitches={pitches} top={4 + top} row={row} height={height - top - below} drums={drums} at={at} held={held} />}
             </TrackHeader>
-            <div className={`arrangement-lane${silent ? ' is-muted' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })}>
+            <div className={`arrangement-lane${silent ? ' is-muted' : ''}`} style={{ height: laneHeight }} role="list" onPointerDownCapture={() => useEditingContextStore.setState({ enteredTrackId: trackId })}>
                 {group && <GroupLane arrangement={arrangement} groupId={trackId} pxPerTick={pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight} folded={folded ?? 0} />}
                 {openSource?.kind === 'midi' && <div role="listitem" className="arrangement-lane__open">
                     <PianoRoll
@@ -225,6 +227,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                 {blank && <EmptyTimeline lane={lane} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} />}
                 {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} pitches={pitches} above={above} below={below} inside={at > 0} sight={sight} share={shares.get(INK)} />}
                 {isRecording && armed && binding && recordStartTick !== null && <RecordGhost node={binding.node} startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={ghostNotes} pitchRange={pitches} above={above} below={below} />}
+                {!blank && !at && (!group || Boolean(folded)) && <MarkedPart arrangement={arrangement} trackId={trackId} pxPerTick={pxPerTick} />}
             </div>
             {takesHeight > 0 && <TakesView arrangement={arrangement} track={track} pxPerTick={pxPerTick} sight={sight} />}
             {visibleAutomation && <AutomationLaneView arrangement={arrangement} track={track} lane={visibleAutomation} pxPerTick={pxPerTick} />}

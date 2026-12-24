@@ -377,6 +377,23 @@ describe('the takes of a looper in the history', () => {
         expect([edits.splice(0), steps()]).toEqual([['unset loop.layer1'], 1]);
     });
 
+    it('has a loop that played last begin with the song when the project is opened, with no step of its own', () => {
+        start(modelOf([`node loop audio.looper layer1=${file(1)}`, 'node t ctl.transport']));
+        // Its file is still on its way: what it did last stands.
+        op('set loop.waits 1');
+        tell({ 'loop.state': '0', 'loop.kept': '0' });
+        tell({ 'loop.state': '6', 'loop.kept': '1', 'loop.loop': '2' });
+        tell({ 'loop.state': '3' });
+        expect(edits).toEqual([]);
+        // Stopped by hand it stays stopped; held with the song it is as it was.
+        tell({ 'loop.state': '5' });
+        expect(edits.splice(0)).toEqual(['unset loop.waits']);
+        tell({ 'loop.state': '3' });
+        tell({ 'loop.state': '6' });
+        expect(edits.splice(0)).toEqual(['set loop.waits 1']);
+        expect(steps()).toBe(0);
+    });
+
     it('names no files in a group that is used twice: both would get them', async () => {
         const session = attach(modelOf(['node a group.2', 'node b group.2', 'node loop audio.looper']));
         await session.readInside('group.2');

@@ -1,7 +1,9 @@
 import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint, MidiSource } from './types';
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
+import { loosened, swung } from './feel';
 import { heardOf, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
+import { replaceInLine } from './lines';
 import { withTakes } from './takes';
 import { sectionSpans } from './sections';
 import { arrangementLengthTicks, sourceDelta, timebase } from './time';
@@ -244,7 +246,7 @@ export function deleteRange(arrangement: Arrangement, fromTick: number, toTick: 
             if (clip.startTick < from) verbs.push({ kind: 'addClip', trackId, clip: { ...partOf(arrangement, clip, clip.startTick, from), id: mint('clip') } });
             if (end > to) verbs.push({ kind: 'addClip', trackId, clip: { ...partOf(arrangement, clip, to, end), id: mint('clip') } });
         }
-        for (const lane of track.automation ?? []) if (lane.id) for (const point of lane.points) if (point.tick >= from && point.tick < to) verbs.push({ kind: 'removeAutomationPoint', laneId: lane.id, tick: point.tick });
+        for (const lane of track.automation ?? []) verbs.push(...replaceInLine(lane, from, to));
     }
     return { verbs };
 }
@@ -287,6 +289,8 @@ interface PasteOptions {
     repeatOffset?: number;
     spacingTick?: number;
     consume?: 'all' | 'clips' | 'notes';
+    /** The tracks are all there are from the first one on: what was taken keeps the tracks between. Else it goes on them one after the other. */
+    spaced?: boolean;
     mint: (prefix: string) => string;
 }
 
@@ -318,29 +322,35 @@ export function pasteCutBuffer(arrangement: Arrangement, buffer: CutBuffer, opti
         if (consume === 'notes') return { verbs, selectedNoteIds };
     }
 
-    const clipBuckets = buffer.buckets.filter((bucket) => bucket.clips.length);
-    const automationBuckets = buffer.buckets.filter((bucket) => bucket.automationPoints.length);
-    let clipIndex = 0;
-    let automationIndex = 0;
-    targets.forEach((target) => {
+    const first = options.atTick + repeatOffset;
+    const behind = first + times * duration;
+    const starts = Array.from({ length: times }, (_, nth) => first + nth * duration);
+    const trackAt = (below: number, nth: number) => targets[options.spaced ? below : nth];
+    // A stretch of time comes with its silence: what is there makes room, of a line of a dial as much as is put.
+    if (buffer.stretch) {
+        const under = buffer.stretch.below.flatMap((below, nth) => trackAt(below, nth)?.id ?? []);
+        verbs.push(...deleteRange(arrangement, first, behind, under, options.mint).verbs.filter(({ kind }) => kind === 'removeClip' || kind === 'addClip'));
+    }
+    buffer.buckets.forEach((bucket, at) => {
+        const target = trackAt(bucket.below, buffer.stretch?.below.indexOf(bucket.below) ?? at);
+        if (!target) return;
         const trackId = target.id ?? target.ref;
-        const clipBucket = clipBuckets[clipIndex];
-        if (consume !== 'notes' && clipBucket) for (let iteration = 0; iteration < times; iteration++) for (const item of clipBucket.clips) {
+        for (const start of starts) for (const { offsetTick, ...clip } of bucket.clips) {
             const id = options.mint('clip');
-            const { offsetTick, ...clip } = item;
-            verbs.push({ kind: 'addClip', trackId, clip: { ...structuredClone(clip), id, startTick: options.atTick + repeatOffset + iteration * duration + offsetTick } });
+            verbs.push({ kind: 'addClip', trackId, clip: { ...structuredClone(clip), id, startTick: start + offsetTick } });
             selectedClipIds.push(id);
         }
-        if (clipBucket && consume !== 'notes') clipIndex++;
         if (consume === 'clips') return;
-        const lanes = target.automation ?? [];
-        const automationBucket = lanes.length ? automationBuckets[automationIndex] : undefined;
-        automationBucket?.automationPoints.forEach((point, pointIndex) => {
-            const lane = lanes[pointIndex] ?? lanes[0];
-            if (!lane?.id) return;
-            for (let iteration = 0; iteration < times; iteration++) verbs.push({ kind: 'setAutomationPoint', laneId: lane.id, point: { tick: options.atTick + repeatOffset + iteration * duration + point.offsetTick, value: point.value } });
-        });
-        if (automationBucket) automationIndex++;
+        // Each line's own points: on another track, for the line that stands in the same place.
+        const lines = target.automation ?? [];
+        for (const sourceLaneId of new Set(bucket.automationPoints.map((point) => point.sourceLaneId))) {
+            const points = bucket.automationPoints.filter((point) => point.sourceLaneId === sourceLaneId);
+            const line = lines.find(({ id }) => id === sourceLaneId) ?? (trackId === bucket.sourceTrackId ? undefined : lines[points[0]!.line]);
+            if (!line?.id) continue;
+            const put = starts.flatMap((start) => points.map(({ offsetTick, value }) => ({ tick: start + offsetTick, value })));
+            if (buffer.stretch) verbs.push(...replaceInLine(line, first, behind, put));
+            else verbs.push(...put.map((point): Verb => ({ kind: 'setAutomationPoint', laneId: line.id!, point })));
+        }
     });
     return { verbs, selectedClipIds, selectedNoteIds };
 }
@@ -459,8 +469,8 @@ export function nudge(arrangement: Arrangement, clipIds: readonly string[], amou
     return moveClips(arrangement, clipIds, amount * direction);
 }
 
-/** Marks, sections and the loop belong to the whole song: they go along when all that sounds in it does. A song beside it is no part of it. */
-const wholeSong = (arrangement: Arrangement, trackIds: readonly string[]) => arrangement.tracks.every((track) => track.aside || !(track.clips.length || track.automation?.length) || trackIds.includes(track.id!));
+/** Whether `trackIds` are all that sounds in the song. Marks, sections and the loop belong to the whole of it: they go along when all of it does. A song beside it is no part of it. */
+export const wholeSong = (arrangement: Arrangement, trackIds: readonly string[]) => arrangement.tracks.every((track) => track.aside || !(track.clips.length || track.automation?.length) || trackIds.includes(track.id!));
 
 /** The tracks time goes through when all of the song is meant. A finished song beside it, to compare with, stays where it is. */
 export const songTracks = (arrangement: Arrangement): string[] => arrangement.tracks.filter((track) => !track.aside).map((track) => track.id ?? track.ref);
@@ -973,18 +983,21 @@ function quantizeCandidate(tick: number, grid: number, offset: number, swing: nu
     return Math.abs(tick - previous) < Math.abs(tick - current) ? previous : current;
 }
 
-/** A swing of three: the first of a pair is twice as long as the second. */
-export const SWING_OF_THREE = 100;
+/** Every second step late, by how much of two steps the first takes. `position` is where the notes' own ticks begin in the song, whose beats these are. */
+export function swingNotes(arrangement: Arrangement, noteIds: readonly string[], { step, share, position }: { step: number; share: number; position: number }): OpResult {
+    const at = (tick: number) => swung(tick + position, step, share) - position;
+    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    return { verbs: takePlace(arrangement, found.flatMap(({ note }): Verb[] => {
+        const [tick, durTick] = [at(note.tick), at(note.tick + note.durTick) - at(note.tick)];
+        return tick === note.tick && durTick === note.durTick ? [] : [{ kind: 'editNote', noteId: note.id!, patch: { tick, durTick: Math.max(1, durTick) } }];
+    })) };
+}
 
-/**
- * What swings in notes at these places of the song: eighths, or sixteenths where they are played.
- * It is the one they lie closest to, straight or swung already, so asking twice changes nothing.
- */
-export function swingGrid(ticks: readonly number[], ticksPerBeat: number): number {
-    const off = (grid: number) => Math.min(...[0, SWING_OF_THREE].map((swing) =>
-        ticks.reduce((sum, tick) => sum + Math.abs(quantizeCandidate(tick, grid, 0, swing) - tick), 0))) / grid;
-    const [eighth, sixteenth] = [ticksPerBeat / 2, ticksPerBeat / 4];
-    return off(sixteenth) < off(eighth) ? sixteenth : eighth;
+/** Notes as a hand plays them (`loosened`). `position` is where the notes' own ticks begin in the song, `from` where they are first heard there. */
+export function loosenNotes(arrangement: Arrangement, noteIds: readonly string[], { position, from, ticks, hard }: { position: number; from: number; ticks: number; hard: number }): OpResult {
+    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    const played = loosened(found.map(({ note }) => ({ id: note.id!, at: note.tick + position, durTick: note.durTick, pitch: note.pitch, vel: note.vel })), { ticks, hard, from });
+    return { verbs: takePlace(arrangement, played.map(({ id, at, durTick, vel }): Verb => ({ kind: 'editNote', noteId: id, patch: { tick: Math.max(0, at - position), durTick, vel } }))) };
 }
 
 /** BC-37, re-derived from Ardour: length uses fully quantized edges, never strength. */

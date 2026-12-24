@@ -8,7 +8,7 @@
 
 import type { ChosenInSong } from '../../song/chosen';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
-import { swung, wander } from '../../song/feel';
+import { loosened, swung } from '../../song/feel';
 import { barStart, barToTick, type Timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import type { Verb } from '../../song/verbs';
@@ -106,7 +106,7 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
             continue;
         }
         /** As it is played afterwards, at its place in the song. */
-        const after = notes.map(({ note, at }) => {
+        const placed = notes.map(({ note, at }) => {
             const straight = grid ? Math.round(Math.round((at + by) / grid) * grid) : at + by;
             // A length that swing had stretched is a whole step again before it swings anew.
             const steps = grid ? Math.round(note.durTick / grid) * grid : 0;
@@ -114,24 +114,17 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
             const [from, end] = [swings(straight), swings(straight + long)];
             const hard = !vel ? note.vel : 'set' in vel ? vel.set : (note.vel ?? 96) + vel.by;
             return {
-                note: timed ? { ...note, durTick: end - from } : note,
-                // Never before its clip, where it would not be heard.
-                at: loose ? Math.max(from + Math.round(wander(from, note.pitch, 0) * drift), Math.min(from, clip.startTick + by)) : from,
+                note,
+                at: from,
+                durTick: timed ? end - from : note.durTick,
                 pitch: note.pitch + semitones,
-                vel: hard === undefined && !loose ? hard : Math.max(1, Math.min(127, Math.round((hard ?? 96) + wander(from, note.pitch, 1) * Math.min(loose, 30)))),
+                vel: hard === undefined ? hard : Math.max(1, Math.min(127, Math.round(hard))),
             };
         });
-        // What comes early cuts off the same key before it, and never runs into it.
-        if (loose) {
-            const next = new Map<number, number>();
-            for (const one of [...after].sort((a, b) => b.at - a.at)) {
-                one.note.durTick = Math.max(1, Math.min(one.note.durTick, (next.get(one.pitch) ?? Infinity) - one.at));
-                next.set(one.pitch, one.at);
-            }
-        }
+        const after = loose ? loosened(placed, { ticks: drift, hard: Math.min(loose, 30), from: clip.startTick + by }) : placed;
         if (!whole && to) {
             if (!copy) plan.verbs.push(...notes.map(({ note }): Verb => ({ kind: 'removeNote', noteId: note.id! })));
-            plan.written.push({ track, notes: after.map(({ note, at, pitch, vel: hard }) => ({ tick: Math.max(0, at), durTick: note.durTick, pitch, vel: hard })) });
+            plan.written.push({ track, notes: after.map(({ at, durTick, pitch, vel: hard }) => ({ tick: Math.max(0, at), durTick, pitch, vel: hard })) });
             continue;
         }
         const startTick = Math.max(0, clip.startTick + by);
@@ -139,7 +132,7 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
         // A clip that others play the notes of gets notes of its own, or theirs would change with it.
         if (whole && source?.kind === 'midi' && (copy || (played && shared))) {
             const sourceId = mint('src:midi');
-            const own = after.map(({ note, at, pitch, vel: hard }) => ({ ...note, id: mint('note'), tick: Math.max(0, at - startTick), pitch, vel: hard }));
+            const own = after.map(({ note, at, durTick, pitch, vel: hard }) => ({ ...note, id: mint('note'), tick: Math.max(0, at - startTick), durTick, pitch, vel: hard }));
             if (!copy) plan.verbs.push({ kind: 'removeClip', clipId: clip.id! });
             plan.verbs.push({
                 kind: 'compound',
@@ -156,7 +149,7 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
         }
         if (played) {
             const moved = { ...clip, startTick };
-            plan.verbs.push(...after.map(({ note, at, pitch, vel: hard }): Verb => ({ kind: 'editNote', noteId: note.id!, patch: { tick: Math.max(0, tickInSource(moved, at)), pitch, ...(hard === undefined ? {} : { vel: hard }), ...(timed ? { durTick: note.durTick } : {}) } })));
+            plan.verbs.push(...after.map(({ note, at, durTick, pitch, vel: hard }): Verb => ({ kind: 'editNote', noteId: note.id!, patch: { tick: Math.max(0, tickInSource(moved, at)), pitch, ...(hard === undefined ? {} : { vel: hard }), ...(timed ? { durTick } : {}) } })));
         }
         if (whole && by) plan.verbs.push({ kind: 'moveClip', clipId: clip.id!, startTick });
     }

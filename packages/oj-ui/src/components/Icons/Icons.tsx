@@ -249,6 +249,31 @@ export function IconEraser(props: IconProps) {
 }
 
 /** Scissors — cutting. */
+/** Round and round. */
+export function IconLoop(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="m17 2 4 4-4 4" />
+            <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+            <path d="m7 22-4-4 4-4" />
+            <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+        </Icon>
+    );
+}
+
+/** Both sides come together where something was. */
+export function IconFold(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M12 3v18" />
+            <path d="M2 12h6" />
+            <path d="m5 9 3 3-3 3" />
+            <path d="M22 12h-6" />
+            <path d="m19 9-3 3 3 3" />
+        </Icon>
+    );
+}
+
 export function IconScissors(props: IconProps) {
     return (
         <Icon {...props}>

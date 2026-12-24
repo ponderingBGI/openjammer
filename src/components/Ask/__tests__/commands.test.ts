@@ -5,9 +5,11 @@ import { buildMenuCtx, buildPaletteCtx } from '../../../store/actionContext';
 import { _resetForTests, register, registerAll } from '../../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
-import { projectCommands } from '../useCommandSources';
+import { buildAppCommands, projectCommands } from '../useCommandSources';
 import { songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
+import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
+import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
@@ -138,6 +140,22 @@ describe('the commands that fit', () => {
         expect(commandNamed('0/4', ctx)).toBeUndefined();
     });
 
+    it('go back to the start of the song, and turn the click on or off, by either word', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        expect(commandNamed('from the top', ctx)).toBeUndefined();
+        const { getState } = useArrangementStore;
+        getState().setArrangement(structuredClone(SONG));
+        getState().seek(1920);
+        for (const words of ['rewind', 'go to the start']) expect(commandNamed(words, ctx)?.title).toBe('Go to the start');
+        commandNamed('rewind', ctx)!.run(ctx);
+        expect(getState().playheadTick).toBe(0);
+        for (const words of ['from the top', 'start over', 'play from the start']) expect(commandNamed(words, ctx)?.title).toBe('Play from the start');
+        expect(commandNamed('metronome off', ctx)).toBeUndefined();
+        for (const words of ['metronome on', 'click off', 'metronome', 'metronome']) commandNamed(words, ctx)!.run(ctx);
+        expect(getState().clickEnabled).toBe(false);
+    });
+
     it('silence a track, or play it alone, by its name', () => {
         const tracks = () => useArrangementStore.getState().arrangement!.tracks;
         useArrangementStore.getState().setArrangement(structuredClone(SONG));
@@ -193,6 +211,20 @@ describe('the commands that fit', () => {
         useTrackLaneViewStore.getState().enterClip('bass', 'line-1');
         commandNamed('down an octave', buildPaletteCtx())!.run(buildPaletteCtx());
         expect(pitches().filter((pitch, i) => pitch === before[i]!)).toHaveLength(1);
+    });
+
+    it('play the notes of the song as a hand does: near their places, none before its clip, in one step', () => {
+        registerAll(songCommands());
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const notes = () => (useArrangementStore.getState().arrangement!.sources!.line as unknown as { notes: Array<{ tick: number; vel?: number }> }).notes;
+        const [before, steps] = [notes(), useHistoryStore.getState().entries.length];
+        commandNamed('humanize', buildPaletteCtx())!.run(buildPaletteCtx());
+        const off = notes().map(({ tick }, i) => tick - before[i]!.tick);
+        expect(notes()).not.toEqual(before);
+        // 15 ms at 120 beats a minute, of 960 ticks each.
+        expect(Math.max(...off.map(Math.abs))).toBeLessThanOrEqual((0.03 * SONG.ppq!));
+        expect(Math.min(...notes().map(({ tick }) => tick))).toBeGreaterThanOrEqual(0);
+        expect(useHistoryStore.getState().entries).toHaveLength(steps + 1);
     });
 
     it('make the notes of the song swing, and leave them there when asked twice', () => {
@@ -308,5 +340,47 @@ describe('the commands that fit', () => {
         const said = (words: string) => commandNamed(words, buildPaletteCtx())?.title;
         expect(['Undo.', 'undo', 'Add reverb!', 'Reverb'].map(said)).toEqual(['Undo', 'Undo', 'Add Reverb', 'Add Reverb']);
         expect(['Rev', 'Undo the reverb.', 'Room.', ''].map(said)).toEqual([undefined, undefined, undefined, undefined]);
+    });
+});
+
+describe('a name with one slip of the finger', () => {
+    it('still finds it, with a letter too many, too few or wrong, or two the wrong way round', () => {
+        for (const words of ['revreb', 'reverbb', 'revrb', 'reverv', 'the revreb']) expect([words, fitting(words)]).toEqual([words, [['Add Reverb', true]]]);
+        add('epiano', 'Add Electric piano');
+        expect(fitting('electric paino')).toEqual([['Add Electric piano', true]]);
+    });
+
+    it('is not seen in a short word, behind another first letter, in a sentence, or in what fits already', () => {
+        add('cello', 'Add Cello');
+        add('gain', 'Add Gain');
+        for (const words of ['hello', 'gian', 'make the revreb longer', 'rvreeb']) expect([words, fitting(words)]).toEqual([words, []]);
+        expect(fitting('recorde')).toEqual([['Add Recorder', true]]);
+    });
+});
+
+describe('the parts of the app, by the names people have for them', () => {
+    const meant = (words: string) => commandNamed(words, buildPaletteCtx())?.title;
+    const pick = (words: string) => pickCommand(commandNamed(words, buildPaletteCtx())!, buildPaletteCtx(), words);
+    beforeEach(() => { registerAll(buildAppCommands()); });
+
+    it('the library is where the sounds are', () => {
+        for (const words of ['library', 'sounds', 'samples', 'my sounds', 'browser']) expect([words, meant(words)]).toEqual([words, 'Library']);
+        useCoreLibraryPanel.setState({ open: false });
+        pick('library');
+        expect(useCoreLibraryPanel.getState().open).toBe(true);
+    });
+
+    it('a keyboard is the card to play on, not the page of its shortcuts', () => {
+        add('keys', 'Add Keys', { aka: ['keyboard'] });
+        expect(meant('keyboard')).toBe('Add Keys');
+    });
+
+    it('a page of the settings opens on that page', () => {
+        const pages: unknown[] = [];
+        const heard = (event: Event) => pages.push((event as CustomEvent).detail);
+        window.addEventListener('openjammer:toggle-settings', heard);
+        for (const words of ['settings', 'audio settings', 'keyboard shortcuts', 'updates']) pick(words);
+        window.removeEventListener('openjammer:toggle-settings', heard);
+        expect(pages).toEqual(['appearance', 'audio', 'keybindings', 'updates']);
     });
 });

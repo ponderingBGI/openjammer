@@ -117,6 +117,8 @@ export {
     IconClose,
     IconDuplicate,
     IconGroup,
+    IconFold,
+    IconLoop,
     IconInside,
     IconKnob,
     IconRestart,

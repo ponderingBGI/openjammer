@@ -57,6 +57,20 @@ describe('stepping back', () => {
         expect(canvasInSight()!.right).toBeGreaterThan(3000);
     });
 
+    it('shows what was made beside a view that is full and as far away as can be read', () => {
+        const nodes = [0, 450, 900, 1350, 1800].map((y, i) => ({ id: `n${i}`, type: 'core', kind: 'audio.gain', position: { x: 300, y }, parentId: null, data: {}, ports: [] }));
+        useGraphStore.setState({ nodes: new Map(nodes.map((node) => [node.id, node])) } as never);
+        useCanvasStore.setState({ zoom: 0.4, pan: { x: 0, y: 30 } });
+        const above = { x: 300, y: -320, width: 260, height: 200 };
+        expect(inView(above)).toBe(false);
+        stepBackFor(above);
+        expect(canvas().zoom).toBeCloseTo(0.4);
+        expect(inView(above)).toBe(true);
+        const below = { x: 300, y: 2250, width: 260, height: 200 };
+        stepBackFor(below);
+        expect(inView(below)).toBe(true);
+    });
+
     it('shows the beginning of what is far larger than the screen, below the cards that were in view', () => {
         const card = put(100, 60);
         const made = { x: 0, y: 700, width: 1500, height: 6000 };

@@ -25,7 +25,7 @@ type Door = typeof import('../src/ai/door');
 type Bridged = Window & { __openjammerE2E: { door(): Promise<Door> } };
 
 const doorState = (page: Page) => page.evaluate(async () => (await (window as unknown as Bridged).__openjammerE2E.door()).useDoor.getState());
-const says = (page: Page, text: string) => page.locator('.ask').getByRole('status').filter({ hasText: text });
+const says = (page: Page, text: string) => page.locator('.ask, .ask-corner').getByRole('status').filter({ hasText: text });
 const node = (page: Page, id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
 
 let dir: string;

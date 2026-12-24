@@ -20,6 +20,8 @@ import { compare, useMaster } from '../../core/compare';
 import { PlayheadLayer } from './PlayheadLayer';
 import { useTimelineView } from './useTimelineView';
 import { useTimelineRing } from './useTimelineRing';
+import { SongStrip } from './SongStrip';
+import { holdMarked } from './holdMarked';
 import { ABOVE_OPEN, useClipFlight } from './useClipFlight';
 import { addMarker, createClip, loopRangeForEdge, nudge } from '../../song/ops';
 import { useHistoryStore } from '../../store/historyStore';
@@ -34,6 +36,7 @@ import { cardsOfTrack, waitingLanes } from './cardLanes';
 import { chosenInSongAt } from '../../song/chosen';
 import { keepLatest, phraseLies, playedOn, useInk } from '../../song/ink';
 import { playSong } from '../../song/playInk';
+import { pointAt, pointBack } from '../../song/pointed';
 import { useShallow } from 'zustand/react/shallow';
 import { HINTS } from '../../hints';
 import './ArrangementSurface.css';
@@ -47,7 +50,7 @@ import { announce } from '../../a11y/announce';
 import { takeRows } from '../../song/takes';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
-import { copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, hearTake, loopFromSelection, makeRoom, muteSelection, nameChosenTime, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
+import { chooseAll, copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, hearTake, loopFromSelection, makeRoom, muteSelection, nameChosenTime, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
 import { virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
@@ -70,6 +73,7 @@ function clipInBar(song: Arrangement, trackId: string, tick: number, ticksPerBar
     const made = createClip(song, trackId, from, to - from, store.mintId);
     store.apply(made.verbs);
     useEditingContextStore.getState().setSelection('arrangement', { clipIds: made.selectedClipIds ?? [] });
+    pointAt(from);
     if (made.selectedClipIds?.[0]) useTrackLaneViewStore.getState().enterClip(trackId, made.selectedClipIds[0], tick);
 }
 
@@ -137,17 +141,26 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const lengthTicks = arrangementLengthTicks(arrangement);
     const sections = (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch');
     const ruler = rulerHeight(sections);
-    const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
+    const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
     // Ref'd for the key bindings, which are registered once and not on every zoom.
     const isBlank = song === null;
-    const fitAll = () => fit(arrangement.tracks.some((track) => track.clips.length) ? lengthTicks : FIRST_BARS * tb.ticksPerBar);
     /** All of what came out of a loop is in sight, wherever the hand that pulled it had the view, and stays with what plays. */
     const onUnrolled = useCallback((from: number, to: number) => {
         useEditingContextStore.setState({ followPlayhead: true });
         seeAll(from, to);
     }, [seeAll]);
+    const empty = !arrangement.tracks.some((track) => track.clips.length);
+    const fitAll = () => fit(empty ? FIRST_BARS * tb.ticksPerBar : lengthTicks);
     const live = useRef({ field, fitAll, glideTo, zoomStep, bringIntoSight });
     useEffect(() => { live.current = { field, fitAll, glideTo, zoomStep, bringIntoSight }; });
+    // A song that comes in, or is opened, is seen from its first bar to its last.
+    const wasEmpty = useRef(empty);
+    useEffect(() => {
+        // Closed, the timeline has no width: it is seen once it opens.
+        if (field <= 1) return;
+        if (wasEmpty.current && !empty && !useArrangementStore.getState().isPlaying) seeAll(0, lengthTicks);
+        wasEmpty.current = empty;
+    }, [empty, field, lengthTicks, seeAll]);
     useEffect(() => {
         if (isBlank) useEditingContextStore.getState().setViewport('arrangement', { leftTick: 0, pxPerTick: field / (FIRST_BARS * tb.ticksPerBar) });
     }, [isBlank, field, tb.ticksPerBar]);
@@ -210,7 +223,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             { actionId: 'arrangement.follow', inherit: true, defaultBinding: { key: 'f' }, run: () => { useEditingContextStore.setState({ followPlayhead: true }); return true; } },
             { actionId: 'arrangement.home', inherit: true, fromCanvas: true, defaultBinding: { key: 'Home' }, run: () => { useArrangementStore.getState().seek(0); live.current.bringIntoSight([[0, 0]]); return true; } },
             { actionId: 'arrangement.end', inherit: true, fromCanvas: true, defaultBinding: { key: 'End' }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) { const end = arrangementLengthTicks(arr); useArrangementStore.getState().seek(end); live.current.bringIntoSight([[end, end]]); } return true; } },
-            { actionId: 'arrangement.selectAll', defaultBinding: { key: 'a', ctrl: true }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) useEditingContextStore.getState().setSelection('arrangement', { clipIds: arr.tracks.flatMap((track) => track.clips.map((clip) => clip.id).filter((id): id is string => Boolean(id))) }); return true; } },
+            { actionId: 'arrangement.selectAll', defaultBinding: { key: 'a', ctrl: true }, run: chooseAll },
             { actionId: 'arrangement.loop', inherit: true, fromCanvas: true, defaultBinding: { key: 'l' }, run: (event: KeyboardEvent) => loopFromSelection(event.timeStamp || undefined) || true },
             ...([['arrangement.loopIn', 'i', 'in'], ['arrangement.loopOut', 'o', 'out']] as const).map(([actionId, key, edge]) => ({ actionId, inherit: true, fromCanvas: true, defaultBinding: { key }, run: () => {
                 const store = useArrangementStore.getState();
@@ -317,7 +330,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             <TimelineNotices />
             <div className="arrangement-header-resize" role="separator" aria-orientation="vertical" aria-label="Resize track headers" tabIndex={0} style={{ left: headerWidth }} onPointerDown={(event) => { if (event.button !== 0) return; const startX = event.clientX; const before = headerWidth; const cleanup = ownPointerGesture(event.pointerId, { move(move) { useTrackLaneViewStore.getState().setHeaderWidth(before + move.clientX - startX); }, commit() { cleanup(); }, abort() { useTrackLaneViewStore.getState().setHeaderWidth(before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />
             <div
-                className="arrangement-scroll"
+                className="arrangement-scroll" id="arrangement-field"
                 ref={scrollRef}
                 onScroll={onScroll}
                 {...sounds.hands}
@@ -331,14 +344,16 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         const trackId = under?.closest('.arrangement-clip, .piano-roll') ? undefined : under?.closest('.arrangement-lane')?.closest<HTMLElement>('[data-track-id]')?.dataset.trackId;
                         // The first press of the two may have left a clip, whose lane is still closing.
                         if (!song || !trackId || Object.keys(openClips).length) return;
-                        if (isGroup(song.tracks, trackId)) return fold(trackId);
+                        if (isGroup(song.tracks, trackId)) { pointBack(); return fold(trackId); }
                         if (hearsOthers(song.tracks, trackId)) return;
                         clipInBar(song, trackId, (event.clientX - event.currentTarget.getBoundingClientRect().left - headerWidth) / viewport.pxPerTick, tb.ticksPerBar);
                     }}
                     onPointerDown={(event) => {
                         useEditingContextStore.setState({ followPlayhead: false });
                         // The lane's own ground, and nothing else: a clip and the notes in an open one have hands of their own.
-                        if (event.button !== 0 || !(event.target as HTMLElement).closest('.arrangement-lane') || (event.target as HTMLElement).closest('.arrangement-clip, .piano-roll')) return;
+                        // But for the upper part of a clip: a hand there marks time, as it does beside it.
+                        const time = (event.target as HTMLElement).closest('.arrangement-clip__time')?.closest<HTMLElement>('[data-clip-id]');
+                        if (event.button !== 0 || !(event.target as HTMLElement).closest('.arrangement-lane') || (!time && (event.target as HTMLElement).closest('.arrangement-clip, .piano-roll'))) return;
                         if (inside) return useTrackLaneViewStore.getState().leaveClip();
                         const paper = event.currentTarget;
                         /** Where a hand is on the paper, however far it has gone along since the press. */
@@ -351,7 +366,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         const trackId = lane.closest<HTMLElement>('[data-track-id]')?.dataset.trackId ?? '';
                         const context = useEditingContextStore.getState();
                         const step = gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, viewport.pxPerTick);
-                        const anchors = arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])]));
+                        const { timeRange: before, clipIds: had } = context.viewports.arrangement.selection;
+                        const anchors = arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])])).concat(before ? [before.fromTick, before.toTick] : []);
                         /** Where a stretch ends: snapped, but where the hand is when snapping would shut it on its own start. */
                         const tickAt = (x: number, start?: number) => {
                             const rawTick = Math.max(0, (x - headerWidth) / viewport.pxPerTick);
@@ -369,7 +385,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                                 commit: (native) => { show(placeOf(native)); finish(true); },
                                 abort: () => finish(false),
                             }, 'arrangement', scrollAtEdge(event, 'xy'));
-                            try { paper.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
+                            try { (time ?? paper).setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
                         };
                         if (context.viewports.arrangement.tool === 'draw') {
                             if (event.detail > 1 || hearsOthers(arrangement.tracks, trackId)) return;
@@ -392,15 +408,33 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             });
                             return;
                         }
+                        const marked = (event.target as HTMLElement).closest('.arrangement-marked');
+                        if (marked && before && !event.shiftKey) {
+                            const under = document.elementsFromPoint(event.clientX, event.clientY).flatMap((one) => one.closest<HTMLElement>('[data-clip-id]')?.dataset.clipId ?? [])[0];
+                            return holdMarked({
+                                song: arrangement, marked: before, end: (event.target as HTMLElement).dataset.end as 'start' | 'end' | undefined, copy: event.altKey, from, tickAt, drag,
+                                xOf: (at) => headerWidth + at * viewport.pxPerTick,
+                                trackAt: (y) => trackIds.find((_, at) => shown[at]! > 0 && y >= ruler + offsets[at]! && y < ruler + offsets[at + 1]!),
+                                press: () => {
+                                    if (under) context.setSelection('arrangement', { clipIds: [under] }); else context.clearSelection('arrangement');
+                                    pointAt(tick);
+                                },
+                            });
+                        }
                         const primary = event.ctrlKey || event.metaKey;
                         const extend = event.shiftKey && !primary && !event.altKey;
-                        const { timeRange: before, clipIds: had } = context.viewports.arrangement.selection;
                         const lanesIn = (box: { y: number; height: number }) => tracksOfLanes(arrangement.tracks, trackIds.filter((_, at) => shown[at]! > 0 && ruler + offsets[at]! < box.y + box.height + 1 && ruler + offsets[at + 1]! > box.y - 1));
                         context.beginSelectionOp('arrangement');
+                        /** Pressed, and no more: the clip is chosen, as by a press lower down, or nothing is. */
+                        const press = () => {
+                            const id = time?.dataset.clipId;
+                            if (id) context.setSelection('arrangement', { clipIds: had.includes(id) ? had : [id] }); else context.clearSelection('arrangement');
+                        };
+                        if (time && !extend) press();
                         drag((at) => {
                             const box = boxBetween(from, at);
                             const dragged = Math.hypot(box.width, box.height) >= POINTER_DRAG_THRESHOLD_PX;
-                            if (!dragged && !extend) return context.clearSelection('arrangement');
+                            if (!dragged && !extend) return press();
                             const lanes = lanesIn(box);
                             if (event.altKey) {
                                 // With Alt, the clips under a frame.
@@ -416,7 +450,9 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             if (toTick > fromTick) context.setSelection('arrangement', { timeRange: { fromTick, toTick, trackIds: [...new Set([...(extend && before ? before.trackIds : []), ...lanes])] } });
                         }, (kept) => {
                             setMarquee(null);
-                            if (kept) context.commitSelectionOp('arrangement'); else context.abortSelectionOp('arrangement');
+                            if (!kept) return context.abortSelectionOp('arrangement');
+                            context.commitSelectionOp('arrangement');
+                            if (!event.altKey) pointAt(useEditingContextStore.getState().viewports.arrangement.selection.timeRange?.fromTick ?? tick);
                         });
                     }}
                 >
@@ -468,6 +504,10 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                 </div>
             </div>
             {master !== undefined && <MasterLane master={master} pxPerTick={viewport.pxPerTick} scrollLeft={view.left} scrollRef={scrollRef} width={field} headerWidth={headerWidth} ppq={tb.ppq} />}
+            {song && <SongStrip
+                arrangement={arrangement} lengthTicks={lengthTicks} field={field} left={headerWidth} view={viewport} goTo={glideTo} showNow={showNow}
+                shown={hasClips && (viewport.leftTick > 0.5 || (lengthTicks - viewport.leftTick) * viewport.pxPerTick > field + 1)}
+            />}
             {ring}
         </div>
     );

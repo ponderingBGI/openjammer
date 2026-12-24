@@ -76,13 +76,53 @@
     scrollbar-width: auto;
     background: var(--timeline-bg);
 }
-.arrangement-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+.arrangement-scroll::-webkit-scrollbar { width: 10px; height: 0; }
 .arrangement-scroll::-webkit-scrollbar-track { background: transparent; }
 .arrangement-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 .arrangement-scroll::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: var(--radius-pill); background: transparent; background-clip: padding-box; transition: background-color 90ms linear; }
 .arrangement-scroll.is-scrolling { scrollbar-color: color-mix(in oklab, var(--text-primary) 22%, transparent) transparent; }
 .arrangement-scroll.is-scrolling::-webkit-scrollbar-thumb { background-color: color-mix(in oklab, var(--text-primary) 22%, transparent); }
 .arrangement-timeline-content { position: relative; }
+
+/*
+ * The whole song, where the scrollbar would be along the bottom (`SongStrip.tsx`):
+ * a line of clips, tall enough to read under the hand. What the frame leaves out is paler.
+ */
+.song-strip {
+    position: absolute;
+    z-index: 20;
+    bottom: 0;
+    height: 14px;
+    overflow: clip;
+    border-top: 1px solid var(--timeline-lane-divider);
+    background: var(--timeline-chrome-bg);
+    cursor: grab;
+    opacity: 0;
+    pointer-events: none;
+    touch-action: none;
+    transition: height var(--motion-spring), opacity var(--motion-fast);
+}
+.song-strip.is-shown { opacity: 1; pointer-events: auto; }
+.song-strip:is(:hover, .is-held) { height: 46px; }
+.song-strip.is-held { cursor: grabbing; }
+.song-strip__clips { position: absolute; inset: 2px 0; width: 100%; height: calc(100% - 4px); }
+.song-strip__frame {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    box-sizing: border-box;
+    border: 1.5px solid var(--text-secondary);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 0 0 100vw color-mix(in oklab, var(--timeline-chrome-bg) 62%, transparent);
+}
+.song-strip__frame::before,
+.song-strip__frame::after { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; content: ''; }
+.song-strip__frame::before { left: 0; }
+.song-strip__frame::after { right: 0; }
+.song-strip__playhead { position: absolute; z-index: 1; top: 0; bottom: 0; left: -0.75px; width: 1.5px; background: var(--text-primary); pointer-events: none; }
+.song-strip__playhead.is-rolling { background: var(--timeline-playhead); }
+@media (pointer: coarse) { .song-strip.is-shown { height: 30px; } }
 
 /* ── The field overlay pane ──────────────────────────────────────────────────
  *
@@ -713,6 +753,17 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-take__heard { box-sizing: border-box; border: 1.5px solid var(--track-tint); border-radius: var(--radius-sm); }
 
 /*
+ * Above the line of a clip that plays at 0 dB the hand marks a stretch of time,
+ * below it the hand takes the clip. A hairline stands where the stretch would begin.
+ */
+.arrangement-clip__time { --at: -2px; position: absolute; z-index: 2; right: 0; left: 0; overflow: clip; cursor: text; }
+.arrangement-clip__time::after { position: absolute; top: 0; bottom: 0; left: var(--at); width: 1px; background: var(--timeline-selection); opacity: 0; transition: opacity var(--motion-fast); content: ''; }
+.arrangement-clip__time:hover::after { opacity: 1; }
+.arrangement-clip:is(.is-dragging, .is-trimming, .is-levelling) > .arrangement-clip__time,
+.arrangement-surface:not([data-tool="select"]) .arrangement-clip__time { visibility: hidden; }
+@media (pointer: coarse) { .arrangement-clip__time { display: none; } }
+
+/*
  * How loud a clip is: a line across it, always there, higher the louder. Under
  * the hand it is clear, has a grip in its middle and says the level; pulled up
  * or down it goes along, pulled sideways it is the clip that moves.
@@ -743,6 +794,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * ceiling holds down, hanging from the top. The line across is a clip's.
  */
 .arrangement-master { position: relative; z-index: 11; flex: none; display: flex; height: 56px; border-top: 1px solid var(--border-strong); background: var(--timeline-chrome-bg); }
+/* The whole song lies at the foot of the tracks, and the master under both. */
+.arrangement-master ~ .song-strip { bottom: 56px; }
 .arrangement-master__head { flex: none; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 0 8px 0 18px; border: 0; border-right: 1px solid var(--border-subtle); background: transparent; color: var(--text-primary); font: 600 var(--text-md)/20px var(--font-sans); text-align: left; }
 .arrangement-master__head > output { color: var(--text-secondary); font: 500 var(--text-xs)/16px var(--font-mono); font-variant-numeric: tabular-nums; }
 .arrangement-master__head:hover,
@@ -830,6 +883,16 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     will-change: transform;
 }
 .arrangement-playhead.is-rolling { width: 2px; background: var(--timeline-playhead); }
+/* Where Stop goes back to, while the song plays somewhere else. */
+.arrangement-origin {
+    position: absolute;
+    z-index: 8;
+    top: var(--arrangement-ruler-height);
+    width: 1.5px;
+    background: var(--text-secondary);
+    opacity: 0.45;
+    pointer-events: none;
+}
 
 /*
  * A direct child of `.arrangement-ruler-viewport`, NOT of
@@ -866,9 +929,20 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     z-index: 5;
     top: var(--arrangement-ruler-height);
     border-inline: 1px solid var(--timeline-selection);
-    background: color-mix(in oklab, var(--timeline-selection) 10%, transparent);
+    background: color-mix(in oklab, var(--timeline-selection) 16%, transparent);
     pointer-events: none;
 }
+/* The same stretch, as a hand finds it in a lane: its lower part comes along, its ends are pulled. */
+.arrangement-marked { position: absolute; z-index: 6; top: 0; bottom: 0; pointer-events: none; }
+.arrangement-marked > * { position: absolute; bottom: 0; pointer-events: auto; }
+.arrangement-marked__hold { top: 45%; right: 0; left: 0; cursor: grab; transition: background-color var(--motion-fast); }
+.arrangement-marked__hold:hover { background: color-mix(in oklab, var(--timeline-selection) 14%, transparent); }
+.arrangement-marked__hold:active { cursor: grabbing; }
+.arrangement-marked__end { top: 0; width: 9px; cursor: ew-resize; }
+.arrangement-marked__end.is-left { left: -5px; }
+.arrangement-marked__end.is-right { right: -5px; }
+.arrangement-surface:not([data-tool="select"]) .arrangement-marked { display: none; }
+@media (pointer: coarse) { .arrangement-marked__end { width: 20px; } }
 .arrangement-range-selection > span {
     position: absolute;
     top: 3px;

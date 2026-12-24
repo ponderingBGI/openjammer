@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 import { useGraphStore } from '../../store/graphStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasStore } from '../../store/canvasStore';
+import { registerAll } from '../../store/commandRegistry';
 import { useHistoryStore } from '../../store/historyStore';
 import { showAll } from '../Canvas/showWhole';
 import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu';
@@ -173,6 +174,10 @@ export function AppMenuBar() {
         const once = oneAtATime(exportCore);
         return () => void once();
     }, [exportCore]);
+    useEffect(() => registerAll([{
+        id: 'app.project.copy', title: 'Save a copy', group: 'Projects', aka: ['save as', 'save project', 'download project'],
+        targets: ['global'], surfaces: ['palette'], run: handleExportCore,
+    }]), [handleExportCore]);
 
     // Import workflow
     const handleImport = useCallback(() => {
