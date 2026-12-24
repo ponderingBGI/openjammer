@@ -6,10 +6,11 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { Hint, IconBin, IconButton, IconDownload, IconDuplicate, IconFolder, IconPlus, IconUndo, Input } from '@openjammer/oj-ui';
+import { useCoreRuntime } from '../../core/coreRuntime';
 import { inDesktopCore } from '../../core/coreSwitch';
 import { saveCopy } from '../../core/saveCopy';
 import { lookAt, type SongLook } from '../../core/sheetLook';
-import { useSetList } from '../../core/setList';
+import { goesOnAlone, useSetList } from '../../core/setList';
 import { useWebProject } from '../../core/web/webProjectStore';
 import { HINTS } from '../../hints';
 import type { BindingSet } from '../../keymap/types';
@@ -41,16 +42,27 @@ function useWindow(): { width: number; height: number } {
     return size;
 }
 
-/** Once it was in sight: of a hundred songs only those one looks at are read and drawn. */
-function useSeen(ref: RefObject<HTMLElement | null>): boolean {
-    const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined');
+/** While it is in sight, or nearly: of hundreds of songs only those one looks at are read and drawn. */
+function useNear(ref: RefObject<HTMLElement | null>): boolean {
+    const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
     useEffect(() => {
-        if (seen) return undefined;
-        const watch = new IntersectionObserver((entries) => setSeen(entries.some((entry) => entry.isIntersecting)));
-        watch.observe(ref.current!);
+        if (typeof IntersectionObserver === 'undefined') return undefined;
+        // Its place, for a sheet in the hand has left the list.
+        const place = ref.current!.closest('li')!;
+        const watch = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), { root: place.closest('.songs__all'), rootMargin: '50% 0px' });
+        watch.observe(place);
         return () => watch.disconnect();
-    }, [ref, seen]);
-    return seen;
+    }, [ref]);
+    return near;
+}
+
+/** Once another song plays its page is on the way: until that is here the sheets lie as they did when it was pressed. */
+function useLay<T>(songs: T): T {
+    const leaving = useCoreRuntime((state) => state.leaving);
+    const [lay, setLay] = useState(songs);
+    if (leaving) return lay;
+    if (lay !== songs) setLay(songs);
+    return songs;
 }
 
 /** What had the keys is gone: what lies in its place has them. */
@@ -75,16 +87,16 @@ function Sheet({ song, width, height, view, go, held, onGone }: {
 }) {
     const [look, setLook] = useState<SongLook | null>(null);
     const sheet = useRef<HTMLButtonElement>(null);
-    const seen = useSeen(sheet);
+    const near = useNear(sheet);
     useTakesOver(sheet);
     const at = song.look && ('project' in song.look ? song.look.project : song.look.example);
     useEffect(() => {
-        if (!song.look || !seen) return undefined;
+        if (!song.look || !near || look) return undefined;
         let here = true;
         void lookAt(song.look).then((read) => { if (here) setLook(read); });
         return () => { here = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- `at` says which one it is; the object is made anew with every list
-    }, [at, seen]);
+    }, [at, near, look]);
     return (
         <button
             ref={sheet}
@@ -95,9 +107,10 @@ function Sheet({ song, width, height, view, go, held, onGone }: {
             aria-current={song.id === 'now' ? 'true' : undefined}
             data-song={song.id}
             onPointerDown={onGone && ((event) => pullSheet(event.nativeEvent, event.currentTarget, onGone))}
-            onClick={(event) => go(event.currentTarget, song)}
+            // The second press of a double click calls nothing off.
+            onClick={(event) => { if (event.detail < 2) go(event.currentTarget, song); }}
         >
-            {look && <SongPicture look={look} width={width} view={view} />}
+            {near && look && <SongPicture look={look} width={width} view={view} />}
             {song.id === 'new' && <IconPlus size={28} />}
         </button>
     );
@@ -188,7 +201,7 @@ export default function Songs({ open, onGone }: {
     open: boolean;
     onGone: () => void;
 }) {
-    const { now, others, fresh } = useSongs();
+    const { now, others, fresh } = useLay(useSongs());
     const thrown = useThrownProjects();
     // The places of those thrown away in this visit, so that nothing moves up under the hand.
     const [empties, setEmpties] = useState<{ id: string; at: number }[]>([]);
@@ -252,15 +265,29 @@ export default function Songs({ open, onGone }: {
     const go = useCallback((sheet: HTMLElement, song: SongSheet) => {
         if (goingTo.current) return;
         if (song.id === 'now') return backToSong();
+        if (inDesktopCore() && goesOnAlone() && song.look && 'project' in song.look) return void song.open?.();
         goingTo.current = song;
         setGoing(song);
         if (!inDesktopCore()) return flyInto(sheet);
         openIt(song);
-        // A song of the set comes on its line: until then this one is seen playing.
-        const { waits } = useSetList.getState();
-        const wait = waits ? waits.until - performance.now() - FLIGHT : 0;
-        window.setTimeout(() => { if (goingTo.current === song) flyInto(sheet); }, Math.max(0, wait));
+        flyInto(sheet);
     }, [openIt]);
+
+    // The engine goes on to another project by itself, whoever asked for it: the way there goes along with that.
+    const pressed = useSetList((state) => state.pressed);
+    const waits = useSetList((state) => state.waits);
+    useEffect(() => {
+        if (!open || !pressed) return undefined;
+        const sheet = world.current?.querySelector<HTMLElement>(`[data-song="${CSS.escape(pressed.id)}"]`);
+        // A song of the set comes on its line: until then this one is seen playing.
+        if (!sheet || (!waits && useSetList.getState().songs.some(({ id }) => id === pressed.id))) return undefined;
+        const flight = window.setTimeout(() => flyInto(sheet), waits ? Math.max(0, waits.until - performance.now() - FLIGHT) : 0);
+        return () => {
+            window.clearTimeout(flight);
+            // Called off, or it could not be opened, which has been said.
+            if (!useCoreRuntime.getState().leaving) flyInto(null);
+        };
+    }, [open, pressed, waits]);
 
     const lastThrown = useRef<{ bringBack: () => void }>(undefined);
     useEffect(() => { lastThrown.current = thrown.find(({ id }) => empties.some((empty) => empty.id === id)); });
@@ -325,7 +352,7 @@ export default function Songs({ open, onGone }: {
                         </li>
                     ) : (
                         <li key={song.id} style={{ height: height + NAME }}>
-                            <Sheet song={song} width={width} height={height} view={view} go={go} held={going?.id === song.id} onGone={song.throwAway && (() => throwAway(song, at))} />
+                            <Sheet song={song} width={width} height={height} view={view} go={go} held={going?.id === song.id || pressed?.id === song.id} onGone={song.throwAway && (() => throwAway(song, at))} />
                             <span className="songs__row">
                                 <Name song={song} />
                                 {song.id === 'now' && <Out />}
