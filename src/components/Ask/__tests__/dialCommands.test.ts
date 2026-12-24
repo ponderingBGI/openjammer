@@ -42,6 +42,13 @@ describe('a dial, by what is wanted', () => {
         expect(say('a lot more of it')).toBeUndefined();
     });
 
+    it('is a level, with up or down behind the name', () => {
+        there(card('synth', 'instrument.synth', 'Synth'), card('verb', 'audio.reverb', 'Reverb'));
+        for (const words of ['reverb up', 'turn the reverb up', 'bring up the reverb']) expect(say(words), words).toEqual(['Turn up mix of Reverb', 'verb', { mix: 0.4 }]);
+        expect(say('turn the synth down a bit')?.[0]).toBe('Turn down level of Synth');
+        for (const words of ['octave up', 'key down', 'banjo up']) expect(say(words), words).toBeUndefined();
+    });
+
     it('is the room of an instrument where no reverb is there', () => {
         there(card('synth', 'instrument.synth', 'Synth'));
         expect(say('more reverb')).toEqual(['Turn up room of Synth', 'synth', { room: 0.22 }]);
