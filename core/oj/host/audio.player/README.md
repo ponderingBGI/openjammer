@@ -46,6 +46,6 @@ wire deck.audio -> out.audio
 
 At its own tempo and the patch's own rate the samples are the file's, bit for bit. A file of another rate is converted with an error under -110 dB. Every start, stop, jump and turn fades over 4 ms.
 
-At another tempo in its own key it is not smeared: what is heard is the song's own samples, and a few milliseconds are left out, or played twice, between its attacks, where the wave is most like itself. Up to 15% faster or slower, attacks come within a few milliseconds of the beat, most within one; a drum on its own within a hundredth of one. Far beyond that it still plays, and sounds stretched.
+At another tempo in its own key it is not smeared: what is heard is the song's own samples, and a few milliseconds are left out, or played twice, between its attacks, where the wave is most like itself. Up to 15% faster or slower, attacks come within about three milliseconds of the beat; a drum on its own within a hundredth of one. Far beyond that it still plays, and sounds stretched.
 
 A song is decoded and looked at away from the sound. On the computer, and in a page, it can start before it is wholly read, unless it is to follow the transport: then its beat has to be found first, which takes a second or a few. A song is held decoded: five minutes of stereo at 44.1 kHz take about 100 MB, at 96 kHz 230 MB. `oj render` reads each song whole before it is heard, so a render is the same each time.
