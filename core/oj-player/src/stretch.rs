@@ -50,6 +50,8 @@ const FARTHER: f64 = 0.045;
 const LANDS: f64 = 2.0;
 /// How far off its time an attack may come unheard.
 const FINE: f64 = 0.0005;
+/// How far off its time it is heard to be off.
+const HEARD: f64 = 0.004;
 /// What no splice touches: this long before an attack, the attack itself,
 /// and what sounds after it.
 const BEFORE: f64 = 0.005;
@@ -307,7 +309,7 @@ impl Plan {
                 .into_iter()
                 .chain(edge);
             if inside.fold(f64::INFINITY, f64::min) < to + 1000.0 * BEFORE * ms {
-                touched = OVER;
+                touched = TOUCHED;
             }
         }
         (self.late(song, at, by) + touched, rings)
@@ -324,15 +326,21 @@ impl Plan {
             _ => left.abs(),
         };
         let off = off / song.rate() * 1000.0;
+        // A few ms are heard far more than one: a hat between two kicks is not
+        // moved to where a low tone goes on smoothly. Further off it is late
+        // either way, and hits that come thick are still to be left whole.
+        let heard = off.min(1000.0 * HEARD);
         match self.timed {
-            true => 0.12 * (off - 1000.0 * FINE).max(0.0) + 0.001 * off,
+            true => 0.12 * (off - 1000.0 * FINE).max(0.0) + 0.001 * off + 0.08 * heard * heard,
             false => 0.01 * off,
         }
     }
 }
 
-/// The cost of a splice over an attack.
+/// The most a splice may cost when it can still wait.
 const OVER: f64 = 2.0;
+/// The cost of one over an attack: more than one that comes up to 50 ms late.
+const TOUCHED: f64 = 8.0;
 
 /// What places in a song are compared with: made once, for every player. It
 /// is [`ROOM`] frames each, and one more of the sums.
