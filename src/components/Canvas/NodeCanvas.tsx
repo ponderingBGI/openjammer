@@ -20,6 +20,7 @@ import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture'
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
 import { useGlide } from './glide';
+import { liveAmong } from '../../motion/live';
 import { nameCard } from '../Nodes/naming';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
@@ -35,7 +36,7 @@ import { bundleGeometry, getHintState, Hint, type CableBundleWire } from '@openj
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
-import { farness } from './farness';
+import { farness, paintedAt } from './farness';
 import { drawnSize } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
@@ -155,6 +156,7 @@ export function NodeCanvas() {
     // Canvas store
     const pan = useCanvasStore((s) => s.pan);
     const zoom = useCanvasStore((s) => s.zoom);
+    const painted = paintedAt(zoom);
     const isPanning = useCanvasStore((s) => s.isPanning);
     const setPanning = useCanvasStore((s) => s.setPanning);
     const setDragging = useCanvasStore((s) => s.setDragging);
@@ -1575,6 +1577,7 @@ export function NodeCanvas() {
      *    keeps it true for cards that appear later.
      * ===================================================================== */
     const nodesLayerRef = useRef<HTMLDivElement>(null);
+    useEffect(() => liveAmong(nodes.size), [nodes.size]);
     /** The socket that currently holds each card's tab stop, by node id. */
     const rovingPort = useRef<Map<string, string>>(new Map());
 
@@ -1603,7 +1606,11 @@ export function NodeCanvas() {
             const wanted = chosen.get(nodeId);
             const stop = ports.find((el) => el.dataset.portId === wanted) ?? ports[0];
             chosen.set(nodeId, stop.dataset.portId as string);
-            for (const el of ports) el.tabIndex = el === stop ? 0 : -1;
+            for (const el of ports) {
+                const at = el === stop ? 0 : -1;
+                // Written only when it changes: this runs whenever anything in a card does.
+                if (el.getAttribute('tabindex') !== String(at)) el.tabIndex = at;
+            }
         }
         // Cards that went away must not keep a stale preference forever.
         for (const nodeId of Array.from(chosen.keys())) {
@@ -1799,15 +1806,15 @@ export function NodeCanvas() {
                     }}
                 >
                     {/* Connections Layer */}
-                    <div className="connections-layer">
-                        <svg onMouseMove={raiseNearest}>
+                    <div className="connections-layer" style={{ transform: `scale(${1 / painted})` }}>
+                        <svg onMouseMove={raiseNearest}><g transform={`scale(${painted})`}>
                             {renderCables()}
                             {renderTempConnection()}
                             {renderBundleInHand()}
                             {renderReach()}
                             {renderParted()}
                             {loose && <LooseCable key={`${[...loose.ids].join()} ${loose.end.x} ${loose.end.y}`} start={loose.start} end={loose.end} kind={loose.kind} onGone={() => setLoose(null)} />}
-                        </svg>
+                        </g></svg>
                     </div>
 
                     {/* Nodes Layer */}

@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { useCoreKeys } from '../../../core/coreKeys';
+import { useCanvasStore } from '../../../store/canvasStore';
 import { shownOn } from '../shown';
 
 const AT = { x: 100, y: 60 };
@@ -22,6 +23,7 @@ const slider = (says: string, box = '80 40 40 40') => {
 
 afterEach(() => {
     document.body.innerHTML = '';
+    useCanvasStore.getState().resetView();
     useCoreKeys.setState({ modes: new Map() });
 });
 
@@ -78,8 +80,8 @@ describe('what the hand shows', () => {
         stand('<svg><g data-cable="out.audio" id="it"><path class="oj-cable__hit"></path><path class="oj-cable oj-cable--audio"></path></g></svg><div data-canvas-node-root="out"></div>');
         const line = document.querySelector('.oj-cable__hit')!;
         // On the screen it is twice as large as in the canvas.
-        const point = (x: number) => ({ matrixTransform: () => ({ x: x * 2, y: 40 }) });
-        Object.assign(line, { getScreenCTM: () => ({}), getTotalLength: () => 100, getPointAtLength: (along: number) => point(along) });
+        useCanvasStore.setState({ zoom: 2, pan: { x: 0, y: 0 } });
+        Object.assign(line, { getTotalLength: () => 100, getPointAtLength: (along: number) => ({ x: along, y: 20 }) });
         document.elementFromPoint = (x) => document.querySelector(x > 100 ? '[data-canvas-node-root]' : 'svg');
         const [out] = shows('#it');
         expect(out).toMatchObject({ says: 'shownOut', at: AT, to: { x: 76, y: 132 }, loose: { cable: 'audio' } });

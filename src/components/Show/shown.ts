@@ -7,6 +7,7 @@
 
 import { cableHang, cablePath, type CablePoint } from '@openjammer/oj-ui';
 import { keysNow, modeNode, useCoreKeys } from '../../core/coreKeys';
+import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { cablesFor, inACable } from '../Canvas/intoCable';
 import { landsFrom } from '../Nodes/landing';
@@ -97,20 +98,22 @@ function wire(socket: HTMLElement): Shown[] {
     return goal ? [{ says: 'shownWire', at, to: goal.to, way: cablePath(at, goal.to), cable: portType }] : [];
 }
 
+/** Where a cable is on the screen, so far along it. By the canvas's own measure: WebKit's `getScreenCTM` leaves out how far it is zoomed. */
+const onScreen = (line: SVGPathElement, along: number): Point => useCanvasStore.getState().canvasToScreen(line.getPointAtLength(along));
+
 /** A cable that is taken anywhere, and hangs from the hand by its output then. */
 function pullOut(cable: Element, at: Point): Shown[] {
     // Onto the free paper: let go on a card it could go in again.
     const goals = [24, -24, 0].map((aside) => ({ x: at.x + aside, y: at.y + PULL }));
     const to = goals.find(({ x, y }) => !document.elementFromPoint(x, y)?.closest('[data-canvas-node-root]')) ?? goals[0]!;
     const line = cable.querySelector<SVGPathElement>('.oj-cable__hit');
-    const screen = line?.getScreenCTM?.();
     const kind = /oj-cable--(\w+)/.exec(cable.querySelector('.oj-cable')?.getAttribute('class') ?? '')?.[1];
-    if (!line || !screen || !kind) return [{ says: 'shownOut', at, to }];
-    const [out, into] = [0, line.getTotalLength()].map((along) => line.getPointAtLength(along).matrixTransform(screen));
+    if (!line || !kind) return [{ says: 'shownOut', at, to }];
+    const [out, into] = [0, line.getTotalLength()].map((along) => onScreen(line, along));
     // One curve each, so that the one turns into the other.
-    const from = { x: out!.x, y: out!.y };
+    const from = out!;
     const hangs = (end: Point) => cablePath(from, end, { ...cableHang(from, end), along: undefined });
-    return [{ says: 'shownOut', at, to, loose: { cable: kind, plugged: hangs({ x: into!.x, y: into!.y }), taken: hangs(at), pulled: hangs(to) } }];
+    return [{ says: 'shownOut', at, to, loose: { cable: kind, plugged: hangs(into!), taken: hangs(at), pulled: hangs(to) } }];
 }
 
 /** A dial, a fader, a line: along the way it moves, and back into its range from either end. */
@@ -156,9 +159,8 @@ function effect(id: string, body: Element, at: Point): Shown[] {
     const [box, room] = [boxOf(body), paper()];
     const centre = middle(box);
     const middles = (cablesFor(node)?.cables ?? []).flatMap(({ line }) => {
-        const screen = line.getScreenCTM?.();
-        const on = screen && line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(screen);
-        return on && holds(room, on) ? [{ x: on.x, y: on.y }] : [];
+        const on = onScreen(line, line.getTotalLength() / 2);
+        return holds(room, on) ? [on] : [];
     });
     const goal = middles.sort((a, b) => far(a, centre) - far(b, centre))[0];
     // The card's middle comes to lie on it.

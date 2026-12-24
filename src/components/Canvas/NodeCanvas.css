@@ -55,6 +55,7 @@
 .connections-layer {
     position: absolute;
     inset: 0;
+    transform-origin: 0 0; /* As large as it is painted (`paintedAt`), and back to the patch's size. */
     pointer-events: none;
     overflow: visible;
     z-index: 1; /* Below nodes by default */
@@ -142,6 +143,7 @@
    note plays, and text as sharp at every zoom. Chromium has no need of it, and
    would draw the cards coarse when far out; only WebKit knows this property. */
 @supports (-webkit-hyphens: none) {
+    .connections-layer,
     .nodes-layer > [data-canvas-node-root] {
         will-change: transform;
     }
