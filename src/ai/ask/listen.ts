@@ -202,7 +202,9 @@ async function readings(binding: CoreGraphBinding, nodeId: string, kind: Kind | 
     const says = (kind?.out ?? []).filter((port) => port.flow === 'value' && port.type === 'number');
     // One that cannot be read leaves the others to be told.
     const read = await Promise.all(says.map(async ({ name }) => [name, await readValue(binding, `${nodeId}.${name}`).catch(() => null)] as const));
-    return Object.fromEntries(read.filter((one): one is readonly [string, string] => one[1] !== null));
+    // A sound that has faded out leaves a number with forty zeros.
+    const short = (value: string) => (value.trim() && Number.isFinite(Number(value)) ? String(Number(Number(value).toFixed(4))) : value);
+    return Object.fromEntries(read.flatMap(([name, value]) => (value === null ? [] : [[name, short(value)]])));
 }
 
 /** The numbers a node gives now, in words, and nothing for a node that gives none. */
