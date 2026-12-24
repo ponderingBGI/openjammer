@@ -119,6 +119,13 @@ jobs:
     # change to the interface alone does not run them.
     needs: quick
     if: needs.quick.outputs.core == 'true'
+    # Two machines share it. The first checks the code and runs the tests that
+    # mostly wait, those that need the machine for themselves and those of the
+    # page's engine; the second runs every other test.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -128,10 +135,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Both take the same cache, and the first saves it: it builds the most.
       - uses: ./.github/actions/setup-core
+        with:
+          save: ${{ matrix.part == 1 }}
       - name: Format
+        if: matrix.part == 1
         run: cargo fmt --all -- --check
       - name: Clippy (-D warnings)
+        if: matrix.part == 1
         run: cargo clippy --workspace --all-targets -- -D warnings
       # Kept, so that a run does not depend on a download that is refused at times.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -147,14 +159,22 @@ jobs:
       # test programs together, and not one program after the other. How many at
       # once is in core/.config/nextest.toml: with more that compute, a kind
       # misses the 5 ms it may take. It leaves out the examples in the
-      # documentation. The page's engine, which tests/web.rs asks for with the
-      # same command, is built meanwhile, or four tests stand still for it.
+      # documentation. The second part takes what the first does not name, so a
+      # new test always runs. The page's engine, which tests/web.rs asks for with
+      # the same command, is built meanwhile, or four tests stand still for it.
       - name: Test
+        env:
+          PART: ${{ matrix.part }}
+          FIRST: binary(jobs) | binary(pictures) | binary(plugins) | binary(sound) | binary(notes) | binary(render) | binary(next) | binary(web)
         run: |
-          cargo build --release -p oj-web -p oj-web-files --target wasm32-unknown-unknown --target-dir target/web &
-          cargo nextest run --workspace --profile ci
-          wait
-          cargo test --workspace --doc
+          if [ "$PART" = 1 ]; then
+            cargo build --release -p oj-web -p oj-web-files --target wasm32-unknown-unknown --target-dir target/web &
+            cargo nextest run --workspace --profile ci -E "$FIRST"
+            wait
+          else
+            cargo nextest run --workspace --profile ci -E "not ($FIRST)"
+            cargo test --workspace --doc
+          fi
       # The workspace build above unifies oj-hosting's features with
       # oj-plughost's, so it is built and tested with its CLAP backend only.
       # Alone it is the scaffold (no backend).
@@ -162,6 +182,7 @@ jobs:
       # needs CMake and is fetched at build time. The nightly juce-vst3-parity
       # lane builds them and plays a real VST3 through the core.
       - name: Plugin host scaffold (oj-hosting, no backend)
+        if: matrix.part == 2
         run: |
           cargo clippy -p oj-hosting --all-targets -- -D warnings
           cargo test -p oj-hosting
@@ -211,7 +232,9 @@ jobs:
       # e2e/core-web.spec.ts runs on it. Debug is enough: the tests measure
       # behaviour, not speed.
       - name: Build the engine and stage the core for a page
-        run: bun run build:core-web --debug
+        run: |
+          bun run build:core-web --debug
+          (cd core && cargo build -p oj-plughost -p oj-plugtest)
       - name: Check the staged core against its index
         run: bun run check:core-web
       - name: Wait for the browser
