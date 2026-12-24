@@ -32,6 +32,7 @@ export { startWebCoreMode } from './web/webCoreMode';
 export { allowWorkersThroughApp, followDesktopEngine } from './desktopEngine';
 export { carryOldSongWhenLive } from './desktopOldSong';
 export { tauriBridge } from './desktopBridge';
+export { keepWindowPaper } from './windowPaper';
 
 /** What the top pill, Space and Ctrl+. need of the patch's transport (`coreTransport.ts`). */
 const transport = { usePillTransport, usePatchAlone, toggleCoreTransport: playOrStop, stopAllSound };

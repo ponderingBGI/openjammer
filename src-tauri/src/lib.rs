@@ -13,6 +13,7 @@ mod chatgpt;
 mod core_engine;
 mod fs;
 mod logging;
+mod paper;
 mod update_gate;
 mod updater;
 
@@ -182,6 +183,7 @@ pub fn run() {
             agent_program::agent_program,
             agent_program::agent_extension_open,
             awake::core_playing,
+            paper::window_paper,
             chatgpt::chatgpt_sign_in,
             chatgpt::chatgpt_stop,
             chatgpt::chatgpt_token,
@@ -259,7 +261,9 @@ fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
         .cloned()
         .ok_or("tauri.conf.json names no main window")?;
     config.url = WebviewUrl::App(core_engine::CORE_PAGE.into());
-    let window = WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
+        .background_color(paper::last(app.handle()))
+        .build()?;
     load_again_after_a_crash(&window)?;
     Ok(())
 }
