@@ -121,12 +121,12 @@ test('an instrument is turned to the next one in its picture, and is called by w
     await expect(title).toHaveText('Saxophone');
     // Its name says what it plays, so nothing says it twice.
     await expect(card(page, 'fx').getByRole('button', { name: /^Saxophone plays/ })).toBeHidden();
-    const line = () => card(page, 'fx').locator('[data-part="line"]').getAttribute('d');
-    const before = await line();
+    const drawn = () => card(page, 'fx').locator('[data-played-body] path').count();
+    const before = await drawn();
     await card(page, 'fx').hover();
     await card(page, 'fx').getByRole('button', { name: 'Saxophone: play Harmonica instead' }).click();
     await expect(title).toHaveText('Harmonica');
-    await expect.poll(line).not.toBe(before);
+    await expect.poll(drawn).not.toBe(before);
     await page.keyboard.press('Control+z');
     await expect(title).toHaveText('Saxophone');
 });
