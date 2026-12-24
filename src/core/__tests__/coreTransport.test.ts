@@ -62,6 +62,10 @@ describe('reading a transport', () => {
         expect(alone(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio'])).toBe(true);
         // What presses a speaker's `keep` is not heard.
         expect(alone([...played, 'node pad ctl.trigger', 'wire pad.press -> out.keep'])).toBe(false);
+        // A track that counts along with the transport plays what the hands play, or nothing.
+        const track = ['node clock ctl.transport', 'node lane timeline.track', 'wire clock.beat -> lane.clock', 'node bass audio.voice', 'wire lane.notes -> bass.notes', 'wire bass.audio -> out.audio'];
+        expect(alone([...played, ...track])).toBe(false);
+        expect(alone([...played, ...track, 'wire keys.notes -> lane.input'])).toBe(false);
         // A kit under the hand is as silent as a synth under its keyboard, and so are a sample nothing starts and an effect nothing runs into.
         expect(alone([...played, 'node kit audio.drums', 'wire kit.audio -> out.audio'])).toBe(false);
         expect(alone(['node kick audio.sample', 'node out audio.out', 'wire kick.audio -> out.audio'])).toBe(false);
