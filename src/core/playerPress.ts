@@ -1,9 +1,9 @@
 /**
  * The one button of an `audio.player`, and its song's tempo as the set's.
  *
- * Where the patch has a transport that stands still, the song leads: the
- * transport takes its tempo and begins to play, and the press follows in the
- * same breath, so the first beat of the song is the first beat of the set.
+ * Where nothing plays yet, the song leads: the transport, made with an empty
+ * song where the patch has none, takes its tempo and begins to play, and the
+ * press follows in the same breath, so the first beat of the song is the first beat of the set.
  * While a transport plays, the press waits for its line there
  * (`core/oj/host/audio.player/README.md`).
  */
@@ -14,11 +14,15 @@ import { holdCoreSound, useCoreLive } from './coreLiveStore';
 import { rollCoreTransport, transportRolling, useCoreTransport } from './coreTransport';
 import { formatNumber } from './protocol';
 import { phraseBegins } from './songGrid';
+import { beginSong } from '../song/beginSong';
+import { songTransportDriven } from '../store/arrangementStore';
 
 /** The bars a new tempo takes while something plays, in beats. */
 const GLIDE = 16;
 /** How long after an edit the engine surely plays it, in milliseconds. */
 const LANDED = 200;
+/** How long a transport just made may take to say where it is, in milliseconds. */
+const MADE = 2000;
 
 /**
  * Make a tempo the patch's: at once while its transport stands, over four bars
@@ -42,10 +46,23 @@ export async function takeTempo(binding: CoreGraphBinding, bpm: number, { beats 
     return taken;
 }
 
-/** Whether a press would begin the set: the transport stands, and the song is to be in time with it. */
+/** Whether a press would begin the set: the transport stands, or is made for it, and the song is to be in time with it. */
 export function beginsSet(follow: boolean): boolean {
     const view = useCoreTransport.getState();
-    return follow && view.node !== null && !transportRolling(view);
+    return follow && (view.node !== null || songTransportDriven()) && !transportRolling(view);
+}
+
+/** Begin an empty song where the patch has no transport yet, as Play does. Resolves to whether there is one, once it says where it stands. */
+async function haveTransport(): Promise<boolean> {
+    const there = () => useCoreTransport.getState().status !== null;
+    if (there()) return true;
+    if (!useCoreTransport.getState().node) beginSong();
+    return new Promise((resolve) => {
+        const done = (made: boolean) => { off(); clearTimeout(late); resolve(made); };
+        const late = setTimeout(() => done(false), MADE);
+        const off = useCoreTransport.subscribe(() => { if (there()) done(true); });
+        if (there()) done(true);
+    });
 }
 
 export interface PlayerSaid {
@@ -59,7 +76,7 @@ export async function pressPlayer(binding: CoreGraphBinding, node: string, { bpm
     const { session } = binding;
     const fire = (port: string) => session.fire(`${node}.${port}`);
     if (on) return fire('stop');
-    if (!beginsSet(follow)) return withSound(session, () => fire('play'));
+    if (!beginsSet(follow) || !(await haveTransport())) return withSound(session, () => fire('play'));
     await takeTempo(binding, bpm);
     const { node: transport, status } = useCoreTransport.getState();
     if (status) {

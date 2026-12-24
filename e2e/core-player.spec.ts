@@ -77,15 +77,35 @@ function clicks(seconds: number): Buffer {
     return wav;
 }
 
+/** Let a file go on the canvas. */
+const letGo = (page: Page, file: Buffer, name: string) => page.evaluate(({ file, name }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([Uint8Array.from(atob(file), (c) => c.charCodeAt(0))], name));
+    for (const type of ['dragover', 'drop']) document.querySelector('.node-canvas')!.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: 520, clientY: 330 }));
+}, { file: file.toString('base64'), name });
+
+test('Space plays a song let go in a fresh project, in its own tempo, and stops it', async ({ page }) => {
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await letGo(page, clicks(20), 'Long_Way_Home.wav');
+    const deck = node(page, 'player').locator('.song-deck');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await page.keyboard.press('Space');
+    await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+    expect((await askEngine(page, 'transport')).join()).toMatch(/ playing .*bpm=(124|123\.99\d*|124\.00\d*) /);
+    await page.keyboard.press('Space');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready');
+    // And again, now that there is a timeline with an empty track.
+    await page.keyboard.press('Space');
+    await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+});
+
 test('a dropped song begins the set in its own tempo, has its bars pulled right and goes round', async ({ page }) => {
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
     expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['node clock ctl.transport bpm=100 autoplay=0', 'layout node clock place x=-900 y=-900']).then(({ ok }) => ok))).toBe(true);
-    await page.evaluate(async (file) => {
-        const dataTransfer = new DataTransfer();
-        dataTransfer.items.add(new File([Uint8Array.from(atob(file), (c) => c.charCodeAt(0))], 'Long_Way_Home.wav'));
-        for (const type of ['dragover', 'drop']) document.querySelector('.node-canvas')!.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: 520, clientY: 330 }));
-    }, clicks(30).toString('base64'));
+    await letGo(page, clicks(30), 'Long_Way_Home.wav');
 
     // Its bytes as they are, wired to the speaker, in with a phrase.
     const card = node(page, 'player');

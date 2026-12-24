@@ -1,6 +1,7 @@
 /** The transport's one gesture: the play button, and Space wherever the hands are. */
 
 import { useArrangementStore } from '../store/arrangementStore';
+import { showsInk } from '../song/playInk';
 import { useCoreRuntime } from './coreRuntime';
 import type { CoreSession } from './CoreSession';
 import { toggleCoreTransport, transportRolling, useCoreTransport } from './coreTransport';
@@ -11,7 +12,8 @@ import { only } from './passes';
 
 /** The player that Play is for: the song in front on the one Decks, or the only one with a song, where nothing else waits for Play. With two, a hand says which. */
 function songToPlay(session: CoreSession): string | null {
-    if (useArrangementStore.getState().arrangement || !useCoreTransport.getState().node) return null;
+    // A timeline with nothing on it is nothing to play.
+    if (useArrangementStore.getState().arrangement?.tracks.some(({ clips }) => clips.length) || showsInk()) return null;
     const { patch, kinds, values } = session;
     const nodes = [...patch.nodes];
     const songs = nodes.flatMap(([node, { kind, sets }]) => (kind === PLAYER && sets.has('song') ? [node] : []));
