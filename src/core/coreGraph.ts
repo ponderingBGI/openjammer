@@ -96,6 +96,7 @@ import { effectOnClips, namesTaken, sameClipsAs, type OnClips } from './clipEffe
 import { closedLines, effectOf, isSource } from './passes';
 import { sharedLines, type Part } from './sharedKeys';
 import { copyBehind, firstSets, heardToo, playsAtOnce, playsOnCanvas } from './playsAtOnce';
+import { inSongKey } from './inSongKey';
 import { corePortName } from './nodeKeys';
 import {
     addNodeLines,
@@ -713,9 +714,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      */
     const addAndChoose = async (kind: string, ctx?: ActionCtx, ready?: Ready): Promise<string | null> => {
         const own = ready?.sets ?? recordedOf(kind)?.sets;
-        const sets = own && new Map(Object.entries(own));
         const holder = viewed();
         const spec = session.kinds.get(kind);
+        const tuned = inSongKey(spec);
+        const sets = own || tuned ? new Map(Object.entries({ ...tuned, ...own })) : undefined;
         if (ctx?.ownTrack && spec && isInstrument(spec)) {
             bring(kind);
             addTrack({ name: kindTitle(spec), voice: written({ kind, sets: own ?? Object.fromEntries(firstSets(kind) ?? []) }) });
