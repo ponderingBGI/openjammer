@@ -89,11 +89,14 @@ export function setCanvasCovered(more: Partial<typeof covered>): void {
 
 export const canvasCovered = (): Readonly<typeof covered> => covered;
 
+/** Free on every side of the whole, on the screen however far away it is: a tile's name is wider than the tile. */
+const AROUND = 28;
+
 /** The view in which `bounds` are seen whole, between what covers the canvas, and never larger than life. */
 export function wholeView(bounds: NodeBounds, viewportWidth: number, viewportHeight: number): { pan: Position; zoom: number } {
-    const padding = 40; // px padding around nodes
     const usable = { width: Math.max(1, viewportWidth - covered.right), height: Math.max(1, viewportHeight - covered.top - covered.bottom) };
-    const zoom = Math.min(usable.width / (bounds.width + padding * 2), usable.height / (bounds.height + padding * 2), 1);
+    const room = (size: number) => Math.max(1, size - 2 * AROUND);
+    const zoom = Math.min(room(usable.width) / Math.max(1, bounds.width), room(usable.height) / Math.max(1, bounds.height), 1);
     return {
         zoom,
         pan: {

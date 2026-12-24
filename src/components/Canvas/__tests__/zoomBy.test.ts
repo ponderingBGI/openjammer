@@ -12,12 +12,12 @@ const WINDOW = { width: 1512, height: 912 };
 const cards = (...at: Array<[number, number]>) => useGraphStore.setState({ nodes: new Map(at.map(([x, y], n) => [`n${n}`, { id: `n${n}`, type: 'effect', category: 'effects', position: { x, y }, data: {}, ports: [], parentId: null } as unknown as GraphNode])) });
 const zoom = () => useCanvasStore.getState().zoom;
 const outAsFarAsItGoes = (times = 80) => { for (let turn = 0; turn < times; turn++) zoomBy(0.9); };
-/** Every corner of the song on the screen, between what covers the canvas. */
-function seenWhole({ right = 0, bottom = 0 } = {}): boolean {
+/** Every corner of the song on the screen, between what covers the canvas, so far from its edges. */
+function seenWhole({ right = 0, bottom = 0 } = {}, edge = 0): boolean {
     const { x, y, width, height } = levelBounds()!;
     const { canvasToScreen } = useCanvasStore.getState();
     const [from, to] = [canvasToScreen({ x, y }), canvasToScreen({ x: x + width, y: y + height })];
-    return from.x >= 0 && from.y >= 56 && to.x <= WINDOW.width - right && to.y <= WINDOW.height - bottom;
+    return from.x >= edge && from.y >= 56 + edge && to.x <= WINDOW.width - right - edge && to.y <= WINDOW.height - bottom - edge;
 }
 
 beforeEach(() => {
@@ -37,7 +37,8 @@ it('shows a song of any size whole, also over the timeline and beside a panel', 
         for (const covered of [{ right: 0, bottom: 0 }, { right: 0, bottom: 560 }, { right: 384, bottom: 560 }]) {
             setCanvasCovered(covered);
             fitLevel();
-            expect(seenWhole(covered)).toBe(true);
+            // A tile's name at the edge is seen whole too.
+            expect(seenWhole(covered, 27)).toBe(true);
         }
     }
 });
