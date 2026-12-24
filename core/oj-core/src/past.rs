@@ -209,13 +209,13 @@ impl Past {
         };
         let last = (input.channels.max(1) as usize - 1).min(1);
         self.hear(io.channel(input, 0), io.channel(input, last));
-        if let [keep, bars] = more {
-            if !io.events(keep).is_empty() {
-                self.asked = Some(match io.value(bars) as usize {
-                    0 => Which::Phrase,
-                    n => Which::Bars(n),
-                });
-            }
+        if let [keep, bars] = more
+            && !io.events(keep).is_empty()
+        {
+            self.asked = Some(match io.value(bars) as usize {
+                0 => Which::Phrase,
+                n => Which::Bars(n),
+            });
         }
     }
 

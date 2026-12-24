@@ -1489,10 +1489,10 @@ impl Sandbox {
             &|kind| matches!(targets[kind as usize], Target::Transport),
         );
         for (node, _, connected) in &tracks {
-            if let Some(at) = program.nodes.iter().position(|n| n == node) {
-                if let Some(plan) = self.plan.get_mut(at) {
-                    plan.target = Target::Track(*connected);
-                }
+            if let Some(at) = program.nodes.iter().position(|n| n == node)
+                && let Some(plan) = self.plan.get_mut(at)
+            {
+                plan.target = Target::Track(*connected);
             }
         }
         self.track_arms = (tracks.iter())
@@ -2041,10 +2041,10 @@ impl Sandbox {
     /// Say what happened to a job: to whoever is told at once, and to
     /// [`Sandbox::job_news`] when it is kept.
     fn news(&mut self, news: JobNews) {
-        if self.once {
-            if let JobNews::Failed { node, .. } | JobNews::Stopped { node, .. } = &news {
-                self.ended_badly.insert(node.clone());
-            }
+        if self.once
+            && let JobNews::Failed { node, .. } | JobNews::Stopped { node, .. } = &news
+        {
+            self.ended_badly.insert(node.clone());
         }
         if let Some(tell) = &mut self.on_job {
             tell(&news);
@@ -3432,12 +3432,13 @@ impl Sandbox {
             self.results.get(&key, &types, self.live)
         };
         let new = matches!(found, Found::No) && !held && !self.seen.contains_key(&node);
-        if new && types == ["picture"] {
-            if let Some(at) = self.brought.iter().position(|(of, _)| *of == kind) {
-                let kept = vec![Kept::Blob(self.brought.remove(at).1)];
-                self.results.keep(key, kept.clone());
-                found = Found::Kept(kept);
-            }
+        if new
+            && types == ["picture"]
+            && let Some(at) = self.brought.iter().position(|(of, _)| *of == kind)
+        {
+            let kept = vec![Kept::Blob(self.brought.remove(at).1)];
+            self.results.keep(key, kept.clone());
+            found = Found::Kept(kept);
         }
         if let Found::Later = found {
             // The folders are read beside the engine: asked again at the
@@ -3827,10 +3828,10 @@ impl Sandbox {
     fn take_keys(&mut self) {
         self.results.settle();
         for (node, serial, key) in std::mem::take(&mut self.results.keyed) {
-            if self.keying.get(&node).is_some_and(|(s, _)| *s == serial) {
-                if let Some((_, seen)) = self.keying.remove(&node) {
-                    self.keys.insert(node, (seen, key));
-                }
+            if self.keying.get(&node).is_some_and(|(s, _)| *s == serial)
+                && let Some((_, seen)) = self.keying.remove(&node)
+            {
+                self.keys.insert(node, (seen, key));
             }
         }
     }

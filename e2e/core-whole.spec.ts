@@ -35,6 +35,17 @@ async function seenWhole(page: Page): Promise<boolean> {
     return first.x >= 0 && first.y >= 40 && last.x + last.width <= 1512 && last.y + last.height <= foot;
 }
 
+/** The zoom once the flight there is over: all is in sight a little before that. */
+async function landed(page: Page): Promise<number> {
+    let last = Number.NaN;
+    await expect.poll(async () => {
+        const before = last;
+        last = await zoom(page);
+        return last === before;
+    }, { intervals: [100] }).toBe(true);
+    return last;
+}
+
 test('Alt+0, the keys and a pinch all go out until the whole of a large song is seen, over the timeline', async ({ page }) => {
     await largeSong(page);
     await expect(page.locator('.arrangement-surface')).toBeVisible();
@@ -42,7 +53,7 @@ test('Alt+0, the keys and a pinch all go out until the whole of a large song is 
 
     await page.keyboard.press('Alt+0');
     await expect.poll(() => seenWhole(page)).toBe(true);
-    const whole = await zoom(page);
+    const whole = await landed(page);
     expect(whole).toBeLessThan(0.1);
 
     // In again, and out by the keys, further than that, also while the timeline has them.
@@ -84,12 +95,34 @@ test('the cards are walked to by Tab as tiles too', async ({ page }) => {
     await expect(page.locator('html[data-walking]')).toHaveCount(0);
 });
 
+test('a tile lies where its card does, also where that stepped aside for the one beside it', async ({ page }) => {
+    await largeSong(page);
+    const left = async (id: string) => (await card(page, id).locator('.oj-node').boundingBox())!.x;
+    await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['layout node n1 place x=150 y=0', 'layout node n149 place x=5520 y=11360']));
+    await page.mouse.move(760, 300);
+    await page.keyboard.press('Alt+0');
+    await expect(page.locator('.far-card').first()).toBeVisible();
+    // It was put on the edge of the first, and is beside it.
+    const wide = async () => ((await left('n1')) - (await left('n0'))) / (await zoom(page));
+    await expect.poll(wide).toBeGreaterThan(200);
+    const astray = () => page.evaluate(() => {
+        const at = (one: Element) => { const { left, top } = one.getBoundingClientRect(); return { left, top }; };
+        const tiles = [...document.querySelectorAll('.far-card')].map(at);
+        return [...document.querySelectorAll<HTMLElement>('[data-canvas-node-root]')].filter((root) => {
+            const { left, top } = at(root.querySelector('.oj-node')!);
+            return !tiles.some((tile) => Math.abs(tile.left - left) < 1 && Math.abs(tile.top - top) < 1);
+        }).map((root) => root.dataset.canvasNodeRoot);
+    });
+    await expect.poll(astray).toEqual([]);
+    await expect.poll(() => seenWhole(page)).toBe(true);
+});
+
 test('from far away a card is a tile: it is carried by any part of it, pressed you fly to it, and Alt+0 twice comes back', async ({ page }) => {
     await largeSong(page);
     await page.mouse.move(760, 300);
     await page.keyboard.press('Alt+0');
     await expect.poll(() => seenWhole(page)).toBe(true);
-    const whole = await zoom(page);
+    const whole = await landed(page);
     const tiles = page.locator('.far-card');
     await expect(tiles).toHaveCount(await page.locator('[data-canvas-node-root]').count());
     // Names that can be read, none on another.

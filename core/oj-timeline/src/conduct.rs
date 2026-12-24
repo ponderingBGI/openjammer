@@ -1629,12 +1629,12 @@ impl Conductor {
     /// the track's now, so a note of the song on that key does not cut it.
     /// Not called while a block runs.
     pub fn take(&mut self, node: &str, channel: u8, key: u8) {
-        if let Some(player) = self.player_mut(node) {
-            if player.live.len() < LIVE {
-                player.live.push((channel, key));
-                let voices = &mut player.voices[channel as usize & 0xf][key as usize & 0x7f];
-                *voices = voices.saturating_add(1);
-            }
+        if let Some(player) = self.player_mut(node)
+            && player.live.len() < LIVE
+        {
+            player.live.push((channel, key));
+            let voices = &mut player.voices[channel as usize & 0xf][key as usize & 0x7f];
+            *voices = voices.saturating_add(1);
         }
     }
 
@@ -1721,10 +1721,10 @@ impl Follower for Conductor {
                 if map.frame_at(note.off) < to {
                     player.sounding.swap_remove(i);
                     let mut off = frame_of(note.off) as usize;
-                    if let (Some(cut), Some((a, _))) = (cut, replaced) {
-                        if map.frame_at(note.on) < a {
-                            off = off.min(cut);
-                        }
+                    if let (Some(cut), Some((a, _))) = (cut, replaced)
+                        && map.frame_at(note.on) < a
+                    {
+                        off = off.min(cut);
                     }
                     player.push(off, 0, note_off(0, note.key));
                 } else {

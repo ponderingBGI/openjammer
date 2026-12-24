@@ -18,6 +18,9 @@ interface CoreLibraryPanelState {
     open: boolean;
     /** The list of songs it shows (`listStore`), or null for everything. */
     list: string | null;
+    /** The artists that are played most stand in its place (`components/Artists`). */
+    artists: boolean;
+    showArtists: (on: boolean) => void;
     /** What the next sound goes to instead of the canvas, while the library is open. */
     waits: Waiting | null;
     show: () => void;
@@ -38,14 +41,17 @@ let before = false;
 export const useCoreLibraryPanel = create<CoreLibraryPanelState>((set) => ({
     open: false,
     list: null,
+    artists: false,
     waits: null,
-    show: () => set({ open: true }),
+    // Nothing is chosen for a card among the artists.
+    showArtists: (artists) => set({ open: true, artists, waits: null }),
+    show: () => set({ open: true, artists: false }),
     close: () => set({ open: false, waits: null }),
-    toggle: () => set((state) => ({ open: !state.open, waits: null })),
-    showList: (list) => set({ open: true, list }),
+    toggle: () => set((state) => ({ open: !state.open, artists: false, waits: null })),
+    showList: (list) => set({ open: true, list, artists: false }),
     waitFor: (waits) => set((state) => {
         if (!state.waits) before = state.open;
-        return { open: true, waits };
+        return { open: true, artists: false, waits };
     }),
     waitedFor: (node) => set((state) => (state.waits?.node === node ? { open: before, waits: null } : state)),
 }));

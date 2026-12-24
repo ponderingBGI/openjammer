@@ -73,11 +73,13 @@ export function hitNear(bands: Uint8Array, seconds: number, reach: number): numb
 /** The lines a start may wait for, in beats: `start` is its choice (now, beat, bar, phrase). */
 export const lineBeats = (start: number, perBar: number) => [0, 1, perBar, perBar * PHRASE_BARS][Math.round(start)] ?? 0;
 
-/** How far the ring of a start that waits is closed, from 0 to 1: full as its line comes. */
-export function closed(position: number, beats: number): number {
+/** How far the ring of a start that waits is closed, from 0 to 1: full as its line comes, or with the end of the loop the transport is in, where that comes first. */
+export function closed(position: number, beats: number, loop?: { from: number; to: number }): number {
     if (!(beats > 0)) return 0;
     const along = (position / beats) % 1;
-    return along < 0 ? along + 1 : along;
+    const share = along < 0 ? along + 1 : along;
+    if (!loop || position < loop.from || position >= loop.to) return share;
+    return Math.max(share, 1 - (loop.to - position) / beats);
 }
 
 /** The first beat of the phrase a transport is in: the song and the beat begin there together. */
@@ -154,10 +156,15 @@ export function tempoText(bpm: number): { whole: string; tenths: string } {
     return { whole: String(Math.floor(tenths / 10)), tenths: tenths % 10 ? `.${tenths % 10}` : '' };
 }
 
-/** What a song is called: its title, as on the shelf, without who made it and without the ending of its file. The patch's name for it has other marks where a space was. */
-export function songName(file: string): string {
+/** The words of a song's file, without its ending. The patch's name for it has other marks where a space was. */
+export function songWords(file: string): string {
     const stem = file.replace(/\.[A-Za-z0-9]{2,5}$/, '');
-    const words = (/[\s_]/.test(stem) ? stem.replace(/_+/g, ' ') : stem.replace(/---/g, ' - ').replace(/(?<! )-(?! )/g, ' ')).trim();
+    return (/[\s_]/.test(stem) ? stem.replace(/_+/g, ' ') : stem.replace(/---/g, ' - ').replace(/(?<! )-(?! )/g, ' ')).trim();
+}
+
+/** What a song is called: its title, as on the shelf, without who made it. */
+export function songName(file: string): string {
+    const words = songWords(file);
     const [artist = '', title, more] = words.split(/\s+[-–]\s+/);
     return (title && more === undefined && /\p{L}/u.test(artist) ? title : words) || 'Song';
 }

@@ -191,13 +191,13 @@ pub fn face(workflow: &Value, graph: &Graph, classes: &Classes) -> Face {
     let mut names = Names::default();
     names.take(TAKE);
     for control in picked {
-        if let Some((name, input)) = picker.input(&control) {
-            if face.ins.len() < MOST {
-                face.ins.push(In {
-                    port: names.take(&name),
-                    ..input
-                });
-            }
+        if let Some((name, input)) = picker.input(&control)
+            && face.ins.len() < MOST
+        {
+            face.ins.push(In {
+                port: names.take(&name),
+                ..input
+            });
         }
     }
     face.ins.sort_by_key(|i| match i.data {

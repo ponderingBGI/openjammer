@@ -55,3 +55,35 @@ test('a bend drawn under a note is heard, and one undo takes it back', async ({ 
     await page.keyboard.press('Control+Shift+z');
     await expect(bent).toHaveCount(1);
 });
+
+test('a bent note that is pulled to another place is bent there', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    // Two bars: a note in the first, and nothing in the second but its last beat.
+    await page.evaluate(() => (window as unknown as { __openjammerE2E: { agentTool(name: string, input: unknown): Promise<unknown> } }).__openjammerE2E
+        .agentTool('edit', { lines: 'track riff -> synth\nnotes riff 1 A3:2 -:2\nnotes riff 2 -:3 A3:1' }));
+    await showArrangement(page);
+    await settleField(page);
+    await goInsideClip(page, page.locator('.arrangement-clip[data-clip-id]'));
+    await page.getByRole('button', { name: 'How hard' }).click();
+    const box = (await page.locator('.piano-roll__strip').boundingBox())!;
+    await page.mouse.move(box.x + box.width / 16, box.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 5, box.y + 4, { steps: 8 });
+    await page.mouse.up();
+
+    const line = () => page.locator('.piano-roll__bent path').first().boundingBox();
+    const before = (await line())!;
+    const note = (await page.locator('.piano-roll [data-note-id]').first().boundingBox())!;
+    await page.mouse.move(note.x + note.width / 2, note.y + note.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(note.x + note.width / 2 + box.width / 2, note.y + note.height / 2, { steps: 10 });
+    await page.mouse.up();
+    await expect(page.locator('.piano-roll__bent path')).toHaveCount(1);
+    const now = (await line())!;
+    expect(now.x - before.x).toBeCloseTo(box.width / 2, -1);
+    expect(now.height).toBeCloseTo(before.height, 0);
+
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await line())!.x).toBeCloseTo(before.x, 0);
+});

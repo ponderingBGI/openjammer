@@ -383,6 +383,23 @@ test('a song called again in the moment it is put to rest is heard, before the D
     expect(await said(page, 'two.playing')).toBe(1);
 });
 
+test('Play after a Stop in the middle of a change does not begin the song that left meanwhile', async ({ page }) => {
+    test.setTimeout(120_000);
+    await set(page, { one: 176, two: 180 });
+    await bring(page, 'two');
+    await expect.poll(() => said(page, 'decks.coming'), { timeout: 20_000 }).toBe(1);
+    await expect.poll(async () => [await said(page, 'one.playing'), await said(page, 'two.playing')], { timeout: 20_000, intervals: [50] }).toEqual([1, 1]);
+    await page.keyboard.press('Space');
+    await expect.poll(async () => [await said(page, 'one.playing'), await said(page, 'two.playing')]).toEqual([0, 0]);
+    // The Decks ends the change by itself.
+    await expect.poll(() => said(page, 'decks.front'), { timeout: 30_000 }).toBe(1);
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Space');
+    await expect.poll(() => said(page, 'two.playing'), { timeout: 15_000 }).toBe(1);
+    await page.waitForTimeout(1500);
+    expect(await said(page, 'one.playing')).toBe(0);
+});
+
 test('a song called, called off and taken back by an undo in one breath does not play on', async ({ page }) => {
     test.setTimeout(120_000);
     await set(page, { one: 176, two: 180 });
