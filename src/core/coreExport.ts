@@ -13,6 +13,7 @@
  * bytes stayed behind.
  */
 
+import { isSwitch } from './passes';
 import type { CoreSession } from './CoreSession';
 import { fetchBlob } from './coreSamples';
 import { isGroupKind, patchKindsIn, portLine } from './coreGroups';
@@ -72,7 +73,8 @@ export async function collectProject(session: CoreSession, name = 'patch'): Prom
 /** A group's manifest, written again from what `kinds` says of it: its id and its ports, each with where it leads inside. */
 function groupManifest(kind: Kind): string {
     const lines = [`kind ${kind.id}`];
-    for (const port of kind.in) lines.push(portLine('in', port.name, port, port.inside ?? []));
+    // Its switch is no line of it: the engine gives it one.
+    for (const port of kind.in.filter(({ name }) => !isSwitch(kind, name))) lines.push(portLine('in', port.name, port, port.inside ?? []));
     for (const port of kind.out) lines.push(portLine('out', port.name, port, port.inside ?? []));
     return `${lines.join('\n')}\n`;
 }

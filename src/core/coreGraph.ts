@@ -93,7 +93,7 @@ import { songId } from './coreSongNotes';
 import { addTrack } from '../song/beginSong';
 import { chosenClipIds, chosenLane } from '../song/chosen';
 import { effectOnClips, namesTaken, sameClipsAs, type OnClips } from './clipEffects';
-import { closedLines, effectOf } from './passes';
+import { closedLines, effectOf, isSource } from './passes';
 import { sharedLines, type Part } from './sharedKeys';
 import { copyBehind, firstSets, heardToo, playsAtOnce, playsOnCanvas } from './playsAtOnce';
 import { corePortName } from './nodeKeys';
@@ -755,7 +755,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             // One that goes on clips, or behind an effect of clips alone, is on for those only.
             const song = useArrangementStore.getState().arrangement;
             const mine = !ctx?.node && !holder ? chosenClipIds() : [];
-            const clips = holder || !session.kinds.get(kind)?.switched ? [] : mine.length ? mine : sameClipsAs(model, song, beside);
+            const clips = holder || isSource(session.kinds.get(kind)) || !session.kinds.get(kind)?.switched ? [] : mine.length ? mine : sameClipsAs(model, song, beside);
             const onClips = song && clips.length ? effectOnClips(model, claimed, kind, sets, song, clips, mine.length ? undefined : beside) : null;
             const taken = namesTaken(song, claimed);
             return onClips ?? (holder ? playsAtOnce : playsOnCanvas)(model, taken, kind, sets, beside, freeId(model, called, taken));

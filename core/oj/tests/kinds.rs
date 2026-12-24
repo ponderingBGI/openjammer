@@ -1140,6 +1140,54 @@ fn an_effect_made_of_a_patch_is_taken_out_and_put_back_as_a_whole() {
 }
 
 #[test]
+fn what_makes_a_sound_is_silenced_and_heard_again_without_a_click_while_it_plays_on() {
+    let scratch = Scratch::new("silent");
+    let kind = scratch.0.join("kinds/made.tone");
+    std::fs::create_dir_all(&kind).unwrap();
+    std::fs::write(
+        kind.join("kind.oj"),
+        "kind made.tone\nout audio stream <- src.audio\n",
+    )
+    .unwrap();
+    std::fs::write(
+        kind.join("patch.oj"),
+        "node src audio.sine freq=440 level=0.5\n",
+    )
+    .unwrap();
+    std::fs::write(kind.join("README.md"), "A tone in a kind.\n").unwrap();
+    for tone in ["audio.sine freq=440 level=0.5", "made.tone"] {
+        let render = |sets: &str, more: &str| {
+            scratch.render(
+                &format!("node src {tone} {sets}\nnode out audio.out\nwire src.audio -> out.audio\n{more}"),
+                "0.5",
+            )
+        };
+        let heard = render("", "");
+        assert!(render("on=1", "") == heard);
+        assert!(render("on=0", "").iter().all(|s| *s == 0.0), "{tone}");
+        let step = |low: u32| {
+            format!(
+                "node step test.step low={low} high={} at=0.25\nwire step.value -> src.on\n",
+                1 - low
+            )
+        };
+        let ended = render("", &step(1));
+        assert!(ended[..11_900] == heard[..11_900]);
+        assert!(ended[12_600..].iter().all(|s| *s == 0.0));
+        // It is where it would have been.
+        let begun = render("", &step(0));
+        assert!(begun[..11_900].iter().all(|s| *s == 0.0));
+        assert!(begun[12_600..] == heard[12_600..]);
+        for turned in [ended, begun] {
+            let jump = turned
+                .windows(2)
+                .fold(0.0f32, |most, w| most.max((w[1] - w[0]).abs()));
+            assert!(jump < 0.03, "{tone}: {jump}");
+        }
+    }
+}
+
+#[test]
 fn a_crossfader_goes_from_one_sound_to_the_other_at_equal_power() {
     let scratch = Scratch::new("crossfade");
     let at = |fade: &str| {

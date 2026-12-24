@@ -206,15 +206,17 @@ pub struct KindSpec {
     /// host makes them off that clock and only hands them on there. A kind
     /// found in a folder may not say it.
     pub host: bool,
-    /// `true` when a node of this kind can be taken out of its sound and put
-    /// back ([`ON`]): one that lets its sound through when it fails. The last
-    /// of [`KindSpec::ins`] is then the input that says so, which the
-    /// manifest does not have.
+    /// `true` when a node of this kind can be taken out of the sound and put
+    /// back ([`ON`]): an effect, one that lets its sound through when it
+    /// fails, or what makes a sound out of none. The last of
+    /// [`KindSpec::ins`] is then the input that says so, which the manifest
+    /// does not have.
     pub switched: bool,
 }
 
-/// The input every effect has beside those of its manifest: 1 while its sound
-/// goes through it, 0 while it goes past.
+/// The input every effect and every source of sound has beside those of its
+/// manifest: 1 while the sound goes through it or comes out of it, 0 while it
+/// goes past the effect, or the source is silent.
 pub const ON: &str = "on";
 
 impl PortSpec {
@@ -254,8 +256,14 @@ impl KindSpec {
             && self.memory_limit.is_none()
     }
 
-    /// The inputs of the manifest: all but the one every effect has beside
-    /// them ([`KindSpec::switched`]).
+    /// Whether it is an effect that can be taken out ([`KindSpec::switched`]),
+    /// and no source of sound, which has no sound to let past.
+    pub fn is_effect(&self) -> bool {
+        self.switched && self.ins.iter().any(|p| p.flow == Flow::Stream)
+    }
+
+    /// The inputs of the manifest: all but the one that is beside them
+    /// ([`KindSpec::switched`]).
     pub fn written(&self) -> &[PortSpec] {
         &self.ins[..self.ins.len() - usize::from(self.switched)]
     }
@@ -564,10 +572,10 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             )));
         }
     }
-    // An effect can be taken out and put back in, unless it has an input of
-    // that name for something of its own. A kind made
-    // of a patch cannot say what passes it by: it is an effect with one sound
-    // in and one out.
+    // An effect can be taken out and put back in, and what gives "audio" out
+    // of no sound can be silent, unless it has an input of that name for something
+    // of its own. A kind made of a patch cannot say what passes it by: it is
+    // an effect with one sound in and one out.
     let sound = |p: &&PortSpec| p.flow == Flow::Stream && p.ty == "audio";
     let effect = match ins.iter().chain(&outs).all(|p| p.inner.is_empty()) {
         true => {
@@ -580,7 +588,12 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 && ins.iter().any(|p| sound(&p))
         }
     };
-    let switched = !host && effect && !ins.iter().any(|p| p.name.eq_ignore_ascii_case(ON));
+    // Named so it is a sound to be heard, and not a clock's phase.
+    let source = outs.iter().any(|p| sound(&p) && p.name == "audio")
+        && outs.iter().filter(sound).count() == 1
+        && !ins.iter().any(|p| p.flow == Flow::Stream);
+    let switched =
+        !host && (effect || source) && !ins.iter().any(|p| p.name.eq_ignore_ascii_case(ON));
     if switched {
         let mut on = number_port(ON, 1.0, Fail::Hold);
         on.choices = vec!["off".to_string(), "on".to_string()];

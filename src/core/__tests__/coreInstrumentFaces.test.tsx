@@ -272,7 +272,7 @@ describe('the Sampler card on an audio.sampler', () => {
 
     it('has a socket for each input once: at its dial, or in the list, where a panel\'s wait until wired', () => {
         // What a card lists above its face at first: the inputs no control of it draws.
-        const listed = (id: string) => kindOf(id).in.map((port) => port.name).filter((name) => !faceInputs(kindOf(id)).has(name) && inputShown(id, name));
+        const listed = (id: string) => kindOf(id).in.map((port) => port.name).filter((name) => !faceInputs(kindOf(id)).has(name) && inputShown(id, name, kindOf(id)));
         for (const id of ['audio.sampler', 'audio.voice', 'audio.soundfont', 'audio.poly', 'audio.string', 'instrument.piano', 'instrument.drums']) expect(listed(id)).toEqual(['notes']);
         expect(listed('audio.recorder')).toEqual(['audio']);
         expect(listed('audio.in')).toEqual([]);

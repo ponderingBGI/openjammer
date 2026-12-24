@@ -13,6 +13,7 @@ import { isInstrument } from '../../core/keyboardInHand';
 import { playInstrument } from '../../core/names';
 import { AUDIO_IN_KIND, CORE_KIND_KEY } from '../../core/nodeKeys';
 import { kindLabel } from '../../core/projection';
+import { isSource, SWITCH } from '../../core/passes';
 import { recordedOf } from '../../core/recorded';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { canPress, pressCard, takesNow, type Press } from '../../core/takePress';
@@ -30,10 +31,18 @@ const graph = () => useGraphStore.getState();
 const kindOf = (node: GraphNode) => String((node.data as Record<string, unknown>)[CORE_KIND_KEY]);
 
 /** How a card is muted that has a button for it. */
-const MUTES: Readonly<Record<string, { is: (data: Record<string, unknown>) => boolean; to: (mute: boolean) => Partial<NodeData> }>> = {
+interface Mutes {
+    is: (data: Record<string, unknown>) => boolean;
+    to: (mute: boolean) => Partial<NodeData>;
+}
+const MUTES: Readonly<Record<string, Mutes>> = {
     'audio.in': { is: ({ mute }) => Number(mute ?? 0) >= 0.5, to: (mute) => ({ mute: mute ? 1 : 0 }) as Partial<NodeData> },
     'audio.out': { is: ({ isMuted }) => isMuted === true, to: (isMuted) => ({ isMuted }) as Partial<NodeData> },
 };
+
+const SILENCES: Mutes = { is: (data) => Number(data[SWITCH] ?? 1) < 0.5, to: (mute) => ({ [SWITCH]: mute ? 0 : 1 }) as Partial<NodeData> };
+/** How this one is muted: by its own button, or by the switch of what makes a sound. */
+const muteOf = (node: GraphNode) => MUTES[kindOf(node)] ?? (isSource(useCoreRuntime.getState().binding?.session.kinds.get(kindOf(node))) ? SILENCES : undefined);
 
 const speakers = () => graph().getNodesAtLevel(null).filter((node) => kindOf(node) === 'audio.out');
 /** Whether some speaker is muted, or is not. */
@@ -88,8 +97,8 @@ const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute'
     },
     Stop: { said: 'stop recording on|stop|end', run: pressed('Stop'), can: can('Stop') },
     Clear: { said: 'clear|empty|wipe', run: pressed('Clear'), can: can('Clear') },
-    Mute: { said: 'mute', run: (node) => graph().updateNodeData(node.id, MUTES[kindOf(node)]!.to(true)), can: (node) => MUTES[kindOf(node)]?.is(node.data as Record<string, unknown>) === false },
-    Unmute: { said: 'unmute', run: (node) => graph().updateNodeData(node.id, MUTES[kindOf(node)]!.to(false)), can: (node) => MUTES[kindOf(node)]?.is(node.data as Record<string, unknown>) === true },
+    Mute: { said: 'mute|silence', run: (node) => graph().updateNodeData(node.id, muteOf(node)!.to(true)), can: (node) => muteOf(node)?.is(node.data as Record<string, unknown>) === false },
+    Unmute: { said: 'unmute|bring back|bring in', run: (node) => graph().updateNodeData(node.id, muteOf(node)!.to(false)), can: (node) => muteOf(node)?.is(node.data as Record<string, unknown>) === true },
 };
 
 /** 3 when `said` is the card's name, 2 when it is another word for what it is, 1 when its name begins so. */
