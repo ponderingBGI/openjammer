@@ -4,7 +4,7 @@
  * What moves by itself is in `moving.ts`, what listens for how loud it is in `loudness.ts`.
  */
 
-import { EDGE, HEIGHT, MIDDLE, RIGHT, WHOLE, WIDTH, clamp, percent, round, seconds, steps, through, type Drawing, type Point } from './drawing';
+import { EDGE, HEIGHT, MIDDLE, RIGHT, WHOLE, WIDTH, clamp, percent, round, seconds, steps, through, type Bead, type Drawing, type Point } from './drawing';
 import { LOUDNESS } from './loudness';
 import { MOVING } from './moving';
 
@@ -207,6 +207,34 @@ const gain: Drawing = {
     }],
 };
 
+// ── A DJ's three bands ──────────────────────────────────────────────────────
+
+/** Where the bands meet, as in the engine (`kinds/audio.isolator`), and a place in the middle of each. */
+const MEET = [250, 2500] as const;
+const BANDS = [70, 790, 8000].map(xOfHertz);
+/** Gone is at the bottom, as it was in the middle, twice as loud at the top. */
+const yOfBand = (level: number) => HEIGHT - EDGE - (clamp(level, 0, 2) / 2) * (HEIGHT - 2 * EDGE);
+const levelOfBand = (y: number) => (2 * (HEIGHT - EDGE - y)) / (HEIGHT - 2 * EDGE);
+const bandBead = (port: 'low' | 'mid' | 'high', band: number): Bead => ({
+    at: (pose) => [BANDS[band]!, pose[band] ?? 0],
+    y: { port, value: levelOfBand },
+    reads: (values) => decibels(values[port]!),
+});
+
+const isolator: Drawing = {
+    ports: ['low', 'mid', 'high'],
+    pose: ({ low, mid, high }) => [yOfBand(low!), yOfBand(mid!), yOfBand(high!)],
+    paths: ([low = 0, mid = 0, high = 0]) => {
+        const curve = through(steps(97).map((t): Point => {
+            const x = t * WIDTH;
+            const [under, over] = MEET.map((meet) => 1 / (1 + (hertzAt(x) / meet) ** 4)) as [number, number];
+            return [x, under * low + (1 - under) * (over * mid + (1 - over) * high)];
+        }));
+        return { before: `M0 ${round(yOfBand(1))}H${WIDTH}`, line: curve, body: `${curve}V${HEIGHT}H0Z` };
+    },
+    beads: [bandBead('low', 0), bandBead('mid', 1), bandBead('high', 2)],
+};
+
 // ── Echoes, for the delay and the reverb ────────────────────────────────────
 
 /** How high a sound this loud stands over the middle: quiet ones are seen too, as they are heard. */
@@ -292,6 +320,7 @@ const reverb: Drawing = {
 
 export const EFFECTS: Readonly<Record<string, Drawing>> = {
     'audio.gain': gain,
+    'audio.isolator': isolator,
     'audio.filter': filter,
     'audio.eq': eq,
     'audio.pitch': pitch,

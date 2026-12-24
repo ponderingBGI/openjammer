@@ -30,7 +30,7 @@ import { Button, Callout, Hint, IconButton, IconClose, Input, Knob, List, ListRo
 import { HINTS } from '../../hints';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { parseBlobRef } from '../../core/coreLive';
-import { useCoreLive } from '../../core/coreLiveStore';
+import { sentShare, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleInfo, type SampleLoad, type SoundLetGo } from '../../core/coreSamples';
 import { fileOf, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
@@ -210,7 +210,7 @@ function LibraryChoice({ onChoose, label }: { onChoose: (row: CoreLibraryRow) =>
 function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Zone; info: SampleInfo | undefined; loader: ReturnType<typeof useZoneLoader>; from: string | undefined }) {
     const ref = parseBlobRef(zone.constant);
     const missing = useCoreLive((state) => (ref ? state.missing.get(ref.hash) : undefined));
-    const sending = useCoreLive((state) => (ref ? state.sending[ref.hash] : undefined));
+    const sending = useCoreLive((state) => (ref ? sentShare(state.sending[ref.hash]) : null));
     const [over, setOver] = useState(false);
     const fileRef = useRef<HTMLInputElement>(null);
     const load = loader.loads[1];
@@ -275,7 +275,7 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
                 {ref && <IconButton variant="ghost" className="sampler-clear" label={`Remove ${name}`} title="Remove sample" onClick={() => loader.clear(1)} icon={<IconClose size={14} />} />}
             </span>
         </div>}
-        {sending && <p className="core-sample__progress" role="status">Sending {Math.round((100 * sending.sent) / Math.max(1, sending.size))}%</p>}
+        {sending !== null && <p className="core-sample__progress" role="status">Sending {sending}%</p>}
         {load?.stage === 'refused' && <p className="core-sample__problem" role="alert">{load.reason}</p>}
     </>;
 }

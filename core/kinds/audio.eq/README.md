@@ -6,7 +6,7 @@ Three bands to make a sound darker, brighter, fuller or thinner.
 - `mid_q` is how narrow the middle band is: 0.8 is about two octaves wide, 12 takes out a single ringing tone and little beside it.
 - With all three at 0 dB the sound is left exactly as it is.
 - The dials glide, so a band can be swept while it plays. A band above 45% of the sample rate is held there.
-- It adds no delay. To take a band out altogether use `audio.filter`.
+- It adds no delay. To take a band out altogether use `audio.isolator`.
 - It takes mono or stereo and gives what it got.
 
 ```
