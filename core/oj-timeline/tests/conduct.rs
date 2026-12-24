@@ -1228,6 +1228,34 @@ fn a_clip_that_follows_the_tempo_keeps_its_key_and_its_beats() {
 }
 
 #[test]
+fn every_hit_of_a_beat_at_another_tempo_is_heard_once_and_on_its_time() {
+    // Eighths at 120 BPM.
+    let hit = |n: usize| match n % 12_000 {
+        at @ 0..400 => libm::sinf(at as f32 * 0.4) * (1.0 - at as f32 / 400.0),
+        _ => 0.0,
+    };
+    let hits: Vec<f32> = (0..12_000 * 16).map(hit).collect();
+    let energy = |sound: &[(f32, f32)]| sound.iter().map(|s| s.0 * s.0).sum::<f32>();
+    let whole: f32 = hits[..400].iter().map(|s| s * s).sum();
+    for bpm in [60.3, 69.3, 75.3, 87.3, 90.3, 114.3, 141.3, 180.3] {
+        let mut run = following(hits.clone(), "at=0 len=7680", settings(bpm));
+        let step = 30.0 / bpm as f64 * RATE;
+        run.play((step * 14.0) as u64, 64);
+        for n in 1..13 {
+            let due = (n as f64 * step) as usize;
+            let on_time = energy(&run.sound[due - 48..due + 480]);
+            let around = energy(&run.sound[due - 3_000..due + 3_000]);
+            for heard in [on_time, around] {
+                assert!(
+                    (heard / whole - 1.0).abs() < 0.05,
+                    "{bpm}: hit {n}: {heard}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_clip_that_follows_the_tempo_waits_for_all_of_a_sound_that_comes_in_pieces() {
     let whole = tone(10);
     let mut run = following(Vec::new(), "at=0 len=7680", settings(90.0));
