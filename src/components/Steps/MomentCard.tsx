@@ -154,7 +154,7 @@ export function MomentCard({ keeper, spot, turn, kept, here, left, onStep }: Mom
 /** What was done and when, or the name a person gave the moment: a press names it. */
 function Title({ keeper, step, kept }: { keeper: StepKeeper; step: Step | null; kept: boolean }) {
     const [draft, setDraft] = useState<string | null>(null);
-    const says = step?.says ?? 'The start';
+    const says = step?.says ?? keeper.recipe.startName ?? 'The start';
     const time = step ? when(step.t) : null;
     const keep = () => {
         if (draft !== null && step && draft.trim() !== (step.name ?? '')) keeper.name(step, draft);
@@ -205,6 +205,8 @@ function Values({ keeper, step, turn, onStep }: { keeper: StepKeeper; step: Step
         // eslint-disable-next-line react-hooks/exhaustive-deps -- the recipe changes in place; `turn` says when
     }, [recipe, kinds, step, turn]);
     const [held, setHeld] = useState<{ at: number; value: number } | null>(null);
+    /** The same, for a hand that lets go before it is drawn. */
+    const latest = useRef<{ at: number; value: number } | null>(null);
     const holding = useRef(false);
     const later = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => () => { if (later.current) clearTimeout(later.current); }, []);
@@ -231,7 +233,7 @@ function Values({ keeper, step, turn, onStep }: { keeper: StepKeeper; step: Step
                             onChange={(place) => {
                                 const turned = dialAt(param, place);
                                 const to = param.step ? Math.round(turned / param.step) * param.step : turned;
-                                setHeld({ at: one.at, value: to });
+                                setHeld(latest.current = { at: one.at, value: to });
                                 if (later.current) clearTimeout(later.current);
                                 // By key there is no letting go: it is kept once the hand rests.
                                 if (!holding.current) later.current = setTimeout(() => keep(one, to), 300);
@@ -239,7 +241,8 @@ function Values({ keeper, step, turn, onStep }: { keeper: StepKeeper; step: Step
                             onGestureStart={() => { holding.current = true; }}
                             onGestureEnd={() => {
                                 holding.current = false;
-                                if (held?.at === one.at) keep(one, held.value);
+                                if (latest.current?.at === one.at) keep(one, latest.current.value);
+                                latest.current = null;
                             }}
                         />
                         {again && <Button variant="link" className="oj-moment__again" onClick={() => onStep(again.id)}>Changed again later</Button>}

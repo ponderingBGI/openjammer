@@ -125,7 +125,7 @@ import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, holdOf, leftToDo, patchAfter, swingsOn, tidyLines, withJoints } from './joins';
 import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
-import { changedSince, describeThing, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
+import { changedSince, describeThing, type GuardModel, type Held, keepOnly, noteAfter, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled } from './coreUndoGuard';
 import {
     dropLeadLines,
     freeGroupKind,
@@ -287,8 +287,8 @@ export interface CoreGraphBinding {
     idle(): Promise<void>;
     /** Whether an edit waits for its answer, or a gesture is under way. */
     busy(): boolean;
-    /** Names that no new node at the top of the patch is given: steps that wait give them (`src/steps`). */
-    keepFree(names: ReadonlySet<string>): void;
+    /** A step of undo from when the project was last open, whose lines are `lines`: its undo stops, as any, where somebody changed what it left (`after`; the project's own steps lead to `now`). */
+    expectAgain(entry: HistoryEntry, lines: readonly string[], after: Held, now: Held): void;
     /**
      * Set one input to a constant as written (`blob:<hash>:kick.wav`), or with
      * `null` return it to the kind's default (`unset`), as one step of undo.
@@ -440,8 +440,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         return found;
     };
     const reserved = reservedOf('');
-    /** Those of them that `keepFree` asked for. */
-    let keptFree: ReadonlySet<string> = new Set();
     /** Group kinds asked for and not answered yet. */
     const reservedKinds = new Set<string>();
     let running = false;
@@ -1877,12 +1875,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             await this.idle();
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
-        busy: () => running || queue.length > 0 || batch !== null,
-        keepFree(names) {
-            for (const id of keptFree) reserved.delete(id);
-            for (const id of names) reserved.add(id);
-            keptFree = names;
+        expectAgain(entry, lines, after, now) {
+            expect(entry.inverse, noteAfter(guardModel(), touchedBy(lines), after, now));
         },
+        busy: () => running || queue.length > 0 || batch !== null,
         idle() {
             return new Promise((resolve) => {
                 idleWaiters.push(resolve);

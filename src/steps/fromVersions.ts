@@ -7,7 +7,7 @@
 
 import { docFromLines } from '../core/protocol';
 import { emptyInside, emptyState, differs, insideLines, linesOf, take, type State } from './state';
-import { writeNote, type Note } from './recipe';
+import { writeNotes, type Note } from './recipe';
 
 interface Version {
     time: number;
@@ -53,16 +53,22 @@ export function stepsFromVersions(text: string): string[] {
     let was = null as State | null;
     let id = 0;
     for (const version of readVersions(text)) {
-        const state = stateOf(version);
+        let state: State;
+        try {
+            state = stateOf(version);
+        } catch {
+            // One that cannot be read leaves the others as they are.
+            continue;
+        }
         if (!was) notes.push({ k: 'base', t: version.time, lines: linesOf({ ...state, insides: new Map() }) });
         const known = was?.insides;
         for (const [kind, inside] of state.insides) if (!known?.has(kind)) notes.push({ k: 'kind', kind, lines: insideLines(kind, inside) });
         const lines: string[] = was ? differs(was, state) : [];
         if (lines.length) notes.push({ k: 'step', id: ++id, t: version.time, says: version.summary, lines });
-        if (version.name && id) notes.push({ k: 'name', id, name: version.name });
+        if (version.name && (id || !was)) notes.push({ k: 'name', id, name: version.name });
         // A group a version does not know stays among the kinds.
         const insides: State['insides'] = new Map([...(known ?? []), ...state.insides]);
         was = { ...state, insides };
     }
-    return notes.flatMap(writeNote);
+    return writeNotes(notes, 1);
 }

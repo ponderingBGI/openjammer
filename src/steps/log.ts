@@ -4,15 +4,23 @@
  * as this page has the pen.
  *
  * What is written waits here until the engine has it, in order, also while
- * the engine is away: the sound never waits for it, nor does the hand.
+ * the engine is away or its disk is full: the sound never waits for it, nor
+ * does the hand. A line is never passed over, or the ones after it would not
+ * mean what they say.
  */
 
 import type { CoreSession } from '../core/CoreSession';
-import { readNote, writeNote, type Note } from './recipe';
+import { readNotes, writeNotes, type Note } from './recipe';
+
+/** How long after a line the engine could not write it is asked again, in milliseconds. */
+const AGAIN = 5000;
 
 export class StepLog {
     private readonly waiting: string[] = [];
     private writing: Promise<void> | null = null;
+    private later: ReturnType<typeof setTimeout> | null = null;
+    /** The number of the next line. */
+    private next = 1;
     /** Whether this page writes the steps down, or another one does. */
     pen = false;
     private readonly session: CoreSession;
@@ -21,37 +29,52 @@ export class StepLog {
         this.session = session;
     }
 
-    /** Every note of the project, first to last, and the pen if it is free. Null when the engine keeps none. */
-    async read(): Promise<Note[] | null> {
-        const notes: Note[] = [];
+    stop(): void {
+        if (this.later) clearTimeout(this.later);
+    }
+
+    /** Every note of the project, first to last, and the pen if it is free. Null when the engine keeps none, `gone` when it went meanwhile. */
+    async read(): Promise<Note[] | null | 'gone'> {
+        const lines: string[] = [];
         for (let from: string | null = '0'; from !== null;) {
             const answer = await this.session.request(`steps ${from}`);
+            if (answer.gone) return 'gone';
             if (!answer.ok) return null;
             from = null;
             for (const { head, rest } of answer.lines) {
-                const note = head === 'step' ? readNote(rest) : null;
-                if (note) notes.push(note);
+                if (head === 'step') lines.push(rest);
                 if (head === 'steps-next') from = rest;
                 if (head === 'steps-pen') this.pen = rest === 'yes';
             }
         }
+        const { notes, next } = readNotes(lines);
+        this.next = Math.max(this.next, next);
         return notes;
     }
 
-    /** Ask for the pen again: the engine is another one now, or the page that had it went. */
-    async take(): Promise<boolean> {
+    /**
+     * Ask for the pen: the engine is another one now, or the page that had it
+     * went. What waits is written then if it was this page's all along; else
+     * the other page's steps say it already.
+     */
+    async take(): Promise<'kept' | 'new' | 'no'> {
+        const had = this.pen;
         const answer = await this.session.request('steps pen');
+        if (answer.gone) return had ? 'kept' : 'no';
         this.pen = answer.lines.some(({ head, rest }) => head === 'steps-pen' && rest === 'yes');
-        if (this.pen) void this.write();
-        return this.pen;
+        if (!had || !this.pen) this.waiting.length = 0;
+        void this.write();
+        return !this.pen ? 'no' : had ? 'kept' : 'new';
     }
 
     add(note: Note): void {
-        this.waiting.push(...writeNote(note));
+        const lines = writeNotes([note], this.next);
+        this.next += lines.length;
+        this.waiting.push(...lines);
         void this.write();
     }
 
-    /** Resolves once all is written, or the engine went away with some of it still to go. */
+    /** Resolves once all is written, or it cannot be for now. */
     written(): Promise<void> {
         return this.write();
     }
@@ -62,12 +85,19 @@ export class StepLog {
     }
 
     private async writeAll(): Promise<void> {
+        if (this.later) clearTimeout(this.later);
+        this.later = null;
         while (this.pen && this.waiting.length) {
-            const answer = await this.session.request(`steps add ${this.waiting[0]}`);
+            const line = this.waiting[0]!;
+            const answer = await this.session.request(`steps add ${line}`);
             // Asked again once the engine is back.
             if (answer.gone) return;
-            if (!answer.ok) console.warn(`[steps] a step was not written down: ${answer.reasons.join('; ')}`);
-            this.waiting.shift();
+            if (!answer.ok) {
+                console.warn(`[steps] not written down yet: ${answer.reasons.join('; ')}`);
+                this.later = setTimeout(() => void this.write(), AGAIN);
+                return;
+            }
+            if (this.waiting[0] === line) this.waiting.shift();
         }
     }
 }

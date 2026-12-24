@@ -61,6 +61,7 @@ import { isGroup, removeTracks } from '../song/groups';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
 import { unkeptMode } from './keysModes';
+import { isKeptFree } from './keptFree';
 import { effectOf, endOf, isNotes, isSound, notesInto, notesReach, playedBy, wiresOut } from './passes';
 import { attachSends, sendLines, withoutSends } from './sends';
 import { mixesOf, wayTo } from './faderLast';
@@ -617,7 +618,7 @@ export function sameSong(a: CoreDoc, b: CoreDoc): boolean {
 
 function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
     let id = base;
-    for (let n = 2; patch.nodes.has(id) || taken.has(id); n++) id = `${base}-${n}`;
+    for (let n = 2; patch.nodes.has(id) || taken.has(id) || isKeptFree(id); n++) id = `${base}-${n}`;
     taken.add(id);
     return id;
 }

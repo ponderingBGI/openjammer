@@ -387,7 +387,10 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     setPageSound({ context, bytes: async (hash) => (await desk.bytes(hash)) ?? shipped.kept(hash) });
     // A sound that neither the project, any step it came by nor the library names is let go.
     void ask({ type: 'snapshot' })
-        .then((said) => (said.patch === undefined ? [] : desk.collect([...namedBlobs(said.patch + insidesText(said.own ?? '') + (said.song ?? '')).keys(), ...steps.blobs()])))
+        .then((said) => {
+            const past = steps.blobs();
+            return said.patch === undefined || !past ? [] : desk.collect([...namedBlobs(said.patch + insidesText(said.own ?? '') + (said.song ?? '')).keys(), ...past]);
+        })
         .catch(() => undefined);
     // For a browser test: the page's audio and the engine's node, to listen to what it plays,
     // `saved`, to know that what the page shows is the engine's and on disk, and `from`, to open an example, one that nobody is offered too.

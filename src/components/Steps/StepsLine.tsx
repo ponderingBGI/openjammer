@@ -33,11 +33,11 @@ export function StepsLine() {
     const keeper = useSteps((s) => s.keeper)!;
     const turn = useSteps((s) => s.turn);
     const chosen = useSteps((s) => s.chosen);
-    const { choose, close } = useSteps.getState();
+    const { choose, stepOut } = useSteps.getState();
     const cards = useGraphStore((s) => s.selectedNodeIds);
     const { recipe } = keeper;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the recipe changes in place; `turn` says when
-    const { spots, width } = useMemo(() => spotsOf(recipe.steps), [recipe, turn]);
+    const { spots, width } = useMemo(() => spotsOf(recipe.steps, recipe.startName), [recipe, turn]);
     const [looked, setLooked] = useState<number | null>(null);
     /** Where the mark is while a hand draws it. */
     const [drawn, setDrawn] = useState<Spot | null>(null);
@@ -85,20 +85,8 @@ export function StepsLine() {
         return () => box.removeEventListener('wheel', along);
     }, []);
 
-    // Escape lets go of the moment first, then of the line.
-    useEffect(() => {
-        const key = (event: globalThis.KeyboardEvent) => {
-            if (event.key !== 'Escape' || event.defaultPrevented) return;
-            const inside = scroller.current?.parentElement?.contains(document.activeElement);
-            if (!inside && (document.activeElement?.closest('input, textarea, [contenteditable], [role="dialog"], [role="menu"]') || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]'))) return;
-            event.preventDefault();
-            event.stopPropagation();
-            if (useSteps.getState().chosen !== null) choose(null);
-            else close();
-        };
-        window.addEventListener('keydown', key, true);
-        return () => window.removeEventListener('keydown', key, true);
-    }, [choose, close]);
+    // Another page may have written some down since this one last looked.
+    useEffect(() => { if (!keeper.mine) void keeper.readAgain(); }, [keeper]);
     useEffect(() => () => { if (rest.current) clearTimeout(rest.current); }, []);
 
     const look = (id: number | null) => {
@@ -137,6 +125,12 @@ export function StepsLine() {
     };
 
     const keys = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            stepOut();
+            return;
+        }
         const way = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
         if (!way || (event.target as HTMLElement).closest('input')) return;
         event.preventDefault();
@@ -161,7 +155,7 @@ export function StepsLine() {
                 <div className="oj-steps__run" style={{ width: width + 2 * EDGE }}>
                     {inSight.map((one) => {
                         const { step } = one;
-                        const name = step?.name ?? step?.says ?? 'The start';
+                        const name = one.words?.name ? one.words.text : (step?.says ?? 'The start');
                         const small = one.width < 20;
                         const state = [
                             step?.off ? 'is-off' : '',

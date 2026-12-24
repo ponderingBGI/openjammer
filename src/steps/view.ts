@@ -19,10 +19,12 @@ interface StepsView {
     toggle: () => void;
     show: () => void;
     close: () => void;
+    /** Escape: lets go of the moment, then of the line. False when there is neither. */
+    stepOut: () => boolean;
     choose: (id: number | null) => void;
 }
 
-export const useSteps = create<StepsView>((set) => ({
+export const useSteps = create<StepsView>((set, get) => ({
     keeper: null,
     turn: 0,
     open: false,
@@ -30,5 +32,10 @@ export const useSteps = create<StepsView>((set) => ({
     toggle: () => set(({ open }) => ({ open: !open, chosen: null })),
     show: () => set({ open: true }),
     close: () => set({ open: false, chosen: null }),
+    stepOut: () => {
+        const { open, chosen } = get();
+        if (open) set(chosen !== null ? { chosen: null } : { open: false });
+        return open;
+    },
     choose: (chosen) => set({ chosen }),
 }));

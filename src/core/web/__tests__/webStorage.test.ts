@@ -162,7 +162,7 @@ describe('opfsStorage', () => {
         expect(await storage.list()).toEqual([]);
     });
 
-    it('does not open a project whose history cannot be read, so its history is not written over', async () => {
+    it('opens a project whose steps cannot be read without them, and does not write over them', async () => {
         const root = browser();
         const storage = await opfsStorage();
         const meta = await storage.create('A');
@@ -178,9 +178,7 @@ describe('opfsStorage', () => {
             remember: () => undefined,
             lock: async () => true,
         });
-        // The example plays, unsaved, with why: nothing of this project is written.
-        expect(choice.storage).toBeNull();
-        expect(choice.unsaved).toMatch(/did not answer/);
+        expect([choice.meta?.id, choice.steps, choice.unsaved]).toEqual([meta.id, null, undefined]);
         steps.unreadable = false;
         expect(steps.text).toBe(history);
     });

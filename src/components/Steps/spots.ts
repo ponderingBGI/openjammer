@@ -43,9 +43,9 @@ export function when(t: number, now = Date.now()): string {
 }
 
 /** The steps a person sees, left to right. */
-export function spotsOf(steps: readonly Step[], now = Date.now()): { spots: Spot[]; width: number } {
-    const spots: Spot[] = [{ id: 0, step: null, about: START, x: 0, width: TILE }];
-    let [x, last, free] = [TILE + GAP, 0, 0];
+export function spotsOf(steps: readonly Step[], startName?: string, now = Date.now()): { spots: Spot[]; width: number } {
+    const spots: Spot[] = [{ id: 0, step: null, about: START, x: 0, width: TILE, ...(startName ? { words: { text: startName, name: true } } : {}) }];
+    let [x, last, free] = [TILE + GAP, 0, startName ? startName.length * LETTER + GAP * 2 : 0];
     for (const step of steps) {
         if (step.quiet) continue;
         const is = about(step);

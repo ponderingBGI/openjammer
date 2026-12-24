@@ -35,13 +35,13 @@ test('a card deleted long ago comes back from its step, and nothing else changes
     const moment = page.getByTestId('moment');
     await expect(moment).toBeVisible();
     // What was deleted is seen where it was, in ink, and a press brings it.
-    await moment.getByRole('button', { name: /^Bring back Reverb/ }).click();
+    await moment.getByRole('button', { name: /^Bring back Verb/ }).click();
     await expect.poll(() => has(page, 'verb')).toBe(true);
     expect(await value(page, 'verb', 'mix')).toBe('0.3');
     expect(await value(page, 'lp', 'cutoff')).toBe('900');
     expect(await page.evaluate(() => (window as unknown as Hooks).__ojCore.session.patch.wires.get('lp.audio'))).toBe('verb.audio');
     // It is a step like any other, at the end.
-    await expect(steps(page).last()).toHaveAccessibleName('Bring back Reverb');
+    await expect(steps(page).last()).toHaveAccessibleName('Bring back Verb');
     await page.keyboard.press('Escape');
     await expect(moment).toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -67,7 +67,7 @@ test('an earlier value is changed, there and at its step, and the later steps ap
     expect(await value(page, 'lp', 'cutoff')).toBe('1200');
 
     // At the step itself, with its dial: the reverb stays all the while.
-    await page.getByRole('button', { name: /^Change .*cutoff/ }).last().click();
+    await steps(page).and(page.getByRole('button', { name: /^Change .*cutoff/ })).last().click();
     const dial = page.getByTestId('moment').getByRole('slider');
     await dial.focus();
     await dial.press('End');

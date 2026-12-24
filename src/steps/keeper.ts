@@ -16,6 +16,7 @@
 
 import { describeHistoryEntry } from '../a11y/historyPhrase';
 import type { CoreGraphBinding } from '../core/coreGraph';
+import { keepFree } from '../core/keptFree';
 import { kindAfter, portLine } from '../core/coreGroups';
 import { songEditsSent, songEditsWait } from '../core/coreSongQueue';
 import { cloneDoc, emptyDoc, words, type CoreDoc, type Kind } from '../core/protocol';
@@ -27,7 +28,7 @@ import { songWords } from './about';
 import { bring, type Wanted } from './bring';
 import { StepLog } from './log';
 import { Recipe, type Note, type Step } from './recipe';
-import { differs, emptyState, fork, insideLines, linesOf, stateNow, take, type State } from './state';
+import { differs, emptyState, fork, insideLines, linesOf, stateNow, take, withLoose, type State } from './state';
 import { useSteps } from './view';
 
 /** What was not a step of undo is written down once nothing changed for so long, in milliseconds. */
@@ -68,9 +69,12 @@ export class StepKeeper {
     private queued = 0;
     private calmTimer: ReturnType<typeof setTimeout> | null = null;
     private checkTimer: ReturnType<typeof setTimeout> | null = null;
+    private lookAgain: ReturnType<typeof setTimeout> | null = null;
     /** An edit of this keeper's own under way: its entry of the history is not a new step. */
     private acting: { label: string; moves: Moves } | null = null;
     private loaded = false;
+    /** Whether the project is read whole: an engine that begins, or a song whose file was changed, holds less for a moment than there is. */
+    private whole = false;
     private started = false;
     private stopped = false;
     private readonly offs: Array<() => void>;
@@ -85,10 +89,12 @@ export class StepKeeper {
         this.offs = [
             session.on('op', (_op, _line, echo) => { touched.patch = true; this.changed(!echo); }),
             session.on('layout', (_op, _line, echo) => { touched.layout = true; this.changed(!echo); }),
-            session.on('song', (op) => {
+            session.on('status', (status) => { if (status !== 'live') this.whole = false; }),
+            session.on('songReloaded', () => { this.whole = false; }),
+            session.on('song', (op, _line, echo) => {
                 const about = 'id' in op ? op.id : 'ref' in op ? op.ref.slice(0, op.ref.lastIndexOf('.')) : null;
                 if (about !== null) touched.song.add(about);
-                this.changed(false);
+                this.changed(!echo);
             }),
             session.on('inside', (kind, line) => {
                 const port = /^(remove )?((?:in|out) \S+)/.exec(line);
@@ -101,18 +107,16 @@ export class StepKeeper {
                 this.loaded = true;
                 Object.assign(touched, { patch: true, layout: true });
                 this.ports.clear();
-                if (this.started) {
-                    // Another engine, or the files were changed: what differs is a step too.
-                    void this.log.take();
-                    this.changed(true);
-                }
+                // Another engine, or the files were changed: what differs is a step too.
+                if (this.started) void this.askPen();
             }),
             session.on('songRead', () => {
                 touched.wholeSong = true;
+                this.whole = this.loaded;
                 if (!this.started && this.loaded) this.start();
-                else this.changed(false);
+                else this.changed(true);
             }),
-            session.on('stepsFree', () => void this.takeOver()),
+            session.on('stepsFree', () => void this.askPen()),
             useHistoryStore.subscribe((now, before) => this.followHistory(now, before)),
         ];
     }
@@ -122,6 +126,9 @@ export class StepKeeper {
         for (const off of this.offs) off();
         if (this.calmTimer) clearTimeout(this.calmTimer);
         if (this.checkTimer) clearTimeout(this.checkTimer);
+        if (this.lookAgain) clearTimeout(this.lookAgain);
+        this.log.stop();
+        keepFree(new Set());
         if (useSteps.getState().keeper === this) useSteps.setState({ keeper: null });
     }
 
@@ -201,12 +208,21 @@ export class StepKeeper {
             if (this.stopped) return;
             // An engine that keeps no steps, or a way to it that lets none be asked for.
             if (!notes) return this.stop();
+            // It went meanwhile: read once it is back.
+            if (notes === 'gone') {
+                this.started = false;
+                this.loaded = false;
+                this.first.length = 0;
+                return;
+            }
             for (const note of notes) this.recipe.add(note);
+            // Steps with nothing they began from lead nowhere.
+            if (!this.recipe.begun) this.recipe.clear();
             this.first.unshift({ k: 'base', t: Date.now(), lines: linesOf(opened) });
             this.free();
             // A project nobody changed yet has nothing beside it.
             if (this.recipe.begun) {
-                const lines = differs(this.recipe.now(), { ...opened, insides: new Map() });
+                const lines = differs(withLoose(this.recipe.now(), opened), { ...opened, insides: new Map() });
                 if (lines.length) this.step(inWords(lines), lines, !lines.some((line) => !line.startsWith('layout ')));
                 this.undoAgain();
             }
@@ -244,17 +260,21 @@ export class StepKeeper {
     private changed(byOthers: boolean): void {
         this.touched.byOthers ||= byOthers;
         if (this.calmTimer) clearTimeout(this.calmTimer);
+        if (this.lookAgain) clearTimeout(this.lookAgain);
         this.calmTimer = setTimeout(() => {
             this.calmTimer = null;
             if (!this.started) return;
             // A hand still at it: what it does is a step of its own once it lets go.
-            if (this.queued || this.acting || useHistoryStore.getState().open || this.binding.busy() || songEditsWait()) this.changed(false);
+            if (!this.whole || this.queued || this.acting || useHistoryStore.getState().open || this.binding.busy() || songEditsWait()) this.changed(false);
             else void this.run(async () => this.rest());
+            // The page that writes them down has this one a moment later.
+            if (!this.mine && useSteps.getState().open) this.lookAgain = setTimeout(() => void this.readAgain(), 2 * CALM);
         }, CALM);
     }
 
     /** What changed with no step of undo: by somebody else, or by the app itself. */
     private rest(): void {
+        if (!this.whole) return;
         const { byOthers } = this.touched;
         const lines = this.diff();
         if (lines.length) this.step(inWords(lines), lines, !byOthers && !lines.some((line) => /^(?:(?:song )?del |song node \S+ (?:track|clip)\b)/.test(line)));
@@ -277,11 +297,20 @@ export class StepKeeper {
             await this.binding.idle();
             await songEditsSent();
             this.diff();
-            const notes = [...undone.flatMap((entry) => this.moves.get(entry)?.undo ?? []), ...redone.flatMap((entry) => this.moves.get(entry)?.redo ?? [])];
-            if (notes.length) this.write(...notes);
+            for (const entry of undone) this.move(entry, 'undo', 'redo');
+            for (const entry of redone) this.move(entry, 'redo', 'undo');
             this.free();
             this.check();
         });
+    }
+
+    /** An entry was undone, or done again. The way back from there also leads to where the project stood. */
+    private move(entry: HistoryEntry, way: 'undo' | 'redo', back: 'undo' | 'redo'): void {
+        const moves = this.moves.get(entry);
+        if (!moves || !this.mine) return;
+        const { at } = this.recipe;
+        this.write(...moves[way]);
+        if (this.recipe.at !== at) this.moves.set(entry, { ...moves, [back]: [...moves[back].filter(({ k }) => k !== 'at'), { k: 'at', id: at }] } as Moves);
     }
 
     /** A step of undo came: it is a step here too. */
@@ -294,6 +323,8 @@ export class StepKeeper {
         const says = describeHistoryEntry(entry, nameOf).name;
         const down = (lines: string[]) => {
             if (!lines.length) return;
+            // Another page writes the steps down, this one's too, under numbers of its own.
+            if (!this.mine) return void this.step(says, lines);
             const id = this.step(says, lines);
             this.moves.set(entry, { undo: [{ k: 'off', ids: [id] }], redo: [{ k: 'on', ids: [id] }] });
         };
@@ -316,24 +347,31 @@ export class StepKeeper {
             this.checkTimer = null;
             void this.run(async () => {
                 await this.settle();
-                const lines = differs(this.recipe.now(), this.docs());
-                if (lines.length) this.step(inWords(lines), lines, true);
+                this.catchUp();
             });
         }, CALM);
     }
 
-    /** The page that wrote them down went: this one does from now on. */
-    private async takeOver(): Promise<void> {
-        if (this.started && await this.log.take()) await this.readAgain();
+    private catchUp(): void {
+        if (!this.whole || !this.recipe.begun) return;
+        const now = this.docs();
+        const lines = differs(withLoose(this.recipe.now(), now), now);
+        if (lines.length) this.step(inWords(lines), lines, true);
+    }
+
+    /** The engine is another one, or the page that wrote the steps down went: this one does from now on, if nobody else came first. */
+    private async askPen(): Promise<void> {
+        if (this.started && await this.log.take() !== 'kept') await this.readAgain();
     }
 
     /** What another page wrote down since. */
     async readAgain(): Promise<void> {
         await this.run(async () => {
             const notes = await this.log.read();
-            if (!notes) return;
+            if (!notes || notes === 'gone') return;
             this.recipe.clear();
             for (const note of notes) this.recipe.add(note);
+            this.free();
             useSteps.setState((view) => ({ turn: view.turn + 1 }));
             if (this.mine) this.check();
         });
@@ -342,13 +380,17 @@ export class StepKeeper {
     /** Undo goes on where it was when the project was last open. */
     private undoAgain(): void {
         if (useHistoryStore.getState().entries.length || !this.mine) return;
-        const last = this.recipe.steps.slice(0, this.recipe.at === null ? undefined : this.recipe.place(this.recipe.at) + 1).filter((step) => !step.off && !step.quiet).slice(-KEPT_UNDO);
-        const entries = last.flatMap((step): HistoryEntry[] => {
-            const [before, after] = [this.recipe.before(step.id), this.recipe.after(step.id)];
+        const { recipe } = this;
+        const last = recipe.steps.slice(0, this.recipe.at === null ? undefined : this.recipe.place(this.recipe.at) + 1).filter((step) => !step.off && !step.quiet).slice(-KEPT_UNDO);
+        const now = recipe.now();
+        const undoing = recipe.undoing(last.map(({ id }) => id));
+        const entries = last.flatMap((step, n): HistoryEntry[] => {
+            const [before, after] = [recipe.before(step.id), recipe.after(step.id)];
             const [there, back] = [differs(before, after, true), differs(after, before, true)];
             if (!there.length) return [];
             const entry: HistoryEntry = { verbs: [{ domain: 'core', verb: { lines: there } }], inverse: [{ domain: 'core', verb: { lines: back } }], label: step.says, scope: 'graph' };
             this.moves.set(entry, { undo: [{ k: 'off', ids: [step.id] }], redo: [{ k: 'on', ids: [step.id] }] });
+            this.binding.expectAgain(entry, [...there, ...back], undoing[n]!, now);
             return [entry];
         });
         useHistoryStore.setState({ entries, cursor: entries.length, cleanCursor: entries.length });
@@ -358,7 +400,7 @@ export class StepKeeper {
 
     /** While later steps wait, a new card takes none of the names they give. */
     private free(): void {
-        this.binding.keepFree(this.recipe.at === null ? new Set() : this.recipe.names());
+        keepFree(this.recipe.names());
     }
 
     /** Write something down about the steps, and make the project what they lead to then. False when it cannot be now. */
@@ -366,10 +408,14 @@ export class StepKeeper {
         return this.run(async () => {
             if (!this.mine || useArrangementStore.getState().isRecording) return false;
             await this.settle();
+            // What the steps do not know of yet would go with what they lead to.
+            this.catchUp();
             const { recipe } = this;
+            if (!this.whole || !recipe.begun) return false;
             for (const note of redo) recipe.add(note);
             const back = () => { for (const note of undo) recipe.add(note); };
-            const lines = differs(this.docs(), recipe.now(), true);
+            const is = this.docs();
+            const lines = differs(is, withLoose(recipe.now(), is), true);
             this.acting = { label, moves: { undo, redo } };
             try {
                 const said = lines.length ? await this.binding.applyEdit(() => lines, label, { exact: true, quiet: true }) : { ok: true, gone: false };

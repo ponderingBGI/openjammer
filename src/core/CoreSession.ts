@@ -155,7 +155,7 @@ export interface CoreSessionEvents {
     /** No {@link CoreSession.edit} is under way any more. */
     settled: () => void;
     /** An op on the song beside the patch, from anyone (ourselves included). */
-    song: (op: CoreOp, line: string) => void;
+    song: (op: CoreOp, line: string, echo: boolean) => void;
     /** The song file was changed by something else and taken over (`song reloaded`): read it again. */
     songReloaded: () => void;
     /** The song was read ({@link CoreSession.loadSong}). */
@@ -779,7 +779,7 @@ export class CoreSession {
                 const op = safeOp(rest);
                 if (!op) return;
                 applyOp(this.song, op);
-                this.emit('song', op, rest);
+                this.emit('song', op, rest, this.isEcho(`song ${rest}`));
                 return;
             }
             case 'value': {
@@ -1261,14 +1261,16 @@ export class CoreSession {
                 end = from;
             }
         });
-        void answer.then(() => {
-            for (const line of asked) {
-                const left = (this.editing.get(line) ?? 1) - 1;
-                if (left > 0) this.editing.set(line, left);
-                else this.editing.delete(line);
-            }
-        });
+        void answer.then(() => this.answered(asked));
         return answer;
+    }
+
+    private answered(asked: readonly string[]): void {
+        for (const line of asked) {
+            const left = (this.editing.get(line) ?? 1) - 1;
+            if (left > 0) this.editing.set(line, left);
+            else this.editing.delete(line);
+        }
     }
 
     /**
@@ -1286,12 +1288,15 @@ export class CoreSession {
         if (!ops.length) return { ok: true, undo: [], reasons: [] };
         if (ops.some((op) => !isOpLine(op))) return { ok: false, undo: [], reasons: [`not an op: ${ops.find((op) => !isOpLine(op))}`] };
         const undoOf = (answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => `song ${l.rest}`);
+        const asked = ops.map((op) => `song ${op.trim()}`);
+        for (const line of asked) this.editing.set(line, (this.editing.get(line) ?? 0) + 1);
         const answer = await this.ask(songOpsRequest(ops), (heard) => {
             if (!heard.ok || !taken) return;
             const undo = undoOf(heard);
             const each = undo.length === ops.length;
             ops.forEach((op, at) => taken(`song ${op}`, each ? [undo[ops.length - 1 - at]!] : []));
         });
+        this.answered(asked);
         if (answer.gone && !answer.unsent) return { ok: false, undo: [], reasons: ['the connection to the engine went away while the song ops were being asked for'], gone: true, unknown: true, took: [] };
         if (!answer.ok) return { ok: false, undo: [], reasons: answer.reasons.length ? answer.reasons : ['the engine refused the song ops'], gone: answer.gone };
         return { ok: true, undo: undoOf(answer), reasons: [] };

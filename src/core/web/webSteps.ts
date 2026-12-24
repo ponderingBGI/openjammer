@@ -18,19 +18,24 @@ export class WebSteps {
     private readonly writer: ProjectWriter | null;
     private readonly readOnly: boolean;
 
+    /** They could not be read: nothing is written after what nobody knows. */
+    private readonly unread: boolean;
+
     /** With no `writer`, a page that keeps no files, they are there until it goes; a `readOnly` tab only reads them. */
-    constructor(kept: string, writer: ProjectWriter | null, readOnly: boolean) {
-        this.kept = kept;
+    constructor(kept: string | null, writer: ProjectWriter | null, readOnly: boolean) {
+        this.kept = kept ?? '';
+        this.unread = kept === null;
         this.writer = writer;
         this.readOnly = readOnly;
     }
 
-    /** What the steps name of the sounds and pictures kept beside the project: an earlier moment plays them. */
-    blobs(): string[] {
-        return [...this.kept.matchAll(/blob:([0-9a-f]{64})/g)].map((found) => found[1]!);
+    /** What the steps name of the sounds and pictures kept beside the project: an earlier moment plays them. Null when nobody knows. */
+    blobs(): string[] | null {
+        return this.unread ? null : [...this.kept.matchAll(/blob:([0-9a-f]{64})/g)].map((found) => found[1]!);
     }
 
     answer(line: string): BlobAnswer {
+        if (this.unread) return refuse('the steps of this project cannot be read');
         const add = /^steps add (\{.*)$/.exec(line)?.[1];
         const pen = `steps-pen ${this.readOnly ? 'no' : 'yes'}`;
         if (add !== undefined) {

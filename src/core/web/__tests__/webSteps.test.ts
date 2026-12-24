@@ -36,6 +36,12 @@ describe('WebSteps', () => {
         expect(kept.answer('steps what').text).toMatch(/refused$/);
     });
 
+    it('says and writes nothing of steps that could not be read', () => {
+        const kept = new WebSteps(null, null, false);
+        expect(['steps', 'steps pen', 'steps add {"k":"at"}'].map((line) => kept.answer(line).text)).toEqual(Array(3).fill(expect.stringMatching(/refused$/)));
+        expect(kept.blobs()).toBeNull();
+    });
+
     it('names the sounds an earlier moment plays', () => {
         const hash = 'a'.repeat(64);
         expect(new WebSteps(`{"k":"step","lines":["set s.sample blob:${hash}:tone.wav"]}\n`, null, false).blobs()).toEqual([hash]);

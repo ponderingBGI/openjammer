@@ -164,6 +164,18 @@ describe('chooseProject', () => {
         expect(again.steps).toBe(choice.steps);
     });
 
+    it('opens a project whose steps cannot be read or kept, without them', async () => {
+        const { storage, logs, versions } = memory();
+        const a = await storage.create('A');
+        logs.set(a.id, 'p 1@x node out audio.out\n');
+        versions.set(a.id, JSON.stringify({ v: 1, versions: [{ id: 'a', time: 1, summary: 'New', patch: '', layout: '' }] }));
+        const full = { ...storage, appendSteps: async () => { throw new Error('no room'); } };
+        const choice = await chooseProject(options(full, { remembered: () => a.id }));
+        expect([choice.meta?.id, choice.steps, choice.start.log?.patch]).toEqual([a.id, null, ['1@x node out audio.out']]);
+        // The next time there is room the versions are its first steps after all.
+        expect((await chooseProject(options(storage, { remembered: () => a.id }))).steps).toContain('"k":"base"');
+    });
+
     it('drops a torn last line, then writes what a tab that went left unwritten', async () => {
         const { storage, logs } = memory();
         const a = await storage.create('A');

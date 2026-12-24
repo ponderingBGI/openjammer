@@ -47,7 +47,7 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
     const lastOf = (is: (step: Step) => boolean) => keeper().recipe.steps.filter(is).at(-1)!;
     const named = (what: string) => lastOf((step) => step.says === what);
     const value = (ref: string) => page.patch.nodes.get(ref.split('.')[0]!)?.sets.get(ref.split('.')[1]!);
-    const edit = async (...lines: string[]) => expect((await binding.applyEdit(() => lines, 'Edit patch')).ok).toBe(true);
+    const edit = async (...lines: string[]) => expect(await binding.applyEdit(() => lines, 'Edit patch')).toMatchObject({ ok: true });
     const history = async (move: 'undo' | 'redo', times = 1) => {
         for (let n = 0; n < times; n++) useHistoryStore.getState()[move]();
         await keeper().idle();
@@ -222,5 +222,87 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         expect(value('osc.freq')).toBe('99');
         expect(keeper().recipe.steps.at(-1)).toMatchObject({ says: 'Change Osc freq', off: false });
         await exact();
+    }, 60_000);
+
+    it('does nothing twice that was undone and done again further back', async () => {
+        await edit('layout set osc.x 0');
+        await edit('set osc.freq 100');
+        await edit('set osc.freq 101');
+        await keeper().idle();
+        const at = lastOf((step) => step.lines.includes('set osc.freq 100')).id;
+        expect(await keeper().go(at)).toBe(true);
+        await edit('layout set osc.x 100');
+        await history('undo', 2);
+        await exact();
+        await history('redo', 2);
+        await exact();
+        expect(await keeper().go(null)).toBe(true);
+        expect(page.layout.nodes.get('osc')?.sets.get('x')).toBe('100');
+        await exact();
+        // At once, before what the steps missed is looked for: a card made there stays, too.
+        expect(await keeper().go(at)).toBe(true);
+        await edit('node new audio.gain');
+        await history('undo', 2);
+        await history('redo', 2);
+        expect(await keeper().turn(lastOf((step) => step.lines.includes('set osc.freq 101')), false)).toBe(true);
+        expect(page.patch.nodes.has('new')).toBe(true);
+        expect(await keeper().go(null)).toBe(true);
+        expect(page.patch.nodes.has('new')).toBe(true);
+        await exact();
+    }, 40_000);
+
+    it('gives nothing made further back a name that a waiting step gives', async () => {
+        await keeper().idle();
+        const at = lastOf((step) => !step.quiet).id;
+        const { mintId } = useArrangementStore.getState();
+        const clip = mintId('clip');
+        await edit(`song node ${clip} midi len=960`);
+        await keeper().idle();
+        expect(await keeper().go(at)).toBe(true);
+        await leave();
+        await serve();
+        expect(keeper().recipe.at).toBe(at);
+        for (let n = 0; n < 40; n++) expect(useArrangementStore.getState().mintId('clip')).not.toBe(clip);
+        expect(await keeper().go(null)).toBe(true);
+        expect(page.song.nodes.has(clip)).toBe(true);
+        await exact();
+    }, 60_000);
+
+    it('keeps words in any writing, however long, and a base beside them', async () => {
+        const words = 'さくら '.repeat(8000);
+        await edit(`node words text.lyrics lyrics="${words}"`);
+        await keeper().idle();
+        await leave();
+        await serve();
+        expect(keeper().recipe.begun).toBe(true);
+        expect(keeper().recipe.now().patch.nodes.get('words')?.sets.get('lyrics')).toBe(`"${words}"`);
+        const last = keeper().recipe.steps.length;
+        await exact();
+        expect(keeper().recipe.steps.length).toBe(last);
+    }, 60_000);
+
+    it('does not undo what somebody else changed since the project was opened', async () => {
+        await edit('set osc.freq 300');
+        await edit('set osc.freq 301');
+        await keeper().idle();
+        await leave();
+        await serve();
+        const other = new CoreSession({ ...page.door(), socket: (at) => new NodeSocket(at), reconnect: false });
+        await other.connect();
+        // A step the other made is one to see here.
+        await other.edit(['set osc.freq 777']);
+        await until('the other change', () => value('osc.freq') === '777');
+        await history('undo');
+        expect(value('osc.freq')).toBe('777');
+        await other.edit(['set osc.freq 301']);
+        await until('the value again', () => value('osc.freq') === '301');
+        await history('undo');
+        expect(value('osc.freq')).toBe('300');
+        await other.edit(['song node said midi len=960']);
+        await wait(900);
+        await keeper().idle();
+        expect(lastOf((step) => !step.quiet)).toMatchObject({ lines: ['song node said midi len=960'] });
+        await exact();
+        other.close();
     }, 60_000);
 });

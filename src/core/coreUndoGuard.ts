@@ -283,6 +283,27 @@ export function noteHolds(model: GuardModel, things: Iterable<string>): Map<stri
     return noted;
 }
 
+/** The documents a moment of the project holds. */
+export type Held = Pick<GuardModel, 'patch' | 'layout'> & { song: CoreDoc };
+
+/**
+ * What each thing held `after` a step of before the project was opened. Where
+ * that is what the project's steps lead to `now`, it is noted as the engine
+ * holds it, however its numbers are written there. Nothing is noted of the
+ * inside of a kind, which is read later.
+ */
+export function noteAfter(model: GuardModel, things: Iterable<string>, after: Held, now: Held): Map<string, string> {
+    const noted = new Map<string, string>();
+    const [was, is] = [after, now].map((held) => ({ ...model, ...held }));
+    for (const thing of things) {
+        const [scope, doc] = thing.split(SEP);
+        if (scope || doc === 'kind') continue;
+        const then = holds(was!, thing);
+        noted.set(thing, then === holds(is!, thing) ? holds(model, thing) : then);
+    }
+    return noted;
+}
+
 /**
  * One line of this page's taken by the engine, noted into what its step
  * expects, the moment the answer is heard (the patch then holds that line,

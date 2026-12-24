@@ -158,6 +158,16 @@ export function take(state: State, line: string): boolean {
 /** What a node of the song plays on, shows or belongs to: without that it cannot be. */
 const HANGS_ON = ['of', 'track', 'source'];
 
+/**
+ * A state with what of the song hangs loose in `is`, the project as it is: a
+ * clip somebody took the track from. No step says so, so none takes it away.
+ */
+export function withLoose(state: State, is: State): State {
+    const firm = settled(fork({ ...is, insides: new Map() })).song.nodes;
+    for (const [id, node] of is.song.nodes) if (!firm.has(id) && !state.song.nodes.has(id)) state.song.nodes.set(id, node);
+    return state;
+}
+
 /** Take away what hangs on something that is gone: a clip whose track is not there, a place for no card. */
 export function settled(state: State): State {
     const { nodes } = state.song;

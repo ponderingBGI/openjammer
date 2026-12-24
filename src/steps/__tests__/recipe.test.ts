@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { docFromLines } from '../../core/protocol';
 import { stepsFromVersions } from '../fromVersions';
-import { Recipe, readNote, writeNote, type Note } from '../recipe';
-import { differs, emptyState, fork, insideLines, linesOf, take, type State } from '../state';
+import { Recipe, readNotes, writeNotes, type Note } from '../recipe';
+import { differs, emptyState, fork, insideLines, linesOf, take, withLoose, type State } from '../state';
 
 const stateOf = (...lines: string[]): State => {
     const state = emptyState();
@@ -89,19 +89,83 @@ describe('the steps of a project', () => {
             { k: 'edit', id: 2, lines: ['inside group.1 set a.freq 4'] },
             { k: 'name', id: 2, name: 'Chorus' },
         ];
-        const lines = notes.flatMap(writeNote);
+        const lines = writeNotes(notes, 1);
         expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(64_000);
         lines.splice(1, 0, '{"k":"step","id":7,');
         const [read, whole] = [new Recipe(), new Recipe()];
-        for (const line of lines) {
-            const note = readNote(line);
-            if (note) read.add(note);
-        }
+        for (const note of readNotes(lines).notes) read.add(note);
         for (const note of notes) whole.add(note);
         same(read.now(), whole.now());
         expect(read.now().song.nodes.size).toBe(5000);
         expect(read.now().insides.get('group.1')?.patch.nodes.get('a')?.sets.get('freq')).toBe('4');
         expect(read.steps[1]!.name).toBe('Chorus');
+    });
+
+    it('fit in the lines the engine keeps, whatever they are written in, with every name of a sound whole', () => {
+        const blob = `blob:${'0a'.repeat(32)}`;
+        const words = `"${'さくら\\n'.repeat(9000)}${Array.from({ length: 400 }, (_, n) => `${'x'.repeat(n)}${blob}`).join(' ')}"`;
+        const notes: Note[] = [{ k: 'base', t: 0, lines: [`node l text.lyrics words=${words}`, 'node a audio.sine'] }, { k: 'step', id: 1, t: 1, says: 'くり返し', lines: ['set a.freq 9', `set l.words ${words}`, 'set a.freq 10'] }];
+        const lines = writeNotes(notes, 7);
+        expect(Math.max(...lines.map((line) => new TextEncoder().encode(line).length))).toBeLessThan(64 << 10);
+        expect(lines.join('\n').split(blob).length).toBe(801);
+        expect(readNotes(lines)).toEqual({ notes, next: 7 + lines.length });
+        // A line there twice is one, and one of a note that has not all its parts is none.
+        expect(readNotes(lines.flatMap((line) => [line, line])).notes).toEqual(notes);
+        expect(readNotes([...lines, ...lines]).notes).toEqual(notes);
+        for (const gone of [0, 1, 2]) expect(readNotes(lines.filter((_, n) => n !== gone)).notes).toEqual([notes[1]!]);
+        expect(readNotes(lines.slice(0, -1)).notes).toEqual([notes[0]!]);
+    });
+
+    it('stand where they stood when what was written last is there a second time', () => {
+        const lines = writeNotes([{ k: 'base', t: 0, lines: BASE }, { k: 'step', id: 1, t: 1, says: '', lines: ['set osc.freq 1'] }, { k: 'step', id: 2, t: 2, says: '', lines: ['set osc.freq 2'] }], 1);
+        const last = writeNotes([{ k: 'at', id: 1 }, { k: 'step', id: 3, t: 3, says: '', lines: ['set osc.freq 3'], after: 1 }], 4);
+        const read = new Recipe();
+        for (const note of readNotes([...lines, ...last, ...last]).notes) read.add(note);
+        expect(read.at).toBe(3);
+    });
+
+    it('begin at the first note that says what the project was', () => {
+        const steps = new Recipe();
+        steps.add({ k: 'step', id: 1, t: 1, says: '', lines: ['set osc.freq 1'] });
+        steps.add({ k: 'base', t: 0, lines: BASE });
+        steps.add({ k: 'step', id: 1, t: 1, says: '', lines: ['set osc.freq 2'] });
+        steps.add({ k: 'base', t: 0, lines: [] });
+        expect(steps.steps).toHaveLength(1);
+        expect(value(steps.now(), 'osc', 'freq')).toBe('2');
+    });
+
+    it('that wait say which names they give, at every level', () => {
+        const steps = recipe(['node a audio.gain'], ['node b audio.gain', 'song node c.split clip'], ['node box group.1', 'inside group.1 node d audio.gain', 'layout node b place x=1 y=1']);
+        expect(steps.names().size).toBe(0);
+        steps.add({ k: 'at', id: 1 });
+        expect([...steps.names()]).toEqual(expect.arrayContaining(['b', 'c.split', 'box', 'group.1', 'd']));
+        expect(steps.names().has('a')).toBe(false);
+    });
+
+    it('say what the project holds while undo goes back through them', () => {
+        const steps = recipe(['set osc.freq 1'], ['set osc.freq 2'], ['set lp.cutoff 5'], ['set osc.freq 3']);
+        // The third the app did by itself: it stays.
+        expect(steps.undoing([1, 2, 4]).map((state) => [value(state, 'osc', 'freq'), value(state, 'lp', 'cutoff')])).toEqual([['1', '5'], ['2', '5'], ['3', '5']]);
+        steps.add({ k: 'at', id: 2 });
+        expect(steps.undoing([1, 2]).map((state) => value(state, 'lp', 'cutoff'))).toEqual(['800', '800']);
+    });
+
+    it('leave alone what hangs loose in the project as it is', () => {
+        const is = stateOf('song node t track', 'song node m midi', 'song node c clip track="t" source="m"', 'song node lost clip track="gone" source="m"');
+        const steps = new Recipe();
+        steps.add({ k: 'base', t: 0, lines: linesOf(is) });
+        expect(steps.now().song.nodes.has('lost')).toBe(false);
+        expect(differs(is, withLoose(steps.now(), is))).toEqual([]);
+        // What the steps take the track from goes all the same.
+        steps.add({ k: 'step', id: 1, t: 1, says: '', lines: ['song del t'] });
+        expect(differs(is, withLoose(steps.now(), is))).toEqual(['song del t', 'song del c']);
+    });
+
+    it('are near a moment that is kept, and few are, however long the line is', () => {
+        const steps = recipe();
+        for (let n = 1; n <= 20_000; n++) steps.add({ k: 'step', id: n, t: n, says: '', lines: [`set osc.freq ${n}`] });
+        for (const n of [20_000, 1, 777, 19_999]) expect(value(steps.after(n), 'osc', 'freq')).toBe(`${n}`);
+        expect((steps as unknown as { kept: Map<number, State> }).kept.size).toBeLessThanOrEqual(16);
     });
 });
 
@@ -151,14 +215,16 @@ describe('the versions kept before there were steps', () => {
     it('are steps under their names, and lead to the project as it was last', () => {
         const patch = (cutoff: number) => `node lp audio.lowpass cutoff=${cutoff}\n`;
         const text = JSON.stringify({ v: 1, versions: [
-            { id: 'a', time: 1, why: 'open', summary: 'New', more: 0, patch: patch(1), layout: '', at: 0 },
+            { id: 'a', time: 1, why: 'open', summary: 'New', more: 0, name: 'First', patch: patch(1), layout: '', at: 0 },
+            { id: 'x', time: 1.5, why: 'edit', summary: 'Broken', more: 0, patch: 'node lp', layout: '', at: 0 },
             { id: 'b', time: 2, why: 'edit', summary: 'Added Group', more: 0, name: 'Loud', patch: `${patch(2)}node g group.1\n`, layout: 'node lp place x=1 y=2\n', own: 'group.1\ngroup.1 node a audio.sine\ngroup.1 layout node a place x=0 y=0\n', at: 0 },
             { id: 'c', time: 3, why: 'edit', summary: 'Edited', more: 0, patch: patch(3), layout: '', song: 'node t track name="A"\n', at: 0 },
         ] });
         const steps = new Recipe();
-        for (const line of stepsFromVersions(text)) steps.add(readNote(line)!);
+        for (const note of readNotes(stepsFromVersions(text)).notes) steps.add(note);
         expect(steps.steps.map(({ says, name, t }) => [says, name, t])).toEqual([['Added Group', 'Loud', 2], ['Edited', undefined, 3]]);
         same(steps.now(), { ...stateOf(patch(3).trim(), 'song node t track name="A"'), insides: steps.now().insides });
+        expect(steps.startName).toBe('First');
         expect(steps.after(1).insides.get('group.1')?.patch.nodes.has('a')).toBe(true);
         expect(stepsFromVersions('nonsense')).toEqual([]);
     });

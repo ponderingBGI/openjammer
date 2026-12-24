@@ -18,13 +18,12 @@ export type Note =
     | { k: 'kind'; kind: string; lines: string[] }
     /** A step. With `after`, it was done after that one, further back. A `quiet` one the app did by itself. */
     | { k: 'step'; id: number; t: number; says: string; lines: string[]; after?: number; quiet?: true }
-    /** More lines of the note before: a line of the file has a bound. */
-    | { k: 'more'; lines: string[] }
     | { k: 'off' | 'on'; ids: number[] }
     /** The project stands at this step, or (0) before the first, and the later ones wait; null: it stands at the last. */
     | { k: 'at'; id: number | null }
     /** What a step does is something else from now on: another value. */
     | { k: 'edit'; id: number; lines: string[] }
+    /** With 0, what the project began as. */
     | { k: 'name'; id: number; name: string };
 
 export interface Step {
@@ -40,8 +39,9 @@ export interface Step {
     name?: string;
 }
 
-/** A state is kept every so many steps, so that any moment is a few steps away. */
+/** A state is kept every so many steps, or in a long line at most so many of them, so that any moment is near one. */
 const EVERY = 64;
+const KEPT = 16;
 
 export class Recipe {
     readonly steps: Step[] = [];
@@ -50,7 +50,8 @@ export class Recipe {
     /** Whether anything was written down yet. */
     begun = false;
     base: State = emptyState();
-    private more: string[] | null = null;
+    /** A name the person gave what the project began as. */
+    startName: string | undefined;
     private readonly kept = new Map<number, State>();
     private readonly places = new Map<number, number>();
 
@@ -59,45 +60,33 @@ export class Recipe {
         this.steps.length = 0;
         this.places.clear();
         this.kept.clear();
-        Object.assign(this, { at: null, begun: false, base: emptyState(), more: null, last: null });
+        Object.assign(this, { at: null, begun: false, base: emptyState(), startName: undefined });
     }
 
     /** Take a note in. One that says nothing here is passed over. */
     add(note: Note): void {
-        const grows = this.more;
-        this.more = null;
         switch (note.k) {
             case 'base':
+                if (this.begun) break;
+                // Steps with nothing under them lead nowhere: it begins here.
+                this.clear();
                 this.begun = true;
-                this.forget(0);
-                this.base = emptyState();
                 this.inBase(note.lines);
-                this.more = [];
                 break;
             case 'kind':
                 if (this.base.insides.has(note.kind)) break;
                 this.forget(0);
                 this.base.insides.set(note.kind, emptyInside());
                 this.inBase(note.lines);
-                this.more = [];
-                break;
-            case 'more':
-                if (!grows) break;
-                this.more = grows;
-                // The base takes its lines as they come; a step holds its own.
-                if (grows.length || this.last?.lines === grows) grows.push(...note.lines);
-                else this.inBase(note.lines);
                 break;
             case 'step': {
                 if (this.places.has(note.id)) break;
-                const step: Step = { id: note.id, t: note.t, says: note.says, lines: [...note.lines], quiet: note.quiet === true, off: false };
+                const step: Step = { id: note.id, t: note.t, says: note.says, lines: note.lines, quiet: note.quiet === true, off: false };
                 const place = note.after === undefined ? this.steps.length : note.after === 0 ? 0 : this.place(note.after) + 1;
                 this.steps.splice(place, 0, step);
                 this.number(place);
                 this.forget(place);
                 if (note.after !== undefined) this.at = note.id;
-                this.more = step.lines;
-                this.last = step;
                 break;
             }
             case 'off':
@@ -108,12 +97,10 @@ export class Recipe {
                 if (note.id === null || note.id === 0 || this.places.has(note.id)) this.at = note.id;
                 break;
             case 'edit':
-                this.change(note.id, (step) => {
-                    this.more = step.lines = [...note.lines];
-                    this.last = step;
-                });
+                this.change(note.id, (step) => { step.lines = note.lines; });
                 break;
             case 'name':
+                if (note.id === 0) this.startName = note.name || undefined;
                 this.change(note.id, (step) => {
                     if (note.name) step.name = note.name;
                     else delete step.name;
@@ -121,8 +108,6 @@ export class Recipe {
                 break;
         }
     }
-
-    private last: Step | null = null;
 
     private inBase(lines: readonly string[]): void {
         for (const line of lines) safely(this.base, line);
@@ -161,13 +146,34 @@ export class Recipe {
     private raw(count: number): State {
         let from = 0;
         for (const n of this.kept.keys()) if (n <= count && n > from) from = n;
+        let every = EVERY;
+        while (this.steps.length > every * KEPT) every *= 2;
+        for (const n of [...this.kept.keys()]) if (n % every) this.kept.delete(n);
         const state = fork(from ? this.kept.get(from)! : this.base);
         for (let n = from; n < count; n++) {
             const step = this.steps[n]!;
             if (!step.off) for (const line of step.lines) safely(state, line);
-            if ((n + 1) % EVERY === 0) this.kept.set(n + 1, fork(state));
+            if ((n + 1) % every === 0) this.kept.set(n + 1, fork(state));
         }
         return state;
+    }
+
+    /**
+     * The project after each of the steps `ids`, in order, with those of them
+     * that come later still undone, and every other step up to where the
+     * project stands: what the project is while undo goes back through them.
+     */
+    undoing(ids: readonly number[]): State[] {
+        if (!ids.length) return [];
+        const first = this.place(ids[0]!);
+        const end = this.at === null ? this.steps.length : this.place(this.at) + 1;
+        const before = this.raw(first);
+        return ids.map((_, count) => {
+            const undone = new Set(ids.slice(count + 1));
+            const state = fork(before);
+            for (const step of this.steps.slice(first, end)) if (!step.off && !undone.has(step.id)) for (const line of step.lines) safely(state, line);
+            return settled(state);
+        });
     }
 
     /** The project after a step (0: before the first), or with null after all of them. */
@@ -200,12 +206,17 @@ export class Recipe {
         return this.steps.slice(this.place(id) + 1).find((step) => !step.off && step.lines.some((later) => inputOf(later) === about && !levelOf(later).op.startsWith('move ')));
     }
 
-    /** Every id that some step makes: a new one made further back takes none of them. */
+    /**
+     * Every name that a step makes which waits while the project stands
+     * further back: of a node, at any level, and of a group's kind. A new one
+     * made meanwhile takes none of them.
+     */
     names(): Set<string> {
         const names = new Set<string>();
-        for (const { lines } of this.steps) for (const line of lines) {
-            const made = /^node (\S+)/.exec(line);
-            if (made) names.add(made[1]!);
+        if (this.at === null) return names;
+        for (const { lines } of this.steps.slice(this.place(this.at) + 1)) for (const line of lines) {
+            const [, id, kind] = /^node (\S+) (\S+)/.exec(levelOf(line).op) ?? [];
+            if (id && kind) names.add(id).add(kind);
         }
         return names;
     }
@@ -227,43 +238,113 @@ function safely(state: State, line: string): boolean {
     }
 }
 
-/** A line of the file as a note, or null for one cut short or not known. */
-export function readNote(line: string): Note | null {
-    try {
-        const note = JSON.parse(line) as Partial<Record<string, unknown>> & { k?: unknown };
-        const texts = (value: unknown) => Array.isArray(value) && value.every((text) => typeof text === 'string');
-        const ids = Array.isArray(note.ids) && note.ids.every(Number.isInteger);
-        const id = Number.isInteger(note.id);
-        const known =
-            note.k === 'base' || note.k === 'more' ? texts(note.lines)
-            : note.k === 'kind' ? typeof note.kind === 'string' && texts(note.lines)
-            : note.k === 'step' ? id && typeof note.says === 'string' && texts(note.lines)
-            : note.k === 'off' || note.k === 'on' ? ids
-            : note.k === 'at' ? id || note.id === null
-            : note.k === 'edit' ? id && texts(note.lines)
-            : note.k === 'name' ? id && typeof note.name === 'string'
-            : false;
-        return known ? (note as unknown as Note) : null;
-    } catch {
-        return null;
+// ---- the lines of the file ------------------------------------------------------
+
+/** How many bytes a line of the file holds at most, with room for the note around them: the engine keeps none over 64 KiB. */
+const LONGEST = 60_000;
+const utf8 = new TextEncoder();
+const bytesOf = (text: string) => utf8.encode(JSON.stringify(text)).length + 1;
+
+/** A line that a note cannot hold whole, in pieces that hold no part of a sound's name: whoever keeps the sounds looks for them line by line. */
+function cut(text: string): string[] {
+    const pieces: string[] = [];
+    // A letter is six bytes at most, one that has to be written as its number.
+    for (const most = LONGEST / 6; text.length > most;) {
+        const around = text.slice(most - 70, most + 70);
+        const name = [...around.matchAll(/blob:[0-9a-f]{64}/g)].find(({ index }) => index < 70 && index + 69 > 70);
+        const end = most + (name ? name.index - 70 : 0);
+        pieces.push(text.slice(0, end));
+        text = text.slice(end);
+    }
+    return [...pieces, text];
+}
+
+/** More of the note before, the `n`th of its `of` parts; `on`: its first line goes on from the last one before. */
+interface More { k: 'more'; part: number; lines: string[]; on?: true }
+
+/**
+ * Notes as lines of the file. Each has a number of its own, from `n` on, so
+ * that one written twice is known again; one with much in it goes on in
+ * `more` lines, and says how many parts it has.
+ */
+export function writeNotes(notes: readonly Note[], n: number): string[] {
+    return notes.flatMap((note) => {
+        if (!('lines' in note)) return [JSON.stringify({ ...note, n: n++ })];
+        const parts: Array<{ lines: string[]; on: boolean }> = [{ lines: [], on: false }];
+        let long = 0;
+        for (const line of note.lines) {
+            for (const [at, piece] of (bytesOf(line) > LONGEST ? cut(line) : [line]).entries()) {
+                const bytes = bytesOf(piece);
+                if (at > 0 || (long + bytes > LONGEST && parts.at(-1)!.lines.length)) {
+                    parts.push({ lines: [], on: at > 0 });
+                    long = 0;
+                }
+                parts.at(-1)!.lines.push(piece);
+                long += bytes;
+            }
+        }
+        return parts.map(({ lines, on }, part) =>
+            JSON.stringify(part ? { k: 'more', part, lines, ...(on ? { on } : {}), n: n++ } : { ...note, lines, ...(parts.length > 1 ? { of: parts.length } : {}), n: n++ }));
+    });
+}
+
+type Read = Record<string, unknown>;
+const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every((text) => typeof text === 'string');
+
+function known(note: Read): boolean {
+    const id = Number.isInteger(note.id);
+    switch (note.k) {
+        case 'base': return texts(note.lines);
+        case 'more': return Number.isInteger(note.part) && texts(note.lines);
+        case 'kind': return typeof note.kind === 'string' && texts(note.lines);
+        case 'step': return id && typeof note.says === 'string' && texts(note.lines);
+        case 'off': case 'on': return Array.isArray(note.ids) && note.ids.every(Number.isInteger);
+        case 'at': return id || note.id === null;
+        case 'edit': return id && texts(note.lines);
+        case 'name': return id && typeof note.name === 'string';
+        default: return false;
     }
 }
 
-/** About how long a line of the file is at most, in letters: the engine keeps no longer one. */
-const LONGEST = 40_000;
-
-/** A note as lines of the file: one with much in it goes on in `more` lines. */
-export function writeNote(note: Note): string[] {
-    if (!('lines' in note)) return [JSON.stringify(note)];
-    const parts: string[][] = [[]];
-    let long = 0;
-    for (const line of note.lines) {
-        if (long + line.length > LONGEST && parts.at(-1)!.length) {
-            parts.push([]);
-            long = 0;
+/**
+ * The notes that lines of the file hold, and the number the next one gets.
+ * One cut short, not known or there a second time is passed over, and so is
+ * one of which a part is missing: it never came to be, and what it did is
+ * written down anew by who finds the project otherwise than its steps.
+ */
+export function readNotes(lines: readonly string[]): { notes: Note[]; next: number } {
+    const notes: Note[] = [];
+    const seen = new Set<string>();
+    let next = 1;
+    /** One that has not all its parts yet. */
+    let open: { note: Note & { lines: string[] }; of: number; part: number } | null = null;
+    for (const line of lines) {
+        if (seen.has(line)) continue;
+        let note: Read;
+        try {
+            note = JSON.parse(line) as Read;
+        } catch {
+            continue;
         }
-        parts.at(-1)!.push(line);
-        long += line.length;
+        if (typeof note !== 'object' || note === null || !known(note)) continue;
+        seen.add(line);
+        const { n, of, ...said } = note;
+        if (Number.isInteger(n)) next = Math.max(next, (n as number) + 1);
+        if (said.k !== 'more') {
+            open = Number.isInteger(of) && (of as number) > 1 ? { note: said as unknown as Note & { lines: string[] }, of: of as number, part: 1 } : null;
+            if (!open) notes.push(said as unknown as Note);
+            continue;
+        }
+        const more = said as unknown as More;
+        if (!open || more.part !== open.part) continue;
+        const { lines: all } = open.note;
+        const [first, ...rest] = more.lines;
+        if (more.on && first !== undefined) all.push(all.pop()! + first, ...rest);
+        else for (const one of more.lines) all.push(one);
+        if (++open.part === open.of) {
+            notes.push(open.note);
+            open = null;
+        }
     }
-    return parts.map((lines, n) => JSON.stringify(n ? { k: 'more', lines } : { ...note, lines }));
+    return { notes, next };
 }

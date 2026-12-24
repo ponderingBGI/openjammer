@@ -39,6 +39,11 @@ All of these are ordinary edits: the sound goes on, only what differs changes, a
 - **Undo turns a step off, redo turns it on.** After a project is opened again the last 30 can still be undone.
 - **Going back, taking out and changing** write a note down and make one edit of the difference between the project as it
   is and as the steps then make it. Neither can be done while the song records.
+- **Nothing goes that the steps do not know of.** Before any of this, what differs between the project and its steps is
+  written down first, so it is a step too. While an engine still reads its files nothing is compared. A clip that hangs
+  loose, its track taken by somebody else, is left alone.
+- **While later steps wait, nothing new takes a name one of them gives** (`src/core/keptFree.ts`), or two would become
+  one when they apply again.
 - **Taking something from a moment** (`bring.ts`) puts it into the project as it is: that is a new step.
 
 ## Where it is kept
@@ -52,11 +57,14 @@ is itself a step, and what was there before it is still in the line.
 | `{"k":"base","t","lines"}` | what the project was when its first step was written down |
 | `{"k":"kind","kind","lines"}` | the inside of a group, when it was first read |
 | `{"k":"step","id","t","says","lines"}` | a step; `after` when it was put in further back, `quiet` when the app did it by itself |
-| `{"k":"more","lines"}` | more lines of the one before: a line of the file is about 40,000 letters at most |
+| `{"k":"more","part","lines"}` | more lines of the one before, which says `of` how many parts it is: a line of the file is at most 64 KiB. With `on`, its first line goes on from the last one before |
 | `{"k":"off","ids"}`, `{"k":"on","ids"}` | these steps are taken out, or done again |
 | `{"k":"at","id"}` | the project stands at this step; `null`: at the last |
 | `{"k":"edit","id","lines"}` | the step does this from now on |
-| `{"k":"name","id","name"}` | the name a person gave the moment |
+| `{"k":"name","id","name"}` | the name a person gave the moment; `0` is the start |
+
+Each line has a number of its own, `n`, so that one written twice, by a page that went in the middle of a write, counts
+once. A note of which a part is missing never came to be. A line the disk has no room for waits, and those after it.
 
 The engine keeps the file and reads nothing in it but the sounds it names: a sound any step needs is never let go. One
 page writes at a time; the others on the same engine look. The requests are in

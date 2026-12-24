@@ -25,6 +25,7 @@
 
 import type { Connection, GraphNode, PortDefinition, Position } from '../engine/types';
 import type { CoreInside } from './CoreSession';
+import { isKeptFree } from './keptFree';
 import { formatNumber, parseConst, printConst, splitRef, words, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { categoryOf, connectionTypeOf, drivenByNode, givenName, kindTitle, nodeSize, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
 import { corePortName } from './nodeKeys';
@@ -51,7 +52,8 @@ export function isGroupKind(kind: Kind | undefined): boolean {
 /** A group kind no kind has: `group.1`, then `group.2` and so on. */
 export function freeGroupKind(kinds: ReadonlyMap<string, Kind>, reserved: ReadonlySet<string> = new Set()): string {
     let n = 1;
-    while (kinds.has(`${GROUP_PREFIX}${n}`) || reserved.has(`${GROUP_PREFIX}${n}`)) n++;
+    const taken = (kind: string) => kinds.has(kind) || reserved.has(kind) || isKeptFree(kind);
+    while (taken(`${GROUP_PREFIX}${n}`)) n++;
     return `${GROUP_PREFIX}${n}`;
 }
 

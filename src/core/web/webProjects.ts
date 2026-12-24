@@ -43,8 +43,8 @@ export interface ProjectChoice {
     readOnly: boolean;
     /** The other projects, the last opened first. */
     recent: ProjectMeta[];
-    /** The steps the project came by, as its file holds them (`webSteps.ts`). */
-    steps: string;
+    /** The steps the project came by, as its file holds them (`webSteps.ts`). Null when they cannot be read or kept: the project opens without. */
+    steps: string | null;
     /** Why nothing can be saved, when it cannot. */
     unsaved?: string;
 }
@@ -102,18 +102,24 @@ export async function chooseProject(options: ChooseOptions): Promise<ProjectChoi
             return kept + spill;
         };
         log = await caughtUp(log, id, (text) => storage.append(id, text));
-        let steps = await storage.readSteps(id);
-        if (!steps) {
-            // The versions kept before there were steps are its first ones.
-            steps = stepsFromVersions(await storage.readVersions(id)).map((line) => `${line}\n`).join('');
-            if (steps && mine) await storage.appendSteps(id, steps);
-        }
-        // One cut short is passed over: the next is a line of its own.
-        if (steps && !steps.endsWith('\n')) {
-            steps += '\n';
-            if (mine) await storage.appendSteps(id, '\n');
-        }
-        steps = await caughtUp(steps, stepsOf(id), (text) => storage.appendSteps(id, text));
+        const readSteps = async () => {
+            let steps = await storage.readSteps(id);
+            if (!steps) {
+                // The versions kept before there were steps are its first ones.
+                steps = stepsFromVersions(await storage.readVersions(id)).map((line) => `${line}\n`).join('');
+                if (steps && mine) await storage.appendSteps(id, steps);
+            }
+            // One cut short is passed over: the next is a line of its own.
+            if (steps && !steps.endsWith('\n')) {
+                steps += '\n';
+                if (mine) await storage.appendSteps(id, '\n');
+            }
+            return caughtUp(steps, stepsOf(id), (text) => storage.appendSteps(id, text));
+        };
+        const steps = await readSteps().catch((error: unknown) => {
+            console.warn('[steps] not kept this time:', reason(error));
+            return null;
+        });
         const choice: ProjectChoice = { storage, meta, start: { log: readLog(log) }, readOnly: !mine, recent: recent.sort(byOpened), steps };
         // A project made from an old one starts from the patch it was made of, until its log holds it.
         if (!log) {
