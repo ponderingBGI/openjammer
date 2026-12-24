@@ -202,7 +202,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const [ins, outs] = (['in', 'out'] as const).map((side) => {
             const kindPorts = new Map(coreKind?.[side].map((port) => [port.name, port]));
             const ports = node.ports.filter((port) => port.direction === (side === 'in' ? 'input' : 'output'));
-            return restSockets(side, ports.map(({ id }) => sidePort(id, kindPorts.get(corePortName(id)))), ends[side]);
+            return restSockets(side, ports.map(({ id }) => sidePort(id, kindPorts.get(corePortName(id)), side === 'out' && isAsideOutput(coreKind, corePortName(id)))), ends[side]);
         }) as [ReturnType<typeof restSockets>, ReturnType<typeof restSockets>];
         return {
             tucked: (portId: string) => !ins.shown.has(portId) && !outs.shown.has(portId),
@@ -502,7 +502,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const freeOutput = coreKind?.id === MORPH_KIND ? node.ports.find((port) => isMorphPlace(MORPH_KIND, port.id) && port.direction === 'output' && !hasConnection(port.id))?.id : undefined;
     const startsHere = (portId: string) => (isMorphPlace(coreKind?.id, portId) ? (portId === freeOutput && (isOpen || fit?.all.has(portId))) || rest.aimed(portId) : fit?.all.has(portId));
     // One that shows only once wired (a `keys.in`'s rows) shows too while a cable that could start there is in the hand.
-    const outputOnFace = (portId: string) => startsHere(portId) || hasConnection(portId) || (outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job') && (isOpen || !isAsideOutput(coreKind, corePortName(portId))));
+    const outputOnFace = (portId: string) => startsHere(portId) || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));
     // An output of such a fader is called what the dial it turns is, once each has a socket of its own.
     const turnedBy = coreKind?.id === MORPH_KIND ? new Map([...connections.values()].flatMap((conn) => (conn.sourceNodeId === node.id ? [[conn.sourcePortId, portWords(conn.targetPortId)] as const] : []))) : undefined;

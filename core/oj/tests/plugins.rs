@@ -129,6 +129,32 @@ impl Scratch {
     }
 
     /// Render a patch and read back its samples and channels.
+    /// Leave `kind` in the index as it was made before plugins were told of
+    /// the bar and the meter, to be read anew by the next scan.
+    fn read_as_before(&self, kind: &str) {
+        let index = self.0.join("index");
+        let manifest = index.join(kind).join("kind.oj");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let since = [
+            "song_bar ",
+            "song_bar_start ",
+            "song_per_bar ",
+            "song_unit ",
+        ];
+        let old: String = (text.split_inclusive('\n'))
+            .filter(|line| {
+                !since
+                    .iter()
+                    .any(|port| line.get(4..).is_some_and(|l| l.starts_with(port)))
+            })
+            .collect();
+        assert_eq!(text.lines().count(), old.lines().count() + since.len());
+        std::fs::write(&manifest, old).unwrap();
+        let files = index.join("files");
+        let known = std::fs::read_to_string(&files).unwrap();
+        std::fs::write(&files, known.replace("ok\t", "ok\tbefore-")).unwrap();
+    }
+
     fn render(&self, patch: &str, seconds: &str) -> (bool, String, Vec<f32>, usize) {
         let out = format!("{patch}.wav");
         let (ok, said) = self.oj(&[
@@ -641,6 +667,44 @@ fn a_plugin_hears_where_the_song_is_with_no_wire() {
     assert_eq!(said(&stands, 0.9), [90.0, 0.0, 0.0, 4.0, 4.0]);
     // Nothing keeps time: no tempo is made up.
     assert!(heard("none.oj", "").iter().all(|x| *x == -1.0));
+    // A kind made before plugins were told of the bar hears the rest.
+    s.read_as_before(SONG);
+    let before = heard("before.oj", "node clock ctl.transport bpm=90\n");
+    assert_eq!(said(&before, 0.9), [90.0, 0.0, 0.0, 4.0, 4.0]);
+}
+
+#[test]
+fn a_plugin_that_plays_keeps_its_dials_when_a_scan_gives_its_kind_more_inputs() {
+    let s = Scratch::new("read-anew");
+    s.scan();
+    s.read_as_before(GAIN);
+    let patch = s.write(
+        "p.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN} gain=0.25\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        ),
+    );
+    let (capture, clap, addons) = (s.path("p.wav"), s.path("clap"), s.path("addons"));
+    let env = [
+        ("OJ_CLAP_DIRS", clap.as_str()),
+        ("OJ_ADDONS", addons.as_str()),
+    ];
+    let mut served = Serving::start_with(&s, &patch, &["--capture", &capture], &env);
+    let listener = Listener::join(&patch);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    served.tell(&["addon", "add", "clap"]);
+    std::thread::sleep(Duration::from_millis(300));
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(heard.iter().any(|l| l.contains(" probed=1 ")), "{heard:#?}");
+    std::thread::sleep(Duration::from_millis(500));
+    served.stop();
+    let (samples, _) = read_wav(Path::new(&capture));
+    // The sine is at 0.5: what is heard last is a quarter of that.
+    let last = samples[samples.len() - 9_600..].iter();
+    let level = last.fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!((level - 0.125).abs() < 0.002, "{level}");
 }
 
 #[test]

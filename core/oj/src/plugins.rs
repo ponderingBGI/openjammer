@@ -2023,8 +2023,9 @@ struct Ports {
     ramp: Option<usize>,
     /// The parameters with no port, reached by name: `name=value` lines.
     more: Option<usize>,
-    /// The first of [`SONG`], which follow each other.
-    song: Option<usize>,
+    /// Those of [`SONG`]. A kind made before all of them were there has only
+    /// the first until it is read anew.
+    song: [Option<usize>; SONG.len()],
     /// The first parameter; they follow in the plugin's order.
     params: usize,
     /// Where the notes it makes come out, among the step's outputs.
@@ -2304,10 +2305,7 @@ impl Hosts {
                 state: at("state").unwrap_or(0),
                 ramp: at("ramp"),
                 more: at("more"),
-                // A kind made before all of them were there has the plugin's
-                // own dials in their place until it is read anew.
-                song: at(SONG[0].0)
-                    .filter(|&first| at(SONG[SONG.len() - 1].0) == Some(first + SONG.len() - 1)),
+                song: SONG.map(|(port, ..)| at(port)),
                 params: plugin
                     .params
                     .first()
@@ -2319,6 +2317,8 @@ impl Hosts {
             };
             if let Some(old) = self.nodes.get_mut(node) {
                 if old.kind == *kind && old.plugin == *plugin {
+                    // A kind read anew can have its inputs in other places.
+                    old.ports = ports;
                     continue;
                 }
                 // The same plugin with other parameters as ports: the
@@ -3552,20 +3552,20 @@ impl Hosts {
             }
         }
         region.set_block(frames as u32, &n.events);
-        let song = (n.ports.song).and_then(|at| step.ins.get(at..at + SONG.len()));
-        region.set_song(song.and_then(|ports| {
-            let says = |k: usize| io.value(&ports[k]);
-            let song = oj_wire::Song {
-                playing: says(0) >= 0.5,
-                beats: says(1),
-                bpm: says(2),
-                bar: says(3),
-                bar_start: says(4),
-                per_bar: says(5),
-                unit: says(6),
-            };
-            (song.bpm > 0.0).then_some(song)
-        }));
+        let says = |k: usize, unsaid: f32| {
+            let input = n.ports.song[k].and_then(|at| step.ins.get(at));
+            input.map_or(unsaid, |input| io.value(input))
+        };
+        let song = oj_wire::Song {
+            playing: says(0, 0.0) >= 0.5,
+            beats: says(1, 0.0),
+            bpm: says(2, 0.0),
+            bar: says(3, 1.0),
+            bar_start: says(4, 0.0),
+            per_bar: says(5, 4.0),
+            unit: says(6, 4.0),
+        };
+        region.set_song((song.bpm > 0.0).then_some(song));
         for channel in 0..n.plugin.ins as usize {
             match n.ports.audio {
                 Some(at) if channel < n.plugin.main_in as usize => {
