@@ -16,6 +16,7 @@ import { tickInSource } from '../../song/rounds';
 import { barStart, barToTick, timebase, type Timebase } from '../../song/time';
 import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationLane } from '../../song/types';
+import { toldApart } from '../../components/Arrangement/trackTint';
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
 import { DRUM_KITS } from '../../core/recorded';
@@ -495,7 +496,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         let id = asked;
         for (let n = 2; players.taken(id) || now.tracks.some((track) => songId(nameOf(track)) === id); n++) id = `${asked}-${n}`;
         const name = word.replace(/[-_]+/g, ' ');
-        put({ kind: 'addTrack', index: now.tracks.length, track: { id, name: name[0]!.toUpperCase() + name.slice(1), ref, clips: [] } });
+        put({ kind: 'addTrack', index: now.tracks.length, track: toldApart({ id, name: name[0]!.toUpperCase() + name.slice(1), ref, clips: [] }, now.tracks) });
         return id;
     }
 
