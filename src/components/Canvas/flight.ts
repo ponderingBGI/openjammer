@@ -237,8 +237,10 @@ export function attachStage(parts: Stage): () => void {
 
 // ── In the hand ─────────────────────────────────────────────────────────────
 
-/** A pinch that is on its way in or out: which way it last went, and what lets go of it. */
-let hand: { inward: boolean; release: ReturnType<typeof setTimeout> } | null = null;
+/** A pinch that is on its way in or out: which way it last went, whether it meant to, and what lets go of it. */
+let hand: { inward: boolean; sure: boolean; release: ReturnType<typeof setTimeout> } | null = null;
+/** A notch of a wheel, in doublings of size: nobody turns one by accident, and the next may come much later. */
+const NOTCH = 0.14;
 /** How far the fingers go for the whole way, in doublings of size. */
 const REACH = 1.6;
 /** A card this wide on the screen is one you are looking into. */
@@ -248,18 +250,20 @@ const FAR = 0.62;
 
 function letGo(): void {
     if (!hand) return;
-    const { inward } = hand;
+    const { inward, sure } = hand;
     hand = null;
     if (!trip) return;
-    const goal = inward ? (spring.goal > 0.2 ? 1 : 0) : spring.goal < 0.8 ? 0 : 1;
+    // A light pinch springs back, a notch goes all the way.
+    const goal = sure ? Number(inward) : inward ? (spring.goal > 0.2 ? 1 : 0) : spring.goal < 0.8 ? 0 : 1;
     const live = trip.ghost.level === 'outer' ? 1 : 0;
     if (goal === live) spring.to(goal);
     else useCanvasNavigationStore.getState().goToLevel(goal === 1 ? trip.inner : trip.outer);
 }
 
-function hold(inward: boolean): void {
+function hold(step: number): void {
     if (hand) clearTimeout(hand.release);
-    hand = { inward, release: setTimeout(letGo, 160) };
+    const inward = step > 0;
+    hand = { inward, sure: Math.abs(step) >= NOTCH || (hand?.inward === inward && hand.sure), release: setTimeout(letGo, 160) };
 }
 
 /**
@@ -280,7 +284,7 @@ export function pinchThrough(factor: number, target: EventTarget | null): boolea
             arrive();
             return false;
         }
-        hold(step > 0);
+        hold(step);
         spring.to(Math.min(1, Math.max(0, spring.goal + step / REACH)));
         return true;
     }
@@ -290,7 +294,7 @@ export function pinchThrough(factor: number, target: EventTarget | null): boolea
         const nodeId = pane?.querySelector('.porthole')?.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
         const { width } = useCanvasStore.getState().canvasRect;
         if (!nodeId || WINDOW.width * viewNow().k < NEAR * width || insideOf(nodeId).length === 0) return false;
-        hold(true);
+        hold(step);
         nav.enterNode(nodeId);
         return true;
     }
@@ -299,7 +303,7 @@ export function pinchThrough(factor: number, target: EventTarget | null): boolea
     const bounds = levelBounds();
     const whole = bounds ? Math.min(1, canvasRect.width / (bounds.width + 80), canvasRect.height / (bounds.height + 80)) : 1;
     if (zoom * factor > whole * FAR) return false;
-    hold(false);
+    hold(step);
     nav.exitToParent();
     return true;
 }

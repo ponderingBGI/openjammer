@@ -89,6 +89,25 @@ test('a pinch into the card goes in, a pinch the other way comes out', async ({ 
     await expect(card(page, 'g')).toBeVisible();
 });
 
+test('a wheel turned slowly goes in and out too, a notch at a time', async ({ page }) => {
+    await openGroup(page);
+    const box = (await card(page, 'g').locator('.porthole').boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.down('Control');
+    const turn = async (notch: number, there: string) => {
+        for (let turned = 0; turned < 40 && (await card(page, there).count()) === 0; turned++) {
+            await page.mouse.wheel(0, notch);
+            // Longer than a hand rests on a trackpad.
+            await page.waitForTimeout(250);
+        }
+        await expect(ghost(page)).toHaveCount(0, { timeout: 5_000 });
+        await expect(card(page, there)).toBeVisible();
+    };
+    await turn(-120, 'g/osc');
+    await turn(120, 'g');
+    await page.keyboard.up('Control');
+});
+
 test('with reduced motion you are there at once', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await openGroup(page);
