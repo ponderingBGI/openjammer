@@ -3,13 +3,16 @@
  * pointer, by Space or Enter, or by the pad that was put on it: it is the
  * input `held` of its card. What it does is drawn on it.
  *
- * Holding it is playing, not editing: no step of Ctrl+Z.
+ * Holding it is playing, not editing: it is no step of Ctrl+Z, and let go the
+ * card holds what it held before, so nothing stands in the way of one.
  */
 
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
-import type { GraphNode, NodeData } from '../../engine/types';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import type { GraphNode } from '../../engine/types';
+import { useCoreRuntime } from '../../core/coreRuntime';
 import { CORE_DRIVEN_KEY } from '../../core/nodeKeys';
-import { useGraphStore } from '../../store/graphStore';
+import { splitStoreId } from '../../core/coreGroups';
+import { useSocket } from './sockets';
 import { TakesPad } from './TakesPad';
 import { useDialled } from './useDialled';
 import './HoldPad.css';
@@ -19,21 +22,32 @@ const HELD = 'held';
 export function HoldPad({ node, name, picture }: { node: GraphNode; name: string; picture: string }) {
     const from = (node.data[CORE_DRIVEN_KEY] as Record<string, string> | undefined)?.[HELD];
     const { value, driven, turn } = useDialled(node.id, HELD, from, Number(node.data[HELD] ?? 0));
-    const put = (on: number) => (turn ? turn(on) : useGraphStore.getState().updateNodeData<NodeData>(node.id, { [HELD]: on }, { record: false }));
+    const socket = useSocket(HELD);
+    const [down, setDown] = useState(false);
+    const put = (on: boolean) => {
+        setDown(on);
+        if (turn) {
+            turn(Number(on));
+            return;
+        }
+        const { local, holder } = splitStoreId(node.id);
+        const line = on ? `set ${local}.${HELD} 1` : `unset ${local}.${HELD}`;
+        void useCoreRuntime.getState().binding?.applyEdit(({ patch }) => (patch.nodes.has(local) ? [line] : null), name, { record: false, aside: true, holder });
+    };
     const latest = useRef(put);
     useEffect(() => { latest.current = put; });
     const mine = useRef(false);
     const hold = (on: boolean) => {
         if (mine.current === on || (on && driven)) return;
         mine.current = on;
-        latest.current(Number(on));
+        latest.current(on);
     };
     // Nothing stays held when the hand cannot let go any more.
     useEffect(() => {
         const letGo = () => {
             if (!mine.current) return;
             mine.current = false;
-            latest.current(0);
+            latest.current(false);
         };
         window.addEventListener('blur', letGo);
         return () => {
@@ -47,12 +61,12 @@ export function HoldPad({ node, name, picture }: { node: GraphNode; name: string
         event.stopPropagation();
         hold(on);
     };
-    return <TakesPad node={node.id} port={HELD}>
+    return <div className="hold-pad__row">{socket}<TakesPad node={node.id} port={HELD}>
         <button
             type="button"
             className="hold-pad"
             aria-label={`${node.id}: ${name}`}
-            aria-pressed={value > 0}
+            aria-pressed={down || value > 0}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
                 if (event.button !== 0) return;
@@ -71,5 +85,5 @@ export function HoldPad({ node, name, picture }: { node: GraphNode; name: string
         >
             <svg viewBox="0 0 220 60" aria-hidden="true" focusable="false"><path d={picture} /></svg>
         </button>
-    </TakesPad>;
+    </TakesPad></div>;
 }

@@ -27,5 +27,12 @@ export const CHOICE_PATHS: Readonly<Record<string, string>> = {
     stretch: 'M3 4H19V16H3ZM6 10H16M8 8L6 10L8 12M14 8L16 10L14 12',
 };
 
+/** Lengths as they are written over a note, for choices that are all of them. */
+export const LENGTHS: Readonly<Record<string, string>> = {
+    '4_beats': '4', '2_beats': '2', '1_beat': '1', half_a_beat: '½', a_quarter: '¼', an_eighth: '⅛',
+};
+
+export const allLengths = (words: readonly string[]): boolean => words.every((word) => Object.hasOwn(LENGTHS, word));
+
 /** Whether every one of these words has a picture. */
 export const allPictured = (words: readonly string[]): boolean => words.every((word) => Object.hasOwn(CHOICE_PATHS, word));
