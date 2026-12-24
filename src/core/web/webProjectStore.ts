@@ -34,6 +34,8 @@ export interface WebProjectActions {
 }
 
 export interface WebProjectState {
+    /** Which project this is; null until the page knows it, or when it keeps none. */
+    id: string | null;
     /** The project's name; null until the page knows it, or when it keeps none. */
     name: string | null;
     save: WebSaveState | null;
@@ -58,4 +60,4 @@ export interface WebProjectState {
 /** An example's file name as a person reads it: `loop-station` is `Loop station`. */
 export const exampleTitle = (id: string): string => id.slice(0, 1).toUpperCase() + id.slice(1).replaceAll('-', ' ');
 
-export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], thrown: [], actions: null, oldSong: false, examples: [], sounding: false, update: null }));
+export const useWebProject = create<WebProjectState>(() => ({ id: null, name: null, save: null, recent: [], thrown: [], actions: null, oldSong: false, examples: [], sounding: false, update: null }));

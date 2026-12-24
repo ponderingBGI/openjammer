@@ -197,8 +197,9 @@ test('a cable to a card right under its own goes around in a loop, behind neithe
             return cards.some((card) => x > card.left && x < card.right && y > card.top && y < card.bottom);
         }).length;
     });
+    // Long once the cards are where they were put: side by side, as they were, nothing hides it either.
+    await expect.poll(() => sound(page).evaluate((path) => (path as SVGPathElement).getTotalLength()), 'out and back again').toBeGreaterThan(400);
     await expect.poll(hidden).toBe(0);
-    expect(await sound(page).evaluate((path) => (path as SVGPathElement).getTotalLength()), 'out and back again').toBeGreaterThan(400);
 });
 
 test('two cables in one socket lie side by side, and the one that is taken comes out alone', async ({ page }) => {

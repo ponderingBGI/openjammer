@@ -30,6 +30,7 @@
 //! they are restarted.
 
 use crate::cover::Cover;
+use crate::plughome::Lasting;
 use oj_core::{abi::silence, Blob, Slot, Step};
 use oj_wire::{kind as wire, Event as WireEvent, Region, Shape};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -37,6 +38,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The plugin formats a kind can stand for, by the slug that starts its id.
@@ -1155,14 +1157,14 @@ fn read_seen(index: &Path) -> BTreeMap<PathBuf, Seen> {
 /// Where the system allows it, the host is confined as a worker is: it
 /// reads the system, the plugin's folder and its own, writes only `dir` and
 /// the plugin's home (see [`crate::plughome`]), and opens no socket but a
-/// local one. The home is in `homes` and lasts; without `homes` it is in
-/// `dir`. With `must`, a host that cannot be confined is not started.
+/// local one. The home is in `homes` and lasts, and may be one the host only
+/// looks into; without `homes` it is in `dir`. With `must`, a host that cannot be confined is not started.
 /// Arguments for the host follow.
 fn host_command(
     program: &Path,
     file: &Path,
     dir: &Path,
-    homes: Option<&Path>,
+    homes: Option<Lasting>,
     must: bool,
 ) -> Result<Command, String> {
     let unconfined = std::env::var_os(UNCONFINED).is_some() && !must;
@@ -1260,7 +1262,9 @@ fn probe(host: &Path, file: &Path) -> Result<Vec<Probed>, Unprobed> {
 }
 
 /// What the host says of a file, asked with `word`, in a process of its own
-/// that is confined as the plugin's host will be, since it loads the plugin.
+/// that is confined as the plugin's host will be, since it loads the plugin;
+/// but what lies in a home that lasts it can only read, since nobody has
+/// played the plugin, or allowed it, by scanning it.
 fn ask_file(
     host: &Path,
     file: &Path,
@@ -1288,6 +1292,7 @@ fn ask_file_in(
     dir: &Path,
 ) -> Result<String, Unprobed> {
     let must = must_confine().map_err(Unprobed::Host)?;
+    let homes = homes.map(|homes| Lasting { homes, looks: true });
     let mut child = host_command(host, file, dir, homes, must)
         .map_err(Unprobed::Host)?
         .arg(word)
@@ -1384,6 +1389,14 @@ const SOUNDS_FILE: &str = "sounds";
 /// changing. A plugin sees its own home for it, where its sounds are; one that
 /// has nothing there yet is given none that stays.
 pub fn read_sounds(index: &Path, host: &Path, kinds: &[(String, Plugin)]) -> std::io::Result<()> {
+    // The next scan may read them while this still does, and knows better.
+    static NEWEST: Mutex<u64> = Mutex::new(0);
+    let newest = || NEWEST.lock().unwrap_or_else(|e| e.into_inner());
+    let mine = {
+        let mut newest = newest();
+        *newest += 1;
+        *newest
+    };
     let homes = crate::plughome::homes_dir();
     let known = std::fs::read_to_string(index.join(SOUNDS_FILE)).unwrap_or_default();
     let silent: Vec<&str> = known.lines().filter(|l| l.starts_with("none\t")).collect();
@@ -1415,13 +1428,20 @@ pub fn read_sounds(index: &Path, host: &Path, kinds: &[(String, Plugin)]) -> std
             if !at.is_empty() && !Path::new(at).exists() {
                 continue;
             }
+            // A file speaks for the plugins in it, and for no other's.
             let kind = kind_id("clap", id);
-            if kinds.iter().any(|(known, _)| *known == kind) {
+            let its =
+                |(known, p): &(String, Plugin)| *known == kind && p.file.as_deref() == Some(file);
+            if kinds.iter().any(its) {
                 kept.push_str(&format!("{kind}\t{rest}\n"));
             }
         }
     }
-    std::fs::write(index.join(SOUNDS_FILE), kept)
+    let newest = newest();
+    match *newest == mine {
+        true => std::fs::write(index.join(SOUNDS_FILE), kept),
+        false => Ok(()),
+    }
 }
 
 /// The sounds kept in an index.
@@ -1847,8 +1867,8 @@ impl Process {
     /// Start a host for the plugin `file`. Where the system allows it, the
     /// host is confined as a worker is: it reads the system, the plugin's
     /// folder and its own, writes only its folder of regions and the
-    /// plugin's home, which lasts, and opens no socket but a local one. With `must`, a host that cannot be confined
-    /// is not started.
+    /// plugin's home, which lasts, and opens no socket but a local one. With
+    /// `must`, a host that cannot be confined is not started.
     fn start(program: &Path, file: &Path, must: bool) -> Result<Process, String> {
         static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let shm = Path::new("/dev/shm");
@@ -1864,7 +1884,9 @@ impl Process {
         ));
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let homes = crate::plughome::homes_dir();
-        let mut run = match host_command(program, file, &dir, homes.as_deref(), must) {
+        let looks = false;
+        let lasting = homes.as_deref().map(|homes| Lasting { homes, looks });
+        let mut run = match host_command(program, file, &dir, lasting, must) {
             Ok(run) => run,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&dir);
@@ -2156,8 +2178,9 @@ pub enum Edited {
     NotOpened(String),
     /// The editor's window is closed: the person closed it, or a client did.
     Closed,
-    /// The plugin took the sound it was asked to load, or did not, and why.
-    Sound(Result<(), String>),
+    /// The plugin took the sound it was asked to load, by its file and key,
+    /// or did not, and why.
+    Sound(Result<[String; 2], String>),
     /// The plugin said its state changed: a preset, a sample.
     State {
         /// It may only be the value a parameter was just given.
@@ -2978,9 +3001,9 @@ impl Hosts {
                         n.editor = false;
                         Edited::Closed
                     }
-                    ["sound", _, "loaded"] => {
+                    ["sound", _, "loaded", file, key] => {
                         n.sounded = true;
-                        Edited::Sound(Ok(()))
+                        Edited::Sound(Ok([file, key].map(|t| t.to_string())))
                     }
                     ["sound", _, "failed", why] => Edited::Sound(Err(why.to_string())),
                     // Written beside the engine's thread, which waits for no

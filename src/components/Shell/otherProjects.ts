@@ -52,8 +52,8 @@ useSetList.subscribe(({ failed }, before) => {
     if (failed?.pressed && failed !== before.failed) notOpened(new Error(failed.why));
 });
 
-/** Open a project of this computer: without a silence, where an engine runs that can go on to it. */
-function openProject(project: SetSong): Promise<boolean> {
+/** Open a project that is kept here: without a silence, where an engine runs that can go on to it. */
+export function openProject(project: SetSong): Promise<boolean> {
     if (!goesOnAlone()) return opened(openRecentDesktopProject(project.id));
     goToSong(project);
     return Promise.resolve(true);

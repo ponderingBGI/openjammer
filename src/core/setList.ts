@@ -14,6 +14,7 @@
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
+import { inWebCore } from './coreSwitch';
 import { firstTransport, parseTransportLine } from './coreTransport';
 import { earlyKeys } from './nextPage';
 import { takePadsAlong } from './padsAlong';
@@ -21,6 +22,7 @@ import { formatNumber, quoteText, unquoteText } from './protocol';
 import { nextLine } from './songGrid';
 import { partsOf } from '../song/sections';
 import { timebase } from '../song/time';
+import { useWebProject } from './web/webProjectStore';
 import { useArrangementStore } from '../store/arrangementStore';
 import { matchesKeyCombo, UNBOUND_KEY, useKeybindingsStore } from '../store/keybindingsStore';
 
@@ -77,8 +79,8 @@ useSetList.subscribe(({ songs, last }, before) => {
     }
 });
 
-/** The project that plays now. */
-export const playsNow = (): string | null => useCoreRuntime.getState().engine?.patch || null;
+/** The project that plays now: its patch, or in a page the project it keeps. */
+export const playsNow = (): string | null => (inWebCore() ? useWebProject.getState().id : useCoreRuntime.getState().engine?.patch) || null;
 
 /** The song `by` places from the one that plays, or from the one of the set that was played last. */
 export function songBeside(songs: readonly SetSong[], now: string | null, last: string | null, by: 1 | -1): SetSong | null {
@@ -100,11 +102,24 @@ export function addSong(song: SetSong, plays: SetSong | null): void {
 }
 
 export function removeSong(id: string): void {
-    // A set of the one song that plays is none.
+    // One song is no set.
     useSetList.setState(({ songs }) => {
         const left = songs.filter((song) => song.id !== id);
-        return { songs: left.length === 1 && isPatch(left[0]!, playsNow()) ? [] : left };
+        return { songs: left.length < 2 ? [] : left };
     });
+}
+
+/** The order with `song` right before or after `beside`, which is in it; two songs brought together begin a set. */
+export function besideIn(songs: readonly SetSong[], song: SetSong, beside: SetSong, after: boolean): readonly SetSong[] {
+    if (!songs.length) return after ? [beside, song] : [song, beside];
+    const others = songs.filter(({ id }) => id !== song.id);
+    const at = others.findIndex(({ id }) => id === beside.id);
+    return at < 0 ? songs : [...others.slice(0, at + Number(after)), song, ...others.slice(at + Number(after))];
+}
+
+/** Bring a song beside another one: into the set, or to another place in it. */
+export function putBeside(song: SetSong, beside: SetSong, after: boolean): void {
+    useSetList.setState(({ songs }) => ({ songs: [...besideIn(songs, song, beside, after)], failed: null }));
 }
 
 /** Give a song another place in the order. */
@@ -140,8 +155,9 @@ function pressedBefore(): SetSong | null {
     }
 }
 
-/** Ask the engine for the song that was pressed, or else for the one that comes next. */
+/** Ask the engine for the song that was pressed, or else for the one that comes next. A page's engine makes none ready: it opens another project anew. */
 function prepare(): void {
+    if (inWebCore()) return;
     if (!session || session.status !== 'live' || going || leaving) return;
     const { songs, last, ready, pressed, failed } = useSetList.getState();
     const now = playsNow();
@@ -241,6 +257,13 @@ async function go(on: CoreSession, song: SetSong): Promise<void> {
 /** Play another project: as soon as it is ready, a song of the set on the next line. Pressed again before then, it is called off. */
 export function goToSong(song: SetSong): void {
     const { pressed } = useSetList.getState();
+    if (inWebCore()) {
+        if (pressed || isPatch(song, playsNow())) return;
+        useSetList.setState({ pressed: song, failed: null });
+        if (session) takePadsAlong(session, useSetList.getState().songs.includes(song));
+        void useWebProject.getState().actions?.open(song.id).catch((error: unknown) => fails(song.id, error instanceof Error ? error.message : String(error)));
+        return;
+    }
     if (pressed?.id === song.id) {
         const waits = going;
         going = false;
@@ -338,6 +361,7 @@ export function attachSetList(on: CoreSession): () => void {
             }
             prepare();
         }),
+        useWebProject.subscribe((now, before) => { if (now.id !== before.id) remember(); }),
         useSetList.subscribe((now, before) => {
             if (now.songs !== before.songs) prepare();
             if (!leaving || now.pressed === before.pressed) return;
