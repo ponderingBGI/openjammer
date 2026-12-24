@@ -878,6 +878,7 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
 - **Song sheet** (`.song-sheet`, `src/components/Songs/`) — a whole song as a sheet of paper, one step
   back from the canvas: the shape of the window, `--radius-lg`, `--bg-primary` on the canvas's own dotted
   ground, `--shadow-raised`, up by 4px to the hand. The open song lies on its sheet as it is and plays on.
+  Pulled, a sheet leans the way it goes and springs back; thrown, it flies off and leaves a dashed place.
 - **Ring** (`.tool-ring`, `src/components/Ring/ToolRing.tsx`) — what can be done to a card, a
   clip or a note, around the hand. A 46px band of `--text-primary` with its glyphs in `--bg-node`: the one thing
   on the canvas that is ink and not paper, so it stands off anything it lies on. An accent bead

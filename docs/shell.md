@@ -166,7 +166,7 @@ over the paper, until a word is typed.
 ## The songs
 
 `src/components/Songs/`: `deskFlight.ts` (the way), `deskLayout.ts` (how they lie), `SongPicture.tsx` (one that
-is not open), `Songs.tsx`. `src/core/sheetLook.ts` reads what a picture shows.
+is not open), `throwSheet.ts` (one in the hand), `Songs.tsx`. `src/core/sheetLook.ts` reads what a picture shows.
 
 There are no menus. One step further out than the top of a song lie all the songs, as sheets on the same paper:
 `Q` at the top, a press on the name of the app, or a pinch out until the song is small.
@@ -181,6 +181,14 @@ There are no menus. One step further out than the top of a song lie all the song
 - **At the foot lies what a new one begins from**: an empty one and the starter sets, and on the desktop a folder
   of your own. None of it asks anything first.
 - **The open song's name is changed where it stands**, and beside it are its export and a copy.
+- **A song is thrown off the table**: pull its sheet and let go in a flick, or over the edge of the window; `Delete`
+  and the bin beside its name do the same. Let go with a still hand it lies back. Nothing asks first: its place
+  stays, empty, for as long as you are here, and a press on it or `Ctrl+Z` brings the song back; later
+  "Bring back" and its name in the field do. In the page a thrown song is kept for 30 days
+  ([browser-core.md](browser-core.md)). On the desktop only its sheet goes (`src/core/putAway.ts`): the folder is
+  yours and stays, and opening it puts the song on the table again.
+- **A new song that was only looked at is gone once you leave it** (the page): it was never changed, named, played
+  in or put in the set.
 - What the menus held besides is a word in the field: "Save a copy", "Empty the canvas", "Import an old project",
   "Ghost mode", "Pause loopers", "Find missing samples" while there are any.
 - An engine behind a door serves the one patch it was started on: there the name leads nowhere.

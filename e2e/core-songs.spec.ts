@@ -136,7 +136,8 @@ test('a sheet is thrown off the table and its place brings it back; a new song o
     await page.waitForTimeout(250);
     await page.mouse.up();
     await expect(other).not.toHaveAttribute('popover');
-    expect(await other.boundingBox()).toEqual(at);
+    // The hand on it lifts it a little.
+    expect(await other.boundingBox()).toMatchObject({ x: at.x, width: at.width });
     await expect(songs(page)).toBeVisible();
 
     // Over the edge of the window it is gone, however slow the hand.
