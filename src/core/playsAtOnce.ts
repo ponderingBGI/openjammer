@@ -39,10 +39,11 @@
 import { afterStrip, backstage, TRACK_KIND } from './backstage';
 import { LOOPER, turnedLike } from './effectsLike';
 import { mixesOf } from './faderLast';
-import { controllerWithPads, PADS } from './drumPads';
+import { controllerWithPads } from './drumPads';
 import { hears as hearing, jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
 import { handLines, isEmptySampler, isInstrument, playerOf, plays } from './keyboardInHand';
-import { PLAYED_BY_HAND, stepInput } from './liveFaces';
+import { PADS, stepInput } from './kindPorts';
+import { PLAYED_BY_HAND } from './liveFaces';
 import { MACHINE, machineMeant } from './machines';
 import { heardThrough, MASTER, masterOf } from './master';
 import { MORPH_KIND } from './morph';
