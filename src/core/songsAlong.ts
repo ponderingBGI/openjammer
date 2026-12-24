@@ -54,6 +54,8 @@ const OCTAVE = 0.6;
 const ONE = 0.02;
 /** A song that is heard on the same beats again after no more than this, in beats, was there all along: a page that is busy hears its words late. */
 const LAPSE = 4;
+/** The same on the clock, in milliseconds: the next round of the timeline comes by the same beats too. */
+const LAPSED = 4000;
 /** How long a song may take to be read, in milliseconds. */
 const READS = 120_000;
 /** The stretches that wait for something to be kept beside them. */
@@ -115,6 +117,8 @@ interface Played extends Stretch {
     /** The beat a Decks had brought it in by, and the one it began to leave on. */
     came: number;
     leaves: number | null;
+    /** Which time it was heard without a break: a cut on a Decks, or a stop, begins another. */
+    heard: number;
     /** A loop: so many beats from `at` again and again, the first time from so many on. */
     round?: number;
     into?: number;
@@ -131,13 +135,17 @@ export function goneRound<One extends Pick<Played, 'from' | 'to' | 'at' | 'goesO
     return { ...one, at: next.at, to: next.to, goesOn: next.goesOn, leaves: next.leaves, round, into };
 }
 
-/** `one` up to the end of `next`, where the song only went on in it, beat on beat; null where it is something else. */
-export function goneOn<One extends Pick<Played, 'from' | 'to' | 'at' | 'goesOn' | 'bpm' | 'leaves' | 'round' | 'until'>>(one: One, next: One): One | null {
-    if (one.bpm !== next.bpm || one.round || one.leaves !== null) return null;
+/**
+ * `one` up to the end of `next`, where the song only went on in it, beat on
+ * beat, and its words were late; null where it is something else: it was not
+ * heard for a while, it is another part, or the timeline went round.
+ */
+export function goneOn<One extends Pick<Played, 'from' | 'to' | 'at' | 'since' | 'until' | 'bpm' | 'came' | 'leaves' | 'round' | 'heard'>>(one: One, next: One): One | null {
+    if (one.heard !== next.heard || one.bpm !== next.bpm || one.round || (one.leaves !== null && one.leaves !== next.leaves)) return null;
     const rest = next.from - one.to;
     const moved = ((next.at - one.at) * one.bpm) / 60 - (next.from - one.from);
-    if (rest < -ONE || rest > LAPSE || Math.abs(moved) > ONE) return null;
-    return { ...one, to: next.to, goesOn: next.goesOn, leaves: next.leaves, until: next.until };
+    if (rest < -SEAM || rest > LAPSE || next.since - one.until > LAPSED || Math.abs(moved) > ONE) return null;
+    return { ...next, from: one.from, at: one.at, since: one.since, came: Math.max(one.came, next.came) };
 }
 
 const overlap = (a: { from: number; to: number }, b: { from: number; to: number }) => a.from < b.to && b.from < a.to;
@@ -166,6 +174,7 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
     const playing = new Map<string, () => void>();
     const watched = new Map<string, () => void>();
     let played: Played[] = [];
+    let times = 0;
     const read = new Set<string>();
     /** The row of a Decks each Player is on, until the patch changes. */
     let rows = new Map<string, ReturnType<typeof rowOf>>();
@@ -203,8 +212,9 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         if (!own) return void playing.delete(node);
         let came = 0;
         let leaves: number | null = null;
+        let heard = ++times;
         const followed = (bpm: number) => new Following({ ...own, bpm }, (stretch) => {
-            const one: Played = { ...stretch, ...(leaves === null ? {} : { to: Math.max(leaves, Math.round(stretch.to)), goesOn: false }), node, blob, gain: Number(sets.get('level') ?? 1), bpm, came: Math.round(came), leaves };
+            const one: Played = { ...stretch, ...(leaves === null ? {} : { to: Math.max(leaves, Math.round(stretch.to)), goesOn: false }), node, blob, gain: Number(sets.get('level') ?? 1), bpm, came: Math.round(came), leaves, heard };
             const before = played.filter((other) => other.node === node && other.blob === blob);
             const last = before.at(-1);
             const round = last && goneRound(last, one);
@@ -218,7 +228,7 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         let following = followed(bpm);
         const stops = (goesOn = false) => {
             following.end(goesOn);
-            [came, leaves] = [0, null];
+            [came, leaves, heard] = [0, null, ++times];
         };
         const hear = (seconds: string | undefined) => {
             const { arrangement, isPlaying, transportPending, transportMotion, playheadTick } = useArrangementStore.getState();
