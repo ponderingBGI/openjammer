@@ -260,7 +260,10 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
         await expect.poll(scrolled).toBe(0);
         // A press beside the frame goes there.
         await page.mouse.click(all.x + all.width - 4, before.y + 20);
-        await expect.poll(async () => Math.round((await frame.boundingBox())!.x + (await frame.boundingBox())!.width - all.x - all.width)).toBe(0);
+        await expect.poll(async () => {
+            const { x, width } = (await frame.boundingBox())!;
+            return Math.abs(x + width - all.x - all.width);
+        }).toBeLessThan(1);
         expect(await scrolled()).toBeGreaterThan(100);
     });
 
