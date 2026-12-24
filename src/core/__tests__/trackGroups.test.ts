@@ -70,6 +70,14 @@ describe('a group in the patch', () => {
         expect(ways(inside, 'kick', 'bass', 'low')).toEqual(['kick > low.sound', 'bass > low.sound', 'low > drums.sound']);
     });
 
+    it('goes into another that is made with it, also when that has nothing else in it', () => {
+        const both = withNode(withNode(BAND, 'all'), 'drums');
+        const all = lead(both, { node: 'drums', into: 'all' }, { node: 'kick', into: 'drums' }, { node: 'snare', into: 'drums' });
+        expect(ways(all, 'kick', 'snare', 'drums', 'all', 'bass')).toEqual(['kick > drums.sound', 'snare > drums.sound', 'drums > all.sound', 'all > out.audio', 'bass > out.audio']);
+        const three = lead(withNode(both, 'song'), { node: 'all', into: 'song' }, { node: 'bass', into: 'song' }, { node: 'drums', into: 'all' }, { node: 'kick', into: 'drums' }, { node: 'snare', into: 'drums' });
+        expect(ways(three, 'kick', 'drums', 'all', 'bass', 'song')).toEqual(['kick > drums.sound', 'drums > all.sound', 'all > song.sound', 'bass > song.sound', 'song > out.audio']);
+    });
+
     it('takes tracks that each had an output of their own, and keeps one of them', () => {
         const own = (track: string, voice: string) => [
             `node ${track} timeline.track`, `node ${voice} audio.poly`, `node ${track}-pan audio.pan`, `node ${track}-out audio.out`,

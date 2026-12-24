@@ -224,13 +224,17 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
+  "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums", "pan drums left",
   "solo bass", "marker", "bar 9", "next bar", "go to the end", "zoom in", "import", "full screen", "dark", "piano roll", "hide timeline", "deselect". Tracks that are chosen answer to "duplicate track", "group tracks", "automation" and "rename track". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". With nothing chosen "repeat" puts the whole song once more
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
-- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". Of two
+- In a set, a track and a part of the song answer too: "only drums" (and no other), "drums off", "drums on", "unmute
+  everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
+  name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).
+- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". "Record looper",
+  "stop looper", "play looper" and "clear looper" are its own buttons, "stop recording" ends its take too (`src/core/takePress.ts`). Of two
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf with what can play on one, and the track comes with what is taken
@@ -444,7 +448,8 @@ track that plays only it, and the keyboard goes to the instrument that came in l
 stay. One `Ctrl+Z` brings all of it back.
 
 **What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
-an instrument takes the keyboard and goes to the speaker beside what is there. A sequencer plays
+an instrument takes the keyboard and goes to the speaker beside what is there, or into the looper that
+loops an instrument already, so that what is played next is laid over the loop. A sequencer plays
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
 and the instrument, and a recorder listens beside the speaker
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are

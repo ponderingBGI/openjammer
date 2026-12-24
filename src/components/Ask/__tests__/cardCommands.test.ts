@@ -6,6 +6,9 @@ import { buildPaletteCtx } from '../../../store/actionContext';
 import { _resetForTests, register } from '../../../store/commandRegistry';
 import { useGraphStore } from '../../../store/graphStore';
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
+import { useCoreRuntime } from '../../../core/coreRuntime';
+import { LOOPING } from '../../../core/loopMemory';
+import { cardsTaking } from '../cardCommands';
 import { commandNamed, fittingCommands } from '../commands';
 
 const card = (id: string, coreKind: string, name: string, data = {}): [string, GraphNode] =>
@@ -70,6 +73,34 @@ describe('a card, by its name', () => {
         // It is muted already, and a piano has no such button.
         expect(fitting('mute speaker')).toEqual([]);
         expect(fitting('mute piano')).toEqual([]);
+    });
+
+    it('is a looper or a recorder: recorded on, stopped, played and cleared as its own buttons do, when they would do something', async () => {
+        const said = new Map<string, string>();
+        const fire = vi.fn(async (_ref: string) => ({ ok: true, lines: [], reasons: [] }));
+        const session = { kinds: new Map(), patch: { nodes: new Map(), wires: new Map() }, fire };
+        useCoreRuntime.setState({ hub: { get: (ref: string) => said.get(ref) } as never, binding: { session } as never });
+        useGraphStore.setState({ getNodesAtLevel: () => [...nodes.values(), card('loop', 'audio.looper', 'Looper')[1], card('tape', 'audio.recorder', 'Recorder')[1]] });
+        const done = async (words: string) => {
+            fire.mockClear();
+            say(words);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            return fire.mock.calls.map(([ref]) => ref);
+        };
+        try {
+            for (const words of ['stop looper', 'play looper', 'clear looper', 'stop recorder']) expect(fitting(words), words).toEqual([]);
+            for (const words of ['record looper', 'record on the looper', 'start loop', 'overdub looper']) expect(await done(words), words).toEqual(['loop.press']);
+            expect(await done('record recorder')).toEqual(['tape.start']);
+            said.set('loop.state', String(LOOPING.playing)).set('loop.kept', '1').set('tape.recording', '1');
+            expect(fitting('record recorder')).toEqual([]);
+            expect([await done('stop looper'), await done('clear the looper'), await done('stop recorder')]).toEqual([['loop.stop'], ['loop.clear'], ['tape.stop']]);
+            said.set('loop.state', String(LOOPING.stopped));
+            expect(await done('start looper')).toEqual(['loop.play']);
+            expect(await done('overdub looper')).toEqual(['loop.play', 'loop.press']);
+            expect(cardsTaking().map(({ id }) => id)).toEqual(['tape']);
+        } finally {
+            useCoreRuntime.setState({ hub: null, binding: null });
+        }
     });
 
     it('comes after a command of just that name', () => {

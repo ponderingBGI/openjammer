@@ -3,16 +3,19 @@
  * One, Cubase or any other program that writes the format
  * (https://github.com/bitwig/dawproject, version 1.0). Its groups, levels,
  * lines of level and pan, clips with their loops and fades, notes, sounds and
- * marks come along. Its plugins and its clip launcher do not.
+ * marks come along. Its plugins and its clip launcher do not. A set of Ableton
+ * Live is said again in this format first (`readLiveSet.ts`), and read here too.
  *
  * The format lets a timeline lie in a timeline, each with a beginning, a unit
  * and a loop of its own. Here all of it is laid out in beats of the song first.
  */
 
 import { TRACK_GAIN_MAX_DB, dbFromGain } from '../automation';
+import type { FileSet } from '../../utils/fileSet';
+import { partOfLine } from '../envelope';
 import { buildTempoMap, secondsToTick, tempoAt, tickToSeconds, tidyMeters, tidyTempos } from '../tempoMap';
-import type { ArrangementNote, AutomationPoint, SongMeter, SongTempo } from '../types';
-import { levelsOf } from './level';
+import type { ArrangementNote, AutomationPoint, ClipEnvelopePoint, SongMeter, SongTempo } from '../types';
+import { levelsOf, swellFrom } from './level';
 
 /** A clip as it goes on a track, in ticks of the song. */
 export interface DawClip {
@@ -21,11 +24,13 @@ export interface DawClip {
     name?: string;
     mute?: boolean;
     gain?: number;
+    /** The line its gain follows, from its start on. */
+    envelope?: ClipEnvelopePoint[];
     fadeIn?: number;
     fadeOut?: number;
     round?: number;
     into?: number;
-    /** What it plays: notes from `start`, in ticks, or a sound of the file from `start`, in seconds. */
+    /** What it plays: notes from `start`, in ticks, or one of the project's sounds from `start`, in seconds. */
     plays: { notes: DawNotes; start: number } | { sound: string; start: number };
 }
 
@@ -45,6 +50,8 @@ export interface DawTrack {
     solo: boolean;
     /** The track its sound goes through. */
     into?: string;
+    /** What its instrument there is called. */
+    instrument?: string;
     clips: DawClip[];
     level?: DawLine;
     place?: DawLine;
@@ -55,6 +62,14 @@ export interface DawLine {
     points: AutomationPoint[];
     /** Each value holds until the next. */
     steps: boolean;
+}
+
+/** A sound of a project, read when its turn comes. */
+export interface DawSound {
+    name: string;
+    read(): Promise<Uint8Array>;
+    /** By how many semitones it is higher than its file, and as much shorter. */
+    tune?: number;
 }
 
 export interface DawProject {
@@ -69,21 +84,23 @@ export interface DawProject {
     tracks: DawTrack[];
     marks: Array<{ tick: number; name: string }>;
     /** The sounds the clips play, by what the clips call them. */
-    sounds: Map<string, Uint8Array>;
+    sounds: Map<string, DawSound>;
+    /** The beats a minute each of them was made at that goes with the song's tempo. The others play at their own speed. */
+    paces: Map<string, number>;
     /** What it has that a song has no place for, or that is missing from it, in words for the player. */
     lost: string[];
 }
 
 type Unit = 'beats' | 'seconds';
 
-/** More than this unpacked is not read into the page. */
-const MOST = 1024 ** 3;
 /** Rounds of a loop laid out one by one: the most a clip has. */
 const MOST_ROUNDS = 4096;
 /** Beats closer than this are the same. */
 const NEAR = 1e-4;
-/** A sound played this much faster or slower than it is counts as stretched. */
-const STRETCHED = 0.005;
+/** Two tempos of a sound closer than this are one. */
+const SAME_TEMPO = 0.005;
+/** A sound that gets further than this from the beat it was put on, in seconds, is heard to. */
+const OFF = 0.02;
 
 const childrenOf = (el: Element | undefined, name?: string): Element[] => [...el?.children ?? []].filter((one) => name === undefined || one.localName === name);
 const childOf = (el: Element | undefined, name: string): Element | undefined => childrenOf(el, name)[0];
@@ -131,12 +148,21 @@ interface Piece {
     /** Where in the sound it begins, in seconds. */
     start: number;
     gain: number;
+    /** The line its gain follows, on the same timeline. */
+    swell?: Swell;
     mute: boolean;
-    stretched: boolean;
+    /** The beats a minute it was made at, when it goes with the song's. */
+    bpm?: number;
+    /** It was stretched more here and less there. */
+    uneven?: boolean;
+    /** By how many semitones it is higher than its file. */
+    tune?: number;
     name?: string;
     fadeIn?: number;
     fadeOut?: number;
 }
+
+type Swell = Array<{ beat: number; gain: number }>;
 
 interface Struck {
     from: number;
@@ -254,21 +280,36 @@ class Layout {
                     return [];
                 }
                 const [first, last] = [Math.max(0, from), Math.min(to, this.beats(numberOf(el, 'duration') ?? Infinity, 'seconds'))];
-                return last > first + NEAR ? [{ from: first, to: last, sound: path, start: this.seconds(first), gain: 1, mute: false, stretched: false }] : [];
+                return last > first + NEAR ? [{ from: first, to: last, sound: path, start: this.seconds(first), gain: 1, mute: false }] : [];
             }
             case 'Warps':
                 return this.warped(el, own, from, to);
             case 'Lanes': {
-                // A line of gain beside the sounds is their level; the song has one for a clip, not a line.
-                const gain = childrenOf(el, 'Points').filter((points) => childOf(points, 'Target')?.getAttribute('expression') === 'gain')
-                    .reduce((all, points) => all * gainIn(numberOf(childOf(points, 'RealPoint'), 'value') ?? 1, points.getAttribute('unit')), 1);
-                return childrenOf(el).filter(({ localName }) => TIMELINES.has(localName)).flatMap((lane) => this.soundsIn(lane, own, from, to)).map((piece) => ({ ...piece, gain: piece.gain * gain }));
+                // A line of gain beside the sounds is their level.
+                const said = (expression: string) => childrenOf(el, 'Points').filter((points) => childOf(points, 'Target')?.getAttribute('expression') === expression);
+                const lines = said('gain').map((points) => this.gains(points, own)).filter((line) => line.length);
+                const gain = lines.reduce((all, line) => (line.length === 1 ? all * line[0]!.gain : all), 1);
+                const swell = lines.find((line) => line.length > 1);
+                // How high it is may change on the way there: here it stays as it begins.
+                const tune = said('transpose').reduce((all, points) => all + (numberOf(childOf(points, 'RealPoint'), 'value') ?? 0), 0);
+                return childrenOf(el).filter(({ localName }) => TIMELINES.has(localName)).flatMap((lane) => this.soundsIn(lane, own, from, to))
+                    .map((piece) => ({ ...piece, gain: piece.gain * gain, ...(swell && !piece.swell ? { swell } : {}), ...(tune ? { tune: (piece.tune ?? 0) + tune } : {}) }));
             }
             case 'Clips':
                 return childrenOf(el, 'Clip').flatMap((clip) => this.soundsOfClip(clip, own, from, to));
             default:
                 return [];
         }
+    }
+
+    /** A line of gain by its beats: one point when it stays at one level. A value that holds is said once more where the next begins. */
+    private gains(points: Element, unit: Unit): Swell {
+        const own = unitOf(points, 'timeUnit', unit);
+        const line = childrenOf(points, 'RealPoint').map((point) => ({
+            beat: this.beats(numberOf(point, 'time') ?? 0, own), gain: gainIn(numberOf(point, 'value') ?? 1, points.getAttribute('unit')), holds: point.getAttribute('interpolation') !== 'linear',
+        })).sort((a, b) => a.beat - b.beat);
+        if (line.every(({ gain }) => gain === line[0]!.gain)) return line.slice(0, 1);
+        return line.flatMap(({ beat, gain, holds }, at) => (holds && line[at + 1] ? [{ beat, gain }, { beat: line[at + 1]!.beat, gain }] : [{ beat, gain }]));
     }
 
     /** The sounds of one clip, on the timeline it lies on. */
@@ -288,6 +329,7 @@ class Layout {
                 const at = { ...piece, from: piece.from + by, to: piece.to + by };
                 return {
                     ...at,
+                    ...(piece.swell ? { swell: piece.swell.map(({ beat, gain }) => ({ beat: beat + by, gain })) } : {}),
                     name: name ?? piece.name,
                     mute: mute || piece.mute,
                     ...(window.fadeIn && Math.abs(at.from - window.start) < NEAR ? { fadeIn: window.fadeIn } : {}),
@@ -315,8 +357,15 @@ class Layout {
             return one[b] + ((value - one[a]) * (two[b] - one[b])) / (two[a] - one[a]);
         };
         return even.soundsIn(content, inner, across(from, 'out', 'in'), across(to, 'out', 'in')).map((piece) => {
-            const at = { ...piece, from: across(piece.from, 'in', 'out'), to: across(piece.to, 'in', 'out') };
-            return { ...at, stretched: piece.stretched || Math.abs((piece.to - piece.from) / (at.to - at.from) - 1) > STRETCHED };
+            const at = {
+                ...piece, from: across(piece.from, 'in', 'out'), to: across(piece.to, 'in', 'out'),
+                ...(piece.swell ? { swell: piece.swell.map(({ beat, gain }) => ({ beat: across(beat, 'in', 'out'), gain })) } : {}),
+            };
+            const [long, beats] = [((piece.to - piece.from) * 60) / (piece.bpm ?? this.bpm), at.to - at.from];
+            if (!Number.isFinite(long)) return at;
+            // Evenly from its first beat to its last: is it anywhere far from where a point puts it?
+            const uneven = points.some((point) => point.out > at.from && point.out < at.to && Math.abs((point.in - piece.from) / (piece.to - piece.from) - (point.out - at.from) / beats) * long > OFF);
+            return { ...at, bpm: (beats * 60) / long, ...(uneven || piece.uneven ? { uneven: true } : {}) };
         });
     }
 
@@ -351,26 +400,17 @@ class Layout {
     }
 }
 
-/** The files of a zip that `wanted` names, or null when it is none. */
-async function unpack(zip: Uint8Array, wanted: (path: string) => boolean): Promise<Record<string, Uint8Array> | null> {
-    const { unzip } = await import('fflate');
-    let size = 0;
-    return new Promise((done) => {
-        unzip(zip, { filter: ({ name, originalSize }) => wanted(name) && (size += originalSize) <= MOST }, (error, found) => done(error || size > MOST ? null : found));
-    });
-}
-
 const listed = (names: readonly string[]): string => (names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(' and '));
 
 /** The meters a line of them says, from the one the project begins in on. */
-function metersOf(line: Element | undefined, begins: Element | undefined, ppq: number): SongMeter[] {
+function metersOf(line: Element | undefined, begins: Element | undefined, layout: Layout, ppq: number): SongMeter[] {
     const said = (point: Element | undefined, beat: number): SongMeter[] => {
         const [beats, unit] = [numberOf(point, 'numerator'), numberOf(point, 'denominator')];
         return beats && unit && beats <= 64 && unit <= 64 && Number.isInteger((4 * ppq) / unit) ? [{ tick: Math.round(beat * ppq), beats, unit }] : [];
     };
-    // A line may be in seconds: which beat that is, only a project of one tempo would say.
-    const points = line && line.getAttribute('timeUnit') !== 'seconds' ? childrenOf(line, 'TimeSignaturePoint') : [];
-    const later = points.flatMap((point) => said(point, numberOf(point, 'time') ?? 0));
+    // Cubase says in `unit` that its line is in seconds.
+    const unit = line && (line.getAttribute('unit') === 'seconds' ? 'seconds' : unitOf(line, 'timeUnit', 'beats'));
+    const later = childrenOf(line, 'TimeSignaturePoint').flatMap((point) => said(point, layout.beats(numberOf(point, 'time') ?? 0, unit!)));
     return later.some(({ tick }) => tick === 0) ? later : [...said(begins, 0), ...later];
 }
 
@@ -393,15 +433,19 @@ function temposOf(line: Element | undefined, ppq: number): { first?: number; cha
 }
 
 /** Read a DAWproject into tracks of `ppq` ticks a beat. Throws, in words for the player, when it is none. */
-export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawProject> {
-    const texts = await unpack(file, (path) => /^(project|metadata)\.xml$/i.test(path));
-    const xmlOf = (name: string) => {
-        const bytes = Object.entries(texts ?? {}).find(([path]) => path.toLowerCase() === name)?.[1];
-        return bytes && new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'application/xml');
+export async function readDawproject(files: FileSet | null, ppq = 960): Promise<DawProject> {
+    const xmlOf = async (name: string) => {
+        const path = files?.paths.find((one) => one.toLowerCase() === name);
+        return path === undefined ? undefined : new DOMParser().parseFromString(new TextDecoder().decode(await files!.read(path)), 'application/xml');
     };
-    const project = xmlOf('project.xml')?.documentElement;
+    const project = (await xmlOf('project.xml'))?.documentElement;
     if (project?.localName !== 'Project') throw new Error('it is not a DAWproject');
+    const name = (await xmlOf('metadata.xml'))?.querySelector('Title')?.textContent?.trim();
+    return { ...(name ? { name } : {}), ...readProject(project, files!, ppq) };
+}
 
+/** The tracks a project's XML has, with the sounds that lie in `files`. */
+export function readProject(project: Element, files: FileSet, ppq = 960): DawProject {
     const byId = new Map([...project.querySelectorAll('[id]')].map((el) => [el.getAttribute('id')!, el]));
     const arrangement = childOf(project, 'Arrangement');
     const transport = childOf(project, 'Transport');
@@ -409,19 +453,22 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
 
     const tempos = temposOf(childOf(arrangement, 'TempoAutomation'), ppq);
     const tempoBpm = tempos.changes?.[0]!.bpm ?? tempos.first ?? numberOf(childOf(transport, 'Tempo'), 'value');
-    const meters = metersOf(childOf(arrangement, 'TimeSignatureAutomation'), childOf(transport, 'TimeSignature'), ppq);
+    const layout = new Layout(byId, tempoBpm ?? 120, tempos.changes && clockOf(tempos.changes, ppq));
+    const meters = metersOf(childOf(arrangement, 'TimeSignatureAutomation'), childOf(transport, 'TimeSignature'), layout, ppq);
     const [meter] = meters;
     const changes = tidyMeters(meters, ppq);
 
-    const layout = new Layout(byId, tempoBpm ?? 120, tempos.changes && clockOf(tempos.changes, ppq));
     const ticks = (beats: number) => Math.round(beats * ppq);
 
     const tracks: DawTrack[] = [];
     /** Each track by its element, and by its own channel. */
     const known = new Map<Element, DawTrack>();
     const channels = new Map<Element, DawTrack>();
+    const isMaster = (el: Element) => childOf(el, 'Channel')?.getAttribute('role') === 'master' && !childOf(el, 'Track');
     const collect = (el: Element, parent: DawTrack | undefined) => {
-        const channel = childOf(el, 'Channel');
+        // What was a project of Reaper has the channel of a folder on a track in it.
+        const strip = childOf(el, 'Channel') ? undefined : childrenOf(el, 'Track').find(isMaster);
+        const channel = childOf(strip ?? el, 'Channel');
         const [volume, pan] = [childOf(channel, 'Volume'), childOf(channel, 'Pan')];
         const color = /^#[0-9a-f]{6}/i.exec(el.getAttribute('color') ?? '')?.[0];
         const track: DawTrack = {
@@ -434,26 +481,57 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
             solo: channel?.getAttribute('solo') === 'true',
             clips: [],
         };
+        const device = childrenOf(childOf(channel, 'Devices')).find((one) => one.getAttribute('deviceRole') === 'instrument');
+        const instrument = [device?.getAttribute('name'), device?.getAttribute('deviceName')].filter(Boolean).join(' ');
+        if (instrument) track.instrument = instrument;
         known.set(el, track);
+        if (strip) known.set(strip, track);
         tracks.push(track);
         if (channel) channels.set(channel, track);
         // A folder with no channel only keeps tracks together: their sound does not go through it.
         const group = channel ? track : parent;
         if (parent) track.into = parent.id;
-        for (const inner of childrenOf(el, 'Track')) collect(inner, group);
+        for (const inner of childrenOf(el, 'Track')) if (inner !== strip) collect(inner, group);
     };
-    for (const el of childrenOf(childOf(project, 'Structure'), 'Track')) if (childOf(el, 'Channel')?.getAttribute('role') !== 'master') collect(el, undefined);
+    // Bitwig calls the channel of a group a master as well: the song's own has no tracks in it.
+    for (const el of childrenOf(childOf(project, 'Structure'), 'Track')) if (!isMaster(el)) collect(el, undefined);
 
-    let stretched = 0;
-    const soundClip = (piece: Piece): DawClip => {
-        if (piece.stretched) stretched += 1;
+    let uneven = 0;
+    /** By sound, how many ticks of it are played at which tempo of its own, and in how many clips; 0 where it plays at its own speed. */
+    const paces = new Map<string, Array<{ bpm: number; ticks: number; clips: number }>>();
+    const paced = ({ sound, bpm = 0, from, to }: Piece) => {
+        const all = paces.get(sound) ?? [];
+        paces.set(sound, all);
+        let one = all.find((other) => Math.abs(other.bpm - bpm) <= bpm * SAME_TEMPO);
+        if (!one) all.push(one = { bpm, ticks: 0, clips: 0 });
+        one.ticks += ticks(to - from);
+        one.clips += 1;
+    };
+    const has = new Set(files.paths);
+    const sounds = new Map<string, DawSound>();
+    const missing = new Set<string>();
+    /** A piece of a sound that is tuned is one of another sound, that much shorter, stretched back to where it was. */
+    const tuned = (piece: Piece): Piece => {
+        const { sound: path, tune } = piece;
+        const sound = tune ? `${path}\n${tune}` : path;
+        if (has.has(path)) sounds.set(sound, { name: path.split('/').at(-1)!, read: () => files.read(path), ...(tune ? { tune } : {}) });
+        else missing.add(path);
+        const shorter = 2 ** ((tune ?? 0) / 12);
+        return tune ? { ...piece, sound, start: piece.start / shorter, bpm: (piece.bpm ?? tempoBpm ?? 120) * shorter } : piece;
+    };
+    const soundClip = (one: Piece): DawClip => {
+        const piece = tuned(one);
+        if (piece.uneven) uneven += 1;
+        paced(piece);
         const startTick = Math.max(0, ticks(piece.from));
+        const line = piece.swell && partOfLine(swellFrom(piece.swell.map(({ beat, gain }) => ({ tick: ticks(beat) - startTick, value: gain }))), 0, Math.max(1, ticks(piece.to) - startTick));
         return {
             startTick,
             lengthTick: Math.max(1, ticks(piece.to) - startTick),
             ...(piece.name ? { name: piece.name } : {}),
             ...(piece.mute ? { mute: true } : {}),
             ...(Math.abs(piece.gain - 1) > 1e-6 ? { gain: piece.gain } : {}),
+            ...(line?.length ? { envelope: line.map(({ tick, gain }) => ({ tick: Math.round(tick), gain })) } : {}),
             ...(piece.fadeIn ? { fadeIn: ticks(piece.fadeIn) } : {}),
             ...(piece.fadeOut ? { fadeOut: ticks(piece.fadeOut) } : {}),
             plays: { sound: piece.sound, start: piece.start },
@@ -468,9 +546,9 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
         const content = contentOf(clip, byId);
         if (loop && content && play >= loop.start - NEAR) {
             const [round, ...more] = inside.soundsIn(content, unitOf(clip, 'contentTimeUnit', unit), loop.start, loop.end);
-            if (round && !more.length && !round.stretched && round.from < loop.start + NEAR && round.to > loop.end - NEAR) {
+            if (round && !more.length && !round.swell && round.from < loop.start + NEAR && round.to > loop.end - NEAR) {
                 const last = pieces.at(-1)!;
-                const whole = soundClip({ ...pieces[0]!, to: start + length, start: round.start, ...(last.fadeOut ? { fadeOut: last.fadeOut } : {}) });
+                const whole = soundClip({ ...pieces[0]!, to: start + length, start: round.start, ...(round.bpm ? { bpm: round.bpm } : {}), ...(last.fadeOut ? { fadeOut: last.fadeOut } : {}) });
                 const into = ticks(play - loop.start);
                 return [{ ...whole, round: ticks(loop.end - loop.start), ...(into > 0 ? { into } : {}) }];
             }
@@ -539,15 +617,24 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
     const lanes = childOf(arrangement, 'Lanes');
     if (lanes) lay(lanes, 'beats', undefined);
 
-    const markers = childOf(arrangement, 'Markers');
-    const marks = markers ? childrenOf(markers, 'Marker').map((mark) => ({ tick: Math.max(0, ticks(layout.beats(numberOf(mark, 'time') ?? 0, unitOf(markers, 'timeUnit', 'beats')))), name: mark.getAttribute('name') ?? '' })) : [];
+    const markers = childOf(arrangement, 'Markers') ?? childOf(lanes, 'markers') ?? childOf(lanes, 'Markers');
+    const marks = markers ? childrenOf(markers, 'Marker').map((mark) => ({ tick: Math.max(0, ticks(layout.beats(numberOf(mark, 'time') ?? 0, unitOf(markers, 'timeUnit', lanes?.contains(markers) ? unitOf(lanes, 'timeUnit', 'beats') : 'beats')))), name: mark.getAttribute('name') ?? '' })) : [];
 
-    // The sounds that are played, and no others.
-    const played = new Set(tracks.flatMap(({ clips }) => clips.flatMap(({ plays }) => ('sound' in plays ? [plays.sound] : []))));
-    const sounds = new Map(Object.entries(played.size ? (await unpack(file, (path) => played.has(path))) ?? {} : {}));
-    const missing = [...layout.outside, ...[...played].filter((path) => !sounds.has(path))].map((path) => path.split(/[\\/]/).at(-1)!);
-    if (missing.length) lost.push(`${listed(missing)} ${missing.length === 1 ? 'is' : 'are'} not in the file.`);
-    if (stretched) lost.push(`${stretched === 1 ? 'A sound was' : `${stretched} sounds were`} stretched there and ${stretched === 1 ? 'plays' : 'play'} at ${stretched === 1 ? 'its' : 'their'} own speed here.`);
+    const gone = [...new Set([...layout.outside, ...missing])].map((path) => path.split(/[\\/]/).at(-1)!);
+    if (gone.length) lost.push(`${listed(gone)} ${gone.length === 1 ? 'is' : 'are'} not in the file.`);
+    // A sound of the song has one tempo of its own: the one most of it is played at.
+    const bpms = new Map<string, number>();
+    let others = 0;
+    for (const [sound, all] of paces) {
+        if (!sounds.has(sound)) continue;
+        const { bpm } = all.reduce((most, one) => (one.ticks > most.ticks ? one : most));
+        if (bpm) bpms.set(sound, Number(bpm.toFixed(4)));
+        // At the song's one tempo it is heard the same either way.
+        const heard = (one: number) => one || (tempos.changes ? 0 : tempoBpm ?? 120);
+        for (const one of all) if (Math.abs(heard(one.bpm) - heard(bpm)) > heard(bpm) * SAME_TEMPO) others += one.clips;
+    }
+    if (others) lost.push(`${others === 1 ? 'A clip plays its sound' : `${others} clips play their sound`} faster or slower there than most of that sound, and like the rest of it here.`);
+    if (uneven) lost.push(`${uneven === 1 ? 'A sound was' : `${uneven} sounds were`} stretched more in one place than in another there, and ${uneven === 1 ? 'is' : 'are'} evenly here.`);
     for (const track of tracks) track.clips = track.clips.filter(({ plays }) => !('sound' in plays) || sounds.has(plays.sound));
 
     // Tracks with nothing on them stay behind, and groups with nothing in them.
@@ -555,7 +642,6 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
     for (const track of [...tracks].reverse()) if (track.clips.length || kept.has(track.id)) for (const id of [track.id, track.into]) if (id !== undefined) kept.add(id);
 
     return {
-        ...(xmlOf('metadata.xml')?.querySelector('Title')?.textContent?.trim() ? { name: xmlOf('metadata.xml')!.querySelector('Title')!.textContent!.trim() } : {}),
         ...(tempoBpm ? { tempoBpm } : {}),
         ...(tempos.changes ? { tempos: tempos.changes } : {}),
         ...(meter ? { timeSignature: [meter.beats, meter.unit] as [number, number] } : {}),
@@ -563,6 +649,7 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
         tracks: tracks.filter(({ id }) => kept.has(id)).map((track) => ({ ...track, gainDb: Math.min(TRACK_GAIN_MAX_DB, track.gainDb) })),
         marks,
         sounds,
+        paces: bpms,
         lost,
     };
 }
