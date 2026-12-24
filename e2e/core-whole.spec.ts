@@ -104,24 +104,34 @@ test('from far away a card is a tile: it is carried by any part of it, pressed y
     await expect.poll(() => page.locator('.node-canvas-content').evaluate((el) => getComputedStyle(el).transform)).toBe(here);
 });
 
-test('tidied up, a large song fits the window and is seen several times larger, and one Ctrl+Z puts every card back', async ({ page }) => {
-    await largeSong(page);
-    const wired = await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(
-        Array.from({ length: 50 }, (_, i) => 3 * i).flatMap((i) => [`wire n${i}.audio -> n${i + 1}.audio`, `wire n${i + 1}.audio -> n${i + 2}.audio`]),
-    ));
-    expect(wired.ok).toBe(true);
+test('tidied up, a tall song fits the window and is seen several times larger, and one Ctrl+Z puts every card back', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    // Twenty instruments with two effects each, one under the other, beside the three cards that are there.
+    const made = await page.evaluate(async () => {
+        const { session } = (window as unknown as Core).__ojCore;
+        const all = Array.from({ length: 60 }, (_, i) => i);
+        const said = [
+            await session.edit(all.map((i) => `node n${i} ${i % 3 ? 'audio.reverb' : 'instrument.synth'}`)),
+            await session.edit(all.map((i) => `layout node n${i} place x=${2000 + (i % 3) * 400} y=${Math.floor(i / 3) * 400}`)),
+            await session.edit(all.filter((i) => i % 3).map((i) => `wire n${i - 1}.audio -> n${i}.audio`)),
+        ];
+        return said.map(({ ok }) => ok);
+    });
+    expect(made).toEqual([true, true, true]);
+    await expect(page.locator('[data-canvas-node-root^="n"]')).toHaveCount(60);
+    const places = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-canvas-node-root]')].map((root) => {
+        const { left, top, right, bottom } = root.getBoundingClientRect();
+        return { id: root.dataset.canvasNodeRoot!, left, top, right, bottom };
+    }));
+    const inSight = async () => {
+        const foot = (await page.locator('.arrangement-surface').boundingBox())?.y ?? 912;
+        return (await places()).every(({ left, top, right, bottom }) => left >= 0 && top >= 0 && right <= 1512 && bottom <= foot);
+    };
     await page.mouse.move(760, 300);
     await page.keyboard.press('Alt+0');
-    await expect.poll(() => seenWhole(page)).toBe(true);
+    await expect.poll(inSight).toBe(true);
     const whole = await zoom(page);
-    const places = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-canvas-node-root]')].map((root) => [root.dataset.canvasNodeRoot!, root.getBoundingClientRect()] as const)
-        .map(([id, { left, top, right, bottom }]) => [id, { left, top, right, bottom }])));
-    /** How far each card of the song stands from its first one, on the canvas. The three that were there lie over others, and slide off them as it comes. */
-    const apart = async () => {
-        const [all, by] = [await places(), await zoom(page)];
-        return Object.entries(all).filter(([id]) => /^n\d/.test(id)).map(([id, { left, top }]) => [id, (left - all.n0!.left) / by, (top - all.n0!.top) / by] as const);
-    };
-    const before = await apart();
 
     await page.keyboard.press('Control+k');
     await page.getByRole('combobox', { name: 'Say what you want' }).fill('tidy up');
@@ -131,18 +141,19 @@ test('tidied up, a large song fits the window and is seen several times larger, 
     // They have arrived, and their cables hang between them again.
     await expect(page.locator('.node-canvas-content[data-flock]')).toHaveCount(0);
     await expect(page.locator('.connections-layer')).toHaveCSS('opacity', '1');
-    const foot = (await page.locator('.arrangement-surface').boundingBox())?.y ?? 912;
-    const tidy = await places();
-    for (const [id, { left, top, right, bottom }] of Object.entries(tidy)) expect([id, left >= 0, top >= 0, right <= 1512, bottom <= foot]).toEqual([id, true, true, true, true]);
-    for (let i = 0; i < 150; i += 3) {
-        expect(tidy[`n${i}`]!.right).toBeLessThan(tidy[`n${i + 1}`]!.left);
-        expect(tidy[`n${i + 1}`]!.right).toBeLessThan(tidy[`n${i + 2}`]!.left);
-    }
+    expect(await inSight()).toBe(true);
+    const tidy = new Map((await places()).map((one) => [one.id, one]));
+    for (let i = 0; i < 60; i++) if (i % 3) expect(tidy.get(`n${i - 1}`)!.right).toBeLessThan(tidy.get(`n${i}`)!.left);
 
     await page.keyboard.press('Control+z');
+    /** The cards that stand elsewhere than they did, seen from the first of them. */
     await expect.poll(async () => {
-        const back = new Map((await apart()).map(([id, x, y]) => [id, [x, y] as const]));
-        return before.filter(([id, x, y]) => Math.hypot(back.get(id)![0] - x, back.get(id)![1] - y) > 20).map(([id]) => id);
+        const [all, by] = [new Map((await places()).map((one) => [one.id, one])), await zoom(page)];
+        const first = all.get('n0')!;
+        return Array.from({ length: 60 }, (_, i) => i).filter((i) => {
+            const { left, top } = all.get(`n${i}`)!;
+            return Math.hypot((left - first.left) / by - (i % 3) * 400, (top - first.top) / by - Math.floor(i / 3) * 400) > 20;
+        });
     }, { timeout: 15_000 }).toEqual([]);
-    await expect.poll(() => seenWhole(page)).toBe(true);
+    await expect.poll(inSight).toBe(true);
 });
