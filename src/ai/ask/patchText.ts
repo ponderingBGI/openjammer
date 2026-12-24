@@ -244,10 +244,10 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     let after: CoreDoc = model.patch;
     const say = (...more: string[]) => {
         lines.push(...more);
-        after = patchAfter(after, more);
+        after = patchAfter(after, more, model.kinds);
     };
     /** `more`, and what it leaves over of wires that added up in one input. */
-    const pull = (...more: string[]) => say(...more, ...tidyLines(after, more));
+    const pull = (...more: string[]) => say(...more, ...tidyLines(after, more, [], undefined, model.kinds));
     // What is kept backstage is not in the text ({@link printPatch}): a wire of the text goes through it.
     const end = (ref: string) => throughTrack(after, named(ref));
     const start = (ref: string) => afterStrip(after, named(ref));
@@ -302,7 +302,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                     if (later.op !== 'wire' && later.op !== 'unwire') continue;
                     for (const wire of wiresInto(after, named(later.to))) if ([wire.to, named(later.to), wire.from].some((ref) => splitRef(ref)[0] === id)) pull(`unwire ${wire.to}`);
                 }
-                say(printOp({ ...op, id }));
+                pull(printOp({ ...op, id }));
                 touched.add(id);
                 break;
             }
