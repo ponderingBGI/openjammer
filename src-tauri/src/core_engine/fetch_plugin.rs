@@ -9,7 +9,7 @@
 //! `oj plugins install` does the rest, as for one that is dropped ([`plugin`]).
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -29,7 +29,7 @@ const MOST_UNPACKED: u64 = 4 << 30;
 const DEEPEST: usize = 8;
 
 /// The endings of what can be unpacked.
-const PACKED: [&str; 4] = [".zip", ".tar.gz", ".tgz", ".tar.xz"];
+const PACKED: [&str; 5] = [".zip", ".tar.gz", ".tgz", ".tar.xz", ".deb"];
 
 /// The endings of plugins, the format to take first before the others.
 const ENDINGS: [&str; 3] = ["clap", "vst3", "component"];
@@ -41,6 +41,10 @@ struct Archive {
     /// 64 hex digits.
     sha256: String,
     size: u64,
+    /// A folder of the Debian package's `usr/share` that the plugin finds in
+    /// the person's own too, with its sounds in it.
+    #[serde(default)]
+    share: Option<String>,
 }
 
 /// A plugin of the list.
@@ -131,6 +135,31 @@ fn dialog(one: &Listed, archive: &Archive) -> Dialog {
     }
 }
 
+/// Go to the files in a Debian package: the name of the tar they are in, and
+/// its size. The package is an `ar`: a mark, then each member after a line of
+/// 60 bytes that begins with its name and ends with its size.
+fn files_of_a_package(package: &mut (impl Read + Seek)) -> std::io::Result<(String, u64)> {
+    let torn = || std::io::Error::other("it is no Debian package");
+    let mut mark = [0; 8];
+    package.read_exact(&mut mark)?;
+    if &mark != b"!<arch>\n" {
+        return Err(torn());
+    }
+    loop {
+        let mut line = [0; 60];
+        package.read_exact(&mut line)?;
+        let line = std::str::from_utf8(&line).map_err(|_| torn())?;
+        let name = line.get(..16).ok_or_else(torn)?.trim_end();
+        let size = line.get(48..58).ok_or_else(torn)?.trim_end();
+        let size: u32 = size.parse().map_err(|_| torn())?;
+        if name.starts_with("data.tar") {
+            return Ok((name.trim_end_matches('/').to_string(), size.into()));
+        }
+        // Each begins at an even place.
+        package.seek_relative((size + size % 2).into())?;
+    }
+}
+
 /// Unpack an archive by its name's ending.
 fn unpack(archive: &Path, name: &str, into: &Path) -> Result<(), String> {
     let cannot = |e: &dyn std::fmt::Display| format!("it could not be unpacked: {e}");
@@ -146,16 +175,45 @@ fn unpack(archive: &Path, name: &str, into: &Path) -> Result<(), String> {
         }
         return zip.extract(into).map_err(|e| cannot(&e));
     }
-    let packed = std::io::BufReader::new(file);
+    let mut packed = std::io::BufReader::new(file);
+    let package = name.ends_with(".deb");
+    let (name, size) = match package {
+        true => files_of_a_package(&mut packed).map_err(|e| cannot(&e))?,
+        false => (name, u64::MAX),
+    };
+    let packed = packed.take(size);
     let bytes: Box<dyn Read> = if name.ends_with(".xz") {
         Box::new(lzma_rust2::XzReader::new(packed, true))
+    } else if name.ends_with(".zst") {
+        Box::new(ruzstd::decoding::StreamingDecoder::new(packed).map_err(|e| cannot(&e))?)
     } else {
         Box::new(flate2::read::MultiGzDecoder::new(packed))
     };
     // Cut there, a larger one ends as a torn one does.
-    tar::Archive::new(bytes.take(MOST_UNPACKED))
-        .unpack(into)
-        .map_err(|e| cannot(&e))
+    let mut tar = tar::Archive::new(bytes.take(MOST_UNPACKED));
+    if !package {
+        return tar.unpack(into).map_err(|e| cannot(&e));
+    }
+    // A package has a program and more formats beside the plugin, each as
+    // large as it: only what is of use is written.
+    let mut some = || -> std::io::Result<()> {
+        std::fs::create_dir_all(into)?;
+        for entry in tar.entries()? {
+            let mut entry = entry?;
+            let path = entry.path()?.into_owned();
+            let in_plugin = path.iter().any(|part| rank(Path::new(part)).is_some());
+            if in_plugin
+                || path
+                    .strip_prefix(".")
+                    .unwrap_or(&path)
+                    .starts_with("usr/share")
+            {
+                entry.unpack_in(into)?;
+            }
+        }
+        Ok(())
+    };
+    some().map_err(|e| cannot(&e))
 }
 
 /// Unpack an archive, and where no plugin lies in it, the archives that do:
@@ -190,6 +248,12 @@ fn unpack_through(archive: &Path, name: &str, into: &Path) -> Result<(), String>
     Ok(())
 }
 
+/// Which of [`ENDINGS`] a plugin's file or folder has.
+fn rank(path: &Path) -> Option<usize> {
+    let ending = path.extension()?;
+    ENDINGS.iter().position(|e| ending.eq_ignore_ascii_case(e))
+}
+
 /// The plugins in an unpacked folder, each in every format it came in, the one
 /// to take first before the others.
 fn plugins_in(folder: &Path) -> Vec<Vec<PathBuf>> {
@@ -210,8 +274,8 @@ fn plugins_in(folder: &Path) -> Vec<Vec<PathBuf>> {
             if name.starts_with('.') || name == "__MACOSX" || kind.is_symlink() {
                 continue;
             }
-            let (stem, ending) = name.rsplit_once('.').unwrap_or((&name, ""));
-            match ENDINGS.iter().position(|e| ending.eq_ignore_ascii_case(e)) {
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            match rank(&path) {
                 Some(rank) => found
                     .entry(stem.to_lowercase())
                     .or_default()
@@ -270,10 +334,28 @@ fn install(oj: &Oj<'_>, folder: &Path) -> Result<Installed, String> {
     }
 }
 
-/// Fetch a listed plugin and install it, after a yes. A no is no error: then
-/// nothing is installed and nothing refused.
+/// Put what a plugin brings beside itself where it looks for it: the files of
+/// `from` in `to`, but none in the place of one that is there.
+fn bring(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (kind, to) = (entry.file_type()?, to.join(entry.file_name()));
+        if kind.is_dir() {
+            bring(&entry.path(), &to)?;
+        } else if kind.is_file() && !to.exists() {
+            std::fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Fetch a listed plugin and install it, after a yes, with its sounds in
+/// `shares`, the person's own `share` folder. A no is no error: then nothing
+/// is installed and nothing refused.
 pub fn get(
     oj: &Oj<'_>,
+    shares: &Path,
     id: &str,
     fetches: &Fetches,
     ask: &dyn Ask,
@@ -288,11 +370,13 @@ pub fn get(
         "release-assets.githubusercontent.com",
         "objects.githubusercontent.com",
     ]);
-    get_from(oj, listed, &hosts, fetches, ask, quickest, progress)
+    get_from(oj, shares, listed, &hosts, fetches, ask, quickest, progress)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn get_from(
     oj: &Oj<'_>,
+    shares: &Path,
     listed: &Listed,
     hosts: &Hosts,
     fetches: &Fetches,
@@ -319,6 +403,11 @@ fn get_from(
     fetches.now().insert(listed.id.clone(), stop.clone());
     let done = fetched(archive, hosts, &stop, progress).and_then(|folder| {
         stopped(&stop)?;
+        if let Some(share) = &archive.share {
+            // Before the plugin: it looks for them once, when it is opened.
+            bring(&folder.0.join("usr/share").join(share), &shares.join(share))
+                .map_err(|e| format!("its sounds could not be put in place: {e}"))?;
+        }
         install(oj, &folder.0)
     });
     fetches.now().remove(&listed.id);
@@ -380,6 +469,11 @@ mod tests {
                 let url = archive.url.to_lowercase();
                 assert!(PACKED.iter().any(|e| url.ends_with(e)), "{url}");
                 assert!(archive.sha256.len() == 64 && archive.size > 0, "{}", one.id);
+                if let Some(share) = &archive.share {
+                    let mut parts = Path::new(share).components();
+                    let within = parts.all(|p| matches!(p, std::path::Component::Normal(_)));
+                    assert!(within && os == "linux" && url.ends_with(".deb"), "{share}");
+                }
             }
         }
     }
@@ -419,6 +513,19 @@ mod tests {
                 gz.write_all(&tarred()).unwrap();
                 gz.finish().unwrap()
             }
+            "deb" => {
+                let mut deb = b"!<arch>\n".to_vec();
+                // The first is of an odd length, so a byte is put after it.
+                for (name, is) in [
+                    ("debian-binary", b"2.0".to_vec()),
+                    ("data.tar.xz/", packed("tar.xz")),
+                ] {
+                    writeln!(deb, "{name:<48}{:<10}`", is.len()).unwrap();
+                    deb.extend(&is);
+                    deb.resize(deb.len().next_multiple_of(2), b'\n');
+                }
+                deb
+            }
             _ => {
                 let mut xz =
                     lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(0))
@@ -431,7 +538,7 @@ mod tests {
 
     #[test]
     fn of_each_plugin_in_an_archive_the_best_format_comes_first() {
-        for ending in ["zip", "tar.gz", "tar.xz"] {
+        for ending in ["zip", "tar.gz", "tar.xz", "deb"] {
             let folder = Folder::new().unwrap();
             let archive = folder.0.join("archive");
             std::fs::write(&archive, packed(ending)).unwrap();
@@ -451,6 +558,26 @@ mod tests {
                 "{ending}"
             );
         }
+    }
+
+    #[test]
+    fn a_plugin_s_sounds_come_with_it_and_never_replace_the_person_s_own() {
+        let folder = Folder::new().unwrap();
+        let (from, to) = (folder.0.join("from"), folder.0.join("to"));
+        for (file, is) in [
+            (from.join("Pads/Warm.fxp"), "warm"),
+            (from.join("Pads/Mine.fxp"), "theirs"),
+            (to.join("Pads/Mine.fxp"), "mine"),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, is).unwrap();
+        }
+        bring(&from, &to).unwrap();
+        let read = |name| std::fs::read_to_string(to.join("Pads").join(name)).unwrap();
+        assert_eq!(
+            (read("Warm.fxp"), read("Mine.fxp")),
+            ("warm".into(), "mine".into())
+        );
     }
 
     #[test]
@@ -512,7 +639,15 @@ mod tests {
                 by: "A".into(),
                 words: vec![],
                 gives: vec![],
-                get: BTreeMap::from([(here(), Archive { url, sha256, size })]),
+                get: BTreeMap::from([(
+                    here(),
+                    Archive {
+                        url,
+                        sha256,
+                        size,
+                        share: None,
+                    },
+                )]),
             };
             let (program, log) = stand_in(&format!("fetch-{name}"));
             let oj = Oj {
@@ -524,6 +659,7 @@ mod tests {
             let far = std::cell::Cell::new(0.0);
             let done = get_from(
                 &oj,
+                Path::new("no-shares"),
                 &listed,
                 &Hosts::local(),
                 &fetches,

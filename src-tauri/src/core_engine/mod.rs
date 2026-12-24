@@ -1173,6 +1173,7 @@ pub async fn core_fetch_plugin(
         ..NativeAsk::allow(&app)
     };
     let fetches = fetches.inner().clone();
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Emitter;
         let oj = allow::Oj {
@@ -1188,7 +1189,15 @@ pub async fn core_fetch_plugin(
                 let _ = app.emit(fetch_plugin::EVENT, told);
             }
         };
-        fetch_plugin::get(&oj, &id, &fetches, &ask, allow::QUICKEST_YES, &progress)
+        fetch_plugin::get(
+            &oj,
+            &home.join(".local/share"),
+            &id,
+            &fetches,
+            &ask,
+            allow::QUICKEST_YES,
+            &progress,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
