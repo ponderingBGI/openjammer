@@ -6,7 +6,7 @@ import { openTestPatch } from './helpers/newFromExample';
 import { assertAudiblePeak, decodeWav } from './helpers/audio';
 import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
-import { showArrangement, touchPage } from './journeys/coreSupport';
+import { showArrangement, showCanvas, touchPage } from './journeys/coreSupport';
 import { keyboardOn } from './helpers/keyboardOn';
 import { loadSound } from './helpers/loadSound';
 
@@ -301,6 +301,7 @@ test('a sample loaded on a node is kept with the project and plays after a reloa
     const slot = node(page, 'smp').locator('[data-sample-state]');
     await expect(slot).toHaveAttribute('data-sample-state', 'empty');
 
+    await showCanvas(page);
     await loadSound(page, 'smp', { name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
     await expect(slot).toHaveAttribute('data-sample-state', 'loaded');
     await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
@@ -442,6 +443,7 @@ test('in a browser that cannot move a file, a sample is still kept whole', async
     await opened(page);
     expect(await page.evaluate(() => typeof (FileSystemFileHandle.prototype as unknown as { move?: unknown }).move)).toBe('undefined');
     await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node smp audio.sample', 'layout node smp place x=40 y=460']));
+    await showCanvas(page);
     await loadSound(page, 'smp', { name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
     await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
     await expect.poll(() => missingNow(page)).toEqual([]);
