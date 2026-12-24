@@ -147,8 +147,9 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
             const place = placeFor(said, action);
             if (action.away) return { action, named: named === 2, worth: named === 2 ? 5.5e5 + fits : place !== undefined ? -5e5 - place : named * 1e3 - 1e6 + fits };
             // A name beats another name for it, that a habit, a habit what can be added, what is on the shelf or plays first, and that what the app does.
+            // What is known to be good for it comes before what only says it is such.
             // Of a family of plugins the one that plays is meant, then the one with the plainest name.
-            return { action, named: named > 0 || called > 0, worth: named * 1e6 + called * 3e5 + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) || action.plays ? 2e4 : 0) + fits + learned.scoreFor(key, ctx) - bare(action.title).length / 100 };
+            return { action, named: named > 0 || called > 0, worth: named * 1e6 + called * 3e5 + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) || action.plays ? 2e4 : 0) + (place !== undefined ? 3e4 - place : 0) + fits + learned.scoreFor(key, ctx) - bare(action.title).length / 100 };
         })
         .sort((a, b) => b.worth - a.worth);
     const shown = new Set([...all.filter(({ action }) => !action.away).slice(0, MOST), ...all.filter(({ action }) => action.away).slice(0, MOST_AWAY)]);

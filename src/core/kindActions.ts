@@ -72,22 +72,25 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
  * One that another replaced is not offered.
  * A kind of an add-on that is not on (`on`) is found by searching and is in no
  * menu: choosing it adds it. So are the parts every patch is made of, which
- * come with the app: few people look for a gain.
+ * come with the app: few people look for a gain. `known` has more words for a
+ * plugin than it says itself.
  */
-export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true): Action[] {
+export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true, known: (kind: Kind) => Pick<Action, 'keywords' | 'goodFor'> | undefined = () => undefined): Action[] {
     // Two cables in one socket add up by themselves: what does it is no card to pick.
     const sorted = [...kinds].filter(({ id }) => !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id) && !OLDER_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
     return sorted.map((kind): Action => {
         const group = kindGroup(kind.id);
         // Every instrument has the same inputs: their names find what is made for them.
+        const more = known(kind);
         const ports = recordedOf(kind.id) ? [] : [...kind.in, ...kind.out].map((port) => port.name);
         return {
             id: kindActionId(kind.id),
             kind: kind.id,
             title: `Add ${kindTitle(kind)}`,
             group,
-            keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin', ...(kind.plugin.features ?? [])] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...ports, 'add', 'node', 'create'],
+            keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin', ...(kind.plugin.features ?? []), ...(more?.keywords ?? [])] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...ports, 'add', 'node', 'create'],
             aka: wordsForKind(kind.id),
+            goodFor: more?.goodFor,
             plays: isInstrument(kind),
             targets: ['global', 'canvasPoint', 'selection'],
             surfaces: on(kind) && kind.addon !== 'core' && kind.id !== TRACK ? ['palette', 'menu'] : ['palette'],

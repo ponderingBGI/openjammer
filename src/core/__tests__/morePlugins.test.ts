@@ -16,8 +16,10 @@ import { useAddonAsks } from '../addonAsks';
 import type { CoreGraphBinding } from '../coreGraph';
 import type { DesktopBridge } from '../desktopBridge';
 import { GOOD_FOR } from '../goodPlugins';
-import { fetchFor, fetchPlugin, morePluginActions, offeredFor, offeredPlugins, type Offered } from '../morePlugins';
+import { fetchFor, fetchPlugin, knownFor, morePluginActions, offeredFor, offeredPlugins, type Offered } from '../morePlugins';
 import type { Kind } from '../protocol';
+
+const LIST = list as unknown as Offered[];
 
 const DEXED: Offered = { id: 'asb2m10/dexed', name: 'Dexed', by: 'Digital Suburban', words: ['synth', 'fm'] };
 const TERRAIN: Offered = { id: 'a/terrain', name: 'Terrain', by: 'Aaron', words: ['wavetable'] };
@@ -57,8 +59,21 @@ describe('plugins to fetch', () => {
         expect(dexed!.goodFor!['fm synth']).toBeLessThan(GOOD_FOR.get('Six Sines')!['fm synth']!);
     });
 
+    it('are not offered again once they are here, also when they go by other names', () => {
+        const pack = LIST.find(({ name }) => name === 'Dragonfly Reverb')!;
+        const hall = (vendor: string, installed = true) => ({ ...KIND, plugin: { ...KIND.plugin!, name: 'Dragonfly Hall Reverb', vendor, installed } });
+        const offers = (...kinds: Kind[]) => morePluginActions([pack], kinds, vi.fn()).length;
+        expect(offers(hall('Michael Willis and Rob vd Berg'))).toBe(0);
+        // Somebody else's of that name is another, and one that a song only has a copy of is not here.
+        expect(offers(hall('Acme'))).toBe(1);
+        expect(offers(hall('Michael Willis and Rob vd Berg', false))).toBe(1);
+        // What found the pack finds each that came of it.
+        expect(knownFor([pack])(hall('Michael Willis and Rob vd Berg'))).toMatchObject({ keywords: expect.arrayContaining(['plate', 'room']), goodFor: GOOD_FOR.get('Dragonfly Reverb') });
+        expect(knownFor([pack])(KIND)).toBeUndefined();
+    });
+
     it('that come first are all in the list the app carries', () => {
-        const names = new Set((list as Offered[]).map(({ name }) => name));
+        const names = new Set(LIST.map(({ name }) => name));
         expect([...GOOD_FOR.keys()].filter((name) => !names.has(name))).toEqual([]);
     });
 
@@ -134,7 +149,7 @@ describe('plugins to fetch', () => {
 
 describe('a plugin a song uses that is not here', () => {
     const SURGE: Offered = { id: 'surge-synthesizer/surge', name: 'Surge XT', by: 'Surge Synth Team', words: [] };
-    const stub = (id: string, name: string, format = 'clap') => ({ id, in: [], out: [], plugin: { format, name, installed: false } }) as unknown as Kind;
+    const stub = (id: string, name: string, format = 'clap') => ({ id, in: [], out: [], plugin: { format, name, vendor: 'Surge Synth Team', installed: false } }) as unknown as Kind;
     const AT = { x: 1, y: 2 };
 
     it('is found by the name the song keeps of it, else by how its id ends, and only when that is all of the name', () => {
@@ -142,6 +157,8 @@ describe('a plugin a song uses that is not here', () => {
         expect(offeredFor(offered, 'vst3.abcdef', stub('vst3.abcdef', 'Surge XT', 'vst3'))).toBe(SURGE);
         expect(offeredFor(offered, 'clap.org.surge-synth-team.surge-xt')).toBe(SURGE);
         for (const id of ['clap.org.surge-synth-team.surge-xt-fx', 'clap.com.surge', 'vst3.dexed', 'clap.']) expect(offeredFor(offered, id), id).toBeUndefined();
+        const effects = stub('clap.org.surge-synth-team.surge-xt-fx', 'Surge XT Effects');
+        expect(offeredFor(LIST, effects.id, effects)?.name).toBe('Surge XT');
     });
 
     it('comes to the card that misses it: nothing new is put on the canvas', async () => {
