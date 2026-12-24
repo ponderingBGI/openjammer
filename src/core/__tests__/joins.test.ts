@@ -60,6 +60,21 @@ describe('two cables in one socket', () => {
         expect(seen(after)).toEqual(['k1 -> v.notes', 'k2 -> v.notes', 'l2 -> f.cutoff']);
     });
 
+    it('add up for two pitch wheels and two pedals, and a sum anywhere else is a card', () => {
+        const patch = docFromLines(['node m midi.in', 'node n midi.in', 'node o midi.in', 'node v audio.synth', 'wire m.bend -> v.bend', 'wire m.sustain -> v.pedal']);
+        const after = [['n.bend', 'v.bend'], ['o.bend', 'v.bend'], ['n.sustain', 'v.pedal']].reduce((now, [from, to]) => connect(now, from!, to!), patch);
+        expect(seen(after)).toEqual(['m -> v.bend', 'm -> v.pedal', 'n -> v.bend', 'n -> v.pedal', 'o -> v.bend']);
+        expect(cards(after)).toEqual(cards(patch));
+        // A device that goes takes its own along and leaves the rest.
+        const left = edited(after, deleteLines(model(after), ['n', 'o']));
+        expect(wires(left)).toEqual(wires(patch));
+        expect([...left.nodes.keys()]).toEqual(['m', 'v']);
+        const sum = docFromLines(['node a ctl.lfo', 'node b ctl.lfo', 'node s ctl.add', 'node f audio.filter', 'wire a.value -> s.a', 'wire b.value -> s.b', 'wire s.value -> f.cutoff']);
+        expect(cards(sum)).toEqual(['a', 'b', 's', 'f']);
+        // An envelope's level is no pedal.
+        expect(seen(connect(connect(patch, 'm.k1', 'v.sustain'), 'n.k1', 'v.sustain')).filter((one) => one.endsWith('.sustain'))).toEqual(['n -> v.sustain']);
+    });
+
     it('let an effect in on the way of one of them, right where that one goes in', () => {
         for (const one of ['a', 'b', 'c']) {
             const to = [...three.wires].find(([, from]) => from === `${one}.audio`)![0];

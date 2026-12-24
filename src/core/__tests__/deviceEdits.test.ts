@@ -4,7 +4,7 @@ import type { Control } from '../../midi/devices';
 import { arriveLines, controlWire, joinLines, takeDials, takenTo, type Known } from '../deviceEdits';
 import { patchAfter, wiresInto } from '../joins';
 import { emptyOverlay, type CoreModel } from '../projection';
-import { docFromLines, type Kind } from '../protocol';
+import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
 const model = (patch: string[], layout: string[] = []): CoreModel => ({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines(layout) });
@@ -85,6 +85,22 @@ describe('a device that is plugged in', () => {
         const made = (at: CoreModel, face = FACE) => arrive(at, [], face)!.lines.filter((line) => line.startsWith('node '));
         expect(made(model([]), { ...FACE, controls: controls.slice(0, 3) })).toHaveLength(1);
         expect(made(model(['node f audio.filter']))).toHaveLength(1);
+    });
+
+    it('bends and holds beside a device that plays the same instrument, and leaves another hand on the wheel alone', () => {
+        const patch = ['node m midi.in name="Other"', 'node synth instrument.synth', 'node out audio.out', 'wire m.notes -> synth.notes', 'wire m.bend -> synth.bend', 'wire m.sustain -> synth.pedal', 'wire m.wheel -> synth.wheel', 'wire synth.audio -> out.audio'];
+        const at = model(patch, PLACES);
+        const { node, lines } = arrive(at)!;
+        const now = patchAfter(at.patch, lines);
+        for (const [input, output] of [['notes', 'notes'], ['bend', 'bend'], ['pedal', 'sustain'], ['wheel', 'wheel']]) expect(wiresInto(now, `synth.${input}`).map(({ from }) => from).sort()).toEqual([`${node}.${output}`, `m.${output}`].sort());
+        // A wheel of the second that is given to a dial, and then back, leaves the first one's as it is.
+        const wheel: Control = ['wheel', 'Mod', '1'];
+        const given = (patchNow: CoreDoc, to: string) => patchAfter(patchNow, takenTo({ ...at, patch: patchNow }, node, [wheel], wheel, to) as string[]);
+        const moved = given(now, 'synth.tone');
+        expect(moved.wires.get('synth.wheel')).toBe('m.wheel');
+        expect(wiresInto(given(moved, 'synth.wheel'), 'synth.wheel').map(({ from }) => from)).toEqual(['m.wheel', `${node}.wheel`]);
+        const wave = model([...patch.filter((line) => !line.includes('.bend')), 'node lfo ctl.lfo', 'wire lfo.value -> synth.bend'], PLACES);
+        expect(arrive(wave)!.lines.some((line) => /\.bend ->/.test(line))).toBe(false);
     });
 
     it('brings a synth of its own where all there is has something else to play it', () => {
@@ -182,7 +198,7 @@ describe('a device that is plugged in', () => {
         const { node, lines } = arrive(model(patch, ['node m place x=0 y=0', 'node synth place x=400 y=0', 'node out place x=800 y=0']))!;
         expect(node).not.toBe('m');
         expect(lines).toEqual(expect.arrayContaining(['unwire synth.notes', 'node mix note.mix', 'wire m.notes -> mix.a', `wire ${node}.notes -> mix.b`, 'wire mix.notes -> synth.notes', `wire ${node}.f1 -> synth.level`]));
-        expect(lines.some((line) => / -> synth\.(attack|bend)$/.test(line))).toBe(false);
+        expect(lines.some((line) => / -> synth\.attack$/.test(line))).toBe(false);
         // Its card stands right under the other one, as tall as that is drawn.
         const under = arriveLines(model(patch, ['node m place x=0 y=0', 'node synth place x=400 y=0']), emptyOverlay(), 'Box MIDI', FACE, new Set(), new Set(), new Map([['m', { face: FACE, gone: false }]]))!;
         expect(under.node).toBe(node);

@@ -3,7 +3,9 @@
  *
  * Two cables in one socket: an input of the core has one wire, so where two
  * sounds (or the notes of two keyboards) go into one input, a node adds them
- * up on the way: an `audio.mix` or a `note.mix`. A cable between two sorts of
+ * up on the way: an `audio.mix` or a `note.mix`. So do the wheels and
+ * the pedals of two devices that play one instrument, in a `ctl.add`; in any
+ * other place that one is a card. A cable between two sorts of
  * signal: a sound put into a number moves it by how loud it is, from where it
  * was set up to its most (`audio.level`), notes put into a colour give it one
  * for each chord (`note.colour`), and notes put into a number set it by the
@@ -30,6 +32,13 @@ const JOINTS: Readonly<Record<string, { kind: string; out: string }>> = {
     'stream audio': { kind: 'audio.mix', out: 'audio' },
     'event note': { kind: 'note.mix', out: 'notes' },
 };
+/** What adds up two wheels, or two pedals. */
+const HANDS = { kind: 'ctl.add', out: 'value' };
+/** Where they go. */
+const PLAYED = ['bend', 'pedal', 'sustain', 'wheel'];
+/** Whether an input is where a wheel or a pedal goes: 0 while no hand is on it. A `sustain` that rests above 0 is the level of an envelope. */
+export const isHands = ({ name, flow, type, default: rest }: KindPort): boolean =>
+    flow === 'value' && type === 'number' && !rest && PLAYED.includes(name);
 /** Whether a number chooses among a few (a picture, a shape, a sound), and is not one of how much. */
 export function chooses({ unit, min, max, default: set }: KindPort): boolean {
     if (unit !== undefined || min === undefined || max === undefined || ![min, max, set].every(Number.isInteger)) return false;
@@ -104,8 +113,10 @@ const ENDS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly st
     ...Object.values(TURNS).map(({ kind, into }) => [kind, [into]] as const),
     [SWAY_KIND, ['by']],
     [SEND_KIND, ['audio']],
+    [HANDS.kind, ['a', 'b']],
 ]);
-export const JOINT_KINDS: ReadonlySet<string> = new Set(ENDS.keys());
+/** The kinds that are nothing but joints. */
+export const JOINT_KINDS: ReadonlySet<string> = new Set([...ENDS.keys()].filter((kind) => kind !== HANDS.kind));
 /** The input of a movement for what turns the dial it is on, which need not be there: a hand does without. */
 const HOLD = 'at';
 
@@ -141,11 +152,15 @@ export function jointsOf(patch: CoreDoc): Map<string, string> {
     const more = new Set<string>();
     for (const [to, from] of patch.wires) {
         const [id] = splitRef(from);
-        if (!JOINT_KINDS.has(patch.nodes.get(id)?.kind ?? '')) continue;
+        if (!ENDS.has(patch.nodes.get(id)?.kind ?? '')) continue;
         if (leads.has(id)) more.add(id);
         leads.set(id, to);
     }
     for (const id of leads.keys()) if (more.has(id) || !endsOf(patch, id).every((end) => patch.wires.has(end))) leads.delete(id);
+    // All that leads on to one that is a card is no joint either, so where each ends is looked at first.
+    const adds = [...leads.keys()].filter((id) => patch.nodes.get(id)!.kind === HANDS.kind);
+    const cards = adds.filter((id) => !PLAYED.includes(splitRef(socketOf(patch, leads.get(id)!, leads))[1]));
+    for (const id of cards) leads.delete(id);
     return leads;
 }
 
@@ -174,7 +189,7 @@ function portOf(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ref: string, s
 /** Whether cables add up in the input `to`, and what adds them. */
 function jointFor(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, to: string) {
     const port = portOf(patch, kinds, to, 'in');
-    const joint = port && JOINTS[`${port.flow} ${port.type}`];
+    const joint = port && (isHands(port) ? HANDS : JOINTS[`${port.flow} ${port.type}`]);
     return joint && kinds.has(joint.kind) ? { ...joint, flow: port.flow } : undefined;
 }
 
@@ -413,7 +428,7 @@ export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readon
         again = false;
         const whole = jointsOf(after);
         for (const id of joints) {
-            if (whole.has(id) || !JOINT_KINDS.has(after.nodes.get(id)?.kind ?? '')) continue;
+            if (whole.has(id) || !ENDS.has(after.nodes.get(id)?.kind ?? '')) continue;
             const reads = [...after.wires].filter(([, from]) => splitRef(from)[0] === id).map(([to]) => to);
             const ends = endsOf(after, id);
             const left = ends.map((end) => after.wires.get(end)).filter((from) => from !== undefined);

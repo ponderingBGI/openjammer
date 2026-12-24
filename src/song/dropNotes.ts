@@ -15,6 +15,7 @@ import { dbFromGain } from './automation';
 import { laneTrack, type OpenLane } from './beginSong';
 import { emptySong } from './emptySong';
 import { readMidiFile, type MidiFile, type MidiPart } from './midiFile';
+import { begun } from './strips';
 import { barEnd, barStart, inMeterAt, timebase } from './time';
 import type { Verb } from './verbs';
 
@@ -104,7 +105,7 @@ export async function dropNotes(files: readonly File[], tick: number, place: Not
         const id = mintId('clip');
         const notes = part.notes.map((note) => ({ ...note, id: mintId('note'), tick: note.tick - from }));
         verbs.push(
-            { kind: 'addSource', source: { id: sourceId, kind: 'midi', name: part.name, notes, lengthTick: to - from } },
+            { kind: 'addSource', source: { id: sourceId, kind: 'midi', name: part.name, notes, lengthTick: to - from, ...begun(part.strips, { from, to, at: 0 }) } },
             { kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId, startTick: start + from, lengthTick: to - from, ...(alone ? { name: part.name } : {}) } },
         );
         return id;

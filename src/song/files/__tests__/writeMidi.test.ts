@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { readMidiFile } from '../../midiFile';
 import { tickToSeconds } from '../../time';
-import type { Arrangement, ArrangementClip } from '../../types';
+import type { Arrangement, ArrangementClip, MidiSource } from '../../types';
+import { stripAsHeard } from '../asHeard';
+import { stripAt } from '../../strips';
 import { writeMidiFile } from '../writeMidi';
 
 const song = (clips: ArrangementClip[]): Arrangement => ({
@@ -41,6 +43,22 @@ describe('the notes of a song as a MIDI file', () => {
 
     it('plays loops out, and clips as loud as they are', () => {
         expect(notesOf([{ sourceId: 'a', startTick: 0, lengthTick: 2400, round: 960, gain: 0.5 }])).toEqual([[0, 960, 60, 50], [960, 960, 60, 50], [1920, 480, 60, 50]]);
+    });
+
+    it('is bent as its notes are, in every round, and let go at the end', () => {
+        const bent = song([{ sourceId: 'a', startTick: 960, lengthTick: 1440, round: 960 }]);
+        const source = bent.sources!.a as MidiSource;
+        bent.sources = { a: { ...source, bend: [{ tick: 0, value: 0 }, { tick: 480, value: 1 }, { tick: 481, value: 0 }], wheel: [{ tick: 0, value: 1 }] } };
+        expect(stripAsHeard(bent, bent.tracks[0]!, 'wheel', 30)).toEqual([{ tick: 960, value: 1 }, { tick: 2400, value: 0 }]);
+        const bend = stripAsHeard(bent, bent.tracks[0]!, 'bend', 240);
+        expect(bend).toEqual([{ tick: 1200, value: 0.5 }, { tick: 1440, value: 1 }, { tick: 1680, value: 0 }, { tick: 2160, value: 0.5 }, { tick: 2400, value: 0 }]);
+        const bytes = [...writeMidiFile(bent)!].join(' ');
+        // The strip all the way up, and the wheel.
+        expect(bytes).toContain(' 224 127 127 ');
+        expect(bytes).toContain(' 176 1 127 ');
+        const { strips } = readMidiFile(writeMidiFile(bent)!).parts[0]!;
+        const heard = (tick: number) => [stripAt(strips!.bend, tick), stripAt(strips!.wheel, tick)].map((value) => Math.round(value * 10) / 10);
+        expect([900, 1200, 1440, 1700, 2160, 2500].map(heard)).toEqual([[0, 0], [0.5, 1], [1, 1], [0, 1], [0.5, 1], [0, 0]]);
     });
 
     it('has nothing that lies under a higher layer or is muted', () => {

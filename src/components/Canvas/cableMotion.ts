@@ -8,10 +8,17 @@
  * does. One that is laid around a card (`cableWays.ts`), or comes from there,
  * swings into its place point by point. With reduced motion a cable hangs still and only its weight and light
  * say what it carries. One that is out of sight hangs still too.
+ *
+ * Every cable lies in one drawing, so one that moves has the others around it drawn
+ * anew. Swinging, they have every frame; what travels in them keeps the pace of all
+ * that moves with the sound (`motion/live.ts`). From so far that a wave is a hair wide
+ * they say it with their weight and light only, a few times a second.
  */
 
 import { cableAlong, cableHang, cablePath, cablePoint, sameWay, smoothPath, type CableHang, type CableLook, type CablePoint } from '@openjammer/oj-ui';
+import { nextLive } from '../../motion/live';
 import { FIRST_STEP, prefersReducedMotion, stepSpring } from '../../motion/spring';
+import { useCanvasStore } from '../../store/canvasStore';
 import { CableSignal, type CableFeed } from './cableSignal';
 
 /** Seconds of one swing, and how soon it dies: it passes the middle about three times. */
@@ -23,9 +30,14 @@ const GRIP = 0.55;
 const FURTHEST = 90;
 /** A socket measured this close to where it was has not moved. */
 const STILL = 0.5;
-/** Pixels between two points of a drawn wave, and the most points it has: the engine measures 64. */
+/** Pixels of the screen between two points of a drawn wave, and the most points it has: the engine measures 64. */
 const STEP = 5;
 const MOST_POINTS = 110;
+/** Seen smaller than this, a sound's wave is not drawn: it would swing out by less than four pixels of the screen. */
+const WAVES_FROM = 0.25;
+/** From there a cable's light goes in this many steps, this many milliseconds apart. */
+const FAR_STEPS = 8;
+const FAR_EVERY = 100;
 /** Cables that come together fall into place up to this many; a song that opens brings hundreds, and they hang at once. */
 const CROWD = 12;
 
@@ -45,7 +57,10 @@ const held = (along: number) => Math.min(1, along * 8, (1 - along) * 8);
 const moving = new Set<CableMotion>();
 /** Every cable on screen, by when it came. */
 const hanging = new Map<CableMotion, number>();
-let frame: number | null = null;
+/** Calls off the frame that comes. */
+let frame: (() => void) | null = null;
+/** Whether it comes with the sound's pace: one that swings wants the very next. */
+let paced = false;
 let last = 0;
 let longest = FIRST_STEP;
 /** How many cables have come without half a second's pause between them, and when the last one did. */
@@ -60,8 +75,25 @@ function tick(): void {
     last = now;
     longest = Infinity;
     const calm = prefersReducedMotion();
-    for (const cable of [...moving]) if (!cable.step(now, passed, calm)) moving.delete(cable);
-    frame = moving.size ? requestAnimationFrame(tick) : null;
+    const zoom = useCanvasStore.getState().zoom;
+    let swings = false;
+    for (const cable of [...moving]) {
+        if (!cable.step(now, passed, calm, zoom)) moving.delete(cable);
+        swings ||= cable.swinging;
+    }
+    frame = null;
+    if (moving.size) ask(swings, zoom);
+}
+
+/** Ask for the next frame. */
+function ask(swings: boolean, zoom: number): void {
+    if (frame && (!paced || !swings)) return;
+    frame?.();
+    paced = !swings;
+    if (swings) {
+        const id = requestAnimationFrame(tick);
+        frame = () => cancelAnimationFrame(id);
+    } else frame = nextLive(tick, zoom < WAVES_FROM ? FAR_EVERY : 0);
 }
 
 /** The cable that went last: the one that takes its place (let go by a hand and plugged in, or taken out by one) takes over its swing and what is in it. */
@@ -85,6 +117,8 @@ export class CableMotion {
     private comesFrom: CableHang | null = null;
     private drawn: CableLook | null = null;
     private readonly draw: (look: CableLook) => void;
+    /** It swings, or is on its way to where it is laid. */
+    swinging = false;
 
     constructor(draw: (look: CableLook) => void) {
         this.draw = draw;
@@ -116,10 +150,10 @@ export class CableMotion {
             }
         }
         // Now, not on the next frame: a cable never leaves its socket.
-        this.show(seconds(), calm);
+        this.show(seconds(), calm, useCanvasStore.getState().zoom);
         // Nobody sees it, and nothing is in it: it needs no frame of its own.
         if (!inSight && !this.signals.length) this.came = true;
-        else this.wake();
+        else this.wake(true);
     }
 
     /** Follow these outputs, and no others. */
@@ -145,7 +179,7 @@ export class CableMotion {
     }
 
     /** One frame. Whether there is more to come. */
-    step(now: number, passed: number, calm: boolean): boolean {
+    step(now: number, passed: number, calm: boolean, zoom: number): boolean {
         this.came = true;
         let still = true;
         for (const point of [this.swings.a, this.swings.b]) {
@@ -168,17 +202,19 @@ export class CableMotion {
             if (there) this.settling = null;
             else still = false;
         }
+        this.swinging = !still;
         for (const signal of this.signals) if (!signal.settle(now)) still = false;
-        this.show(now, calm);
+        this.show(now, calm, zoom);
         return !still;
     }
 
-    private wake(): void {
+    private wake(swings = false): void {
         moving.add(this);
-        if (frame !== null) return;
-        last = seconds();
-        longest = FIRST_STEP;
-        frame = requestAnimationFrame(tick);
+        if (!frame) {
+            last = seconds();
+            longest = FIRST_STEP;
+        }
+        ask(swings, useCanvasStore.getState().zoom);
     }
 
     /** From how it `was` to where it lies now, with the speed it has. */
@@ -241,14 +277,16 @@ export class CableMotion {
         return { a: { x: rest.a.x + a.x.off, y: rest.a.y + a.y.off }, b: { x: rest.b.x + b.x.off, y: rest.b.y + b.y.off } };
     }
 
-    private show(now: number, calm: boolean): void {
+    private show(now: number, calm: boolean, zoom: number): void {
         const { start, end } = this;
         if (!start || !end) return;
         const hang = this.hang();
         const line = cablePath(start, end, hang);
-        const signal = Math.max(0, ...this.signals.map((of) => (calm ? of.steadyLevel(now) : of.level(now))));
-        const out = calm ? [] : this.signals.filter((of) => of.out);
-        const wire = out.length ? wavePath(start, end, hang, out, now) : line;
+        const far = zoom < WAVES_FROM;
+        const level = Math.max(0, ...this.signals.map((of) => (calm ? of.steadyLevel(now) : of.level(now))));
+        const signal = far ? Math.ceil(level * FAR_STEPS) / FAR_STEPS : level;
+        const out = calm || far ? [] : this.signals.filter((of) => of.out);
+        const wire = out.length ? wavePath(start, end, hang, out, now, zoom) : line;
         const { drawn } = this;
         if (drawn && drawn.line === line && drawn.wire === wire && drawn.signal === signal) return;
         this.drawn = { line, wire, signal, hang, middle: cablePoint(start, end, hang, 0.5) };
@@ -257,10 +295,10 @@ export class CableMotion {
 }
 
 /** The cable's line with what travels in it: it stays in both sockets, and swings out between them. */
-function wavePath(start: CablePoint, end: CablePoint, hang: CableHang, signals: readonly CableSignal[], now: number): string {
+function wavePath(start: CablePoint, end: CablePoint, hang: CableHang, signals: readonly CableSignal[], now: number, zoom: number): string {
     const length = longOf(start, end, hang);
-    if (length < STEP * 4) return cablePath(start, end, hang);
-    const points = Math.min(MOST_POINTS, Math.ceil(length / STEP));
+    if (length * zoom < STEP * 4) return cablePath(start, end, hang);
+    const points = Math.min(MOST_POINTS, Math.ceil((length * Math.min(1, zoom)) / STEP));
     const near = Math.min(0.5, 28 / length);
     const line = [start];
     for (let i = 1; i < points; i++) {

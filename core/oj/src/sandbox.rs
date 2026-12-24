@@ -1844,7 +1844,14 @@ impl Runner for Sandbox {
             }
             Target::Track(connected) => {
                 let node = &self.node_ids[step.node as usize];
-                oj_timeline::host::run_track(&mut self.timeline, node, connected, step, io);
+                oj_timeline::host::run_track(
+                    &mut self.timeline,
+                    &self.aims,
+                    node,
+                    connected,
+                    step,
+                    io,
+                );
                 return;
             }
             Target::Worker(_) | Target::NotAllowed(_) => return self.run_job(plan, step, io),

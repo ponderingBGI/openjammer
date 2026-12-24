@@ -13,6 +13,7 @@ import { evaluateAutomation } from './automation';
 import { groupsOf, membersOf } from './groups';
 import { deleteRange, insertTime } from './ops';
 import { partOf, pulledTo } from './rounds';
+import { STRIPS } from './strips';
 import { linesOf, type Trail } from './turns';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationPoint, Location, Source } from './types';
 import type { Verb } from './verbs';
@@ -69,7 +70,7 @@ function playedBy(source: Source): string {
         words = source.notes.map(({ id: _, ...note }) => wordsOf(note)).sort().join('\n');
         written.set(source.notes, words);
     }
-    return words;
+    return [words, ...STRIPS.map((strip) => JSON.stringify(source[strip]))].join('\n');
 }
 
 /** The sources the rounds play: the song's own where it still plays the same, and else, as it was then, one more. */

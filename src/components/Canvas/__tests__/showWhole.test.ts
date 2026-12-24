@@ -5,7 +5,7 @@ import type { GraphNode } from '../../../engine/types';
 import { useCanvasNavigationStore } from '../../../store/canvasNavigationStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
-import { showAll, showWhole } from '../showWhole';
+import { flyTo, showAll, showWhole } from '../showWhole';
 
 const view = () => ({ pan: useCanvasStore.getState().pan, zoom: useCanvasStore.getState().zoom });
 const cards = (...at: Array<[number, number]>) => useGraphStore.setState({ nodes: new Map(at.map(([x, y], n) => [`n${n}`, { id: `n${n}`, type: 'effect', category: 'effects', position: { x, y }, data: {}, ports: [], parentId: null } as unknown as GraphNode])) });
@@ -59,4 +59,39 @@ it('finds the cards again from a corner of the canvas that has none, and comes n
     expect(view().zoom).toBe(1);
     const { x, y } = useCanvasStore.getState().canvasToScreen({ x: 100, y: 100 });
     expect(x > 0 && x < 1000 && y > 0 && y < 800).toBe(true);
+});
+
+it('goes back to where the canvas was when it is asked for again there', () => {
+    cards([100, 100], [6000, 9000]);
+    const before = { pan: { x: -5000, y: -8000 }, zoom: 1 };
+    useCanvasStore.setState(before);
+    showAll();
+    vi.advanceTimersByTime(4000);
+    expect(view().zoom).toBeLessThan(0.1);
+    showAll();
+    vi.advanceTimersByTime(4000);
+    expect(view()).toEqual(before);
+});
+
+it('goes back to no other place once the canvas was moved from there', () => {
+    cards([100, 100], [6000, 9000]);
+    showAll();
+    vi.advanceTimersByTime(4000);
+    const whole = view();
+    useCanvasStore.getState().panBy({ x: 40, y: 0 });
+    showAll();
+    vi.advanceTimersByTime(4000);
+    expect(view().pan.x).toBeCloseTo(whole.pan.x);
+    expect(view().zoom).toBeCloseTo(whole.zoom);
+});
+
+it('flies to one card, until it is as large as it is and in the middle', () => {
+    cards([100, 100], [6000, 9000]);
+    showAll();
+    vi.advanceTimersByTime(4000);
+    flyTo('n1');
+    vi.advanceTimersByTime(4000);
+    expect(view().zoom).toBe(1);
+    const { x, y } = useCanvasStore.getState().canvasToScreen({ x: 6000, y: 9000 });
+    expect(x > 100 && x < 600 && y > 50 && y < 500).toBe(true);
 });

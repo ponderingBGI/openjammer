@@ -531,10 +531,12 @@ fn channels_and_controllers_are_filtered_and_named_nodes_only_are_played() {
         let (answered, said) = client.ask(line);
         assert_eq!(answered, ok, "{line}: {said:?}");
     }
-    // Another client hears what was played and the sustain pedal, which holds
-    // it, but not the other controllers. What the engine says to everyone
+    // Another client hears what was played, the sustain pedal, which holds it,
+    // and what bends it, but not the other controllers. What the engine says to everyone
     // about its MIDI devices may come first.
     for played in [
+        "played m cc 1 1 channel=2",
+        "played m bend -1 channel=2",
         "played m cc 64 1 channel=2",
         "played m cc 64 1 channel=3",
         "played k on 60 0.8",
