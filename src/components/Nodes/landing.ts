@@ -106,7 +106,7 @@ function landOne(held: Held, node: GraphNode, portId: string | undefined, taken:
     for (const one of useGraphStore.getState().connections.values()) if (one.targetNodeId === node.id && one.id !== wire?.id) wired.add(one.targetPortId);
     const params = faceParamsOf(node, kind);
     const inputs = kind.in.filter((port) => !(params && PLUGIN_OWN.has(port.name)));
-    const seen = (port: KindPort) => inputShown(kind.id, port.name, kind) && (!params || !isPluginParam(port) || params.has(port.name));
+    const seen = (port: KindPort) => inputShown(kind.id, port.name, kind) && (!params || !isPluginParam(kind, port) || params.has(port.name));
     return fitIn(carriedAt(from), inputs, (name) => !wired.has(name), seen);
 }
 

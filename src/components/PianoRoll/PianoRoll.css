@@ -39,7 +39,13 @@
 .piano-roll__name button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* ── The notes ─────────────────────────────────────────────────────────── */
-.piano-roll__field { position: absolute; right: 0; left: 0; overflow: hidden; touch-action: none; }
+.piano-roll__field { position: absolute; left: 0; overflow: hidden; touch-action: none; }
+/* Behind the clip's end: not of it yet, and there to write in. */
+.piano-roll__room { position: absolute; z-index: 1; top: 0; right: 0; bottom: 0; background: color-mix(in oklab, var(--timeline-lane-bg) 62%, transparent); opacity: var(--open); pointer-events: none; }
+/* The clip's end, to pull. It answers like the edge of a closed clip. */
+.piano-roll__end { position: absolute; z-index: 6; top: 0; right: -6px; bottom: 0; width: 12px; cursor: ew-resize; touch-action: none; }
+.piano-roll__end::after { position: absolute; top: 50%; left: 4px; width: 4px; height: 24px; border-radius: 2px; background: var(--timeline-selection); opacity: 0; transform: translateY(-50%) scaleY(.5); transition: opacity var(--motion-fast), transform var(--motion-spring); content: ''; }
+.piano-roll__end:is(:hover, :active)::after { opacity: 1; transform: translateY(-50%); }
 .piano-roll__row { position: absolute; right: 0; left: 0; opacity: var(--open); pointer-events: none; }
 .piano-roll__row.is-out { background: color-mix(in oklab, var(--timeline-lane-alt-bg) 70%, transparent); }
 .piano-roll__row.is-root { border-bottom: 1px solid var(--border-subtle); }

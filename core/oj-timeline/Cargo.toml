@@ -15,5 +15,8 @@ oj-notes = { path = "../oj-notes" }
 oj-transport = { path = "../oj-transport", default-features = false }
 # Reads the sound files its clips play.
 oj-sound = { path = "../oj-sound" }
+# Plays a sound at another tempo in the same key, for a clip that follows the
+# song's.
+oj-player = { path = "../oj-player" }
 # Sines for the fades' curves that give the same bits on every machine.
 libm = "0.2.16"

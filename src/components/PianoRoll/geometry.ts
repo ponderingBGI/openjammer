@@ -34,9 +34,12 @@ export function fitPitches(pitches: PitchRange, height: number, drums: boolean):
     return rows === span(pitches) ? pitches : pitchesRound((pitches.lo + pitches.hi + 1) / 2, rows);
 }
 
-/** The pitches a clip opens on: all its notes, or where most of them are. */
-export function openingPitches(notes: readonly ArrangementNote[], height: number, drums: boolean): PitchRange {
-    if (!notes.length) return fitPitches({ lo: 54, hi: 66 }, height, drums);
+/** The drums of a kit a beat is begun with, the kick lowest, and where a bass and any other instrument are written for. */
+const EMPTY = { kit: { lo: 35, hi: 52 }, bass: { lo: 31, hi: 48 }, other: { lo: 54, hi: 66 } };
+
+/** The pitches a clip opens on: all its notes, or where most of them are. One without any opens where its instrument plays. */
+export function openingPitches(notes: readonly ArrangementNote[], height: number, drums: boolean, name = ''): PitchRange {
+    if (!notes.length) return fitPitches(drums ? EMPTY.kit : /\bbass\b/i.test(name) ? EMPTY.bass : EMPTY.other, height, drums);
     const played = notes.map((note) => note.pitch).sort((a, b) => a - b);
     const all = { lo: played[0]! - 2, hi: played.at(-1)! + 2 };
     const least = height / (drums ? KIT_ROW : ROW).least;
@@ -161,12 +164,11 @@ export function shouldAutoDetectDrums(
     notes: readonly ArrangementNote[],
     context: DrumDetectionContext = {},
 ): boolean {
-    if (notes.length === 0) return false;
     if (context.instrumentIsPercussion) return true;
     if (KIT_WORDS.test(context.trackName ?? '') || KIT_WORDS.test(context.instrumentId ?? '')) return true;
 
     const pitches = new Set(notes.map((note) => note.pitch));
-    if (pitches.size > 16) return false;
+    if (pitches.size === 0 || pitches.size > 16) return false;
     if (![...pitches].every((pitch) => pitch in GM_DRUM_NAMES)) return false;
     const hitTicks = context.ppq ? context.ppq / 4 : HIT_TICKS;
     return notes.every((note) => note.durTick <= hitTicks);

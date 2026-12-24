@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyOverlay, projectGraph } from '../../core/projection';
 import { docFromLines, emptyDoc, type Kind } from '../../core/protocol';
 import shipped from '../../core/__tests__/fixtures/kinds';
-import { laneWithoutTrack, openLanes, playerOf } from '../beginSong';
+import { instruments, laneWithoutTrack, openLanes, playerOf } from '../beginSong';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const lanes = (...patch: string[]) => openLanes(projectGraph({ kinds: KINDS, patch: docFromLines(patch), layout: emptyDoc() }, emptyOverlay())).map(({ instrument, name }) => [instrument, name]);
@@ -41,5 +41,20 @@ describe('the lane of an instrument that is hit by hand', () => {
         expect(playerOf('kit', alone)).toBe('kit');
         expect(laneWithoutTrack('kit', alone)).toEqual({ instrument: 'kit', also: [], name: 'Kit' });
         expect(laneWithoutTrack('gone', alone)).toBeUndefined();
+    });
+});
+
+describe('the instruments that have a lane', () => {
+    const those = (...patch: string[]) => instruments(projectGraph({ kinds: KINDS, patch: docFromLines(patch), layout: emptyDoc() }, emptyOverlay()));
+
+    it('are all that make sound of notes, whether a keyboard plays them or nothing does', () => {
+        expect(those(
+            'node keys keys.in', 'node bass audio.voice', 'wire keys.notes -> bass.notes', 'node kit audio.drums',
+            'node room audio.reverb', 'wire bass.audio -> room.audio', 'node mic audio.in',
+        )).toEqual(['bass', 'kit']);
+    });
+
+    it('are not those a card plays', () => {
+        expect(those('node steps note.steps', 'node kit audio.drums', 'wire steps.notes -> kit.notes')).toEqual([]);
     });
 });

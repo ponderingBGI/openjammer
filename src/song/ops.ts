@@ -1,17 +1,19 @@
-import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint, MidiSource } from './types';
+import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationPoint, MidiSource } from './types';
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
 import { loosened, swung } from './feel';
-import { heardOf, lengthOfRound, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
+import { hearsOthers } from './groups';
+import { heardOf, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
 import { replaceInLine } from './lines';
+import { withTakes } from './takes';
 import { sectionSpans } from './sections';
-import { arrangementLengthTicks, sourceDelta } from './time';
+import { arrangementLengthTicks, sourceDelta, timebase } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
 
 export interface OpResult { verbs: Verb[]; selectedClipIds?: string[]; selectedNoteIds?: string[]; skipped?: string[]; rejected?: string }
 
 export const EDIT_OPS = [
-    'createClip', 'addMarker', 'moveClips', 'trimClip', 'splitAt', 'duplicateClips', 'deleteClips', 'setGrid', 'nudge', 'deleteTime', 'insertTime',
+    'createClip', 'addMarker', 'moveClips', 'trimClip', 'splitAt', 'duplicateClips', 'deleteClips', 'setGrid', 'nudge', 'deleteTime', 'insertTime', 'moveTime', 'addSection',
     'cutSelection', 'copySelection', 'paste', 'pasteRepeat', 'selectRange', 'deleteRange', 'slipClip', 'splitRange', 'duplicateRange',
     'drawNote', 'moveNotes', 'copyNotes', 'resizeNotes', 'eraseNotes', 'splitNotes', 'setVelocity', 'transposeNotes', 'quantizeNotes',
     'setAutomationPoints', 'moveAutomationPoints', 'setAutomationRange', 'thinAutomation',
@@ -29,8 +31,11 @@ export type TimelineOp =
     | { op: 'deleteClips'; clipIds: string[]; ripple?: boolean }
     | { op: 'setGrid'; grid: string }
     | { op: 'nudge'; clipIds: string[]; amount: number; direction: -1 | 1 }
-    | { op: 'deleteTime'; fromTick: number; toTick: number; trackIds: string[] }
-    | { op: 'insertTime'; atTick: number; durationTick: number; trackIds: string[] }
+    // Without `trackIds` it is the whole song.
+    | { op: 'deleteTime'; fromTick: number; toTick: number; trackIds?: string[] }
+    | { op: 'insertTime'; atTick: number; durationTick: number; trackIds?: string[] }
+    | { op: 'moveTime'; fromTick: number; toTick: number; atTick: number; copy?: boolean; trackIds?: string[] }
+    | { op: 'addSection'; fromTick: number; toTick: number; name?: string }
     | { op: 'cutSelection' }
     | { op: 'copySelection' }
     | { op: 'paste'; atTick?: number; times?: number; toTrackIds?: string[] }
@@ -80,6 +85,7 @@ export function createClip(
 ): OpResult {
     const track = arrangement.tracks.find((item) => (item.id ?? item.ref) === trackId);
     if (!track) return { verbs: [], rejected: `no track "${trackId}"` };
+    if (track.shared) return { verbs: [], rejected: 'an effect that tracks share takes no clips: it is given a part of their sound' };
     if (!Number.isFinite(startTick) || startTick < 0) return { verbs: [], rejected: 'clip start must be zero or greater' };
     if (!Number.isFinite(lengthTick) || lengthTick < 1) return { verbs: [], rejected: 'clip length must be at least one tick' };
     const sourceId = mintId('src:midi');
@@ -332,7 +338,7 @@ export function pasteCutBuffer(arrangement: Arrangement, buffer: CutBuffer, opti
         const trackId = target.id ?? target.ref;
         for (const start of starts) for (const { offsetTick, ...clip } of bucket.clips) {
             const id = options.mint('clip');
-            verbs.push({ kind: 'addClip', trackId, clip: { ...structuredClone(clip), id, startTick: start + offsetTick } });
+            verbs.push({ kind: 'addClip', trackId, clip: { ...copyOn(clip, bucket.sourceTrackId, trackId), id, startTick: start + offsetTick } });
             selectedClipIds.push(id);
         }
         if (consume === 'clips') return;
@@ -350,14 +356,31 @@ export function pasteCutBuffer(arrangement: Arrangement, buffer: CutBuffer, opti
     return { verbs, selectedClipIds, selectedNoteIds };
 }
 
+/** Whether the tracks `lanes` below these, or the last one, take clips: what plays the sound of others does not. */
+function takeClips(arrangement: Arrangement, tracks: readonly ArrangementTrack[], lanes: number): boolean {
+    const last = arrangement.tracks.length - 1;
+    return tracks.every((track) => {
+        const there = arrangement.tracks[Math.max(0, Math.min(last, arrangement.tracks.indexOf(track) + lanes))];
+        return there === track || (there !== undefined && !hearsOthers(arrangement.tracks, there.id ?? there.ref));
+    });
+}
+
+/** A copy of a clip on the track `to`. The effects it alone goes through stand on its own track: on another it has none. */
+function copyOn<T extends Pick<ArrangementClip, 'through'>>(clip: T, from: string, to: string): T {
+    const copy = structuredClone(clip);
+    if (from !== to) delete copy.through;
+    return copy;
+}
+
 export function moveClips(arrangement: Arrangement, clipIds: readonly string[], deltaTick: number, options: { toTrackId?: string; ripple?: boolean } = {}): OpResult {
-    const found = clipIds.map((id) => findClip(arrangement, id)).filter((item): item is NonNullable<typeof item> => Boolean(item));
+    const found = withTakes(arrangement, clipIds).map((id) => findClip(arrangement, id)).filter((item): item is NonNullable<typeof item> => Boolean(item));
     const movable = found.filter(({ clip }) => !clip.locked);
     if (!movable.length) return { verbs: [], skipped: [...clipIds] };
     const clampedDelta = Math.max(deltaTick, -Math.min(...movable.map(({ clip }) => clip.startTick)));
     const primarySourceIndex = arrangement.tracks.findIndex((track) => track.clips.some((clip) => clip.id === clipIds[0]));
     const primaryTargetIndex = options.toTrackId ? arrangement.tracks.findIndex((track) => track.id === options.toTrackId) : primarySourceIndex;
-    const trackDelta = primaryTargetIndex >= 0 && primarySourceIndex >= 0 ? primaryTargetIndex - primarySourceIndex : 0;
+    const wanted = primaryTargetIndex >= 0 && primarySourceIndex >= 0 ? primaryTargetIndex - primarySourceIndex : 0;
+    const trackDelta = takeClips(arrangement, movable.map(({ track }) => track), wanted) ? wanted : 0;
     const verbs: Verb[] = movable.map(({ clip, track }) => {
         const sourceIndex = arrangement.tracks.indexOf(track);
         const destination = arrangement.tracks[Math.max(0, Math.min(arrangement.tracks.length - 1, sourceIndex + trackDelta))];
@@ -373,6 +396,15 @@ export function moveClips(arrangement: Arrangement, clipIds: readonly string[], 
         }
     }
     return { verbs, skipped: found.filter(({ clip }) => clip.locked).map(({ clip }) => clip.id!) };
+}
+
+/** What makes `part` of a clip: its window, and the line of its gain with it. */
+export function windowed(clip: ArrangementClip, part: ArrangementClip): Verb[] {
+    const window: Verb = { kind: 'setClipWindow', clipId: clip.id!, ...windowOf(part) };
+    if (!clip.envelope) return [window];
+    const line: Verb = { kind: 'setClipEnvelope', clipId: clip.id!, envelope: part.envelope };
+    // No point ever lies behind the clip's end, on the way there or back.
+    return part.lengthTick < clip.lengthTick ? [line, window] : [window, line];
 }
 
 export function trimClip(arrangement: Arrangement, clipIds: readonly string[], edge: 'start' | 'end', atTick: number): OpResult {
@@ -391,15 +423,23 @@ export function trimClip(arrangement: Arrangement, clipIds: readonly string[], e
                 const perTick = (sourceAt(clip.startTick) - sourceAt(startTick)) / (clip.startTick - startTick);
                 startTick = Math.ceil(clip.startTick - (clip.sourceStart ?? 0) / perTick);
             }
-            const part = windowOf(partOf(arrangement, clip, startTick, end));
-            verbs.push({ kind: 'setClipWindow', clipId: id, ...part, sourceStart: Math.max(0, part.sourceStart ?? 0) });
+            const part = partOf(arrangement, clip, startTick, end);
+            verbs.push(...windowed(clip, { ...part, sourceStart: Math.max(0, part.sourceStart ?? 0) }));
         } else {
             // Past its last note there is room for more.
             const endTick = Math.max(clip.startTick + 1, atTick);
-            verbs.push({ kind: 'setClipWindow', clipId: id, ...windowOf(partOf(arrangement, clip, clip.startTick, endTick)) });
+            verbs.push(...windowed(clip, partOf(arrangement, clip, clip.startTick, endTick)));
         }
     }
     return { verbs, skipped };
+}
+
+/** How far a clip of notes can grow: up to the next one on its layer. A loop is as long as its rounds. */
+export function roomOf(arrangement: Arrangement, clip: ArrangementClip): number {
+    const end = clip.startTick + clip.lengthTick;
+    if (clip.round || clip.locked) return end;
+    const beside = arrangement.tracks.find((track) => track.clips.some((item) => item.id === clip.id))?.clips ?? [];
+    return Math.min(Infinity, ...beside.filter((item) => item.id !== clip.id && (item.layerIndex ?? 0) === (clip.layerIndex ?? 0) && item.startTick >= end).map((item) => item.startTick));
 }
 
 export function splitAt(arrangement: Arrangement, clipIds: readonly string[], atTick: number, mintId: (prefix: string) => string): OpResult {
@@ -410,8 +450,9 @@ export function splitAt(arrangement: Arrangement, clipIds: readonly string[], at
         if (!found || found.clip.locked) continue;
         const { clip } = found;
         if (!(atTick > clip.startTick && atTick < clip.startTick + clip.lengthTick)) continue;
-        const left: ArrangementClip = { ...clip, id: mintId('clip') };
-        const right: ArrangementClip = { ...clip, id: mintId('clip') };
+        // A fade is at the clip's own end: at the cut each half gets a new one.
+        const left: ArrangementClip = { ...clip, id: mintId('clip'), fadeOut: undefined };
+        const right: ArrangementClip = { ...clip, id: mintId('clip'), fadeIn: undefined };
         verbs.push({ kind: 'splitClip', clipId: id, atTick, left, right });
         verbs.push(...ownIfLoop(arrangement, clip, { ...partOf(arrangement, clip, atTick, clip.startTick + clip.lengthTick), id: right.id }, mintId));
         // Behind the cut alone: what is done next is for one of the halves, not for both again.
@@ -425,15 +466,15 @@ export function duplicateClips(arrangement: Arrangement, clipIds: readonly strin
     const selectedClipIds: string[] = [];
     const sourceTrackIndex = arrangement.tracks.findIndex((track) => track.clips.some((item) => item.id === clipIds[0]));
     const targetTrackIndex = toTrackId ? arrangement.tracks.findIndex((track) => track.id === toTrackId) : sourceTrackIndex;
-    const trackDelta = targetTrackIndex - sourceTrackIndex;
-    for (const id of clipIds) {
-        const found = findClip(arrangement, id);
-        if (!found) continue;
-        const clip = structuredClone(found.clip);
-        clip.id = mintId('clip');
-        clip.startTick = Math.max(0, clip.startTick + deltaTick);
+    const all = withTakes(arrangement, clipIds).flatMap((id) => findClip(arrangement, id) ?? []);
+    const wanted = targetTrackIndex - sourceTrackIndex;
+    const trackDelta = takeClips(arrangement, all.map(({ track }) => track), wanted) ? wanted : 0;
+    for (const found of all) {
         const index = arrangement.tracks.indexOf(found.track);
         const destination = arrangement.tracks[Math.max(0, Math.min(arrangement.tracks.length - 1, index + trackDelta))] ?? found.track;
+        const clip = copyOn(found.clip, found.track.id!, destination.id!);
+        clip.id = mintId('clip');
+        clip.startTick = Math.max(0, clip.startTick + deltaTick);
         verbs.push({ kind: 'addClip', trackId: destination.id!, clip });
         selectedClipIds.push(clip.id);
     }
@@ -456,17 +497,28 @@ export function nudge(arrangement: Arrangement, clipIds: readonly string[], amou
     return moveClips(arrangement, clipIds, amount * direction);
 }
 
-/** Whether `trackIds` are all that sounds in the song. Marks, sections and the loop belong to the whole of it: they go along when all of it does. */
-export const wholeSong = (arrangement: Arrangement, trackIds: readonly string[]) => arrangement.tracks.every((track) => !(track.clips.length || track.automation?.length) || trackIds.includes(track.id!));
+/** Whether `trackIds` are all that sounds in the song. Marks, sections and the loop belong to the whole of it: they go along when all of it does. A song beside it is no part of it. */
+export const wholeSong = (arrangement: Arrangement, trackIds: readonly string[]) => arrangement.tracks.every((track) => track.aside || !(track.clips.length || track.automation?.length) || trackIds.includes(track.id!));
 
-export function deleteTime(arrangement: Arrangement, fromTick: number, toTick: number, trackIds: readonly string[]): OpResult {
+/** The tracks time goes through when all of the song is meant. A finished song beside it, to compare with, stays where it is. */
+export const songTracks = (arrangement: Arrangement): string[] => arrangement.tracks.filter((track) => !track.aside).map((track) => track.id ?? track.ref);
+
+export function deleteTime(arrangement: Arrangement, fromTick: number, toTick: number, trackIds = songTracks(arrangement)): OpResult {
     if (!(toTick > fromTick)) return { verbs: [] };
     return { verbs: [{ kind: 'removeTime', atTick: fromTick, durationTick: toTick - fromTick, trackIds: [...trackIds], moveLocations: wholeSong(arrangement, trackIds) }] };
 }
 
-export function insertTime(arrangement: Arrangement, atTick: number, durationTick: number, trackIds: readonly string[]): OpResult {
+export function insertTime(arrangement: Arrangement, atTick: number, durationTick: number, trackIds = songTracks(arrangement)): OpResult {
     if (!(durationTick > 0)) return { verbs: [] };
     return { verbs: [{ kind: 'insertTime', atTick, durationTick, trackIds: [...trackIds], moveLocations: wholeSong(arrangement, trackIds) }] };
+}
+
+/** A stretch of the song goes to `atTick`, or with `copy` is put in there once more. */
+export function moveTime(arrangement: Arrangement, fromTick: number, toTick: number, atTick: number, copy = false, trackIds = songTracks(arrangement)): OpResult {
+    if (!(toTick > fromTick)) return { verbs: [] };
+    if (!copy && atTick > fromTick && atTick < toTick) return { verbs: [], rejected: 'a stretch of the song cannot go inside itself' };
+    if (!copy && (atTick === fromTick || atTick === toTick)) return { verbs: [] };
+    return { verbs: [{ kind: 'moveTime', fromTick, toTick, atTick, ...(copy && { copy }), trackIds: [...trackIds], moveLocations: wholeSong(arrangement, trackIds) }] };
 }
 
 function automaticVelocity(notes: readonly ArrangementNote[], tick: number): number {
@@ -618,12 +670,38 @@ function placeInLoop(arrangement: Arrangement, sourceId: string): ((tick: number
     return (tick) => start + wrap(tick - start, loop.round!);
 }
 
-/** The clips that play a source, as long as it takes to hear a note that ends there. A loop keeps its round. */
-function roomFor(arrangement: Arrangement, sourceId: string, end: number): Verb[] {
-    return clipsForSource(arrangement, sourceId).flatMap((clip): Verb[] => {
-        const needed = end - (clip.sourceStart ?? 0);
-        return !clip.round && needed > clip.lengthTick ? [{ kind: 'setClipWindow', clipId: clip.id!, lengthTick: needed }] : [];
-    });
+/**
+ * An edit of notes, and room for it: a note that was heard and now reaches
+ * behind its clip's end takes that end along, to the end of its bar. Notes
+ * that are added do so in the clip `into`. What was cut off before stays cut
+ * off, whatever else happens to it.
+ */
+export function withRoom(arrangement: Arrangement, verbs: Verb[], into?: string): Verb[] {
+    const { ticksPerBar } = timebase(arrangement);
+    const grown = new Map<string, number>();
+    const reach = (clip: ArrangementClip, note: Pick<ArrangementNote, 'tick' | 'durTick'>) => {
+        const end = clip.startTick - (clip.sourceStart ?? 0) + note.tick + note.durTick;
+        if (end > clip.startTick + clip.lengthTick) grown.set(clip.id!, Math.max(grown.get(clip.id!) ?? 0, end));
+    };
+    for (const verb of verbs) {
+        if (verb.kind === 'addNote' && into) {
+            const clip = findClip(arrangement, into)?.clip;
+            if (clip?.sourceId === verb.sourceId) reach(clip, verb.note);
+        } else if (verb.kind === 'editNote' && (verb.patch.tick !== undefined || verb.patch.durTick !== undefined)) {
+            const found = findNote(arrangement, verb.noteId);
+            if (!found) continue;
+            const { note, sourceId } = found;
+            for (const clip of clipsForSource(arrangement, sourceId)) {
+                const from = clip.sourceStart ?? 0;
+                if (note.tick + note.durTick > from && note.tick + note.durTick <= from + clip.lengthTick) reach(clip, { ...note, ...verb.patch });
+            }
+        }
+    }
+    return [...[...grown].flatMap(([clipId, end]) => {
+        const { clip } = findClip(arrangement, clipId)!;
+        const to = Math.min(roomOf(arrangement, clip), Math.ceil(end / ticksPerBar) * ticksPerBar);
+        return to > clip.startTick + clip.lengthTick ? trimClip(arrangement, [clipId], 'end', to).verbs : [];
+    }), ...verbs];
 }
 
 /** How far notes go up or down: all by as much, or each to where a rule puts it (a step of the key). */
@@ -659,11 +737,7 @@ export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], 
         const tick = note.tick + tickDelta;
         return { kind: 'editNote', noteId: note.id!, patch: { tick: places.get(sourceId)?.(tick) ?? tick, pitch: pitchOf(note.pitch) } };
     });
-    for (const sourceId of new Set(found.map((item) => item.sourceId))) {
-        const sourceNotes = found.filter((item) => item.sourceId === sourceId);
-        verbs.push(...roomFor(arrangement, sourceId, Math.max(...sourceNotes.map(({ note }) => note.tick + tickDelta + note.durTick))));
-    }
-    return { verbs: takePlace(arrangement, verbs), skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
+    return { verbs: takePlace(arrangement, withRoom(arrangement, verbs)), skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
 }
 
 export function copyNotes(
@@ -722,7 +796,7 @@ export function stretchNotes(arrangement: Arrangement, noteIds: readonly string[
     const at = (tick: number) => Math.round(from + (tick - from) * ratio);
     const placed = hand.notes.map((note) => ({ id: note.id, tick: at(note.tick), durTick: Math.max(1, at(note.tick + note.durTick) - at(note.tick)) }));
     const verbs = placed.map(({ id, tick, durTick }): Verb => ({ kind: 'editNote', noteId: id, patch: { tick, durTick } }));
-    return { verbs: takePlace(arrangement, [...verbs, ...roomFor(arrangement, hand.sourceId, Math.max(...placed.map((note) => note.tick + note.durTick)))]) };
+    return { verbs: takePlace(arrangement, withRoom(arrangement, verbs)) };
 }
 
 /** How far the notes of a chord are apart, from the first to the last: above 0 the lowest comes first, below 0 the highest. */
@@ -816,12 +890,13 @@ export function resizeNotes(
             const tick = Math.max(0, Math.min(oldEnd - 1, requested));
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { tick, durTick: oldEnd - tick } });
         } else {
-            const room = Math.max(source.lengthTick, ...arrangement.tracks.flatMap((track) => track.clips.filter((clip) => clip.sourceId === source.id).map((clip) => (clip.sourceStart ?? 0) + lengthOfRound(clip))));
+            // In a loop to the end of its round, else as far as its clip can grow.
+            const room = Math.max(source.lengthTick, ...clipsForSource(arrangement, source.id).map((clip) => (clip.sourceStart ?? 0) + (clip.round ?? roomOf(arrangement, clip) - clip.startTick)));
             const end = Math.max(note.tick + 1, Math.min(room, requested));
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { durTick: end - note.tick } });
         }
     }
-    return { verbs: takePlace(arrangement, verbs) };
+    return { verbs: takePlace(arrangement, withRoom(arrangement, verbs)) };
 }
 
 /*

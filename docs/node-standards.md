@@ -23,6 +23,8 @@ Each control has its input's socket beside it. An input with no control, such as
 
 So good ports make a good card. Give each input a range, a unit and a default that sounds right, and name it in one plain word. The card shows the name as words (`src/core/portWords.ts`: `loop_start` is "Loop start") and the value in the unit it reads best in ("5 ms", "+7 st").
 
+An effect has a button beside its name that takes it out of the sound and puts it back (`EffectSwitch.tsx`), and `0` does it for all the chosen ones. It is there for every kind the engine calls `switched`, so an effect needs nothing for it ([Taking an effect out](../core/docs/kinds.md#taking-an-effect-out)).
+
 Under the controls an open card reads out the number, text and colour outputs. An output called `said` is a sentence there, only while the kind's first output holds nothing: say in it what is missing. How far a job is (`busy`, `progress`) is no row, and a socket only while a cable is in hand.
 
 ## When the general card is not enough

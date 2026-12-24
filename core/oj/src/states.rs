@@ -116,8 +116,8 @@ impl Unkept {
         }
     }
 
-    /// The patch took a value back that the state it names has: the state is
-    /// kept again, whether or not the editor was opened.
+    /// The patch took a value back that the state it names has, or a sound was
+    /// loaded: the state is kept again, whether or not the editor was opened.
     pub fn owed(&mut self, node: &str, instance: u32, at: Instant) {
         if !self.changed(node, at) {
             let owed = Changing {

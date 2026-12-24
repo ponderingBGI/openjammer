@@ -1253,21 +1253,44 @@ enum Unprobed {
 const PROBE_DRAIN: Duration = Duration::from_secs(2);
 
 /// Probe one file in a process of its own, for at most [`PROBE_PATIENCE`].
+/// Its home goes with it: looking at a file leaves nothing behind.
 fn probe(host: &Path, file: &Path) -> Result<Vec<Probed>, Unprobed> {
-    // A probe loads the plugin, so it is confined as its host will be. Its
-    // home is in this folder too: looking at a file leaves nothing behind.
-    let dir = std::env::temp_dir().join(format!("oj-probe-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| Unprobed::Host(format!("{}: {e}", dir.display())))?;
-    let probed = probe_in(host, file, &dir);
-    let _ = std::fs::remove_dir_all(&dir);
-    probed
+    let text = ask_file(host, file, "probe", None)?;
+    parse_probe(&text, file).map_err(Unprobed::Plugin)
 }
 
-fn probe_in(host: &Path, file: &Path, dir: &Path) -> Result<Vec<Probed>, Unprobed> {
+/// What the host says of a file, asked with `word`, in a process of its own
+/// that is confined as the plugin's host will be, since it loads the plugin.
+fn ask_file(
+    host: &Path,
+    file: &Path,
+    word: &str,
+    homes: Option<&Path>,
+) -> Result<String, Unprobed> {
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // Sounds are read while the next scan probes.
+    let dir = std::env::temp_dir().join(format!(
+        "oj-probe-{}-{}",
+        std::process::id(),
+        ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).map_err(|e| Unprobed::Host(format!("{}: {e}", dir.display())))?;
+    let said = ask_file_in(host, file, word, homes, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    said
+}
+
+fn ask_file_in(
+    host: &Path,
+    file: &Path,
+    word: &str,
+    homes: Option<&Path>,
+    dir: &Path,
+) -> Result<String, Unprobed> {
     let must = must_confine().map_err(Unprobed::Host)?;
-    let mut child = host_command(host, file, dir, None, must)
+    let mut child = host_command(host, file, dir, homes, must)
         .map_err(Unprobed::Host)?
-        .arg("probe")
+        .arg(word)
         .arg(file)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1333,7 +1356,88 @@ fn probe_in(host: &Path, file: &Path, dir: &Path) -> Result<Vec<Probed>, Unprobe
             None => format!("it crashed while loading ({})", ended(&status)),
         }));
     }
-    parse_probe(&text, file).map_err(Unprobed::Plugin)
+    Ok(text)
+}
+
+/// A sound a plugin says it has.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sound {
+    /// The kind that plays it.
+    pub kind: String,
+    /// Its file, as its plugin sees it in its home; empty when it is in the
+    /// plugin itself.
+    pub file: String,
+    /// Which of those in one place it is, where there are more.
+    pub key: String,
+    /// Its name.
+    pub name: String,
+    /// What it is and who made it, as the plugin says it.
+    pub words: String,
+}
+
+/// The file in the index with every sound the CLAPs in it say they have, and
+/// the files of those that can say nothing of it, by their stamps.
+const SOUNDS_FILE: &str = "sounds";
+
+/// Read the sounds of the CLAPs a scan found, and keep them in the index: all
+/// of them anew, since a person saves and gets sounds without their plugin
+/// changing. A plugin sees its own home for it, where its sounds are; one that
+/// has nothing there yet is given none that stays.
+pub fn read_sounds(index: &Path, host: &Path, kinds: &[(String, Plugin)]) -> std::io::Result<()> {
+    let homes = crate::plughome::homes_dir();
+    let known = std::fs::read_to_string(index.join(SOUNDS_FILE)).unwrap_or_default();
+    let silent: Vec<&str> = known.lines().filter(|l| l.starts_with("none\t")).collect();
+    let files: std::collections::BTreeSet<&Path> = (kinds.iter())
+        .filter(|(_, p)| p.format == "clap")
+        .filter_map(|(_, p)| p.file.as_deref())
+        .collect();
+    let mut kept = String::new();
+    for file in files {
+        let none = format!("none\t{}\t{}", stamp(file), file.display());
+        // One that fails here still plays: it only has no sounds to offer.
+        let text = match silent.contains(&none.as_str()) {
+            true => "none".to_string(),
+            false => {
+                let own = |homes: &&Path| crate::plughome::has_things(homes, file);
+                ask_file(host, file, "sounds", homes.as_deref().filter(own)).unwrap_or_default()
+            }
+        };
+        for line in text.lines() {
+            if line == "none" {
+                kept.push_str(&format!("{none}\n"));
+            }
+            let said = line
+                .strip_prefix("sound\t")
+                .and_then(|l| l.split_once('\t'));
+            let Some((id, rest)) = said else { continue };
+            // One the plugin made in a home that is gone again.
+            let at = rest.split('\t').next().unwrap_or_default();
+            if !at.is_empty() && !Path::new(at).exists() {
+                continue;
+            }
+            let kind = kind_id("clap", id);
+            if kinds.iter().any(|(known, _)| *known == kind) {
+                kept.push_str(&format!("{kind}\t{rest}\n"));
+            }
+        }
+    }
+    std::fs::write(index.join(SOUNDS_FILE), kept)
+}
+
+/// The sounds kept in an index.
+pub fn sounds(index: &Path) -> Vec<Sound> {
+    let text = std::fs::read_to_string(index.join(SOUNDS_FILE)).unwrap_or_default();
+    let read = |line: &str| {
+        let mut fields = line.split('\t').map(str::to_string);
+        Some(Sound {
+            kind: fields.next()?,
+            file: fields.next()?,
+            key: fields.next()?,
+            name: fields.next()?,
+            words: fields.next()?,
+        })
+    };
+    text.lines().filter_map(read).collect()
 }
 
 /// Why a process ended, in words.
@@ -1835,7 +1939,9 @@ impl Process {
                         bytes.pop();
                         Answer::Bytes(bytes)
                     }
-                    Some("param" | "gesture" | "editor" | "value" | "changed" | "place") => {
+                    Some(
+                        "param" | "gesture" | "editor" | "value" | "changed" | "place" | "sound",
+                    ) => {
                         if tell.send(fields).is_err() {
                             return;
                         }
@@ -2049,6 +2155,8 @@ pub enum Edited {
     NotOpened(String),
     /// The editor's window is closed: the person closed it, or a client did.
     Closed,
+    /// The plugin took the sound it was asked to load, or did not, and why.
+    Sound(Result<(), String>),
     /// The plugin said its state changed, beyond its parameters: a preset, a
     /// sample.
     State,
@@ -2723,6 +2831,16 @@ impl Hosts {
         Ok(instance)
     }
 
+    /// Ask a node's plugin to load one of its sounds ([`Sound`]) and go on:
+    /// what came of it is said by [`Hosts::take_edits`]. One that still opens
+    /// does it once it is open.
+    pub fn ask_sound(&mut self, node: &str, file: &str, key: &str) -> Result<(), String> {
+        let (at, instance) = self.running(node)?;
+        let process = self.processes.get_mut(&at).ok_or("no host")?;
+        let [file, key] = [file, key].map(|t| t.replace(['\t', '\n'], " "));
+        process.say(format!("sound\t{instance}\t{file}\t{key}\n").as_bytes())
+    }
+
     /// How often a node's plugin was given a state: one it said before the
     /// last of them is not what it holds.
     pub fn gives(&self, node: &str) -> u64 {
@@ -2840,6 +2958,8 @@ impl Hosts {
                         n.editor = false;
                         Edited::Closed
                     }
+                    ["sound", _, "loaded"] => Edited::Sound(Ok(())),
+                    ["sound", _, "failed", why] => Edited::Sound(Err(why.to_string())),
                     // Written beside the engine's thread, which waits for no
                     // disk while it plays.
                     ["place", _, at] => {
@@ -3853,7 +3973,7 @@ mod tests {
         let (host, own) = names.split_at(3 + song.len());
         assert_eq!(host[..3], ["audio", "state", "ramp"]);
         assert_eq!(host[3..], song);
-        assert_eq!(own, ["mix", "audio_2"]);
+        assert_eq!(own, ["mix", "audio_2", "on"]);
         assert_eq!(
             plugin.params,
             [("mix".to_string(), 0), ("audio_2".to_string(), 2)]
@@ -3882,11 +4002,12 @@ mod tests {
         plugin.params[0].0 = "song_unit".to_string();
         plugin.file = None;
         let spec = oj_core::parse_kind(&before).unwrap();
-        assert_eq!(spec.ins.last().unwrap().name, "song_unit");
+        // Its own, before the switch every effect has.
+        assert_eq!(spec.ins[spec.ins.len() - 2].name, "song_unit");
         let mut hosts = Hosts::new(64);
         hosts.prepare(&[("p".to_string(), spec.id.clone(), plugin, &spec)]);
         let ports = &hosts.nodes["p"].ports;
-        assert_eq!(ports.params, spec.ins.len() - 1);
+        assert_eq!(ports.params, spec.ins.len() - 2);
         assert_eq!(ports.song.iter().filter(|at| at.is_some()).count(), 6);
         assert_eq!(ports.song[6], None);
     }
