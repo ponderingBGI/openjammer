@@ -259,6 +259,8 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **What a looper records is the looper's.** Played while a looper behind the instrument records, it
   is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
   would be heard twice. A press or `Enter` still makes it a clip.
+- **What is done to the whole song is done to it too.** "Quantize", "swing", "octave up", "turn up bass",
+  "from the top" and Export take what the lanes show, as Play does. With clips or notes chosen only those are meant.
 - **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
   with the canvas alone, a loop stays as it is under any solo.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
