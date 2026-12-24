@@ -27,6 +27,7 @@ use crate::descriptor::{
     PortCounts,
 };
 use crate::error::HostError;
+use crate::song::SongAt;
 
 // --- raw ABI (mirrors cpp/ojhost_juce.h) -----------------------------------
 
@@ -103,6 +104,14 @@ extern "C" {
     fn ojhost_release(plugin: *mut OjPlugin);
     fn ojhost_queue_param(plugin: *mut OjPlugin, index: u32, value: c_float);
     fn ojhost_queue_midi(plugin: *mut OjPlugin, frame: i32, status: u8, data1: u8, data2: u8);
+    fn ojhost_song(
+        plugin: *mut OjPlugin,
+        known: c_int,
+        playing: c_int,
+        bpm: f64,
+        beats: f64,
+        frame: i64,
+    );
     fn ojhost_process(
         plugin: *mut OjPlugin,
         inputs: *const *const c_float,
@@ -719,6 +728,19 @@ impl HostedBackend for JuceBackend {
     fn set_param(&mut self, id: u16, value: f32) {
         // SAFETY: a live plugin; the C++ side bounds the index.
         unsafe { ojhost_queue_param(self.plugin, id as u32, value) };
+    }
+
+    fn set_song(&mut self, song: Option<SongAt>) {
+        let known = c_int::from(song.is_some());
+        let at = song.unwrap_or(SongAt {
+            playing: false,
+            bpm: 0.0,
+            beats: 0.0,
+            frame: 0,
+        });
+        let playing = c_int::from(at.playing);
+        // SAFETY: a live plugin, and plain numbers.
+        unsafe { ojhost_song(self.plugin, known, playing, at.bpm, at.beats, at.frame) };
     }
 
     fn note_on(&mut self, note: u8, vel: u8) {

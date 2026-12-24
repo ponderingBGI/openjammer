@@ -192,6 +192,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   card to "rename". It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
   hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
+- **The chosen cards become one** (`Ctrl+G`, or "group"), and a group its cards again (`Ctrl+Shift+G`).
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.

@@ -95,6 +95,8 @@ pub struct Step {
     pub given: Vec<bool>,
     /// Outputs in the kind's manifest order.
     pub outs: Vec<Slot>,
+    /// Whether a wire takes each output, in the same order.
+    pub taken: Vec<bool>,
     /// What each output does once the node has failed, in the same order.
     pub failed: Vec<Failed>,
     /// How many channels each output has, in the same order: as many
@@ -723,6 +725,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
                 })
                 .collect(),
             outs,
+            taken: uses[i].iter().map(|readers| *readers > 0).collect(),
             failed,
             channels: widths,
         };

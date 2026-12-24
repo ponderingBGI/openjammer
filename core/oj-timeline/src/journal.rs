@@ -42,6 +42,8 @@ pub fn spill_file(journal: &Path, pass: &str) -> PathBuf {
 enum Message {
     /// Bytes to add to the end of a file of sound.
     Spill(PathBuf, Vec<u8>),
+    /// A small file that says how things stand now, written whole.
+    Put(PathBuf, String),
     /// A file of sound is no longer needed.
     Remove(PathBuf),
     /// Lines to add, flushed to the disk once written.
@@ -129,6 +131,13 @@ impl Journal {
         }
         let bytes = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
         self.send(Message::Spill(file, bytes));
+    }
+
+    /// Write `text` as the whole of the small file `file`, which says how
+    /// things stand now. It is there whole or as it was before. One that
+    /// cannot be written is left: the next one says it again.
+    pub fn put(&mut self, file: PathBuf, text: String) {
+        self.send(Message::Put(file, text));
     }
 
     /// Remove the file of sound `file`, after what was written before.
@@ -322,6 +331,17 @@ fn write(file: &Path, rx: Receiver<Message>, say: Sender<String>) {
                             }
                         }
                         wrote = true;
+                    }
+                }
+                Message::Put(path, text) => {
+                    let mut new = path.clone().into_os_string();
+                    new.push(".new");
+                    let new = PathBuf::from(new);
+                    if std::fs::write(&new, text)
+                        .and_then(|()| std::fs::rename(&new, &path))
+                        .is_err()
+                    {
+                        let _ = std::fs::remove_file(&new);
                     }
                 }
                 Message::Remove(path) => {
