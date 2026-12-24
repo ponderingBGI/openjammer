@@ -60,6 +60,7 @@ import { DrumKit } from './drawn/DrumKit';
 import { LoopTape } from './drawn/LoopTape';
 import { SampleSlices } from './drawn/SampleSlices';
 import { pieces } from './drawn/slices';
+import { MorphFader } from './drawn/MorphFader';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -589,6 +590,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <div className="core-voice"><SoundPicture node={node} kind={kind} /><VoicesPanel node={node} kind={kind} /></div>;
         case 'note.steps':
             return <StepGrid node={node} />;
+        case 'ctl.morph':
+            return <MorphFader node={node} />;
         case 'audio.sampler':
             return <SamplerPanel node={node}><VoicesPanel node={node} kind={kind} /></SamplerPanel>;
         case 'audio.voice':

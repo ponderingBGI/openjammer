@@ -22,7 +22,7 @@ const PULLED = 6;
 /** Where the hand has the card it pulled: by its title. In the card's own pixels. */
 const GRIP = { x: 120, y: 20 };
 
-export const SHELF_COLUMNS = 4;
+export const SHELF_COLUMNS = 5;
 
 const kindOf = (action: Action) => (action.kind ? useCoreRuntime.getState().binding?.session.kinds.get(action.kind) : undefined);
 
