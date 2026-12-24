@@ -170,6 +170,18 @@ describe('a sequencer', () => {
         expect(add('note.steps', [...START, 'node kit audio.drums'])).toEqual(add('note.steps'));
     });
 
+    it('plays what is heard in the effect or the looper that is chosen, where that is one instrument', () => {
+        const drums = [...START.slice(0, -1), 'node kit audio.drums', 'node room audio.reverb', 'node loop audio.looper', 'node mix audio.mix',
+            'wire kit.audio -> room.audio', 'wire room.audio -> loop.audio', 'wire voice.audio -> mix.a', 'wire loop.audio -> mix.b', 'wire mix.audio -> out.audio'];
+        for (const beside of ['kit', 'room', 'loop']) {
+            const lines = add('note.steps', drums, beside)!;
+            expect(lines.at(-1), beside).toBe('wire steps.notes -> kit.notes');
+            expect(lines[0], beside).toContain('s1=36');
+        }
+        // The speaker hears both: the keyboard's own, as ever.
+        expect(add('note.steps', drums, 'out')).toEqual(add('note.steps'));
+    });
+
     it('has its pattern where it stays loose too', () => {
         expect([...firstSets('note.steps')].map(([port, value]) => `${port}=${value}`).join(' ')).toBe(PATTERN);
         expect(firstSets('note.arp').size).toBe(0);
