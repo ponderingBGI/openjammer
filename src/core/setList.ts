@@ -260,6 +260,7 @@ export function goToSong(song: SetSong): void {
     if (inWebCore()) {
         if (pressed || isPatch(song, playsNow())) return;
         useSetList.setState({ pressed: song, failed: null });
+        if (session) takePadsAlong(session, useSetList.getState().songs.includes(song));
         void useWebProject.getState().actions?.open(song.id).catch((error: unknown) => fails(song.id, error instanceof Error ? error.message : String(error)));
         return;
     }
