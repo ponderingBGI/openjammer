@@ -17,8 +17,8 @@ export type Note =
     | { k: 'base'; t: number; lines: string[] }
     /** The inside of a group, when it was first read: it is part of the base. */
     | { k: 'kind'; kind: string; lines: string[] }
-    /** A step. With `after`, it was done after that one, further back. A `quiet` one the app did by itself. */
-    | { k: 'step'; id: number; t: number; says: string; lines: string[]; after?: number; quiet?: true }
+    /** A step. With `after`, it was done after that one, further back. A `quiet` one the app did by itself. With `for`, it has in it what those steps did, and they do nothing any more. */
+    | { k: 'step'; id: number; t: number; says: string; lines: string[]; after?: number; quiet?: true; for?: number[] }
     | { k: 'off' | 'on'; ids: number[] }
     /** The project stands at this step, or (0) before the first, and the later ones wait; null: it stands at the last. */
     | { k: 'at'; id: number | null }
@@ -96,6 +96,7 @@ export class Recipe {
                 this.steps.splice(place, 0, step);
                 this.number(place);
                 this.forget(place);
+                for (const id of note.for ?? []) this.change(id, (was) => Object.assign(was, { lines: [], quiet: true }));
                 if (note.after !== undefined) this.at = note.id;
                 break;
             }
@@ -312,7 +313,7 @@ function known(note: Read): boolean {
         case 'base': return texts(note.lines);
         case 'more': return Number.isInteger(note.part) && texts(note.lines);
         case 'kind': return typeof note.kind === 'string' && texts(note.lines);
-        case 'step': return id && typeof note.says === 'string' && texts(note.lines);
+        case 'step': return id && typeof note.says === 'string' && texts(note.lines) && (note.for === undefined || (Array.isArray(note.for) && note.for.every(Number.isInteger)));
         case 'off': case 'on': return Array.isArray(note.ids) && note.ids.every(Number.isInteger);
         case 'at': return id || note.id === null;
         case 'edit': return id && texts(note.lines);
