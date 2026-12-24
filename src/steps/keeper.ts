@@ -19,6 +19,7 @@
  */
 
 import { describeHistoryEntry } from '../a11y/historyPhrase';
+import { TRANSPORT_KIND } from '../core/backstage';
 import type { CoreGraphBinding } from '../core/coreGraph';
 import { keepFree } from '../core/keptFree';
 import { kindAfter, portLine } from '../core/coreGroups';
@@ -95,6 +96,8 @@ export class StepKeeper {
     private readonly alone = new Set<string>();
     /** The steps about one card alone that somebody else did: a plugin's step of undo that comes yet has what they did in it. */
     private readonly early = new Map<string, number[]>();
+    /** The steps in which another program set nothing but the tempo. */
+    private readonly conducted = new Set<number>();
     /** A step of undo of a plugin that a fuller one takes the place of now. */
     private replaced: HistoryEntry | null = null;
     /** The ports of each group, kept current line by line: the kinds are read again only a moment later. */
@@ -343,10 +346,19 @@ export class StepKeeper {
         }
     }
 
+    private isTempo(line: string): boolean {
+        const [, id, port] = /^(?:un)?set (\S+)\.(\S+)/.exec(line) ?? [];
+        return id !== undefined && (port === 'bpm' || port === 'map') && this.session.patch.nodes.get(id)?.kind === TRANSPORT_KIND;
+    }
+
     /** What came with no step of undo. Of a plugin's card alone, it may be the beginning of one. */
     private others(lines: string[], quiet = false): void {
         if (!lines.length) return;
-        const id = this.step(inWords(lines), lines, quiet);
+        const conducts = !quiet && lines.every((line) => this.isTempo(line));
+        // One that conducts sets the tempo anew at every scene: the first time is a step, and the others go on with it.
+        const goesOn = conducts && lines.every((line) => this.conducted.has(this.done.filter((step) => !step.off && step.lines.some((one) => aimOf(one) === aimOf(line))).at(-1)?.id ?? 0));
+        const id = this.step(inWords(lines), lines, quiet || goesOn);
+        if (conducts) this.conducted.add(id);
         const card = cardOf(lines[0]!);
         if (card !== undefined && lines.every((line) => cardOf(line) === card)) this.early.set(card, [...(this.early.get(card) ?? []), id]);
     }
@@ -540,6 +552,7 @@ export class StepKeeper {
             // Steps by the same numbers may be other ones now.
             this.moves = new WeakMap();
             this.early.clear();
+            this.conducted.clear();
             const still = !looked || this.has(looked);
             useSteps.setState((view) => ({ turn: view.turn + 1, chosen: still ? view.chosen : null }));
             if (this.mine) this.check();
