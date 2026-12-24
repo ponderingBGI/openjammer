@@ -30,7 +30,7 @@ const GOOD: ReadonlyArray<readonly [words: string, plugins: string]> = [
     ['shimmer', 'DuskVerb 2'],
     ['delay, echo', 'QDelay, WSTD DLAY, dm-SpaceEcho'],
     ['tape echo, tape delay, space echo', 'dm-SpaceEcho, QDelay'],
-    ['tape', 'The Kiss of Shame Rev2, dm-SpaceEcho, QDelay'],
+    ['tape', 'Chow Tape Model, The Kiss of Shame Rev2, dm-SpaceEcho, QDelay'],
     ['compressor', 'ZL Compressor, Multi-Comp, Valentine, lamb'],
     ['multiband compressor', 'Multi-Comp'],
     ['limiter, loudness, maximizer', 'ZL Limiter, lamb, PeakEater'],
