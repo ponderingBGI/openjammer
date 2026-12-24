@@ -9,6 +9,7 @@
  * (`log.ts`). Nothing here knows an engine or a page.
  */
 
+import { nameWithin } from '../core/keptFree';
 import { emptyInside, emptyState, fork, levelOf, settled, take, type State } from './state';
 
 export type Note =
@@ -53,8 +54,9 @@ export class Recipe {
     /** A name the person gave what the project began as. */
     startName: string | undefined;
     /**
-     * Every name a step ever made something of, at any level, and what the
-     * project began with: of a node, and of a group's kind. A new one takes
+     * Every name a step ever made something of, and what the project began
+     * with: of a node, by the kind it is inside of (`nameWithin`), and of a
+     * group's kind. A new one takes
      * none of them, for what had it can come back.
      */
     readonly names = new Set<string>();
@@ -120,8 +122,9 @@ export class Recipe {
 
     private name(lines: readonly string[]): void {
         for (const line of lines) {
-            const [, id, kind] = /^node (\S+) (\S+)/.exec(levelOf(line).op) ?? [];
-            if (id && kind) this.names.add(id).add(kind);
+            const { kind: within, op } = levelOf(line);
+            const [, id, kind] = /^node (\S+) (\S+)/.exec(op) ?? [];
+            if (id && kind) this.names.add(within ? nameWithin(within, id) : id).add(kind);
         }
     }
 

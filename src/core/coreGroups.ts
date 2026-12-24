@@ -84,7 +84,7 @@ export function scopeOf(root: CoreModel, insides: ReadonlyMap<string, CoreInside
         const node = doc.nodes.get(name);
         const inside = node ? insides.get(node.kind) : undefined;
         if (!node || !inside) return null;
-        found = { kind: node.kind, holder, prefix: `${holder}/`, model: { kinds: root.kinds, patch: inside.patch, layout: inside.layout } };
+        found = { kind: node.kind, holder, prefix: `${holder}/`, model: { kinds: root.kinds, patch: inside.patch, layout: inside.layout, within: node.kind } };
         doc = inside.patch;
     }
     return found;

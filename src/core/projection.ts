@@ -113,6 +113,8 @@ export interface CoreModel {
     layout: CoreDoc;
     /** The song beside the patch, for what its tracks are called. */
     song?: CoreDoc;
+    /** The kind this is the inside of; none at the top. */
+    within?: string;
 }
 
 /** What this screen holds that the files do not. */
@@ -832,7 +834,7 @@ export function freeId(model: CoreModel, kind: string, reserved: ReadonlySet<str
  * `base`, then `base2`, `base3` and so on (`freeId` in `canvas.js`).
  */
 export function freeName(model: CoreModel, base: string, reserved: ReadonlySet<string> = new Set()): string {
-    const taken = (id: string) => model.patch.nodes.has(id) || model.layout.nodes.has(id) || reserved.has(id) || isKeptFree(id);
+    const taken = (id: string) => model.patch.nodes.has(id) || model.layout.nodes.has(id) || reserved.has(id) || isKeptFree(id, model.within);
     let id = base;
     for (let n = 2; taken(id); n++) id = `${base}${n}`;
     return id;

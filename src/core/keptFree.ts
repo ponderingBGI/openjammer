@@ -15,5 +15,9 @@ export function keepFree(names: ReadonlySet<string>): void {
     kept = names;
 }
 
-/** Whether a name is kept, as the engine writes it or as the arrangement does. */
-export const isKeptFree = (name: string): boolean => kept.has(name) || kept.has(songId(name, AS_WRITTEN));
+/** How the name of a node inside a kind stands among the names. */
+export const nameWithin = (kind: string, name: string): string => `${kind}/${name}`;
+
+/** Whether a name is kept, as the engine writes it or as the arrangement does: at the top, or inside the kind `within`. */
+export const isKeptFree = (name: string, within?: string): boolean =>
+    within === undefined ? kept.has(name) || kept.has(songId(name, AS_WRITTEN)) : kept.has(nameWithin(within, name));

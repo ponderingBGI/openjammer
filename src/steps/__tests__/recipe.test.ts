@@ -146,7 +146,8 @@ describe('the steps of a project', () => {
         steps.add({ k: 'step', id: 4, t: 4, says: '', lines: ['del osc'] });
         steps.add({ k: 'off', ids: [1] });
         steps.add({ k: 'at', id: 1 });
-        expect([...steps.names]).toEqual(expect.arrayContaining(['osc', 'a', 'b', 'c.split', 'box', 'group.1', 'd']));
+        expect([...steps.names]).toEqual(expect.arrayContaining(['osc', 'a', 'b', 'c.split', 'box', 'group.1', 'group.1/d']));
+        expect(steps.names.has('d')).toBe(false);
         steps.clear();
         expect(steps.names.size).toBe(0);
     });
