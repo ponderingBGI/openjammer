@@ -10,6 +10,7 @@ use crate::notes::{Play, To};
 use crate::play::Player;
 use crate::side::Sides;
 use crate::sound::{Bell, Sound};
+use crate::transport::Command;
 use crate::BLOCK;
 use oj_core::Const;
 use oj_wire::first;
@@ -22,6 +23,17 @@ const LOOK: Duration = Duration::from_millis(2);
 
 /// How long the card waits for the sound's thread to run ahead of others.
 const ASKED: Duration = Duration::from_millis(100);
+
+/// In seconds: how long a patch that another came after is heard once no key
+/// is held any more, quieter and quieter; and at most, whatever is held.
+const RINGS: f32 = 5.0;
+const HELD: f32 = 60.0;
+/// In seconds: how long it is silent before it is done.
+const DONE: f32 = 0.5;
+/// How long a song that was told to play may take to.
+const STARTS: Duration = Duration::from_millis(100);
+/// What is no sound any more: 90 dB under full scale.
+const SILENT: f32 = 3e-5;
 
 pub struct Stage {
     pub player: Player,
@@ -57,6 +69,143 @@ pub struct Stage {
     pub printed: Vec<(String, oj_core::Blob)>,
     /// Whether the thread that makes the sound runs ahead of other programs.
     pub first: bool,
+    /// How many more frames the card was given than the patch has made: a
+    /// patch that came after another starts at frame 0.
+    pub since: i64,
+    /// It makes no block of its own accord: it is not heard yet, or it rings
+    /// out behind the patch that came after it.
+    pub waits: bool,
+    /// The patch that comes after this one, once it is due.
+    pub going: Option<Going>,
+    /// It came: the service has not seen it yet, and the thread that makes
+    /// the sound goes on there.
+    pub gone: bool,
+    goes_on: Option<Hold<Stage>>,
+    /// The patch before this one, while it rings out.
+    pub tail: Option<Tail>,
+    /// One that has: the service lets it go, for that takes a while.
+    pub spent: Option<Tail>,
+    /// It has rung out, or nobody hears it any more.
+    pub over: bool,
+}
+
+/// A patch that comes after the one that plays.
+pub struct Going {
+    to: Hold<Stage>,
+    from: Hold<Stage>,
+    play: bool,
+    /// The beat of the song it is due at, and where the song was last, once
+    /// it played.
+    at: Option<f64>,
+    last: Option<f64>,
+    asked: Instant,
+}
+
+impl Going {
+    /// `to` comes after `from`, now or once its song is at the beat `at`, and
+    /// starts its own song with `play`. Neither end is held.
+    pub fn new(to: Hold<Stage>, from: Hold<Stage>, play: bool, at: Option<f64>) -> Going {
+        Going {
+            to,
+            from,
+            play,
+            at,
+            last: None,
+            asked: Instant::now(),
+        }
+    }
+}
+
+/// A patch that rings out behind the one that came after it. It takes no
+/// new notes, only the keys that are let go.
+pub struct Tail {
+    stage: Hold<Stage>,
+    /// In frames: how long ago it was left, since when no key is held and
+    /// since when it is silent.
+    age: usize,
+    free: usize,
+    quiet: usize,
+}
+
+impl Tail {
+    fn new(stage: Hold<Stage>) -> Tail {
+        Tail {
+            stage,
+            age: 0,
+            free: 0,
+            quiet: 0,
+        }
+    }
+
+    /// Nobody hears it any more.
+    pub fn end(&mut self) {
+        self.stage.over = true;
+        self.stage.leave();
+    }
+
+    /// Make a block and lay it over `into`, which has `channels` a frame.
+    /// False once it is done.
+    fn ring(
+        &mut self,
+        frames: usize,
+        until: Option<Instant>,
+        into: &mut Vec<f32>,
+        channels: usize,
+    ) -> bool {
+        let stage = &mut *self.stage;
+        if stage.over {
+            self.stage.leave();
+            return false;
+        }
+        stage.player.sandbox.plugins.until = until;
+        stage.make(frames, until);
+        let rate = stage.rate as f32;
+        let held = stage.player.sandbox.notes.any_held() && self.age < (HELD * rate) as usize;
+        self.age += frames;
+        let level = |free: usize| (1.0 - free as f32 / (RINGS * rate)).max(0.0).powi(2);
+        let from = level(self.free);
+        self.free = if held { self.free } else { self.free + frames };
+        let to = level(self.free);
+        let (sound, wide) = (&stage.player.sandbox.output, stage.player.sandbox.channels);
+        let wide = wide.max(1);
+        let loud = sound.iter().any(|sample| sample.abs() > SILENT);
+        self.quiet = if loud || held { 0 } else { self.quiet + frames };
+        if loud {
+            into.resize(into.len().max(frames * channels), 0.0);
+        }
+        let step = (to - from) / frames as f32;
+        let both = into.chunks_exact_mut(channels.max(1));
+        for (n, (into, frame)) in both.zip(sound.chunks_exact(wide)).enumerate() {
+            let level = from + step * (n + 1) as f32;
+            let left = frame[0];
+            let right = frame.get(1).copied().unwrap_or(left);
+            match into {
+                [only] => *only += (left + right) * 0.5 * level,
+                [l, r, ..] => {
+                    *l += left * level;
+                    *r += right * level;
+                }
+                [] => {}
+            }
+        }
+        stage.let_go();
+        stage.over = to == 0.0 || self.quiet >= (DONE * rate) as usize;
+        let over = stage.over;
+        self.stage.leave();
+        !over
+    }
+
+    /// A key of a device was let go `after` frames from the block that is
+    /// made next.
+    fn hear(&mut self, after: i64, to: To, play: Play) {
+        let stage = &mut *self.stage;
+        let frame = (stage.player.done() as i64 + after).max(0) as u64;
+        if let Some(tail) = &mut stage.tail {
+            tail.hear(after, to.clone(), play);
+        }
+        stage.player.sandbox.notes.let_go(frame, to, play, true);
+        self.stage.leave();
+    }
 }
 
 /// The thread that makes the sound, for a patch that plays on a card.
@@ -116,6 +265,11 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
                 sound.waited(left.elapsed());
             }
         }
+        // Another patch came: the card is waited for there.
+        if let Some(next) = stage.goes_on.take() {
+            stage = next;
+            continue;
+        }
         stage.leave();
         match &mut bell {
             Some(bell) => bell(LOOK),
@@ -125,6 +279,121 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
 }
 
 impl Stage {
+    /// What a patch plays with: `sound` and `input` from the start, or
+    /// nothing while another patch has the card (`waits`).
+    pub fn new(
+        player: Player,
+        sound: Option<Sound>,
+        input: Option<crate::input::Input>,
+        rate: u32,
+        waits: bool,
+    ) -> Stage {
+        Stage {
+            player,
+            sound,
+            input,
+            sides: Sides::new(rate),
+            midi: None,
+            link: None,
+            clock: Default::default(),
+            rate,
+            started: Instant::now(),
+            dropped: 0,
+            taken: Vec::new(),
+            played: None,
+            hears: false,
+            said: Vec::new(),
+            heard_midi: Vec::new(),
+            printed: Vec::new(),
+            first: false,
+            since: 0,
+            waits,
+            going: None,
+            gone: false,
+            goes_on: None,
+            tail: None,
+            spent: None,
+            over: false,
+        }
+    }
+
+    /// Whether the patch that comes after this one is due with the next
+    /// block: at its beat, or when the song stops or jumps back before it.
+    fn is_due(&mut self) -> bool {
+        let Some(going) = &mut self.going else {
+            return false;
+        };
+        let (Some(at), Some(transport)) = (going.at, self.player.sandbox.transports.first()) else {
+            return true;
+        };
+        let here = transport.position();
+        let half = BLOCK as f64 / 2.0 / f64::from(self.rate) * transport.bpm() / 60.0;
+        if !transport.motion().rolls() {
+            // One that was told to play a moment ago does so soon.
+            return going.last.is_some() || going.asked.elapsed() > STARTS;
+        }
+        let back = going.last.is_some_and(|last| here < last);
+        going.last = Some(here);
+        back || here + half >= at
+    }
+
+    /// Give the card, what it hears and the devices to the patch that comes
+    /// after this one, between two blocks. This one's song stops, a pass that
+    /// was recorded ends, and what sounds rings out behind the other.
+    pub fn go(&mut self, going: Going) {
+        let Going {
+            mut to, from, play, ..
+        } = going;
+        self.player.sandbox.timeline.record(false, None);
+        self.player.sandbox.transports.ask_all(Command::Stop);
+        let next = &mut *to;
+        next.sound = self.sound.take();
+        next.input = self.input.take();
+        next.midi = self.midi.take();
+        next.link = self.link.take();
+        next.clock = std::mem::take(&mut self.clock);
+        (next.first, next.played) = (self.first, self.played);
+        next.tail = Some(Tail::new(from));
+        let done = next.player.done();
+        if let Some(sound) = &mut next.sound {
+            next.since = sound.pushed() as i64 - done as i64;
+            sound.swapped();
+        }
+        next.keep_time();
+        next.waits = false;
+        if let Some(song) = next.player.sandbox.transports.first() {
+            // Whoever plays along follows this song's tempo now.
+            let _ = song.ask(Command::Retune);
+            if play {
+                let _ = song.ask(Command::Play);
+            }
+        }
+        let sounds = next.sound.is_some();
+        to.leave();
+        self.goes_on = sounds.then_some(to);
+        (self.since, self.waits, self.gone) = (0, true, true);
+        self.keep_time();
+    }
+
+    /// Count on by the computer's clock from what was made so far.
+    fn keep_time(&mut self) {
+        let made = Duration::from_secs_f64(self.player.done() as f64 / f64::from(self.rate));
+        let now = Instant::now();
+        (self.started, self.dropped) = (now.checked_sub(made).unwrap_or(now), 0);
+    }
+
+    /// Make a block, and lay over it what the patch before rings out with.
+    fn make(&mut self, frames: usize, until: Option<Instant>) {
+        self.block(frames);
+        let Some(tail) = &mut self.tail else { return };
+        let sandbox = &mut self.player.sandbox;
+        let rings = tail.ring(frames, until, &mut sandbox.output, sandbox.channels);
+        // The service lets one go at a time: another waits, silent.
+        if !rings && self.spent.is_none() {
+            self.spent = self.tail.take();
+        }
+    }
+
     /// How many transports play or count in.
     pub fn rolling(&self) -> usize {
         let transports = self.player.sandbox.transports.nodes();
@@ -197,9 +466,15 @@ impl Stage {
         let Some((frames, until)) = self.sound.as_mut().and_then(Sound::wants) else {
             return false;
         };
+        if self.is_due() {
+            if let Some(going) = self.going.take() {
+                self.go(going);
+            }
+            return false;
+        }
         self.player.sandbox.plugins.until = until;
         self.take_midi();
-        self.block(frames);
+        self.make(frames, until);
         let sandbox = &mut self.player.sandbox;
         if let Some(sound) = &mut self.sound {
             let others = self.sides.on_main(&sandbox.buses);
@@ -232,6 +507,9 @@ impl Stage {
     /// Without a device, make the blocks that are due by the computer's
     /// clock.
     pub fn catch_up(&mut self) {
+        if self.waits {
+            return;
+        }
         let now = (self.started.elapsed().as_secs_f64() * self.rate as f64) as usize;
         let mut due = now.saturating_sub(self.dropped);
         // After a long hold-up (a job, a build) time moves on without the
@@ -245,8 +523,14 @@ impl Stage {
             self.player.sandbox.notes.rebase(skipped as u64);
         }
         while self.player.done() + BLOCK <= due {
+            if self.is_due() {
+                if let Some(going) = self.going.take() {
+                    self.go(going);
+                }
+                return;
+            }
             self.take_midi();
-            self.block(BLOCK);
+            self.make(BLOCK, None);
             // Nobody listens: the sound is let go.
             self.let_go();
         }
@@ -262,7 +546,7 @@ impl Stage {
     /// one, the frame the computer's clock says.
     pub fn heard(&self, at: Instant) -> f64 {
         match &self.sound {
-            Some(sound) => sound.heard(at),
+            Some(sound) => (sound.heard(at) - self.since as f64).max(0.0),
             None => {
                 let since = at.checked_duration_since(self.started).unwrap_or_default();
                 (since.as_secs_f64() * self.rate as f64 - self.dropped as f64).max(0.0)
@@ -341,8 +625,7 @@ impl Stage {
                     self.clock.gone(device);
                     // A device pulled out with keys down lets them go.
                     let now = self.due(Instant::now());
-                    let notes = &mut self.player.sandbox.notes;
-                    notes.let_go(now, To::Device(device), Play::Release, true);
+                    self.release(now, device, Play::Release);
                     self.said.push(format!("midi closed {}", Const::Text(name)));
                 }
                 Seen::Problem(problem) => self.said.push(format!("problem {problem}")),
@@ -364,6 +647,13 @@ impl Stage {
                     .push(format!("heard {name} {}", hex.join(" ")));
             }
             let frame = self.due(at);
+            // A key that was held as the patch before was left is let go
+            // there, and the pedal too.
+            if matches!(play, Play::Off(..))
+                || matches!(play, Play::Control(_, 64, down) if down < 0.5)
+            {
+                self.tail_hears(frame, message.device, play);
+            }
             if self
                 .player
                 .sandbox
@@ -388,8 +678,21 @@ impl Stage {
                 "problem the MIDI input {name} sent more than was taken in time: its keys are let go"
             ));
             let frame = self.due(Instant::now());
-            let notes = &mut self.player.sandbox.notes;
-            notes.let_go(frame, To::Device(device), Play::Release, true);
+            self.release(frame, device, Play::Release);
+        }
+    }
+
+    /// Let go of what a device holds down, here and in the patch before.
+    fn release(&mut self, frame: u64, device: u16, play: Play) {
+        self.tail_hears(frame, device, play);
+        let notes = &mut self.player.sandbox.notes;
+        notes.let_go(frame, To::Device(device), play, true);
+    }
+
+    fn tail_hears(&mut self, frame: u64, device: u16, play: Play) {
+        let after = frame as i64 - self.player.done() as i64;
+        if let Some(tail) = &mut self.tail {
+            tail.hear(after, To::Device(device), play);
         }
     }
 }

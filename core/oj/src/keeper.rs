@@ -154,14 +154,16 @@ impl Keeper {
         }
         self.by = None;
         self.alone = Some(Alone::new(Instant::now()));
-        #[cfg(target_os = "linux")]
-        for mut said in self.said.drain(..) {
-            // Read from now on, or the pipe fills and the next word waits.
-            let _ = std::thread::Builder::new()
-                .name("oj-said".into())
-                .spawn(move || std::io::copy(&mut said, &mut std::io::sink()));
-        }
         true
+    }
+
+    /// The engine goes on with another patch, at another door: the app comes
+    /// back for it there. Until it does the engine is alone.
+    pub fn handed(mut self) -> Keeper {
+        if self.by.take().is_some() {
+            self.alone = Some(Alone::new(Instant::now()));
+        }
+        self
     }
 
     /// Whether an engine that is alone is to end. Asked on every turn of the
@@ -182,6 +184,16 @@ impl Keeper {
             return false;
         }
         alone.looked = Some(at);
+        // An app that is there still reads what the engine says itself.
+        #[cfg(target_os = "linux")]
+        if (self.pulse.as_ref()).is_none_or(|pulse| !runs(pulse.app.load(Ordering::Relaxed))) {
+            for mut said in self.said.drain(..) {
+                // Read from now on, or the pipe fills and the next word waits.
+                let _ = std::thread::Builder::new()
+                    .name("oj-said".into())
+                    .spawn(move || std::io::copy(&mut said, &mut std::io::sink()));
+            }
+        }
         #[cfg(target_os = "linux")]
         if alone.notice.is_none() && at - alone.since >= NEWS_AFTER {
             alone.notice = Some(Notice::show(self.stop.clone()));

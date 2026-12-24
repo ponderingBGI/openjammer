@@ -69,6 +69,8 @@
 //! device: the engine runs ahead of it by the latency asked for. Without
 //! one, it keeps time with the computer's clock and its sound is let go.
 
+mod next;
+
 use crate::card_watch::{Losses, Watch};
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
@@ -659,6 +661,11 @@ enum Said {
     Taken(String, usize, Result<([u8; 32], f64), String>),
     /// What a render on a thread of its own did: which render, and what.
     Render(u64, Box<RenderNews>),
+    /// The patch that comes after this one is ready, or cannot be played:
+    /// which one that was made ready, and why not.
+    Next(u64, Result<next::Ready, Vec<String>>),
+    /// This patch comes after another now, and has what is the card's.
+    Go(Box<next::Handed>),
 }
 
 /// What a render a client asked for has to say, from its thread.
@@ -1050,6 +1057,19 @@ struct Client {
 
 struct Service {
     path: PathBuf,
+    /// Where it was told to listen, over TCP and for pages.
+    doors: [Option<String>; 2],
+    /// The threads that serve other patches of this engine.
+    threads: next::Threads,
+    /// Makes the sound, while this patch has the card.
+    playing: Option<Playing>,
+    /// Another patch plays, and this one is ready to come after it.
+    wings: Option<next::Wings>,
+    /// The patch that comes after this one, how many were made ready, and
+    /// the one that came, with its door: this one only rings out then.
+    next: Option<next::Next>,
+    nexts: u64,
+    went_to: Option<(PathBuf, String)>,
     /// The text of the patch file as this service last read or wrote it.
     text: Arc<Mutex<String>>,
     /// How many saves of the patch file the watcher has read into the known
@@ -1503,7 +1523,29 @@ pub fn serve(
     options: &Options,
     ready: &mut dyn FnMut(&str, Option<&str>),
 ) -> Result<(), Vec<String>> {
+    let threads = next::Threads::default();
+    let first = serve_one(options, ready, None, &threads);
+    // A set goes on from patch to patch, each served by a thread of its own.
+    next::wait_for(&threads, first)
+}
+
+fn served_already(path: &Path) -> String {
+    format!(
+        "{}: an engine is already serving this patch",
+        path.display()
+    )
+}
+
+/// Serve one patch. In the `wings` it is made ready while another plays, and
+/// has the sound card once it is told to go on.
+fn serve_one(
+    options: &Options,
+    ready: &mut dyn FnMut(&str, Option<&str>),
+    wings: Option<next::Wings>,
+    threads: &next::Threads,
+) -> Result<(), Vec<String>> {
     let path = &options.patch;
+    let turn = wings.as_ref().map(|wings| wings.turn(path)).transpose()?;
     let text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let loaded = crate::parse(path, &text, &options.kinds)?;
@@ -1607,14 +1649,13 @@ pub fn serve(
     // One engine serves a patch: the turn is held before its journal is
     // read, so that no other engine takes a take still being recorded for
     // one that was killed.
-    let serving = match crate::try_serve(path) {
+    let turn = match turn {
+        Some(turn) => Ok(Some(turn)),
+        None => crate::try_serve(path),
+    };
+    let serving = match turn {
         Ok(Some(turn)) => turn,
-        Ok(None) => {
-            return Err(vec![format!(
-                "{}: an engine is already serving this patch",
-                path.display()
-            )])
-        }
+        Ok(None) => return Err(vec![served_already(path)]),
         Err(e) => return Err(vec![format!("{}.serving: {e}", path.display())]),
     };
     // A take that was being recorded when the engine was killed goes into
@@ -1723,25 +1764,13 @@ pub fn serve(
         running: specs.clone(),
         specs,
         looker: player.sandbox.looker.clone(),
-        stage: Hold::new(Stage {
+        stage: Hold::new(Stage::new(
             player,
             sound,
             input,
-            sides: crate::side::Sides::new(sample_rate),
-            midi: None,
-            link: None,
-            clock: Default::default(),
-            rate: sample_rate,
-            started: Instant::now(),
-            dropped: 0,
-            taken: Vec::new(),
-            played: None,
-            hears: false,
-            said: Vec::new(),
-            heard_midi: Vec::new(),
-            printed: Vec::new(),
-            first: false,
-        }),
+            sample_rate,
+            wings.is_some(),
+        )),
         clients: HashMap::new(),
         shown: HashMap::new(),
         editing: HashMap::new(),
@@ -1826,9 +1855,18 @@ pub fn serve(
         taking: Default::default(),
         renders: 0,
         rendered: Default::default(),
+        doors: [options.tcp.clone(), options.ws.clone()],
+        threads: threads.clone(),
+        playing: None,
+        wings,
+        next: None,
+        nexts: 0,
+        went_to: None,
         _serving: serving,
     };
-    service.want_midi();
+    if service.wings.is_none() {
+        service.want_midi();
+    }
     if let Some(chosen) = chosen {
         service.look_for(Arc::new(chosen));
     }
@@ -1840,25 +1878,27 @@ pub fn serve(
     for (node, device) in read_routes(path) {
         service.stage.sides.set(&node, Some(device));
     }
-    if service.stage.sides.in_use() {
-        service.follow_main();
-    }
-    sound::start_as_tests_ask();
-    // After an engine that ended without a word the song goes on where it
-    // would be now, from the first block on.
-    let transports = &mut service.stage.player.sandbox.transports;
-    service.left_off = crate::left_off::go_on(path, transports);
-    // The ring is filled before the device starts, so that it starts with
-    // sound and not with an underrun.
-    service.stage.fill();
-    first::start();
-    let playing = match service.stage.sound.is_some() {
-        true => {
-            service.stage.leave();
-            Some(Playing::start(service.stage.other()).map_err(|e| vec![e])?)
+    if service.wings.is_some() {
+        crate::left_off::forget(path);
+    } else {
+        if service.stage.sides.in_use() {
+            service.follow_main();
         }
-        false => None,
-    };
+        sound::start_as_tests_ask();
+        // After an engine that ended without a word the song goes on where it
+        // would be now, from the first block on.
+        let transports = &mut service.stage.player.sandbox.transports;
+        service.left_off = crate::left_off::go_on(path, transports);
+        // The ring is filled before the device starts, so that it starts with
+        // sound and not with an underrun.
+        service.stage.fill();
+        first::start();
+    }
+    if service.stage.sound.is_some() {
+        service.stage.leave();
+        let playing = Playing::start(service.stage.other()).map_err(|e| vec![e])?;
+        service.playing = Some(playing);
+    }
     // The input starts once that fill is made, just before the device
     // starts. The fill is made at once, far faster than any input takes,
     // so one started earlier would be read dry by it, a block short at
@@ -1899,13 +1939,28 @@ pub fn serve(
     let plays = service.stage.sound.is_some().then(|| service.audio_line());
     service.stage.started = Instant::now();
     service.stage.leave();
-    ready(&at.display().to_string(), plays.as_deref());
+    let door = at.display().to_string();
+    match &service.wings {
+        Some(wings) => wings.is_ready(service.stage.other(), service.said.clone(), door),
+        None => ready(&door, plays.as_deref()),
+    }
     service.run(&rx);
+    // What was to come after it does not, unless it just did.
+    if service.stage.gone {
+        service.went_on();
+    }
+    service.stage.going = None;
+    service.next = None;
     // From here on the service makes what blocks are left itself.
     service.stage.leave();
-    if let Some(playing) = playing {
+    if let Some(playing) = service.playing.take() {
         playing.stop();
     }
+    // Nor does the patch before ring on, or this one behind the next.
+    let tails = [service.stage.tail.take(), service.stage.spent.take()];
+    service.stage.over = true;
+    service.stage.leave();
+    tails.into_iter().flatten().for_each(|mut tail| tail.end());
     service.save_last();
     service.left_off.ended(path, &mut service.journal);
     // What a person was doing in a plugin's window ends here, and what the
@@ -3888,11 +3943,21 @@ impl Service {
                 self.stage.catch_up();
             }
             self.stage.hears = self.clients.values().any(|c| c.hears);
+            if self.stage.gone {
+                self.went_on();
+            }
+            // One that has rung out behind the next patch is done, and so is
+            // one that was made ready for nothing.
+            if self.stage.over || self.wings.as_ref().is_some_and(next::Wings::off) {
+                self.stop = true;
+            }
+            let spent = self.stage.spent.take();
             let printed = std::mem::take(&mut self.stage.printed);
             let said = std::mem::take(&mut self.stage.said);
             let heard = std::mem::take(&mut self.stage.heard_midi);
             let faults = std::mem::take(&mut self.stage.player.sandbox.faults);
             self.stage.leave();
+            drop(spent);
             for line in said {
                 self.tell_all(&line);
             }
@@ -3975,8 +4040,11 @@ impl Service {
             let mut lines = transports.news(due);
             let problems = std::mem::take(&mut transports.problems);
             let moved = !lines.is_empty();
-            self.left_off
-                .keep(&self.path, transports, &mut self.journal, moved);
+            // Where the song that is heard is, and no other.
+            if !self.stage.waits {
+                let transports = &self.stage.player.sandbox.transports;
+                (self.left_off).keep(&self.path, transports, &mut self.journal, moved);
+            }
             lines.extend(problems.iter().map(|p| format!("problem {p}")));
             for line in lines {
                 self.tell_all(&line);
@@ -5232,6 +5300,8 @@ impl Service {
                 _ => self.line(client, &line, at),
             },
             Said::Back(looked) => self.chosen_back(&looked),
+            Said::Next(number, ready) => self.next_is(number, ready),
+            Said::Go(handed) => self.comes_on(*handed),
             Said::Listed(id, listed) => {
                 if self.discovering == Some(id) {
                     self.discovering = None;
@@ -6459,6 +6529,10 @@ impl Service {
         }
         if rate_changes {
             self.stage.rate = format.rate;
+            // The patch before cannot ring on at another rate.
+            if let Some(mut tail) = self.stage.tail.take() {
+                tail.end();
+            }
             self.stage.player.set_sample_rate(format.rate);
             self.stage.player.sandbox.recorders.set_rate(format.rate);
         }
@@ -7058,6 +7132,7 @@ impl Service {
                 Ok(Vec::new())
             }
             ["go"] => self.go(client).map(|()| Vec::new()),
+            ["next", ask @ ..] => self.next(ask, rest_of(line, 1)),
             ["learn", node] => match self.stage.player.sandbox.plugins.plugin_of(node) {
                 Some(_) => {
                     self.learning.insert(node.to_string());

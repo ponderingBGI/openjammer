@@ -1161,6 +1161,13 @@ impl Transports {
         found.ask(command)
     }
 
+    /// Ask every transport for the same.
+    pub fn ask_all(&mut self, command: Command) {
+        for transport in self.nodes.values_mut() {
+            let _ = transport.ask(command);
+        }
+    }
+
     /// Play a transport's song once, from the next block on, as a render of
     /// the song does: the loop, the count-in and the click a person
     /// practises with are no part of the song. It pauses on the beat `end`,

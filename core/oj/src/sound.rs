@@ -1482,6 +1482,11 @@ impl Sound {
         self.push_all(from, channels, frames, std::iter::empty());
     }
 
+    /// Frames the card was given so far.
+    pub fn pushed(&self) -> u64 {
+        self.pushed
+    }
+
     /// The next block comes from another engine than the last: what is heard
     /// goes over from one into the other without a click.
     pub fn swapped(&mut self) {

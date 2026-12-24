@@ -835,6 +835,13 @@ impl Inbox {
         }
     }
 
+    /// Whether a key or the pedal is down anywhere.
+    pub fn any_held(&self) -> bool {
+        (self.held.values()).any(|held| {
+            held.pedal.is_some() || !held.carry.is_empty() || held.keys.iter().any(|k| *k != 0)
+        })
+    }
+
     /// Put a note in line for the frame it is due at, which was asked for.
     /// Refused when too many are waiting already.
     pub fn put(&mut self, frame: u64, to: To, play: Play) -> Result<(), String> {

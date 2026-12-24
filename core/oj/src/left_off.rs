@@ -118,6 +118,12 @@ fn read(text: &str) -> Option<Said<'_>> {
     ))
 }
 
+/// A patch that is made ready to come after another starts at its beginning,
+/// wherever an engine that crashed left it.
+pub fn forget(patch: &Path) {
+    let _ = std::fs::remove_file(file(patch));
+}
+
 /// Have the transports go on as an engine that ended without a word left
 /// them. Asked just before the first block is made.
 pub fn go_on(patch: &Path, transports: &mut Transports) -> LeftOff {

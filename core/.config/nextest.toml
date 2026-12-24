@@ -9,6 +9,16 @@ alone = { max-threads = 1 }
 # that is not in this list.
 [[profile.default.overrides]]
 filter = '''
+binary(next) & (
+    test(=a_held_key_rings_on_into_the_next_patch_and_new_keys_play_there)
+    | test(=the_next_song_starts_on_the_beat_it_is_due_at)
+)
+'''
+test-group = "alone"
+threads-required = "num-test-threads"
+
+[[profile.default.overrides]]
+filter = '''
 binary(notes) & (
     test(=a_burst_of_a_thousand_notes_is_all_taken_without_an_underrun)
     | test(=a_device_pulled_out_with_a_key_down_lets_it_go)
