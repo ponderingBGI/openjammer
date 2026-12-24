@@ -9,11 +9,11 @@ pub struct State {
 const GLIDE: f32 = 0.01;
 
 pub fn process(state: &mut State, p: &Ports) {
-    if state.started == 0 {
-        // Until it was there, the sound went through.
-        (state.level, state.started) = (1.0, 1);
-    }
     let on = p.value(IN_ON);
+    if state.started == 0 {
+        let was = p.value(IN_WAS);
+        (state.level, state.started) = (if was < 0.0 { on } else { was }, 1);
+    }
     let pace = 1.0 / (GLIDE * p.sample_rate).max(1.0);
     let from = state.level;
     for channel in 0..p.channels(IN_AUDIO) {

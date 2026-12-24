@@ -27,6 +27,16 @@ pub(crate) struct Moved {
     pub(crate) out: String,
 }
 
+/// The place among the inputs of [`SWITCH`] of the one that says how far it was
+/// on before it began.
+pub(crate) const WAS: usize = 2;
+
+/// The effect that the node `node` of the kind `kind` stands before, if it is
+/// a switch that a patch got.
+pub(crate) fn before<'a>(node: &'a str, kind: &str) -> Option<&'a str> {
+    node.strip_suffix("/~on").filter(|_| kind == SWITCH)
+}
+
 /// The input that says whether the effect `node` is on.
 pub(crate) fn on(node: &str) -> PortRef {
     port(node, "/~on", ON)

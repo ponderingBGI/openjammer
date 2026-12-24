@@ -955,11 +955,11 @@ fn an_effect_is_taken_out_and_put_back_without_a_click_and_rings_out() {
     let dry = scratch.render(dry, "0.5");
     let fx = "audio.filter cutoff=200";
     let wet = scratch.render(&patch(fx, ""), "0.5");
-    // On it is the effect, to the bit; off it is the sound as it came, once
-    // it is over there.
+    // On it is the effect, to the bit; off it is the sound as it came, from
+    // the first frame on: nothing of it goes into the effect.
     assert!(scratch.render(&patch(&format!("{fx} on=1"), ""), "0.5") == wet);
     let off = scratch.render(&patch(&format!("{fx} on=0"), ""), "0.5");
-    assert!(off[4_800..] == dry[4_800..]);
+    assert!(off == dry);
     // Taken out and put back by a wire, as a pad or a clip does.
     let step = "node step test.step low=1 high=0 at=0.25\nwire step.value -> fx.on\n";
     let turned = scratch.render(&patch(fx, step), "0.5");
