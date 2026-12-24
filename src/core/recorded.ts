@@ -203,7 +203,7 @@ const WORDS: ReadonlyMap<string, readonly string[]> = (() => {
 export const wordsOf = ({ name }: Choice): readonly string[] => WORDS.get(name) ?? [];
 
 /** A choice as the patch writes the kind of a node and what is set on it. */
-export const written = ({ kind, sets }: Choice): string => [kind, ...Object.entries(sets).map(([port, value]) => `${port}=${value}`)].join(' ');
+export const written = ({ kind, sets }: Pick<Choice, 'kind' | 'sets'>): string => [kind, ...Object.entries(sets).map(([port, value]) => `${port}=${value}`)].join(' ');
 
 /**
  * A choice that plays these keys: moved by the octaves that bring the most of

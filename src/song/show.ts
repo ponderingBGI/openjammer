@@ -14,6 +14,7 @@ import { create } from 'zustand';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useHistoryStore } from '../store/historyStore';
 import { outputStageRefs } from './automation';
+import { ticksPerMsAt } from './tempoMap';
 import { DEFAULT_PPQ } from './time';
 import { onTurn } from './turns';
 import type { Arrangement, AutomationPoint, Location } from './types';
@@ -87,7 +88,7 @@ export function followShow(): () => void {
     let settled = seen;
     let { cursor, entries } = useHistoryStore.getState();
 
-    const ticks = (ms: number, { ppq = DEFAULT_PPQ, tempoBpm }: Arrangement) => (ms * ppq * tempoBpm) / 60_000;
+    const ticks = (ms: number, song: Arrangement) => ms * ticksPerMsAt(song, useArrangementStore.getState().currentTick());
     /** Where the song is in the loop. */
     const here = () => Math.max(0, Math.min(of!.endTick - of!.startTick - 1, Math.round(useArrangementStore.getState().currentTick() - of!.startTick)));
 

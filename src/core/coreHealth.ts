@@ -13,7 +13,7 @@
 
 import { classifyLatency, type LatencyClassification } from './latency';
 import { detectLowLatencyDevice } from '../utils/audioDeviceDetection';
-import { PROTOCOL_VERSION, type CoreSession, type CoreStatus } from './CoreSession';
+import { type CoreSession, type CoreStatus } from './CoreSession';
 import { inWebCore } from './coreSwitch';
 import { describeLosses, formatRate, parseAudioLine, parseInputLine, type CoreAudio, type CoreInput, type CorePlugin } from './coreLive';
 import type { DesktopEngineStatus } from './desktopEngine';
@@ -321,16 +321,4 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
         };
     })();
     return { verdict, rows };
-}
-
-/** What About says of the engine on the core. */
-export function coreAboutLines(facts: Pick<CoreFacts, 'status' | 'kinds' | 'engine'>): { engine: string; kinds: string | null } {
-    const state = facts.status === 'live' ? 'connected' : 'not connected';
-    const safe = inSafeMode(facts.engine) ? ', Safe Mode' : '';
-    const kinds = facts.kinds
-        ? `${facts.kinds.shipped} shipped, ${facts.kinds.plugins} ${facts.kinds.plugins === 1 ? 'plugin' : 'plugins'}, ${facts.kinds.other} of your own`
-        : null;
-    // The engine in a page runs in this tab, not as a program of its own.
-    const where = inWebCore() ? 'Core in this page' : 'Core';
-    return { engine: `${where}, protocol ${PROTOCOL_VERSION}, ${state}${safe}`, kinds };
 }

@@ -370,6 +370,35 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 }
 .arrangement-track__header.is-blank { cursor: pointer; }
 
+/* The lane there is not yet: only where a hand is, or the keys. */
+.arrangement-next-lane {
+    position: absolute;
+    right: 0;
+    left: 0;
+    border-bottom: 1px solid var(--timeline-lane-divider);
+    background: color-mix(in oklab, var(--timeline-lane-bg) 70%, transparent);
+    opacity: 0;
+    transition: opacity var(--motion-fast);
+}
+.arrangement-next-lane:is(:hover, :focus-within) { opacity: 1; }
+.arrangement-next-lane__add {
+    position: sticky;
+    left: 0;
+    display: grid;
+    place-items: center;
+    width: var(--arrangement-header-width, 148px);
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-right: 1px solid var(--border-subtle);
+    background: var(--timeline-chrome-bg);
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.arrangement-next-lane__add:hover { color: var(--text-primary); }
+.arrangement-next-lane__add svg { transition: scale var(--motion-spring); }
+.arrangement-next-lane__add:hover svg { scale: 1.25; }
+
 /*
  * The track's colour reaches as far as the track is loud, and its edge has a
  * handle when the hand comes; what plays runs along its foot, and touches the

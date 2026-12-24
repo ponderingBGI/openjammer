@@ -30,6 +30,8 @@ const OUT_OF_LINE = 120;
 /** Room left between two cards. */
 export const BESIDE = 24;
 export const BELOW = 32;
+/** Room between two cards that a cable joins, or two columns of them. */
+export const JOINED = 70;
 /** So much less room is enough where a card stands in line with others: cards of one row are not all of one height. */
 const LEEWAY = 8;
 
@@ -59,13 +61,47 @@ export function freePlace(at: Position, size: CardSize, taken: readonly CardBox[
 }
 
 /** Whether a card is in sight, all of it. */
-export const inSight = (view: SpawnBounds, { x, y, width, height }: CardBox): boolean => x >= view.left && y >= view.top && x + width <= view.right && y + height <= view.bottom;
+const inSight = (view: SpawnBounds, { x, y, width, height }: CardBox): boolean => x >= view.left && y >= view.top && x + width <= view.right && y + height <= view.bottom;
 
 /** From how much further away these are seen together: 1 where there is room for all of them now. */
 export function stepsBack(view: SpawnBounds, cards: readonly CardBox[]): number {
     const wide = Math.max(...cards.map(({ x, width }) => x + width)) - Math.min(...cards.map(({ x }) => x)) + 2 * EDGE;
     const high = Math.max(...cards.map(({ y, height }) => y + height)) - Math.min(...cards.map(({ y }) => y)) + 2 * EDGE;
     return Math.max(1, wide / (view.right - view.left), high / (view.bottom - view.top));
+}
+
+/** Cards moved right or down by `far`, and with them whatever they would then lie on. */
+export function push(boxes: ReadonlyMap<string, CardBox>, first: readonly string[], way: 'x' | 'y', far: number): Map<string, CardBox> {
+    const moved = new Map<string, CardBox>();
+    if (far <= 0) return moved;
+    const next = [...first];
+    for (let id = next.pop(); id !== undefined; id = next.pop()) {
+        if (moved.has(id)) continue;
+        const was = boxes.get(id)!;
+        const box = { ...was, [way]: was[way] + far };
+        moved.set(id, box);
+        for (const [other, one] of boxes) if (one[way] >= was[way] && overlap(one, box)) next.push(other);
+    }
+    return moved;
+}
+
+export const overlap = (a: CardBox, b: CardBox) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/**
+ * Rather than stand at `under`, at the end of a column seen from far away, a new
+ * card begins another column where what it feeds (`fed`) stands, and that moves
+ * on by its width: null where that shows the canvas no nearer.
+ */
+export function nextColumn(boxes: ReadonlyMap<string, CardBox>, fed: readonly string[], under: CardBox, view: SpawnBounds, kept: readonly CardBox[] = []): { at: Position; moved: Map<string, CardBox> } | null {
+    if (!fed.length || inSight(view, under)) return null;
+    const { left, top, right, bottom } = view;
+    const goes = fed.map((id) => boxes.get(id)!);
+    const seen = [...boxes.keys()].filter((id) => overlap(boxes.get(id)!, { x: left, y: top, width: right - left, height: bottom - top }));
+    const moved = push(boxes, fed, 'x', under.width + JOINED);
+    const now = (id: string) => moved.get(id) ?? boxes.get(id)!;
+    const at = freePlace({ x: Math.min(...goes.map(({ x }) => x)), y: Math.min(...goes.map(({ y }) => y)) }, under, [...[...boxes.keys()].map(now), ...kept]);
+    const nearer = stepsBack(view, [...seen.map(now), { ...under, ...at }]) < stepsBack(view, [...seen.map((id) => boxes.get(id)!), under]) - 0.01;
+    return nearer ? { at, moved } : null;
 }
 
 const steps = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / SEARCH_STEP) + 1 }, (_, i) => from + i * SEARCH_STEP);

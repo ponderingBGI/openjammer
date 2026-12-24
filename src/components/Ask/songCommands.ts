@@ -12,9 +12,10 @@ import { goTo, plainName, sectionNamed, stayHere, staying } from '../../song/goT
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
+import { slowedAtEnd, steady, tempoFrom } from '../../song/tempoChanges';
 import { barToTick, tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
-import { songClock, useArrangementStore } from '../../store/arrangementStore';
+import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import type { Action } from '../../store/commandRegistry';
 import { useEditingContextStore } from '../../store/editingContextStore';
@@ -46,7 +47,7 @@ const justPlayed = () => !chosenInSong() && shownNotes().length > 0;
 const hasNotes = () => notesChosen() || notesToQuantize().length > 0 || justPlayed();
 /** The tempos that can be said, in beats a minute. */
 const [SLOWEST, FASTEST] = [20, 300];
-const bpm = () => song().arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120;
+const bpm = () => tempoNow() ?? 120;
 const tempo = (bpm?: number) => window.dispatchEvent(new CustomEvent('openjammer:tempo', { detail: bpm }));
 
 /** Put the playhead at the beginning of `bar`: the first is 1. */
@@ -130,13 +131,18 @@ export function songCommands(): Action[] {
             enabled: () => song().arrangement?.locations?.some(({ kind }) => kind === 'section') ?? false,
         }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up', 'play slower', 'play faster'] }),
+        command('song.slow-end', 'Slow down at the end', () => {
+            const slowed = slowedAtEnd(song().arrangement!);
+            if (slowed) song().apply(slowed);
+        }, { aka: ['ritardando', 'rit', 'slow the end down', 'slow down to the end', 'slower at the end', 'slow ending'], enabled: () => song().arrangement?.tracks.some(({ clips }) => clips.length) ?? false }),
+        command('song.steady', 'One tempo all through', () => song().apply(steady(song().arrangement!)), { aka: ['steady tempo', 'same tempo', 'no tempo changes', 'one tempo', 'keep the tempo'], enabled: () => song().arrangement?.tempos !== undefined }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
         ...[1, 2, 4, 8].map((bars) => command(`heard.bars${bars}`, bars === 1 ? 'Keep the last bar' : `Keep the last ${bars} bars`, () => void coreParts()?.keepLast(bars), { aka: [`loop ${bars === 1 ? 'that bar' : `the last ${bars} bars`}`], keywords: ['loop', 'heard', 'resample', 'skip back'] })),
         ...([['half', 'Half time', 0.5], ['double', 'Double time', 2]] as const).map(([id, title, by]) =>
             command(`transport.${id}-time`, title, () => tempo(bpm() * by), { enabled: () => bpm() * by >= SLOWEST && bpm() * by <= FASTEST })),
         // A track is what something plays: which is asked for next.
-        command('song.track', 'New track', () => openAsk(), { aka: ['track', 'add track', 'add a track', 'another track', 'new instrument', 'add instrument', 'add an instrument'] }),
+        command('song.track', 'New track', () => openAsk({ track: true }), { aka: ['track', 'add track', 'add a track', 'another track', 'new instrument', 'add instrument', 'add an instrument'] }),
         command('song.marker', 'Add marker', () => {
             const { arrangement, currentTick, mintId, apply } = song();
             apply(addMarker(arrangement ?? beginSong(), currentTick(), mintId).verbs);
@@ -246,7 +252,23 @@ export function timeSaid(words: string): Action | undefined {
     if (Number(beats) > 0 && Number(beats) <= 32) return { ...meter(Number(beats), Number(unit)), aka: [said] };
     const bar = Number(/^(?:(?:go to |jump to |from )?(?:bar|measure)) (\d{1,4})$/.exec(said)?.[1]);
     if (bar > 0) return command('transport.bar-said', `Go to bar ${bar}`, () => goToBar(bar), { aka: [said] });
+    // "90 bpm from here", "tempo 90 from bar 9": the song changes it there.
+    const [, told, place, at] = /^(.+?) (?:from |at )?(here|(?:from |at )bar (\d{1,4})|now on)$/.exec(said) ?? [];
+    const there = place && song().arrangement ? bpmSaid(told!) : undefined;
+    if (there) {
+        const bar = Number(at ?? barNow());
+        return command('song.tempo-from', `Tempo ${there} from bar ${bar}`, () => {
+            const { arrangement, apply } = song();
+            if (arrangement) apply(tempoFrom(arrangement, barToTick(timebase(arrangement), bar), there));
+        }, { aka: [said] });
+    }
+    const bpm = bpmSaid(said);
+    return bpm ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+}
+
+/** The tempo that "90 bpm" or "set the tempo to 90" says. */
+function bpmSaid(said: string): number | undefined {
     const [, after, before] = /^(?:(?:set )?(?:the )?(?:tempo|bpm)(?: to)? (\d{2,3})(?: bpm)?|(\d{2,3}) ?bpm)$/.exec(said) ?? [];
     const bpm = Number(after ?? before);
-    return bpm >= SLOWEST && bpm <= FASTEST ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+    return bpm >= SLOWEST && bpm <= FASTEST ? bpm : undefined;
 }

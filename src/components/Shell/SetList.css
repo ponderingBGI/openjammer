@@ -1,6 +1,6 @@
 /* The set in the top bar: the song that plays, the next one, and their order. */
 
-.oj-set {
+.oj-setlist {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -11,13 +11,13 @@
 
 /* A project by itself is named when a hand comes near; a set is always in sight. */
 @media (hover: hover) {
-    .oj-topbar__cluster--left:not(:hover, :focus-within, :has([aria-expanded="true"])) .oj-set:not(.has-songs, :has(.oj-set__next)) {
+    .oj-topbar__cluster--left:not(:hover, :focus-within, :has([aria-expanded="true"])) .oj-setlist:not(.has-songs, :has(.oj-setlist__next)) {
         opacity: 0;
     }
 }
 
-.oj-set__name,
-.oj-set__next {
+.oj-setlist__name,
+.oj-setlist__next {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -34,31 +34,31 @@
     transition: background var(--motion-fast), opacity var(--motion-fast), transform var(--motion-spring);
 }
 
-.oj-set__name:hover,
-.oj-set__next:hover { background: var(--bg-tertiary); }
-.oj-set__name:active,
-.oj-set__next:active { transform: scale(var(--press-scale-btn)); }
-.oj-set__name:focus-visible,
-.oj-set__next:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.oj-setlist__name:hover,
+.oj-setlist__next:hover { background: var(--bg-tertiary); }
+.oj-setlist__name:active,
+.oj-setlist__next:active { transform: scale(var(--press-scale-btn)); }
+.oj-setlist__name:focus-visible,
+.oj-setlist__next:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-.oj-set__title {
+.oj-setlist__title {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.oj-set__next { color: var(--text-secondary); font-weight: 500; }
-.oj-set__next.is-ready,
-.oj-set__next.is-waits,
-.oj-set__next.is-pressed { color: var(--text-primary); }
-.oj-set__next.is-failed { background: color-mix(in oklab, var(--accent-warning) 20%, transparent); color: var(--warning-ink); }
-.oj-set__next.is-waits,
-.oj-set__next.is-pressed { background: var(--bg-tertiary); }
-.oj-set__next > * { position: relative; }
-.oj-set__next svg { flex: none; }
+.oj-setlist__next { color: var(--text-secondary); font-weight: 500; }
+.oj-setlist__next.is-ready,
+.oj-setlist__next.is-waits,
+.oj-setlist__next.is-pressed { color: var(--text-primary); }
+.oj-setlist__next.is-failed { background: color-mix(in oklab, var(--accent-warning) 20%, transparent); color: var(--warning-ink); }
+.oj-setlist__next.is-waits,
+.oj-setlist__next.is-pressed { background: var(--bg-tertiary); }
+.oj-setlist__next > * { position: relative; }
+.oj-setlist__next svg { flex: none; }
 
 /* It fills up until its line, where the song begins. */
-.oj-set__next.is-waits::before {
+.oj-setlist__next.is-waits::before {
     content: '';
     position: absolute;
     inset: 0;
@@ -70,7 +70,7 @@
     from { transform: scaleX(0); }
 }
 
-.oj-set__panel {
+.oj-setlist__panel {
     position: absolute;
     top: calc(100% + var(--space-sm));
     left: 0;
@@ -82,19 +82,19 @@
     color: var(--text-primary);
 }
 
-.oj-set__songs { gap: 2px; overflow: visible; }
-.oj-set__songs .oj-list-row { touch-action: none; }
-.oj-set__songs .oj-list-row.is-carried { background: var(--bg-tertiary); cursor: grabbing; }
-.oj-set__songs .oj-list-row__actions { transition: opacity var(--motion-fast); }
+.oj-setlist__songs { gap: 2px; overflow: visible; }
+.oj-setlist__songs .oj-list-row { touch-action: none; }
+.oj-setlist__songs .oj-list-row.is-carried { background: var(--bg-tertiary); cursor: grabbing; }
+.oj-setlist__songs .oj-list-row__actions { transition: opacity var(--motion-fast); }
 @media (hover: hover) {
-    .oj-set__songs .oj-list-row:not(:hover, :focus-within) .oj-list-row__actions { opacity: 0; }
+    .oj-setlist__songs .oj-list-row:not(:hover, :focus-within) .oj-list-row__actions { opacity: 0; }
 }
 
-.oj-set__others { gap: 2px; overflow: visible; }
-.oj-set__songs + .oj-set__others {
+.oj-setlist__others { gap: 2px; overflow: visible; }
+.oj-setlist__songs + .oj-setlist__others {
     margin-top: var(--space-xs);
     padding-top: var(--space-xs);
     border-top: 1px solid var(--border-subtle);
 }
-.oj-set__others .oj-list-row { color: var(--text-secondary); }
-.oj-set__others .oj-list-row:hover { color: var(--text-primary); }
+.oj-setlist__others .oj-list-row { color: var(--text-secondary); }
+.oj-setlist__others .oj-list-row:hover { color: var(--text-primary); }

@@ -113,7 +113,7 @@ seen from its first bar to its last. Each part becomes a track of its own, calle
 it, with an instrument of that name made for it on the canvas: the recorded instrument nearest to the one the file asks
 for (`src/core/recorded.ts`), by the octaves that bring its notes where that has a sound, a synth
 for a lead or a pad, and the drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
-that instrument. The file's tempo and meter are taken by a song that has no clips yet; any other
+that instrument. The file's tempo, with every change of it, and its first meter are taken by a song that has no clips yet; any other
 song keeps its own. All of it is one step of undo, and the instruments made for it go and come
 back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
 in `src/core/coreSong.ts`). Each part is as loud beside the others, and as far to a side, as the file
@@ -126,10 +126,10 @@ save, is let go like a MIDI file: on the canvas or on the timeline. Its tracks c
 are in, with their names, colours, levels and pan, the lines that move those, their clips with loops,
 fades and levels, their notes, their sounds and the marks. A track of notes is played by the instrument
 its name says (`playsOld` in `src/core/recorded.ts`), and by a piano when it says none. In a song with no
-clip yet it begins at the first bar, at its own tempo and meter; in any other it goes where it was let go,
+clip yet it begins at the first bar, at its own tempo, with every change of it, and its own meter; in any other it goes where it was let go,
 the notes on that song's beat and the sounds at their own speed. All of it is one step of undo.
 What stays behind is said on the timeline: a sound that was stretched there plays at its own speed,
-a tempo that changes keeps its first value, and a sound that is not in the file is missing. Plugins,
+and a sound that is not in the file is missing. Plugins,
 sends, the clip launcher and tracks with nothing on them are left out. Pro Tools and Ableton Live
 do not write this format: bring their songs as one sound file per track and a MIDI file.
 
@@ -429,6 +429,27 @@ order: a clip is cut where a piece ends, a line has in each piece the values it 
 from one to the next. A section that ended where the next began is as long as it was, whatever
 stands behind it now. A loop that lay on the section goes along, one round several of them stays.
 What plays goes on in the music it was in. The assistant has `moveTime` and `addSection`.
+
+## A song that changes its tempo
+
+The song keeps a list of tempos (`tempos` in `src/song/types.ts`), each held up to the next or, with
+`glide`, on its way there. A song of one tempo has no list, and is what it was before there was one.
+`src/song/tempoMap.ts` is the one place that turns beats into time by it, as the engine does. In the
+patch the list is the `map` of the song's transport, so it is saved, undone and shared like the tempo
+(`src/core/coreSong.ts`); a map somebody wrote by hand that says more than a song keeps is left alone.
+
+**One says it**: "slow down at the end" (the last two bars, to seven tenths), "90 bpm from here",
+"tempo 100 from bar 5", "one tempo all through" (`src/song/tempoChanges.ts`). The pill shows the tempo
+at the playhead, and one set there makes the whole song as much faster or slower. Room made in the
+song, or taken out, takes the tempos along.
+
+**One sees it** as a thin line behind the bar numbers (`TempoLine.tsx`), high where the song is fast. Its
+points come up with the hand on the ruler and are pulled up, down and along. One pulled level with
+those beside it is gone, and with the last of them so is the line. Where a tempo played by hand has
+hundreds of them, those there is room for show.
+
+The song's sounds keep their speed; its notes, automation and loop follow the beat. While other
+programs or a machine lead, theirs is the tempo, and the song's comes back after them.
 
 ## A loop played like a show
 
@@ -808,6 +829,13 @@ the keyboard mean what shows that it is chosen.
 
 ### Track headers, lanes and time
 
+**The place under the last lane** is bare until a hand comes there. Then the next lane shows with a plus at
+its front (`NextLane.tsx`). The plus, a double click or the right button anywhere below the lanes, and
+"new track" open the shelf with what can play on a track. What is taken from it comes as one step of undo:
+its card, its cables, and its lane, which is chosen, so the keyboard plays it. The lane the empty timeline
+showed stays above it (`addTrack` in `src/song/beginSong.ts`). An instrument that came with its track goes
+with it. A microphone's card is a step of its own.
+
 Track names edit inline (Enter/changed blur commits, Escape restores), tracks
 reorder with `moveTrack`, the header colour input emits `setTrackColor`, lane height clamps
 to 28–480 px (Alt applies the drag to every lane; double-click restores the default 72 px),
@@ -830,7 +858,7 @@ player types `+`) does not match `=` and does nothing.
 starts below zero, so `O` with the playhead at 1.1 no longer emits an invalid location verb.
 Two documented deviations from the interaction spec: spec §4.2 assigns `M` to the mixer, which is
 gone, and the code binds `M` to the metronome; and spec §4.3 assigns `K` to Velocity while both surfaces bind `K` to the knife.
-Catalogue-backed actions are rebindable in Settings; the newer binding-set-local actions
+Catalogue-backed actions are rebindable in the settings; the newer binding-set-local actions
 use their documented defaults but are not yet listed in Settings. Follow-playhead defaults on in page
 mode: crossing the rightmost 15% jumps to one-sixth from the left. Manual scroll, zoom, or
 field interaction disarms it; play from stopped or F re-arms it. Reduced motion never stops

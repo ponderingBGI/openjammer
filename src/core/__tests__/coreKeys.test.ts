@@ -170,10 +170,12 @@ describe('the keys of the computer', () => {
             expect(after('KeyZ', { ctrlKey: true })).toBe(1);
             expect(after('KeyD')).toBe(1);
             expect(after('Digit3')).toBe(1);
-            expect(after('KeyA')).toBe(1);
-            expect(after('KeyX')).toBe(2);
+            // No note, but whoever presses it wants to play.
+            expect(after('KeyA')).toBe(2);
+            expect(after('Space')).toBe(2);
+            expect(after('KeyX')).toBe(3);
             setKeysMode(2);
-            expect(after('KeyZ')).toBe(2);
+            expect(after('KeyZ')).toBe(3);
         } finally {
             vi.useRealTimers();
             window.removeEventListener('keydown', shortcut);

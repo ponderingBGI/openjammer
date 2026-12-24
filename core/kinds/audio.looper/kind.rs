@@ -32,6 +32,9 @@ const TWICE_SECONDS: f32 = 0.5;
 /// was played: recording that goes on by itself keeps none of it.
 const NOTHING: f32 = 0.003;
 
+/// What `ahead` is while no beat has come in the first take.
+const NO_BEAT_YET: u32 = u32::MAX;
+
 /// How long `level` takes to fall to a third, in seconds: a hit is still
 /// seen when the output is read 30 times a second.
 const FALL_SECONDS: f32 = 0.06;
@@ -112,6 +115,20 @@ pub struct State {
     since_beat: u32,
     /// Frames from the last beat but one to the last, 0 when not known.
     apart: u32,
+    /// The frame of the first take that its first beat fell on: 0 for one
+    /// begun on a beat, and [`NO_BEAT_YET`] until one comes.
+    ahead: u32,
+    /// How far after a beat of its own the loop was when a beat came, in
+    /// frames, and whether that is known: it stays there, round after round.
+    place: f64,
+    placed: u32,
+    /// How many frames the loop has run ahead of that, or fallen behind. Its
+    /// next round makes up for them.
+    off: i32,
+    /// Whether it just did, so the sound jumps there.
+    skipped: u32,
+    /// Where the play head goes from the last frame, unless something moves it.
+    follows: u32,
     /// Whether the first take was recorded to beats, and the frame of it
     /// that the first beat of a bar fell on.
     counted: u32,
@@ -260,7 +277,56 @@ impl State {
         ) = (RECORDING, channels as u32, 0, 0, 0);
         (self.kept, self.whole, self.loudest) = (0, 0, 0.0);
         (self.of, self.reading) = ([0; MOST_LAYERS], 0);
-        (self.counted, self.bar) = (0, 0);
+        (self.counted, self.bar, self.ahead) = (0, 0, NO_BEAT_YET);
+    }
+
+    /// Frames from the last beat to where the first take is a whole number of
+    /// beats long: 0 for one begun on a beat. Nothing before two beats say
+    /// how long one is.
+    fn whole_at(&self) -> Option<u32> {
+        match self.ahead {
+            0 | NO_BEAT_YET => Some(0),
+            _ if self.apart == 0 => None,
+            ahead => Some((self.apart - ahead % self.apart) % self.apart),
+        }
+    }
+
+    /// Whether what ends the first take has come: it was asked for, or the
+    /// take is as long as it should be, to a hair of a beat.
+    fn is_due(&self, fixed: u32) -> bool {
+        self.pending & CLOSE != 0 || (fixed > 0 && self.at + self.apart / 16 >= fixed)
+    }
+
+    /// A beat came: see how far the loop is from where it was when the beats
+    /// before it came. A beat is seldom a whole number of frames long, so a
+    /// loop of whole beats would run away from the song a little each round.
+    /// One that is not as long as some of these beats goes its own way.
+    fn keep_time(&mut self) {
+        let beats = (self.length + self.apart / 2) / self.apart.max(1);
+        let fits = beats > 0 && self.length.abs_diff(beats * self.apart) <= 2 * beats;
+        if !fits {
+            self.off = 0;
+            return;
+        }
+        let beat = self.length as f64 / beats as f64;
+        let now = self.at as f64 % beat;
+        let mut off = now - self.place;
+        if off.abs() > beat / 2.0 {
+            off -= beat * off.signum();
+        }
+        // The song went somewhere else: this is its place from now on.
+        if self.placed == 0 || off.abs() > beat / 8.0 {
+            (self.place, self.placed, off) = (now, 1, 0.0);
+        }
+        self.off = if off.abs() >= 1.5 { off as i32 } else { 0 };
+    }
+
+    /// The loop comes round: from a few frames before its end or after its
+    /// beginning when it has to make up for some.
+    fn come_round(&mut self) {
+        let off = core::mem::take(&mut self.off);
+        self.skipped = (off != 0) as u32;
+        self.at = (self.length as i32 - off).rem_euclid(self.length as i32) as u32;
     }
 
     /// End the first take: the loop is as long as what it recorded. A take
@@ -491,7 +557,9 @@ impl State {
             RECORDING => {
                 let held = self.at;
                 if self.counted != 0 && self.apart > self.since_beat {
-                    self.at += self.apart - self.since_beat;
+                    let whole = self.whole_at().unwrap_or(0);
+                    let gone = whole == 0 || whole < self.since_beat;
+                    self.at += whole + self.apart * gone as u32 - self.since_beat;
                 }
                 self.pending = 0;
                 self.close_first();
@@ -526,21 +594,18 @@ impl State {
         waited || again
     }
 
-    /// What a beat starts or ends. `number` is its number in the bar, and
-    /// `fixed` the length asked for, in frames, or 0.
-    fn beat(&mut self, channels: usize, number: u32, fixed: u32) {
+    /// What a beat starts. `number` is its number in the bar.
+    fn beat(&mut self, channels: usize, number: u32) {
+        if self.mode == RECORDING && self.ahead == NO_BEAT_YET {
+            (self.ahead, self.counted) = (self.at, NO_BAR_YET);
+        }
         if self.mode == RECORDING && self.counted == NO_BAR_YET && number == 1 {
             (self.counted, self.bar) = (COUNTED, self.at);
         }
-        match self.mode {
-            ARMED => {
-                self.start_first(channels);
-                self.counted = if number == 1 { COUNTED } else { NO_BAR_YET };
-            }
-            RECORDING if self.pending & CLOSE != 0 || (fixed > 0 && self.at >= fixed) => {
-                self.close_first()
-            }
-            _ => {}
+        if self.mode == ARMED {
+            self.start_first(channels);
+            self.ahead = 0;
+            self.counted = if number == 1 { COUNTED } else { NO_BAR_YET };
         }
     }
 }
@@ -961,15 +1026,7 @@ pub fn process(state: &mut State, p: &Ports) {
             }
             state.apart = if timed { state.since_beat } else { 0 };
             (state.beaten, state.since_beat) = (1, 0);
-            let by_itself = state.mode == RECORDING && state.pending & CLOSE == 0;
-            if by_itself && fixed > 0 && state.at >= fixed && state.nothing_yet() {
-                state.at = 0;
-            }
-            state.beat(ins, number, fixed);
-            if by_itself && state.mode == PLAYING {
-                state.next_round();
-                state.ended(rate);
-            }
+            state.beat(ins, number);
         } else if !timed {
             // With no clock to wait for, nothing waits.
             match state.mode {
@@ -977,6 +1034,33 @@ pub fn process(state: &mut State, p: &Ports) {
                 RECORDING if state.pending & CLOSE != 0 => state.close_first(),
                 _ => {}
             }
+        }
+        // The first take ends when it is a whole number of beats long.
+        let on_time = beat.is_some() || timed;
+        let whole = on_time && state.mode == RECORDING && state.at > 0;
+        if whole && state.whole_at() == Some(state.since_beat) && state.is_due(fixed) {
+            let by_itself = state.pending & CLOSE == 0;
+            if by_itself && state.nothing_yet() {
+                // It begins again here.
+                (state.at, state.ahead, state.bar) = (0, 0, 0);
+                state.counted = if beat == Some(1) { COUNTED } else { NO_BAR_YET };
+                if beat.is_none() {
+                    (state.ahead, state.counted) = (NO_BEAT_YET, 0);
+                }
+            } else {
+                state.close_first();
+                if by_itself && state.mode == PLAYING {
+                    state.next_round();
+                    state.ended(rate);
+                }
+            }
+        }
+        let looping = matches!(state.mode, PLAYING | OVERDUBBING);
+        if !looping || state.at != state.follows {
+            (state.placed, state.off) = (0, 0);
+        }
+        if looping && beat.is_some() && state.apart > 0 {
+            state.keep_time();
         }
         state.since_beat = state.since_beat.saturating_add(1);
         // The first take ends at its length, unless a beat ends it, and
@@ -1032,6 +1116,7 @@ pub fn process(state: &mut State, p: &Ports) {
         let channels = state.channels.max(1) as usize;
         let looping = state.mode == PLAYING || state.mode == OVERDUBBING;
         let slot = state.length as usize * channels;
+        jumps |= core::mem::take(&mut state.skipped) != 0;
         jumps |= looping && state.at_an_edge();
         if jumps {
             state.seam_left = 1.0;
@@ -1093,9 +1178,15 @@ pub fn process(state: &mut State, p: &Ports) {
                     state.ended(rate);
                 }
             }
-            PLAYING => state.at = (state.at + 1) % state.length,
+            PLAYING => {
+                state.at += 1;
+                if state.at >= state.length {
+                    state.come_round();
+                }
+            }
             _ => {}
         }
+        state.follows = state.at;
     }
 
     let length = state.length as f32 / rate;

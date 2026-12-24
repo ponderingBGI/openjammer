@@ -17,6 +17,13 @@ describe('a MIDI file', () => {
         ]);
     });
 
+    it('has every tempo of the song', () => {
+        const played = [[0, 0x90, 36, 100], [96, 0x80, 36, 0]];
+        const at = (ticks: number, micros: number) => [ticks, 0xff, 0x51, 3, micros >> 16, (micros >> 8) & 255, micros & 255];
+        const { tempoBpm, tempos } = readMidiFile(midiBytes([track(at(0, 500_000), at(96, 500_000), at(96, 1_000_000)), track(...played)]));
+        expect([tempoBpm, tempos]).toEqual([120, [{ tick: 0, bpm: 120 }, { tick: 1920, bpm: 60 }]]);
+    });
+
     it('parts the instruments of one track by their channels, and does not name them after the song', () => {
         const { parts } = readMidiFile(midiBytes([track(
             [0, 0xff, 0x03, 4, ...Buffer.from('Song')], [0, 0xc1, 48], [0, 0x90, 60, 64], [0, 0x91, 72, 64], [96, 0x80, 60, 0], [0, 0x81, 72, 0],

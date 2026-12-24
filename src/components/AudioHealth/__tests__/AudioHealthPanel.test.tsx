@@ -4,6 +4,7 @@
 
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
+import { useSettingsPanel } from '../../Settings/settingsOpen';
 import { AudioHealthPanel } from '../AudioHealthPanel';
 
 afterEach(() => cleanup());
@@ -51,17 +52,9 @@ describe('AudioHealthPanel', () => {
     it('"Open Settings" opens Settings on Audio', () => {
         render(<AudioHealthPanel />);
         open();
-        let tab: unknown;
-        const onToggle = (event: Event) => {
-            tab = (event as CustomEvent).detail;
-        };
-        window.addEventListener('openjammer:toggle-settings', onToggle);
-        try {
-            fireEvent.click(screen.getByRole('button', { name: /open settings/i }));
-        } finally {
-            window.removeEventListener('openjammer:toggle-settings', onToggle);
-        }
-        expect(tab).toBe('audio');
+        fireEvent.click(screen.getByRole('button', { name: /open settings/i }));
+        expect(useSettingsPanel.getState()).toMatchObject({ open: true, asked: { part: 'audio' } });
+        useSettingsPanel.getState().close();
     });
 
     it('offers no AI in a page, whose engine authors no nodes', () => {

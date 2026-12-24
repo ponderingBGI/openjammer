@@ -9,13 +9,10 @@ import { LiveAnnouncer } from './a11y/LiveAnnouncer';
 import { Topbar } from './components/Shell/Topbar';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
 import { HelpPanel } from './components/Toolbar/HelpPanel';
-import type { TabId } from './components/Settings/SettingsPanel';
+import { useSettingsPanel } from './components/Settings/settingsOpen';
 import { HintLayer } from '@openjammer/oj-ui';
-// The full settings surface (panels, guides, the low-latency walkthrough) is a
-// modal opened on demand — never part of first paint. Code-split it behind a
-// real dynamic import so its weight stays out of the entry chunk; it is already
-// rendered only when `settingsTab` is set, so the Suspense fallback is never
-// seen on the hot path (it loads the first time the gear is opened).
+// The settings are opened on demand and never part of first paint: a chunk of
+// their own, loaded the first time they are asked for.
 const SettingsPanel = lazy(() =>
     import('./components/Settings/SettingsPanel').then((m) => ({
         default: m.SettingsPanel,
@@ -48,6 +45,7 @@ import { chromeHidden, showsTransport, useSurfaceMemory } from './components/She
 import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
 import { keysNow, setKeysMode } from './core/coreKeys';
+import { useCoreLibraryPanel } from './core/coreLibraryPanel';
 import { coreParts } from './core/coreParts';
 import { isAddonOn } from './core/addons';
 import { silence } from './core/toggleTransport';
@@ -106,7 +104,7 @@ function App() {
   useHands();
   useStrayFiles();
   // The tab Settings opens on, or null while it is shut.
-  const [settingsTab, setSettingsTab] = useState<TabId | null>(null);
+  const settingsOpen = useSettingsPanel((state) => state.open);
   // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` until it has loaded.
   const CoreStatusHost = coreParts()?.CoreStatusHost;
   // On the core the engine keeps the samples: its own library.
@@ -148,14 +146,13 @@ function App() {
     };
   }, []);
 
-  // Listen for settings toggle event (custom event)
+  // Beside the canvas there is room for one: the settings or the library.
   useEffect(() => {
-    const handleToggleSettings = (event: Event) => {
-      const tab = (event as CustomEvent<TabId | null>).detail ?? 'appearance';
-      setSettingsTab((open) => (open ? null : tab));
-    };
-    window.addEventListener('openjammer:toggle-settings', handleToggleSettings);
-    return () => window.removeEventListener('openjammer:toggle-settings', handleToggleSettings);
+    const offs = [
+      useSettingsPanel.subscribe((state) => { if (state.open) useCoreLibraryPanel.getState().close(); }),
+      useCoreLibraryPanel.subscribe((state) => { if (state.open) useSettingsPanel.getState().close(); }),
+    ];
+    return () => offs.forEach((off) => off());
   }, []);
 
   // Everything is kept as it is made, so Ctrl/Cmd+S has nothing to do. Hands
@@ -255,10 +252,9 @@ function App() {
       {/* Studio is pictures, not music: no transport there. */}
       {showsTransport(surface, chromeless) && <TransportPillHost />}
 
-      {/* Settings Panel */}
-      {settingsTab && (
+      {settingsOpen && (
         <Suspense fallback={null}>
-          <SettingsPanel tab={settingsTab} onClose={() => setSettingsTab(null)} />
+          <SettingsPanel />
         </Suspense>
       )}
 
@@ -305,7 +301,7 @@ function App() {
           expand={true}
           visibleToasts={5}
           gap={12}
-          offset={{ bottom: 'var(--toast-foot)', right: 'var(--space-md)' }}
+          offset={{ bottom: 'var(--toast-foot)', right: 'var(--toast-right)' }}
           mobileOffset={{ bottom: 'calc(var(--toast-foot) + 60px)' }}
         />
       </div>

@@ -14,9 +14,10 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
  * Two octaves of piano from the octave the computer keys play, or the keys a
  * device has (`range`). Pressing a key
  * plays it until the pointer lets go or leaves. While the keys of the computer
- * play this node, the letter on a key is the one that plays it.
+ * play this node, the letter on a key is the one that plays it; and for a
+ * moment where one was pressed and no keyboard was on (`asked`).
  */
-export const Piano = memo(function Piano({ node, live, range, pads }: { node: string; live: boolean; range?: readonly [low: number, high: number]; pads?: ReadonlySet<number> }) {
+export const Piano = memo(function Piano({ node, live, asked = false, range, pads }: { node: string; live: boolean; asked?: boolean; range?: readonly [low: number, high: number]; pads?: ReadonlySet<number> }) {
     const octave = useCoreKeys((state) => state.octave);
     useKeyCaps();
     const held = useHeld(node);
@@ -48,7 +49,7 @@ export const Piano = memo(function Piano({ node, live, range, pads }: { node: st
         releaseKey(node, key);
     };
     const whites = keys.filter((key) => !BLACK.has(key % 12));
-    return <div className="core-piano" role="group" aria-label={`${node} piano`} style={{ '--core-piano-whites': whites.length } as React.CSSProperties} onMouseDown={(event) => event.stopPropagation()}>
+    return <div className={asked ? 'core-piano is-asked' : 'core-piano'} role="group" aria-label={`${node} piano`} style={{ '--core-piano-whites': whites.length } as React.CSSProperties} onMouseDown={(event) => event.stopPropagation()}>
         {keys.map((key) => {
             const black = BLACK.has(key % 12);
             const index = whites.filter((white) => white < key).length;
@@ -60,7 +61,7 @@ export const Piano = memo(function Piano({ node, live, range, pads }: { node: st
                 active={lit.has(key)}
                 aria-pressed={lit.has(key)}
                 aria-label={noteName(key)}
-                hint={live ? labelForKey(key, octave) : undefined}
+                hint={live || asked ? labelForKey(key, octave) : undefined}
                 tabIndex={-1}
                 onPointerDown={down(key)}
                 onPointerUp={up}
