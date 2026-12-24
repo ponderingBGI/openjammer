@@ -189,8 +189,8 @@ describe.skipIf(SKIP)('a looper\'s mutes and Pause loopers on a served patch', (
         expect((await page.fire(`${path}.record`)).ok).toBe(true);
         await until('the layer in the project', () => looperSets(page, path)?.get('layer1')?.startsWith('blob:'), 10_000);
 
-        // Every 50 ms the engine writes down what has begun to play: only what stands there goes on after a crash.
-        await until('the loop written down as playing', () => existsSync(`${patchFile}.left`) && readFileSync(`${patchFile}.left`, 'utf8').includes(`${path} along `), 5_000);
+        // The engine writes down where the loop is a moment after it begins to play: the next one goes on from there.
+        await until('where the loop is, on the disk', () => existsSync(`${patchFile}.left`) && readFileSync(`${patchFile}.left`, 'utf8').includes(`${path} along `), 5_000);
         const gone = new Promise((resolve) => engine!.once('exit', resolve));
         engine!.kill('SIGKILL');
         await gone;

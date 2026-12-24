@@ -322,6 +322,13 @@
       "fail": "hold"
     },
     {
+      "name": "old",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
       "name": "position",
       "flow": "value",
       "type": "number",
