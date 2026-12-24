@@ -127,7 +127,7 @@ use clack_extensions::timer::{HostTimer, PluginTimer, PluginTimerImpl, TimerId};
 use clack_plugin::entry::prelude::*;
 use clack_plugin::events::event_types::{
     MidiEvent, NoteOffEvent, NoteOnEvent, ParamGestureBeginEvent, ParamGestureEndEvent,
-    ParamValueEvent,
+    ParamValueEvent, TransportFlags,
 };
 use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
@@ -144,9 +144,10 @@ enum Which {
     Hang,
     MidiTone,
     Preset,
+    Song,
 }
 
-const IDS: [&str; 9] = [
+const IDS: [&str; 10] = [
     "org.openjammer.test.gain",
     "org.openjammer.test.tone",
     "org.openjammer.test.crash",
@@ -156,8 +157,9 @@ const IDS: [&str; 9] = [
     "org.openjammer.test.hang",
     "org.openjammer.test.miditone",
     "org.openjammer.test.preset",
+    "org.openjammer.test.song",
 ];
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 10] = [
     "Test Gain",
     "Test Tone",
     "Test Crash",
@@ -167,8 +169,9 @@ const NAMES: [&str; 9] = [
     "Test Hang",
     "Test MIDI Tone",
     "Test Preset",
+    "Test Song",
 ];
-const WHICH: [Which; 9] = [
+const WHICH: [Which; 10] = [
     Which::Gain,
     Which::Tone,
     Which::Crash,
@@ -178,6 +181,7 @@ const WHICH: [Which; 9] = [
     Which::Hang,
     Which::MidiTone,
     Which::Preset,
+    Which::Song,
 ];
 
 /// How many parameters `org.openjammer.test.many` has: more than a kind
@@ -228,7 +232,7 @@ impl Which {
             Which::Tone => Some((0, 0.125)),
             Which::Delay => Some((0, 0.5)),
             Which::Many => Some((149, 0.75)),
-            Which::Crash | Which::Slow | Which::Hang | Which::MidiTone => None,
+            Which::Crash | Which::Slow | Which::Hang | Which::MidiTone | Which::Song => None,
         }
     }
 
@@ -240,7 +244,7 @@ impl Which {
             Which::Tone | Which::MidiTone => (b"Level", 0.0, 1.0, 0.5),
             Which::Crash => (b"After", 0.0, 100_000.0, 100.0),
             Which::Slow => (b"Delay", 0.0, 100.0, 0.0),
-            Which::Delay => (b"Level", 0.0, 1.0, 1.0),
+            Which::Delay | Which::Song => (b"Level", 0.0, 1.0, 1.0),
             Which::Many => (b"Level 1", 0.0, 1.0, 1.0),
             Which::Hang => (b"After", 0.0, 100_000.0, 100.0),
         }
@@ -391,7 +395,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
 
     fn process(
         &mut self,
-        _process: Process,
+        process: Process,
         mut audio: clack_plugin::prelude::Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
@@ -431,6 +435,31 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
             .channels()?
             .into_f32()
             .ok_or(PluginError::Message("not f32"))?;
+        if which == Which::Song {
+            // What it hears of the song: the beat of each frame in hundreds
+            // on the left, still where the song stands still, and the tempo
+            // in thousands on the right. With no song, both are -1.
+            let song = process.transport.map(|song| {
+                let moves = song.flags.contains(TransportFlags::IS_PLAYING);
+                let each = f64::from(u8::from(moves)) * song.tempo / 60.0 / self.rate;
+                (song.song_pos_beats.to_float(), each, song.tempo)
+            });
+            for (c, channel) in channels.iter_mut().enumerate().take(2) {
+                if let ChannelPair::OutputOnly(out)
+                | ChannelPair::InPlace(out)
+                | ChannelPair::InputOutput(_, out) = channel
+                {
+                    for (frame, sample) in out.iter_mut().enumerate() {
+                        *sample = match (song, c) {
+                            (None, _) => -1.0,
+                            (Some((at, each, _)), 0) => (at + each * frame as f64) as f32 / 100.0,
+                            (Some((.., tempo)), _) => tempo as f32 / 1000.0,
+                        };
+                    }
+                }
+            }
+            return Ok(ProcessStatus::Continue);
+        }
         for frame in 0..frames {
             // Everything that happens on this frame, in order.
             while next < count {

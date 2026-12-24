@@ -115,6 +115,11 @@ void ojhost_queue_param(OjPlugin* plugin, uint32_t index, float value);
 /* [audio] A MIDI 1.0 message on `frame` of the next block. */
 void ojhost_queue_midi(OjPlugin* plugin, int32_t frame, uint8_t status, uint8_t data1, uint8_t data2);
 
+/* [audio] Where the song is on the first frame of the next block: its tempo in
+ * quarter notes a minute, and the quarter notes and frames since its start.
+ * With `known` 0, nothing keeps time. */
+void ojhost_song(OjPlugin* plugin, int32_t known, int32_t playing, double bpm, double beats, int64_t frame);
+
 /* [audio] Render `nframes` (at most the prepared block) from the inputs into
  * the outputs, with what was queued. Channels beyond the plugin's are silent. */
 void ojhost_process(OjPlugin* plugin, const float* const* inputs, int32_t in_channels,

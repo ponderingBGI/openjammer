@@ -21,7 +21,7 @@ import { placeOfCable } from '../../core/morph';
 import { noteLabel } from '../../components/controls/noteNames';
 import { recordedOf } from '../../core/recorded';
 import { restSockets, sidePort } from '../../core/restSockets';
-import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
+import { BELOW, cableBetween, freePlace, isBehind, type Behind, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
@@ -52,6 +52,7 @@ const REMARKS: Record<string, string> = {
     'audio.in': 'the microphone; it stays closed until the person plucks the string on its card, so say that when you add one',
     'audio.distortion': 'makes what a synth plays far louder: with level near 0.3 it stays about as loud as it was',
     'note.chord': 'plays a whole chord of the key for each single note, so one finger or a bass line is enough: put it between the keys (or the track) and the instrument, and set key and scale to those of the song',
+    'audio.isolator': 'for a deck in a DJ set: at 0 a band is gone, so one song can make room for the bass of the next',
     'audio.duck': 'the sidechain: wire the sound that steps back through audio, and the kick or voice it makes room for into by, which also keeps its own wire to the speaker',
     'audio.compressor': 'makes up for the loudness it takes by itself, so put no gain behind it',
     'audio.tuner': 'only listens: wire the sound to tune into it beside where it goes already, and nothing out of it is needed',
@@ -434,7 +435,27 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
                 (placed.has(id) ? placed : pushed).set(id, box);
             }
         }
-        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view, heard.length ? { after: before } : { before: next }, place.cables);
+        // How often a cable would pass behind a card with the group at a place. What it goes to may just have moved on.
+        const goes = fed.map(({ from, to }) => ({ from, box: boxes.get(to)! }));
+        const there = joins.flatMap(({ from, to }) => (boxes.has(from) && boxes.has(to) ? [cableBetween(boxes.get(from)!, boxes.get(to)!)] : []));
+        const others = [...boxes.values()];
+        const behind: Behind = ({ x, y }, most) => {
+            const put = (id: string) => ({ ...spots.get(id)!, x: x + spots.get(id)!.x, y: y + spots.get(id)!.y });
+            let count = 0;
+            for (const id of group) {
+                const card = put(id);
+                for (const cable of there) if (isBehind(cable, card) && ++count >= most) return count;
+            }
+            for (const [box, cable] of [...heard.map(({ to, box }) => [box, cableBetween(box, put(to))] as const), ...goes.map(({ from, box }) => [box, cableBetween(put(from), box)] as const)]) {
+                for (const other of others) if (other !== box && isBehind(cable, other) && ++count >= most) return count;
+            }
+            return count;
+        };
+        const taken = [...others, ...(place.kept ?? [])];
+        // In the middle there is room now, in sight or not, unless another stands there.
+        const middle = between && !taken.some((box) => overlap(box, { ...wish, ...size }));
+        const order = { ...(heard.length ? { after: before } : {}), ...(between || !heard.length ? { before: Math.min(...goes.map(({ box }) => box.x)) } : {}) };
+        const at = middle ? wish : freePlace(wish, size, taken, place.view, order, place.cables, behind);
         for (const [id, spot] of spots) {
             const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
             boxes.set(id, box);
@@ -569,7 +590,8 @@ function groupsOf(added: readonly string[], joins: readonly Join[]): string[][] 
         a.push(...b);
         for (const id of b) group.set(id, a);
     }
-    return [...new Set(group.values())];
+    // In the order they were written, whichever cable came first: deck A stands over deck B.
+    return [...new Set(group.values())].map((ids) => added.filter((id) => ids.includes(id)));
 }
 
 /** How high a cable is that goes past a column: from the top of the card it leaves to under its socket. */
