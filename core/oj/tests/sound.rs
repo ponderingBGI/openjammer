@@ -3058,7 +3058,9 @@ fn a_route_kept_on_this_computer_is_taken_up_before_the_first_ring_is_filled() {
             "1",
             &env,
         );
-        std::thread::sleep(Duration::from_millis(600));
+        until("over half a second is played", || {
+            count(&patch, "played") > 28_800
+        });
         serving.stop(&patch);
         let (_, heard) = wav(&capture);
         let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
