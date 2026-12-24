@@ -289,7 +289,8 @@ const keptBlobs = (page: Page) =>
             if (!blobs) continue;
             for await (const [name] of (blobs as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) names.push(name);
         }
-        return names;
+        // One still being written stands beside its place under another name.
+        return names.filter((name) => /^[0-9a-f]{64}$/.test(name));
     });
 
 test('a sample loaded on a node is kept with the project and plays after a reload', async ({ page }) => {
