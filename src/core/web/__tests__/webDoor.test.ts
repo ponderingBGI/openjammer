@@ -764,26 +764,6 @@ describe('WebHub', () => {
         expect(other.asked.slice(later).filter((l) => l === 'takes')).toEqual([]);
     });
 
-    it('reads a sound for the song from the project\'s bytes: given first, then asked of the engine', async () => {
-        const hash = 'e'.repeat(64);
-        const given: string[] = [];
-        const table: Engine & { asked: string[] } = { ...engine({ patch: 'ok', layout: 'ok', song: 'at node a audio\nok', missing: 'ok' }), give: (h) => (given.push(h), 'ok') };
-        const say = table.say.bind(table);
-        table.say = (text) => (text === `song sound ${hash}` ? `sound ${hash} frames=1 rate=48000 channels=1 peaks="00"\nok` : say(text));
-        const lines: string[] = [];
-        const contexts: BlobContext[] = [];
-        const hub = new WebHub(table, 'w', () => SOUND, {
-            aside: async (line, context) => (lines.push(line), contexts.push(context), { text: '', give: { hash, bytes: new Uint8Array(1) }, ask: line }),
-        });
-        const a = client(hub);
-        a.say(`song sound ${hash}`);
-        await new Promise((done) => setTimeout(done, 0));
-        expect(lines).toEqual([`song sound ${hash}`]);
-        expect(given).toEqual([hash]);
-        expect(a.heard.slice(1)).toEqual([`sound ${hash} frames=1 rate=48000 channels=1 peaks="00"`, 'ok']);
-        // What the song names counts as named, for the blobs listed and fetched.
-        expect(contexts[0]!.patch).toBe('node a audio\n');
-    });
     it('reads `song sound` however it is spaced, and never keeps it as an edit of the song', async () => {
         const hash = 'e'.repeat(64);
         const kept: Stamped[] = [];

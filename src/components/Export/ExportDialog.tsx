@@ -14,7 +14,7 @@ import { tauriBridge } from '../../core/desktopBridge';
 import { cancelRender, saveRenderOnDesktop, saveRendersOnDesktop, type RenderAsk, type RenderFollow, type RenderOutcome } from '../../core/coreRender';
 import { renderTracks, tracksToExport, zipOf, type ExportedFile, type Made } from './trackFiles';
 import type { BounceSpec, ExportBitDepth, ExportFormat, ExportSampleRate, ExportStats } from './types';
-import { arrangementLengthTicks, tickToSeconds, timebase } from '../../song/time';
+import { arrangementLengthTicks, barOf, tickToSeconds, timebase } from '../../song/time';
 import { HINTS } from '../../hints';
 import './ExportDialog.css';
 
@@ -139,7 +139,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         const seconds = tickToSeconds(arrangement, lengthTicks) + (tailMode === 'fixed' ? Math.max(0, tailSeconds) : 0);
         const bytesPerSample = spec.bitDepth === '16' ? 2 : 3;
         const megabytes = Math.max(1, Math.round(seconds * sampleRate * 2 * bytesPerSample * (1 + trackCount) / 1_000_000));
-        const bars = Math.ceil(lengthTicks / timebase(arrangement).ticksPerBar);
+        const bars = barOf(timebase(arrangement), lengthTicks - 1);
         return [`${bars} ${bars === 1 ? 'bar' : 'bars'}`, formatPreflightDuration(seconds), ...(trackCount ? [`${1 + trackCount} files`] : []), `≈${megabytes} MB`].join(' · ');
     }, [arrangement, sampleRate, spec.bitDepth, tailMode, tailSeconds, trackCount]);
 

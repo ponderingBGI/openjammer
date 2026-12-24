@@ -10,7 +10,7 @@ import type { ChosenInSong } from '../../song/chosen';
 import { ticksPerMsAt } from '../../song/tempoMap';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { loosened, swung } from '../../song/feel';
-import { barStart, barToTick, type Timebase } from '../../song/time';
+import { meterAt, barStart, barToTick, type Timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 
@@ -89,9 +89,10 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
     const played = semitones !== 0 || vel !== undefined || snap !== undefined || timed;
     // A stretch of time begins where it was drawn, also when its first bar is a rest.
     const first = 'range' in chosen ? chosen.range.fromTick : Math.min(...held.map(({ whole, clip, notes }) => (whole ? clip.startTick : Math.min(...notes.map(({ at }) => at)))));
-    const by = !to ? 0 : barToTick(tb, to.bar) + (to.beat === undefined ? first - barStart(tb, first) : (to.beat - 1) * tb.ticksPerBeat) - first;
-    const grid = snap === undefined ? 0 : snap * tb.ticksPerBeat;
-    const swings = (tick: number) => (swing ? swung(tick, swing.step * tb.ticksPerBeat, swing.share) : tick);
+    const by = !to ? 0 : barToTick(tb, to.bar) + (to.beat === undefined ? first - barStart(tb, first) : (to.beat - 1) * meterAt(tb, barToTick(tb, to.bar)).ticksPerBeat) - first;
+    const { ticksPerBeat } = meterAt(tb, first);
+    const grid = snap === undefined ? 0 : snap * ticksPerBeat;
+    const swings = (tick: number) => (swing ? swung(tick, swing.step * ticksPerBeat, swing.share) : tick);
     const drift = loose * ticksPerMsAt(song, first);
 
     for (const { track, clip, whole, notes } of held) {

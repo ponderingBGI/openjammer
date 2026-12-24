@@ -1,4 +1,4 @@
-import { formatBarBeat, tickToBarBeat, type Timebase } from '../../song/time';
+import { formatBarBeat, inMeterAt, tickToBarBeat, type Timebase } from '../../song/time';
 
 /** Where a hand holds the song open: at `at`, with `by` ticks of room, or as many fewer as are folded away. */
 export interface Opening {
@@ -29,15 +29,16 @@ export function Seam({ opening: { at, by, gone }, left, pxPerTick, height, timeb
     timebase: Timebase;
     onGone: () => void;
 }) {
+    const long = lengthInWords(inMeterAt(timebase, at), Math.abs(by));
     return (
         <div
             className={`arrangement-seam${by < 0 ? ' is-fold' : ''}${gone ? ' is-gone' : ''}`}
             role="status"
-            aria-label={by ? `${lengthInWords(timebase, Math.abs(by))} ${by < 0 ? 'less from' : 'more at'} ${formatBarBeat(timebase, at + Math.min(0, by))}` : undefined}
+            aria-label={by ? `${long} ${by < 0 ? 'less from' : 'more at'} ${formatBarBeat(timebase, at + Math.min(0, by))}` : undefined}
             style={{ left: left + (at + Math.min(0, by)) * pxPerTick, width: Math.max(0, by) * pxPerTick, height }}
             onAnimationEnd={() => { if (gone) onGone(); }}
         >
-            {by !== 0 && <span>{by < 0 ? '−' : '+'}{lengthInWords(timebase, Math.abs(by))}</span>}
+            {by !== 0 && <span>{by < 0 ? '−' : '+'}{long}</span>}
         </div>
     );
 }

@@ -3,7 +3,7 @@
  * the next section, or to the end of the song, and can be carried as a whole.
  */
 
-import { arrangementLengthTicks } from './time';
+import { arrangementLengthTicks, barToTick, type Timebase } from './time';
 import type { Arrangement, Location } from './types';
 
 export interface SectionSpan {
@@ -26,10 +26,10 @@ export function sectionSpans(locations: readonly Location[], songEnd: number): S
  * Where a section can go: between two others, to either end of the song, and to
  * a bar where the song has no sections.
  */
-export function placesFor(spans: readonly SectionSpan[], { fromTick, toTick }: Pick<SectionSpan, 'fromTick' | 'toTick'>, songEnd: number, ticksPerBar: number, copy = false): number[] {
+export function placesFor(spans: readonly SectionSpan[], { fromTick, toTick }: Pick<SectionSpan, 'fromTick' | 'toTick'>, songEnd: number, tb: Timebase, copy = false): number[] {
     const places = new Set([0, songEnd, fromTick]);
     for (const span of spans) for (const tick of [span.fromTick, span.toTick]) places.add(tick);
-    for (let bar = ticksPerBar; bar < songEnd; bar += ticksPerBar) if (!spans.some((span) => bar > span.fromTick && bar < span.toTick)) places.add(bar);
+    for (let bar = 2, tick = barToTick(tb, bar); tick < songEnd; tick = barToTick(tb, ++bar)) if (!spans.some((span) => tick > span.fromTick && tick < span.toTick)) places.add(tick);
     return [...places].filter((tick) => tick <= songEnd && (copy ? tick <= fromTick || tick >= toTick : tick <= fromTick || tick > toTick)).sort((a, b) => a - b);
 }
 

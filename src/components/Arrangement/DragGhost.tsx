@@ -4,7 +4,7 @@ import { useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { LANE_HEIGHT } from '../../store/trackLaneViewStore';
 import { clipName } from '../../song/clipName';
-import { formatBarBeat, timebase, type Timebase } from '../../song/time';
+import { formatBarBeat, inMeterAt, timebase, type Timebase } from '../../song/time';
 import { CLIP_NAME_HEIGHT, NAMED_LANE, partInSight } from './geometry';
 import { ClipPicture } from './ClipPicture';
 import { trackTint } from './trackTint';
@@ -128,7 +128,7 @@ export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
             >
                 {invalid ? <span>locked</span> : <>
                     <span>{formatBarBeat(tb, Math.max(0, preview.tick))}</span>
-                    <b>{delta === 0 ? '±0' : `${sign}${formatTickDelta(tb, Math.abs(delta))}`}</b>
+                    <b>{delta === 0 ? '±0' : `${sign}${formatTickDelta(inMeterAt(tb, Math.max(0, preview.tick)), Math.abs(delta))}`}</b>
                 </>}
             </div>
         </div>

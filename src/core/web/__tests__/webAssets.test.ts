@@ -43,6 +43,7 @@ function index(over: Record<string, unknown> = {}) {
     return JSON.stringify({
         version: 2,
         engine: { file: 'oj_web.wasm', sha256: hash('engine') },
+        files: { file: 'oj_web_files.wasm', sha256: hash('reads files') },
         addons: { file: 'addons.json', sha256: hash(ADDONS) },
         kinds: packed(PACK, [saw]),
         examples: [{ name: 'wobble', patch: { file: 'examples/wobble.oj', sha256: hash('node out audio.out') } }],
@@ -54,6 +55,7 @@ function index(over: Record<string, unknown> = {}) {
 const FILES = {
     'addons.json': ADDONS,
     'oj_web.wasm': 'engine',
+    'oj_web_files.wasm': 'reads files',
     'kinds.pack': PACK,
     'examples/wobble.oj': 'node out audio.out',
 };
@@ -114,11 +116,27 @@ describe('the engine’s files', () => {
         }
     });
 
+    it('fetches what reads sound files only when it is asked for, once, and again after a failure', async () => {
+        const asked: string[] = [];
+        const held: Record<string, string | Uint8Array> = { ...FILES, 'index.json': index(), 'oj_web_files.wasm': 'cut short' };
+        const under = folder(held);
+        const bundle = await loadBundle('base/', 'wobble', { ...under, get: (url) => (asked.push(url), under.get(url)) });
+        const files = () => asked.filter((url) => url.endsWith('oj_web_files.wasm')).length;
+        expect(files()).toBe(0);
+        await expect(bundle.files()).rejects.toThrow(/oj_web_files\.wasm is not the file/);
+        held['oj_web_files.wasm'] = 'reads files';
+        expect(new TextDecoder().decode(await bundle.files())).toBe('reads files');
+        await bundle.files();
+        expect(files()).toBe(2);
+    });
+
     it('refuses an index that would fetch from anywhere but its own folder', () => {
         for (const file of ['../secret', 'https://example.com/x.wasm', '/etc/passwd', 'examples/a/../../x.oj', 'kinds/x.js', 'examples/x.wasm']) {
             expect(() => readIndex(index({ examples: [{ name: 'x', patch: { file, sha256: hash('x') } }] }))).toThrow();
         }
         expect(() => readIndex(index({ engine: { file: 'kinds.pack', sha256: hash('x') } }))).toThrow(/another file as the engine/);
+        expect(() => readIndex(index({ files: { file: 'oj_web.wasm', sha256: hash('engine') } }))).toThrow(/another file as what reads sound files/);
+        expect(() => readIndex(index({ files: undefined }))).toThrow(/files/);
         expect(() => readIndex(index({ kinds: { ...packed(PACK, []), file: 'addons.json' } }))).toThrow(/another file as the kinds/);
         expect(() => readIndex(index({ kinds: packed(PACK, [{ ...saw, id: '../x' }]) }))).toThrow(/names a kind badly/);
         expect(() => readIndex(index({ kinds: packed(PACK, [{ ...saw, manifest: -1 }]) }))).toThrow(/how long its texts are/);

@@ -218,8 +218,7 @@ export function TransportPillHost() {
                       onSeek: (text: string) => {
                           const state = useArrangementStore.getState();
                           if (!state.arrangement) return;
-                          const tb = timebase(state.arrangement);
-                          const tick = parseBarBeat(text, tb.ticksPerBar, tb.ticksPerBeat);
+                          const tick = parseBarBeat(text, timebase(state.arrangement));
                           if (tick !== null) state.seek(tick);
                       },
                   }

@@ -401,8 +401,6 @@ export class WebHub {
                 } else if (answer.give) {
                     const given = this.engine.give?.(answer.give.hash, answer.give.bytes) ?? 'why this engine takes no bytes\nrefused';
                     if (given !== 'ok') text = given;
-                    // Given first, then asked of the engine, which reads them.
-                    else if (answer.ask) text = this.engine.say(answer.ask);
                 }
                 for (const told of answer.tell ?? []) this.tellAll(told);
                 client.send(text);

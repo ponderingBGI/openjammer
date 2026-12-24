@@ -20,6 +20,7 @@ import { loopFromSelection } from '../editingActions';
 import { useInk } from '../ink';
 import { barsPlayed, beatHeard, beatLength, oneRound, roundByHand, tempoOf } from '../loopInk';
 import { buildTempoMap, tickToSample } from '../tempoMap';
+import { timebase } from '../time';
 import type { Arrangement, ArrangementClip } from '../types';
 
 /** 120 bpm at 960 ticks a beat: 1.92 ticks a millisecond, a bar in 2 s. */
@@ -27,7 +28,7 @@ const BAR = 3840;
 const PER_MS = 1.92;
 
 describe('the bars that were played', () => {
-    const of = (ticks: number[], now: number) => barsPlayed(ticks.map((tick) => ({ tick, pitch: 36 })), now, BAR, PER_MS);
+    const of = (ticks: number[], now: number) => barsPlayed(ticks.map((tick) => ({ tick, pitch: 36 })), now, timebase({ ppq: 960, tempoBpm: 120 }), PER_MS);
 
     it('go from the bar of the first stroke to the end of the bar of the last', () => {
         expect(of([BAR, BAR + 960, 2 * BAR + 2880], 3 * BAR + 100)).toEqual([BAR, 3 * BAR]);

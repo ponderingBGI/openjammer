@@ -1,9 +1,9 @@
 # In the browser
 
-`oj-web` is the core as one WebAssembly module of about 2.7 MB (970 KB compressed; half of that reads sound files) with no imports: a page loads it, holds a patch in it and runs it without any server.
+`oj-web` is the core as one WebAssembly module of about 1.7 MB (620 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server. What reads sound files is a module of its own, `oj-web-files` (1.4 MB, 470 KB compressed), so that a page plays before it is here.
 
 ```bash
-cargo build --release -p oj-web --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm
+cargo build --release -p oj-web -p oj-web-files --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm, oj_web_files.wasm
 ```
 
 A page talks to it in the lines of the socket, so a canvas speaks one language whether the patch is held by an engine on the computer or by the module in the page. It writes a request, calls `oj_say` and reads the answer:
@@ -150,7 +150,7 @@ function block(frames, input, channels) {
 
 ## Songs
 
-An `audio.player` plays a file of many megabytes, which takes longer to decode than a block of sound lasts. So the engine that sounds is never given the file: it says `missing wave:<hash>` once in `told`, and a second `oj-web` in a worker reads it.
+An `audio.player` plays a file of many megabytes, which takes longer to decode than a block of sound lasts. So the engine that sounds is never given the file: it says `missing wave:<hash>` once in `told`, and `oj-web-files` in a worker reads it. It is spoken to as the engine is, and `oj_say` takes no time. It decodes a sound of the song too: `sound <hash>` with the file after the first line ([its requests](../oj-web-files/src/lib.rs)).
 
 | Request | Answer |
 |---|---|

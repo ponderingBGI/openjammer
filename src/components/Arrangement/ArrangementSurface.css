@@ -324,8 +324,26 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     color: var(--text-muted);
     font: 500 var(--text-xs)/1 var(--font-mono);
 }
+/* The tempo's line passes behind what is read here, and leaves room round it. */
+.arrangement-bars-row {
+    --bg: var(--timeline-chrome-bg);
+    z-index: 1;
+    text-shadow: -4px 0 1px var(--bg), -2px 0 1px var(--bg), 0 0 1px var(--bg), 2px 0 1px var(--bg), 4px 0 1px var(--bg);
+}
 .arrangement-bars-row .oj-time-ruler__mark.is-bar { bottom: 0; height: 18px; padding-left: 6px; line-height: 14px; }
 .arrangement-bars-row .oj-time-ruler__mark.is-bar::before { top: 0; height: 100%; }
+/* The meter a bar begins, beside its number: `left` is the bar's line. */
+.arrangement-meter {
+    position: absolute;
+    bottom: 0;
+    height: 18px;
+    color: var(--text-secondary);
+    font: 600 var(--text-xs)/14px var(--font-mono);
+    white-space: nowrap;
+    pointer-events: none;
+    /* No piece of the tempo's line between it and the number: that reads as a minus. */
+    text-shadow: -9px 0 1px var(--bg), -7px 0 1px var(--bg), -5px 0 1px var(--bg), -2px 0 1px var(--bg), 2px 0 1px var(--bg), 4px 0 1px var(--bg);
+}
 .arrangement-bars-row .oj-time-ruler__mark.is-beat { height: 7px; --oj-ruler-tick: var(--timeline-grid-bar); }
 .arrangement-bars-row .oj-time-ruler__mark.is-sub { height: 4px; --oj-ruler-tick: var(--timeline-grid-beat); }
 

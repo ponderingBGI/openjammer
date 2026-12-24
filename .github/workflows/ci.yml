@@ -151,7 +151,7 @@ jobs:
       # same command, is built meanwhile, or four tests stand still for it.
       - name: Test
         run: |
-          cargo build --release -p oj-web --target wasm32-unknown-unknown --target-dir target/web &
+          cargo build --release -p oj-web -p oj-web-files --target wasm32-unknown-unknown --target-dir target/web &
           cargo nextest run --workspace --profile ci
           wait
           cargo test --workspace --doc
