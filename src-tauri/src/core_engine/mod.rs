@@ -1421,6 +1421,7 @@ pub async fn core_plugins_installed(app: tauri::AppHandle) -> Result<Vec<plugin:
 #[tauri::command]
 pub async fn core_remove_plugin(app: tauri::AppHandle, file: String) -> Result<bool, String> {
     let (files, env) = installs_with(&app)?;
+    let songs = app.state::<CoreState>().recent();
     let ask = NativeAsk {
         yes: "Take out",
         ..NativeAsk::allow(&app)
@@ -1430,7 +1431,7 @@ pub async fn core_remove_plugin(app: tauri::AppHandle, file: String) -> Result<b
             program: &files.oj,
             env: &env,
         };
-        plugin::remove(&oj, &file, &ask, allow::QUICKEST_YES)
+        plugin::remove(&oj, &file, &songs, &ask, allow::QUICKEST_YES)
     })
     .await
     .map_err(|e| e.to_string())?

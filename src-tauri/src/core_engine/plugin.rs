@@ -186,13 +186,17 @@ const NAMED: usize = 12;
 /// What a person has to know of every plugin, after "A plugin".
 pub(super) const TRUST: &str = "is a program and can do what you can on this computer. Install it only when you trust who made it.";
 
+/// Their names, the first few of many.
+fn all<S: std::borrow::Borrow<str>>(names: &[S]) -> String {
+    match names.len().saturating_sub(NAMED) {
+        0 => names.join(", "),
+        more => format!("{} and {more} more", names[..NAMED].join(", ")),
+    }
+}
+
 /// The dialog's words: one question for all of them, by name. `replaced` are
 /// those another version of is there.
 fn dialog(names: &[&str], replaced: &[&str]) -> Dialog {
-    let all = |names: &[&str]| match names.len().saturating_sub(NAMED) {
-        0 => names.join(", "),
-        more => format!("{} and {more} more", names[..NAMED].join(", ")),
-    };
     let (title, mut lines) = match names {
         [name] => (
             format!("Install {name}?"),
@@ -254,10 +258,46 @@ pub fn ours(oj: &Oj<'_>) -> Result<Vec<Ours>, String> {
     oj.tell(words.map(OsStr::new), None)
 }
 
+/// The songs among `patches` with a node of one of these kinds, by name: in
+/// the patch, or in a group, whose patch lies in `kinds/` beside it.
+fn songs_with(patches: &[PathBuf], kinds: &[&str]) -> Vec<String> {
+    let has = |patch: &Path| {
+        let text = std::fs::read_to_string(patch).unwrap_or_default();
+        text.lines().any(|line| {
+            let mut words = line.split_whitespace();
+            words.next() == Some("node") && words.nth(1).is_some_and(|kind| kinds.contains(&kind))
+        })
+    };
+    let in_a_group = |patch: &Path| {
+        let groups = patch
+            .parent()
+            .map(|dir| std::fs::read_dir(dir.join("kinds")));
+        let groups = groups.into_iter().flatten().flatten().flatten();
+        groups
+            .into_iter()
+            .any(|group| has(&group.path().join("patch.oj")))
+    };
+    let songs = patches
+        .iter()
+        .filter(|patch| has(patch) || in_a_group(patch));
+    let name = |song: &PathBuf| {
+        let name = song.file_stem().unwrap_or_default().to_string_lossy();
+        name.replace(char::is_control, " ")
+    };
+    songs.map(name).collect()
+}
+
 /// Take out a plugin this app installed, and those it came with, after a yes
 /// in the system's dialog: their files are deleted, and the sounds that came
-/// with them. Whether they are out.
-pub fn remove(oj: &Oj<'_>, file: &str, ask: &dyn Ask, quickest: Duration) -> Result<bool, String> {
+/// with them. The dialog names those of `patches`, the person's songs, that
+/// play one. Whether they are out.
+pub fn remove(
+    oj: &Oj<'_>,
+    file: &str,
+    patches: &[PathBuf],
+    ask: &dyn Ask,
+    quickest: Duration,
+) -> Result<bool, String> {
     let ours = ours(oj)?;
     let one = ours.iter().find(|one| one.file == file);
     let one = one.ok_or("it was not installed from here, so it stays")?;
@@ -269,13 +309,17 @@ pub fn remove(oj: &Oj<'_>, file: &str, ask: &dyn Ask, quickest: Duration) -> Res
         let stem = Path::new(&one.file).file_stem().unwrap_or_default();
         stem.to_string_lossy().to_string()
     };
-    let mut lines = vec![
-        "This deletes it from this computer, with the sounds that came with it.".to_string(),
-        "Songs that play it keep its place and its settings.".to_string(),
-    ];
+    let mut lines =
+        vec!["This deletes it from this computer, with the sounds that came with it.".to_string()];
+    let kinds = these.iter().flat_map(|one| &one.kinds);
+    let songs = songs_with(patches, &kinds.map(String::as_str).collect::<Vec<_>>());
+    if !songs.is_empty() {
+        lines.push(format!("It plays in {}.", all(&songs)));
+        lines.push("Its settings stay there, for when you get it again.".to_string());
+    }
     let names: Vec<String> = these.iter().map(|one| stem(one)).collect();
     if !one.came_in.is_empty() && names != [one.came_in.clone()] {
-        lines.insert(0, format!("{}.", names.join(", ")));
+        lines.insert(0, format!("{}.", all(&names)));
     }
     let name = match one.came_in.is_empty() {
         true => stem(one),
@@ -510,6 +554,27 @@ echo "{{\"to\":\"/own/$name\",\"there\":\"$is\",\"kinds\":[\"clap.$name\"]}}"
 
     #[cfg(unix)]
     #[test]
+    fn the_songs_that_play_a_plugin_are_named_also_where_it_is_in_a_group() {
+        let folder = Folder::new().unwrap();
+        let song = |name: &str, patch: &str, group: &str| {
+            let dir = folder.0.join(name);
+            std::fs::create_dir_all(dir.join("kinds/group.1")).unwrap();
+            std::fs::write(dir.join("kinds/group.1/patch.oj"), group).unwrap();
+            let file = dir.join(format!("{name}.oj"));
+            std::fs::write(&file, patch).unwrap();
+            file
+        };
+        let songs = [
+            song("Night", "node p clap.a\n", ""),
+            song("Dawn", "node g group.1\n", "node p  clap.a\n"),
+            song("Other", "# node p clap.a\nnode p clap.ab\n", ""),
+            folder.0.join("Gone/Gone.oj"),
+        ];
+        assert_eq!(songs_with(&songs, &["clap.a", "clap.b"]), ["Night", "Dawn"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn what_the_app_installed_is_taken_out_with_what_it_came_with_after_a_yes() {
         use std::os::unix::fs::PermissionsExt;
         let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
@@ -537,7 +602,7 @@ echo '"out"'
         };
         let took = |file: &str, yes: bool| -> (Result<bool, String>, Vec<String>) {
             let answer = Answer::new(yes);
-            let out = remove(&oj, file, &answer, Duration::ZERO);
+            let out = remove(&oj, file, &[], &answer, Duration::ZERO);
             let shown = answer.seen.lock().unwrap();
             (out, shown.iter().map(|words| words.title.clone()).collect())
         };
