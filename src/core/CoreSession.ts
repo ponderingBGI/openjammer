@@ -158,6 +158,8 @@ export interface CoreSessionEvents {
     songReloaded: () => void;
     /** The song was read ({@link CoreSession.loadSong}). */
     songRead: () => void;
+    /** The client that wrote the project's steps down is gone (`steps free`): `steps pen` asks to do it from now on. */
+    stepsFree: () => void;
     value: (ref: string, value: string) => void;
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
@@ -373,6 +375,8 @@ const OPEN = 1;
 /** Answer lines: what belongs to the request being answered, never an event. */
 const ANSWER_HEADS = new Set([
     'addon', 'always',
+    // `steps` answers a `step` line for each, where the next ones begin, and whether this client writes them down.
+    'step', 'steps-next', 'steps-pen',
     'undo', 'undos', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob',
     // `audio` answers a second line for the sound input; `plugins`, `params` and `learn` their own.
     'input', 'plugin', 'latency', 'param', 'learning', 'scanning',
@@ -452,7 +456,7 @@ export class CoreSession {
     private closedByUs = false;
     private everLive = false;
     private readonly listeners: Listeners = {
-        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
+        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), stepsFree: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), next: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
@@ -784,6 +788,9 @@ export class CoreSession {
             case 'stamped':
                 this.attachToSync(said);
                 this.emit('stamped', rest);
+                return;
+            case 'steps':
+                if (rest === 'free') this.emit('stepsFree');
                 return;
             case 'failed':
                 this.emit('failed', rest);

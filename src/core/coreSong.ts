@@ -51,7 +51,7 @@ import type { Verb } from '../song/verbs';
 import { buildTempoMap, readTempos, tempoAt, tempoText, tickToSample, tidyTempos } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, SongTempo, Source } from '../song/types';
 import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
-import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
+import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, sameConst, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { afterStrip, backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
 import { goesAlong } from '../song/show';
@@ -582,23 +582,6 @@ export function keepGains(want: CoreDoc, had: CoreDoc): CoreDoc {
 }
 
 // ---- differences --------------------------------------------------------------
-
-function sameConst(a: string | undefined, b: string | undefined): boolean {
-    if (a === b) return true;
-    if (a === undefined || b === undefined) return false;
-    let x: CoreConst;
-    let y: CoreConst;
-    try {
-        x = parseConst(a);
-        y = parseConst(b);
-    } catch {
-        return false;
-    }
-    if (x.type === 'number' && y.type === 'number') return Math.fround(x.value) === Math.fround(y.value);
-    if (x.type === 'colour' && y.type === 'colour') return x.value.every((c, i) => Math.fround(c) === Math.fround(y.value[i]!));
-    if (x.type === 'text' && y.type === 'text') return x.value === y.value;
-    return false;
-}
 
 /**
  * The ops that make the song `from` into `to`, as the engine takes them

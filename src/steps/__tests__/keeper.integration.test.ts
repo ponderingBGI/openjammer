@@ -1,0 +1,209 @@
+/**
+ * The steps of a project on a real engine: `oj serve` on a patch with a song,
+ * muted on the null device, the graph store attached as the page attaches it.
+ *
+ * Needs the `oj` binary: `cd core && cargo build -p oj`. Skips without it.
+ */
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { NodeSocket } from '../../core/__tests__/nodeSocket';
+import { OJ, engineEnv, skipWithoutOj } from '../../core/__tests__/ojBinary';
+import '../../core/__tests__/kindsRun';
+import { attachCoreGraph, type CoreGraphBinding } from '../../core/coreGraph';
+import { CoreSession } from '../../core/CoreSession';
+import { songEditsSent } from '../../core/coreSongQueue';
+import { emptySong } from '../../song/emptySong';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { useHistoryStore } from '../../store/historyStore';
+import { useSteps, type StepKeeper } from '../keeper';
+import type { Step } from '../recipe';
+import { differs, stateNow } from '../state';
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until<T>(what: string, read: () => T | undefined | false | null, ms = 20_000): Promise<T> {
+    const end = Date.now() + ms;
+    for (;;) {
+        const value = read();
+        if (value) return value;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        await wait(20);
+    }
+}
+
+describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
+    let dir = '';
+    let file = '';
+    let engine: ChildProcess;
+    let page: CoreSession;
+    let binding: CoreGraphBinding;
+
+    const keeper = (): StepKeeper => useSteps.getState().keeper!;
+    const says = () => keeper().recipe.steps.filter((step) => !step.quiet).map((step) => `${step.off ? '- ' : ''}${step.says}`);
+    const lastOf = (is: (step: Step) => boolean) => keeper().recipe.steps.filter(is).at(-1)!;
+    const named = (what: string) => lastOf((step) => step.says === what);
+    const value = (ref: string) => page.patch.nodes.get(ref.split('.')[0]!)?.sets.get(ref.split('.')[1]!);
+    const edit = async (...lines: string[]) => expect((await binding.applyEdit(() => lines, 'Edit patch')).ok).toBe(true);
+    const history = async (move: 'undo' | 'redo', times = 1) => {
+        for (let n = 0; n < times; n++) useHistoryStore.getState()[move]();
+        await keeper().idle();
+    };
+    /** The steps lead to what the engine holds, with nothing left over. */
+    const exact = async () => {
+        await wait(900);
+        await keeper().idle();
+        expect(differs(keeper().recipe.now(), stateNow(page), true)).toEqual([]);
+    };
+
+    const serve = async () => {
+        rmSync(`${file}.ws`, { force: true });
+        engine = spawn(OJ!, ['serve', file, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, stdio: 'ignore', env: engineEnv({ OJ_STORE: '' }) });
+        const [url, word] = await until('the door', () => {
+            const text = existsSync(`${file}.ws`) ? readFileSync(`${file}.ws`, 'utf8').trim() : '';
+            return text.includes(' ') ? (text.split(/\s+/) as [string, string]) : undefined;
+        });
+        page = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
+        binding = attachCoreGraph(page);
+        await page.connect();
+        await until('the steps', () => useSteps.getState().keeper);
+        await keeper().idle();
+    };
+    const leave = async () => {
+        binding.detach();
+        engine.kill('SIGKILL');
+        await new Promise((resolve) => engine.once('exit', resolve));
+        useHistoryStore.getState().clear();
+        useArrangementStore.getState().setArrangement(null);
+    };
+
+    beforeAll(async () => {
+        useArrangementStore.getState().setArrangement(null);
+        dir = mkdtempSync(join(tmpdir(), 'oj-steps-'));
+        file = join(dir, 'song.oj');
+        writeFileSync(file, [
+            'node osc audio.sine freq=220', 'node lp audio.lowpass cutoff=800', 'node out audio.out',
+            'wire osc.audio -> lp.audio', 'wire lp.audio -> out.audio', '',
+        ].join('\n'));
+        await serve();
+    }, 60_000);
+    afterAll(async () => {
+        await leave();
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('keeps nothing beside a project nobody changed, and every step of one that was', async () => {
+        expect(existsSync(`${file}.steps`)).toBe(false);
+        await edit('set lp.cutoff 500');
+        await edit('node verb audio.reverb mix=0.3', 'unwire out.audio', 'wire lp.audio -> verb.audio', 'wire verb.audio -> out.audio');
+        await edit('set osc.freq 330');
+        await keeper().idle();
+        expect(says()).toEqual(['Change Lowpass cutoff', 'Add Verb', 'Change Osc freq']);
+        await exact();
+    }, 30_000);
+
+    it('goes back, changes a value there, and applies the later steps again on top', async () => {
+        const all = says().length;
+        expect(await keeper().go(named('Change Lowpass cutoff').id)).toBe(true);
+        expect(page.patch.nodes.has('verb')).toBe(false);
+        expect(value('osc.freq')).toBe('220');
+        await edit('set lp.cutoff 900');
+        // A card added back there takes no name a later step gives.
+        expect(await binding.addKind('audio.reverb')).not.toBe('verb');
+        await keeper().idle();
+        expect(await keeper().go(null)).toBe(true);
+        expect([value('lp.cutoff'), value('osc.freq'), value('verb.mix')]).toEqual(['900', '330', '0.3']);
+        expect(page.patch.wires.get('verb.audio')).toBe('lp.audio');
+        expect(says()).toHaveLength(all + 2);
+        await exact();
+        // Coming back was a step of undo like any other.
+        await history('undo');
+        expect(page.patch.nodes.has('verb')).toBe(false);
+        await history('redo');
+        expect(page.patch.nodes.has('verb')).toBe(true);
+        await exact();
+    }, 30_000);
+
+    it('keeps what was undone, also when something else was done after', async () => {
+        await edit('set osc.freq 440');
+        await edit('del verb', 'wire lp.audio -> out.audio');
+        await history('undo', 2);
+        expect(value('osc.freq')).toBe('330');
+        await edit('set lp.cutoff 1200');
+        await keeper().idle();
+        expect(says().slice(-3)).toEqual(['- Change Osc freq', '- Delete Reverb', 'Change Lowpass cutoff']);
+        // The first of them again, without the other.
+        const undone = keeper().recipe.steps.find((step) => step.off)!;
+        expect(await keeper().turn(undone, true)).toBe(true);
+        expect([value('osc.freq'), value('lp.cutoff'), page.patch.nodes.has('verb')]).toEqual(['440', '1200', true]);
+        await exact();
+    }, 30_000);
+
+    it('takes one old step out and leaves the rest', async () => {
+        await edit('del verb', 'wire lp.audio -> out.audio');
+        await edit('set lp.cutoff 640');
+        await keeper().idle();
+        expect(await keeper().turn(named('Delete Reverb'), false)).toBe(true);
+        expect(page.patch.wires.get('out.audio')).toBe('verb.audio');
+        expect(value('lp.cutoff')).toBe('640');
+        await exact();
+        await history('undo');
+        expect(page.patch.nodes.has('verb')).toBe(false);
+        expect(named('Delete Reverb').off).toBe(false);
+        await history('redo');
+        await exact();
+    }, 30_000);
+
+    it('knows the steps of the song', async () => {
+        const { apply, setArrangement } = useArrangementStore.getState();
+        setArrangement({ ...emptySong('Song'), tracks: [{ id: 'keys', ref: 'keys', name: 'Keys', gain: 1, pan: 0, mute: false, solo: false, clips: [] }] } as never);
+        await songEditsSent();
+        await keeper().idle();
+        const before = says();
+        apply({ kind: 'setTrackName', trackId: 'keys', name: 'Bass' });
+        await songEditsSent();
+        await keeper().idle();
+        expect(says().length).toBe(before.length + 1);
+        await exact();
+        const step = lastOf((one) => !one.quiet);
+        expect(await keeper().turn(step, false)).toBe(true);
+        await until('the name before', () => useArrangementStore.getState().arrangement?.tracks[0]?.name === 'Keys');
+        await exact();
+    }, 40_000);
+
+    it('goes across a group being made and changed inside', async () => {
+        await edit('group group.1 box lp verb');
+        await until('the inside', () => page.insides.has('group.1'));
+        await edit('inside group.1 set lp.cutoff 77');
+        await exact();
+        const made = lastOf((one) => one.lines.some((line) => line.startsWith('node box ')));
+        const { steps } = keeper().recipe;
+        expect(await keeper().go(steps[steps.indexOf(made) - 1]!.id)).toBe(true);
+        expect([page.patch.nodes.has('box'), page.patch.nodes.has('lp')]).toEqual([false, true]);
+        expect(await keeper().go(null)).toBe(true);
+        expect([page.patch.nodes.has('box'), page.patch.nodes.has('lp')]).toEqual([true, false]);
+        expect(page.insides.get('group.1')?.patch.nodes.get('lp')?.sets.get('cutoff')).toBe('77');
+        await exact();
+    }, 30_000);
+
+    it('has it all after the engine was killed, and undo goes on where it was', async () => {
+        await edit('set osc.freq 555');
+        await keeper().idle();
+        const before = keeper().recipe.steps.map((step) => ({ ...step }));
+        await leave();
+        await serve();
+        expect(keeper().recipe.steps.map((step) => ({ ...step }))).toEqual(before);
+        await history('undo');
+        expect(value('osc.freq')).toBe('440');
+        await exact();
+        // What changed the file while nobody watched is a step as well.
+        await leave();
+        appendFileSync(file, 'set osc.freq 99\n');
+        await serve();
+        expect(value('osc.freq')).toBe('99');
+        expect(keeper().recipe.steps.at(-1)).toMatchObject({ says: 'Change Osc freq', off: false });
+        await exact();
+    }, 60_000);
+});

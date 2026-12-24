@@ -80,6 +80,7 @@ import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachAutoGain } from './autoGain';
 import { attachSongsAlong } from './songsAlong';
+import { attachSteps } from '../steps/keeper';
 import { attachDecks } from './decksRun';
 import { attachKeyboardInHand, handedOn, isInstrument } from './keyboardInHand';
 import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
@@ -226,6 +227,8 @@ interface Item {
     takenCount?: number;
     /** A refusal is said to who asked, and not shown to the person (`applyEdit`). */
     quiet?: boolean;
+    /** Asked for as it was built: nothing is tidied. */
+    exact?: boolean;
     /** Why `build` made nothing because the level it was asked at is gone: the edit is refused with it, not an empty success. */
     nowhere?: () => string | undefined;
 }
@@ -281,6 +284,10 @@ export interface CoreGraphBinding {
     changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string): void;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
+    /** Whether an edit waits for its answer, or a gesture is under way. */
+    busy(): boolean;
+    /** Names that no new node at the top of the patch is given: steps that wait give them (`src/steps`). */
+    keepFree(names: ReadonlySet<string>): void;
     /**
      * Set one input to a constant as written (`blob:<hash>:kick.wav`), or with
      * `null` return it to the kind's default (`unset`), as one step of undo.
@@ -353,12 +360,13 @@ export interface CoreGraphBinding {
      * is an unrecorded edit the app makes by itself (the keyboard's cable
      * following the hand): the steps before it are undone as if it were theirs.
      * A refusal of a `quiet` one is the caller's to say: an agent tries again.
+     * An `exact` one is asked for as `build` writes it, with nothing tidied: it makes the patch what it once was.
      * One `inGesture` is part of what the hand does now (`beginGesture`), and one step of undo with it.
      */
     applyEdit(
         build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
         label: string,
-        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void; aside?: boolean; quiet?: boolean; inGesture?: boolean },
+        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void; aside?: boolean; quiet?: boolean; inGesture?: boolean; exact?: boolean },
     ): Promise<CoreEditResult & { lines: string[]; noted?: Map<string, string> }>;
     /**
      * Call the node `nodeId` (a store id) by `name`, or by none what it is
@@ -431,6 +439,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         return found;
     };
     const reserved = reservedOf('');
+    /** Those of them that `keepFree` asked for. */
+    let keptFree: ReadonlySet<string> = new Set();
     /** Group kinds asked for and not answered yet. */
     const reservedKinds = new Set<string>();
     let running = false;
@@ -908,7 +918,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 let asked: string[] = [];
                 const result = await session.inTurn(async (): Promise<CoreEditResult> => {
                     if (detached) return { ok: true, undo: [], reasons: [] };
-                    asked = item.each || item.history ? item.build() : tidied(item.build());
+                    asked = item.each || item.history || item.exact ? item.build() : tidied(item.build());
                     item.lines = asked;
                     if (item.each) return editEach(item, asked, item.each);
                     if (asked.length) return session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together, ahead: linesAhead(asked) });
@@ -1856,6 +1866,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             await this.idle();
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
+        busy: () => running || queue.length > 0 || batch !== null,
+        keepFree(names) {
+            for (const id of keptFree) reserved.delete(id);
+            for (const id of names) reserved.add(id);
+            keptFree = names;
+        },
         idle() {
             return new Promise((resolve) => {
                 idleWaiters.push(resolve);
@@ -2016,7 +2032,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                             return [];
                         }
                         const lines = build(level.model, reservedOf(levelOf(level))) ?? [];
-                        return lines.length ? scopedLines(level.kind, keepPlaces(level, lines)) : [];
+                        return lines.length ? scopedLines(level.kind, options?.exact ? lines : keepPlaces(level, lines)) : [];
                     },
                     record: options?.record !== false && !options?.aside,
                     aside: options?.aside,
@@ -2027,6 +2043,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     noting: options?.record === false,
                     landed: options?.landed,
                     quiet: options?.quiet,
+                    exact: options?.exact,
                     nowhere: () => nowhere,
                     answered: (result, lines, noted) => resolve({ ...result, lines, ...(options?.record === false && noted ? { noted } : {}) }),
                 });
@@ -2086,7 +2103,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
     };
     useCoreRuntime.setState({ binding, hub, status: session.status, detail: undefined });
-    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding), attachSongsAlong(session, hub));
+    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding), attachSongsAlong(session, hub), attachSteps(binding));
     return binding;
 }
 

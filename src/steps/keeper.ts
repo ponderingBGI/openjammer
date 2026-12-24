@@ -1,0 +1,427 @@
+/**
+ * Writes down every step of the project by itself, and goes back to any of
+ * them.
+ *
+ * It follows what the engine says of the patch, the layout, the song and the
+ * groups, beside a copy of them as the last step left them. What differs is
+ * the next step: one for each step of undo, one for what somebody else did,
+ * and quiet ones for what the app does by itself. So whatever changes the
+ * project, the steps always lead to it as it is.
+ *
+ * Undo and redo turn steps off and on. Going back, turning an old step off
+ * and changing what it did are one edit each: the difference between the
+ * project as it is and as the steps then make it, so nothing else moves and
+ * what sounds goes on. That edit is a step of undo like any other.
+ */
+
+import { create } from 'zustand';
+import { describeHistoryEntry } from '../a11y/historyPhrase';
+import type { CoreGraphBinding } from '../core/coreGraph';
+import { kindAfter, portLine } from '../core/coreGroups';
+import { songEditsSent, songEditsWait } from '../core/coreSongQueue';
+import { cloneDoc, emptyDoc, words, type CoreDoc, type Kind } from '../core/protocol';
+import { nodeName } from '../engine/registry';
+import { useArrangementStore } from '../store/arrangementStore';
+import { useGraphStore } from '../store/graphStore';
+import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
+import { StepLog } from './log';
+import { Recipe, type Note, type Step } from './recipe';
+import { differs, emptyState, fork, insideLines, linesOf, stateNow, take, type State } from './state';
+
+/** What was not a step of undo is written down once nothing changed for so long, in milliseconds. */
+const CALM = 400;
+/** The steps of undo that a project opened again still has. */
+const KEPT_UNDO = 30;
+
+/** What an entry of the history is among the steps: what its undo writes down, and its redo. */
+interface Moves { undo: Note[]; redo: Note[] }
+
+interface StepsView {
+    /** Null while no project's steps are there to show. */
+    keeper: StepKeeper | null;
+    /** Grows with every change, so that who shows the steps shows them again. */
+    turn: number;
+}
+export const useSteps = create<StepsView>(() => ({ keeper: null, turn: 0 }));
+
+const nameOf = (id: string) => {
+    const node = useGraphStore.getState().nodes.get(id);
+    return node && nodeName(node);
+};
+const inWords = (lines: string[]) => describeHistoryEntry({ verbs: [{ domain: 'core', verb: { lines } }], inverse: [], label: 'Edit patch', scope: 'graph' }, nameOf).name;
+
+/** A port line as this page writes it, whoever wrote it. */
+function portAs(line: string): string {
+    const [side, name] = words(line) as ['in' | 'out', string];
+    const [port] = kindAfter({ id: '', dir: null, in: [], out: [] } as Kind, line)[side];
+    return port ? portLine(side, name, port, port.inside ?? []) : line;
+}
+
+export class StepKeeper {
+    readonly recipe = new Recipe();
+    private readonly binding: CoreGraphBinding;
+    private readonly log: StepLog;
+    /** The project as the last step left it. */
+    private was: State = emptyState();
+    /** What changed since: a node of the song by its id, the rest whole. */
+    private readonly touched = { patch: false, layout: false, song: new Set<string>(), wholeSong: false, insides: new Set<string>(), byOthers: false };
+    /** The ports of each group, kept current line by line: the kinds are read again only a moment later. */
+    private readonly ports = new Map<string, Map<string, string>>();
+    private readonly moves = new WeakMap<HistoryEntry, Moves>();
+    /** Work on the steps, one after another. */
+    private chain: Promise<void>;
+    private open: (() => void) | null = null;
+    private queued = 0;
+    private calmTimer: ReturnType<typeof setTimeout> | null = null;
+    private checkTimer: ReturnType<typeof setTimeout> | null = null;
+    /** An edit of this keeper's own under way: its entry of the history is not a new step. */
+    private acting: { label: string; moves: Moves } | null = null;
+    private loaded = false;
+    private started = false;
+    private stopped = false;
+    private readonly offs: Array<() => void>;
+
+    constructor(binding: CoreGraphBinding) {
+        this.binding = binding;
+        const { session } = binding;
+        this.log = new StepLog(session);
+        // Nothing is written down before what is there already was read.
+        this.chain = new Promise<void>((resolve) => { this.open = resolve; });
+        const { touched } = this;
+        this.offs = [
+            session.on('op', (_op, _line, echo) => { touched.patch = true; this.changed(!echo); }),
+            session.on('layout', (_op, _line, echo) => { touched.layout = true; this.changed(!echo); }),
+            session.on('song', (op) => {
+                const about = 'id' in op ? op.id : 'ref' in op ? op.ref.slice(0, op.ref.lastIndexOf('.')) : null;
+                if (about !== null) touched.song.add(about);
+                this.changed(false);
+            }),
+            session.on('inside', (kind, line) => {
+                const port = /^(remove )?((?:in|out) \S+)/.exec(line);
+                if (port?.[1]) this.ports.get(kind)?.delete(port[2]!);
+                else if (port) this.ports.get(kind)?.set(port[2]!, portAs(line));
+                touched.insides.add(kind);
+                this.changed(false);
+            }),
+            session.on('loaded', () => {
+                this.loaded = true;
+                Object.assign(touched, { patch: true, layout: true });
+                this.ports.clear();
+                if (this.started) {
+                    // Another engine, or the files were changed: what differs is a step too.
+                    void this.log.take();
+                    this.changed(true);
+                }
+            }),
+            session.on('songRead', () => {
+                touched.wholeSong = true;
+                if (!this.started && this.loaded) this.start();
+                else this.changed(false);
+            }),
+            session.on('stepsFree', () => void this.takeOver()),
+            useHistoryStore.subscribe((now, before) => this.followHistory(now, before)),
+        ];
+    }
+
+    stop(): void {
+        this.stopped = true;
+        for (const off of this.offs) off();
+        if (this.calmTimer) clearTimeout(this.calmTimer);
+        if (this.checkTimer) clearTimeout(this.checkTimer);
+        if (useSteps.getState().keeper === this) useSteps.setState({ keeper: null });
+    }
+
+    /** Whether this page may change the steps: another page on the same project only looks at them. */
+    get mine(): boolean {
+        return this.log.pen;
+    }
+
+    /** Resolves once everything done so far is among the steps, and written down. */
+    async idle(): Promise<void> {
+        await this.run(async () => { await this.settle(); });
+        await this.log.written();
+    }
+
+    // ---- the project as it is -----------------------------------------------------
+
+    private docs(): State {
+        const { session } = this.binding;
+        for (const kind of session.insides.keys()) if (!this.ports.has(kind)) this.ports.set(kind, stateNow(session).insides.get(kind)!.ports);
+        const now = stateNow(session);
+        for (const [kind, inside] of now.insides) inside.ports = this.ports.get(kind)!;
+        return now;
+    }
+
+    /** A copy to keep: the session changes its nodes in place. */
+    private copy(): State {
+        const { patch, layout, song } = this.docs();
+        return { patch: cloneDoc(patch), layout: cloneDoc(layout), song: cloneDoc(song), insides: new Map() };
+    }
+
+    /** What changed since the last step, as its lines; the copy then holds it too. */
+    private diff(): string[] {
+        const { touched, was } = this;
+        const now = this.docs();
+        const some = (doc: CoreDoc): CoreDoc => (touched.wholeSong ? doc : { nodes: new Map([...touched.song].flatMap((id) => (doc.nodes.has(id) ? [[id, doc.nodes.get(id)!] as const] : []))), wires: new Map() });
+        const part = (state: State): State => ({
+            patch: touched.patch ? state.patch : emptyDoc(),
+            layout: touched.layout ? state.layout : emptyDoc(),
+            song: some(state.song),
+            insides: new Map([...state.insides].filter(([kind]) => touched.insides.has(kind))),
+        });
+        const lines = differs(part(was), part(now));
+        for (const line of lines) take(was, line);
+        for (const [kind, inside] of now.insides) {
+            if (was.insides.has(kind)) continue;
+            // Read for the first time: it was so from the start, as far as anyone knows.
+            const known = { patch: cloneDoc(inside.patch), layout: cloneDoc(inside.layout), ports: new Map(inside.ports) };
+            was.insides.set(kind, known);
+            const made = insideLines(kind, known);
+            void this.run(async () => this.meet(kind, made));
+        }
+        Object.assign(touched, { patch: false, layout: false, wholeSong: false, byOthers: false });
+        touched.song.clear();
+        touched.insides.clear();
+        return lines;
+    }
+
+    /** The inside of a group was read: known to the steps from now on, or changed since they last saw it. */
+    private meet(kind: string, lines: string[]): void {
+        if (this.recipe.base.insides.has(kind)) this.check();
+        else if (this.recipe.begun) this.write({ k: 'kind', kind, lines });
+        else this.first.push({ k: 'kind', kind, lines });
+    }
+
+    // ---- writing down -------------------------------------------------------------
+
+    private start(): void {
+        this.started = true;
+        const opened = this.copy();
+        this.was = fork(opened);
+        this.diff();
+        void this.log.read().then((notes) => {
+            if (this.stopped) return;
+            // An engine that keeps no steps, or a way to it that lets none be asked for.
+            if (!notes) return this.stop();
+            for (const note of notes) this.recipe.add(note);
+            this.first.unshift({ k: 'base', t: Date.now(), lines: linesOf(opened) });
+            this.free();
+            // A project nobody changed yet has nothing beside it.
+            if (this.recipe.begun) {
+                const lines = differs(this.recipe.now(), { ...opened, insides: new Map() });
+                if (lines.length) this.step(inWords(lines), lines, !lines.some((line) => !line.startsWith('layout ')));
+                this.undoAgain();
+            }
+            useSteps.setState((view) => ({ keeper: this, turn: view.turn + 1 }));
+            this.open?.();
+        });
+    }
+
+    /** What the project was when it was opened: written down before its first step, not sooner. */
+    private readonly first: Note[] = [];
+
+    private write(...notes: Note[]): void {
+        if (!this.log.pen) return;
+        for (const note of [...(this.recipe.begun ? [] : this.first), ...notes]) {
+            this.recipe.add(note);
+            this.log.add(note);
+        }
+        useSteps.setState((view) => ({ turn: view.turn + 1 }));
+    }
+
+    private step(says: string, lines: string[], quiet = false): number {
+        const id = this.recipe.nextId;
+        const { at } = this.recipe;
+        this.write({ k: 'step', id, t: Date.now(), says, lines, ...(at !== null ? { after: at } : {}), ...(quiet ? { quiet } : {}) });
+        return id;
+    }
+
+    private run<T>(work: () => Promise<T>): Promise<T> {
+        this.queued++;
+        const done = this.chain.then(work);
+        this.chain = done.then(() => {}, (error: unknown) => console.warn('[steps]', error)).then(() => { this.queued--; });
+        return done;
+    }
+
+    private changed(byOthers: boolean): void {
+        this.touched.byOthers ||= byOthers;
+        if (this.calmTimer) clearTimeout(this.calmTimer);
+        this.calmTimer = setTimeout(() => {
+            this.calmTimer = null;
+            if (!this.started) return;
+            // A hand still at it: what it does is a step of its own once it lets go.
+            if (this.queued || this.acting || useHistoryStore.getState().open || this.binding.busy() || songEditsWait()) this.changed(false);
+            else void this.run(async () => this.rest());
+        }, CALM);
+    }
+
+    /** What changed with no step of undo: by somebody else, or by the app itself. */
+    private rest(): void {
+        const { byOthers } = this.touched;
+        const lines = this.diff();
+        if (lines.length) this.step(inWords(lines), lines, !byOthers && !lines.some((line) => /^(song )?del /.test(line)));
+    }
+
+    private async settle(): Promise<void> {
+        await this.binding.idle();
+        await songEditsSent();
+        this.rest();
+    }
+
+    private followHistory(now: ReturnType<typeof useHistoryStore.getState>, before: ReturnType<typeof useHistoryStore.getState>): void {
+        if (!this.started || (now.entries === before.entries && now.cursor === before.cursor)) return;
+        const newest = now.entries[now.cursor - 1];
+        if (now.entries !== before.entries && newest && !before.entries.includes(newest)) return this.came(newest);
+        const moved = (from: number, to: number) => before.entries.slice(from, to).filter((entry) => now.entries.includes(entry));
+        const [undone, redone] = [moved(now.cursor, before.cursor).reverse(), moved(before.cursor, now.cursor)];
+        if (!undone.length && !redone.length) return;
+        void this.run(async () => {
+            await this.binding.idle();
+            await songEditsSent();
+            this.diff();
+            const notes = [...undone.flatMap((entry) => this.moves.get(entry)?.undo ?? []), ...redone.flatMap((entry) => this.moves.get(entry)?.redo ?? [])];
+            if (notes.length) this.write(...notes);
+            this.free();
+            this.check();
+        });
+    }
+
+    /** A step of undo came: it is a step here too. */
+    private came(entry: HistoryEntry): void {
+        const ofPatch = entry.verbs.every((verb) => verb.domain === 'core');
+        if (this.acting && ofPatch && entry.label === this.acting.label) {
+            this.moves.set(entry, this.acting.moves);
+            return;
+        }
+        const says = describeHistoryEntry(entry, nameOf).name;
+        const down = (lines: string[]) => {
+            if (!lines.length) return;
+            const id = this.step(says, lines);
+            this.moves.set(entry, { undo: [{ k: 'off', ids: [id] }], redo: [{ k: 'on', ids: [id] }] });
+        };
+        // The patch holds it already. What the song's edits lead to is there once the engine took them.
+        if (ofPatch && !songEditsWait() && !this.queued) {
+            const lines = this.diff();
+            void this.run(async () => down(lines));
+        } else {
+            void this.run(async () => {
+                await songEditsSent();
+                down(this.diff());
+            });
+        }
+    }
+
+    /** Whether the steps lead to the project as it is, a moment from now: what they miss is a quiet step. */
+    private check(): void {
+        if (this.checkTimer) clearTimeout(this.checkTimer);
+        this.checkTimer = setTimeout(() => {
+            this.checkTimer = null;
+            void this.run(async () => {
+                await this.settle();
+                const lines = differs(this.recipe.now(), this.docs());
+                if (lines.length) this.step(inWords(lines), lines, true);
+            });
+        }, CALM);
+    }
+
+    /** The page that wrote them down went: this one does from now on. */
+    private async takeOver(): Promise<void> {
+        if (this.started && await this.log.take()) await this.readAgain();
+    }
+
+    /** What another page wrote down since. */
+    async readAgain(): Promise<void> {
+        await this.run(async () => {
+            const notes = await this.log.read();
+            if (!notes) return;
+            this.recipe.clear();
+            for (const note of notes) this.recipe.add(note);
+            useSteps.setState((view) => ({ turn: view.turn + 1 }));
+            if (this.mine) this.check();
+        });
+    }
+
+    /** Undo goes on where it was when the project was last open. */
+    private undoAgain(): void {
+        if (useHistoryStore.getState().entries.length || !this.mine) return;
+        const last = this.recipe.steps.slice(0, this.recipe.at === null ? undefined : this.recipe.place(this.recipe.at) + 1).filter((step) => !step.off && !step.quiet).slice(-KEPT_UNDO);
+        const entries = last.flatMap((step): HistoryEntry[] => {
+            const [before, after] = [this.recipe.before(step.id), this.recipe.after(step.id)];
+            const [there, back] = [differs(before, after, true), differs(after, before, true)];
+            if (!there.length) return [];
+            const entry: HistoryEntry = { verbs: [{ domain: 'core', verb: { lines: there } }], inverse: [{ domain: 'core', verb: { lines: back } }], label: step.says, scope: 'graph' };
+            this.moves.set(entry, { undo: [{ k: 'off', ids: [step.id] }], redo: [{ k: 'on', ids: [step.id] }] });
+            return [entry];
+        });
+        useHistoryStore.setState({ entries, cursor: entries.length, cleanCursor: entries.length });
+    }
+
+    // ---- going back, and changing what was done ------------------------------------
+
+    /** While later steps wait, a new card takes none of the names they give. */
+    private free(): void {
+        this.binding.keepFree(this.recipe.at === null ? new Set() : this.recipe.names());
+    }
+
+    /** Write something down about the steps, and make the project what they lead to then. False when it cannot be now. */
+    private act(label: string, redo: Note[], undo: Note[]): Promise<boolean> {
+        return this.run(async () => {
+            if (!this.mine || useArrangementStore.getState().isRecording) return false;
+            await this.settle();
+            const { recipe } = this;
+            for (const note of redo) recipe.add(note);
+            const back = () => { for (const note of undo) recipe.add(note); };
+            const lines = differs(this.docs(), recipe.now(), true);
+            this.acting = { label, moves: { undo, redo } };
+            try {
+                const said = lines.length ? await this.binding.applyEdit(() => lines, label, { exact: true, quiet: true }) : { ok: true, gone: false };
+                if (said.gone) {
+                    back();
+                    return false;
+                }
+                // What the engine does not take whole it takes line by line: as much of it as there can be.
+                if (!said.ok) await this.binding.applyEach(lines, label);
+                await songEditsSent();
+            } finally {
+                this.acting = null;
+            }
+            for (const note of redo) this.log.add(note);
+            this.diff();
+            this.free();
+            useSteps.setState((view) => ({ turn: view.turn + 1 }));
+            this.check();
+            return true;
+        });
+    }
+
+    /** Go to a step (0: before the first): the project is as it was then, and the later ones wait. With null they all apply again. */
+    go(id: number | null): Promise<boolean> {
+        const was = this.recipe.at;
+        const to = id !== null && this.recipe.place(id) === this.recipe.steps.length - 1 ? null : id;
+        if (to === was) return Promise.resolve(true);
+        return this.act(to === null ? 'Back to now' : `Go back to ${this.recipe.step(to)?.says ?? 'the start'}`, [{ k: 'at', id: to }], [{ k: 'at', id: was }]);
+    }
+
+    /** Turn a step off, as if it had never been done, or on again. */
+    turn(step: Step, on: boolean): Promise<boolean> {
+        const ids = [step.id];
+        return this.act(`${on ? 'Put back' : 'Take out'} ${step.says}`, [{ k: on ? 'on' : 'off', ids }], [{ k: on ? 'off' : 'on', ids }]);
+    }
+
+    /** Change what a step did. */
+    edit(step: Step, lines: string[]): Promise<boolean> {
+        const { id } = step;
+        return this.act(`Change ${step.says}`, [{ k: 'edit', id, lines }], [{ k: 'edit', id, lines: step.lines }]);
+    }
+
+    /** Give this moment a name, or by none take it away. */
+    name(step: Step, name: string): void {
+        this.write({ k: 'name', id: step.id, name: name.trim().slice(0, 60) });
+    }
+}
+
+/** Keep the steps of the project a binding shows. Gives back what ends it. */
+export function attachSteps(binding: CoreGraphBinding): () => void {
+    const keeper = new StepKeeper(binding);
+    return () => keeper.stop();
+}
