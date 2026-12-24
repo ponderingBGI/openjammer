@@ -2584,6 +2584,32 @@ fn a_sound_a_client_loads_is_no_pick_in_the_window() {
 }
 
 #[test]
+fn a_preset_picked_after_a_sound_was_taken_back_at_once_is_a_step() {
+    let s = Scratch::new("editor-sound-back");
+    s.scan();
+    let patch = preset_patch(&s);
+    let served = Serving::start(&s, &patch, &["--latency", "300"]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let patience = Duration::from_secs(20);
+    let mut mine = Listener::join(&patch);
+    // What the plugin held is named before it loads the sound.
+    mine.during(Duration::from_secs(1));
+    mine.ask("sound p \"\" \"warm\"");
+    mine.until("op set p.gain 0.25", patience);
+    let heard = mine.until("op set p.state blob:", patience);
+    let held = heard.last().unwrap()["op ".len()..].to_string();
+    mine.ask("unset p.gain");
+    mine.ask(&held);
+    mine.during(Duration::from_secs(4));
+    mine.ask("editor-open p");
+    let heard = mine.until("edited p set p.state blob:", patience);
+    assert!(
+        heard.iter().any(|l| l.starts_with("step p 2 ")),
+        "{heard:#?}"
+    );
+}
+
+#[test]
 fn what_another_client_sets_just_after_a_window_is_no_part_of_its_step() {
     let s = Scratch::new("editor-after");
     s.scan();

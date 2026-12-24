@@ -18,6 +18,8 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
     let coming: (PluginStep & { node: string; count: number; more: boolean }) | null = null;
     /** The last step of each node, for what is told of it later. */
     const last = new Map<string, HistoryEntry>();
+    /** The state the patch names for each node, and the one it named before, where this page saw it. */
+    const states = new Map<string, { value: string | undefined; was: { value: string | undefined } | undefined }>();
     /** What was told in the middle of another edit, a clip being dragged say: it is no part of that. */
     let later: Array<() => void> = [];
     const apart = (act: () => void) => {
@@ -46,11 +48,21 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
                 last.set(node, binding.recordPluginStep(step, step.more ? last.get(node) : undefined));
             });
         }),
-        session.on('named', (node) => apart(() => {
-            if (!session.patch.nodes.has(node)) return;
-            binding.pluginStateNamed(now(`${node}.state`), last.get(node));
-        })),
-        session.on('op', (op) => { if (op.op === 'del') last.delete(op.id); }),
+        session.on('named', (node) => {
+            const line = now(`${node}.state`);
+            const was = states.get(node)?.was;
+            apart(() => { if (session.patch.nodes.has(node)) binding.pluginStateNamed(line, was, last.get(node)); });
+        }),
+        session.on('op', (op) => {
+            if (op.op === 'del') last.delete(op.id);
+            if (op.op === 'del' || op.op === 'node') states.delete(op.id);
+            if (op.op !== 'set' && op.op !== 'unset') return;
+            const [node, port] = splitRef(op.ref);
+            if (port !== 'state') return;
+            const before = states.get(node);
+            states.set(node, { value: op.op === 'set' ? op.value : undefined, was: before && { value: before.value } });
+        }),
+        session.on('loaded', () => states.clear()),
         useHistoryStore.subscribe(({ open }) => {
             if (open || !later.length) return;
             queueMicrotask(() => {

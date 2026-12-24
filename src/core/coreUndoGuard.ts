@@ -370,6 +370,19 @@ export function notePassed(model: GuardModel, noted: Map<string, string>, line: 
     for (const thing of noted.keys()) if (!expected.has(thing)) noted.delete(thing);
 }
 
+/** Whether a step expects the input `line` sets to hold `was`, as the patch writes it. */
+export function expects(noted: ReadonlyMap<string, string>, line: string, was: string | undefined): boolean {
+    const input = line.split(' ', 2)[1]!;
+    const held = was === undefined ? undefined : heldIn(input.slice(nodeOf(input).length + 1), was);
+    for (const [thing, then] of noted) {
+        const [scope, doc, what, name] = thing.split(SEP) as [string, string, string, string?];
+        if (scope || doc !== 'patch') continue;
+        if (what === 'set' && name === input && (then.slice(then.indexOf('|') + 1) || undefined) !== held) return false;
+        if (what === 'node' && name === nodeOf(input) && readParts(then).get(`s:${input}`) !== held) return false;
+    }
+    return true;
+}
+
 /** Whether anything noted waits for the kinds or an inside to be read. */
 export function unsettled(noted: ReadonlyMap<string, string>): boolean {
     for (const was of noted.values()) if (was.startsWith(TOLD)) return true;

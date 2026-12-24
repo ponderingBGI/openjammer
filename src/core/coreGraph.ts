@@ -126,7 +126,7 @@ import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, holdOf, leftToDo, patchAfter, swingsOn, tidyLines, withJoints } from './joins';
 import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
-import { changedSince, describeThing, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
+import { changedSince, describeThing, expects, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
     dropLeadLines,
     freeGroupKind,
@@ -294,8 +294,14 @@ export interface CoreGraphBinding {
     changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string): void;
     /** What a person did in a plugin's own window, as a step: part of `onto` while that is the newest. */
     recordPluginStep(step: PluginStep, onto?: HistoryEntry): HistoryEntry;
-    /** The engine put what a plugin holds into the patch (`line`): no step stops at that, and `step`, the plugin's last, can be done again once it was taken back. */
-    pluginStateNamed(line: string, step?: HistoryEntry): void;
+    /**
+     * The engine put what a plugin holds into the patch (`line`): no step
+     * stops at that, and `step`, the plugin's last, can be done again once it
+     * was taken back. `was`, where it is known, is what the patch named
+     * before: a step that expects something else met another client's change,
+     * and still stops at that.
+     */
+    pluginStateNamed(line: string, was: { value: string | undefined } | undefined, step?: HistoryEntry): void;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /**
@@ -873,10 +879,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** What a step expects of the patch without the song's own nodes, from the moment the song first came between (`underSong.ts`). */
     const beforeSong = new WeakMap<Map<string, string>, Map<string, string>>();
     /** A line the app asked for by itself, answered: no step of undo stops at it. */
-    const passOver = (line: string, undo: readonly string[], ofSong = false, entries: readonly HistoryEntry[] = useHistoryStore.getState().entries) => {
+    const passOver = (line: string, undo: readonly string[], ofSong = false, entries: readonly HistoryEntry[] = useHistoryStore.getState().entries, meets: (noted: ReadonlyMap<string, string>) => boolean = () => true) => {
         const steps = new Set(entries.flatMap((entry) => coreVerbs([...entry.verbs, ...entry.inverse])).map((verb) => expected.get(verb)));
         for (const noted of steps) {
-            if (!noted) continue;
+            if (!noted || !meets(noted)) continue;
             const before = beforeSong.get(noted);
             if (ofSong && !before) beforeSong.set(noted, new Map(noted));
             else if (!ofSong && before) notePassed(guardModel(), before, line, undo);
@@ -1875,8 +1881,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             pluginSteps.set(entry, { bare: new Set([...(had?.bare ?? []), ...bare.filter((ref) => !given.has(ref))]), owes: owes || !!had?.owes });
             return entry;
         },
-        pluginStateNamed(line, step) {
-            passOver(line, [], false, stepsOn(line));
+        pluginStateNamed(line, was, step) {
+            passOver(line, [], false, stepsOn(line), (noted) => !was || expects(noted, line, was.value));
             const plugin = step && pluginSteps.get(step);
             if (plugin) plugin.owes = false;
         },

@@ -2258,8 +2258,7 @@ struct Node {
     /// The patch let go of a value, so that the default went over what the
     /// state says: the state is to be kept again.
     owes: bool,
-    /// It loaded a sound since it was opened or given a state: what it says
-    /// is of that, even where the answer that it is open is not read yet.
+    /// It loaded a sound since it was given a state: what it says is of that.
     sounded: bool,
     /// When a parameter was last given another value, by the patch or by a
     /// hand in the plugin's window.
@@ -2875,7 +2874,7 @@ impl Hosts {
 
     /// The plugin file and instance of a node that is running, or opening:
     /// its host does what it is asked once it is open.
-    fn running(&self, node: &str) -> Result<(PathBuf, u32), String> {
+    pub(crate) fn running(&self, node: &str) -> Result<(PathBuf, u32), String> {
         let n = self
             .nodes
             .get(node)
@@ -3088,6 +3087,19 @@ impl Hosts {
         }
         let answer = self.host(node)?.ask(&said);
         self.gave(node, answer)
+    }
+
+    /// The patch gives a node's plugin the state it names once more: the
+    /// plugin has changed since, and the patch does not say so yet.
+    pub fn give_again(&mut self, node: &str) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.state = None;
+            n.own = None;
+            n.sounded = false;
+            // At once: a state it was asked for before is not kept.
+            n.given = Some(Instant::now());
+            n.gives += 1;
+        }
     }
 
     /// A node's host answered whether its plugin took the state.

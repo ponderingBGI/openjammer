@@ -1153,6 +1153,9 @@ struct Service {
     /// had its turn.
     unnamed: Vec<crate::states::Kept>,
     unkept_said: HashMap<String, String>,
+    /// The sounds that plugins are to load once they have the state the patch
+    /// names, by node: each its file and key.
+    to_load: BTreeMap<String, [String; 2]>,
     /// What the editors gave the parameters of nodes inside groups, not set
     /// there yet, and when each node was last given one.
     inner_values: HashMap<String, (Instant, BTreeMap<crate::plugins::Param, f32>)>,
@@ -1834,6 +1837,7 @@ fn serve_one(
         keeper: None,
         unnamed: Vec::new(),
         unkept_said: HashMap::new(),
+        to_load: BTreeMap::new(),
         inner_values: HashMap::new(),
         states_made: BTreeSet::new(),
         said: tx,
@@ -3020,6 +3024,19 @@ impl Service {
     /// is over, and is told first.
     fn finish_before(&mut self, ops: &[Op]) {
         use crate::plugins::Param;
+        // The state the patch names already, given back to a plugin in which
+        // a person has picked another: to the patch alone it is no change.
+        for op in ops {
+            if let Op::Set { port, value } = op {
+                let (node, port) = (port.node.as_str(), port.port.as_str());
+                if port == "state"
+                    && self.unkept.differs(node)
+                    && self.constant(node, port).as_ref() == Some(value)
+                {
+                    self.stage.player.sandbox.plugins.give_again(node);
+                }
+            }
+        }
         if self.editing.is_empty() {
             return;
         }
@@ -3042,6 +3059,24 @@ impl Service {
         // What cannot be told yet, since it waits for more of its step, is
         // the client's from now on.
         self.editing.retain(|key, e| e.held || !sets(key));
+        // What a hand still holds goes back to what the client sets.
+        for (key, e) in self.editing.iter_mut().filter(|(key, _)| sets(key)) {
+            let port = match &key.1 {
+                Param::Port(name) => name.as_str(),
+                Param::Index(_) => "more",
+            };
+            for op in ops {
+                match op {
+                    Op::Set { port: at, value } if at.node == key.0 && at.port == port => {
+                        e.before = Some(value.clone());
+                    }
+                    Op::Unset { port: at } if at.node == key.0 && at.port == port => {
+                        e.before = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// Make the values that are due ops, and tell what is done as steps.
@@ -3255,15 +3290,49 @@ impl Service {
         })
     }
 
-    /// Ask a node's plugin to load one of its sounds.
+    /// Have a node's plugin load one of its sounds, in place of one it was to
+    /// load before: at once, or when it has the state the patch names, which
+    /// would else go over the sound.
     fn load_sound(&mut self, node: &str, file: &str, key: &str) -> Result<(), String> {
-        self.name_first(node)?;
-        let plugins = &mut self.stage.player.sandbox.plugins;
-        plugins.ask_sound(node, file, key)?;
-        if let Some(instance) = plugins.instance(node) {
-            self.unkept.load(node, instance);
+        self.stage.player.sandbox.plugins.running(node)?;
+        let sound = [file, key].map(String::from);
+        self.to_load.insert(node.to_string(), sound);
+        self.load_sounds(Some(node))
+    }
+
+    /// Pass on the sounds whose plugins can take them now: that of `only`, or
+    /// all.
+    fn load_sounds(&mut self, only: Option<&str>) -> Result<(), String> {
+        let mut result = Ok(());
+        for (node, [file, key]) in std::mem::take(&mut self.to_load) {
+            let running = self.stage.player.sandbox.plugins.running(&node).is_ok();
+            if only.is_some_and(|only| only != node) || (running && !self.has_its_state(&node)) {
+                self.to_load.insert(node, [file, key]);
+                continue;
+            }
+            let mut ask = || {
+                self.name_first(&node)?;
+                let plugins = &mut self.stage.player.sandbox.plugins;
+                plugins.ask_sound(&node, &file, &key)?;
+                if let Some(instance) = plugins.instance(&node) {
+                    self.unkept.load(&node, instance);
+                }
+                Ok(())
+            };
+            if let Err(why) = ask() {
+                result = Err(why);
+            }
         }
-        Ok(())
+        result
+    }
+
+    /// Whether a node's plugin was given what the patch names for it, so that
+    /// what it holds is that, or newer.
+    fn has_its_state(&self, node: &str) -> bool {
+        let hash = self.given(node).named;
+        let named = hash.and_then(|hash| self.store.held(&hash));
+        let coming = hash.is_some_and(|hash| self.stocking.contains(&hash));
+        !coming && (self.stage.player.sandbox.plugins).settled(node, named.as_ref())
     }
 
     /// Before a node's plugin changes by more than its values: what it holds
@@ -3372,9 +3441,7 @@ impl Service {
             let given = self.given(&node);
             // What it had before, or its default, is not to take the place
             // of what the patch names.
-            let named = given.named.and_then(|hash| self.store.held(&hash));
-            let coming = (given.named).is_some_and(|hash| self.stocking.contains(&hash));
-            if coming || !(self.stage.player.sandbox.plugins).settled(&node, named.as_ref()) {
+            if !self.has_its_state(&node) {
                 self.unkept.holds_nothing(&node);
                 continue;
             }
@@ -4349,12 +4416,23 @@ impl Service {
                 self.stage.player.sandbox.plugins.rise(ahead, rate);
             }
             let plugins = &mut self.stage.player.sandbox.plugins;
-            let stopped: Vec<String> = (plugins.stopped.drain(..))
+            let ended: Vec<(String, String)> = std::mem::take(&mut plugins.stopped);
+            // Its window went with it, and no hand holds a control there.
+            for ((node, _), e) in self.editing.iter_mut() {
+                if ended.iter().any(|(of, _)| of == node) {
+                    e.held = false;
+                    e.let_go = true;
+                }
+            }
+            let stopped: Vec<String> = (ended.into_iter())
                 .map(|(node, why)| format!("stopped {node} {}", Const::Text(why)))
                 .chain(plugins.notes.drain(..).map(|note| format!("note {note}")))
                 .collect();
             for line in stopped {
                 self.tell_all(&line);
+            }
+            if let Err(why) = self.load_sounds(None) {
+                self.tell_all(&format!("problem a sound was not loaded: {why}"));
             }
             self.take_edits();
             self.save_later();

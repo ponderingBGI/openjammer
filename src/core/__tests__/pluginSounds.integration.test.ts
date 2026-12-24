@@ -303,6 +303,28 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         expect(conflicts()).toEqual([]);
     }, 90_000);
 
+    it('a preset taken back at once leaves the plugin too, where the song names the state before it', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        const at = steps();
+        await pick(node);
+        const picked = await until('its state', () => sets(node).state);
+        await until('the step', () => steps() === at + 1);
+        history().undo();
+        const before = await until('the one before', () => sets(node).state !== picked && sets(node).state);
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        await pick(node);
+        await until('the step', () => steps() === at + 1);
+        // The song still names the state from before: to it, nothing changes.
+        expect(sets(node).state).toBe(before);
+        history().undo();
+        await until('the value before', () => !sets(node).gain);
+        // What the plugin holds would be named by now.
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        expect(stateOf(sets(node).state!).startsWith('ojtest1 value=1 shape=0')).toBe(true);
+        expect(steps()).toBe(at);
+        expect(conflicts()).toEqual([]);
+    }, 90_000);
+
     it('one preset after another goes back one after the other', async () => {
         const node = (await binding.addWanted(PRESET))!;
         const at = steps();

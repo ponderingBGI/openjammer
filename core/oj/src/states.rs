@@ -308,17 +308,30 @@ impl Unkept {
                     n.changed = None;
                     n.pick = None;
                     n.owes = false;
+                    if n.loads == Loads::Done {
+                        n.loads = Loads::No;
+                    }
                 }
             }
             instance == Some(n.instance) && !n.done()
         });
     }
 
+    /// Whether a node's plugin may hold another state than the patch names:
+    /// it changed, and what it holds since is not named yet.
+    pub fn differs(&self, node: &str) -> bool {
+        (self.nodes.get(node)).is_some_and(|n| {
+            n.changed.is_some() || n.pick.is_some() || n.asked.is_some() || n.loads != Loads::No
+        })
+    }
+
     /// The nodes to ask for their state now.
     pub fn due(&self, now: Instant) -> Vec<String> {
         let due = |n: &Changing| {
+            // What a person picked is told first: the state it left is part of that.
             let still = n.changed.is_some_and(|(first, last)| {
-                now.duration_since(last) >= SETTLES || now.duration_since(first) >= AT_MOST
+                (n.pick.is_none() && now.duration_since(last) >= SETTLES)
+                    || now.duration_since(first) >= AT_MOST
             });
             n.asked.is_none() && (n.now || still)
         };
