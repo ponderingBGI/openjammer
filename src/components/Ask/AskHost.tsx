@@ -57,6 +57,9 @@ const AGENT = -1;
 /** One slip under another. */
 const SLIP = 46;
 
+/** Whether there is no room over the pebble: with the song all the way up it is in the top bar. */
+const hangsUnder = (pebble: Box): boolean => pebble.y + pebble.height < GROWS;
+
 const nodeUnder = (x: number, y: number): string | undefined => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
 
 /** Within the canvas, with room to grow down. */
@@ -76,6 +79,8 @@ function besideNode(id: string, node: DOMRect, width: number, height: number): {
     const { y } = within(0, node.top, width);
     const sides = [
         { x, y: node.bottom + BESIDE, room: canvas.y + canvas.height - node.bottom - BESIDE },
+        // Under its other end, where the card to the right of it reaches further down.
+        { x: within(node.right - width, 0, width).x, y: node.bottom + BESIDE, room: canvas.y + canvas.height - node.bottom - BESIDE },
         { x, y: node.top - BESIDE - height, room: node.top - BESIDE - canvas.y },
         { x: node.right + BESIDE, y, room: node.right + BESIDE + width <= canvas.x + canvas.width ? ROOM : 0 },
         { x: node.left - BESIDE - width, y, room: node.left - BESIDE - width >= canvas.x ? ROOM : 0 },
@@ -165,7 +170,7 @@ export function AskHost() {
     const openFromPebble = useCallback(
         (from: Box) => {
             openAt(null, { from });
-            setOpen((now) => now && { ...now, place: ({ height }) => ({ x: from.x, y: from.y + from.height - height }) });
+            setOpen((now) => now && { ...now, place: ({ height }) => ({ x: from.x, y: hangsUnder(from) ? from.y + from.height + BESIDE : from.y + from.height - height }) });
         },
         [openAt],
     );
@@ -234,9 +239,9 @@ export function AskHost() {
     }, [held, isOpen, openAt]);
 
     /** What an ask is about, besides its words. */
-    const about = () => ({ at: open?.at, inside: useCanvasNavigationStore.getState().currentViewNodeId, pointing: open?.pointing, chosen: [...useGraphStore.getState().selectedNodeIds], inSong: open?.pointing ? undefined : chosenInSong() });
+    const about = () => ({ at: open?.at, inside: useCanvasNavigationStore.getState().currentViewNodeId, pointing: open?.pointing, chosen: [...useGraphStore.getState().selectedNodeIds], inSong: open?.pointing ? undefined : chosenInSong(), asked: performance.now() });
     /** Its slip stays where it was asked; one asked at the pebble hangs above it. */
-    const placeOf = (from: Box) => ({ spot: useCanvasStore.getState().screenToCanvas({ x: from.x, y: from.y - (open?.byPebble ? ABOVE_PEBBLE : 0) }), from });
+    const placeOf = (from: Box) => ({ spot: useCanvasStore.getState().screenToCanvas({ x: from.x, y: from.y - (open?.byPebble && !hangsUnder(open.from) ? ABOVE_PEBBLE : 0) }), from });
 
     const onAsk = async (words: string, from: Box) => {
         if (!open) return 'going' as const;
@@ -289,21 +294,26 @@ export function AskHost() {
 
     const placed = new Map<string, number>();
     return (
-        <div className="ask">
-            <AskLines lines={lines} />
-            {asks.map((ask) => {
-                const { spot, from } = made.get(ask.id) ?? waiting ?? {
-                    spot: ask.at ?? useCanvasStore.getState().screenToCanvas({ x: canvas.x + EDGE, y: canvas.y + EDGE }),
-                    from: { x: canvas.x + EDGE, y: canvas.y + EDGE, width: 40, height: 40 },
-                };
-                // Asked at one place, one after another: they hang one under the other.
-                const near = `${Math.round(spot.x / 80)}:${Math.round(spot.y / 80)}`;
-                const before = placed.get(near) ?? 0;
-                placed.set(near, before + 1);
-                return <AskTrace key={ask.id} ask={ask} spot={spot} below={before * SLIP} from={from} strand={strandOf} />;
-            })}
+        <>
+            <div className="ask">
+                <AskLines lines={lines} />
+                {asks.map((ask) => {
+                    const { spot, from } = made.get(ask.id) ?? waiting ?? {
+                        spot: ask.at ?? useCanvasStore.getState().screenToCanvas({ x: canvas.x + EDGE, y: canvas.y + EDGE }),
+                        from: { x: canvas.x + EDGE, y: canvas.y + EDGE, width: 40, height: 40 },
+                    };
+                    // Asked at one place, one after another: they hang one under the other.
+                    const near = `${Math.round(spot.x / 80)}:${Math.round(spot.y / 80)}`;
+                    const before = placed.get(near) ?? 0;
+                    placed.set(near, before + 1);
+                    return <AskTrace key={ask.id} ask={ask} spot={spot} below={before * SLIP} from={from} strand={strandOf} />;
+                })}
+                {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} offer={open.offer} context={context} talking={keyHeld || pebbleHeld} onSaid={onSaid} onAsk={onAsk} onClose={close} />}
+            </div>
             <div ref={corner} className="ask-corner" hidden={inComfy}>
-                <AskAgent pebble={pebbleBox(canvas)} work={agent} strand={agentStrand} />
+                <div className="ask-corner__hangs">
+                    <AskAgent pebble={pebbleBox(canvas)} work={agent} strand={agentStrand} />
+                </div>
                 <AskPebble
                     open={open?.byPebble ?? false}
                     keys={combo && keyComboToString(combo)}
@@ -319,7 +329,6 @@ export function AskHost() {
                     }}
                 />
             </div>
-            {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} offer={open.offer} context={context} talking={keyHeld || pebbleHeld} onSaid={onSaid} onAsk={onAsk} onClose={close} />}
-        </div>
+        </>
     );
 }

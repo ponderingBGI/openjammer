@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { strToU8, zipSync } from 'fflate';
 import { writeWav } from '../src/core/coreSamples';
 import { midiBytes, track } from '../src/song/__tests__/midiBytes';
+import { keyboardOn } from './helpers/keyboardOn';
 import { activateCore, loudness, needsPageCore } from './journeys/coreSupport';
 
 /**
@@ -166,6 +168,32 @@ test('a MIDI file goes into the song: onto the instrument it is let go on, else 
     await expect(clips).toHaveCount(1);
 });
 
+test('a project of another program opens as the song, at its tempo, and one undo takes it back', async ({ page }) => {
+    await activateCore(page);
+    const tone = writeWav([Float32Array.from({ length: 48_000 }, (_, n) => Math.sin(n / 20) / 2)], 48_000);
+    const project = Buffer.from(zipSync({
+        'project.xml': strToU8(`<Project version="1.0"><Application name="Other" version="5"/><Transport><Tempo unit="bpm" value="149"/></Transport>
+            <Structure><Track id="g" name="Band" contentType="tracks"><Channel id="gc" role="submix"/>
+                <Track id="b" name="Bass" color="#a2eabf"><Channel id="bc" role="regular"/></Track>
+                <Track id="t" name="Tone"><Channel id="tc" role="regular"/></Track></Track></Structure>
+            <Arrangement><Lanes timeUnit="beats">
+                <Lanes track="b"><Clips><Clip time="0" duration="4" playStart="0"><Notes><Note time="0" duration="4" channel="0" key="41" vel="0.8"/></Notes></Clip></Clips></Lanes>
+                <Lanes track="t"><Clips><Clip time="4" duration="1" contentTimeUnit="seconds" playStart="0"><Audio duration="1" sampleRate="48000" channels="1"><File path="audio/tone.wav"/></Audio></Clip></Clips></Lanes>
+            </Lanes></Arrangement></Project>`),
+        'audio/tone.wav': tone,
+    })).toString('base64');
+    await drop(page, 'Song.dawproject', { x: 420, y: 200 }, project);
+    await expect(page.locator('.arrangement-clip')).toHaveCount(2);
+    await expect(page.locator('.addon-ask')).toHaveCount(0);
+    await expect(page.locator('.oj-transport__tempo')).toContainText('149');
+    const kinds = () => page.evaluate(() => [...window.__ojCore!.session.patch.nodes.values()].map(({ kind }) => kind));
+    await expect.poll(kinds).toContain('instrument.bass');
+    await page.keyboard.press('Control+z');
+    await expect(page.locator('.arrangement-clip')).toHaveCount(0);
+    // The speaker stays, as after any first sound.
+    await expect.poll(kinds).toEqual(['audio.out']);
+});
+
 test('a WebP is a picture like any other, and one the browser cannot read says so', async ({ page }) => {
     await activateCore(page);
     const webp = await page.evaluate(() => {
@@ -205,7 +233,7 @@ test('a picture let go on a card that plays a sound is a picture beside it, and 
 const hit = (seconds: number, hz: number, noise: number) =>
     Buffer.from(writeWav([Float32Array.from({ length: seconds * 24_000 }, (_, i) => Math.exp((-6 * i) / (seconds * 24_000)) * ((1 - noise) * Math.sin((2 * Math.PI * hz * i) / 24_000) + noise * Math.sin(i * i * 12.9898)))], 24_000)).toString('base64');
 
-test('short sounds dropped together are pads to hit, and the keyboard goes on playing what it played', async ({ page }) => {
+test('short sounds dropped together are pads to hit, and the letters of the computer hit them too', async ({ page }) => {
     await activateCore(page);
     await page.evaluate(async () => { await window.__ojCore!.session.edit(['node hands keys.in', 'node tune audio.poly', 'wire hands.notes -> tune.notes', 'node out audio.out', 'wire tune.audio -> out.audio']); });
     await dropAll(page, { 'hat.wav': hit(0.15, 6000, 0.9), 'snare.wav': hit(0.35, 190, 0.6), 'kick.wav': hit(0.6, 55, 0.02), 'clap.wav': hit(0.3, 900, 0.8), 'bell.wav': hit(3, 880, 0) }, { x: 800, y: 160 });
@@ -213,7 +241,7 @@ test('short sounds dropped together are pads to hit, and the keyboard goes on pl
     await expect(pads).toHaveCount(5);
     expect(await pads.evaluateAll((all) => all.map((pad) => pad.getAttribute('aria-label')))).toEqual(['kick', 'snare', 'clap', 'hat', 'bell']);
     const played = () => page.evaluate(() => [...window.__ojCore!.session.patch.wires].filter(([, from]) => from === 'hands.notes').map(([to]) => to));
-    expect(await played()).toEqual(['tune.notes']);
+    await expect.poll(played).toEqual(['sampler.notes']);
 
     // Hit, it sounds, is lit and rings on after the hand is gone.
     const card = page.locator('[data-canvas-node-root="sampler"]');
@@ -232,9 +260,13 @@ test('short sounds dropped together are pads to hit, and the keyboard goes on pl
     await drop(page, 'gong.wav', { x: box.x + box.width / 2, y: box.y + box.height / 2 }, hit(1, 220, 0), '.pads');
     await expect(pads.nth(4)).toHaveAttribute('aria-label', 'gong');
     await expect(pads).toHaveCount(5);
-    // The card is chosen since it was dropped, and the keyboard stays all the same.
+    // It is chosen, so with the keyboard on each pad shows its letter, and that hits it.
     await expect(card.locator('.oj-node')).toHaveClass(/selected/);
-    expect(await played()).toEqual(['tune.notes']);
+    await keyboardOn(page);
+    await expect(pads.locator('.key-letter')).toHaveText(['Z', 'X', 'C', 'V', 'B']);
+    await page.keyboard.press('b');
+    await expect.poll(lit).toBeGreaterThan(0.1);
+    await page.keyboard.press('Escape');
 
     // One more is a pad of its own.
     await card.locator('.core-sampler__add + input, .core-sampler__zones input[data-core-blob-input$="zone6"]').first().setInputFiles({ name: 'cowbell.wav', mimeType: 'audio/wav', buffer: Buffer.from(hit(0.2, 560, 0.1), 'base64') });

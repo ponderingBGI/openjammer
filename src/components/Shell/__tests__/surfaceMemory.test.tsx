@@ -4,7 +4,8 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { useUiViewStore } from '../../../store/uiViewStore';
-import { applyChrome, chromeHidden, patchKey, showsTransport, recallSurface, rememberSurface, useSurfaceMemory, viewFromAddress } from '../surfaceMemory';
+import { applyChrome, chromeHidden, openAsLeft, showsTransport, recallSurface, rememberSurface, useSurfaceMemory, viewFromAddress } from '../surfaceMemory';
+import { patchKey } from '../../../core/patchKey';
 
 // The view is fitted once the patch is read; no engine reads one here.
 vi.mock('../../../core/liveBinding', () => ({ liveBinding: () => new Promise(() => undefined) }));
@@ -86,6 +87,31 @@ describe('the surface kept per patch', () => {
         useCoreRuntime.setState({ binding: {} as never, engine: { patch: '/a.oj' } as never });
         renderHook(() => useSurfaceMemory());
         expect(useUiViewStore.getState().surface).toBe('studio');
+    });
+
+    it('is as the page was left before the engine says which patch it is', () => {
+        openAsLeft('');
+        expect(useUiViewStore.getState().dockOpen).toBe(true);
+        rememberSurface('door', 'canvas');
+        openAsLeft('?view=arrangement');
+        expect(useUiViewStore.getState().dockOpen).toBe(true);
+        openAsLeft('');
+        expect(useUiViewStore.getState().dockOpen).toBe(false);
+        // This patch was left with the timeline up.
+        localStorage.setItem('openjammer:surface:file:/a.oj', 'arrangement');
+        renderHook(() => useSurfaceMemory());
+        act(() => useCoreRuntime.setState({ binding: {} as never, engine: { patch: '/a.oj' } as never }));
+        expect(useUiViewStore.getState().dockOpen).toBe(true);
+    });
+
+    it('what is chosen before the engine is there stays, and is kept', () => {
+        rememberSurface('door', 'arrangement');
+        openAsLeft('');
+        renderHook(() => useSurfaceMemory());
+        act(() => useUiViewStore.getState().toggleDock());
+        act(() => useCoreRuntime.setState({ binding: {} as never }));
+        expect(useUiViewStore.getState().dockOpen).toBe(false);
+        expect(recallSurface('door')).toBe('canvas');
     });
 
     it('does nothing before the engine is there', () => {

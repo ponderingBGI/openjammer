@@ -1,0 +1,484 @@
+/**
+ * A DAWproject read into tracks for a song: a project of Bitwig Studio, Studio
+ * One, Cubase or any other program that writes the format
+ * (https://github.com/bitwig/dawproject, version 1.0). Its groups, levels,
+ * lines of level and pan, clips with their loops and fades, notes, sounds and
+ * marks come along. Its plugins and its clip launcher do not.
+ *
+ * The format lets a timeline lie in a timeline, each with a beginning, a unit
+ * and a loop of its own. Here all of it is laid out in beats of the song first.
+ */
+
+import { TRACK_GAIN_MAX_DB, dbFromGain } from '../automation';
+import type { ArrangementNote, AutomationPoint } from '../types';
+import { levelsOf } from './level';
+
+/** A clip as it goes on a track, in ticks of the song. */
+export interface DawClip {
+    startTick: number;
+    lengthTick: number;
+    name?: string;
+    mute?: boolean;
+    gain?: number;
+    fadeIn?: number;
+    fadeOut?: number;
+    round?: number;
+    into?: number;
+    /** What it plays: notes from `start`, in ticks, or a sound of the file from `start`, in seconds. */
+    plays: { notes: DawNotes; start: number } | { sound: string; start: number };
+}
+
+/** The notes of one clip or more. */
+export interface DawNotes {
+    notes: ArrangementNote[];
+    lengthTick: number;
+}
+
+export interface DawTrack {
+    id: string;
+    name: string;
+    color?: string;
+    gainDb: number;
+    pan: number;
+    mute: boolean;
+    solo: boolean;
+    /** The track its sound goes through. */
+    into?: string;
+    clips: DawClip[];
+    level?: DawLine;
+    place?: DawLine;
+}
+
+/** A line of its level, in decibels, or of its place, from -1 to 1. */
+export interface DawLine {
+    points: AutomationPoint[];
+    /** Each value holds until the next. */
+    steps: boolean;
+}
+
+export interface DawProject {
+    name?: string;
+    tempoBpm?: number;
+    timeSignature?: [number, number];
+    /** A group comes before what goes into it. */
+    tracks: DawTrack[];
+    marks: Array<{ tick: number; name: string }>;
+    /** The sounds the clips play, by what the clips call them. */
+    sounds: Map<string, Uint8Array>;
+    /** What it has that a song has no place for, or that is missing from it, in words for the player. */
+    lost: string[];
+}
+
+type Unit = 'beats' | 'seconds';
+
+/** More than this unpacked is not read into the page. */
+const MOST = 1024 ** 3;
+/** Rounds of a loop laid out one by one: the most a clip has. */
+const MOST_ROUNDS = 4096;
+/** Beats closer than this are the same. */
+const NEAR = 1e-4;
+/** A sound played this much faster or slower than it is counts as stretched. */
+const STRETCHED = 0.005;
+
+const childrenOf = (el: Element | undefined, name?: string): Element[] => [...el?.children ?? []].filter((one) => name === undefined || one.localName === name);
+const childOf = (el: Element | undefined, name: string): Element | undefined => childrenOf(el, name)[0];
+const numberOf = (el: Element | undefined, name: string): number | undefined => {
+    const said = el?.getAttribute(name);
+    const value = said ? Number(said) : NaN;
+    return Number.isFinite(value) ? value : undefined;
+};
+const unitOf = (el: Element, attribute: string, otherwise: Unit): Unit => {
+    const said = el.getAttribute(attribute);
+    return said === 'beats' || said === 'seconds' ? said : otherwise;
+};
+const TIMELINES: ReadonlySet<string> = new Set(['Lanes', 'Notes', 'Clips', 'Warps', 'Audio']);
+/** The timeline a clip or a warp plays: what is in it, or, for a twin of another clip, what that one has. */
+const contentOf = (el: Element, byId: ReadonlyMap<string, Element>): Element | undefined =>
+    childrenOf(el).find(({ localName }) => TIMELINES.has(localName)) ?? byId.get(el.getAttribute('reference') ?? '');
+
+/** What is multiplied by a level, whatever unit says it. */
+const gainIn = (value: number, unit: string | null): number => (unit === 'decibel' ? 10 ** (value / 20) : unit === 'percent' ? value / 100 : value);
+/** A place from -1 to 1, whatever unit says it. */
+const placeIn = (value: number, unit: string | null): number => Math.max(-1, Math.min(1, unit === 'linear' ? value : (unit === 'percent' ? value / 100 : value) * 2 - 1));
+
+/** A stretch of time in which a clip plays its content from `content` on. All in beats. */
+interface Stretch {
+    from: number;
+    to: number;
+    content: number;
+}
+
+/** A clip's window, in beats. */
+interface Window {
+    start: number;
+    length: number;
+    play: number;
+    loop?: { start: number; end: number };
+    fadeIn: number;
+    fadeOut: number;
+}
+
+/** A piece of a sound where it is heard, in beats of the timeline that was asked. */
+interface Piece {
+    from: number;
+    to: number;
+    sound: string;
+    /** Where in the sound it begins, in seconds. */
+    start: number;
+    gain: number;
+    mute: boolean;
+    stretched: boolean;
+    name?: string;
+    fadeIn?: number;
+    fadeOut?: number;
+}
+
+interface Struck {
+    from: number;
+    to: number;
+    pitch: number;
+    vel: number;
+}
+
+/** Everything in a project that counts time, laid out in beats at one tempo. */
+class Layout {
+    /** Sounds that lie outside of the file. */
+    readonly outside = new Set<string>();
+    private readonly byId: ReadonlyMap<string, Element>;
+    private readonly bpm: number;
+    constructor(byId: ReadonlyMap<string, Element>, bpm: number) {
+        this.byId = byId;
+        this.bpm = bpm;
+    }
+
+    beats(value: number, unit: Unit): number {
+        return unit === 'seconds' ? (value * this.bpm) / 60 : value;
+    }
+
+    windowOf(clip: Element, unit: Unit): Window {
+        const inner = unitOf(clip, 'contentTimeUnit', unit);
+        const at = (name: string) => {
+            const value = numberOf(clip, name);
+            return value === undefined ? undefined : this.beats(value, inner);
+        };
+        const fades = unitOf(clip, 'fadeTimeUnit', unit);
+        const fadeIn = this.beats(numberOf(clip, 'fadeInTime') ?? 0, fades);
+        // One that crosses into the clip before it begins that much earlier.
+        const early = Math.max(0, -fadeIn);
+        const play = at('playStart') ?? 0;
+        const said = numberOf(clip, 'duration');
+        const length = said === undefined ? Math.max(0, (at('playStop') ?? play) - play) : this.beats(said, unit);
+        const [loopStart, loopEnd] = [at('loopStart') ?? 0, at('loopEnd')];
+        // Many programs say a loop of every clip: it is one only when it comes round.
+        const loops = loopEnd !== undefined && loopEnd > loopStart + NEAR && play < loopEnd && play + length > loopEnd + NEAR;
+        return {
+            start: this.beats(numberOf(clip, 'time') ?? 0, unit) - early,
+            length: length + early,
+            play: play - early,
+            ...(loops ? { loop: { start: loopStart, end: loopEnd } } : {}),
+            fadeIn: Math.abs(fadeIn),
+            fadeOut: Math.abs(this.beats(numberOf(clip, 'fadeOutTime') ?? 0, fades)),
+        };
+    }
+
+    /** What a window plays of its content, one time round after another. */
+    stretchesOf({ start, length, play, loop }: Window): Stretch[] {
+        const end = start + length;
+        if (!loop) return [{ from: start, to: end, content: play }];
+        const all: Stretch[] = [];
+        for (let from = start, content = play; from < end - NEAR && all.length < MOST_ROUNDS; content = loop.start) {
+            const to = Math.min(end, from + loop.end - content);
+            all.push({ from, to, content });
+            from = to;
+        }
+        return all;
+    }
+
+    /** The sounds a timeline plays between two of its beats. */
+    soundsIn(el: Element, unit: Unit, from: number, to: number): Piece[] {
+        const own = unitOf(el, 'timeUnit', unit);
+        switch (el.localName) {
+            case 'Audio': {
+                const file = childOf(el, 'File');
+                const path = file?.getAttribute('path');
+                if (!path) return [];
+                if (file!.getAttribute('external') === 'true') {
+                    this.outside.add(path);
+                    return [];
+                }
+                const [first, last] = [Math.max(0, from), Math.min(to, this.beats(numberOf(el, 'duration') ?? Infinity, 'seconds'))];
+                return last > first + NEAR ? [{ from: first, to: last, sound: path, start: (first * 60) / this.bpm, gain: 1, mute: false, stretched: false }] : [];
+            }
+            case 'Warps':
+                return this.warped(el, own, from, to);
+            case 'Lanes': {
+                // A line of gain beside the sounds is their level; the song has one for a clip, not a line.
+                const gain = childrenOf(el, 'Points').filter((points) => childOf(points, 'Target')?.getAttribute('expression') === 'gain')
+                    .reduce((all, points) => all * gainIn(numberOf(childOf(points, 'RealPoint'), 'value') ?? 1, points.getAttribute('unit')), 1);
+                return childrenOf(el).filter(({ localName }) => TIMELINES.has(localName)).flatMap((lane) => this.soundsIn(lane, own, from, to)).map((piece) => ({ ...piece, gain: piece.gain * gain }));
+            }
+            case 'Clips':
+                return childrenOf(el, 'Clip').flatMap((clip) => this.soundsOfClip(clip, own, from, to));
+            default:
+                return [];
+        }
+    }
+
+    /** The sounds of one clip, on the timeline it lies on. */
+    soundsOfClip(clip: Element, unit: Unit, from = -Infinity, to = Infinity): Piece[] {
+        const content = contentOf(clip, this.byId);
+        if (!content) return [];
+        const window = this.windowOf(clip, unit);
+        const inner = unitOf(clip, 'contentTimeUnit', unit);
+        const [name, mute] = [clip.getAttribute('name') || undefined, clip.getAttribute('enable') === 'false'];
+        const end = window.start + window.length;
+        return this.stretchesOf(window).flatMap((stretch) => {
+            const [first, last] = [Math.max(from, stretch.from), Math.min(to, stretch.to)];
+            if (last <= first + NEAR) return [];
+            const by = stretch.from - stretch.content;
+            return this.soundsIn(content, inner, first - by, last - by).map((piece): Piece => {
+                const at = { ...piece, from: piece.from + by, to: piece.to + by };
+                return {
+                    ...at,
+                    name: name ?? piece.name,
+                    mute: mute || piece.mute,
+                    ...(window.fadeIn && Math.abs(at.from - window.start) < NEAR ? { fadeIn: window.fadeIn } : {}),
+                    ...(window.fadeOut && Math.abs(at.to - end) < NEAR ? { fadeOut: window.fadeOut } : {}),
+                };
+            });
+        });
+    }
+
+    /** Sounds put on beats by points that say which moment of them falls where. */
+    private warped(el: Element, unit: Unit, from: number, to: number): Piece[] {
+        const inner = unitOf(el, 'contentTimeUnit', unit);
+        const content = contentOf(el, this.byId);
+        const points = childrenOf(el, 'Warp').map((warp) => ({ out: this.beats(numberOf(warp, 'time') ?? 0, unit), in: this.beats(numberOf(warp, 'contentTime') ?? 0, inner) }))
+            .sort((a, b) => a.out - b.out).filter((point, at, all) => !at || (point.out > all[at - 1]!.out && point.in > all[at - 1]!.in));
+        if (!content) return [];
+        if (points.length < 2) return this.soundsIn(content, inner, from, to);
+        /** Past the points it goes on as between the last two. */
+        const across = (value: number, a: 'in' | 'out', b: 'in' | 'out') => {
+            if (!Number.isFinite(value)) return value;
+            const at = Math.max(1, points.findIndex((point) => point[a] >= value) < 0 ? points.length - 1 : points.findIndex((point) => point[a] >= value));
+            const [one, two] = [points[at - 1]!, points[at]!];
+            return one[b] + ((value - one[a]) * (two[b] - one[b])) / (two[a] - one[a]);
+        };
+        return this.soundsIn(content, inner, across(from, 'out', 'in'), across(to, 'out', 'in')).map((piece) => {
+            const at = { ...piece, from: across(piece.from, 'in', 'out'), to: across(piece.to, 'in', 'out') };
+            return { ...at, stretched: piece.stretched || Math.abs((piece.to - piece.from) / (at.to - at.from) - 1) > STRETCHED };
+        });
+    }
+
+    /** The notes a timeline has between two of its beats: one that began before is there from the first. */
+    notesIn(el: Element, unit: Unit, from: number, to: number): Struck[] {
+        const own = unitOf(el, 'timeUnit', unit);
+        switch (el.localName) {
+            case 'Notes':
+                return childrenOf(el, 'Note').flatMap((note): Struck[] => {
+                    const at = this.beats(numberOf(note, 'time') ?? 0, own);
+                    const [first, last] = [Math.max(from, at), Math.min(to, at + this.beats(numberOf(note, 'duration') ?? 0, own))];
+                    const pitch = numberOf(note, 'key') ?? -1;
+                    if (last <= first || pitch < 0 || pitch > 127) return [];
+                    return [{ from: first, to: last, pitch: Math.round(pitch), vel: Math.max(1, Math.min(127, Math.round((numberOf(note, 'vel') ?? 0.8) * 127))) }];
+                });
+            case 'Lanes':
+                return childrenOf(el).filter(({ localName }) => TIMELINES.has(localName)).flatMap((lane) => this.notesIn(lane, own, from, to));
+            case 'Clips':
+                return childrenOf(el, 'Clip').flatMap((clip) => {
+                    const content = contentOf(clip, this.byId);
+                    if (!content || clip.getAttribute('enable') === 'false') return [];
+                    return this.stretchesOf(this.windowOf(clip, own)).flatMap((stretch) => {
+                        const by = stretch.from - stretch.content;
+                        const [first, last] = [Math.max(from, stretch.from), Math.min(to, stretch.to)];
+                        return last <= first ? [] : this.notesIn(content, unitOf(clip, 'contentTimeUnit', own), first - by, last - by).map((note) => ({ ...note, from: note.from + by, to: note.to + by }));
+                    });
+                });
+            default:
+                return [];
+        }
+    }
+}
+
+/** The files of a zip that `wanted` names, or null when it is none. */
+async function unpack(zip: Uint8Array, wanted: (path: string) => boolean): Promise<Record<string, Uint8Array> | null> {
+    const { unzip } = await import('fflate');
+    let size = 0;
+    return new Promise((done) => {
+        unzip(zip, { filter: ({ name, originalSize }) => wanted(name) && (size += originalSize) <= MOST }, (error, found) => done(error || size > MOST ? null : found));
+    });
+}
+
+const listed = (names: readonly string[]): string => (names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(' and '));
+
+/** Read a DAWproject into tracks of `ppq` ticks a beat. Throws, in words for the player, when it is none. */
+export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawProject> {
+    const texts = await unpack(file, (path) => /^(project|metadata)\.xml$/i.test(path));
+    const xmlOf = (name: string) => {
+        const bytes = Object.entries(texts ?? {}).find(([path]) => path.toLowerCase() === name)?.[1];
+        return bytes && new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'application/xml');
+    };
+    const project = xmlOf('project.xml')?.documentElement;
+    if (project?.localName !== 'Project') throw new Error('it is not a DAWproject');
+
+    const byId = new Map([...project.querySelectorAll('[id]')].map((el) => [el.getAttribute('id')!, el]));
+    const arrangement = childOf(project, 'Arrangement');
+    const transport = childOf(project, 'Transport');
+    const lost: string[] = [];
+
+    const tempos = childrenOf(childOf(arrangement, 'TempoAutomation'), 'RealPoint').map((point) => numberOf(point, 'value')).filter((value) => value !== undefined && value > 0) as number[];
+    const tempoBpm = tempos[0] ?? numberOf(childOf(transport, 'Tempo'), 'value');
+    if (new Set(tempos).size > 1) lost.push('Its tempo changes on the way, and the song keeps the first.');
+    const meter = childOf(transport, 'TimeSignature');
+    const [upper, lower] = [numberOf(meter, 'numerator'), numberOf(meter, 'denominator')];
+
+    const layout = new Layout(byId, tempoBpm ?? 120);
+    const ticks = (beats: number) => Math.round(beats * ppq);
+
+    const tracks: DawTrack[] = [];
+    /** Each track by its element, and by its own channel. */
+    const known = new Map<Element, DawTrack>();
+    const channels = new Map<Element, DawTrack>();
+    const collect = (el: Element, parent: DawTrack | undefined) => {
+        const channel = childOf(el, 'Channel');
+        const [volume, pan] = [childOf(channel, 'Volume'), childOf(channel, 'Pan')];
+        const color = /^#[0-9a-f]{6}/i.exec(el.getAttribute('color') ?? '')?.[0];
+        const track: DawTrack = {
+            id: `t${tracks.length}`,
+            name: el.getAttribute('name') || `Track ${tracks.length + 1}`,
+            ...(color ? { color: color.toLowerCase() } : {}),
+            gainDb: volume ? dbFromGain(gainIn(numberOf(volume, 'value') ?? 1, volume.getAttribute('unit'))) : 0,
+            pan: pan ? placeIn(numberOf(pan, 'value') ?? 0.5, pan.getAttribute('unit')) : 0,
+            mute: childOf(channel, 'Mute')?.getAttribute('value') === 'true',
+            solo: channel?.getAttribute('solo') === 'true',
+            clips: [],
+        };
+        known.set(el, track);
+        tracks.push(track);
+        if (channel) channels.set(channel, track);
+        // A folder with no channel only keeps tracks together: their sound does not go through it.
+        const group = channel ? track : parent;
+        if (parent) track.into = parent.id;
+        for (const inner of childrenOf(el, 'Track')) collect(inner, group);
+    };
+    for (const el of childrenOf(childOf(project, 'Structure'), 'Track')) if (childOf(el, 'Channel')?.getAttribute('role') !== 'master') collect(el, undefined);
+
+    let stretched = 0;
+    const soundClip = (piece: Piece): DawClip => {
+        if (piece.stretched) stretched += 1;
+        const startTick = Math.max(0, ticks(piece.from));
+        return {
+            startTick,
+            lengthTick: Math.max(1, ticks(piece.to) - startTick),
+            ...(piece.name ? { name: piece.name } : {}),
+            ...(piece.mute ? { mute: true } : {}),
+            ...(Math.abs(piece.gain - 1) > 1e-6 ? { gain: piece.gain } : {}),
+            ...(piece.fadeIn ? { fadeIn: ticks(piece.fadeIn) } : {}),
+            ...(piece.fadeOut ? { fadeOut: ticks(piece.fadeOut) } : {}),
+            plays: { sound: piece.sound, start: piece.start },
+        };
+    };
+
+    /** A clip's sounds: where one sound fills a whole loop it stays one clip that comes round. */
+    const soundsOf = (clip: Element, unit: Unit): DawClip[] => {
+        const pieces = layout.soundsOfClip(clip, unit);
+        const { start, length, play, loop } = layout.windowOf(clip, unit);
+        const content = contentOf(clip, byId);
+        if (loop && content && play >= loop.start - NEAR) {
+            const [round, ...more] = layout.soundsIn(content, unitOf(clip, 'contentTimeUnit', unit), loop.start, loop.end);
+            if (round && !more.length && !round.stretched && round.from < loop.start + NEAR && round.to > loop.end - NEAR) {
+                const last = pieces.at(-1)!;
+                const whole = soundClip({ ...pieces[0]!, to: start + length, start: round.start, ...(last.fadeOut ? { fadeOut: last.fadeOut } : {}) });
+                const into = ticks(play - loop.start);
+                return [{ ...whole, round: ticks(loop.end - loop.start), ...(into > 0 ? { into } : {}) }];
+            }
+        }
+        return pieces.map(soundClip);
+    };
+
+    /** A clip's notes. They are there whole, also what its window hides, to be pulled out. */
+    const notesOf = (clip: Element, unit: Unit): DawClip[] => {
+        const content = contentOf(clip, byId);
+        const window = layout.windowOf(clip, unit);
+        const { start, length, play, loop } = window;
+        const base = Math.min(0, play, loop?.start ?? 0);
+        const struck = content ? layout.notesIn(content, unitOf(clip, 'contentTimeUnit', unit), base, Infinity) : [];
+        if (!struck.length) return [];
+        const notes = struck.map((note) => ({ tick: ticks(note.from - base), durTick: Math.max(1, ticks(note.to - base) - ticks(note.from - base)), pitch: note.pitch, vel: note.vel })).sort((a, b) => a.tick - b.tick || a.pitch - b.pitch);
+        const source: DawNotes = { notes, lengthTick: notes.reduce((end, { tick, durTick }) => Math.max(end, tick + durTick), ticks((loop?.end ?? play + length) - base)) };
+        const look = { ...(clip.getAttribute('name') ? { name: clip.getAttribute('name')! } : {}), ...(clip.getAttribute('enable') === 'false' ? { mute: true } : {}) };
+        const part = (from: number, to: number, content_: number): DawClip => ({ startTick: Math.max(0, ticks(from)), lengthTick: Math.max(1, ticks(to) - Math.max(0, ticks(from))), ...look, plays: { notes: source, start: ticks(content_ - base) } });
+        if (!loop) return [part(start, start + length, play)];
+        // What it plays before it first comes to its loop is a clip of its own.
+        const first = play < loop.start - NEAR ? start + loop.end - play : start;
+        const into = first === start ? ticks(play - loop.start) : 0;
+        return [
+            ...(first > start ? [part(start, first, play)] : []),
+            { ...part(first, start + length, loop.start), round: ticks(loop.end - loop.start), ...(into > 0 ? { into } : {}) },
+        ];
+    };
+
+    /** A line of a track's level or place. */
+    const lineOf = (points: Element, unit: Unit) => {
+        const parameter = byId.get(childOf(points, 'Target')?.getAttribute('parameter') ?? '');
+        const track = parameter?.parentElement ? channels.get(parameter.parentElement) : undefined;
+        const level = parameter?.localName === 'Volume';
+        if (!track || (!level && parameter?.localName !== 'Pan')) return;
+        const own = unitOf(points, 'timeUnit', unit);
+        const said = points.getAttribute('unit') ?? parameter!.getAttribute('unit');
+        const line = childrenOf(points, 'RealPoint').map((point) => {
+            const value = numberOf(point, 'value') ?? 0;
+            return { tick: Math.max(0, ticks(layout.beats(numberOf(point, 'time') ?? 0, own))), value: level ? gainIn(value, said) : placeIn(value, said), holds: point.getAttribute('interpolation') !== 'linear' };
+        }).sort((a, b) => a.tick - b.tick);
+        if (!line.length) return;
+        const steps = line.every(({ holds }, at) => holds || at === line.length - 1);
+        // Where only some of it holds, a value that does is said once more right where the next begins.
+        const all = line.flatMap(({ tick, value, holds }, at) => (steps || !holds || !line[at + 1] ? [{ tick, value }] : [{ tick, value }, { tick: line[at + 1]!.tick, value }]));
+        if (level) track.level = { points: levelsOf(all, steps), steps };
+        else track.place = { points: all, steps };
+    };
+
+    /** Everything of the arrangement, on the track it is on. */
+    const lay = (el: Element, unit: Unit, above: DawTrack | undefined) => {
+        const own = unitOf(el, 'timeUnit', unit);
+        const track = known.get(byId.get(el.getAttribute('track') ?? '')!) ?? above;
+        if (el.localName === 'Lanes') for (const inner of childrenOf(el)) lay(inner, own, track);
+        else if (el.localName === 'Points') lineOf(el, own);
+        else if (track && el.localName === 'Clips') track.clips.push(...childrenOf(el, 'Clip').flatMap((clip) => [...notesOf(clip, own), ...soundsOf(clip, own)]));
+        else if (track && TIMELINES.has(el.localName)) {
+            // Notes or a sound with no clip around them are one from the beginning.
+            const struck = layout.notesIn(el, own, 0, Infinity);
+            const notes = struck.map((note) => ({ tick: ticks(note.from), durTick: Math.max(1, ticks(note.to) - ticks(note.from)), pitch: note.pitch, vel: note.vel }));
+            const end = notes.reduce((last, { tick, durTick }) => Math.max(last, tick + durTick), 0);
+            if (notes.length) track.clips.push({ startTick: 0, lengthTick: end, plays: { notes: { notes, lengthTick: end }, start: 0 } });
+            track.clips.push(...layout.soundsIn(el, own, 0, Infinity).map(soundClip));
+        }
+    };
+    const lanes = childOf(arrangement, 'Lanes');
+    if (lanes) lay(lanes, 'beats', undefined);
+
+    const markers = childOf(arrangement, 'Markers');
+    const marks = markers ? childrenOf(markers, 'Marker').map((mark) => ({ tick: Math.max(0, ticks(layout.beats(numberOf(mark, 'time') ?? 0, unitOf(markers, 'timeUnit', 'beats')))), name: mark.getAttribute('name') ?? '' })) : [];
+
+    // The sounds that are played, and no others.
+    const played = new Set(tracks.flatMap(({ clips }) => clips.flatMap(({ plays }) => ('sound' in plays ? [plays.sound] : []))));
+    const sounds = new Map(Object.entries(played.size ? (await unpack(file, (path) => played.has(path))) ?? {} : {}));
+    const missing = [...layout.outside, ...[...played].filter((path) => !sounds.has(path))].map((path) => path.split(/[\\/]/).at(-1)!);
+    if (missing.length) lost.push(`${listed(missing)} ${missing.length === 1 ? 'is' : 'are'} not in the file.`);
+    if (stretched) lost.push(`${stretched === 1 ? 'A sound was' : `${stretched} sounds were`} stretched there and ${stretched === 1 ? 'plays' : 'play'} at ${stretched === 1 ? 'its' : 'their'} own speed here.`);
+    for (const track of tracks) track.clips = track.clips.filter(({ plays }) => !('sound' in plays) || sounds.has(plays.sound));
+
+    // Tracks with nothing on them stay behind, and groups with nothing in them.
+    const kept = new Set<string>();
+    for (const track of [...tracks].reverse()) if (track.clips.length || kept.has(track.id)) for (const id of [track.id, track.into]) if (id !== undefined) kept.add(id);
+
+    return {
+        ...(xmlOf('metadata.xml')?.querySelector('Title')?.textContent?.trim() ? { name: xmlOf('metadata.xml')!.querySelector('Title')!.textContent!.trim() } : {}),
+        ...(tempoBpm ? { tempoBpm } : {}),
+        ...(upper && lower ? { timeSignature: [upper, lower] as [number, number] } : {}),
+        tracks: tracks.filter(({ id }) => kept.has(id)).map((track) => ({ ...track, gainDb: Math.min(TRACK_GAIN_MAX_DB, track.gainDb) })),
+        marks,
+        sounds,
+        lost,
+    };
+}

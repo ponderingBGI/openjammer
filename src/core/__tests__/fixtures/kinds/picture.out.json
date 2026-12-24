@@ -1,0 +1,28 @@
+{
+  "id": "picture.out",
+  "dir": null,
+  "in": [
+    {
+      "name": "rate",
+      "flow": "value",
+      "type": "number",
+      "default": 30,
+      "min": 1,
+      "max": 240,
+      "unit": "Hz"
+    },
+    {
+      "name": "picture",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    }
+  ],
+  "out": [],
+  "clock": "own",
+  "shipped": true,
+  "addon": "pictures"
+}

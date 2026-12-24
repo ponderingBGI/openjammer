@@ -26,18 +26,44 @@
 .speaker-readout {
     display: flex;
     flex-direction: column;
-    align-items: center;
+    align-items: flex-end;
     gap: 7px;
-    min-width: 92px;
+    min-width: 74px;
 }
 
 /* The one number on this card. Tabular so the digits do not dance while the
    level moves, and wide enough that `-118.0 dB` never reflows the face. */
 .speaker-db {
     min-width: 74px;
-    text-align: center;
+    text-align: right;
     font-size: var(--text-sm);
     color: var(--text-secondary);
+}
+
+/* ---- What was heard ------------------------------------------------------
+ * The strip with the socket that keeps from it, and what a press on it keeps. */
+.speaker-heard {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+}
+
+/* A socket that waits takes its gap along: the strip stands in the middle of the card. */
+.speaker-heard > .oj-jack.is-tucked {
+    margin-right: calc(-1 * var(--space-xs));
+}
+
+.speaker-heard .heard {
+    flex: 1;
+}
+
+.speaker-heard .oj-seg {
+    flex: 1;
+}
+
+.speaker-heard .oj-seg__btn {
+    flex: 1 1 auto;
+    padding-inline: 5px;
 }
 
 /* ---- The route half -----------------------------------------------------

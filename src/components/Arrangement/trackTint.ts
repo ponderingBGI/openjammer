@@ -17,7 +17,13 @@ export const TRACK_TINTS = [
     'var(--audio-connection)',
     'var(--universal-connection)',
     'var(--accent-warning)',
+    'var(--track-blue)',
+    'var(--track-pink)',
+    'var(--track-olive)',
 ] as const;
+
+/** So many of them, from the first on, are a track's own by its instrument. The others are for songs of more tracks: they are given, and kept in the song. */
+const OWN = 5;
 
 /**
  * A track's tint: its own colour if it has one, otherwise a stable pick from
@@ -31,23 +37,35 @@ export function trackTint(track: ArrangementTrack): string {
     return track.color || TRACK_TINTS[ownTint(track)]!;
 }
 
-const ownTint = (track: ArrangementTrack) => [...track.ref].reduce((sum, character) => sum + character.charCodeAt(0), 0) % TRACK_TINTS.length;
+const ownTint = (track: ArrangementTrack) => [...track.ref].reduce((sum, character) => sum + character.charCodeAt(0), 0) % OWN;
+
+/** The palette as it is painted now, and how many of `tracks` wear each of its colours. None where nothing is painted. */
+function wardrobe(tracks: readonly ArrangementTrack[]): { hex: string; worn: number }[] {
+    if (typeof document === 'undefined') return [];
+    const root = getComputedStyle(document.documentElement);
+    const palette = TRACK_TINTS.map((tint) => paintedHex(root.getPropertyValue(tint.slice(4, -1)).trim()));
+    if (palette.includes(UNSET_SWATCH_HEX)) return [];
+    return palette.map((hex, index) => ({ hex, worn: tracks.filter((track) => (track.color ? track.color.toLowerCase() === hex : ownTint(track) === index)).length }));
+}
 
 /**
- * Colours for `count` tracks that come into the song together: of the palette
- * as it is painted now, those the song wears least, so that they are told
- * apart. None where nothing is painted.
+ * Colours for `count` tracks that come into the song together: those the song
+ * wears least, so that they are told apart. None where nothing is painted.
  */
 export function newTints(tracks: readonly ArrangementTrack[], count: number): string[] {
-    if (typeof document === 'undefined') return [];
-    const palette = TRACK_TINTS.map((tint) => paintedHex(getComputedStyle(document.documentElement).getPropertyValue(tint.slice(4, -1)).trim()));
-    if (palette.includes(UNSET_SWATCH_HEX)) return [];
-    const worn = palette.map((hex, index) => tracks.filter((track) => (track.color ? track.color.toLowerCase() === hex : ownTint(track) === index)).length);
+    const colours = wardrobe(tracks);
+    if (!colours.length) return [];
     return Array.from({ length: count }, () => {
-        const least = worn.indexOf(Math.min(...worn));
-        worn[least]! += 1;
-        return palette[least]!;
+        const least = colours.reduce((a, b) => (b.worn < a.worn ? b : a));
+        least.worn += 1;
+        return least.hex;
     });
+}
+
+/** `track` as it joins `tracks`: in its own colour, or where one of them wears that already, in the one worn least. */
+export function toldApart(track: ArrangementTrack, tracks: readonly ArrangementTrack[]): ArrangementTrack {
+    if (track.color || !wardrobe(tracks)[ownTint(track)]?.worn) return track;
+    return { ...track, color: newTints(tracks, 1)[0] };
 }
 
 /**
@@ -86,9 +104,14 @@ export function trackTintHex(track: ArrangementTrack, lane: Element | null): str
     return paintedHex(getComputedStyle(lane).getPropertyValue('--track-tint').trim());
 }
 
+/** What {@link paintedHex} painted before: the palette is asked for with each lane that waits. */
+const painted = new Map<string, string>();
+
 /** A colour as CSS writes it, as the hex it is painted in. */
 function paintedHex(raw: string): string {
     if (EXPLICIT_HEX.test(raw)) return raw.toLowerCase();
+    const known = painted.get(raw);
+    if (known) return known;
     const canvas = document.createElement('canvas');
     canvas.width = 1;
     canvas.height = 1;
@@ -98,5 +121,7 @@ function paintedHex(raw: string): string {
     context.fillStyle = raw;
     context.fillRect(0, 0, 1, 1);
     const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
-    return `#${[red, green, blue].map((channel) => (channel ?? 0).toString(16).padStart(2, '0')).join('')}`;
+    const hex = `#${[red, green, blue].map((channel) => (channel ?? 0).toString(16).padStart(2, '0')).join('')}`;
+    if (hex !== UNSET_SWATCH_HEX) painted.set(raw, hex);
+    return hex;
 }

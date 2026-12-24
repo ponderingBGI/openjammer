@@ -4,7 +4,7 @@
  */
 
 /** Names whose words alone say too little, or whose parts are short for something. */
-const NAMES: Readonly<Record<string, string>> = { w: 'Width', h: 'Height', bpm: 'Tempo', freq: 'Frequency', per_bar: 'Beats', count_in: 'Count-in', dataset: 'Data set', said: 'Message' };
+const NAMES: Readonly<Record<string, string>> = { w: 'Width', h: 'Height', bpm: 'Tempo', tempo: 'Transport tempo', freq: 'Frequency', per_bar: 'Beats', count_in: 'Count-in', dataset: 'Data set', said: 'Message' };
 const SHORT = new Set(['cc', 'cfg', 'rms', 'url']);
 
 /** A port's name as words: `first_frame` is "First frame", `image2` "Image 2". */
@@ -14,11 +14,19 @@ export function portWords(name: string): string {
     return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** What a dial is called where its port's name says too little, by `<kind>.<input>`. */
+const DIALS: Readonly<Record<string, string>> = { 'ctl.morph.at': 'Fader' };
+export const dialWords = (kind: string, port: string): string => DIALS[`${kind}.${port}`] ?? portWords(port);
+
 /** What the least value of an input stands for, by `<kind>.<input>`, where its README gives that a meaning of its own. */
 const LEAST: Readonly<Record<string, string>> = {
     'keys.in.channel': 'all',
     'midi.in.channel': 'all',
     'audio.looper.length': 'free',
+    'audio.player.loop': 'off',
+    'audio.player.bpm': 'found',
+    'audio.player.first': 'found',
+    'audio.player.cue': 'first beat',
     'ctl.transport.count_in': 'off',
     'picture.shape.sides': 'circle',
     ...Object.fromEntries(['picture.resize', 'picture.openai', 'picture.comfyui'].flatMap((kind) => [[`${kind}.width`, 'auto'], [`${kind}.height`, 'auto']])),

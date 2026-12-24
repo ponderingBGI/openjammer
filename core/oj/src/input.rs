@@ -251,7 +251,7 @@ impl Source for Unstartable {
 /// as `audio.in` can choose from.
 pub const MOST_CHANNELS: usize = 64;
 
-/// Read a WAV file to play as the input. One with more channels than a
+/// Read a sound file to play as the input. One with more channels than a
 /// patch can choose from is refused: the engine would take every one.
 pub fn read_file(file: &std::path::Path) -> Result<crate::wav::Sound, String> {
     let sound = crate::wav::read(file)?;
@@ -1643,7 +1643,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_with_more_channels_than_a_patch_can_choose_from_is_refused() {
+    fn a_file_with_more_channels_than_are_read_is_refused() {
         let dir = std::env::temp_dir().join(format!("oj-input-wide-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let settings = |channels: usize| {
@@ -1656,9 +1656,9 @@ mod tests {
                 ..Settings::default()
             }
         };
-        let wide = open(&settings(MOST_CHANNELS + 1), RATE).err().unwrap();
-        assert!(wide.contains("at most 64"), "{wide}");
-        for channels in [1, 2, MOST_CHANNELS] {
+        let wide = open(&settings(27), RATE).err().unwrap();
+        assert!(wide.contains("more than the 26"), "{wide}");
+        for channels in [1, 2, 26] {
             let format = open(&settings(channels), RATE).unwrap().format();
             assert_eq!(format.channels, channels);
         }

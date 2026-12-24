@@ -2,7 +2,7 @@ import { generatorOf, JOB_OUTPUTS } from '../corePictures';
 import { describe, expect, it } from 'vitest';
 import { OLD_NODE_TYPES, type OldNodeType } from '../../engine/oldNodeTypes';
 import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND, faceForKind, facesForType } from '../faces';
-import { hiddenOutputCount, outputShownAtRest } from '../shownOutputs';
+import { hiddenOutputCount, isAsideOutput, outputShownAtRest } from '../shownOutputs';
 import { LIVE_FACES } from '../liveFaces';
 import { lastPerInput } from '../coreGraph';
 import {
@@ -29,7 +29,7 @@ import {
 } from '../projection';
 import { corePortName } from '../nodeKeys';
 import { docFromLines, emptyDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 // What `oj kinds --json` printed for the shipped kinds, folders shortened
 // (`OJ_HOME=core oj kinds --json`, `dir` made relative to the repository, two-space JSON).
@@ -100,6 +100,18 @@ describe('the face table', () => {
         expect(facesForType('pan')[0]).toMatchObject({ kind: 'audio.pan' });
     });
 
+    it('the notes of a plugin that is an instrument wait on its open card, those of any other are what it is for', () => {
+        const gives = (instrument: boolean) => ({ id: 'clap.zed', out: [{ name: 'audio' }, { name: 'notes' }], plugin: { format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument, installed: true } });
+        expect([true, false].map((is) => ['audio', 'notes'].map((name) => isAsideOutput(gives(is), name)))).toEqual([[false, true], [false, false]]);
+        expect([true, false].map((is) => hiddenOutputCount(gives(is)))).toEqual([1, 0]);
+    });
+
+    it('a plugin\'s dial has the plugin\'s name for it with spaces, and none of our own words', () => {
+        const dials = (plugin?: Kind['plugin']) => kindParams({ id: 'x.y', dir: null, in: ['step_length', 'w'].map((name) => ({ name, flow: 'value', type: 'number', min: 0, max: 1 })), out: [], plugin } as unknown as Kind).map((dial) => dial.shownAs);
+        expect(dials({ format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument: false, installed: true })).toEqual(['Step length', 'W']);
+        expect(dials()).toEqual(['Step length', 'Width']);
+    });
+
     it('a keys.in\'s rows are on its card as sockets, Row 1 to Row 3, and its card is sized without them', () => {
         const slice = projectGraph(model(['node k keys.in', 'node v audio.voice', 'wire k.row3 -> v.notes']), emptyOverlay());
         const outputs = slice.nodes.get('k')!.ports.filter((p) => p.direction === 'output');
@@ -167,10 +179,10 @@ describe('the face table', () => {
     });
 
     it('calls a node what somebody named it, and by its kind, or what it plays, when the name says no more', () => {
-        const nodes = ['bass audio.voice', 'bell-2 audio.voice', 'voice2 audio.voice', 'poly audio.voice', 'lp audio.lowpass', 'gen_ref picture.file', 'track-1-voice audio.voice', 'slow-wobble ctl.lfo', 'out audio.out'];
+        const nodes = ['bass audio.voice', 'bell-2 audio.voice', 'voice2 audio.voice', 'poly audio.voice', 'lp audio.lowpass', 'gen_ref picture.file', 'track-1-voice audio.voice', 'slow-wobble ctl.lfo', 'out audio.out', `player audio.player song=blob:${'a'.repeat(64)}:Long_Way_Home.wav`, 'player2 audio.player'];
         const { nodes: cards } = projectGraph(model(nodes.map((node) => `node ${node}`)), emptyOverlay());
         expect(Object.fromEntries([...cards].map(([id, card]) => [id, card.name]))).toEqual({
-            bass: 'Bass', 'bell-2': 'Bell 2', voice2: 'Synth keys', poly: 'Synth keys', lp: 'Lowpass', gen_ref: 'Photo', 'track-1-voice': 'Synth keys', 'slow-wobble': 'Slow wobble', out: undefined,
+            bass: 'Bass', 'bell-2': 'Bell 2', voice2: 'Synth keys', poly: 'Synth keys', lp: 'Lowpass', gen_ref: 'Photo', 'track-1-voice': 'Synth keys', 'slow-wobble': 'Slow wobble', out: undefined, player: 'Long Way Home', player2: 'Player',
         });
         const zed: Kind = { id: 'clap.zed', dir: null, in: [], out: [], plugin: { format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument: true, installed: true } };
         const hosted = projectGraph({ ...model(['node bass clap.zed']), kinds: new Map([[zed.id, zed]]) }, emptyOverlay());
@@ -249,7 +261,7 @@ describe('projecting a patch onto the graph store', () => {
         const out = slice.nodes.get('out')!;
         expect(out.type).toBe('speaker');
         expect(out.pluginId).toBeUndefined();
-        expect(out.ports.filter((p) => p.direction === 'input').map((p) => p.id)).toEqual(['audio', 'volume', 'mute']);
+        expect(out.ports.filter((p) => p.direction === 'input').map((p) => p.id)).toEqual(['audio', 'volume', 'mute', 'keep', 'bars']);
         expect(out.ports[0]).toEqual({ id: 'audio', name: 'Audio', type: 'audio', direction: 'input' });
         // The speaker's volume and mute are the audio.out inputs.
         expect(out.data).toMatchObject({ volume: 1, isMuted: false });
@@ -513,6 +525,12 @@ describe('intents become ops', () => {
         const cut = m.kinds.get('audio.lowpass')!.in.find((port) => port.name === 'cutoff')!;
         const kinds = new Map(m.kinds).set('clap.hall', { id: 'clap.hall', in: Array.from({ length: 40 }, (_, n) => ({ ...cut, name: `p${n}` })), out: [], plugin: { format: 'clap' } } as unknown as Kind);
         expect(restingSize({ ...m, kinds }, 'clap.hall').width).toBe(500);
+    });
+
+    it('keeps the room a card with more numbers than fit one row really takes', () => {
+        const names = Array.from({ length: 20 }, (_, i) => `n${i}`);
+        const kinds = new Map(KINDS).set('audio.many', { ...KINDS.get('audio.gain')!, id: 'audio.many', in: names.map((name) => ({ name, flow: 'value' as const, type: 'number', range: [0, 1] as [number, number] })) } as Kind);
+        expect(restingSize({ ...model([]), kinds }, 'audio.many').height).toBeGreaterThan(700);
     });
 
     it('keeps room for the dials under a picture, in height and not in width', () => {

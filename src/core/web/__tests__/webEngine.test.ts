@@ -16,12 +16,22 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return 'ok';
         },
+        givePiece() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return 'ok';
+        },
         giveSound() {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return 'ok';
         },
         unplayable() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return 'ok';
+        },
+        giveSong() {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return 'ok';
@@ -35,6 +45,12 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return new Uint8Array([5]);
+        },
+        takeSound: () => 'ok',
+        made() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return new Uint8Array([6]);
         },
         take() {
             engine.asked++;
@@ -55,6 +71,8 @@ describe('GuardedEngine', () => {
         const guarded = new GuardedEngine(trapping(), (why) => stops.push(why));
         expect(guarded.say('patch')).toBe('is node out audio.out\nok');
         expect(guarded.give('ab', new Uint8Array(1))).toBe('ok');
+        expect(guarded.givePiece('ab', 2, 0, new Uint8Array(1))).toBe('ok');
+        expect([...guarded.asks()!, ...guarded.made()!]).toEqual([5, 6]);
         expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toBe('ok');
         expect(guarded.unplayable('ab', 'no sound')).toBe('ok');
         expect([...guarded.pixels()]).toEqual([1, 2, 3, 4]);
@@ -78,6 +96,8 @@ describe('GuardedEngine', () => {
         expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toMatch(/refused$/);
         expect(guarded.unplayable('ab', 'no sound')).toMatch(/refused$/);
         expect(guarded.pixels()).toHaveLength(0);
+        expect(guarded.asks()).toBeNull();
+        expect(guarded.made()).toBeNull();
         expect(guarded.block(128)).toBeNull();
         expect(engine.asked).toBe(asked);
         expect(stops).toHaveLength(1);
@@ -186,6 +206,7 @@ function handEngine(todos: number[][]) {
         oj_tick: () => 0,
         oj_gives: () => 0,
         oj_take: () => {},
+        oj_made: () => 0,
         oj_message_len: () => 0,
     };
     return { exports, memory, failed, state };
@@ -214,6 +235,30 @@ function made(run: () => void): number {
     }
     return count;
 }
+
+describe('WebEngine in a memory of more than 2 GB', () => {
+    it('finds what lies past 2 GB, whose address the engine gives as a number below 0', () => {
+        const at = 0x8000_0000 + TODO_AT, heard = 0x8000_0000 + HEARD;
+        const memory = new WebAssembly.Memory({ initial: 0x8000 + 1 });
+        const { exports } = handEngine([]);
+        let asked = '';
+        const engine = new WebEngine({
+            ...exports,
+            memory,
+            oj_request: () => at | 0,
+            oj_answer: () => at | 0,
+            oj_say: () => {
+                asked = new TextDecoder().decode(new Uint8Array(memory.buffer, at, 5));
+                return new TextEncoder().encodeInto('heard\nok', new Uint8Array(memory.buffer, at)).written;
+            },
+            oj_heard: () => heard | 0,
+        });
+        expect(engine.say('patch')).toBe('heard\nok');
+        expect(asked).toBe('patch');
+        new Float32Array(memory.buffer, heard, 4).fill(0.5);
+        expect([...engine.block(2).samples]).toEqual([0.5, 0.5, 0.5, 0.5]);
+    });
+});
 
 describe.each([['two memories at once', undefined], ['one memory only, as in Safari', null]])('WebEngine.block on the audio thread, in a browser whose modules hold %s', (_, copier) => {
     const rate = new Float32Array([48000]);
@@ -244,6 +289,24 @@ describe.each([['two memories at once', undefined], ['one memory only, as in Saf
         expect(heard.channels).toBe(2);
         expect(heard.samples.length).toBe(256);
         expect(heard.samples[255]).toBe(0.25);
+    });
+
+    it('makes an instance of a kind once a node of it runs, when the index said its size', () => {
+        const instance = vi.spyOn(WebAssembly, 'Instance');
+        try {
+            const hand = handEngine(todos);
+            const engine = new WebEngine(hand.exports, copier);
+            engine.loadModule('nothing', NOTHING_KIND, { memory: 65536, state: 0 });
+            expect(instance).not.toHaveBeenCalled();
+            engine.block(128);
+            const made = instance.mock.calls.length;
+            expect(made).toBeGreaterThan(0);
+            engine.block(128);
+            expect(instance).toHaveBeenCalledTimes(made);
+            expect(hand.failed).toEqual([]);
+        } finally {
+            instance.mockRestore();
+        }
     });
 
     it('zeroes what was there, and not the memory it grows for it, which is zeros', () => {

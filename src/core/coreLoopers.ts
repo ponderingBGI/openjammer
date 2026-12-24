@@ -49,6 +49,14 @@ export function nodesOf(session: Walked, wanted: (kind: string) => boolean): { p
     return found;
 }
 
+/** The constants set on a looper, by its path, in the patch or the inside it lies in. Two paths that go through one group give the same map. */
+export function looperSets(session: Walked, path: string): ReadonlyMap<string, string> | null {
+    const steps = path.split('/');
+    let patch: CoreDoc | undefined = session.patch;
+    for (const step of steps.slice(0, -1)) patch = session.insides.get(patch?.nodes.get(step)?.kind ?? '')?.patch;
+    return patch?.nodes.get(steps.at(-1)!)?.sets ?? null;
+}
+
 /** The loopers of the served patch ({@link nodesOf}). */
 export const loopersIn = (session: Walked): string[] => nodesOf(session, (kind) => kind === LOOPER_KIND).map(({ path }) => path);
 

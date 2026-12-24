@@ -14,7 +14,7 @@
 import processorUrl from './ojWebProcessor.ts?worker&url';
 import { loadBundle, loadExample, type WebBundle } from './webAssets';
 import { portSocketFactory } from './portSocket';
-import type { SocketFactory } from '../CoreSession';
+import type { OpenInput, SocketFactory } from '../CoreSession';
 import type { PictureSource } from '../corePictureFeed';
 import { insidesText, type Stamped } from './webLog';
 import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
@@ -23,7 +23,7 @@ import { opfsStorage, type ProjectMeta } from './webStorage';
 import { OLD_SONG_LOCK, bringOldSong, bringOldSongOnce, importOldSong, importReportFor, markImported, oldSongIn, oldSongWaiting, pageLock } from './webImportOld';
 import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useCoreRuntime } from '../coreRuntime';
-import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
+import { BlobDesk, givenBlobs, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
 import { VersionKeeper, readVersions, type Snapshot, type Version } from '../versions';
 import { useHistoryStore } from '../../store/historyStore';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -31,14 +31,18 @@ import { SongStart } from './webSongStart';
 import { songBeingRead } from '../coreSong';
 import { songEditsSent } from '../coreSongQueue';
 import { setPageSound } from '../audition';
+import { waveOf } from '../coreSongs';
+import { setSongLook } from '../songLook';
 import { insidesOf, setRenderSource } from './webRender';
 import { ShippedSounds } from './shippedSounds';
-import { useSoundsComing } from './soundsComing';
+import { soundIs, useSoundsComing } from './soundsComing';
 import { engineKinds, soundDecoder } from './webDecode';
+import { MadeSounds } from './webMade';
 import { WebPictures } from './webPictures';
 import { WebInputs } from './webInputs';
 import { soundDelay, watchDelay } from './webDelay';
-import { INPUT } from './webDoor';
+import { INPUT, WAVE } from './webDoor';
+import { SongReader } from './webWaves';
 import { unquoteDevice } from '../coreLive';
 import type { WebKind } from './webEngine';
 import type { Kind } from '../protocol';
@@ -67,6 +71,8 @@ export interface WebCore {
     word: string;
     /** The pictures its patch makes, as they come. */
     pictures: PictureSource;
+    /** Opens its sound input, once the person let the browser. */
+    openInput: OpenInput;
     /** What could not be loaded but did not stop the engine (a kind's module, say). */
     problems: string[];
     /** The project it plays. */
@@ -144,6 +150,15 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         (now, devices) => node.port.postMessage({ type: 'input', now, devices }),
     );
 
+    // What `openInput` opened, which the `audio input` after it only has to take.
+    let opened: string | null = null;
+    const openInput: OpenInput = async (name) => {
+        opened = null;
+        const stands = await inputs.choose(name);
+        if (stands) opened = name;
+        return stands;
+    };
+
     let endEngine: (why: string) => void = () => {};
     const ended = new Promise<string>((resolve) => (endEngine = resolve));
     // The delay the engine was told last.
@@ -162,28 +177,35 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         unspill: unspillProject,
     });
     // The sounds of the instruments that ship: fetched once the patch has one, and no project's own.
-    useSoundsComing.setState({ coming: {}, ofKind: soundsOfKinds(kindsKept) });
-    const shipped = new ShippedSounds(folder(), bundle.sounds, (hash, now) => {
-        const { [hash]: _, ...others } = useSoundsComing.getState().coming;
-        useSoundsComing.setState({ coming: now ? { ...others, [hash]: now } : others });
-    });
+    // Each is on its way from the start, so a card says so from its first moment, before the engine asks for it.
+    useSoundsComing.setState({ coming: Object.fromEntries(bundle.sounds.map((hash) => [hash, 'loading'])), ofKind: soundsOfKinds(kindsKept) });
+    const shipped = new ShippedSounds(folder(), bundle.sounds, soundIs);
     const { writer, desk, saving } = projectSavers(project, setSave, decoder.decode, shipped);
     await desk.open().catch((error: unknown) => console.warn('[core] the project’s sounds could not be read:', error));
     // A copy goes: the desk may hold these bytes in memory.
     const held = async (hash: string) => (await desk.bytes(hash))?.slice() ?? (await shipped.kept(hash));
-    const hand = (hash: string, bytes: Uint8Array) => node.port.postMessage({ type: 'give', hash, bytes }, [bytes.buffer]);
+    const hand = (hash: string, bytes: Uint8Array) => {
+        node.port.postMessage({ type: 'give', hash, bytes }, [bytes.buffer]);
+        soundIs(hash, null);
+    };
     /** Being read: the engine may say again that it lacks them, and gets them once. */
     const giving = new Set<string>();
     const give = async (hashes: Iterable<string>) => {
         for (const hash of hashes) {
             if (giving.has(hash)) continue;
             giving.add(hash);
+            // One the engine let go of is on its way again.
+            if (shipped.has(hash) && !useSoundsComing.getState().coming[hash]) soundIs(hash, 'loading');
             const bytes = await held(hash).finally(() => giving.delete(hash));
             if (bytes) hand(hash, bytes);
             // Not waited for: the app opens and plays the rest, and this one is heard once it is here.
             else shipped.bring(hash, (came) => hand(hash, came));
         }
     };
+    // What the patch records is put together and kept here, off the audio thread.
+    const made = new MadeSounds(async ({ bytes, ...sound }) => {
+        node.port.postMessage({ type: 'kept', ...sound, hash: await desk.make(bytes) });
+    });
     // The patch's pictures are made in a worker of their own, once it has any.
     const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
     pictures.named = (names) => node.port.postMessage({ type: 'videos', names });
@@ -203,6 +225,16 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             }
         }
     };
+
+    // The songs its players play are read off the audio thread too, and go to the engine a part at a time.
+    const songs = new SongReader(
+        engineBytes,
+        (hash) => desk.bytes(hash),
+        (hash, news) => node.port.postMessage({ type: 'song', hash, news }, 'part' in news ? [news.part.buffer] : []),
+        (line) => node.port.postMessage({ type: 'waved', line }),
+    );
+
+    setSongLook((bytes) => songs.look(bytes).then((lines) => (lines ? waveOf(lines) : null)));
 
     // Snapshots and steps back are asked of the engine and answered on its port.
     let asked = 0;
@@ -235,7 +267,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         stop('the engine in this page stopped');
     };
     // Going back gives the engine the sounds the version names first, so it never lacks them.
-    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (named) => give(namedBlobs(named).keys())) : null;
+    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (named) => give(givenBlobs(named))) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
     // The first is what a new project is, so it is not offered beside it.
     showProject(project, writer, keeper, shownVersions, bundle.examples.filter((name) => name !== FIRST_EXAMPLE));
@@ -265,8 +297,9 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                     const moved = [...(bytes ? [bytes.buffer] : []), ...(answer.sound ? [answer.sound.sound.samples.buffer] : [])];
                     node.port.postMessage({ type: 'answered', ask: id, answer: sent }, moved);
                 };
-                const input = INPUT.exec(said.line)?.[1];
-                const answer = input !== undefined ? inputs.choose(unquoteDevice(input)).then(() => ({ text: 'ok' })) : said.line.startsWith('pixels ') ? pictures.answer(said.line) : desk.answer(said.line, said.context);
+                const quoted = INPUT.exec(said.line)?.[1];
+                const input = quoted === undefined ? undefined : unquoteDevice(quoted);
+                const answer = input !== undefined ? (input === opened ? Promise.resolve(true) : inputs.choose(input)).then(() => ({ text: 'ok' })) : said.line.startsWith('pixels ') ? pictures.answer(said.line) : WAVE.test(said.line) ? songs.answer(said.line) : desk.answer(said.line, said.context);
                 answer.then(
                     (answer) => answered(answer ?? { text: 'why not a request about blobs\nrefused' }),
                     (error: unknown) => answered({ text: `why ${error instanceof Error ? error.message : String(error)}\nrefused` }),
@@ -281,6 +314,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             } else if (said.type === 'snapshot' && said.patch !== undefined && said.layout !== undefined) {
                 // The project just before a destructive edit.
                 void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', own: said.own ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
+            } else if (said.type === 'made' && said.piece) {
+                made.take(said.piece);
             } else if (said.type === 'lacking' && said.hashes) {
                 void give(said.hashes);
             } else if (said.type === 'pictures') {
@@ -290,6 +325,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                 );
             } else if (said.type === 'sounds' && said.hashes) {
                 void decodeFor(said.hashes);
+            } else if (said.type === 'songs' && said.hashes) {
+                songs.play(said.hashes);
             } else if (said.type === 'addons' && said.chosen !== undefined) {
                 try {
                     localStorage.setItem(ADDONS, said.chosen);
@@ -305,6 +342,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                 // Its sounds go to the engine before anyone connects, so no one sees them missing.
                 void give(said.lacking ?? []).finally(() => resolve(said.problems ?? []));
                 void decodeFor(said.sounds ?? []);
+                songs.play(said.songs ?? []);
             } else if (said.type === 'failed') {
                 const why = (said.reasons ?? []).join('; ') || 'the engine did not start';
                 // Before it booted, `main.tsx` says why it did not start; after, it stopped, and is said here.
@@ -360,6 +398,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         socket: portSocketFactory((port) => node.port.postMessage({ type: 'connect', port }, [port]), ended),
         word,
         pictures,
+        openInput,
         problems,
         project,
         drained: () => writer?.drained() ?? Promise.resolve(),
@@ -373,8 +412,10 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             unwatch();
             endEngine('the engine in this page was closed');
             setRenderSource(null);
+            setSongLook(null);
             setPageSound(null);
             decoder.close();
+            songs.close();
             shipped.close();
             pictures.close();
             inputs.end();
@@ -434,8 +475,10 @@ interface Said {
     line?: string;
     context?: BlobContext;
     hashes?: string[];
+    piece?: Uint8Array;
     lacking?: string[];
     sounds?: string[];
+    songs?: string[];
     text?: string;
     chosen?: string;
 }

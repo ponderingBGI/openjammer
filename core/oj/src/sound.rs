@@ -230,6 +230,9 @@ pub struct Stats {
     /// When the callback last took sound, in nanoseconds after `epoch`.
     /// With `played` it says which frame the card plays at any moment.
     pub called_at: AtomicU64,
+    /// How long after that the first frame the callback has not taken is
+    /// heard, in nanoseconds, as the card says. Written before `called_at`.
+    pub later: AtomicU64,
     /// Frames of the patch the device played.
     pub played: AtomicU64,
     /// Times the device asked for more than was ready.
@@ -238,6 +241,9 @@ pub struct Stats {
     pub silent: AtomicU64,
     /// The longest run of silence, in frames.
     pub longest: AtomicU64,
+    /// A stand-in takes the sound: nobody hears what it misses, so that is
+    /// not counted.
+    unheard: AtomicBool,
     /// The thread that fills the ring, woken when there is room on it.
     pub maker: std::sync::OnceLock<std::thread::Thread>,
     /// Set by the engine when it lets the card go: the callback fades what
@@ -264,10 +270,12 @@ impl Default for Stats {
         Stats {
             epoch: Instant::now(),
             called_at: AtomicU64::new(0),
+            later: AtomicU64::new(0),
             played: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
             silent: AtomicU64::new(0),
             longest: AtomicU64::new(0),
+            unheard: AtomicBool::new(false),
             maker: Default::default(),
             fade: AtomicBool::new(false),
             faded: AtomicBool::new(false),
@@ -295,6 +303,13 @@ impl Feed {
         self.stats.clone()
     }
 
+    /// Say, before a buffer is filled, how long from now what comes after it
+    /// is heard.
+    pub fn heard_after(&self, later: Duration) {
+        let later = later.as_nanos() as u64;
+        self.stats.later.store(later, Ordering::Relaxed);
+    }
+
     /// Fill a buffer of the device with what is ready, and the rest with
     /// what covers a gap. This is the whole of the callback: it takes no
     /// lock, makes no memory and waits for nothing.
@@ -310,7 +325,7 @@ impl Feed {
         stats
             .played
             .fetch_add((ready / channels) as u64, Ordering::Relaxed);
-        if ready < want {
+        if ready < want && !stats.unheard.load(Ordering::Relaxed) {
             let missing = ((want - ready) / channels) as u64;
             stats.underruns.fetch_add(1, Ordering::Relaxed);
             stats.silent.fetch_add(missing, Ordering::Relaxed);
@@ -1042,6 +1057,7 @@ impl Sound {
         sound.muted = settings.muted;
         sound.level = if settings.muted { 0.0 } else { 1.0 };
         (sound.pending, sound.nowhere) = (true, true);
+        sound.stats.unheard.store(true, Ordering::Relaxed);
         sound
     }
 
@@ -1214,6 +1230,7 @@ impl Sound {
         self.block = vec![0.0; crate::BLOCK * format.channels];
         self.renew();
         (self.pending, self.nowhere) = (false, false);
+        self.stats.unheard.store(false, Ordering::Relaxed);
         self.last_loss = None;
         self.look = None;
         self.last_start = None;
@@ -1443,6 +1460,7 @@ impl Sound {
         self.block = vec![0.0; crate::BLOCK * self.format.channels];
         self.renew();
         (self.pending, self.nowhere, self.changed) = (false, false, true);
+        self.stats.unheard.store(false, Ordering::Relaxed);
     }
 
     /// Play on a stand-in for a device that is away: it takes the sound at
@@ -1457,6 +1475,7 @@ impl Sound {
         let old = std::mem::replace(&mut self.sink, Box::new(away));
         // Its callback counts on until it is stopped, on counts of its own.
         self.leave_counts();
+        self.stats.unheard.store(true, Ordering::Relaxed);
         self.renew();
         (self.pending, self.changed) = (true, true);
         old
@@ -1489,6 +1508,11 @@ impl Sound {
         self.push_all(from, channels, frames, std::iter::empty());
     }
 
+    /// Frames the card was given so far.
+    pub fn pushed(&self) -> u64 {
+        self.pushed
+    }
+
     /// The next block comes from another engine than the last: what is heard
     /// goes over from one into the other without a click.
     pub fn swapped(&mut self) {
@@ -1496,13 +1520,13 @@ impl Sound {
     }
 
     /// [`Sound::push`], with what other outputs of the same card play: the
-    /// first of each two, from 0, and their sound, laid out as `from` is.
+    /// first of each two, from 0, their sound and its channels.
     pub fn push_all<'a>(
         &mut self,
         from: &[f32],
         channels: usize,
         frames: usize,
-        others: impl Iterator<Item = (usize, &'a [f32])>,
+        others: impl Iterator<Item = (usize, &'a [f32], usize)>,
     ) {
         let frames = frames.min(crate::BLOCK);
         let block = &mut self.block[..frames * self.format.channels];
@@ -1511,7 +1535,7 @@ impl Sound {
         if self.level > 0.0 || to > 0.0 {
             let device = self.format.channels;
             lay_out_at(from, channels, block, device, self.sink.first());
-            for (first, bus) in others.filter(|(first, _)| first + 1 < device) {
+            for (first, bus, channels) in others.filter(|(first, ..)| first + 1 < device) {
                 lay_out_at(bus, channels, block, device, first);
             }
         }
@@ -1560,6 +1584,26 @@ impl Sound {
             .unwrap_or_default();
         let more = since.as_secs_f64() * self.format.rate as f64;
         base + more.min(self.format.period as f64)
+    }
+
+    /// When the first frame of the block that is made next is heard, as
+    /// far as the card says how long it takes.
+    pub fn next_at(&self) -> Instant {
+        let s = &self.stats;
+        let (played, called, later) = loop {
+            let called = s.called_at.load(Ordering::Acquire);
+            let played = s.played.load(Ordering::Acquire);
+            let later = s.later.load(Ordering::Acquire);
+            if s.called_at.load(Ordering::Acquire) == called {
+                break (played, called, later);
+            }
+        };
+        let ahead = self.pushed.saturating_sub(played + self.skipped);
+        let ahead = Duration::from_secs_f64(ahead as f64 / self.format.rate as f64);
+        match called {
+            0 => Instant::now() + ahead,
+            _ => s.epoch + Duration::from_nanos(called + later) + ahead,
+        }
     }
 
     /// What the device has done: `played`, `underruns`, `silent` and
@@ -2457,11 +2501,15 @@ pub(crate) mod card {
     {
         let errors = card.errors.0.clone();
         let gone = card.gone.clone();
+        let (channels, rate) = (config.channels as usize, config.sample_rate as f64);
         card.device
             .build_output_stream::<T, _, _>(
                 config,
-                move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
                     first::come_first(first::Carries::Card);
+                    let at = info.timestamp();
+                    let lasts = Duration::from_secs_f64((data.len() / channels) as f64 / rate);
+                    feed.heard_after(at.playback.duration_since(at.callback) + lasts);
                     feed.fill(data, <T as cpal::Sample>::from_sample)
                 },
                 // On cpal's error thread, not the device's clock.
@@ -3086,6 +3134,22 @@ mod tests {
         }
         assert!(played[2 * 2400..2 * 2500].iter().all(|s| *s == 0.0));
         assert_eq!(stats.underruns.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn what_a_stand_in_misses_is_no_dropout() {
+        let mut sound = Sound::nowhere(&Settings::default(), 48_000);
+        let mut out = [1.0f32; 200];
+        sound.feed.take().unwrap().fill(&mut out, |s| s);
+        assert_eq!(sound.counts()[1..], [0, 0, 0]);
+        // The card that comes is heard.
+        let card = Null::new(Format::new(48_000, 2, 10.0), None);
+        sound.settle(Box::new(card));
+        sound.feed.take().unwrap().fill(&mut out, |s| s);
+        assert_eq!(sound.counts()[1..], [1, 100, 100]);
+        sound.stand_in();
+        sound.feed.take().unwrap().fill(&mut out, |s| s);
+        assert_eq!(sound.counts()[1..], [1, 100, 100]);
     }
 
     #[test]

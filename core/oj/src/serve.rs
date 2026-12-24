@@ -69,11 +69,14 @@
 //! device: the engine runs ahead of it by the latency asked for. Without
 //! one, it keeps time with the computer's clock and its sound is let go.
 
+mod next;
+
 use crate::card_watch::{Losses, Watch};
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::input::Input;
 use crate::kinds::{self, Library};
+use crate::link::Link;
 use crate::midi::{self, Midi};
 use crate::notes::{Play, To, When};
 use crate::play::Player;
@@ -626,6 +629,9 @@ enum Said {
     /// A scan for plugins that a client asked for is done: what it found, and
     /// the kinds as read after it, from when on.
     Scanned(Result<(crate::plugins::Scanned, Box<Library>, Instant), String>),
+    /// The files a scan was to read first are read, and the scan goes on: the
+    /// kinds of each, and all kinds as read then, from when on.
+    Found(Vec<(PathBuf, Vec<String>)>, Box<Library>, Instant),
     /// A ComfyUI workflow was made a kind, or could not be: for which client,
     /// which ask, and the kind or why not.
     Workflow(u64, u64, Result<crate::comfy::add::Added, String>),
@@ -653,8 +659,16 @@ enum Said {
     /// and the hash of the bytes the output held when it was asked, or why
     /// not.
     Hashed(u64, u64, Result<[u8; 32], Vec<String>>),
+    /// What came of a sound a client asked to keep: its node, its number,
+    /// and its hash and how many seconds it lasts.
+    Taken(String, usize, Result<([u8; 32], f64), String>),
     /// What a render on a thread of its own did: which render, and what.
     Render(u64, Box<RenderNews>),
+    /// The patch that comes after this one is ready, or cannot be played:
+    /// which one that was made ready, and why not.
+    Next(u64, Result<next::Ready, Vec<String>>),
+    /// This patch comes after another now, and has what is the card's.
+    Go(Box<next::Handed>),
 }
 
 /// What a render a client asked for has to say, from its thread.
@@ -687,6 +701,20 @@ struct RenderDone {
     /// node that failed, an `audio.in` that heard silence.
     notes: Vec<String>,
 }
+
+/// A sound a node holds that a client asked to keep (`take`), while it is
+/// read out of the node's state, a piece at a time.
+struct Taking {
+    node: String,
+    /// Which of the node's sounds, counted from 1.
+    number: usize,
+    held: crate::wasm::Held,
+    samples: Vec<f32>,
+}
+
+/// How many samples of one are read at once: the sound's thread waits for
+/// no more than this.
+const TAKES: usize = 1 << 16;
 
 /// The render under way.
 struct Rendering {
@@ -1032,6 +1060,19 @@ struct Client {
 
 struct Service {
     path: PathBuf,
+    /// Where it was told to listen, over TCP and for pages.
+    doors: [Option<String>; 2],
+    /// The threads that serve other patches of this engine.
+    threads: next::Threads,
+    /// Makes the sound, while this patch has the card.
+    playing: Option<Playing>,
+    /// Another patch plays, and this one is ready to come after it.
+    wings: Option<next::Wings>,
+    /// The patch that comes after this one, how many were made ready, and
+    /// the one that came, with its door: this one only rings out then.
+    next: Option<next::Next>,
+    nexts: u64,
+    went_to: Option<(PathBuf, String)>,
     /// The text of the patch file as this service last read or wrote it.
     text: Arc<Mutex<String>>,
     /// How many saves of the patch file the watcher has read into the known
@@ -1097,6 +1138,12 @@ struct Service {
     kinds_read: Option<Instant>,
     /// The folders of kinds named when the service started.
     extra: Vec<PathBuf>,
+    /// What clients were last told of the Ableton Link session.
+    link_said: String,
+    /// What was last said of each machine that has a clock, by its name.
+    clock_said: BTreeMap<String, String>,
+    /// Whether a client ever asked for them.
+    clock_asked: bool,
     /// The merge log and this computer's clock, once a client said `sync`.
     sync: Option<(Doc, Clock)>,
     /// The same for the layout beside the patch.
@@ -1217,6 +1264,12 @@ struct Service {
     /// Their journal beside the song.
     journal: oj_timeline::journal::Journal,
     /// The takes recorded by hand, kept on the disk as they record.
+    /// Makes the files of what is kept of what the speakers played.
+    heard: crate::pasts::Keeper,
+    /// Of each stretch whose file is being made, by its number: the frame of
+    /// its speaker it ended at, and how many bars it is when it was a press
+    /// on the speaker's `keep`.
+    stretches: BTreeMap<u64, (u64, Option<usize>)>,
     kept_takes: crate::kept_takes::Kept,
     /// Where the transports are, on the disk for an engine after this one.
     left_off: crate::left_off::LeftOff,
@@ -1229,6 +1282,8 @@ struct Service {
     reached: Instant,
     /// Reads the sounds the song plays, off the engine's thread.
     decoder: Option<crate::sounds::Decoder>,
+    /// Looks at songs for `wave`: started with the first one asked about.
+    song_listener: Option<crate::songs::Listener>,
     /// The song changed since its sounds were last looked at.
     sounds_due: bool,
     /// Passes recorded as sound, and the recorders' takes for them.
@@ -1244,6 +1299,8 @@ struct Service {
     song_unreadable: Option<Instant>,
     /// The render under way, if any: one at a time.
     rendering: Option<Rendering>,
+    /// The sounds being kept, in the order they were asked for.
+    taking: std::collections::VecDeque<Taking>,
     /// Renders asked for so far, which numbers them.
     renders: u64,
     /// The renders this engine kept beside the patch, which `fetch` gives
@@ -1475,7 +1532,29 @@ pub fn serve(
     options: &Options,
     ready: &mut dyn FnMut(&str, Option<&str>),
 ) -> Result<(), Vec<String>> {
+    let threads = next::Threads::default();
+    let first = serve_one(options, ready, None, &threads);
+    // A set goes on from patch to patch, each served by a thread of its own.
+    next::wait_for(&threads, first)
+}
+
+fn served_already(path: &Path) -> String {
+    format!(
+        "{}: an engine is already serving this patch",
+        path.display()
+    )
+}
+
+/// Serve one patch. In the `wings` it is made ready while another plays, and
+/// has the sound card once it is told to go on.
+fn serve_one(
+    options: &Options,
+    ready: &mut dyn FnMut(&str, Option<&str>),
+    wings: Option<next::Wings>,
+    threads: &next::Threads,
+) -> Result<(), Vec<String>> {
     let path = &options.patch;
+    let turn = wings.as_ref().map(|wings| wings.turn(path)).transpose()?;
     let text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
     let loaded = crate::parse(path, &text, &options.kinds)?;
@@ -1566,6 +1645,7 @@ pub fn serve(
     // by its hash as soon as it is.
     let keep_in = Some(crate::blobs::own_dir(path));
     player.sandbox.recorders.serve(sample_rate, keep_in);
+    player.sandbox.pasts.serve(sample_rate);
     crate::plugins::keep(path, &loaded.patch, &loaded.library);
     // The bytes the patch names are in place before anything runs.
     let mut store = crate::blobs::Store::beside(path);
@@ -1579,14 +1659,13 @@ pub fn serve(
     // One engine serves a patch: the turn is held before its journal is
     // read, so that no other engine takes a take still being recorded for
     // one that was killed.
-    let serving = match crate::try_serve(path) {
+    let turn = match turn {
+        Some(turn) => Ok(Some(turn)),
+        None => crate::try_serve(path),
+    };
+    let serving = match turn {
         Ok(Some(turn)) => turn,
-        Ok(None) => {
-            return Err(vec![format!(
-                "{}: an engine is already serving this patch",
-                path.display()
-            )])
-        }
+        Ok(None) => return Err(vec![served_already(path)]),
         Err(e) => return Err(vec![format!("{}.serving: {e}", path.display())]),
     };
     // A take that was being recorded when the engine was killed goes into
@@ -1638,6 +1717,7 @@ pub fn serve(
     // The doors are let in on once the sound has started: until then they
     // are this function's, so that a start that fails closes them as it
     // returns, and an address is free again for the next service.
+    let writing = Arc::new(AtomicUsize::new(0));
     let mut doors = vec![(door, secret.clone(), false)];
     if let Some(address) = &options.ws {
         // A page cannot read the file the word is in: whoever opens the
@@ -1695,23 +1775,13 @@ pub fn serve(
         running: specs.clone(),
         specs,
         looker: player.sandbox.looker.clone(),
-        stage: Hold::new(Stage {
+        stage: Hold::new(Stage::new(
             player,
             sound,
             input,
-            sides: crate::side::Sides::new(sample_rate),
-            midi: None,
-            rate: sample_rate,
-            started: Instant::now(),
-            dropped: 0,
-            taken: Vec::new(),
-            played: None,
-            hears: false,
-            said: Vec::new(),
-            heard_midi: Vec::new(),
-            printed: Vec::new(),
-            first: false,
-        }),
+            sample_rate,
+            wings.is_some(),
+        )),
         clients: HashMap::new(),
         shown: HashMap::new(),
         editing: HashMap::new(),
@@ -1726,6 +1796,9 @@ pub fn serve(
         scanning: false,
         kinds_read: None,
         extra: options.kinds.clone(),
+        link_said: "off".to_string(),
+        clock_said: BTreeMap::new(),
+        clock_asked: false,
         sync: None,
         layout_sync: None,
         layout_waiting: Vec::new(),
@@ -1777,23 +1850,36 @@ pub fn serve(
         discovering: None,
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
+        heard: Default::default(),
+        stretches: BTreeMap::new(),
         kept_takes: Default::default(),
         left_off: Default::default(),
         kept_by: Default::default(),
         journal_kept: !recovered.done,
         reached: Instant::now(),
         decoder,
+        song_listener: None,
         sounds_due: true,
         sound_takes: crate::sounds::Recording::default(),
         commits: std::collections::VecDeque::new(),
         song_seen: None,
         song_unreadable: None,
         rendering: None,
+        taking: Default::default(),
         renders: 0,
         rendered: Default::default(),
+        doors: [options.tcp.clone(), options.ws.clone()],
+        threads: threads.clone(),
+        playing: None,
+        wings,
+        next: None,
+        nexts: 0,
+        went_to: None,
         _serving: serving,
     };
-    service.want_midi();
+    if service.wings.is_none() {
+        service.want_midi();
+    }
     if let Some(chosen) = chosen {
         service.look_for(Arc::new(chosen));
     }
@@ -1805,25 +1891,31 @@ pub fn serve(
     for (node, device) in read_routes(path) {
         service.stage.sides.set(&node, Some(device));
     }
-    if service.stage.sides.in_use() {
-        service.follow_main();
-    }
-    sound::start_as_tests_ask();
-    // After an engine that ended without a word the song goes on where it
-    // would be now, from the first block on.
-    let transports = &mut service.stage.player.sandbox.transports;
-    service.left_off = crate::left_off::go_on(path, transports);
-    // The ring is filled before the device starts, so that it starts with
-    // sound and not with an underrun.
-    service.stage.fill();
-    first::start();
-    let playing = match service.stage.sound.is_some() {
-        true => {
-            service.stage.leave();
-            Some(Playing::start(service.stage.other()).map_err(|e| vec![e])?)
+    if service.wings.is_some() {
+        // They have no device until this patch has the card: they are silent
+        // then, and not in its first moments on the main output.
+        let nodes = service.stage.sides.routes().keys();
+        let silent = nodes.map(|node| (node.clone(), 0)).collect();
+        service.stage.player.sandbox.route(silent, 1);
+    } else {
+        if service.stage.sides.in_use() {
+            service.follow_main();
         }
-        false => None,
-    };
+        sound::start_as_tests_ask();
+        // After an engine that ended without a word the song goes on where it
+        // would be now, from the first block on.
+        let player = &mut service.stage.player;
+        service.left_off = crate::left_off::go_on(path, player, &service.running);
+        // The ring is filled before the device starts, so that it starts with
+        // sound and not with an underrun.
+        service.stage.fill();
+        first::start();
+    }
+    if service.stage.sound.is_some() {
+        service.stage.leave();
+        let playing = Playing::start(service.stage.other()).map_err(|e| vec![e])?;
+        service.playing = Some(playing);
+    }
     // The input starts once that fill is made, just before the device
     // starts. The fill is made at once, far faster than any input takes,
     // so one started earlier would be read dry by it, a block short at
@@ -1859,18 +1951,36 @@ pub fn serve(
     // The card plays from here on, and no request held its sound yet.
     service.stage.forget();
     for (door, word, page) in doors {
-        greet_at(door, service.said.clone(), word, page);
+        greet_at(door, service.said.clone(), word, page, writing.clone());
     }
     let plays = service.stage.sound.is_some().then(|| service.audio_line());
     service.stage.started = Instant::now();
     service.stage.leave();
-    ready(&at.display().to_string(), plays.as_deref());
+    let door = at.display().to_string();
+    match &service.wings {
+        Some(wings) => wings.is_ready(service.stage.other(), service.said.clone(), door),
+        None => ready(&door, plays.as_deref()),
+    }
     service.run(&rx);
+    service.leaves_the_wings(&rx);
+    // What was to come after it does not, unless it just did.
+    if service.stage.gone {
+        service.went_on();
+    }
+    service.stage.going = None;
+    service.next = None;
     // From here on the service makes what blocks are left itself.
     service.stage.leave();
-    if let Some(playing) = playing {
+    if let Some(playing) = service.playing.take() {
         playing.stop();
     }
+    // Nor does the patch before ring on, or this one behind the next.
+    let tails = [service.stage.tail.take(), service.stage.spent.take()];
+    tails
+        .into_iter()
+        .flatten()
+        .for_each(crate::stage::Tail::end);
+    service.leaves_the_tail();
     service.save_last();
     service.left_off.ended(path, &mut service.journal);
     // What a person was doing in a plugin's window ends here, and what the
@@ -1940,6 +2050,9 @@ pub fn serve(
     let late = service.wait_for_states(states_by, false);
     service.say_unkept(late);
     service.drop_states();
+    for take in service.heard.settle(Instant::now() + TAKES_PATIENCE) {
+        service.say_kept(&take);
+    }
     // Takes that ended and are still being made are waited for a while,
     // and said like any other.
     let recorders = &mut service.stage.player.sandbox.recorders;
@@ -1989,7 +2102,7 @@ pub fn serve(
     // read is not waited for long.
     service.clients.clear();
     let patience = Instant::now() + Duration::from_secs(1);
-    while WRITING.load(std::sync::atomic::Ordering::SeqCst) > 0 && Instant::now() < patience {
+    while writing.load(Ordering::SeqCst) > 0 && Instant::now() < patience {
         std::thread::sleep(Duration::from_millis(1));
     }
     let _ = std::fs::remove_file(&at);
@@ -2182,12 +2295,10 @@ fn listen_web(at: &Path, address: &str, word: &str) -> std::io::Result<Door> {
     Ok(Door::Listening(listener))
 }
 
-/// How many clients still have a thread that writes to them.
-static WRITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// Let clients in on a thread of their own. Each gets a thread that reads
 /// its lines and one that writes to it, so a slow client holds up nobody.
-fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
+/// `writing` counts the clients that still have a thread that writes to them.
+fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool, writing: Arc<AtomicUsize>) {
     // Clients are numbered across every door.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let door = match door {
@@ -2214,7 +2325,8 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
             {
                 return;
             }
-            WRITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            writing.fetch_add(1, Ordering::SeqCst);
+            let writes = writing.clone();
             std::thread::spawn(move || {
                 for message in lines {
                     if writeln!(write, "{}", message.text)
@@ -2225,7 +2337,7 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
                     }
                     queued.fetch_sub(message.lines, Ordering::Relaxed);
                 }
-                WRITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                writes.fetch_sub(1, Ordering::SeqCst);
                 // The engine let this client go, or it stopped reading:
                 // either way the conversation is over for both halves.
                 end();
@@ -2681,7 +2793,8 @@ impl Service {
     /// edit; and, when a person lets go of a control (or a change settles),
     /// one `edited <node> <undo op>` line, so that a client can undo the
     /// whole gesture at once. A parameter that is wired keeps its wire: its
-    /// change is not an op, and the wire's value comes back.
+    /// change is not an op, and the wire's value comes back. One that is only
+    /// moved around where it is set takes the change, and is moved from there.
     fn take_edits(&mut self) {
         use crate::plugins::{Edited, Param};
         let now = Instant::now();
@@ -2767,11 +2880,7 @@ impl Service {
                 .specs
                 .get(self.kind_of(&edit.node).unwrap_or_default())
                 .is_some_and(|spec| spec.ins.iter().any(|p| p.name == port));
-            let wired = self
-                .patch
-                .wires
-                .iter()
-                .any(|w| w.to.node == edit.node && w.to.port == port);
+            let wired = self.held_by_wire(&edit.node, &port);
             // A plugin may load a preset and say no more of it than the
             // values that moved.
             let keeps = !wired && self.unkept.changed(&edit.node, now);
@@ -2838,16 +2947,12 @@ impl Service {
         due.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
         // A wire a client made since the value came keeps its input: the
         // value is not set behind it.
-        let patch = &self.patch;
         due.retain(|(node, param, _)| {
             let port = match param {
                 Param::Port(port) => port.as_str(),
                 Param::Index(_) => "more",
             };
-            !patch
-                .wires
-                .iter()
-                .any(|w| w.to.node == *node && w.to.port == port)
+            !self.held_by_wire(node, port)
         });
         let made: Vec<(String, Param)> =
             due.iter().map(|(n, p, _)| (n.clone(), p.clone())).collect();
@@ -3296,6 +3401,27 @@ impl Service {
         }
     }
 
+    /// Whether what is wired into an input says what it is. What only moves
+    /// it around the value it is set to does not (an output that says
+    /// `as=offset`), unless something is wired in there that says where.
+    fn held_by_wire(&self, node: &str, port: &str) -> bool {
+        let into = |node: &str, port: &str| {
+            let mut wires = self.patch.wires.iter();
+            wires
+                .find(|w| w.to.node == node && w.to.port == port)
+                .map(|w| &w.from)
+        };
+        into(node, port).is_some_and(|from| {
+            let kind = self.kind_of(&from.node);
+            let Some(spec) = kind.and_then(|kind| self.specs.get(kind)) else {
+                return true;
+            };
+            let mut own = spec.ins.iter().filter(|p| p.own);
+            !spec.outs.iter().any(|p| p.offset && p.name == from.port)
+                || own.any(|p| into(&from.node, &p.name).is_some())
+        })
+    }
+
     /// The constant a node's input has in the patch.
     fn constant(&self, node: &str, port: &str) -> Option<Const> {
         let node = self.patch.nodes.iter().find(|n| n.id == node)?;
@@ -3472,10 +3598,15 @@ impl Service {
 
     /// Look for plugins on this computer on a thread of its own, as `oj
     /// plugins scan` does, but only of the formats whose add-on is on, so
-    /// that the patch plays on while each new file is probed; `retry` names a file that was left out to probe again,
-    /// or is `all` for every one. What it found is told to every client
-    /// when it is done ([`Service::scanned`]).
-    fn scan(&mut self, retry: Option<String>) -> Result<Vec<String>, Vec<String>> {
+    /// that the patch plays on while each new file is probed; `retry` names a
+    /// file that was left out to probe again, or is `all` for every one, and
+    /// the files in `first` are read before the others. What it found is told
+    /// to every client when it is done ([`Service::scanned`]).
+    fn scan(
+        &mut self,
+        retry: Option<String>,
+        first: Vec<PathBuf>,
+    ) -> Result<Vec<String>, Vec<String>> {
         if crate::native_code_held_back() {
             return Err(vec![format!(
                 "a scan loads each plugin, and plugins are {}: start the engine without Safe Mode to scan",
@@ -3510,7 +3641,17 @@ impl Service {
                 Some("all") => true,
                 Some(named) => file == Path::new(named),
             };
-            let scanned = crate::plugins::scan_retrying(&dirs, &index, &host, &formats, &retry);
+            let found = |read| {
+                let began = Instant::now();
+                let library = Box::new(Library::discover(&roots));
+                let _ = said.send(Said::Found(read, library, began));
+            };
+            let first = crate::plugins::First {
+                files: &first,
+                found: &found,
+            };
+            let scanned =
+                crate::plugins::scan_retrying(&dirs, &index, &host, &formats, &retry, Some(first));
             // The kinds are read here too: with hundreds of plugins that takes
             // longer than the engine is ahead, and the sound would stop.
             let _ = said.send(Said::Scanned(scanned.map(|scanned| {
@@ -3619,6 +3760,89 @@ impl Service {
         Ok(vec![format!("rendering {id} {asked}")])
     }
 
+    /// `take <node> <number>`: keep a sound the node holds, such as a layer
+    /// of a looper, as stored bytes beside the patch. It is read a piece at
+    /// a time between blocks and written on a thread of its own; then every
+    /// client hears `taken <node> <number> blob:... <seconds>`.
+    fn take(&mut self, node: &str, number: &str) -> Result<Vec<String>, Vec<String>> {
+        let number = number.parse::<usize>().ok().filter(|n| *n > 0);
+        let number = number
+            .ok_or_else(|| vec!["expected: take <node> <number>, counted from 1".to_string()])?;
+        let same = |t: &Taking| t.node == node && t.number == number;
+        let held = (self.stage.player.sandbox).sound(node, number - 1);
+        let held = held.ok_or_else(|| vec![format!("node '{node}' holds no sound {number}")])?;
+        if self.taking.iter().any(|t| same(t) && t.held == held) {
+            return Ok(Vec::new());
+        }
+        self.taking.retain(|t| !same(t));
+        self.stage.leave();
+        self.taking.push_back(Taking {
+            node: node.to_string(),
+            number,
+            held,
+            samples: Vec::with_capacity(held.frames * held.channels),
+        });
+        Ok(Vec::new())
+    }
+
+    /// Read on in the sound being kept, and have it written once it is all
+    /// here.
+    fn take_on(&mut self) {
+        let Some(taking) = self.taking.front_mut() else {
+            return;
+        };
+        let of = (taking.node.as_str(), taking.number - 1);
+        let same =
+            (self.stage.player.sandbox).read_sound(of, &taking.held, TAKES, &mut taking.samples);
+        self.stage.leave();
+        if same && taking.samples.len() < taking.held.frames * taking.held.channels {
+            return;
+        }
+        let Some(taking) = self.taking.pop_front() else {
+            return;
+        };
+        let Taking {
+            node,
+            number,
+            held,
+            samples,
+        } = taking;
+        if !same {
+            // Recorded over or taken away meanwhile.
+            return self.taken(&node, number, Err("it is not there any more".to_string()));
+        }
+        let (dir, rate) = (crate::blobs::own_dir(&self.path), self.stage.rate);
+        let said = self.said.clone();
+        let of = node.clone();
+        let started = std::thread::Builder::new()
+            .name("oj take".into())
+            .spawn(move || {
+                crate::background::give_way();
+                let kept = crate::wav::bytes(&samples, held.channels as u16, rate)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| crate::blobs::put_in(&dir, &bytes))
+                    .map(|hash| (hash, held.frames as f64 / rate as f64));
+                let _ = said.send(Said::Taken(of, number, kept));
+            });
+        if let Err(why) = started {
+            self.taken(&node, number, Err(why.to_string()));
+        }
+    }
+
+    /// Tell every client what came of a `take`.
+    fn taken(&mut self, node: &str, number: usize, kept: Result<([u8; 32], f64), String>) {
+        let line = match kept {
+            Ok((hash, seconds)) => {
+                self.rendered.insert(hash);
+                let own = node.rsplit('/').next().unwrap_or_default();
+                let hash = crate::hash::hex(&hash);
+                format!("taken {node} {number} blob:{hash}:{own}-{number}.wav {seconds:.6}")
+            }
+            Err(why) => format!("taken {node} {number} failed {}", Const::Text(why)),
+        };
+        self.tell_all(&line);
+    }
+
     /// `render cancel`: the render under way stops between two blocks, and
     /// every client hears `render <n> cancelled`. One whose file is being
     /// kept already is not cancelled: its `rendered` line comes.
@@ -3707,16 +3931,7 @@ impl Service {
                 "problem could not read {why}: the kinds of plugins not found are kept"
             ));
         }
-        // Kinds read here since then were read after the scan too.
-        if self.kinds_read.is_none_or(|read| read <= began) {
-            self.kinds_read = Some(began);
-            self.take_kinds(*library);
-            if let Err(problems) = self.rebuild() {
-                for problem in problems {
-                    self.tell_all(&format!("problem {problem}"));
-                }
-            }
-        }
+        self.take_found_kinds(*library, began);
         self.tell_all(&format!(
             "scanned kinds={} probed={} known={} left-out={}",
             scanned.kinds.len(),
@@ -3724,6 +3939,21 @@ impl Service {
             scanned.known,
             scanned.quarantined.len()
         ));
+    }
+
+    /// Run on the kinds a scan found, read from `began` on, unless they were
+    /// read here since then: that was after the scan found them too.
+    fn take_found_kinds(&mut self, library: Library, began: Instant) {
+        if self.kinds_read.is_some_and(|read| read > began) {
+            return;
+        }
+        self.kinds_read = Some(began);
+        self.take_kinds(library);
+        if let Err(problems) = self.rebuild() {
+            for problem in problems {
+                self.tell_all(&format!("problem {problem}"));
+            }
+        }
     }
 
     /// Every parameter of a node's plugin: its index, its name, and the
@@ -3756,11 +3986,23 @@ impl Service {
                 self.stage.catch_up();
             }
             self.stage.hears = self.clients.values().any(|c| c.hears);
+            if self.stage.gone {
+                self.went_on();
+            }
+            // One that has rung out behind the next patch is done, and so is
+            // one that was made ready for nothing.
+            if self.stage.over.load(Ordering::SeqCst)
+                || self.wings.as_ref().is_some_and(next::Wings::off)
+            {
+                self.stop = true;
+            }
+            let spent = self.stage.spent.take();
             let printed = std::mem::take(&mut self.stage.printed);
             let said = std::mem::take(&mut self.stage.said);
             let heard = std::mem::take(&mut self.stage.heard_midi);
             let faults = std::mem::take(&mut self.stage.player.sandbox.faults);
             self.stage.leave();
+            drop(spent);
             for line in said {
                 self.tell_all(&line);
             }
@@ -3792,6 +4034,14 @@ impl Service {
             if crate::stop_asked() {
                 self.stop = true;
             }
+            self.stage.player.sandbox.pasts.collect();
+            for (speaker, which) in self.stage.player.sandbox.pasts.asked() {
+                // Refused as a request is, when it was not played yet.
+                let _ = self.keep_past(&speaker, which, true);
+            }
+            for take in self.heard.made() {
+                self.say_kept(&take);
+            }
             let recorders = &mut self.stage.player.sandbox.recorders;
             recorders.collect();
             let problems = std::mem::take(&mut recorders.problems);
@@ -3812,7 +4062,11 @@ impl Service {
             }
             self.keep_takes(false);
             self.collect_takes();
+            self.take_on();
             self.feed_sounds();
+            for hash in self.stage.player.sandbox.songs.waves.news() {
+                self.tell_all(&format!("waved {}", crate::hash::hex(&hash)));
+            }
             let due = self.stage.player.sandbox.plugins.due();
             if !due.is_empty() {
                 self.stage.leave();
@@ -3839,13 +4093,21 @@ impl Service {
             let mut lines = transports.news(due);
             let problems = std::mem::take(&mut transports.problems);
             let moved = !lines.is_empty();
-            self.left_off
-                .keep(&self.path, transports, &mut self.journal, moved);
             lines.extend(problems.iter().map(|p| format!("problem {p}")));
             for line in lines {
                 self.tell_all(&line);
             }
             let stage = &self.stage;
+            // Where the song that is heard is, and no other.
+            if !stage.waits {
+                self.left_off.keep(
+                    &self.path,
+                    &stage.player,
+                    &self.running,
+                    &mut self.journal,
+                    moved,
+                );
+            }
             if self.kept_by.done(|| stage.now()) {
                 self.stop = true;
             }
@@ -3889,6 +4151,8 @@ impl Service {
             if reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE {
                 reported = Instant::now();
                 self.report();
+                self.tell_link();
+                self.tell_clock();
                 // Letting a client go ends its conversation on both halves.
                 self.clients
                     .retain(|_, c| c.greeted || c.since.elapsed() < GREETING);
@@ -3976,6 +4240,107 @@ impl Service {
         }
     }
 
+    /// Tell everyone of a stretch of what a speaker played that was kept:
+    /// a take's line, with the number its `keep` was answered with, how long
+    /// ago it ended, and, to the one page that places it, how many bars were
+    /// asked for when it was a press on the speaker's `keep`.
+    fn say_kept(&mut self, take: &crate::recorder::Take) {
+        let (until, by_hand) = self.stretches.remove(&take.count).unzip();
+        let past = self.stage.player.sandbox.pasts.get(&take.node);
+        // A speaker that came anew meanwhile counts anew.
+        let ended = past.zip(until).and_then(|(past, until)| {
+            let frames = past.to().checked_sub(until)?;
+            Some(format!(
+                " ended={:.3}",
+                frames as f64 / f64::from(past.rate())
+            ))
+        });
+        let ended = ended.unwrap_or_default();
+        for line in self.recorded(take) {
+            if !line.starts_with("recorded ") {
+                self.tell_all(&line);
+                continue;
+            }
+            let line = format!("{line} past={}{ended}", take.count);
+            let places = by_hand.flatten().zip(self.places());
+            self.tell_all_but(places.map(|(_, page)| page), &Message::one(line.clone()));
+            if let Some((bars, page)) = places {
+                self.say(page, Message::one(format!("{line} keep={bars}")));
+            }
+        }
+    }
+
+    /// The page that puts on the canvas what a press on a speaker's `keep`
+    /// kept, so that it lands there once: the first at the door for pages
+    /// that shows itself with `here`. A page of another computer that shows
+    /// itself through a link (`remote=yes`) has its own engine tell it.
+    fn places(&self) -> Option<u64> {
+        let shows = |c: &Client| {
+            let here = c.here.as_deref();
+            here.is_some_and(|said| !said.split(' ').any(|word| word == "remote=yes"))
+        };
+        (self.clients.iter())
+            .filter(|(_, c)| c.greeted && c.page && shows(c))
+            .map(|(client, _)| *client)
+            .min()
+    }
+
+    /// Keep a stretch of what a speaker played as a sound: the number it is
+    /// told under once its file is made.
+    fn keep_past(
+        &mut self,
+        node: &str,
+        which: oj_core::past::Which,
+        by_hand: bool,
+    ) -> Result<u64, String> {
+        let past = (self.stage.player.sandbox.pasts.get(node))
+            .ok_or_else(|| format!("{node} is not an audio.out node that plays"))?;
+        let cut = past.cut(which).map_err(|why| why.to_string())?;
+        let (what, rate) = ((node, which.to_string()), past.rate());
+        let folder = crate::blobs::own_dir(&self.path);
+        let stage = &mut self.stage;
+        let number = self
+            .heard
+            .keep(what, (cut, rate), folder, |cut, at, into| {
+                let past = stage.player.sandbox.pasts.get(node)?;
+                let copied = past.piece(cut, at, into);
+                // The sound has its turn between two pieces.
+                stage.leave();
+                copied
+            })?;
+        let bars = by_hand.then(|| which.bars());
+        self.stretches.insert(number, (cut.to, bars));
+        Ok(number)
+    }
+
+    /// The `past` request: `past <node> [<frame>]` says what a speaker
+    /// played last, for one who was told all up to that frame, and `past
+    /// <node> keep bars <n>|phrase|<from> <to>` keeps a stretch of it as a
+    /// sound.
+    fn past(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        use oj_core::past::Which;
+        const USAGE: &str =
+            "expected past <node> [<frame>], or past <node> keep bars <n>|phrase|<from> <to>";
+        let [node, rest @ ..] = words else {
+            return Err(vec![USAGE.into()]);
+        };
+        let none = || vec![format!("{node} is not an audio.out node that plays")];
+        let since = match rest {
+            [] => 0,
+            ["keep", rest @ ..] => {
+                let which = Which::parse(rest).ok_or_else(|| vec![USAGE.to_string()])?;
+                let kept = self
+                    .keep_past(node, which, false)
+                    .map_err(|why| vec![why])?;
+                return Ok(vec![format!("keeping {kept}")]);
+            }
+            [since] => since.parse().map_err(|_| vec![USAGE.to_string()])?,
+            _ => return Err(vec![USAGE.into()]),
+        };
+        let past = (self.stage.player.sandbox.pasts.get(node)).ok_or_else(none)?;
+        Ok(vec![format!("past {node} {}", past.say(since))])
+    }
+
     /// Open the MIDI devices once the patch has a `midi.in` node.
     fn want_midi(&mut self) {
         let program = self.stage.player.engine().program();
@@ -4053,6 +4418,10 @@ impl Service {
         at: Instant,
     ) -> Result<Vec<String>, Vec<String>> {
         let (node, play, when, row) = crate::notes::parse_row(words).map_err(|e| vec![e])?;
+        if self.stage.waits && matches!(play, Play::On(..)) {
+            // It would sound at some moment nobody played it at.
+            return Err(vec!["this patch does not play now".to_string()]);
+        }
         let takes = self.takes(&node).map_err(|e| vec![e])?;
         if takes == Takes::Keyboard {
             let frame = match when {
@@ -4221,7 +4590,24 @@ impl Service {
                 }
             },
         };
-        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|along <beats>|along into <from> <to>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
+        // The tempo the patch has already: a session it plays along with may
+        // have another, and is asked for this one.
+        let again = match rest {
+            ["tempo", bpm, ..] => {
+                let has = match self.constant(&node, "bpm") {
+                    Some(Const::Number(has)) => has,
+                    _ => 120.0,
+                };
+                bpm.parse() == Ok(has)
+            }
+            _ => false,
+        };
+        if again && nodes.contains(&node) {
+            let transports = &mut self.stage.player.sandbox.transports;
+            let _ = transports.ask(&node, crate::transport::Command::Retune);
+        }
+        let transports = &self.stage.player.sandbox.transports;
+        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|seek <beats> at <beat>|stay|seek into <from> <to> [late]|along <beats>|along into <from> <to>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
         if !nodes.contains(&node) {
             return Err(vec![format!(
                 "'{node}' is neither a request nor a node of the kind ctl.transport: expected {USAGE}"
@@ -4268,6 +4654,113 @@ impl Service {
             }
         };
         self.ops(&ops)
+    }
+
+    /// The `link` request: whether this computer is in an Ableton Link
+    /// session, `link on` joins it and `link off` leaves. Not an edit:
+    /// everyone hears the `link` line that says how it is.
+    fn link(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        match words {
+            [] => {
+                let mut line = format!("link {}", self.link_status());
+                if let (None, Some(why)) = (&self.stage.link, crate::link::missing()) {
+                    line += &format!(" why={}", Const::Text(why));
+                }
+                return Ok(vec![line]);
+            }
+            ["off"] => drop(self.stage.link.take()),
+            ["on"] if self.stage.link.is_none() => {
+                self.led_by(None);
+                let transports = &mut self.stage.player.sandbox.transports;
+                let bpm = transports.first().map_or(120.0, |t| t.head().bpm);
+                self.stage.link = Some(Link::join(bpm).map_err(|why| vec![why])?);
+            }
+            ["on"] => {}
+            _ => return Err(vec!["expected link [on|off]".to_string()]),
+        }
+        self.tell_link();
+        Ok(Vec::new())
+    }
+
+    /// The `clock` request: every MIDI device that has a clock or can be sent
+    /// one.
+    fn clocks(&mut self) -> Vec<String> {
+        self.open_midi();
+        self.clock_asked = true;
+        self.tell_clock();
+        let lines = self.clock_said.iter();
+        lines
+            .map(|(name, said)| crate::clock::line(name, said))
+            .collect()
+    }
+
+    /// `clock from "<name>"` has the machine of that name lead the patch's
+    /// transport, `clock to "<name>"` has it follow, and `clock off "<name>"`
+    /// neither. Not an edit: everyone hears the `clock` line that says how it
+    /// is. One leads: following a machine leaves the Link session.
+    fn clock(&mut self, how: &str, name: &str) -> Result<Vec<String>, Vec<String>> {
+        self.open_midi();
+        self.clock_asked = true;
+        match how {
+            "from" => {
+                drop(self.stage.link.take());
+                self.tell_link();
+                self.led_by(Some(name));
+            }
+            "to" | "off" => {
+                let stage = &mut *self.stage;
+                if let Some(midi) = &stage.midi {
+                    stage.clock.follow(name, how == "to", midi);
+                    if how == "off" && stage.clock.led_by() == Some(name) {
+                        stage.clock.lead_by(None, midi);
+                    }
+                }
+            }
+            _ => return Err(vec![CLOCK_FORM.to_string()]),
+        }
+        self.tell_clock();
+        Ok(Vec::new())
+    }
+
+    fn led_by(&mut self, name: Option<&str>) {
+        let stage = &mut *self.stage;
+        if let Some(midi) = &stage.midi {
+            stage.clock.lead_by(name, midi);
+        }
+    }
+
+    /// Tell everyone of the machines that are another way than was said.
+    fn tell_clock(&mut self) {
+        let Some(midi) = self.stage.midi.as_ref().filter(|_| self.clock_asked) else {
+            return;
+        };
+        let now = self.stage.clock.status(midi);
+        if now == self.clock_said {
+            return;
+        }
+        let was = std::mem::replace(&mut self.clock_said, now.clone());
+        for (name, said) in &now {
+            if was.get(name) != Some(said) {
+                self.tell_all(&crate::clock::line(name, said));
+            }
+        }
+        for name in was.keys().filter(|name| !now.contains_key(*name)) {
+            self.tell_all(&crate::clock::line(name, "gone"));
+        }
+    }
+
+    fn link_status(&self) -> String {
+        let link = self.stage.link.as_ref();
+        link.map_or("off".to_string(), Link::status)
+    }
+
+    /// Tell everyone when the session is another.
+    fn tell_link(&mut self) {
+        let status = self.link_status();
+        if status != self.link_said {
+            self.tell_all(&format!("link {status}"));
+            self.link_said = status;
+        }
     }
 
     /// The `record` request: `record` says whether the timeline records,
@@ -4970,6 +5463,8 @@ impl Service {
                 _ => self.line(client, &line, at),
             },
             Said::Back(looked) => self.chosen_back(&looked),
+            Said::Next(number, ready) => self.next_is(number, ready),
+            Said::Go(handed) => self.comes_on(*handed),
             Said::Listed(id, listed) => {
                 if self.discovering == Some(id) {
                     self.discovering = None;
@@ -5049,6 +5544,13 @@ impl Service {
                 }
             }
             Said::Scanned(scanned) => self.scanned(scanned),
+            Said::Found(read, library, began) => {
+                self.take_found_kinds(*library, began);
+                for (file, kinds) in read {
+                    let file = Const::Text(file.display().to_string());
+                    self.tell_all(&format!("found {file} {}", kinds.join(" ")));
+                }
+            }
             Said::LiveKept(id, node, on, kept) => self.live_kept(id, &node, on, kept),
             Said::Problem(line) => self.tell_all(&line),
             Said::Addons(now) => self.take_addons(now),
@@ -5115,6 +5617,7 @@ impl Service {
                 }
             }
             Said::Render(id, news) => self.render_news(id, *news),
+            Said::Taken(node, number, kept) => self.taken(&node, number, kept),
             // Read before the kinds were last read here (an `expose` right
             // after another, say), it would put back the ports from before;
             // but what it found allowed is newer than what is known.
@@ -6037,6 +6540,10 @@ impl Service {
     /// nodes' state, its notes and its clients are kept throughout. The
     /// answer is the `audio` lines, and every client hears `audio changed`.
     fn change_audio(&mut self, what: &str, value: &str) -> Result<Vec<String>, Vec<String>> {
+        self.undisturbed(|service| service.change_sound(what, value))
+    }
+
+    fn change_sound(&mut self, what: &str, value: &str) -> Result<Vec<String>, Vec<String>> {
         if what == "input" {
             let name = crate::sound::unquote(value);
             let latency_ms = match (&self.stage.sound, &self.stage.input) {
@@ -6206,8 +6713,13 @@ impl Service {
         }
         if rate_changes {
             self.stage.rate = format.rate;
+            // The patch before cannot ring on at another rate.
+            if let Some(tail) = self.stage.tail.take() {
+                tail.end();
+            }
             self.stage.player.set_sample_rate(format.rate);
             self.stage.player.sandbox.recorders.set_rate(format.rate);
+            self.stage.player.sandbox.pasts.serve(format.rate);
         }
         match new_input {
             Some(opened) => {
@@ -6397,6 +6909,13 @@ impl Service {
         &mut self,
         wanted: Option<crate::input::Settings>,
     ) -> Result<Vec<String>, Vec<String>> {
+        self.undisturbed(|service| service.hear_from(wanted))
+    }
+
+    fn hear_from(
+        &mut self,
+        wanted: Option<crate::input::Settings>,
+    ) -> Result<Vec<String>, Vec<String>> {
         let period = self.stage.sound.as_ref().map_or(0, |s| s.format().period);
         let steady = self
             .stage
@@ -6465,12 +6984,7 @@ impl Service {
                 self.stage.rate
             )]);
         }
-        let rolling = sandbox.transports.nodes().find(|(_, t)| {
-            matches!(
-                t.motion(),
-                crate::transport::Motion::Playing | crate::transport::Motion::Counting { .. }
-            )
-        });
+        let rolling = sandbox.transports.nodes().find(|(_, t)| t.motion().rolls());
         if let Some((node, _)) = rolling {
             return Err(vec![format!(
                 "the transport {node} is playing: stop it to change the rate to {to} Hz"
@@ -6550,6 +7064,10 @@ impl Service {
             ["note", rest @ ..] => self.note(client, rest, at),
             ["transport", rest @ ..] => self.transport(rest),
             ["record", rest @ ..] => self.record(rest),
+            ["take", node, number] => self.take(node, number),
+            ["link", rest @ ..] => self.link(rest),
+            ["clock"] => Ok(self.clocks()),
+            ["clock", how, _, ..] => self.clock(how, &crate::sound::unquote(rest_of(line, 2))),
             ["fire", port] => self.fire(port, "1"),
             ["fire", port, value] => self.fire(port, value),
             ["time"] => Ok(vec![format!(
@@ -6620,6 +7138,7 @@ impl Service {
                 found.watches.retain(|(name, _)| name != port);
                 Ok(Vec::new())
             }
+            ["past", rest @ ..] => self.past(rest),
             ["tap", port] => self.tap(port, "").map(|line| vec![line]),
             ["tap", port, since] => self.tap(port, since).map(|line| vec![line]),
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
@@ -6806,6 +7325,7 @@ impl Service {
                 Ok(Vec::new())
             }
             ["go"] => self.go(client).map(|()| Vec::new()),
+            ["next", ask @ ..] => self.next(ask, rest_of(line, 1)),
             ["learn", node] => match self.stage.player.sandbox.plugins.plugin_of(node) {
                 Some(_) => {
                     self.learning.insert(node.to_string());
@@ -6829,14 +7349,19 @@ impl Service {
             ["expose", node, param] => self.expose(node, param).map(|_| Vec::new()),
             ["hide", node, port] => self.hide(node, port),
             ["params", node] => self.params(node),
-            ["scan"] => self.scan(None),
+            ["scan"] => self.scan(None, Vec::new()),
             ["scan", "retry", ..] => {
                 // A file's path may hold spaces: it is the rest of the line.
                 let file = line.trim_start().trim_start_matches("scan").trim_start();
                 let file = file.trim_start_matches("retry").trim();
-                self.scan(Some(file.to_string()))
+                self.scan(Some(file.to_string()), Vec::new())
             }
+            ["scan", "first", ..] => match paths(rest_of(line, 2)) {
+                Some(files) => self.scan(None, files),
+                None => Err(vec!["expected scan first \"<file>\" ...".to_string()]),
+            },
             // Answered from the fetching thread, in its turn.
+            ["wave", hash] => self.wave(hash),
             ["fetch", hash] => match self.fetch(client, hash, false) {
                 Ok(()) => return,
                 Err(why) => Err(why),
@@ -6946,7 +7471,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
+                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, link, clock, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {
@@ -7064,6 +7589,25 @@ impl Service {
             }
         };
         self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Sound)
+    }
+
+    /// `wave <hash>`: where the beats of a song kept beside the patch are,
+    /// and its drawing. A song not looked at yet `waits` and is looked at
+    /// beside the engine: everyone hears `waved <hash>` once it is.
+    fn wave(&mut self, hex: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        if self.store.held(&hash).is_none() && self.store.locate(&hash).is_none() {
+            return Err(vec![format!("no blob {hex} is kept beside the patch")]);
+        }
+        if self.song_listener.is_none() {
+            let waves = self.stage.player.sandbox.songs.waves.clone();
+            let listener = crate::songs::Listener::start(&self.path, waves);
+            self.song_listener = Some(listener.map_err(|why| vec![why])?);
+        }
+        let answer =
+            (self.song_listener.as_ref()).map_or(Ok(Vec::new()), |listener| listener.wave(&hash));
+        answer.map_err(|why| vec![format!("blob {hex} cannot be drawn: {why}")])
     }
 
     /// Apply one op from a client to the song file, play the song as it
@@ -8715,6 +9259,27 @@ impl Service {
     }
 }
 
+const CLOCK_FORM: &str = "expected clock [from|to|off \"<name>\"]";
+
+/// A line without its first `words` words, as it was written: a name may
+/// hold two spaces.
+fn rest_of(line: &str, words: usize) -> &str {
+    (0..words).fold(line.trim_start(), |rest, _| {
+        let rest = rest.split_once(char::is_whitespace);
+        rest.map_or("", |(_, rest)| rest.trim_start())
+    })
+}
+
+/// The paths a request ends with, each a text in quotes.
+fn paths(line: &str) -> Option<Vec<PathBuf>> {
+    let words = oj_core::words(line).into_iter();
+    let read = |word| match Const::parse(word) {
+        Ok(Const::Text(path)) => Some(PathBuf::from(path)),
+        _ => None,
+    };
+    words.map(read).collect()
+}
+
 /// Where an output lies in a compiled program, its type, and which output
 /// of which node there it is.
 pub struct Output {
@@ -8896,8 +9461,7 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
         "sound {hex} frames={} rate={} channels={} peaks={}",
         kept.frames,
         kept.rate,
-        // More than two channels: the first two are played.
-        kept.channels.min(2),
+        kept.channels,
         Const::Text(kept.peaks)
     )])
 }
@@ -9287,14 +9851,13 @@ mod tests {
             "{said:?}"
         );
         // Both addresses are free again, for the next service in this
-        // process: at once, or when a program that was just started (to ask
-        // for real-time priority) has let go of what it was born with.
-        let free = |a: &str| std::net::TcpListener::bind(a).is_ok();
+        // process. Not always at once: a program that is started right then
+        // (`busctl`, to ask for real time where this user may not take it)
+        // has a copy of all that is open until it runs.
+        let until = Instant::now() + Duration::from_secs(2);
         for address in [&tcp, &ws] {
-            let began = Instant::now();
-            while !free(address) {
-                let held = began.elapsed();
-                assert!(held < Duration::from_secs(2), "{address} is still held");
+            while std::net::TcpListener::bind(address.as_str()).is_err() {
+                assert!(Instant::now() < until, "{address} is still held");
                 std::thread::sleep(Duration::from_millis(5));
             }
         }

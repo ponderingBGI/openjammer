@@ -554,7 +554,9 @@ describe('clip gain, fades and sound files on the core', () => {
     it('asks the engine of a library row\'s sound by its hash, and says why it cannot be', async () => {
         const asked: string[] = [];
         const session = {
-            request: async (line: string) => {
+            // Its bytes are not here: it is brought in as it is.
+            request: async () => ({ ok: false, lines: [], reasons: [] }),
+            askApart: async (line: string) => {
                 asked.push(line);
                 return line.endsWith(HEX)
                     ? { ok: true, lines: [{ head: 'sound', rest: `${HEX} frames=48000 rate=48000 channels=1 peaks="00"` }], reasons: [] }
@@ -562,6 +564,8 @@ describe('clip gain, fades and sound files on the core', () => {
             },
         } as unknown as Parameters<typeof bringSound>[0];
         const source = await bringSound(session, { blob: `blob:${HEX}:snare-2.wav` });
+        // A file is played as it was made, and asked for once.
+        await bringSound(session, { blob: `blob:${HEX}:snare-2.wav` });
         expect(asked).toEqual([`song sound ${HEX}`]);
         expect(source).toMatchObject({ id: `src:audio:${HEX}`, name: 'snare-2', frames: 48000, blob: `blob:${HEX}:snare-2.wav` });
         expect(await bringSound(session, { blob: `blob:${'0'.repeat(64)}:x.wav` })).toBe('no blob is kept beside the patch');

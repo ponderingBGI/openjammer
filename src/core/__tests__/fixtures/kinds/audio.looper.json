@@ -1,0 +1,346 @@
+{
+  "id": "audio.looper",
+  "dir": "core/kinds/audio.looper",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "press",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "record",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "play",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "stop",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "pause",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "clear",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "undo",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "drop",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "back",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "beat",
+      "flow": "event",
+      "type": "trigger",
+      "from": "ctl.transport.beat"
+    },
+    {
+      "name": "playing",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "from": "ctl.transport.playing"
+    },
+    {
+      "name": "position",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "unit": "beats",
+      "from": "ctl.transport.position"
+    },
+    {
+      "name": "bpm",
+      "flow": "value",
+      "type": "number",
+      "default": 120,
+      "min": 10,
+      "max": 999,
+      "unit": "BPM",
+      "from": "ctl.transport.bpm"
+    },
+    {
+      "name": "length",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 60,
+      "unit": "s"
+    },
+    {
+      "name": "wet",
+      "flow": "value",
+      "type": "number",
+      "default": 0.9,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "dry",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "mute1",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "mute2",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "mute3",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "mute4",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "mute5",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "mute6",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "mute7",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "mute8",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "layer1",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "layer2",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "layer3",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "layer4",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "layer5",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "layer6",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "layer7",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "layer8",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "waits",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "resume",
+      "flow": "event",
+      "type": "trigger"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "bypass"
+    },
+    {
+      "name": "state",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "layers",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "kept",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "position",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "loop",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "unit": "s",
+      "fail": "hold"
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "resume",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "unit": "s",
+      "fail": "hold"
+    }
+  ],
+  "memory": 2048,
+  "shipped": true,
+  "addon": "looper"
+}

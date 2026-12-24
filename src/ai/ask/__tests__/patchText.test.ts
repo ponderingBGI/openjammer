@@ -1,11 +1,12 @@
 /** The patch as an agent reads it, and what its lines ask the engine for. */
 
 import { describe, expect, it } from 'vitest';
-import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../core/__tests__/fixtures/kinds';
 import workflows from '../../../core/__tests__/fixtures/comfyKinds.json';
 import { docFromLines, type CoreDoc, type Kind } from '../../../core/protocol';
 import type { CoreModel } from '../../../core/projection';
 import { RECORDED } from '../../../core/recorded';
+import { stepsBack } from '../../../utils/spawnPlacement';
 import { planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from '../patchText';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -150,6 +151,12 @@ describe('an edit an agent writes', () => {
         expect(ops(made)).toEqual(['unwire lp.audio', 'kind lp ctl.lfo', 'kind lp audio.lowpass', 'wire osc.audio -> lp.audio']);
         // What no later line is about is left to the engine.
         expect(ops(planned('kind lp audio.filter', { patch }))).toEqual(['kind lp audio.filter']);
+        // What moved a dial that the new kind does not have goes with it.
+        const swayed = [...PATCH, 'node by ctl.lfo', 'node s ctl.sway', 'wire by.value -> s.by', 'wire s.move -> osc.freq'];
+        expect(ops(planned('kind osc audio.drums', { patch: swayed }))).toEqual(['kind osc audio.drums', 'del s']);
+        // Written out by hand, it is one movement and not one on another.
+        const byHand = ['node s ctl.sway depth=0.4', 'wire by.value -> s.by', 'wire s.move -> osc.freq'];
+        expect(ops(planned(byHand.join('\n'), { patch: [...PATCH, 'node by ctl.lfo'] }))).toEqual(byHand);
     });
 
     it('names a node by the words a person says, which it then reads back', () => {
@@ -255,6 +262,12 @@ describe('where new nodes go', () => {
             return { echo: placeOf(made, 'echo'), pushed };
         };
 
+        it('goes right of what it hears where that lies past what it feeds, which moves on', () => {
+            const { echo, pushed } = into({ osc: { x: 500, y: 400 }, out: { x: 420, y: 100 } });
+            expect(echo.x).toBeGreaterThan(500 + CARD.width);
+            expect(pushed.get('out')).toBeGreaterThan(echo.x + CARD.width);
+        });
+
         it('stands in the gap when it fits, and nothing moves', () => {
             const { echo, pushed } = into({ osc: { x: 0, y: 0 }, out: { x: 900, y: 0 } });
             expect(echo).toEqual({ x: 270, y: 0 });
@@ -277,7 +290,7 @@ describe('where new nodes go', () => {
             model(),
             new Set(),
             'node speaker audio.out\nnode keys keys.in\nnode dirt audio.distortion\nnode bass audio.voice\nnode lp audio.filter\nwire keys.notes -> bass.notes\nwire bass.audio -> lp.audio\nwire lp.audio -> dirt.audio\nwire dirt.audio -> speaker.audio',
-            { view: { left: 0, top: 0, right: 1440, bottom: 830 }, kept: [kept], placeOf: (id) => PLACES[id] },
+            { view: { left: 0, top: 0, right: 1440, bottom: 440 }, kept: [kept], placeOf: (id) => PLACES[id] },
         );
         if ('refused' in made) throw new Error(made.refused);
         const spots = ['keys', 'bass', 'lp', 'dirt', 'speaker'].map((id) => placeOf(made, id));
@@ -352,24 +365,31 @@ describe('where new nodes go', () => {
             }
         });
 
-        it('go beside the column, not down it, where that puts a card on the way to the speaker', () => {
-            // As drums, bass, a looper and a reverb stand when they were added by name.
-            const there: Record<string, { kind: string; x: number; y: number; width: number; height: number }> = {
-                keys: { kind: 'keys.in', x: 0, y: 60, width: 298, height: 207 }, synth: { kind: 'audio.poly', x: 366, y: 60, width: 260, height: 203 },
-                drums: { kind: 'audio.drums', x: 266, y: 303, width: 300, height: 273 }, bass: { kind: 'audio.poly', x: 368, y: 608, width: 260, height: 203 },
-                looper: { kind: 'audio.looper', x: 696, y: 608, width: 298, height: 283 }, verb: { kind: 'audio.reverb', x: 1063, y: 608, width: 260, height: 203 },
-                out: { kind: 'audio.out', x: 1372, y: 60, width: 230, height: 170 },
+        it('stand beside each other and under each other, so that five instruments are seen from near', () => {
+            const there: Record<string, { x: number; y: number; width: number; height: number }> = {
+                keys: { x: 40, y: 40, width: 302, height: 209 }, synth: { x: 410, y: 40, width: 262, height: 205 }, out: { x: 746, y: 40, width: 232, height: 174 },
             };
-            const wires = ['synth.audio -> out.audio', 'bass.audio -> looper.audio', 'looper.audio -> verb.audio'].map((wire) => `wire ${wire}`);
-            const made = planEdit(model([...Object.entries(there).map(([id, { kind }]) => `node ${id} ${kind}`), ...wires]), new Set(), 'node piano audio.poly\nwire keys.notes -> piano.notes\nwire piano.audio -> out.audio', {
-                view: { left: -700, top: 0, right: 2300, bottom: 1000 }, placeOf: (id) => there[id], sizeOf: (id) => there[id],
-            });
-            if ('refused' in made) throw new Error(made.refused);
-            const { x, y } = placeOf(made, 'piano');
-            // Right of the drums, over the looper, under the synth's cable to the speaker.
-            expect(x).toBeGreaterThanOrEqual(there.drums!.x + there.drums!.width);
-            expect(y).toBeGreaterThan(124);
-            expect(y).toBeLessThan(there.looper!.y - 200);
+            const lines = ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
+            // Under the top bar, over an open timeline.
+            let from = 1;
+            const inSight = () => ({ left: 0, top: 0, right: 1440 * from, bottom: 440 * from });
+            for (const id of ['guitar', 'bass', 'trumpet', 'bells']) {
+                const made = planEdit(model(lines), new Set(), `node ${id} audio.poly\nwire ${id}.audio -> out.audio`, { view: inSight(), placeOf: (id) => there[id], sizeOf: (id) => there[id] ?? { width: 262, height: 205 } });
+                if ('refused' in made) throw new Error(made.refused);
+                there[id] = { x: 0, y: 0, width: 262, height: 205 };
+                // What it feeds may have moved on.
+                for (const line of made.lines) {
+                    const [, moved, x, y] = /^layout node (\w+) place x=(-?\d+) y=(-?\d+)/.exec(line) ?? [];
+                    if (moved) Object.assign(there[moved]!, { x: Number(x), y: Number(y) });
+                }
+                lines.push(`node ${id} audio.poly`, `wire ${id}.audio -> out.audio`);
+                from = Math.max(from, stepsBack({ left: 0, top: 0, right: 1440, bottom: 440 }, Object.values(there)));
+            }
+            expect(from).toBeLessThan(1.25);
+            const cards = Object.values(there).slice(1).filter((card) => card !== there.out);
+            expect(new Set(cards.map(({ y }) => y)).size, 'rows').toBe(2);
+            for (const { x, width } of cards) expect(x + width).toBeLessThan(there.out!.x);
+            expect(new Set(cards.map(({ x }) => x)).size, 'columns').toBe(3);
         });
 
         it('cover no card, at the size it is really drawn', () => {

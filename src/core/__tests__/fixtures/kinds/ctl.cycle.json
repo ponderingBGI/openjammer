@@ -1,0 +1,70 @@
+{
+  "id": "ctl.cycle",
+  "dir": "core/kinds/ctl.cycle",
+  "in": [
+    {
+      "name": "beats",
+      "flow": "value",
+      "type": "number",
+      "default": 4,
+      "min": 0.0625,
+      "max": 64,
+      "unit": "beats"
+    },
+    {
+      "name": "low",
+      "flow": "value",
+      "type": "number",
+      "default": 0
+    },
+    {
+      "name": "high",
+      "flow": "value",
+      "type": "number",
+      "default": 1
+    },
+    {
+      "name": "shape",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 3,
+      "choices": [
+        "sine",
+        "rise",
+        "fall",
+        "pulse"
+      ]
+    },
+    {
+      "name": "position",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "unit": "beats",
+      "from": "ctl.transport.position"
+    },
+    {
+      "name": "bpm",
+      "flow": "value",
+      "type": "number",
+      "default": 120,
+      "min": 10,
+      "max": 999,
+      "unit": "BPM",
+      "from": "ctl.transport.bpm"
+    }
+  ],
+  "out": [
+    {
+      "name": "value",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "modulation"
+}

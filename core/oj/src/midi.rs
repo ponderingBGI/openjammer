@@ -10,8 +10,12 @@
 //! ([`rtrb`]): the device's thread puts every message on it with the time
 //! it arrived, without a lock and without making memory, and the engine
 //! takes them off before it makes each block.
+//!
+//! The same thread lists the outputs, and opens those that are to play in
+//! time with the engine ([`crate::clock`]): what is sent there is sent by a
+//! thread of its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -28,7 +32,10 @@ pub type Connection = Box<dyn Send>;
 /// What a backend calls with the bytes of each message, on its own thread.
 pub type Deliver = Box<dyn FnMut(&[u8]) + Send>;
 
-/// One input of the computer.
+/// An open output: it sends one message. Dropping it closes the output.
+pub type Out = Box<dyn FnMut(&[u8]) + Send>;
+
+/// One input of the computer, or one output.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Input {
     /// What tells it apart from every other input, even one of the same
@@ -39,13 +46,35 @@ pub struct Input {
     pub name: String,
 }
 
-/// Where MIDI inputs come from.
+/// A port's name without the numbers that change with each plugging in: Linux
+/// says `<client>:<port> 20:0`, Windows `2- <name>`.
+pub fn plain(port: &str) -> &str {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let numbers = |text: &str| {
+        let ends = text.split_once(':');
+        ends.is_some_and(|(client, port)| digits(client) && digits(port))
+    };
+    let name = match port.rsplit_once(' ') {
+        Some((name, end)) if numbers(end) => name,
+        _ => port,
+    };
+    match name.split_once("- ") {
+        Some((number, name)) if digits(number) => name.trim(),
+        _ => name.trim(),
+    }
+}
+
+/// Where MIDI inputs come from, and outputs.
 pub trait Backend: Send {
     /// The inputs there are now, in the order `oj devices` lists them.
     fn inputs(&mut self) -> Result<Vec<Input>, String>;
     /// Open the input of this id and call `deliver` with each message it
     /// sends.
     fn connect(&mut self, id: &str, deliver: Deliver) -> Result<Connection, String>;
+    /// The outputs there are now that lead to a device.
+    fn outputs(&mut self) -> Result<Vec<Input>, String>;
+    /// Open the output of this id.
+    fn open(&mut self, id: &str) -> Result<Out, String>;
 }
 
 /// The number listed for an input that is there but could not be opened:
@@ -79,6 +108,8 @@ pub enum Change {
     Closed(u16),
     /// The inputs in the order `oj devices` lists them, by number.
     Listed(Vec<u16>),
+    /// The outputs, by their plain names.
+    Outputs(Vec<String>),
     /// The MIDI system could not be used.
     Problem(String),
 }
@@ -104,30 +135,59 @@ pub struct Midi {
     pub names: BTreeMap<u16, String>,
     /// The inputs in the order `oj devices` lists them.
     pub listed: Vec<u16>,
+    /// The outputs, by their plain names.
+    pub outputs: Vec<String>,
     /// The moment the times of messages are counted from.
     pub epoch: Instant,
-    stop: Arc<AtomicBool>,
+    asked: Arc<Asked>,
+}
+
+/// What the engine asks of the looking thread.
+#[derive(Default)]
+struct Asked {
+    stop: AtomicBool,
+    /// The outputs to open, by their plain names, and who is given them.
+    outs: Mutex<(BTreeSet<String>, Option<Sender<Opened>>)>,
+    /// Whether that changed: it looks at once.
+    anew: AtomicBool,
+}
+
+/// What is told to the thread that sends: an output was opened, or is to be
+/// closed, by its id.
+pub enum Opened {
+    /// It can be sent to.
+    Out(String, Out),
+    /// It went away, or is wanted no more.
+    Gone(String),
 }
 
 impl Midi {
     /// Start looking for inputs with the backend `make` makes, and open them.
     pub fn start(make: Maker) -> Midi {
         let (tell, changes) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(Asked::default());
         let epoch = Instant::now();
-        let stopped = stop.clone();
+        let hears = asked.clone();
         std::thread::Builder::new()
             .name("oj midi".into())
-            .spawn(move || look(make(), epoch, &tell, &stopped))
+            .spawn(move || look(make(), epoch, &tell, &hears))
             .ok();
         Midi {
             changes,
             rings: Vec::new(),
             names: BTreeMap::new(),
             listed: Vec::new(),
+            outputs: Vec::new(),
             epoch,
-            stop,
+            asked,
         }
+    }
+
+    /// Open the outputs of these plain names from now on, whenever they are
+    /// there, and no others, and hand them to `to`.
+    pub fn open(&self, names: BTreeSet<String>, to: Option<Sender<Opened>>) {
+        *self.asked.outs.lock().unwrap_or_else(|e| e.into_inner()) = (names, to);
+        self.asked.anew.store(true, Ordering::Release);
     }
 
     /// What changed since this was last asked. The engine's view of the
@@ -147,6 +207,7 @@ impl Midi {
                     seen.push(Seen::Closed(device, name));
                 }
                 Change::Listed(listed) => self.listed = listed,
+                Change::Outputs(outputs) => self.outputs = outputs,
                 Change::Problem(problem) => seen.push(Seen::Problem(problem)),
             }
         }
@@ -173,12 +234,14 @@ impl Midi {
 
 impl Drop for Midi {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.asked.stop.store(true, Ordering::Relaxed);
     }
 }
 
 /// The looking thread: open what was plugged in, let go of what went away.
-fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, stop: &AtomicBool) {
+fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, asked: &Asked) {
+    let stop = &asked.stop;
+    let mut outs = Outs::default();
     // The open inputs by id: the number each was given, and its connection.
     let mut open: BTreeMap<String, (u16, Connection)> = BTreeMap::new();
     let mut next = 0u16;
@@ -187,7 +250,7 @@ fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, st
     let mut here = true;
     // Problems already said, so that each is said once and not every time
     // the inputs are looked at.
-    let mut said = std::collections::BTreeSet::new();
+    let mut said = BTreeSet::new();
     let mut say = |line: String| {
         if said.insert(line.clone()) {
             let _ = tell.send(Change::Problem(line));
@@ -250,13 +313,86 @@ fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, st
                 say(e);
             }
         }
+        if !no_system {
+            if let Err(e) = outs.look(backend.as_mut(), tell, asked) {
+                say(e);
+            }
+        }
         // A computer with no MIDI system is unlikely to get one soon: it is
         // looked at less often, since the system may print its own errors.
         let wait = if no_system { LOOK * 20 } else { LOOK };
         let until = Instant::now() + wait;
         while Instant::now() < until && !stop.load(Ordering::Relaxed) {
+            if asked.anew.swap(false, Ordering::Acquire) {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+}
+
+/// The outputs, as the looking thread knows them.
+#[derive(Default)]
+struct Outs {
+    told: Vec<String>,
+    /// The ids of those that are open.
+    open: BTreeSet<String>,
+    /// Those that could not be opened: tried again once they were away.
+    failed: BTreeSet<String>,
+}
+
+impl Outs {
+    /// Say which there are, and open and close what is asked for.
+    fn look(
+        &mut self,
+        backend: &mut dyn Backend,
+        tell: &Sender<Change>,
+        asked: &Asked,
+    ) -> Result<(), String> {
+        let here = backend.outputs()?;
+        let mut names: Vec<String> = here.iter().map(|out| plain(&out.name).into()).collect();
+        names.dedup();
+        if names != self.told {
+            self.told.clone_from(&names);
+            let _ = tell.send(Change::Outputs(names));
+        }
+        let (wanted, to) = asked.outs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some(to) = to else { return Ok(()) };
+        let is = |id: &String| {
+            let found = here.iter().find(|out| out.id == *id);
+            found.is_some_and(|out| wanted.contains(plain(&out.name)))
+        };
+        self.failed.retain(is);
+        self.open.retain(|id| {
+            let stays = is(id);
+            if !stays {
+                let _ = to.send(Opened::Gone(id.clone()));
+            }
+            stays
+        });
+        let mut problem = Ok(());
+        for out in here {
+            if !wanted.contains(plain(&out.name))
+                || self.open.contains(&out.id)
+                || self.failed.contains(&out.id)
+            {
+                continue;
+            }
+            match backend.open(&out.id) {
+                Ok(open) => {
+                    let _ = to.send(Opened::Out(out.id.clone(), open));
+                    self.open.insert(out.id);
+                }
+                Err(e) => {
+                    problem = Err(format!(
+                        "the MIDI output {} could not be opened: {e}",
+                        out.name
+                    ));
+                    self.failed.insert(out.id);
+                }
+            }
+        }
+        problem
     }
 }
 
@@ -270,9 +406,11 @@ fn deliver(
     epoch: Instant,
 ) -> Deliver {
     Box::new(move |bytes: &[u8]| {
-        // Only channel messages of up to three bytes are played; system
-        // exclusive and the like are not.
-        if bytes.is_empty() || bytes.len() > 3 || bytes[0] >= 0xf0 {
+        // Only channel messages of up to three bytes are played, and a clock
+        // is followed: pulses, start, continue and stop, and the place in the
+        // song. System exclusive and the like are not taken.
+        let clock = |byte: u8| matches!(byte, 0xf2 | 0xf8 | 0xfa | 0xfb | 0xfc);
+        if bytes.is_empty() || bytes.len() > 3 || (bytes[0] >= 0xf0 && !clock(bytes[0])) {
             return;
         }
         let mut message = Message {
@@ -311,6 +449,8 @@ pub struct Virtual(Arc<Mutex<Plugged>>);
 struct Plugged {
     names: Vec<String>,
     open: BTreeMap<String, Deliver>,
+    /// What each device was sent, and when.
+    sent: BTreeMap<String, Vec<(Instant, Vec<u8>)>>,
 }
 
 impl Virtual {
@@ -342,6 +482,12 @@ impl Virtual {
         }
     }
 
+    /// What was sent to a device so far, and when.
+    pub fn sent(&self, name: &str) -> Vec<(Instant, Vec<u8>)> {
+        let plugged = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        plugged.sent.get(name).cloned().unwrap_or_default()
+    }
+
     /// Whether the engine has opened a device of this name.
     pub fn is_open(&self, name: &str) -> bool {
         let plugged = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -356,9 +502,9 @@ impl Virtual {
 }
 
 /// Closes a virtual device's connection when dropped.
-struct Opened(Virtual, String);
+struct Connected(Virtual, String);
 
-impl Drop for Opened {
+impl Drop for Connected {
     fn drop(&mut self) {
         let mut plugged = self.0 .0.lock().unwrap_or_else(|e| e.into_inner());
         plugged.open.remove(&self.1);
@@ -384,7 +530,21 @@ impl Backend for Virtual {
             return Err("it is not plugged in".into());
         }
         plugged.open.insert(name.to_string(), deliver);
-        Ok(Box::new(Opened(self.clone(), name.to_string())))
+        Ok(Box::new(Connected(self.clone(), name.to_string())))
+    }
+
+    /// A device's output has its input's name.
+    fn outputs(&mut self) -> Result<Vec<Input>, String> {
+        self.inputs()
+    }
+
+    fn open(&mut self, name: &str) -> Result<Out, String> {
+        let (me, name) = (self.clone(), name.to_string());
+        Ok(Box::new(move |bytes| {
+            let mut plugged = me.0.lock().unwrap_or_else(|e| e.into_inner());
+            let sent = plugged.sent.entry(name.clone()).or_default();
+            sent.push((Instant::now(), bytes.to_vec()));
+        }))
     }
 }
 
@@ -421,7 +581,7 @@ pub fn system() -> Box<dyn Backend> {
 /// MIDI system, so a device plugged in later is seen.
 #[cfg(feature = "midir")]
 mod system {
-    use super::{Backend, Connection, Deliver, Input};
+    use super::{Backend, Connection, Deliver, Input, Out};
     use oj_wire::first::{come_first, Carries};
 
     pub struct System;
@@ -429,7 +589,7 @@ mod system {
     fn client() -> Result<midir::MidiInput, String> {
         let mut input =
             midir::MidiInput::new("oj").map_err(|e| format!("no MIDI system here: {e}"))?;
-        input.ignore(midir::Ignore::All);
+        input.ignore(midir::Ignore::SysexAndActiveSense);
         Ok(input)
     }
 
@@ -472,17 +632,57 @@ mod system {
                 .map_err(|e| e.to_string())?;
             Ok(Box::new(connection))
         }
+
+        /// On Linux those of cards alone: any program has some there, this
+        /// one too, and each would be offered as a device.
+        fn outputs(&mut self) -> Result<Vec<Input>, String> {
+            let output = midir::MidiOutput::new("oj").map_err(|e| e.to_string())?;
+            let mut outputs: Vec<Input> = (output.ports().into_iter())
+                .filter_map(|port| {
+                    let name = output.port_name(&port).ok()?;
+                    let id = port.id();
+                    let id = match super::plugged(&id, "/dev/snd".as_ref()) {
+                        Some(time) => format!("{id} {time}"),
+                        None if cfg!(target_os = "linux") => return None,
+                        None => id,
+                    };
+                    // Windows' own synthesizer plays no clock.
+                    (!name.starts_with("Microsoft GS")).then_some(Input { id, name })
+                })
+                .collect();
+            outputs.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+            Ok(outputs)
+        }
+
+        fn open(&mut self, id: &str) -> Result<Out, String> {
+            let output = midir::MidiOutput::new("oj").map_err(|e| e.to_string())?;
+            let port = id.split(' ').next().unwrap_or(id);
+            let port = output.find_port_by_id(port).ok_or("it went away")?;
+            let mut to = output.connect(&port, "oj").map_err(|e| e.to_string())?;
+            Ok(Box::new(move |bytes| {
+                // One that was pulled out is let go at the next look.
+                let _ = to.send(bytes);
+            }))
+        }
     }
 }
 
 /// Without the `midir` feature there are no MIDI devices.
 #[cfg(not(feature = "midir"))]
 mod system {
-    use super::{Backend, Connection, Deliver, Input};
+    use super::{Backend, Connection, Deliver, Input, Out};
 
     pub struct System;
 
     impl Backend for System {
+        fn outputs(&mut self) -> Result<Vec<Input>, String> {
+            Ok(Vec::new())
+        }
+
+        fn open(&mut self, _: &str) -> Result<Out, String> {
+            Err("this oj was built without MIDI devices".into())
+        }
+
         fn inputs(&mut self) -> Result<Vec<Input>, String> {
             Err("this oj was built without MIDI devices: build it with --features midir".into())
         }
@@ -521,6 +721,22 @@ mod tests {
                 _ => Ok(Box::new(())),
             }
         }
+
+        fn outputs(&mut self) -> Result<Vec<Input>, String> {
+            Ok(Vec::new())
+        }
+
+        fn open(&mut self, _: &str) -> Result<Out, String> {
+            Err("it has none".into())
+        }
+    }
+
+    #[test]
+    fn a_port_is_known_by_its_name_without_the_numbers_of_its_plugging_in() {
+        assert_eq!(plain("TR-8S:TR-8S MIDI 1 28:0"), "TR-8S:TR-8S MIDI 1");
+        assert_eq!(plain("2- Digitakt"), "Digitakt");
+        assert_eq!(plain("Minilab3 MIDI"), "Minilab3 MIDI");
+        assert_eq!(plain("A 1:b"), "A 1:b");
     }
 
     #[test]
@@ -576,10 +792,10 @@ mod tests {
     #[test]
     fn devices_are_numbered_as_oj_devices_lists_them_and_listed_first() {
         let (tell, told) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
+        let asked = Arc::new(Asked::default());
+        let hears = asked.clone();
         let looking =
-            std::thread::spawn(move || look(Box::new(Fake), Instant::now(), &tell, &stopped));
+            std::thread::spawn(move || look(Box::new(Fake), Instant::now(), &tell, &hears));
         let mut changes = Vec::new();
         let listed = loop {
             match told.recv_timeout(Duration::from_secs(10)).expect("told") {
@@ -587,7 +803,7 @@ mod tests {
                 other => changes.push(other),
             }
         };
-        stop.store(true, Ordering::Relaxed);
+        asked.stop.store(true, Ordering::Relaxed);
         looking.join().unwrap();
         // A device's number is listed before its first message can be
         // taken: else a node that hears it by number would miss it.

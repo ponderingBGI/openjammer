@@ -19,7 +19,7 @@
 import { toast } from 'sonner';
 import { create } from 'zustand';
 import type { CoreParam, CoreScan, CoreSession } from './CoreSession';
-import { useAddons, type AddonsState } from './addons';
+import { addAddon, useAddons, type AddonsState } from './addons';
 import { useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
 import { inWebCore } from './coreSwitch';
@@ -57,6 +57,9 @@ let attachment = 0;
 
 /** A look for plugins asked for while another runs, which began without it: it runs after that one. */
 let lookAgain: { retry?: string } | null = null;
+
+/** The files somebody waits for (`readPlugins`): the next look reads them before the others, whoever begins it. */
+const waitedFor = new Set<string>();
 
 function without<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
     if (!(key in record)) return record;
@@ -300,7 +303,7 @@ export function dropParam(node: string, port: string): void {
 }
 
 /** The inputs every plugin kind has that are the node's plumbing, not the plugin's parameters: where the song is, it hears by itself. */
-export const PLUGIN_OWN: ReadonlySet<string> = new Set(['ramp', 'more', 'state', 'song_playing', 'song_position', 'song_bpm']);
+export const PLUGIN_OWN: ReadonlySet<string> = new Set(['ramp', 'more', 'state', 'song_playing', 'song_position', 'song_bpm', 'song_bar', 'song_bar_start', 'song_per_bar', 'song_unit']);
 
 /**
  * How many of a plugin's parameters its face shows before any is chosen: few
@@ -340,7 +343,7 @@ export async function scanPlugins(retry?: string, session = sessionNow()): Promi
     if (!session) return false;
     const before = useCorePlugins.getState().scan;
     useCorePlugins.setState({ scan: { ...before, running: true } });
-    const answer = await session.scan(retry);
+    const answer = await session.scan(retry, [...waitedFor]);
     if (!answer.ok) {
         const failed = answer.reasons.join('; ') || 'the engine did not scan';
         if (/a scan is running/.test(failed)) lookAgain = { retry: retry ?? lookAgain?.retry };
@@ -363,6 +366,47 @@ export async function findPlugins(retry?: string): Promise<void> {
             done();
         });
     });
+}
+
+/**
+ * Add what plays plugins' formats (`addons`, by id) and have their files read
+ * before all others: the kinds of each that loaded, or why the engine refused.
+ */
+export async function readPlugins(files: readonly string[], addons: readonly string[]): Promise<{ kinds: ReadonlyMap<string, readonly string[]>; refused?: string }> {
+    const session = sessionNow();
+    const kinds = new Map<string, readonly string[]>();
+    if (!session) return { kinds, refused: 'the engine is not here' };
+    // Before the add-ons: one that comes in may begin a look by itself.
+    for (const file of files) waitedFor.add(file);
+    let stop = () => {};
+    let looks = false;
+    const read = new Promise<void>((done) => {
+        const offs = [
+            session.on('found', (file, its) => {
+                if (!files.includes(file)) return;
+                kinds.set(file, its);
+                if (files.every((one) => kinds.has(one))) done();
+            }),
+            // A look that ends without one: it did not load, or is gone.
+            useCorePlugins.subscribe(({ scan }) => {
+                if (looks && !scan.running) done();
+            }),
+        ];
+        stop = () => offs.forEach((off) => off());
+    });
+    let refused: string | undefined;
+    for (const addon of addons) {
+        const added = await addAddon(addon);
+        if (!added.ok) refused = added.reasons[0] ?? 'the engine refused its format';
+    }
+    if (!refused) {
+        looks = true;
+        void scanPlugins(undefined, session);
+        await read;
+    }
+    stop();
+    for (const file of files) waitedFor.delete(file);
+    return { kinds, refused };
 }
 
 /** Look for plugins because the person asked, and say what came of it. */

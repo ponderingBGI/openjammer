@@ -1,0 +1,48 @@
+{
+  "id": "audio.gain",
+  "dir": "core/kinds/audio.gain",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "gain",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 4,
+      "unit": "x"
+    },
+    {
+      "name": "glide",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "unit": "s"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "core"
+}

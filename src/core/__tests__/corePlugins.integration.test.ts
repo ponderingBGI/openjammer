@@ -99,7 +99,7 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
         useCorePlugins.setState({ scan: { running: false, result: null } });
         expect((await session.request('addon add clap')).ok).toBe(true);
         const result = await until('the scan', () => !useCorePlugins.getState().scan.running && useCorePlugins.getState().scan.result, 60_000);
-        expect(result).toMatchObject({ ok: true, kinds: 10, probed: 1, known: 0, leftOut: [] });
+        expect(result).toMatchObject({ ok: true, kinds: 11, probed: 1, known: 0, leftOut: [] });
         // The kinds were read again before the page heard the scan was done.
         const tone = kindActions(session.kinds.values(), () => {}).find((action) => action.title === 'Add Test Tone');
         expect(tone).toMatchObject({ group: 'CLAP' });

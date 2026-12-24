@@ -12,17 +12,18 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CoreSession } from '../../CoreSession';
 import { sha256Hex } from '../../coreLive';
-import { fetchBlob, writeWav } from '../../coreSamples';
+import { fetchBlob, readWav, writeWav } from '../../coreSamples';
 import { skipWithoutOj } from '../../__tests__/ojBinary';
 import { PortSocket } from '../portSocket';
 import { loadBundle, loadExample, type Fetcher } from '../webAssets';
 import { bootProject, type ProjectStart } from '../webBoot';
 import { BlobDesk } from '../webBlobs';
-import { WebHub, lackingOf, servePort, snapshotOf, soundsOf, type HubOptions, type WebSound } from '../webDoor';
+import { WebHub, lackingOf, servePort, snapshotOf, type HubOptions, type WebSound } from '../webDoor';
 import { importOldSong, importReportFor } from '../webImportOld';
 import { BLOCK, WebEngine, kindsAnswer } from '../webEngine';
 import { engineKinds } from '../webDecode';
 import { logText, readLog, type Stamped } from '../webLog';
+import { MadeSounds, type MadeSound } from '../webMade';
 import { chooseProject } from '../webProjects';
 import { memory } from './memoryStorage';
 import { TAKE_ASSET } from '../../__tests__/fixtures/old/songFixture';
@@ -64,7 +65,7 @@ async function bootEngine(start: ProjectStart | null, peer = 'page-a') {
 /** Give an engine the sounds of the recorded instruments its patch has, as the page fetches them. */
 async function giveShipped(engine: WebEngine): Promise<number> {
     const { sounds } = await staged!;
-    const wanted = lackingOf(engine).filter((hash) => sounds.includes(hash));
+    const wanted = lackingOf(engine).lacking.filter((hash) => sounds.includes(hash));
     for (const hash of wanted) expect(engine.give(hash, new Uint8Array(await files.get(`staged:/sounds/${hash}`)))).toBe('ok');
     return wanted.length;
 }
@@ -314,6 +315,76 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(kept.flatMap((k) => k.song ?? []).some((op) => / clip track="bass"/.test(op))).toBe(true);
     });
 
+    it('plays the first note of a large sound, however little of it is there yet', async () => {
+        const bytes = writeWav([new Float32Array(20 * RATE).fill(0.5)], RATE);
+        const hash = await sha256Hex(bytes);
+        const patch = `node keys midi.in\nnode play audio.sampler zone1=blob:${hash}:long.wav\nnode out audio.out\nwire keys.notes -> play.notes\nwire play.audio -> out.audio\n`;
+        const { engine, session } = await start({ patch });
+        for (let b = 0; b < 4; b++) engine.block(BLOCK);
+        expect(engine.give(hash, bytes)).toBe('ok');
+        engine.block(BLOCK);
+        expect((await session.request('note keys on 60 1')).ok).toBe(true);
+        let loudest = 0;
+        for (let b = 0; b < 20; b++) for (const sample of engine.block(BLOCK).samples) loudest = Math.max(loudest, Math.abs(sample));
+        expect(loudest).toBeGreaterThan(0.05);
+    });
+
+    it('hands over a layer of a looper as a file, and another engine plays it from that file', async () => {
+        const patch = 'node osc audio.saw freq=333\nnode loop audio.looper dry=0 wet=1\nnode out audio.out\nwire osc.audio -> loop.audio\nwire loop.audio -> out.audio\n';
+        const { engine, hub, session } = await start({ patch });
+        const heard = (of: WebEngine, blocks: number) => Array.from({ length: blocks }, () => {
+            const { samples, channels } = of.block(128);
+            return Array.from({ length: 128 }, (_, i) => samples[i * channels]!);
+        }).flat();
+        // Three pieces and a bit.
+        const blocks = 200;
+        heard(engine, 4);
+        expect((await session.request('take loop 1')).reasons).toEqual(["node 'loop' holds no sound 1"]);
+        expect((await session.fire('loop.press')).ok).toBe(true);
+        heard(engine, blocks);
+        expect((await session.fire('loop.press')).ok).toBe(true);
+        const loop = heard(engine, blocks);
+
+        const whole: MadeSound[] = [];
+        const made = new MadeSounds(async (sound) => void whole.push(sound));
+        const collect = (count: number) => {
+            for (let i = 0; i < count; i++) {
+                engine.block(128);
+                for (let piece = engine.made(); piece; piece = engine.made()) made.take(piece);
+            }
+        };
+        // Asked for twice, it comes once; one taken away on its way does not come.
+        expect((await session.request('take loop 1')).ok).toBe(true);
+        expect((await session.request('take loop 1')).ok).toBe(true);
+        collect(8);
+        await expect.poll(() => whole.length).toBe(1);
+        expect((await session.request('take loop 1')).ok).toBe(true);
+        collect(1);
+        await session.fire('loop.drop', 1);
+        collect(8);
+        expect(whole).toHaveLength(1);
+        const { node, held, seconds, bytes } = whole[0]!;
+        expect([node, held, seconds]).toEqual(['loop', 1, (blocks * 128) / RATE]);
+        const wav = readWav(bytes);
+        if (typeof wav === 'string') throw new Error(wav);
+        // The loop as it was heard, but for the fades at its seam.
+        const worst = loop.reduce((most, sample, i) => (i < 400 || i > loop.length - 400 ? most : Math.max(most, Math.abs(sample - wav.at(i)))), 0);
+        expect(worst).toBeLessThan(1e-6);
+
+        const told: unknown[] = [];
+        session.on('taken', (...said) => told.push(said));
+        const hash = createHash('sha256').update(bytes).digest('hex');
+        hub.made({ node, hash, seconds, held });
+        await expect.poll(() => told).toEqual([['loop', 1, `blob:${hash}:loop-1.wav`, Number(seconds.toFixed(6))]]);
+
+        const { engine: again } = await bootEngine({ patch: patch.replace('wet=1', `wet=1 layer1=blob:${hash}:loop-1.wav`) });
+        expect(again.give(hash, bytes)).toBe('ok');
+        expect(Math.max(...heard(again, 40).map(Math.abs))).toBe(0);
+        expect(again.say('fire loop.play')).toBe('ok');
+        const second = heard(again, blocks);
+        expect(second.reduce((most, sample, i) => (i < 400 || i > loop.length - 400 ? most : Math.max(most, Math.abs(sample - loop[i]!))), 0)).toBeLessThan(1e-6);
+    });
+
     it('reads a kept song that does not load whole in requests of many, leaving out only the op it refuses', async () => {
         const bundle = await (staged ??= loadBundle('staged:/', 'wobble', files));
         const engine = new WebEngine(bundle.engine);
@@ -460,10 +531,10 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         // The next time the page opens: a new engine from the log, given what the project holds.
         const again = await bootEngine({ log: readLog(logOf(log)) }, 'page-e');
         expect(again.booted.problems).toEqual([]);
-        expect(lackingOf(again.engine)).toEqual([hash]);
+        expect(lackingOf(again.engine).lacking).toEqual([hash]);
         current = again.engine;
-        await kept.give(lackingOf(again.engine));
-        expect(lackingOf(again.engine)).toEqual([]);
+        await kept.give(lackingOf(again.engine).lacking);
+        expect(lackingOf(again.engine).lacking).toEqual([]);
     });
 
     it('takes a sample kept for the library, not named by the patch, and lets go of none a version names', async () => {
@@ -539,12 +610,12 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         // Its instrument is a recorded one, whose sounds ship with the page.
         expect(await giveShipped(engine)).toBeGreaterThan(0);
         // The take is a sound the song plays: decoded off the audio thread, in an engine of its own, and given decoded.
-        expect(lackingOf(engine)).toEqual([]);
-        expect(soundsOf(engine)).toEqual([hash]);
+        expect(lackingOf(engine).lacking).toEqual([]);
+        expect(lackingOf(engine).sounds).toEqual([hash]);
         const decoded = new WebEngine((await staged!).engine.slice(0)).decode(hash, take);
         if ('why' in decoded) throw new Error(decoded.why);
         expect(engine.giveSound(hash, decoded.sound)).toBe('ok');
-        expect(soundsOf(engine)).toEqual([]);
+        expect(lackingOf(engine).sounds).toEqual([]);
     });
 
     it('brings an old arrangement in whose canvas was empty, as a project with its song', async () => {
@@ -570,7 +641,7 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
 
     it('reads a WAV file whose chunk sizes are near 4 GB without stopping, in the engine that decodes', async () => {
         // A page's `usize` is 32 bits: a chunk size near 2^32 must neither wrap the data's end nor the reader's place.
-        const wav = (chunks: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([0, 0, 0, 0], [...'WAVE'].map((c) => c.charCodeAt(0)), chunks));
+        const wav = (chunks: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([255, 255, 255, 255], [...'WAVE'].map((c) => c.charCodeAt(0)), chunks));
         const id = (name: string) => [...name].map((c) => c.charCodeAt(0));
         const u32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
         const fmt = [...id('fmt '), ...u32(16), 1, 0, 1, 0, ...u32(48000), ...u32(96000), 2, 0, 16, 0];
@@ -622,8 +693,8 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         const desk = new BlobDesk(world.storage, meta.id, true, () => {});
         await desk.open();
         expect(await giveShipped(engine)).toBeGreaterThan(0);
-        for (const lacking of lackingOf(engine)) expect(engine.give(lacking, (await desk.bytes(lacking))!)).toBe('ok');
-        expect(lackingOf(engine)).toEqual([]);
+        for (const lacking of lackingOf(engine).lacking) expect(engine.give(lacking, (await desk.bytes(lacking))!)).toBe('ok');
+        expect(lackingOf(engine).lacking).toEqual([]);
     });
 });
 
@@ -634,9 +705,9 @@ describe.skipIf(skip)('the examples a project can start from', () => {
         const { engine, booted } = await bootEngine({ patch: example.patch }, 'page-g');
         expect(booted.problems).toEqual([]);
         expect(booted.running).toBe(true);
-        expect(lackingOf(engine).sort()).toEqual(example.blobs.map((b) => b.hash).sort());
+        expect(lackingOf(engine).lacking.sort()).toEqual(example.blobs.map((b) => b.hash).sort());
         for (const blob of example.blobs) expect(engine.give(blob.hash, blob.bytes)).toBe('ok');
-        expect(lackingOf(engine)).toEqual([]);
+        expect(lackingOf(engine).lacking).toEqual([]);
         // A second of the step line: notes are played, and heard.
         expect(loudest(engine, Math.ceil(RATE / BLOCK))).toBeGreaterThan(0.01);
     });
@@ -645,7 +716,7 @@ describe.skipIf(skip)('the examples a project can start from', () => {
         const { patch, layout, song } = await loadExample('staged:/', name, files);
         const { engine, session } = await start({ patch, layout, song });
         await giveShipped(engine);
-        expect(lackingOf(engine)).toEqual([]);
+        expect(lackingOf(engine)).toEqual({ lacking: [], sounds: [], songs: [] });
         const seconds = (n: number) => Math.ceil((n * RATE) / BLOCK);
         // Every card has its place, and each place its node.
         for (const id of session.layout.nodes.keys()) expect(session.patch.nodes.has(id)).toBe(true);

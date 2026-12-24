@@ -4,6 +4,7 @@
  * control fit the input it is wired to. Pure: no store, no session.
  */
 
+import { PEDAL, readDoes, writeDoes } from '../midi/does';
 import { entryFor, isMappedOutput, joined, outputsOf, readMap, writeMap, type Entry } from '../midi/controls';
 import { controlName, hasDrumPads, nameMatches, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
@@ -11,7 +12,8 @@ import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage
 import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
 import { padLines } from './drumPads';
-import { jointsOf, patchAfter } from './joins';
+import { flips } from './flips';
+import { dialOf, holdOf, jointsOf, patchAfter } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
 import { DRAWBARS, folded, panelDraws, pictured } from './liveFaces';
 import { playedByHand } from './playedByHand';
@@ -24,7 +26,7 @@ const KEYS = 'keys.in';
 const TYPES: Readonly<Record<string, ControlType>> = { k: 'knob', f: 'fader', p: 'pad', b: 'button' };
 
 /** The text an input of a node holds, or `''`. */
-export function textOf(model: CoreModel, id: string, port: string): string {
+export function textOf(model: Pick<CoreModel, 'patch'>, id: string, port: string): string {
     const written = model.patch.nodes.get(id)?.sets.get(port);
     if (!written) return '';
     try {
@@ -33,6 +35,27 @@ export function textOf(model: CoreModel, id: string, port: string): string {
     } catch {
         return '';
     }
+}
+
+/** How deep groups inside groups are looked into for a `midi.in`. */
+const MOST_DEPTH = 8;
+
+/** Every `midi.in` of the patch, inside the groups that are read too, by store id. */
+export function midiNodes({ patch, insides }: { patch: CoreDoc; insides: ReadonlyMap<string, { patch: CoreDoc }> }): Array<{ id: string; name: string; map: string; does: string | null; any: boolean }> {
+    const found: Array<{ id: string; name: string; map: string; does: string | null; any: boolean }> = [];
+    const look = (doc: CoreDoc, prefix: string, depth: number) => {
+        for (const [local, node] of doc.nodes) {
+            if (node.kind === MIDI) {
+                const model = { patch: doc };
+                const name = textOf(model, local, 'name');
+                found.push({ id: `${prefix}${local}`, name, map: textOf(model, local, 'map'), does: node.sets.has('does') ? textOf(model, local, 'does') : null, any: name === '' && !node.sets.has('device') });
+            }
+            const inside = depth < MOST_DEPTH ? insides.get(node.kind) : undefined;
+            if (inside) look(inside.patch, `${prefix}${local}/`, depth + 1);
+        }
+    };
+    look(patch, '', 0);
+    return found;
 }
 
 /** An instrument's level goes up to this (12 dB over what it was made for). */
@@ -51,7 +74,7 @@ function turnedOf(model: CoreModel, id: string, port: KindPort) {
     const range = faceForKind(model.patch.nodes.get(id)?.kind ?? '')?.bind.find((binding) => binding.port === port.name)?.range;
     const now = numberOf(model, undefined, id, port.name);
     const made = port.name === 'level' && Number(port.default) === 1 && (port.max ?? 0) >= LOUDEST && now <= 1;
-    return { name: port.name, min: range?.[0] ?? port.min, max: made ? 1 : range?.[1] ?? port.max, now };
+    return { name: port.name, flips: flips(port), min: range?.[0] ?? port.min, max: made ? 1 : range?.[1] ?? port.max, now };
 }
 
 /**
@@ -67,7 +90,7 @@ export function controlWire(model: CoreModel, controls: readonly Control[], firs
     const port = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '')?.in.find((p) => p.name === input);
     if (!port) return same;
     const map = readMap(textOf(model, source, 'map'));
-    const fit = joined({ controls, map, output, first, input: turnedOf(model, target, port), read: (other) => reads(model, `${source}.${other}`, to) });
+    const fit = joined({ controls, map, output, first, input: turnedOf(model, target, port), read: (other) => reads(model, `${source}.${other}`, holdOf(model.patch, to)) });
     if (!fit) return same;
     const written = writeMap(fit.map);
     return { from: `${source}.${fit.output}`, lines: written === writeMap(map) ? [] : [`set ${source}.map ${quoteText(written)}`] };
@@ -77,7 +100,7 @@ export function controlWire(model: CoreModel, controls: readonly Control[], firs
 function dialsOf(model: CoreModel, id: string, kind: Kind): KindPort[] {
     if (kind.plugin) return [];
     return kind.in.filter((port) => port.flow === 'value' && port.type === 'number' && port.min !== undefined && port.max !== undefined
-        && (pictured(kind.id, port.name) || (!folded(kind.id, port.name) && !panelDraws(kind.id, port.name))) && !model.patch.wires.has(`${id}.${port.name}`));
+        && (pictured(kind.id, port.name) || (!folded(kind.id, port.name) && !panelDraws(kind.id, port.name))) && !model.patch.wires.has(holdOf(model.patch, `${id}.${port.name}`)));
 }
 
 /** What a hand slides on the real thing. */
@@ -101,7 +124,7 @@ function dialLines(model: CoreModel, source: string, map: ReturnType<typeof read
         const said = controls[at]![2];
         taken.add(said);
         map.set(output, entryFor(said, turnedOf(model, target, port)));
-        lines.push(`wire ${source}.${output} -> ${target}.${port.name}`);
+        lines.push(`wire ${source}.${output} -> ${holdOf(model.patch, `${target}.${port.name}`)}`);
     }
     return lines.length ? [`set ${source}.map ${quoteText(writeMap(map))}`, ...lines] : [];
 }
@@ -125,7 +148,8 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
         const output = outputsOf(controls, readMap(textOf(now, id, 'map')), at)[at]?.[0];
         if (!output) return { refused: `${id} has no output left for ${control}` };
         const wire = controlWire(now, controls, at, `${id}.${output}`, to);
-        const next = [...(patch.wires.has(to) ? [`unwire ${to}`] : []), ...wire.lines, `wire ${wire.from} -> ${to}`];
+        const hold = holdOf(patch, to);
+        const next = [...(patch.wires.has(hold) ? [`unwire ${hold}`] : []), ...wire.lines, `wire ${wire.from} -> ${hold}`];
         for (const line of next) applyOp(patch, parseOp(line)!);
         lines.push(...next);
     }
@@ -142,7 +166,7 @@ export function takenTo(model: CoreModel, id: string, controls: readonly Control
     for (const [output, { source, start }] of [...map]) {
         if (!sameSource(source, control[2])) continue;
         const reading = [...model.patch.wires].filter(([, from]) => from === `${id}.${output}`).map(([input]) => input);
-        for (const input of reading) lines.push(`unwire ${input}`, ...(input === to || start === null ? [] : [`set ${input} ${formatNumber(start)}`]));
+        for (const input of reading) lines.push(`unwire ${input}`, ...(dialOf(model.patch, input) === to || start === null ? [] : [`set ${dialOf(model.patch, input)} ${formatNumber(start)}`]));
         map.delete(output);
     }
     if (lines.length) lines.push(`set ${id}.map ${quoteText(writeMap(map))}`);
@@ -249,6 +273,25 @@ function ranked(controls: readonly Control[], type: ControlType): Control[] {
  * One device in the place of another that is gone: what knob 2 turned, its
  * knob 2 turns. A dial it has no control for keeps the value it has.
  */
+/** The control of another device that stands for one: the pad of the same number for a pad. */
+function counterpart(was: readonly Control[], has: readonly Control[], source: string): Control | undefined {
+    const control = was.find(([, , other]) => sameSource(other, source));
+    return control && ranked(has, control[0])[ranked(was, control[0]).indexOf(control)];
+}
+
+/** What the buttons of a device press as it comes: what its own transport does, and what the pads of the one before it were given. */
+function doesLine(model: CoreModel, id: string, face: Face | null, was: Face | null | undefined): string[] {
+    const own = readDoes(face?.does ?? '');
+    const before = readDoes(was?.does ?? '');
+    const given = [...readDoes(textOf(model, id, 'does'))].flatMap(([word, source]) => {
+        if (before.get(word) === source) return [];
+        const at = source === PEDAL ? source : counterpart(was?.controls ?? [], face?.controls ?? [], source)?.[2];
+        return at ? [[word, at] as const] : [];
+    });
+    const written = writeDoes(new Map([...own, ...given]));
+    return written === textOf(model, id, 'does') ? [] : [`set ${id}.does ${quoteText(written)}`];
+}
+
 function swapLines(model: CoreModel, id: string, was: readonly Control[], has: readonly Control[]): string[] {
     const map = readMap(textOf(model, id, 'map'));
     const next = new Map<string, Entry>();
@@ -274,7 +317,7 @@ function swapLines(model: CoreModel, id: string, was: readonly Control[], has: r
         for (const [to, from] of model.patch.wires) {
             if (from !== `${id}.${output}`) continue;
             lines.push(`unwire ${to}`);
-            if (entry.start !== null) lines.push(`set ${to} ${formatNumber(entry.start)}`);
+            if (entry.start !== null) lines.push(`set ${dialOf(model.patch, to)} ${formatNumber(entry.start)}`);
         }
     }
     return [...lines, `set ${id}.map ${quoteText(writeMap(next))}`];
@@ -330,8 +373,10 @@ export type Known = ReadonlyMap<string, { face: Face | null; gone: boolean }>;
  */
 export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known = new Map()): { node: string; lines: string[] } | null {
     const came = placedLines(model, overlay, name, face, chosen, reserved, known);
-    if (!came || !hasDrumPads(face?.controls ?? [])) return came;
-    return { ...came, lines: [...came.lines, ...padLines({ patch: patchAfter(model.patch, came.lines) }, came.node)] };
+    if (!came) return came;
+    const lines = [...came.lines, ...doesLine(model, came.node, face, known.get(came.node)?.face)];
+    if (!hasDrumPads(face?.controls ?? [])) return { ...came, lines };
+    return { ...came, lines: [...lines, ...padLines({ patch: patchAfter(model.patch, lines) }, came.node)] };
 }
 
 function placedLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known): { node: string; lines: string[] } | null {

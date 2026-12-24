@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import shipped from '../../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../../core/__tests__/fixtures/kinds';
 import type { Kind } from '../../../../core/protocol';
 import { HEIGHT, WIDTH, type Values } from '../drawing';
 import { DRAWINGS } from '../drawings';
@@ -21,9 +21,10 @@ describe.each(Object.keys(DRAWINGS))('the drawing of %s', (id) => {
     const drawing = DRAWINGS[id]!;
 
     it('shows numbers of the kind, an effect all it has', () => {
-        const numbers = kindOf(id).in.filter((port) => port.flow === 'value' && port.type === 'number').map((port) => port.name);
-        expect(numbers).toEqual(expect.arrayContaining([...drawing.ports]));
-        if (id in EFFECTS) expect(drawing.ports).toHaveLength(numbers.length);
+        const numbers = kindOf(id).in.filter((port) => port.flow === 'value' && port.type === 'number');
+        expect(numbers.map((port) => port.name)).toEqual(expect.arrayContaining([...drawing.ports]));
+        // One that chooses from a list, as a scale, is read on the card.
+        if (id in EFFECTS) expect(drawing.ports).toEqual(expect.arrayContaining(numbers.filter((port) => !port.choices).map((port) => port.name)));
     });
 
     it('has the dials of what its beads turn in the fold, and only of what it shows', () => {
@@ -165,6 +166,17 @@ describe('a note', () => {
     it('stands higher the louder it is, and rises later the slower it is', () => {
         expect(peak({ level: 0.8 })[1]).toBeLessThan(peak({ level: 0.2 })[1]);
         expect(peak({ attack: 2 })[0]).toBeGreaterThan(peak({ attack: 0.01 })[0]);
+    });
+
+    it('has the wave of the synthesizer as it slides from one to the next, rounder with its filter closed', () => {
+        const { pose } = DRAWINGS['audio.synth']!;
+        // The first eight tones, as parts of the first.
+        const tones = (sets: Values) => { const made = pose(values('audio.synth', { cutoff: 20000, ...sets })).slice(5, 13); return made.map((tone) => Math.round((100 * tone) / made[0]!)); };
+        expect(tones({ wave: 0 })).toEqual([100, 0, 0, 0, 0, 0, 0, 0]);
+        expect(tones({ wave: 2 }).slice(0, 4)).toEqual([100, 50, 33, 25]);
+        expect(tones({ wave: 3 }).slice(0, 4)).toEqual([100, 0, 33, 0]);
+        expect(tones({ wave: 2.5 })[1]).toBe(25);
+        expect(tones({ wave: 2, cutoff: 500 })[1]).toBeLessThan(35);
     });
 
     it('is another wave for another voice', () => {

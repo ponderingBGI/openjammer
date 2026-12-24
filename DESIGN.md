@@ -43,6 +43,9 @@ colors:
   timeline-section-marker: "#1D1C18"
   timeline-loop-range: "color-mix(in oklab, var(--accent-primary) 7%, transparent)"
   timeline-selection: "oklch(0.66 0.19 40)"
+  track-blue: "oklch(0.62 0.15 258)"
+  track-pink: "oklch(0.67 0.18 352)"
+  track-olive: "oklch(0.66 0.14 118)"
   accent-ink: "oklch(0.504 0.19 40)"
   success-ink: "oklch(0.459 0.17 150)"
   warning-ink: "oklch(0.497 0.15 80)"
@@ -91,6 +94,9 @@ dark:
   timeline-section-marker: "#F1EFE8"
   timeline-loop-range: "color-mix(in oklab, var(--accent-primary) 7%, transparent)"
   timeline-selection: "oklch(0.72 0.19 40)"
+  track-blue: "oklch(0.7 0.15 258)"
+  track-pink: "oklch(0.74 0.18 352)"
+  track-olive: "oklch(0.75 0.15 118)"
   accent-ink: "oklch(0.767 0.19 40)"
   success-ink: "oklch(0.707 0.17 150)"
   warning-ink: "oklch(0.78 0.15 80)"
@@ -795,8 +801,11 @@ nothing else (`src/components/Canvas/cableSignal.ts`):
 Nothing in it, nothing moves: a cable at rest is a thin quiet line and costs no frames.
 
 It is also a thing with weight. It hangs between its sockets, swings when a card is moved
-or it is plugged in, and settles (`cableMotion.ts`, on the one `stepSpring`). With reduced
-motion it keeps its shape, and only its light says that there is signal.
+or it is plugged in, and settles (`cableMotion.ts`, on the one `stepSpring`). Where a card
+stands before it, it goes around it, level through the gap and beside the others that go
+there, 7px apart (`cableWays.ts`). One that goes back is a loop: out to the right, in from the
+left, corners of 28px. Seen from far away it gets wider, up to twice (`--oj-cable-far`), as the
+names on the cards do. With reduced motion it keeps its shape, and only its light says that there is signal.
 
 The app draws it through its handle, never through React: `draw({ line, wire, signal,
 middle })` writes the path and `--oj-cable-signal` (0 to 1), and the CSS does the rest:
@@ -874,13 +883,21 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   on the canvas that is ink and not paper, so it stands off anything it lies on. An accent bead
   rolls to the tool that is meant.
 - **Sound picture** (`.sound-picture`, `src/components/Nodes/drawn/`) — what a card does with
-  sound, drawn on `--bg-canvas` in the colour of sound. An instrument is one note of it: it
+  sound, drawn on `--bg-canvas` in the colour of sound. A synth is one note of it: it
   rises, falls to what it holds and dies away, and the wave inside is what it is made of. An
   effect is what becomes of a sound: a filter's curve, a bent wave, echoes, a tail; there, what
   came in is `--border-strong`. A 13px paper bead with a 2px ring of the sound's
   colour is where a hand takes hold; it fills while it is held, and is small and full where a
   cable has hold of it. The fill is as strong as the sound that comes out is loud. What a bead
   turns has its dial in the fold, for the exact number.
+- **Played body** (`.played-body`, `src/components/Nodes/drawn/PlayedBody.tsx`) — a recorded
+  instrument as the thing it is, in ink on `--bg-canvas`, played with the hand: strings over a
+  neck, keys with their strings behind them, a harp, bars, tubes with holes or valves. Over a
+  guitar's neck the fingers lie where they would press before anything sounds, and a hand that
+  goes across strums them; a bow goes to and fro for as long as a string is held; what is plucked
+  rings on when the hand has gone. Whatever sounds is in the colour of sound and swings, whoever
+  plays it. Nothing is written on it but the chord under the hand. The same drawing plays a few
+  notes on the shelf. Reduced motion leaves the light alone.
 - **Drum kit** (`.drum-kit`, `src/components/Nodes/drawn/DrumKit.tsx`) — drums and cymbals from
   above, on `--bg-canvas`, played by hitting them: harder in the middle, a snare's rim, an open
   hat at the edge, a ride's bell, and a hand that slides strikes what it comes to. A skin dips

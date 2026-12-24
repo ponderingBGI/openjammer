@@ -1,0 +1,38 @@
+{
+  "id": "audio.limiter",
+  "dir": "core/kinds/audio.limiter",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "ceiling",
+      "flow": "value",
+      "type": "number",
+      "default": 0.999,
+      "min": 0.01,
+      "max": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "bypass"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

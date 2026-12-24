@@ -20,8 +20,10 @@ import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../
 import { placeOfCable } from '../../core/morph';
 import { noteLabel } from '../../components/controls/noteNames';
 import { recordedOf } from '../../core/recorded';
+import { fromCards } from '../../core/cards';
 import { restSockets, sidePort } from '../../core/restSockets';
-import { BELOW, cableBetween, freePlace, isBehind, type Behind, type CardBox, type CardSize } from '../../utils/spawnPlacement';
+import { isAsideOutput } from '../../core/shownOutputs';
+import { BELOW, freePlace, inSight, stepsBack, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
@@ -45,24 +47,10 @@ const called = (id: string, name: string | undefined) => (name && name !== words
 
 /** What a kind's name and ports do not say, and an agent gets wrong. */
 const REMARKS: Record<string, string> = {
-    'audio.voice': 'older: an instrument.* sounds better',
-    'audio.drums': 'older: the drums are instrument.drums or instrument.drum-machine',
+    ...fromCards((card) => card.remark),
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second. The letters are shortcuts until the person presses its number, 2 for the first: say so when they are to play',
-    'note.arp': 'plays the chord that is held one key at a time, in time with the song by itself: put it between the keys and the instrument',
-    'audio.in': 'the microphone; it stays closed until the person plucks the string on its card, so say that when you add one',
-    'audio.distortion': 'makes what a synth plays far louder: with level near 0.3 it stays about as loud as it was',
-    'note.chord': 'plays a whole chord of the key for each single note, so one finger or a bass line is enough: put it between the keys (or the track) and the instrument, and set key and scale to those of the song',
-    'audio.isolator': 'for a deck in a DJ set: at 0 a band is gone, so one song can make room for the bass of the next',
     'audio.duck': 'the sidechain: wire the sound that steps back through audio, and the kick or voice it makes room for into by, which also keeps its own wire to the speaker',
     'audio.compressor': 'makes up for the loudness it takes by itself, so put no gain behind it',
-    'audio.tuner': 'only listens: wire the sound to tune into it beside where it goes already, and nothing out of it is needed',
-    'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',
-    'ctl.lfo': 'wire its value to a number and it swings that around what it is set to, a third of its way: set the number to the middle',
-    'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach; sine is lowest on the beat',
-    'text.lyrics': 'hands on the line that is sung now, in time with the song by itself: write lyrics="[1] first line\\n[3] second line" with the bar each starts in ([3.2] is its second beat, [0:12.5] a time in a recording), and wire line to the text of a picture.text',
-    'picture.out': 'the screen: shows a picture to the person, here on the canvas',
-    'video.out': 'hands a picture on to other programs, such as OBS or Resolume; to show one here use picture.out',
-    'picture.pick': 'switches between pictures: wire each into a to f, and the notes of the keys into pick so that C, D, E choose one',
 };
 
 /** How to read a line of {@link printKinds}. */
@@ -154,8 +142,6 @@ export interface EditPlace {
     view?: { left: number; top: number; right: number; bottom: number };
     /** What else no node may lie under. */
     kept?: readonly CardBox[];
-    /** Points along the cables they see, which nothing new lies on either. */
-    cables?: readonly Position[];
 }
 
 /** `name <id> <words>`, the words quoted or not. */
@@ -242,10 +228,10 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     let after: CoreDoc = model.patch;
     const say = (...more: string[]) => {
         lines.push(...more);
-        after = patchAfter(after, more);
+        after = patchAfter(after, more, model.kinds);
     };
     /** `more`, and what it leaves over of wires that added up in one input. */
-    const pull = (...more: string[]) => say(...more, ...tidyLines(after, more));
+    const pull = (...more: string[]) => say(...more, ...tidyLines(after, more, [], undefined, model.kinds));
     // What is kept backstage is not in the text ({@link printPatch}): a wire of the text goes through it.
     const end = (ref: string) => throughTrack(after, named(ref));
     const start = (ref: string) => afterStrip(after, named(ref));
@@ -300,7 +286,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                     if (later.op !== 'wire' && later.op !== 'unwire') continue;
                     for (const wire of wiresInto(after, named(later.to))) if ([wire.to, named(later.to), wire.from].some((ref) => splitRef(ref)[0] === id)) pull(`unwire ${wire.to}`);
                 }
-                say(printOp({ ...op, id }));
+                pull(printOp({ ...op, id }));
                 touched.add(id);
                 break;
             }
@@ -426,8 +412,8 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         const wish = !wishes.length ? start : { x: (heard.length ? Math.max : Math.min)(...wishes.map(({ x }) => x)), y: Math.min(...wishes.map(({ y }) => y)) };
         const before = Math.max(...heard.map(({ box }) => box.x + box.width));
         const next = Math.min(...fed.map(({ box }) => box.x));
-        // In the middle of a wire that goes to the right.
-        const between = heard.length > 0 && fed.length > 0 && before < next;
+        // In the middle of a wire: what it feeds makes room, also where it stood left of what is heard.
+        const between = heard.length > 0 && fed.length > 0;
         if (between) {
             // What of the group stands between the two; the rest of it may lie elsewhere.
             const wide = Math.max(...fed.map(({ from }) => spots.get(from)!.x + spots.get(from)!.width)) - Math.min(...heard.map(({ to }) => spots.get(to)!.x));
@@ -436,27 +422,27 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
                 (placed.has(id) ? placed : pushed).set(id, box);
             }
         }
-        // How often a cable would pass behind a card with the group at a place. What it goes to may just have moved on.
-        const goes = fed.map(({ from, to }) => ({ from, box: boxes.get(to)! }));
-        const there = joins.flatMap(({ from, to }) => (boxes.has(from) && boxes.has(to) ? [cableBetween(boxes.get(from)!, boxes.get(to)!)] : []));
-        const others = [...boxes.values()];
-        const behind: Behind = ({ x, y }, most) => {
-            const put = (id: string) => ({ ...spots.get(id)!, x: x + spots.get(id)!.x, y: y + spots.get(id)!.y });
-            let count = 0;
-            for (const id of group) {
-                const card = put(id);
-                for (const cable of there) if (isBehind(cable, card) && ++count >= most) return count;
-            }
-            for (const [box, cable] of [...heard.map(({ to, box }) => [box, cableBetween(box, put(to))] as const), ...goes.map(({ from, box }) => [box, cableBetween(put(from), box)] as const)]) {
-                for (const other of others) if (other !== box && isBehind(cable, other) && ++count >= most) return count;
-            }
-            return count;
-        };
-        const taken = [...others, ...(place.kept ?? [])];
+        const goes = fed.map(({ to }) => boxes.get(to)!);
+        const taken = [...boxes.values(), ...(place.kept ?? [])];
         // In the middle there is room now, in sight or not, unless another stands there.
         const middle = between && !taken.some((box) => overlap(box, { ...wish, ...size }));
-        const order = { ...(heard.length ? { after: before } : {}), ...(between || !heard.length ? { before: Math.min(...goes.map(({ box }) => box.x)) } : {}) };
-        const at = middle ? wish : freePlace(wish, size, taken, place.view, order, place.cables, behind);
+        const order = { ...(heard.length ? { after: before } : {}), ...(between || !heard.length ? { before: Math.min(...goes.map(({ x }) => x)) } : {}) };
+        let at = middle ? wish : freePlace(wish, size, taken, place.view, order);
+        // Rather than one long column, seen from far away, they begin another: what they feed moves on once more.
+        if (fed.length && place.view && !middle && !inSight(place.view, { ...at, ...size })) {
+            const { left, top, right, bottom } = place.view;
+            const seen = [...boxes.keys()].filter((id) => overlap(boxes.get(id)!, { x: left, y: top, width: right - left, height: bottom - top }));
+            const moved = push(boxes, fed.map(({ to }) => to), 'x', size.width + BESIDE);
+            const now = (id: string) => moved.get(id) ?? boxes.get(id)!;
+            const aside = freePlace({ x: Math.min(...goes.map(({ x }) => x)), y: Math.min(...goes.map(({ y }) => y)) }, size, [...[...boxes.keys()].map(now), ...(place.kept ?? [])]);
+            if (stepsBack(place.view, [...seen.map(now), { ...aside, ...size }]) < stepsBack(place.view, [...seen.map((id) => boxes.get(id)!), { ...at, ...size }]) - 0.01) {
+                for (const [id, box] of moved) {
+                    boxes.set(id, box);
+                    (placed.has(id) ? placed : pushed).set(id, box);
+                }
+                at = aside;
+            }
+        }
         for (const [id, spot] of spots) {
             const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
             boxes.set(id, box);
@@ -541,7 +527,7 @@ function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: Re
     }
     return (id) => {
         const kind = model.kinds.get(patch.nodes.get(id)?.kind ?? '');
-        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map((port) => sidePort(port.name, port)), ends[side].get(id) ?? new Map()).shown;
+        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map((port) => sidePort(port.name, port, side === 'out' && isAsideOutput(kind, port.name))), ends[side].get(id) ?? new Map()).shown;
         return { in: shown('in'), out: shown('out') };
     };
 }

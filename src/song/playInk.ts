@@ -5,22 +5,22 @@
  * of undo.
  *
  * Only while the timeline is open. What nobody sees is not put into the song:
- * on a stage, with the canvas alone, a loop stays as it is under any solo.
+ * on a stage, with the canvas alone, a loop stays as it is under any solo,
+ * until L says that it belongs there (`loopInk.ts`).
  * And not what a looper recorded, which is heard from there: a press still
  * puts it into the song.
  */
 
-import { useArrangementStore } from '../store/arrangementStore';
+import { songOpening, useArrangementStore, type BeatGoingOn } from '../store/arrangementStore';
 import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { beginSong, laneOf, type OpenLane } from './beginSong';
-import { keepPhrase, phraseLies, shownPhrase, useInk, type Phrase } from './ink';
+import { songsComing } from '../core/songsAlong';
+import { EARLY_MS, keepPhrase, phraseLies, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
 import { DEFAULT_PPQ, timebase } from './time';
 import type { Location } from './types';
 
 /** So long before a loop ends what was played in it is kept: the engine has it when the next round begins. */
 const AHEAD_MS = 200;
-/** What is struck this little before a loop's end is the first beat of the next round, struck early. */
-const EARLY_MS = 60;
 /** A sound that is heard this soon after Play is waited for, for this long at most: keeping one takes a moment. */
 const SOON_MS = 1000;
 
@@ -31,11 +31,16 @@ interface Shown {
     lies: readonly [from: number, to: number];
 }
 
+/** Whether the lanes are there to show what is played. */
+export function lanesInSight(): boolean {
+    const { dockOpen, surface } = useUiViewStore.getState();
+    return dockOpen && !coversCanvas(surface);
+}
+
 /** The phrases the lanes show, their held notes until `at`. */
 function shownInk(at: number): Shown[] {
-    const { dockOpen, surface } = useUiViewStore.getState();
     const ink = useInk.getState();
-    if (!dockOpen || coversCanvas(surface) || !ink.phrases.length) return [];
+    if (!lanesInSight() || !ink.phrases.length) return [];
     const { arrangement } = useArrangementStore.getState();
     const { ticksPerBar } = timebase(arrangement ?? { tempoBpm: 120 });
     return [...new Set(ink.phrases.map((phrase) => phrase.on))].flatMap((instrument) => {
@@ -46,19 +51,28 @@ function shownInk(at: number): Shown[] {
     });
 }
 
-/** Put all that the lanes show into the song. */
-export function keepShown(): void {
+/** Put all that the lanes show into the song: notes at once, a sound in a moment. */
+export async function keepShown(): Promise<void> {
+    const opening = songOpening();
+    if (opening && !await opening) return;
     const at = performance.now();
-    for (const { phrase, on } of shownInk(at)) void keepPhrase(phrase, on, { at, choose: false });
+    await Promise.all(shownInk(at).map(({ phrase, on }) => keepPhrase(phrase, on, { at, choose: false })));
 }
 
 /** Whether the timeline shows something played that is not in the song yet. */
 export const showsInk = (): boolean => shownInk(performance.now()).length > 0;
 
-type Loop = Location & { endTick: number };
+/** The notes it shows so, by the name of their lane. */
+export const shownNotes = (): { name: string; notes: readonly InkNote[] }[] => shownInk(performance.now()).flatMap(({ phrase, on }) => {
+    if (phrase.take) return [];
+    const track = useArrangementStore.getState().arrangement?.tracks.find((item) => (item.id ?? item.ref) === on);
+    return [{ name: (typeof on === 'object' ? on.name : track?.name) ?? '', notes: phrase.notes }];
+});
+
+export type Loop = Location & { endTick: number };
 
 /** The loop the song is in at `tick`. */
-function loopAt(tick: number): Loop | undefined {
+export function loopAt(tick: number): Loop | undefined {
     const { arrangement, loopEnabled } = useArrangementStore.getState();
     const loop = loopEnabled ? arrangement?.locations?.find((location) => location.kind === 'loop') : undefined;
     return loop?.endTick !== undefined && tick < loop.endTick ? (loop as Loop) : undefined;
@@ -83,6 +97,12 @@ function begun(tick: number, origin: number): void {
     Object.assign(asked, { at: Infinity, from: undefined });
 }
 
+/** Play from `tick`, or from where the playhead stands. What is struck until it is heard belongs to the beginning. */
+export function playFrom(tick?: number, beat?: BeatGoingOn): void {
+    asked.from = tick;
+    useArrangementStore.getState().play(tick, beat);
+}
+
 /**
  * Play the song, with what its lanes show. It begins where the playhead
  * stands, or with what was played last where there was no room for it there;
@@ -103,10 +123,9 @@ export function playSong(): void {
         const kept = keepPhrase(phrase, on, { at, choose: false });
         return phrase.take && lies[0] - begin < SOON_MS * phrase.ticksPerMs ? [kept] : [];
     });
-    const play = () => {
-        asked.from = from;
-        useArrangementStore.getState().play(from);
-    };
+    const songs = songsComing();
+    if (songs) soon.push(songs);
+    const play = () => { playFrom(from); };
     if (!soon.length) play();
     else void Promise.race([Promise.allSettled(soon), new Promise((resolve) => setTimeout(resolve, SOON_MS))]).then(play);
 }

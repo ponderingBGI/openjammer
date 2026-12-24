@@ -62,17 +62,20 @@ An instrument asks first whether it has anything to do: with no events in the bl
 |---|---|
 | `oj-core/` | patch, ops, kind manifests, compiler, executor, clock timing, where a run lies in a kind's memory, merge rules, layout rules. `no_std`, no dependencies, no `unsafe` |
 | `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, live sound, notes played live and MIDI devices, the merge log, the layout file, stored bytes, pins and the trust mode, WAV, FLAC and PNG output, and renders a served patch asks for |
-| `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`), and the README of `ctl.transport` |
+| `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`), and the READMEs of `ctl.transport` and `audio.player` |
 | `kinds/` | the shipped kinds |
 | `addons/` | the add-ons they belong to (see [Add-ons](docs/addons.md)) |
 | `examples/` | patches that the tests render |
 | `oj-comfy/` | ComfyUI workflows: read as they are saved, their sockets found, and the prompt for a run made |
+| `oj-sound/` | reads sound files, MP3 to FLAC, for the song's tracks and the player, on the desktop and in a page |
+| `oj-player/` | `audio.player`: a song or a loop in time with the transport, its beat, its drawing and its time-stretch, run by `oj` and by `oj-web`. Its manifest is `oj-player/kind.oj` |
 | `oj-transport/` | the transport, `ctl.transport`: tempo maps and the playhead, run by `oj` and by `oj-web`. Its manifest is `oj-transport/kind.oj` |
 | `oj-group/` | groups: nodes made a kind made of a patch, taken apart, and changed inside, used by `oj` and by `oj-web` |
 | `oj-notes/` | notes played live, `keys.in` and `midi.in`: notes and controllers due on their frames and a `midi.in`'s map, run by `oj` and by `oj-web` |
 | `oj-wire/` | the shared memory between the engine and a plugin host, and the only unsafe code of the plugin path |
 | `oj-plughost/` | `oj-plughost`, the process plugins run in: it scans one plugin file, or hosts plugins for an engine, through `oj-hosting` |
 | `oj-video/` | `oj-video`, the process a node of live video runs in: it takes frames from a camera or another program, or gives them to other programs (PipeWire on Linux) |
+| `oj-link/` | `oj-link`, the process that speaks Ableton Link, so that the transport plays in time with other programs (see [In time with other programs](docs/live.md#in-time-with-other-programs)) |
 | `oj-hosting/` | the plugin host itself: scanning, loading and running CLAP plugins (`clap-host`), and VST3 and AU through the bundled JUCE host (`juce`, which `oj-plughost`'s `juce` feature turns on). |
 | `oj-hosting-probes/` | deliberately unusual CLAP plugins that `oj-hosting`'s conformance and robustness tests host |
 | `oj-plugtest/` | the CLAP plugins the tests host: a gain, a tone, one that crashes and one that is slow |
@@ -94,7 +97,7 @@ An instrument asks first whether it has anything to do: with no events in the bl
 - In plugins: an editor embedded in the canvas rather than floating, and remembering a window's place per node, presets as a list, VST3 and AU in the default developer build (the installers have them; see VST3 and AU), a plugin's own preset change reported back as values where the plugin does not tell its host (Dexed's program does not, so a restored state's sound is covered by the patch's port values), ramps of parameters a plugin has no port for (`more` values jump), sidechains and more than one audio port a side, a search over a plugin's parameters by more than name, the plugin picker of the canvas, a host per instance rather than per file, pinning a plugin with the patch (a grant is this computer's), and confining the host on macOS and Windows. A served patch that saves a plugin's state, or opens a plugin it did not use yet, holds the engine while it does (a few milliseconds for the test plugins). CLAP plugins have been tested with the test plugins in `oj-plugtest` only; VST3 with Dexed 0.9.8, Surge XT 1.3.4 (and its Effects) and ChowKick 1.2.0 on Linux; AU not at all.
 - Hardware drivers.
 - In rendering: a stretch of the song between two locations, normalising, metadata (a title, an ISRC) in the file, linear prediction and stereo decorrelation in FLAC (it is about half a WAV, where a full encoder gets a little more), and a lower priority for the render's thread than the engine's.
-- In the transport: punch in and out, a declick on stop and on a jump (the old engine's), a transport that follows another (MIDI clock, Ableton Link), swing, and `transport` requests to a page that runs the module (a page runs the transport, but has no requests for it yet). A tempo map's glides are straight in beats per frame against beats, as in the old engine; other curves are not built.
+- In the transport: punch in and out, a declick on stop and on a jump (the old engine's), swing, and `transport` requests to a page that runs the module (a page runs the transport, but has no requests for it yet). A tempo map's glides are straight in beats per frame against beats, as in the old engine; other curves are not built.
 - Changing a kind's `State` layout resets that kind's nodes; there is no migration.
 - Stored bytes: a kind reads a whole blob from its own memory, so a large one counts in full against the kind's limit. A read-only view handed over in pieces, so that a 1 GB soundfont needs only the part that plays, would need an import and is not built. A page fetches bytes for itself; the module does not ask for them.
 

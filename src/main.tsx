@@ -14,7 +14,7 @@ import './components/AppErrorBoundary.css'
 import { isDesktopCore, isWebCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
 import { provideCoreParts } from './core/coreParts'
 import { useCoreRuntime } from './core/coreRuntime'
-import { applyChrome } from './components/Shell/surfaceMemory'
+import { applyChrome, openAsLeft } from './components/Shell/surfaceMemory'
 
 // Route every console.* line into the DevLog ring (and thereby the AI agent's
 // get_logs tool) before anything else logs. Idempotent + StrictMode-safe.
@@ -27,7 +27,7 @@ installConsoleCapture()
 installGlobalErrorHandlers()
 
 // Apply the chosen theme, or the computer's, before React's first paint. `index.html` has a
-// static boot shell so the native webview never opens as a blank white rectangle;
+// static start screen, the empty canvas with the app's name where the bar has it;
 // this keeps the first React frame on the same paper/ink tokens instead of
 // flashing un-themed CSS custom properties.
 const initialTheme = getThemeById(getSavedThemeId())
@@ -36,6 +36,9 @@ followComputerTheme()
 
 // `?chrome=0`: no top bar and no transport pill (a view inside another product); the surfaces start at the top.
 applyChrome(window.location.search)
+
+// The timeline is up or down as it was left, from the first frame on.
+openAsLeft(window.location.search)
 
 // Files dragged in from outside reach what takes them, in the desktop app's window too.
 installOutsideDrops()
@@ -83,6 +86,7 @@ if (isDesktopCore(window.location)) {
       provideCoreParts(core.CORE_PARTS)
       const bridge = core.tauriBridge()
       if (!bridge) throw new Error('desktop=1 is the desktop app’s page: this is not the desktop app')
+      core.keepWindowPaper(bridge)
       // Mounting does not wait for the engine; a failure to follow it is said.
       core.followDesktopEngine(bridge, { open: (target) => core.openCoreMode(target).binding }).catch(coreUnreachable)
       // A generator is allowed in the system's own dialog, through the app.

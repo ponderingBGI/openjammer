@@ -12,9 +12,8 @@
  *   public/core-web/index.json            what is here, with hashes
  *   public/core-web/oj_web.wasm           the engine (`core/oj-web`)
  *   public/core-web/addons.json           the add-ons (`oj addons --json`), on as on a first run
- *   public/core-web/kinds/<id>.oj         a kind's manifest
- *   public/core-web/kinds/<id>.wasm       a built kind's module
- *   public/core-web/kinds/<id>.patch.oj   the patch a kind made of a patch holds
+ *   public/core-web/kinds.pack            every kind: its manifest, the patch it holds if it is made of
+ *                                         one, and its module, one after another, compressed (gzip)
  *   public/core-web/examples/<name>.oj    a patch the page can start with, and beside it, when it has them,
  *   public/core-web/examples/<name>.oj.layout   where its cards are
  *   public/core-web/examples/<name>.oj.song     its song on the timeline
@@ -38,6 +37,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { gzipSync } from 'node:zlib';
 import { shippedSounds } from './shipped-sounds';
 
 const root = resolve(import.meta.dir, '..');
@@ -99,7 +99,6 @@ const built = join(home, 'built');
 run(oj, ['build', '--out', built], env);
 
 rmSync(out, { recursive: true, force: true });
-mkdirSync(join(out, 'kinds'), { recursive: true });
 mkdirSync(join(out, 'examples'), { recursive: true });
 
 const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -109,13 +108,32 @@ function put(from: string, to: string): { file: string; sha256: string } {
   return { file: to, sha256: sha256(from) };
 }
 
+/** What an instance of a kind begins with, so that a page need not make one to ask it (`ModuleSize` in `src/core/web/webEngine.ts`). */
+function sizeOf(module: string): { memory: number; state: number } {
+  const { memory, oj_state_bytes } = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(module))).exports as { memory: WebAssembly.Memory; oj_state_bytes(): number };
+  return { memory: memory.buffer.byteLength, state: oj_state_bytes() };
+}
+
 const ids = readFileSync(join(built, 'kinds.txt'), 'utf8').split('\n').filter((id) => shipped.has(id));
-const kinds = ids.map((id) => {
-  const entry: Record<string, unknown> = { id, manifest: put(join(built, `${id}.oj`), `kinds/${id}.oj`) };
-  if (existsSync(join(built, `${id}.patch.oj`))) entry.inside = put(join(built, `${id}.patch.oj`), `kinds/${id}.patch.oj`);
-  if (existsSync(join(built, `${id}.wasm`))) entry.module = put(join(built, `${id}.wasm`), `kinds/${id}.wasm`);
-  return entry;
+const packed: Buffer[] = [];
+/** Put a built file in the pack and say how long it is. */
+function pack(file: string): number {
+  const bytes = readFileSync(file);
+  packed.push(bytes);
+  return bytes.length;
+}
+const parts = ids.map((id) => {
+  const [inside, module] = [join(built, `${id}.patch.oj`), join(built, `${id}.wasm`)];
+  return {
+    id,
+    manifest: pack(join(built, `${id}.oj`)),
+    ...(existsSync(inside) ? { inside: pack(inside) } : {}),
+    ...(existsSync(module) ? { module: { bytes: pack(module), ...sizeOf(module) } } : {}),
+  };
 });
+const kindsPack = join(home, 'kinds.pack');
+writeFileSync(kindsPack, gzipSync(Buffer.concat(packed), { level: 9 }));
+const kinds = { ...put(kindsPack, 'kinds.pack'), parts };
 const examples = [...EXAMPLES, ...FOR_TESTS].map((name) => {
   const entry: Record<string, unknown> = { name, patch: put(join(core, 'examples', `${name}.oj`), `examples/${name}.oj`) };
   if (FOR_TESTS.includes(name)) entry.unlisted = true;
@@ -149,10 +167,10 @@ try {
 }
 const addons = join(home, 'addons.json');
 writeFileSync(addons, run(oj, ['addons', '--json'], env));
-const index = { version: 1, engine: put(engine, 'oj_web.wasm'), addons: put(addons, 'addons.json'), kinds, examples, sounds };
+const index = { version: 2, engine: put(engine, 'oj_web.wasm'), addons: put(addons, 'addons.json'), kinds, examples, sounds };
 writeFileSync(join(out, 'index.json'), `${JSON.stringify(index, null, 2)}\n`);
 rmSync(home, { recursive: true, force: true });
 
 const size = (dir: string): number =>
   readdirSync(dir, { withFileTypes: true }).reduce((sum, e) => sum + (e.isDirectory() ? size(join(dir, e.name)) : readFileSync(join(dir, e.name)).length), 0);
-console.log(`[core-web] ${kinds.length} kinds, ${examples.length} example(s), ${sounds.length} sound(s), ${Math.round(size(out) / 1024)} KiB in ${out}`);
+console.log(`[core-web] ${parts.length} kinds, ${examples.length} example(s), ${sounds.length} sound(s), ${Math.round(size(out) / 1024)} KiB in ${out}`);

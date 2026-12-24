@@ -9,6 +9,8 @@ import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import { score } from '../../store/paletteScore';
+import { cardSaid, pairSaid } from './cardCommands';
+import { dialSaid } from './dialCommands';
 import { timeSaid } from './songCommands';
 
 /** How many are shown at once. */
@@ -40,13 +42,15 @@ export interface Fitting {
 const plain = (words: string) => words.trim().toLowerCase().replace(/[-\s]+/g, ' ');
 const bare = (title: string) => plain(title).replace(/^(add|toggle|open)\s+/, '').replace(/…$/, '');
 
+/** Taking an add-on out is named by "take out" and its name: not by that name alone, nor by "take". */
+const takesOut = (title: string) => /^take out\s/i.test(title);
+
 /** 2 when the words are the command's name, 1 when a word of the name begins with them, else 0. */
 function names(query: string, title: string): 0 | 1 | 2 {
     const said = plain(query);
     if (!said) return 0;
     const name = bare(title);
-    // The name of an add-on does not name taking it out: only the words that say so do.
-    if (/^take out\s/i.test(title) && !plain(title).startsWith(said)) return 0;
+    if (takesOut(title) && !(said.startsWith('take out ') && plain(title).startsWith(said))) return 0;
     if (name === said || plain(title) === said) return 2;
     return plain(title).startsWith(said) || name.split(' ').some((word) => word.startsWith(said)) || name.startsWith(said) ? 1 : 0;
 }
@@ -57,6 +61,30 @@ function calledSo(said: string, { aka = [] }: Action): 0 | 1 | 2 {
     const others = aka.map(plain);
     if (name.length < 2 || !others.some((other) => other.startsWith(name))) return 0;
     return others.includes(name) ? 2 : 1;
+}
+
+const together = (words: string) => plain(words).replaceAll(' ', '');
+
+/**
+ * What it is, in the words people have for it: one of them begins so, however
+ * it is spelt ("lofi"), or each word that is said begins one of its own ("fm synth").
+ */
+function isSuch(said: string, { title, keywords = [] }: Action): boolean {
+    const words = plain(said);
+    if (keywords.some((word) => plain(word).startsWith(words))) return true;
+    // Fewer letters begin too many words to mean one.
+    if (words.length < 3) return false;
+    const all = [...(takesOut(title) ? [] : [bare(title)]), ...keywords.map(plain)];
+    if (all.some((word) => together(word).startsWith(together(said)))) return true;
+    const own = all.flatMap((word) => word.split(' '));
+    return words.split(' ').every((word) => own.some((one) => one.startsWith(word)));
+}
+
+/** Its place among the best for what is said, the lowest first, a whole word before the beginning of one; none when it is not one of them. */
+function placeFor(said: string, { goodFor = {} }: Action): number | undefined {
+    const words = Object.keys(goodFor).filter((word) => together(word).startsWith(together(said)));
+    const whole = words.filter((word) => together(word) === together(said));
+    return words.length ? Math.min(...(whole.length ? whole.map((word) => goodFor[word]!) : words.map((word) => 1e4 + goodFor[word]!))) : undefined;
 }
 
 /** "mute the drums", "delete this", "quantize selected notes": the words that only point. */
@@ -71,9 +99,34 @@ function waysToSay(query: string): string[] {
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     const [asSaid, short] = waysToSay(query);
     const found = commandsFor(asSaid!, ctx);
-    if (found.length || !short) return found;
+    if (found.length) return found;
     // Of a sentence only the whole name means it: "fix it" is an ask, not the first thing that begins with "fix".
-    return commandsFor(short, ctx).map((one) => ({ ...one, named: one.named && whole(short, one.action) }));
+    const pointed = short ? commandsFor(short, ctx).map((one) => ({ ...one, named: one.named && whole(short, one.action) })) : [];
+    return pointed.length ? pointed : mistyped(short ?? asSaid!, ctx);
+}
+
+/** From how many letters on a slip is seen: shorter words are often another word. */
+const SLIP_FROM = 5;
+
+/** The words with one letter too many, too few or wrong, or two the wrong way round; the first one is right. */
+function slipped(said: string, name: string): boolean {
+    if (said === name || said[0] !== name[0] || Math.abs(said.length - name.length) > 1) return false;
+    let from = 1;
+    while (from < said.length && said[from] === name[from]) from++;
+    const rest = (words: string, skip: number) => words.slice(from + skip);
+    if (said.length !== name.length) return said.length > name.length ? rest(said, 1) === rest(name, 0) : rest(said, 0) === rest(name, 1);
+    return rest(said, 1) === rest(name, 1) || (said[from] === name[from + 1] && said[from + 1] === name[from] && rest(said, 2) === rest(name, 2));
+}
+
+/** "revreb" and "distorsion": where nothing has the name typed, what is one slip of a finger away from it. */
+function mistyped(query: string, ctx: ActionCtx): Fitting[] {
+    const said = plain(query);
+    if (said.length < SLIP_FROM) return [];
+    return queryActions(ctx, { surface: 'palette' })
+        .filter((action) => !action.disabledReason && !action.away && [bare(action.title), ...(action.aka ?? []).map(plain)].some((name) => slipped(said, name)))
+        .sort((a, b) => Number(SHELF.includes(b.id)) - Number(SHELF.includes(a.id)) || a.title.length - b.title.length)
+        .slice(0, MOST)
+        .map((action) => ({ action, named: true }));
 }
 
 /** The words are the command's name, or what it is called too. */
@@ -87,24 +140,35 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
     const time = timeSaid(said);
     if (time) return [{ action: time, named: true }];
     const all = queryActions(ctx, { surface: 'palette' })
-        .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM) && (names(said, action.title) || calledSo(said, action) || (action.keywords ?? []).some((word) => plain(word).startsWith(plain(said)))))
+        .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM || (action.keywords ?? []).includes(plain(said))) && (names(said, action.title) || calledSo(said, action) || isSuch(said, action)))
         .map((action) => {
             const key = action.frecencyKey ?? action.id;
             const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
             const named = names(said, action.title);
             const called = calledSo(said, action);
             const adds = action.kind !== undefined;
-            // What is not here comes after what is, and only its whole name means it.
-            if (action.away) return { action, named: named === 2, worth: (named === 2 ? 5.5e5 : named * 1e3 - 1e6) + fits };
+            // What is not here comes after what is, the best for it first, and only its whole name means it.
+            const place = placeFor(said, action);
+            if (action.away) return { action, named: named === 2, worth: named === 2 ? 5.5e5 + fits : place !== undefined ? -5e5 - place : named * 1e3 - 1e6 + fits };
             // A name beats another name for it, that a habit, a habit what can be added, what is on the shelf or plays first, and that what the app does.
+            // What is known to be good for it comes before what only says it is such.
             // Of a family of plugins the one that plays is meant, then the one with the plainest name.
-            return { action, named: named > 0 || called > 0, worth: named * 1e6 + called * 3e5 + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) || action.plays ? 2e4 : 0) + fits + learned.scoreFor(key, ctx) - bare(action.title).length / 100 };
+            return { action, named: named > 0 || called > 0, worth: named * 1e6 + called * 3e5 + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) || action.plays ? 2e4 : 0) + (place !== undefined ? 3e4 - place : 0) + fits + learned.scoreFor(key, ctx) - bare(action.title).length / 100 };
         })
         .sort((a, b) => b.worth - a.worth);
     const shown = new Set([...all.filter(({ action }) => !action.away).slice(0, MOST), ...all.filter(({ action }) => action.away).slice(0, MOST_AWAY)]);
-    return all
+    const fitting = all
         .filter((one) => shown.has(one))
         .map(({ action, named }) => ({ action, named }));
+    const card = cardSaid(said);
+    if (!card) {
+        const pair = fitting.length ? undefined : dialSaid(said) ?? pairSaid(plain(said), (name) => queryActions(ctx, { surface: 'palette' }).find((action) => action.kind && !action.away && !action.disabledReason && whole(name, action)));
+        return pair ? [{ action: pair, named: true }] : fitting;
+    }
+    // The whole name of a card is meant before how another command begins, and a command's own name before that.
+    const first = card.whole && !fitting.some(({ action }) => whole(said, action));
+    const one = { action: card.action, named: true };
+    return first ? [one, ...fitting] : [...fitting, one];
 }
 
 /** What it is called where it is clear that a press adds it. */

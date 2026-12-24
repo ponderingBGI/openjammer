@@ -31,6 +31,8 @@ import { useUiViewStore } from '../../store/uiViewStore';
 import { tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { loopFromSelection } from '../../song/editingActions';
+import { useInk } from '../../song/ink';
+import { closeLoop } from '../../song/loopInk';
 import { punchRecordState } from '../../song/recording';
 import { writeText } from '../../utils/writeText';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
@@ -41,6 +43,7 @@ import { beginSong } from '../../song/beginSong';
 import { emptySong } from '../../song/emptySong';
 import { recordNow } from '../../song/recordNow';
 import { releaseChromeFocus } from './chromeFocus';
+import { usePressedBy } from './usePressedBy';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { toggleTransport } from '../../core/toggleTransport';
 import { coreParts } from '../../core/coreParts';
@@ -101,6 +104,13 @@ export function TransportPillHost() {
     const coreClock = usePillTransport(positionRef);
     const usePatchAlone = clockParts?.usePatchAlone ?? useAlone;
     const alone = usePatchAlone();
+
+    // The pad that presses a button is named with its key.
+    const by = usePressedBy();
+    const words = useMemo(() => Object.fromEntries(Object.entries(TRANSPORT_WORDS).map(([part, hint]) => {
+        const keys = [hint?.keys, by[part === 'tempo' ? 'tap' : part]].filter(Boolean).join(' · ');
+        return [part, keys ? { ...hint, keys } : hint];
+    })), [by]);
 
     const attach = useFollowsDock<HTMLDivElement>();
 
@@ -241,22 +251,35 @@ export function TransportPillHost() {
             window.removeEventListener('openjammer:tap', tapped);
         };
     }, [setTempo, shownTempo]);
+    // Put somewhere while nothing plays, it is there: the engine's own number follows when it answers.
+    const placed = useArrangementStore((state) => !state.isPlaying && (state.transportPending ?? state.transportAwaitedCommand) === 'seek');
     // A place typed here is put there by hand, so it is the song's: Stop returns to it.
-    const position = (coreClock && songPosition ? { ...coreClock.position, onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
+    const position = (coreClock && songPosition ? { ...coreClock.position, ...(placed && { display: songPosition.display }), onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
     const looped = arrangement?.locations?.some((location) => location.kind === 'loop' && location.endTick !== undefined);
-    // There is something to go round.
-    const loops = looped || arrangement?.tracks.some((track) => track.clips.length > 0);
+    // There is something to go round: in the song, or played just now.
+    const played = useInk((state) => state.phrases.some((phrase) => !phrase.kept && !phrase.wiped && !phrase.looped));
+    const loops = looped || played || arrangement?.tracks.some((track) => track.clips.length > 0);
+    // The beat ends where the finger goes down, not where it comes up again.
+    const pressedAt = useRef(-Infinity);
+    const toggleLoop = () => {
+        const now = performance.now();
+        const at = now - pressedAt.current < 500 ? pressedAt.current : now;
+        if (closeLoop(at)) return;
+        if (looped) useArrangementStore.getState().setLoopEnabled(!loopEnabled);
+        else loopFromSelection(at);
+    };
 
     return (
         <div
             className="oj-transport-host"
             ref={attach}
             data-transport-fault={faultReason ? 'true' : undefined}
+            onPointerDownCapture={(event) => { pressedAt.current = event.timeStamp; }}
             onClick={releaseChromeFocus}
         >
             <TransportPill
                 playing={holdsSound ? Boolean(coreAudio && !coreAudio.muted) : rolling}
-                hints={TRANSPORT_WORDS}
+                hints={words}
                 faultReason={faultReason}
                 onPlayToggle={toggleTransport}
                 playLabel={holdsSound ? 'Start sound' : 'Play'}
@@ -271,7 +294,7 @@ export function TransportPillHost() {
                 position={position}
                 positionRef={positionRef}
                 tempo={tempo && { ...tempo, openRef: openTempo }}
-                loop={loops ? { on: loopEnabled, onToggle: () => { if (looped) useArrangementStore.getState().setLoopEnabled(!loopEnabled); else loopFromSelection(); } } : undefined}
+                loop={loops ? { on: loopEnabled, onToggle: toggleLoop } : undefined}
                 metronome={
                     arrangement
                         ? {
@@ -282,7 +305,7 @@ export function TransportPillHost() {
                           }
                         : undefined
                 }
-                hint={spaceHint}
+                hint={[spaceHint, by.play].filter(Boolean).join(' · ') || undefined}
             />
             {/* Empty, not absent, at rest, so the region is there before it has anything to say. */}
             <span className="oj-transport-host__reason" role="status" aria-live="polite">

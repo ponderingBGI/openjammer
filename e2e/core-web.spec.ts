@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openTestPatch } from './helpers/newFromExample';
+import { assertAudiblePeak, decodeWav } from './helpers/audio';
 import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
 import { showArrangement, touchPage } from './journeys/coreSupport';
@@ -554,9 +556,11 @@ test('the pads of a controller play the drums, and its keys the instrument', asy
 
     // The kit is a recording, and says while it is on its way.
     await expect(node(page, 'drums').locator('[data-sound]')).toHaveCount(0, { timeout: 30_000 });
-    // Each is written into a lane of its own.
-    await send([0x99, 36, 110], [0x89, 36, 0]);
-    await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
+    // Each is written into a lane of its own. The engine takes a kit a piece at a time while it sounds, so the first hit may come before all of it.
+    await expect.poll(async () => {
+        await send([0x99, 36, 110], [0x89, 36, 0]);
+        return loudness(page);
+    }).toBeGreaterThan(0.005);
     await send([0x90, 60, 100], [0x80, 60, 0]);
     await showArrangement(page);
     await expect(page.getByTestId('ink')).toHaveCount(2);
@@ -600,9 +604,9 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
     const dial = node(page, 'synth').getByRole('slider', { name: /^level/i });
     await dial.focus();
     for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
-    // All five steps, each a hundredth of its range of 4: what is read in between is not where it was left.
-    const left = 64 / 127 + 5 * 0.04;
-    await expect.poll(level).toBeCloseTo(left, 4);
+    // Five presses, each a step of 0.04.
+    await expect.poll(level).toBeCloseTo(64 / 127 + 0.2, 4);
+    const left = await level();
     expect(await at('Fader 1')).toBeCloseTo(64 / 127, 2);
     const map = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('keys')!.sets.get('map')!);
     await expect.poll(async () => Number(/f1=[^ ]*~([\d.]+)/.exec(await map())?.[1])).toBeCloseTo(left, 4);
@@ -661,6 +665,9 @@ test('the page asks for MIDI only on a click, and then the device takes the midi
     await expect(node(page, 'm')).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { __midiAsked: number }).__midiAsked)).toBe(0);
 
+    // The two new cards lie under the timeline: the canvas is moved up from under it.
+    await page.mouse.move(640, 60);
+    await page.mouse.wheel(0, 300);
     // No device of the page's own to choose: no control for the inputs that would choose one.
     await openCard(page, 'm');
     await expect(node(page, 'm').getByRole('slider', { name: /^device/i })).toHaveCount(0);
@@ -729,7 +736,7 @@ test('a song in a page: the arrangement is a surface, its tracks play on the pat
     await opened(page);
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: SongSession } }).__ojCore.session.kinds.has('timeline.track'))).toBe(true);
     await expect(page.locator('[data-surface-root="arrangement"]')).toBeVisible();
-    // No sound takes and no agent in a page.
+    // No sound of a pass and no agent in a page.
     await expect(page.getByRole('button', { name: 'Record audio' })).toHaveCount(0);
     await paperSketch(page);
 
@@ -765,14 +772,67 @@ test('a song in a page: the arrangement is a surface, its tracks play on the pat
     expect(errors).toEqual([]);
 });
 
-test('a recorder in a page says it takes no sound', async ({ page }) => {
+test('a recorder in a page records what is played; the take is dragged onto the canvas, in the library, and there after a reload', async ({ page }) => {
+    test.setTimeout(60_000);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?core=web');
     await opened(page);
-    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node rec audio.recorder', 'layout node rec place x=40 y=420']).then((a) => a.ok))).toBe(true);
-    const pill = node(page, 'rec').getByText('No takes', { exact: true });
-    await expect(pill).toBeVisible();
-    await expect(pill).toHaveAccessibleDescription(/The desktop app records sound/);
-    await expect(node(page, 'rec').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0);
+    const wired = await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node rec audio.recorder', 'layout node rec place x=40 y=420', 'wire synth.audio -> rec.audio']).then((a) => a.ok));
+    expect(wired).toBe(true);
+    const card = node(page, 'rec');
+    // The recorder lies under the timeline: the canvas is moved up from under it.
+    await expect(card).toBeVisible();
+    await page.mouse.move(640, 60);
+    await page.mouse.wheel(0, 300);
+    await openCard(page, 'rec');
+
+    // A note, recorded for as long as the clock on the card says.
+    await card.getByRole('button', { name: 'Record', exact: true }).click();
+    await expect(card.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await keyboardOn(page);
+    await page.keyboard.down('KeyZ');
+    await expect(card.getByLabel('rec take length')).toHaveText('0:02', { timeout: 15_000 });
+    await page.keyboard.up('KeyZ');
+    await card.getByRole('button', { name: 'Stop', exact: true }).click();
+    const take = card.getByText('Take 1', { exact: true });
+    await expect(take).toBeVisible();
+    await expect(card.getByLabel('rec take length')).toHaveText('0:02');
+
+    // Dragged out, it is a player of these very bytes, and the engine has them all.
+    await take.dragTo(page.locator('.node-canvas'), { targetPosition: { x: 900, y: 140 } });
+    const sample = async () => (await asked(page, 'patch')).map((l) => /^is node (\S+) audio\.sample .*sample=(blob:[0-9a-f]{64}:rec\.wav)/.exec(l)).find(Boolean);
+    await expect.poll(async () => Boolean(await sample())).toBe(true);
+    const [, player, constant] = (await sample())!;
+    await expect.poll(() => asked(page, 'missing')).toEqual([]);
+    const hash = constant!.split(':')[1]!;
+    const wav = Buffer.concat((await asked(page, `fetch ${hash}`)).filter((l) => l.startsWith('blob ')).map((l) => Buffer.from(l.split(' ')[4]!, 'base64')));
+    expect(createHash('sha256').update(wav).digest('hex')).toBe(hash);
+    expect(wav.toString('latin1', 8, 16)).toBe('WAVEfmt ');
+    let loudest = 0;
+    for (let at = 44; at < wav.length; at += 4) loudest = Math.max(loudest, Math.abs(wav.readFloatLE(at)));
+    expect(loudest).toBeGreaterThan(0.01);
+    if (process.env.OJ_SHOT) await page.screenshot({ path: process.env.OJ_SHOT });
+
+    // Alone through the speakers, it sounds.
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);
+    await asked(page, 'node heard audio.out');
+    await asked(page, `wire ${player}.audio -> heard.audio`);
+    await asked(page, `fire ${player}.play`);
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.001);
+
+    // It is a sound of the project from now on, under the recorder's name, whether the patch names it or not.
+    await asked(page, `del ${player}`);
+    await expect.poll(async () => (await page.evaluate(() => (window as unknown as { __ojWebCore: { saved(): Promise<{ written: boolean | null }> } }).__ojWebCore.saved())).written).toBe(true);
+    await page.reload();
+    await opened(page);
+    expect((await asked(page, 'blobs')).some((l) => l.startsWith(`stored ${hash} ${wav.length} here`))).toBe(true);
+    await page.getByRole('button', { name: 'OpenJammer', exact: true }).hover();
+    await page.getByRole('button', { name: 'View', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Library' }).click();
+    await expect(page.getByText('rec', { exact: true }).first()).toBeVisible();
+    if (process.env.OJ_SHOT) await page.screenshot({ path: process.env.OJ_SHOT.replace('.png', '-library.png') });
+    expect(errors).toEqual([]);
 });
 
 test('a song in a page is exported as sound in a worker of its own, and downloaded, while it plays on', async ({ page }) => {
@@ -807,6 +867,35 @@ test('a song in a page is exported as sound in a worker of its own, and download
     expect((await asked(page, 'song')).length).toBeGreaterThan(0);
     expect(away).toEqual([]);
     expect(errors).toEqual([]);
+});
+
+test('a step sequencer is in the song that is exported, and is over with it', async ({ page }) => {
+    await page.goto('/?core=web');
+    await opened(page);
+    await quieten(page);
+    await paperSketch(page);
+    // The song is there once its last track is heard.
+    await expect.poll(async () => (await asked(page, 'patch')).some((l) => l.includes('-> t2-out.audio')), { timeout: 20_000 }).toBe(true);
+    // Only the steps reach the speakers, and they go round for as long as the transport plays.
+    expect(await page.evaluate(() => {
+        const { session } = (window as unknown as { __ojCore: { session: { edit: Session['edit']; patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> } } } }).__ojCore;
+        const { nodes, wires } = session.patch;
+        const heard = [...wires.keys()].filter((to) => nodes.get(to.split('.')[0]!)?.kind === 'audio.out');
+        return session.edit([
+            ...heard.map((to) => `unwire ${to}`),
+            'node steps note.steps beats=0.5 s1=60 s3=64 s5=67 s7=72', 'node lead audio.poly', 'node lead-out audio.out',
+            'wire steps.notes -> lead.notes', 'wire lead.audio -> lead-out.audio',
+        ]).then((answer) => answer.ok);
+    })).toBe(true);
+    const download = page.waitForEvent('download', { timeout: 60_000 });
+    await page.getByRole('button', { name: 'Export song' }).click();
+    const bytes = readFileSync(await (await download).path());
+    const wav = decodeWav(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    assertAudiblePeak(wav);
+    // The song is 64 beats at 84 BPM: what comes after is the last step ringing out, and a quarter of a second of quiet.
+    const song = (64 * 60) / 84;
+    expect(wav.durationSeconds).toBeGreaterThan(song);
+    expect(wav.durationSeconds).toBeLessThan(song + 1);
 });
 
 test('a sound the song plays is decoded in a worker of its own, and the audio thread is given it decoded', async ({ page }) => {

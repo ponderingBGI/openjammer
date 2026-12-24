@@ -1,4 +1,6 @@
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useSongValue } from '../../components/Nodes/useSongValue';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
@@ -158,6 +160,15 @@ describe('a dial the song moves', () => {
         expect(store().isGestureOpen()).toBe(false);
         expect(undos()).toBe(1);
     });
+
+    it('shows the hand to the last digit, so that small steps add up', () => {
+        song([{ id: 'c', ref: CUTOFF, param: 0, interp: 'Linear', points: [{ tick: 0, value: 1000 }, { tick: 8000, value: 2000 }] }]);
+        const shown = renderHook(() => useSongValue(CUTOFF));
+        for (const to of [1250.5, 1250.6, 1250.7]) {
+            act(() => { turnInSong(CUTOFF, to); });
+            expect(shown.result.current).toBe(to);
+        }
+    });
 });
 
 describe('a dial the song does not move', () => {
@@ -229,6 +240,20 @@ describe('a dial the song does not move', () => {
         useUiViewStore.setState({ dockOpen: false, surface: 'canvas' });
         swept();
         expect(useMove.getState().move).toBeNull();
+    });
+
+    it('is kept when its track is only just being made, right after Play', () => {
+        const known = [...PARAMS];
+        setTrackParamSource((_song, track) => [...trackOutputParams(track)]);
+        hand('pointerdown');
+        for (const q of [200, 900, 4000]) {
+            dialTurned('f', { cutoff: q }, { cutoff: 20 });
+            passes(150);
+        }
+        expect(useMove.getState().move).toBeNull();
+        setTrackParamSource((_song, track) => [...trackOutputParams(track), ...known]);
+        hand('pointerup');
+        expect(useMove.getState().move).toMatchObject({ node: 'f', dials: [{ ref: CUTOFF, trackId: 'lead', before: 20 }] });
     });
 
     it('goes away when nobody takes it', () => {

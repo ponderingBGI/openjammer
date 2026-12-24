@@ -68,7 +68,7 @@ and the default answer is a kind. Then:
 1. **Keep the core lean.** Remove duplication; every line in `core/oj-core` earns its place. A
    core small enough to hold in your head is the whole reason it can be trusted.
 2. **Extend, never fork a parallel version.** `oj` and `oj-web` run the same crates
-   (`oj-core`, `oj-transport`, `oj-timeline`, `oj-notes`, `oj-render`). The page speaks one
+   (`oj-core`, `oj-transport`, `oj-timeline`, `oj-notes`, `oj-render`, `oj-sound`, `oj-player`). The page speaks one
    protocol to both, the lines in [core/docs/service.md](core/docs/service.md).
 3. **One simple path first.** One engine, one protocol, one way to draw a node. Complexity
    on a real-time path needs explicit justification — every branch runs while audio is

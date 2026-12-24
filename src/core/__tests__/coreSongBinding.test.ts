@@ -7,7 +7,7 @@
  * or a song that waited for a gesture.
  */
 
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { normalizeArrangement } from '../../song/normalize';
@@ -17,10 +17,11 @@ import type { Arrangement, MidiSource } from '../../song/types';
 import { trackParamsRevision } from '../../song/automation';
 import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { backstage } from '../backstage';
+import { toggleCoreTransport } from '../coreTransport';
 import { attachCoreSong, songBeingRead } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
 import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitOps, type CoreDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const OK: CoreAnswer = { ok: true, lines: [], reasons: [] };
@@ -261,6 +262,50 @@ describe('the arrangement following a core session', () => {
             expect(await ends()).toEqual(['loop 0 12']);
         });
 
+        it('comes round into a loop that was closed behind it, once the engine has the loop', async () => {
+            const session = new HeldSession();
+            session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);
+            attach(session);
+            session.giveSong(SONG);
+            await flush();
+            const store = () => useArrangementStore.getState();
+            store().apply({ kind: 'setLoopRange', location: { id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 7680 } });
+            store().setLoopEnabled(true);
+            store().comeRound(true);
+            expect(session.transports, 'it stands still').toEqual([]);
+            store().play(0);
+            says(session, '0-8', 9);
+            store().comeRound(true);
+            const said: string[] = [];
+            await flush();
+            while (session.requests.length + session.transports.length) {
+                for (const { line, answer } of session.requests.splice(0)) {
+                    if (line.startsWith('song ')) session.tell(line.slice('song '.length));
+                    answer(OK);
+                }
+                for (const { words, answer } of session.transports.splice(0)) { said.push(words); answer(OK); }
+                await flush();
+            }
+            expect(said).toContain('loop 0 8');
+            expect(said.at(-1)).toBe('seek into 0 8 late');
+        });
+
+        it('begins as far into the round as the hand is that began the beat', async () => {
+            const session = new HeldSession();
+            session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);
+            attach(session);
+            session.giveSong([...SONG, 'node l location name="Loop" type="loop" at=0 end=7680']);
+            await flush();
+            const store = () => useArrangementStore.getState();
+            useArrangementStore.setState({ loopEnabled: true });
+            const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
+            onTestFinished(() => now.mockRestore());
+            // 100 ms at 120 are a fifth of a beat.
+            store().play(0, { since: 4900, late: true });
+            await flush();
+            expect(session.transports.map((t) => t.words).filter((words) => !words.startsWith('loop'))).toEqual(['hold', 'seek 8.2', 'play', 'seek into 0 8 late', 'go']);
+        });
+
         it('lets what plays go on in its place of the music when time comes in before it or goes', async () => {
             const session = new HeldSession();
             session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);
@@ -429,6 +474,43 @@ describe('the arrangement following a core session', () => {
         expect(songBeingRead()).toBe(false);
     });
 
+    describe('what is written before the song is read', () => {
+        const track = (id: string) => ({ id, ref: id, name: id, clips: [{ id: `${id}-c`, trackId: id, sourceId: `${id}-m`, startTick: 0, lengthTick: 3840 }] });
+        const made = (id: string) => normalizeArrangement({ name: 'S', ppq: 960, tempoBpm: 120, tracks: [track(id)], sources: { [`${id}-m`]: { id: `${id}-m`, kind: 'midi', name: id, lengthTick: 3840, notes: [{ id: 'n0', tick: 0, durTick: 480, pitch: 60, velocity: 100 }] } } } as unknown as Arrangement);
+        const tracks = () => useArrangementStore.getState().arrangement?.tracks.map((item) => item.id);
+
+        it('stays, and is sent to an engine without a song', async () => {
+            const session = new HeldSession();
+            attach(session);
+            useArrangementStore.getState().setArrangement(made('lead'), { history: 'record' });
+            session.giveSong([]);
+            await flush();
+            expect(tracks()).toEqual(['lead']);
+            expect(session.requests[0]!.line).toContain('node lead track');
+            expect(useHistoryStore.getState().entries).toHaveLength(1);
+        });
+
+        it('stands after the tracks of the song that is read', async () => {
+            const session = new HeldSession();
+            attach(session);
+            useArrangementStore.getState().setArrangement(made('lead'), { history: 'record' });
+            session.giveSong(SONG);
+            await flush();
+            expect(tracks()).toEqual(['t', 'lead']);
+            expect(session.requests[0]!.line).not.toContain('node t track');
+        });
+
+        it('gives way to a song that uses its names', async () => {
+            const session = new HeldSession();
+            attach(session);
+            useArrangementStore.getState().setArrangement(made('t'), { history: 'record' });
+            session.giveSong(SONG);
+            await flush();
+            expect(useArrangementStore.getState().arrangement?.tracks.map((item) => item.name)).toEqual(['T']);
+            expect(session.requests).toEqual([]);
+        });
+    });
+
     it('keeps what can be undone when an engine without a song comes back, and forgets it when a document opens', async () => {
         const undoable = () => useHistoryStore.getState().entries.length;
         const did = (label: string) => useHistoryStore.getState().record([{ domain: 'core', verb: { lines: ['set out.gain 0.5'] } }], [{ domain: 'core', verb: { lines: ['unset out.gain'] } }], label, 'graph');
@@ -481,6 +563,25 @@ describe('the arrangement following a core session', () => {
         expect(session.transports.slice(2).map((t) => t.words)).toEqual(['loop off', 'loop 0 4']);
     });
 
+    it('takes back that the sound has not answered once it answers, and leaves the playhead where it was put', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const store = useArrangementStore.getState();
+        store.seek(1920);
+        // What the store says of a sound card that takes nothing for a while (`armPendingTransportTimeout`).
+        useArrangementStore.setState({ transportPending: null, pendingSeekSample: null, transportAwaitedCommand: 'seek', transportError: 'The sound has not answered yet.' });
+        // Where it was before is no answer.
+        session.emit('transport', 'clock', 'clock paused position=0 bar=1 beat=1 bpm=120 meter=4/4 loop=off count=0 map=none frame=0');
+        expect(useArrangementStore.getState()).toMatchObject({ playheadTick: 1920, transportAwaitedCommand: 'seek' });
+        session.emit('transport', 'clock', 'clock paused position=2 bar=1 beat=3 bpm=120 meter=4/4 loop=off count=0 map=none frame=0');
+        const now = useArrangementStore.getState();
+        expect(now.transportError).toBeNull();
+        expect(now.transportAwaitedCommand).toBeNull();
+        expect(now.playheadTick).toBe(1920);
+    });
+
     it('plays a song whose patch has no transport yet: it is made then, at its tempo, and is no card', async () => {
         const session = new HeldSession();
         session.patch = docFromLines(['node t audio.poly']);
@@ -505,6 +606,41 @@ describe('the arrangement following a core session', () => {
         useArrangementStore.getState().apply([{ kind: 'setTempo', tempoBpm: 95 }]);
         await flush();
         expect(session.edits.flat()).toContain('node transport ctl.transport autoplay=0 bpm=95 per_bar=4 unit=4');
+    });
+
+    it('waits for the song that is being opened before it plays: what was begun before would be lost', async () => {
+        const session = new HeldSession();
+        attach(session);
+        toggleCoreTransport(session as unknown as CoreSession);
+        await flush();
+        expect(useArrangementStore.getState()).toMatchObject({ arrangement: null, isPlaying: false });
+        session.giveSong(SONG);
+        await flush();
+        expect(useArrangementStore.getState()).toMatchObject({ isPlaying: true });
+        expect(useArrangementStore.getState().arrangement?.tracks.length).toBeGreaterThan(0);
+    });
+
+    it.each([
+        ['while it stops', () => useArrangementStore.getState().stop()],
+        ['while it plays', () => {}],
+    ])('stands still, and blames nobody, when the transport goes with the last track %s', async (_when, first) => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().play();
+        session.emit('transport', 'clock', 'clock playing position=1 bar=1 beat=2 bpm=120 meter=4/4 loop=off count=0 map=none goes=16@8 frame=0');
+        await flush();
+        expect(useArrangementStore.getState()).toMatchObject({ transportPending: null, comesNext: { toTick: 16 * 960, atTick: 8 * 960 } });
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        first();
+        const gone = parseOp('del clock')!;
+        applyOp(session.patch, gone);
+        session.emit('op', gone, 'del clock', false);
+        expect(useArrangementStore.getState()).toMatchObject({ isPlaying: false, transportPending: null, playheadTick: 0, comesNext: null });
+        vi.advanceTimersByTime(2000);
+        expect(useArrangementStore.getState().transportError).toBeNull();
     });
 
     it('does not play when stopped before the seek of a play is answered', async () => {

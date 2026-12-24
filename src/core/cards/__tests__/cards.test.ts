@@ -1,0 +1,34 @@
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { fromCards } from '..';
+import { FACES } from '../../../components/Nodes/faces';
+import kinds from '../../__tests__/fixtures/kinds';
+import { KIND_NAMES } from '../../projection';
+
+const names = (folder: string, end: string) => readdirSync(folder).filter((file) => /\..+\./.test(file) && file.endsWith(end)).map((file) => file.slice(0, -end.length)).sort();
+
+describe('what the interface knows of a kind, a file each', () => {
+    it('finds every card and every panel by its name', () => {
+        expect(Object.keys(fromCards(() => true)).sort()).toEqual(names(join(import.meta.dirname, '..'), '.ts'));
+        expect(Object.keys(FACES).sort()).toEqual(names(join(import.meta.dirname, '../../../components/Nodes/faces'), '.tsx'));
+    });
+
+    it('is about kinds that ship, and ports they have', () => {
+        const cards = fromCards((card) => card);
+        for (const [id, card] of Object.entries(cards)) {
+            const kind = kinds.find((kind) => kind.id === id);
+            expect(kind, id).toBeDefined();
+            const ins = kind!.in.map(({ name }) => name);
+            const outs = kind!.out.map(({ name }) => name);
+            for (const port of [...card.panelDials ?? [], ...card.panelInputs ?? [], ...card.folded ?? [], ...card.pictured ?? [], ...card.socketOnly ?? [], ...card.inputsWhenWired ?? [], ...(card.starts ?? []).map(([port]) => port)]) expect(ins, `${id}.${port}`).toContain(port);
+            for (const port of [...card.panelOutputs ?? [], ...card.outputsWhenWired ?? []]) expect(outs, `${id}.${port}`).toContain(port);
+        }
+    });
+
+    it('gives a panel its room, and no two kinds one name', () => {
+        expect(Object.keys(FACES).filter((id) => !(id in fromCards((card) => card.panel)))).toEqual([]);
+        const all = Object.values(KIND_NAMES);
+        expect(all.filter((name, at) => all.indexOf(name) !== at)).toEqual([]);
+    });
+});

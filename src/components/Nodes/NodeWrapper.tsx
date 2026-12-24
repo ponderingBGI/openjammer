@@ -12,7 +12,7 @@ import { makeRoomFor } from '../Canvas/cardRoom';
 import { asideOf } from '../Canvas/stepAside';
 import { useIsAgentPending } from '../../store/askStore';
 import { beginConnectionFrom, completeConnectionAt } from './connectionVerbs';
-import { faceParamsOf, fitting, landings } from './landing';
+import { dialUnder, faceParamsOf, fitting, landings } from './landing';
 import { useNodeRefusal } from './nodeControls';
 import { useBundleDrag } from '../Canvas/bundleDrag';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
@@ -49,7 +49,7 @@ import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin } from '../../engine/dynamicRegistry';
 import { Jack, NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from '../../core/nodeKeys';
-import { outputShownAtRest } from '../../core/shownOutputs';
+import { isAsideOutput, outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
 import { portWords, refWords } from '../../core/portWords';
@@ -202,7 +202,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const [ins, outs] = (['in', 'out'] as const).map((side) => {
             const kindPorts = new Map(coreKind?.[side].map((port) => [port.name, port]));
             const ports = node.ports.filter((port) => port.direction === (side === 'in' ? 'input' : 'output'));
-            return restSockets(side, ports.map(({ id }) => sidePort(id, kindPorts.get(corePortName(id)))), ends[side]);
+            return restSockets(side, ports.map(({ id }) => sidePort(id, kindPorts.get(corePortName(id)), side === 'out' && isAsideOutput(coreKind, corePortName(id)))), ends[side]);
         }) as [ReturnType<typeof restSockets>, ReturnType<typeof restSockets>];
         return {
             tucked: (portId: string) => !ins.shown.has(portId) && !outs.shown.has(portId),
@@ -348,8 +348,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const handlePortMouseUp = land;
     const handleCardMouseUp = useCallback((e: React.MouseEvent) => {
         // A socket answered for itself.
-        if (!(e.target as Element).closest('[data-port-id]')) land(undefined, e);
-    }, [land]);
+        const on = e.target as Element;
+        if (!on.closest('[data-port-id]')) land(useCanvasStore.getState().isConnecting ? dialUnder(node, on) : undefined, e);
+    }, [land, node]);
 
     // Handle port hover for connection targeting and 'A' key selection
     const handlePortMouseEnter = useCallback((portId: string) => {

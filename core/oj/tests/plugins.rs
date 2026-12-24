@@ -128,6 +128,32 @@ impl Scratch {
         said
     }
 
+    /// Leave `kind` in the index as it was made before plugins were told of
+    /// the bar and the meter, to be read anew by the next scan.
+    fn read_as_before(&self, kind: &str) {
+        let index = self.0.join("index");
+        let manifest = index.join(kind).join("kind.oj");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let since = [
+            "song_bar ",
+            "song_bar_start ",
+            "song_per_bar ",
+            "song_unit ",
+        ];
+        let old: String = (text.split_inclusive('\n'))
+            .filter(|line| {
+                !since
+                    .iter()
+                    .any(|port| line.get(4..).is_some_and(|l| l.starts_with(port)))
+            })
+            .collect();
+        assert_eq!(text.lines().count(), old.lines().count() + since.len());
+        std::fs::write(&manifest, old).unwrap();
+        let files = index.join("files");
+        let known = std::fs::read_to_string(&files).unwrap();
+        std::fs::write(&files, known.replace("ok\t", "ok\tbefore-")).unwrap();
+    }
+
     /// Render a patch and read back its samples and channels.
     fn render(&self, patch: &str, seconds: &str) -> (bool, String, Vec<f32>, usize) {
         let out = format!("{patch}.wav");
@@ -212,6 +238,10 @@ fn a_scan_makes_kinds_of_plugins_and_survives_a_file_that_crashes() {
             "in  song_playing value default=0 min=0 max=1 from=ctl.transport.playing",
             "in  song_position value default=0 unit=beats from=ctl.transport.position",
             "in  song_bpm value default=0 min=0 max=999 unit=BPM from=ctl.transport.bpm",
+            "in  song_bar value default=1 from=ctl.transport.bar_number",
+            "in  song_bar_start value default=0 unit=beats from=ctl.transport.bar_start",
+            "in  song_per_bar value default=4 min=1 max=64 from=ctl.transport.per_bar",
+            "in  song_unit value default=4 min=1 max=64 from=ctl.transport.unit",
             "in  gain value default=1 min=0 max=2",
             "out audio stream formats=2 fail=bypass",
         ]
@@ -601,7 +631,8 @@ fn a_plugin_hears_where_the_song_is_with_no_wire() {
     const SONG: &str = "clap.org.openjammer.test.song";
     let s = Scratch::new("song");
     s.scan();
-    // What it hears, as beats and tempo by frame.
+    // What it hears: the beat on the left, and on the right in turn the tempo,
+    // the bar, where that starts, and the meter.
     let heard = |name: &str, clock: &str| {
         let patch = s.write(
             name,
@@ -616,16 +647,123 @@ fn a_plugin_hears_where_the_song_is_with_no_wire() {
     for (frame, at) in plays.as_chunks::<2>().0.iter().enumerate() {
         let beat = frame as f32 * 90.0 / 60.0 / 48_000.0;
         assert!((at[0] * 100.0 - beat).abs() < 1e-4, "frame {frame}: {at:?}");
-        assert!((at[1] - 0.09).abs() < 1e-6, "frame {frame}: {at:?}");
     }
+    // What is said in the block of 64 frames that `second` is in.
+    let said = |got: &[f32], second: f32| -> Vec<f32> {
+        let block = (second * 48_000.0) as usize / 64 * 64;
+        let right = got.iter().skip(1).step_by(2).skip(block);
+        right.take(5).map(|x| (x * 1000.0).round()).collect()
+    };
+    assert_eq!(said(&plays, 0.0), [90.0, 0.0, 0.0, 4.0, 4.0]);
+    // A bar of two quarters, then one of six eighths.
+    let odd = heard(
+        "odd.oj",
+        "node clock ctl.transport map=\"tempo 0 180; meter 0 2/4; meter 2 6/8\"\n",
+    );
+    assert_eq!(said(&odd, 0.6), [180.0, 0.0, 0.0, 2.0, 4.0]);
+    assert_eq!(said(&odd, 0.7), [180.0, 1.0, 2.0, 6.0, 8.0]);
     let stands = heard("stands.oj", "node clock ctl.transport bpm=90 autoplay=0\n");
-    assert!(stands
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .all(|at| *at == [0.0, 0.09]));
+    assert!(stands.as_chunks::<2>().0.iter().all(|at| at[0] == 0.0));
+    assert_eq!(said(&stands, 0.9), [90.0, 0.0, 0.0, 4.0, 4.0]);
     // Nothing keeps time: no tempo is made up.
     assert!(heard("none.oj", "").iter().all(|x| *x == -1.0));
+    // A kind made before plugins were told of the bar hears the rest.
+    s.read_as_before(SONG);
+    let before = heard("before.oj", "node clock ctl.transport bpm=90\n");
+    assert_eq!(said(&before, 0.9), [90.0, 0.0, 0.0, 4.0, 4.0]);
+}
+
+#[test]
+fn a_plugin_that_plays_keeps_its_dials_when_a_scan_gives_its_kind_more_inputs() {
+    let s = Scratch::new("read-anew");
+    s.scan();
+    s.read_as_before(GAIN);
+    let patch = s.write(
+        "p.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN} gain=0.25\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        ),
+    );
+    let (capture, clap, addons) = (s.path("p.wav"), s.path("clap"), s.path("addons"));
+    let env = [
+        ("OJ_CLAP_DIRS", clap.as_str()),
+        ("OJ_ADDONS", addons.as_str()),
+    ];
+    let mut served = Serving::start_with(&s, &patch, &["--capture", &capture], &env);
+    let listener = Listener::join(&patch);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    served.tell(&["addon", "add", "clap"]);
+    std::thread::sleep(Duration::from_millis(300));
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(heard.iter().any(|l| l.contains(" probed=1 ")), "{heard:#?}");
+    std::thread::sleep(Duration::from_millis(500));
+    served.stop();
+    let (samples, _) = read_wav(Path::new(&capture));
+    // The sine is at 0.5: what is heard last is a quarter of that.
+    let last = samples[samples.len() - 9_600..].iter();
+    let level = last.fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!((level - 0.125).abs() < 0.002, "{level}");
+}
+
+#[test]
+fn the_notes_a_plugin_makes_play_an_instrument() {
+    const CHORD: &str = "clap.org.openjammer.test.chord";
+    let s = Scratch::new("chord");
+    s.scan();
+    let manifest = std::fs::read_to_string(s.0.join("index").join(CHORD).join("kind.oj")).unwrap();
+    assert!(manifest.contains("in  notes event note\n"), "{manifest}");
+    assert!(manifest.ends_with("out notes event note\n"), "{manifest}");
+    assert!(!manifest.contains("audio"), "{manifest}");
+    // One with a sound of its own gives both.
+    let synth = s.0.join("index/clap.org.openjammer.test.miditone/kind.oj");
+    let synth = std::fs::read_to_string(synth).unwrap();
+    assert!(synth.contains("out audio stream"), "{synth}");
+    assert!(synth.ends_with("out notes event note\n"), "{synth}");
+    // One key of what comes out of `lines`, whose last node is `c`.
+    let heard = |name: &str, lines: &str, key: u32| {
+        let patch = s.write(
+            name,
+            &format!(
+                "node beat ctl.pulse rate=4\n\
+                 node seq note.steps s1=60 s2=-1 length=2 velocity=0.8\n\
+                 {lines}\nnode r note.range low={key} high={key}\n\
+                 node tone audio.poly\nnode out audio.out\n\
+                 wire beat.tick -> seq.step\nwire seq.notes -> c.notes\n\
+                 wire c.notes -> r.notes\nwire r.notes -> tone.notes\n\
+                 wire tone.audio -> out.audio\n"
+            ),
+        );
+        let (ok, said, got, _) = s.render(&patch, "2");
+        // A render says so when a plugin stopped.
+        assert_eq!(ok, !lines.contains("after="), "{said}");
+        got
+    };
+    let level = |part: &[f32]| part.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    // The key itself and the third are to the sample what a kind of our own
+    // makes of them; the fifth came as MIDI 1.0, whose velocity is coarser.
+    for (up, off) in [(0, 0.0), (4, 0.0), (7, 0.01)] {
+        let plugin = heard("chord.oj", &format!("node c {CHORD}"), 60 + up);
+        let own = heard(
+            "own.oj",
+            &format!("node c note.range transpose={up}"),
+            60 + up,
+        );
+        assert!(level(&own) > 0.05);
+        assert_eq!(plugin.len(), own.len());
+        let apart = plugin.iter().zip(&own).map(|(a, b)| (a - b).abs());
+        assert!(apart.fold(0.0, f32::max) <= off, "{up} half steps up");
+    }
+    // Its plugin stops in the middle of the first chord: what it made ends,
+    // and what is played goes on without it.
+    let stops = format!("node c {CHORD} after=20");
+    let third = heard("third.oj", &stops, 64);
+    let (before, after) = third.split_at(third.len() / 2);
+    assert!(level(before) > 0.05);
+    assert!(level(after) < 1e-3, "a note hangs: {}", level(after));
+    let key = heard("key.oj", &stops, 60);
+    assert!(level(&key[key.len() / 2..]) > 0.05, "silent without it");
 }
 
 #[test]
@@ -1906,6 +2044,51 @@ fn a_served_plugin_plays_stops_when_its_host_is_killed_and_restarts() {
 }
 
 #[test]
+fn the_plugins_of_the_next_patch_are_open_before_it_plays_and_stay() {
+    let s = Scratch::new("next");
+    s.scan();
+    let song = |name: &str, gain: &str| {
+        s.write(
+            name,
+            &format!(
+                "node osc audio.sine freq=440\nnode g {GAIN} gain={gain}\nnode out audio.out\n\
+                 wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+            ),
+        )
+    };
+    let (first, second) = (song("a.oj", "0.2"), song("b.oj", "0.7"));
+    let capture = s.path("set.wav");
+    let mut served = Serving::start(&s, &first, &["--capture", &capture]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let said = served.tell(&[&format!("next \"{second}\"")]);
+    assert!(said.contains("next opens"), "{said}");
+    served.wait_for("next", "next ready", Duration::from_secs(30));
+    served.tell(&["next go"]);
+    served.patch = second;
+    // Its host lives on after the first patch and its own have ended.
+    let ended = Instant::now();
+    while Path::new(&format!("{first}.sock")).exists() {
+        assert!(ended.elapsed().as_secs() < 30, "the first patch rings on");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("running"), "{said}");
+    served.stop();
+    let (heard, channels) = read_wav(Path::new(&capture));
+    let peak = |sound: &[f32]| sound.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    // Never silent from the first sound on, and never the sine as it is
+    // without its plugin, which would be a block the plugin was not there for.
+    let from = heard.iter().position(|x| x.abs() > 0.05).unwrap();
+    let blocks = heard[from..].chunks_exact(480 * channels);
+    let loud: Vec<f32> = blocks.map(peak).collect();
+    let loud = &loud[..loud.len() - 10];
+    assert!(loud.iter().all(|peak| *peak > 0.08), "{loud:?}");
+    let last = loud[loud.len() - 1];
+    assert!((last - 0.35).abs() < 0.01, "{last}");
+}
+
+#[test]
 fn an_unconfined_host_says_so_whatever_its_engine_was_told() {
     let s = Scratch::new("said-confined");
     s.scan();
@@ -2277,6 +2460,32 @@ fn a_change_made_in_a_plugin_editor_comes_back_as_one_undoable_edit() {
     assert!(said.contains("editor g closed"), "{said}");
     let said = served.tell(&["plugins"]);
     assert!(said.contains("editor=closed"), "{said}");
+}
+
+#[test]
+fn a_change_made_in_a_plugin_editor_counts_while_something_moves_the_dial() {
+    let s = Scratch::new("editor-moved");
+    s.scan();
+    let mut patch = std::fs::read_to_string(gain_patch(&s, "plain.oj", false)).unwrap();
+    patch.push_str("node still ctl.scale high=0\nnode sway ctl.sway\nwire still.value -> sway.by\nwire sway.move -> g.gain\n");
+    let patch = s.write("moved.oj", &patch);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    let heard = listener.until("edited g ", Duration::from_secs(10));
+    assert_eq!(heard.last().unwrap(), "edited g set g.gain 0.5");
+    // With what says where the dial is, the change is not one: it comes back.
+    served.tell(&["wire", "still.value", "->", "sway.at"]);
+    served.tell(&["editor-close", "g"]);
+    listener.during(Duration::from_millis(300));
+    served.tell(&["editor-open", "g"]);
+    let heard = listener.during(Duration::from_millis(1500));
+    assert!(
+        heard.iter().all(|l| !l.contains("set g.gain")),
+        "{heard:#?}"
+    );
 }
 
 #[test]
@@ -3033,7 +3242,7 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     );
     assert!(heard.iter().any(|l| l.starts_with(&left_out)), "{heard:#?}");
     assert!(
-        heard.contains(&"scanned kinds=10 probed=2 known=0 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=11 probed=2 known=0 left-out=1".to_string()),
         "{heard:#?}"
     );
     // The patch runs on the kinds the scan made, with their features.
@@ -3050,20 +3259,20 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     served.tell(&["scan"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=10 probed=0 known=2 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=11 probed=0 known=2 left-out=1".to_string()),
         "{heard:#?}"
     );
     let file = named.display().to_string();
     served.tell(&["scan", "retry", &file]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=10 probed=1 known=1 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=11 probed=1 known=1 left-out=1".to_string()),
         "{heard:#?}"
     );
     served.tell(&["scan", "retry", "all"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=10 probed=1 known=1 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=11 probed=1 known=1 left-out=1".to_string()),
         "{heard:#?}"
     );
     // A file that is fixed comes back on a retry.
@@ -3093,9 +3302,59 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     served.tell(&["scan"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=10 probed=0 known=2 left-out=0".to_string()),
+        heard.contains(&"scanned kinds=11 probed=0 known=2 left-out=0".to_string()),
         "{heard:#?}"
     );
+}
+
+#[test]
+fn a_plugin_that_is_waited_for_is_there_before_the_scan_ends() {
+    let s = Scratch::new("served-scan-first");
+    // Two files with one plugin: which of them wins stays as it is.
+    let wanted = s.0.join("clap/z last.clap");
+    std::fs::copy(&built().1, &wanted).unwrap();
+    let wanted = wanted.canonicalize().unwrap().display().to_string();
+    // The other one, by a name that is not the one the scan has for it.
+    let other = format!("{}/../clap/oj-test.clap", s.path("clap"));
+    let clap = s.path("clap");
+    let addons = s.path("addons");
+    // Its name is known without loading it.
+    let (ok, files) = s.oj(&["plugins", "files", "--json", "--dir", &clap]);
+    let named = format!("[\"clap\",{}]", oj_core::json::quote(&wanted));
+    assert!(ok && files.contains(&named), "{files}");
+    let patch = s.write("p.oj", "node out audio.out\n");
+    let envs = [("OJ_CLAP_DIRS", &*clap), ("OJ_ADDONS", &*addons)];
+    let served = Serving::start_with(&s, &patch, &[], &envs);
+    let listener = Listener::join(&patch);
+    served.tell(&["addon", "add", "clap"]);
+    for probed in [2, 0] {
+        let [first, second] =
+            [&wanted, &other].map(|file| oj_core::Const::Text(file.clone()).to_string());
+        served.tell(&["scan", "first", &first, &second]);
+        for file in [first, second] {
+            let heard = listener.until("found ", Duration::from_secs(60));
+            let found = heard.last().unwrap();
+            assert!(
+                found.starts_with(&format!("found {file} "))
+                    && found.split(' ').any(|kind| kind == GAIN),
+                "{found}"
+            );
+        }
+        let heard = listener.until("scanned ", Duration::from_secs(60));
+        assert_eq!(
+            heard.last().unwrap(),
+            &format!(
+                "scanned kinds=11 probed={probed} known={} left-out=0",
+                2 - probed
+            )
+        );
+    }
+    let added = served.tell(&["node", "g", GAIN]);
+    assert!(added.trim_end().ends_with("ok"), "{added}");
+    // One that is not there is not waited for.
+    served.tell(&["scan", "first", "\"/not/there.clap\""]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(heard.iter().all(|l| !l.starts_with("found ")), "{heard:#?}");
 }
 
 #[test]

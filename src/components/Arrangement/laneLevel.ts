@@ -61,6 +61,16 @@ export function setLevel(trackId: string, db: number): void {
     useArrangementStore.getState().apply(levelled(together(trackId), trackId, db));
 }
 
+/** Turn `trackId`, and no other, up by so much: one step of undo. */
+export function turnUp(trackId: string, by: number): void {
+    const { arrangement, apply } = useArrangementStore.getState();
+    const ref = inSong(trackId);
+    const from = (ref ? valueInSong(ref) : undefined) ?? arrangement?.tracks.find((track) => idOf(track) === trackId)?.gainDb ?? 0;
+    const gainDb = Math.max(TRACK_GAIN_MIN_DB, Math.min(TRACK_GAIN_MAX_DB, from + by));
+    if (ref) turnInSong(ref, gainDb);
+    else apply({ kind: 'setTrackGain', trackId, gainDb });
+}
+
 /** The lid of `trackId` in a hand, on a head of `width` px: one step of undo however far it goes. */
 export function holdLevel(trackId: string, width: number, fromX: number): { move: (event: PointerEvent) => void; end: (kept: boolean) => void } {
     const { beginGesture, previewGesture, commitGesture, abortGesture } = useArrangementStore.getState();

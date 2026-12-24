@@ -69,6 +69,9 @@ test('the sound that comes out of a group is in its cable, outside and inside', 
     const signal = () => page.locator('.oj-cable-group').filter({ has: page.locator('.oj-cable--audio') }).first()
         .evaluate((cable) => Number(getComputedStyle(cable).getPropertyValue('--oj-cable-signal')) || 0);
     await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
+    // The group's card is lower than the canvas is high: its window comes out from under the timeline.
+    await page.mouse.move(640, 60);
+    await page.mouse.wheel(0, 500);
     await card(page, 'g').locator('.porthole').click();
     await expect(card(page, 'g/synth')).toBeVisible();
     await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
@@ -181,12 +184,32 @@ test('a cable pulled out and let go on paper is out, and a miss takes nothing ou
     await expect(notes).toHaveCount(1);
 });
 
+test('a cable to a card right under its own goes around in a loop, behind neither of them', async ({ page }) => {
+    await open(page);
+    for (const place of ['synth place x=440 y=0', 'out place x=440 y=260']) expect(await ask(page, `layout node ${place}`)).toMatchObject({ ok: true });
+    /** How much of it lies behind a card, but for the little from each socket to the side of its card. */
+    const hidden = () => sound(page).evaluate((path) => {
+        const line = path as SVGPathElement;
+        const long = line.getTotalLength();
+        const cards = [...document.querySelectorAll('.oj-node')].map((node) => node.getBoundingClientRect());
+        return Array.from({ length: 200 }, (_, i) => 30 + ((long - 60) * i) / 199).filter((at) => {
+            const { x, y } = line.getPointAtLength(at).matrixTransform(line.getScreenCTM()!);
+            return cards.some((card) => x > card.left && x < card.right && y > card.top && y < card.bottom);
+        }).length;
+    });
+    await expect.poll(hidden).toBe(0);
+    expect(await sound(page).evaluate((path) => (path as SVGPathElement).getTotalLength()), 'out and back again').toBeGreaterThan(400);
+});
+
 test('two cables in one socket lie side by side, and the one that is taken comes out alone', async ({ page }) => {
     // It waits for the cables to hang still five times, and a browser in CI draws slowly.
     test.setTimeout(90_000);
+    await page.setViewportSize({ width: 2000, height: 1000 });
     await open(page);
     const sounds = page.locator('.oj-cable.oj-cable--audio:not(.is-temp)');
-    for (const line of ['node second audio.poly', 'node mix audio.mix', 'unwire out.audio', 'wire synth.audio -> mix.a', 'wire second.audio -> mix.b', 'wire mix.audio -> out.audio']) expect(await ask(page, line), line).toMatchObject({ ok: true });
+    // A card stands before the speakers: both cables go around it, side by side below it.
+    const places = ['keys place x=-440 y=0', 'synth place x=-80 y=0', 'second place x=-80 y=240', 'wall place x=520 y=-100', 'out place x=1120 y=-60'].map((place) => `layout node ${place}`);
+    for (const line of ['node second audio.poly', 'node wall audio.gain', ...places, 'node mix audio.mix', 'unwire out.audio', 'wire synth.audio -> mix.a', 'wire second.audio -> mix.b', 'wire mix.audio -> out.audio']) expect(await ask(page, line), line).toMatchObject({ ok: true });
     await expect(sounds).toHaveCount(2);
     /** Where each cable ends, in canvas points, from the top. */
     const ends = () => sounds.evaluateAll((all) => all.map((path) => path.getAttribute('d')!.trim().split(/[ ,]+/).slice(-2).map(Number)).sort((a, b) => a[1]! - b[1]!));
@@ -216,12 +239,30 @@ test('two cables in one socket lie side by side, and the one that is taken comes
     await pull(await on('mix.a', 60), [10, 30]);
     expect(await wires(page)).toEqual(all);
 
-    // Beside the card they lie over each other. The one that is pointed at comes, and the other
+    /** A point where both cables are under the pointer, nearer to the line of this one. */
+    const over = async (id: string, other: string) => {
+        await on(id, 0);
+        return page.evaluate(([id, other]) => {
+            const [mine, its] = [id, other].map((key) => {
+                const path = document.querySelector<SVGPathElement>(`[data-cable="${key}"] .oj-cable__hit`)!;
+                return Array.from({ length: Math.floor(path.getTotalLength() / 4) }, (_, i) => path.getPointAtLength(i * 4).matrixTransform(path.getScreenCTM()!));
+            });
+            for (const a of mine!) {
+                const b = its!.find((point) => Math.abs(point.x - a.x) < 3 && Math.abs(point.y - a.y) < 9);
+                // On a whole pixel: that is all a mouse event says.
+                const at = b && { x: Math.round(a.x), y: Math.round(a.y + (b.y - a.y) * 0.2) };
+                const under = at ? document.elementsFromPoint(at.x, at.y) : [];
+                if (under[0]?.matches('.oj-cable__hit') && under.filter((one) => one.matches('.oj-cable__hit')).length === 2) return at;
+            }
+            return undefined;
+        }, [id, other]);
+    };
+
+    // In the gap they lie over each other. The one that is pointed at comes, and the other
     // goes on into the speakers by itself, in the middle of the socket.
-    for (const [id, left] of [['mix.a', 'second.audio -> out.audio'], ['mix.b', 'synth.audio -> out.audio']] as const) {
-        const at = await on(id, 30);
-        const under = await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y).filter((one) => one.matches('.oj-cable__hit')).length, at);
-        expect(under, 'both cables are under the pointer').toBe(2);
+    for (const [id, other, left] of [['mix.a', 'mix.b', 'second.audio -> out.audio'], ['mix.b', 'mix.a', 'synth.audio -> out.audio']] as const) {
+        const at = (await over(id, other))!;
+        expect(at, 'a point that both cables are under').toBeDefined();
         await pull(at, [-20, 130]);
         await expect(sounds).toHaveCount(1);
         await expect.poll(async () => (await wires(page)).filter((wire) => wire.endsWith('-> out.audio') || wire.startsWith('mix.'))).toEqual([left]);

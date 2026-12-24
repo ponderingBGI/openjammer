@@ -5,15 +5,19 @@ import { buildMenuCtx, buildPaletteCtx } from '../../../store/actionContext';
 import { _resetForTests, register, registerAll } from '../../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
-import { projectCommands } from '../useCommandSources';
-import { songCommands, trackCommands } from '../songCommands';
+import { buildAppCommands, projectCommands } from '../useCommandSources';
+import { useInk } from '../../../song/ink';
+import { sectionCommands, songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
+import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
+import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
+import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
-const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
+const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; goodFor?: Record<string, number>; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
 const fitting = (words: string) => fittingCommands(words, buildPaletteCtx()).map(({ action, named }) => [action.title, named]);
 
 beforeEach(() => {
@@ -22,6 +26,7 @@ beforeEach(() => {
     run.mockClear();
     useArrangementStore.setState(useArrangementStore.getInitialState(), true);
     useEditingContextStore.setState(useEditingContextStore.getInitialState(), true);
+    useTrackLaneViewStore.setState(useTrackLaneViewStore.getInitialState(), true);
     add('reverb', 'Add Reverb', { keywords: ['room'] });
     add('recorder', 'Add Recorder');
     add('undo', 'Undo');
@@ -66,6 +71,36 @@ describe('the commands that fit', () => {
         expect(fitting('reverence')).toEqual([['Add Reverence', true]]);
     });
 
+    it('are found by several words together, in any order and spelling', () => {
+        add('dexed', 'Add Dexed', { keywords: ['Digital Suburban', 'fm', 'synth'] });
+        add('crush', 'Add Crusher', { keywords: ['lo-fi', 'pipe-organ'] });
+        for (const words of ['fm synth', 'synth fm', 'dexed fm', 'FM  Syn']) expect(fitting(words), words).toEqual([['Add Dexed', false]]);
+        for (const words of ['lofi', 'lo fi', 'Lo-Fi', 'organ']) expect(fitting(words), words).toEqual([['Add Crusher', false]]);
+        // Every word has to be one of its own: a sentence is still an ask.
+        for (const words of ['a warm fm synth', 'fm drums']) expect(fitting(words), words).toEqual([]);
+    });
+
+    it('that would be fetched first begin with the best for what is said', () => {
+        const away = (name: string, keywords: string[], goodFor?: Record<string, number>) => register({ id: name, title: `Add ${name}`, group: 'Somebody', targets: ['global'], run, away: true, keywords, goodFor });
+        away('Tape Toy', ['tape']);
+        away('Echo Box', ['tape echo', 'eq'], { 'tape echo': 0 });
+        away('Old Reel', ['tape'], { tape: 10 });
+        away('Late Reel', ['tape'], { tape: 11 });
+        expect(fitting('tape').map(([title]) => title)).toEqual(['Add Old Reel', 'Add Late Reel', 'Add Echo Box']);
+        expect(fitting('tape e').map(([title]) => title)).toEqual(['Add Echo Box']);
+        // Its whole name still means it, and two letters are enough where they are the word.
+        expect(fitting('tape toy')).toEqual([['Add Tape Toy', true]]);
+        expect(fitting('eq')).toEqual([['Add Echo Box', false]]);
+        expect(fitting('ta')).toEqual([]);
+    });
+
+    it('begin with the best of the plugins that are here too, and what the app has by that name before them', () => {
+        add('tape', 'Add Tape');
+        add('toy', 'Add Toy', { keywords: ['tape'], plays: true });
+        add('reel', 'Add Old Reel', { keywords: ['tape'], goodFor: { tape: 10 } });
+        expect(fitting('tape').map(([title]) => title)).toEqual(['Add Tape', 'Add Old Reel', 'Add Toy']);
+    });
+
     it('are the other projects and the examples too, by name', () => {
         const open = vi.fn();
         registerAll(projectCommands([{ id: '1', name: 'Late Train', open }], [{ id: 'loop-station', name: 'Loop station', open: run }]));
@@ -85,6 +120,9 @@ describe('the commands that fit', () => {
         expect(fitting('stop')).toEqual([['Stop all sound', true]]);
         expect(fitting('panic')).toEqual([['Stop all sound', true]]);
         expect(fitting('record')[0]).toEqual(['Record', true]);
+        // With no song yet, one begins under the marker.
+        commandNamed('marker', ctx)!.run(ctx);
+        expect(useArrangementStore.getState().arrangement!.locations).toMatchObject([{ name: 'Marker 1', kind: 'mark', startTick: 0 }]);
         // Said out loud, by another name for it too, and only in full.
         expect(commandNamed('Import.', ctx)?.title).toBe('Open file…');
         expect(commandNamed('Imp', ctx)).toBeUndefined();
@@ -95,6 +133,55 @@ describe('the commands that fit', () => {
         // No tempo there is, and an ask.
         expect(commandNamed('tempo 900', ctx)).toBeUndefined();
         expect(fitting('90 bpm house beat')).toEqual([]);
+        // The place in the song, by its bar.
+        const at = () => useArrangementStore.getState().playheadTick;
+        for (const [words, tick] of [['bar 9', 8 * 3840], ['next bar', 9 * 3840], ['Go to bar 3.', 2 * 3840], ['previous bar', 3840]] as const) {
+            commandNamed(words, ctx)!.run(ctx);
+            expect(at(), words).toBe(tick);
+        }
+        // By the song's own, and never out of what can be said.
+        told.mockClear();
+        for (const words of ['half time', 'double time']) commandNamed(words, ctx)!.run(ctx);
+        expect(told.mock.calls).toEqual([[60], [240]]);
+        useArrangementStore.getState().apply({ kind: 'setTempo', tempoBpm: 170 });
+        expect(commandNamed('double time', ctx)).toBeUndefined();
+    });
+
+    it('loop when it is said, and only the word for it ends the loop', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        useInk.setState({ phrases: [], looked: {} });
+        useArrangementStore.getState().setArrangement(null);
+        // With no song and nothing played there is nothing to loop: it is an ask.
+        expect(commandNamed('loop this', ctx)).toBeUndefined();
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        useArrangementStore.setState({ loopEnabled: false });
+        const on = () => useArrangementStore.getState().loopEnabled;
+        for (const words of ['loop this', 'loop']) {
+            commandNamed(words, ctx)!.run(ctx);
+            expect(on(), words).toBe(true);
+        }
+        commandNamed('stop looping', ctx)!.run(ctx);
+        expect(on()).toBe(false);
+        expect(commandNamed('loop off', ctx)).toBeUndefined();
+    });
+
+    it('let a chosen sound come in and go out, for a bar or half of a shorter one', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        const song = structuredClone(SONG);
+        song.sources!.rain = { id: 'rain', kind: 'audio', name: 'Rain', assetId: 'a', frames: 960_000, sampleRate: 48_000, channels: 2 };
+        song.tracks.push({ ref: 'rain', id: 'rain', name: 'Rain', clips: [{ id: 'long', sourceId: 'rain', startTick: 0, sourceStart: 0, lengthTick: 38_400 }, { id: 'short', sourceId: 'rain', startTick: 38_400, sourceStart: 0, lengthTick: 960 }] });
+        useArrangementStore.getState().setArrangement(song);
+        const { setSelection } = useEditingContextStore.getState();
+        // Notes do not fade.
+        setSelection('arrangement', { clipIds: ['line-1'] });
+        expect(commandNamed('fade out', ctx)).toBeUndefined();
+        setSelection('arrangement', { clipIds: ['line-1', 'long', 'short'] });
+        for (const words of ['fade out', 'fade in']) commandNamed(words, ctx)!.run(ctx);
+        const { tracks } = useArrangementStore.getState().arrangement!;
+        expect(tracks.at(-1)!.clips.map(({ fadeIn, fadeOut }) => [fadeIn?.lengthTick, fadeOut?.lengthTick])).toEqual([[3840, 3840], [480, 480]]);
+        expect(tracks[0]!.clips[0]!.fadeOut).toBeUndefined();
     });
 
     it('set the meter, whichever it is', () => {
@@ -107,6 +194,22 @@ describe('the commands that fit', () => {
             expect(useArrangementStore.getState().arrangement!.timeSignature).toEqual(meter);
         }
         expect(commandNamed('0/4', ctx)).toBeUndefined();
+    });
+
+    it('go back to the start of the song, and turn the click on or off, by either word', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        expect(commandNamed('from the top', ctx)).toBeUndefined();
+        const { getState } = useArrangementStore;
+        getState().setArrangement(structuredClone(SONG));
+        getState().seek(1920);
+        for (const words of ['rewind', 'go to the start']) expect(commandNamed(words, ctx)?.title).toBe('Go to the start');
+        commandNamed('rewind', ctx)!.run(ctx);
+        expect(getState().playheadTick).toBe(0);
+        for (const words of ['from the top', 'start over', 'play from the start']) expect(commandNamed(words, ctx)?.title).toBe('Play from the start');
+        expect(commandNamed('metronome off', ctx)).toBeUndefined();
+        for (const words of ['metronome on', 'click off', 'metronome', 'metronome']) commandNamed(words, ctx)!.run(ctx);
+        expect(getState().clickEnabled).toBe(false);
     });
 
     it('silence a track, or play it alone, by its name', () => {
@@ -123,20 +226,112 @@ describe('the commands that fit', () => {
         expect(tracks()[1]!.mute).toBeUndefined();
     });
 
+    it('go to a part of the song by its name, with its number or without', () => {
+        const { getState } = useArrangementStore;
+        const part = (name: string, startTick: number) => ({ id: name, name, kind: 'section' as const, startTick });
+        getState().setArrangement({ ...structuredClone(SONG), locations: [part('Verse', 0), part('Chorus 1', 3840), part('Bridge', 7680), part('Chorus 2', 11520)] });
+        registerAll(sectionCommands(getState().arrangement!.locations));
+        const ctx = buildPaletteCtx();
+        const went = (words: string) => { commandNamed(words, ctx)!.run(ctx); return getState().currentTick(); };
+        expect(['Go to the chorus.', 'back to the verse', 'chorus 2', 'chorus'].map(went)).toEqual([3840, 0, 11520, 3840]);
+        // Nothing plays yet, so there is no "now".
+        expect(fitting('chorus now').some(([, whole]) => whole)).toBe(false);
+    });
+
+    it('turn a track up or down, and take it away, by its name', () => {
+        const { getState } = useArrangementStore;
+        getState().setArrangement(structuredClone(SONG));
+        registerAll(trackCommands(getState().arrangement!.tracks));
+        const ctx = buildPaletteCtx();
+        // Chosen together or not, the one that is named is meant.
+        useEditingContextStore.getState().setSelection('arrangement', { trackIds: ['bass', 'drums'] });
+        for (const words of ['turn up the drums', 'drums louder', 'louder drums', 'turn down bass']) commandNamed(words, ctx)!.run(ctx);
+        expect(getState().arrangement!.tracks.map(({ gainDb }) => gainDb)).toEqual([-3, 9]);
+        commandNamed('delete track drums', ctx)!.run(ctx);
+        expect(getState().arrangement!.tracks.map(({ name }) => name)).toEqual(['Bass']);
+    });
+
     it('do to the chosen clips or notes what their tools do', () => {
         registerAll(songCommands());
         useArrangementStore.getState().setArrangement(structuredClone(SONG));
         const { setSelection } = useEditingContextStore.getState();
         const line = () => useArrangementStore.getState().arrangement!.sources!.line as { notes: Array<{ tick: number }> };
-        expect(fitting('quantize')).toEqual([]);
+        expect(fitting('quantize')).toEqual([['Quantize', true]]);
         line().notes[1]!.tick = 1930;
         // Both clips play these notes: they are moved once.
         setSelection('arrangement', { clipIds: ['line-1', 'line-2'] });
         expect(fitting('delete')).toEqual([['Remove clip', true]]);
         fittingCommands('quantize', buildPaletteCtx())[0]!.action.run(buildPaletteCtx());
         expect(line().notes.map(({ tick }) => tick)).toEqual([0, 1920, 3840]);
+        // Named with what it is done to, by any of its names.
+        for (const words of ['cut clip', 'delete clip']) expect(commandNamed(words, buildPaletteCtx())).toBeDefined();
+        // Both play the same notes here as well: they go up once.
+        const pitches = () => (line() as unknown as { notes: Array<{ pitch: number }> }).notes.map(({ pitch }) => pitch);
+        const before = pitches();
+        expect(fitting('transpose').map(([title]) => title)).toEqual(['Semitone up', 'Semitone down', 'Octave up', 'Octave down']);
+        commandNamed('octave up', buildPaletteCtx())!.run(buildPaletteCtx());
+        expect(pitches()).toEqual(before.map((pitch) => pitch + 12));
+        // Another key of a kit is another drum: it stays as it is.
+        setSelection('arrangement', { clipIds: ['beat-1'] });
+        expect(fitting('transpose')).toEqual([]);
         setSelection('arrangement', { noteIds: ['c'] });
         expect(fitting('duplicate')).toEqual([['Duplicate notes', true]]);
+        useTrackLaneViewStore.getState().enterClip('bass', 'line-1');
+        commandNamed('down an octave', buildPaletteCtx())!.run(buildPaletteCtx());
+        expect(pitches().filter((pitch, i) => pitch === before[i]!)).toHaveLength(1);
+    });
+
+    it('play the notes of the song as a hand does: near their places, none before its clip, in one step', () => {
+        registerAll(songCommands());
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const notes = () => (useArrangementStore.getState().arrangement!.sources!.line as unknown as { notes: Array<{ tick: number; vel?: number }> }).notes;
+        const [before, steps] = [notes(), useHistoryStore.getState().entries.length];
+        commandNamed('humanize', buildPaletteCtx())!.run(buildPaletteCtx());
+        const off = notes().map(({ tick }, i) => tick - before[i]!.tick);
+        expect(notes()).not.toEqual(before);
+        // 15 ms at 120 beats a minute, of 960 ticks each.
+        expect(Math.max(...off.map(Math.abs))).toBeLessThanOrEqual((0.03 * SONG.ppq!));
+        expect(Math.min(...notes().map(({ tick }) => tick))).toBeGreaterThanOrEqual(0);
+        expect(useHistoryStore.getState().entries).toHaveLength(steps + 1);
+    });
+
+    it('make the notes of the song swing, and leave them there when asked twice', () => {
+        registerAll(songCommands());
+        const song = structuredClone(SONG);
+        const at = song.ppq! / 2;
+        const { notes } = song.sources!.line as unknown as { notes: Array<{ tick: number }> };
+        notes.forEach((note, i) => { note.tick = i * at; });
+        const { getState } = useArrangementStore;
+        getState().setArrangement(song);
+        const places = () => (getState().arrangement!.sources!.line as unknown as { notes: Array<{ tick: number }> }).notes.map(({ tick }) => tick);
+        const say = (words: string) => commandNamed(words, buildPaletteCtx())!.run(buildPaletteCtx());
+        say('swing');
+        expect(places()).toEqual([0, at * 4 / 3, at * 2]);
+        say('shuffle');
+        expect(places()).toEqual([0, at * 4 / 3, at * 2]);
+    });
+
+    it('mean the whole song where nothing is chosen, and the clip one is inside of', () => {
+        registerAll(songCommands());
+        const song = structuredClone(SONG);
+        song.sources!.other = { ...structuredClone(song.sources!.line!), id: 'other' };
+        song.tracks[0]!.clips[1]!.sourceId = 'other';
+        const { getState } = useArrangementStore;
+        getState().setArrangement(song);
+        const firsts = () => ['line', 'other', 'beat'].map((id) => (getState().arrangement!.sources![id] as { notes: Array<{ pitch: number }> }).notes[0]!.pitch);
+        const transpose = (words: string) => commandNamed(words, buildPaletteCtx())!.run(buildPaletteCtx());
+        transpose('semitone up');
+        expect(firsts()).toEqual([49, 49, 36]);
+        useTrackLaneViewStore.getState().enterClip('bass', 'line-1');
+        transpose('octave down');
+        expect(firsts()).toEqual([37, 49, 36]);
+        useTrackLaneViewStore.getState().leaveClip();
+        // A recording has a key of its own and would stay in it.
+        const sung = structuredClone(getState().arrangement!);
+        sung.sources!.voice = { id: 'voice', kind: 'audio', name: 'Voice', assetId: 'a', frames: 960_000, sampleRate: 48_000, channels: 2 };
+        sung.tracks[1]!.clips[0]!.sourceId = 'voice';
+        getState().setArrangement(sung);
+        expect(fitting('transpose')).toEqual([]);
     });
 
     it('are meant with the words that only point at something, too, once the rest is a whole name', () => {
@@ -161,7 +356,8 @@ describe('the commands that fit', () => {
     it('are not named by an add-on that would be taken out', () => {
         add('out', 'Take out ComfyUI', { keywords: ['comfyui'] });
         expect(fitting('comfyui')).toEqual([['Take out ComfyUI', false]]);
-        expect(fitting('take out')).toEqual([['Take out ComfyUI', true]]);
+        for (const words of ['take', 'take out']) expect(fitting(words), words).toEqual([]);
+        expect(fitting('take out com')).toEqual([['Take out ComfyUI', true]]);
     });
 
     it('are what can be added first, and what the app does after it', () => {
@@ -213,5 +409,47 @@ describe('the commands that fit', () => {
         const said = (words: string) => commandNamed(words, buildPaletteCtx())?.title;
         expect(['Undo.', 'undo', 'Add reverb!', 'Reverb'].map(said)).toEqual(['Undo', 'Undo', 'Add Reverb', 'Add Reverb']);
         expect(['Rev', 'Undo the reverb.', 'Room.', ''].map(said)).toEqual([undefined, undefined, undefined, undefined]);
+    });
+});
+
+describe('a name with one slip of the finger', () => {
+    it('still finds it, with a letter too many, too few or wrong, or two the wrong way round', () => {
+        for (const words of ['revreb', 'reverbb', 'revrb', 'reverv', 'the revreb']) expect([words, fitting(words)]).toEqual([words, [['Add Reverb', true]]]);
+        add('epiano', 'Add Electric piano');
+        expect(fitting('electric paino')).toEqual([['Add Electric piano', true]]);
+    });
+
+    it('is not seen in a short word, behind another first letter, in a sentence, or in what fits already', () => {
+        add('cello', 'Add Cello');
+        add('gain', 'Add Gain');
+        for (const words of ['hello', 'gian', 'make the revreb longer', 'rvreeb']) expect([words, fitting(words)]).toEqual([words, []]);
+        expect(fitting('recorde')).toEqual([['Add Recorder', true]]);
+    });
+});
+
+describe('the parts of the app, by the names people have for them', () => {
+    const meant = (words: string) => commandNamed(words, buildPaletteCtx())?.title;
+    const pick = (words: string) => pickCommand(commandNamed(words, buildPaletteCtx())!, buildPaletteCtx(), words);
+    beforeEach(() => { registerAll(buildAppCommands()); });
+
+    it('the library is where the sounds are', () => {
+        for (const words of ['library', 'sounds', 'samples', 'my sounds', 'browser']) expect([words, meant(words)]).toEqual([words, 'Library']);
+        useCoreLibraryPanel.setState({ open: false });
+        pick('library');
+        expect(useCoreLibraryPanel.getState().open).toBe(true);
+    });
+
+    it('a keyboard is the card to play on, not the page of its shortcuts', () => {
+        add('keys', 'Add Keys', { aka: ['keyboard'] });
+        expect(meant('keyboard')).toBe('Add Keys');
+    });
+
+    it('a page of the settings opens on that page', () => {
+        const pages: unknown[] = [];
+        const heard = (event: Event) => pages.push((event as CustomEvent).detail);
+        window.addEventListener('openjammer:toggle-settings', heard);
+        for (const words of ['settings', 'audio settings', 'keyboard shortcuts', 'updates']) pick(words);
+        window.removeEventListener('openjammer:toggle-settings', heard);
+        expect(pages).toEqual(['appearance', 'audio', 'keybindings', 'updates']);
     });
 });

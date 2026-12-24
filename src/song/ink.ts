@@ -48,7 +48,7 @@ export interface Phrase {
     along: boolean;
     /** Played from inside a clip, with the playhead in it and at rest. */
     inside?: boolean;
-    /** A looper recorded it too, and plays it. */
+    /** It does not go into the song by itself: a looper recorded it too, and plays it, or it was tried out before the first beat. */
     looped?: boolean;
     startedAt: number;
     ticksPerMs: number;
@@ -76,6 +76,8 @@ export interface InkPlace {
     ticksPerMs: number;
 }
 
+/** What is struck this little before a beat is meant on it. */
+export const EARLY_MS = 60;
 /** Hands off the keys for this long, and what comes next is another phrase. */
 export const PHRASE_GAP_MS = 3000;
 /** A place the rolling song is at that is this far from where the phrase says is another pass, or a seek. */
@@ -88,7 +90,7 @@ const BAR = 4 * DEFAULT_PPQ;
 /** The most samples that wait to be kept, of all phrases together. */
 const SAMPLES_KEPT = 2 * MOST_SAMPLES;
 
-interface InkState {
+export interface InkState {
     phrases: Phrase[];
     /** For an instrument whose earlier phrase is looked at: which. */
     looked: Record<string, number>;
@@ -99,13 +101,15 @@ interface InkState {
     /** A phrase begins to sound at a microphone, at `place` in the song. */
     sound: (node: string, take: Take, at: number, place: InkPlace) => void;
     /** What a phrase holds has ended, or it goes into the song. */
-    turned: (id: number, how?: Pick<Phrase, 'keeping'>) => void;
+    turned: (id: number, how?: Pick<Phrase, 'keeping' | 'looped'>) => void;
     /** The song was at `startTick` at `at`, and the phrase begins there. What was struck before that is the first beat, struck early. */
     begins: (id: number, startTick: number, at: number) => void;
     /** Look at the phrase before (-1) or after (1) the one shown. */
     look: (on: string, by: -1 | 1) => void;
     wipe: (id: number) => void;
     setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'lies'>) => void;
+    /** Phrases of an earlier page, drawn again. */
+    bring: (phrases: readonly Omit<Phrase, 'id'>[]) => void;
     clear: () => void;
 }
 
@@ -203,6 +207,7 @@ export const useInk = create<InkState>((set) => ({
         // Taken out again, it is no longer the one looked at.
         looked: Object.fromEntries(Object.entries(state.looked).filter(([, looked]) => kept || looked !== id)),
     })),
+    bring: (phrases) => set((state) => ({ phrases: latest([...phrases.map((phrase) => ({ ...phrase, id: ++lastId })), ...state.phrases]) })),
     clear: () => set({ phrases: [], looked: {}, pedals: {} }),
 }));
 
@@ -221,6 +226,12 @@ export function shownPhrase(state: Pick<InkState, 'phrases' | 'looked'>, on: str
     const last = mine.at(-1);
     return looked ?? (last && !last.kept && !last.wiped && !last.made ? last : null);
 }
+
+/** The instruments that were played, by the keys or by a hand on them, and have something to be kept, in that order. */
+export const playedOn = (ink: Pick<InkState, 'phrases' | 'looked'>): string[] => [...new Set(ink.phrases.map((phrase) => phrase.on))].filter((on) => shownPhrase(ink, on));
+
+/** When a phrase was over, or `at` while it still sounds. */
+export const phraseEnd = (phrase: Phrase, at: number): number => (isDown(phrase) ? at : phrase.startedAt + endOf(phrase) / phrase.ticksPerMs);
 
 /** How long a phrase is, its held notes as long as they are held now. */
 function phraseTicks(phrase: Phrase, at: number): number {
@@ -282,12 +293,27 @@ function landings(phrase: Phrase, clips: readonly ArrangementClip[], ticksPerBar
     const found: Landing[] = [];
     const last = phrase.startTick + phraseTicks(phrase, at) + ticksPerBar;
     const heard = clips.filter((clip) => !clip.mute && clipEnd(clip) > phrase.startTick - ticksPerBar && clip.startTick < last);
-    for (const note of placed(phrase.startTick)) {
-        const clip = clipToJoin(heard, note.tick);
+    const place = (tick: number) => {
+        const clip = clipToJoin(heard, tick);
+        const before = heard.map(clipEnd).filter((end) => end <= tick);
+        const next = Math.min(...heard.map((item) => item.startTick).filter((start) => start > tick));
+        const landing = found.find((item) => (clip ? item.clip === clip : !item.clip && !before.some((end) => end > item.from)));
+        return { clip, before, next, landing };
+    };
+    const early = Math.min(EARLY_MS * phrase.ticksPerMs, ticksPerBar / 32);
+    const struck = placed(phrase.startTick);
+    for (let note of struck) {
+        let { clip, before, next, landing } = place(note.tick);
+        // Struck a little before a clip, its next round or the first bar of a new one begins, it is the first
+        // note there, as the hand meant it: left where it was it would end there, and hardly be heard.
+        const begins = clip ? roundAt(clip, note.tick).to : Math.min(next, landing ? Infinity : (Math.floor(note.tick / ticksPerBar) + 1) * ticksPerBar);
+        const over = note.tick + note.durTick - begins;
+        const goesOn = () => struck.some((other) => other.tick >= begins) && !struck.some((other) => other.pitch === note.pitch && other.tick >= begins && other.tick <= begins + early);
+        if (begins - note.tick <= early && (over > begins - note.tick || goesOn())) {
+            note = { ...note, tick: begins, durTick: over > 0 ? over : note.durTick };
+            ({ clip, before, next, landing } = place(begins));
+        }
         const end = Math.ceil((note.tick + note.durTick) / ticksPerBar) * ticksPerBar;
-        const before = heard.map(clipEnd).filter((tick) => tick <= note.tick);
-        const next = Math.min(...heard.map((item) => item.startTick).filter((tick) => tick > note.tick));
-        const landing = found.find((item) => (clip ? item.clip === clip : !item.clip && !before.some((tick) => tick > item.from)));
         if (landing) {
             landing.notes.push(note);
             if (!clip) landing.to = Math.max(landing.to, Math.min(end, next));
@@ -412,7 +438,7 @@ export function keepLatest(since = -Infinity): boolean {
     const last = state.phrases.at(-1);
     const phrase = last && shownPhrase(state, last.on);
     const on = phrase && laneOf(phrase.on);
-    if (!phrase || !on || (!isDown(phrase) && phrase.startedAt + endOf(phrase) / phrase.ticksPerMs < since)) return false;
+    if (!phrase || !on || phraseEnd(phrase, performance.now()) < since) return false;
     void keepPhrase(phrase, on);
     return true;
 }

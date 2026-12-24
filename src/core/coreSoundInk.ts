@@ -2,7 +2,8 @@
  * What the microphones on the canvas hear goes into the ink (`song/ink.ts`):
  * each `audio.in` has an ear (`song/soundInk.ts`), which is given every sample
  * the engine heard (`tap`), so what is kept is what was sung, on the beat it
- * was sung on. What a track records itself is not kept twice.
+ * was sung on. What a track records itself is not kept twice, and neither is
+ * what two microphones hear of one input: it goes to the one that was chosen last.
  *
  * A voice comes later into the engine than the song it is sung to: by as much
  * as the song is on its way to the ear, and the voice on its way in. Both are
@@ -14,18 +15,25 @@ import { useInk } from '../song/ink';
 import { playsTrack } from '../song/beginSong';
 import { DEFAULT_PPQ as PPQ } from '../song/time';
 import { songClock, useArrangementStore } from '../store/arrangementStore';
+import { useEditingContextStore } from '../store/editingContextStore';
+import { useGraphStore } from '../store/graphStore';
 import { useCoreLive } from './coreLiveStore';
 import type { CoreSession } from './CoreSession';
 import { heardOf } from './coreSong';
 import { goesIntoLoop } from './looperTakes';
+import { splitRef, type CoreDoc } from './protocol';
 import { firstTransport, parseTransportLine, type CoreTransportState } from './coreTransport';
 
 const INPUT_KIND = 'audio.in';
+/** What only measures a sound: nobody sings to these. */
+const MEASURES = new Set(['audio.tuner', 'audio.level', 'audio.envelope']);
 /** How often it listens, and how often it asks how far the engine is ahead of the ear, in ms. */
 const LISTENS = 50;
 const ASKS = 1000;
 /** As far as this from where the song would have gone on to, in seconds, it is another pass of a loop, or somewhere else. */
 const LOST = 0.4;
+/** The song has begun this soon after Play, in seconds, also where something is kept for it first. */
+const BEGUN = 2;
 
 interface Said {
     frame: number;
@@ -68,7 +76,7 @@ export class SongClock {
         // It began to play a moment after this frame, or just before it: it says so a little later.
         if (next?.state !== 'playing' || (next.frame - frame) / rate > LOST) return null;
         const beats = on(next);
-        return last && last.state !== 'counting' && beats < last.beats ? null : beats;
+        return last && last.state !== 'counting' && last.state !== 'waiting' && beats < last.beats ? null : beats;
     }
 }
 
@@ -78,12 +86,31 @@ interface Hearing {
     /** The frame to ask for next. */
     next?: number;
     ear: Ear | null;
-    /** Its phrase in the ink, and by how many frames it came in late. */
-    phrase?: { id: number; take: Take; late: number };
+    /** Its phrase in the ink, by how many frames it came in late, and whether it goes on from the one before without a gap. */
+    phrase?: { id: number; take: Take; late: number; goesOn: boolean };
+    /** The frame the last phrase ended at. */
+    ended?: number;
     /** Until where the place in the song was looked at. */
     seen: number;
     busy: boolean;
 }
+
+/** Whether the microphone `input` is there to be measured only: a guitar being tuned is no take. */
+function onlyMeasured(patch: CoreDoc, input: string): boolean {
+    const into = [...patch.wires].filter(([, from]) => splitRef(from)[0] === input).map(([to]) => String(patch.nodes.get(splitRef(to)[0])?.kind));
+    return into.length > 0 && into.every((kind) => MEASURES.has(kind));
+}
+
+/** The microphones that hear the same input as `mic`, itself too: one sound is one take. */
+function sameInput(patch: CoreDoc, mic: string): string[] {
+    const channel = (sets: ReadonlyMap<string, string>) => Number(sets.get('channel') ?? 1);
+    const hears = channel(patch.nodes.get(mic)!.sets);
+    return [...patch.nodes].flatMap(([id, { kind, sets }]) => (id === mic || (kind === INPUT_KIND && channel(sets) === hears && !Number(sets.get('mute') ?? 0) && !onlyMeasured(patch, id)) ? [id] : []));
+}
+
+/** Whether a microphone is chosen, by its card or by its lane. */
+const isChosen = (mic: string): boolean =>
+    useGraphStore.getState().selectedNodeIds.has(mic) || useEditingContextStore.getState().viewports.arrangement.selection.trackIds.some((track) => playsTrack(mic, track));
 
 /** Listens `every` so many ms. */
 export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | 'kinds' | 'tap' | 'time' | 'on'>, every = LISTENS): () => void {
@@ -92,6 +119,8 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
     /** How many frames the engine is ahead of what is heard. */
     let ahead = 0;
     let asked = -Infinity;
+    /** The microphone that was chosen last. */
+    let chosen: string | undefined;
     let gone = false;
 
     const ticksPerBeat = () => useArrangementStore.getState().arrangement?.ppq ?? PPQ;
@@ -102,7 +131,8 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
     };
 
     const begins = (node: string, hearing: Hearing, take: Take) => {
-        if (isTaken(node)) return;
+        const same = sameInput(session.patch, node);
+        if (same.some(isTaken) || (chosen !== undefined && same.includes(chosen) ? chosen : same.at(-1)) !== node) return;
         const { arrangement, playheadTick, playOriginTick, transportPending } = useArrangementStore.getState();
         const late = ahead + ((useCoreLive.getState().input?.latencyMs ?? 0) / 1000) * take.rate;
         const from = take.at + take.lead - late;
@@ -116,12 +146,13 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             looped: goesIntoLoop(session, node) || undefined,
         };
         useInk.getState().sound(node, take, performance.now(), place);
-        hearing.phrase = { id: useInk.getState().phrases.at(-1)!.id, take, late };
+        hearing.phrase = { id: useInk.getState().phrases.at(-1)!.id, take, late, goesOn: hearing.ended === take.at + take.lead };
         hearing.seen = from;
     };
     const told = (node: string, hearing: Hearing, take: Take) => {
         if (!take.over) begins(node, hearing, take);
         else if (hearing.phrase?.take === take) {
+            hearing.ended = take.at + take.frames;
             useInk.getState().turned(hearing.phrase.id);
             delete hearing.phrase;
         }
@@ -148,6 +179,9 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             if (turned(middle)) after = middle;
             else before = middle;
         }
+        // Sung on over Play: what came before was kept with the press, and this is only what it took
+        // the song to begin. It stays in the lead of what comes now.
+        if (was === null && phrase.goesOn && phrase.take.seconds < BEGUN) useInk.getState().wipe(phrase.id);
         ear.cut(Math.round(after + phrase.late));
     };
 
@@ -174,8 +208,9 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
 
     const tick = async () => {
         const open = session.status === 'live' && useCoreLive.getState().input !== null;
-        const mics = open ? [...session.patch.nodes].filter(([, node]) => node.kind === INPUT_KIND).map(([id]) => id) : [];
+        const mics = open ? [...session.patch.nodes].filter(([id, node]) => node.kind === INPUT_KIND && !onlyMeasured(session.patch, id)).map(([id]) => id) : [];
         for (const node of [...hearings.keys()]) if (!mics.includes(node) || hearings.get(node)!.ref !== heardOf(session.patch, node)) quit(node);
+        chosen = mics.find(isChosen) ?? chosen;
         if (!mics.length) return;
         for (const node of mics) if (!hearings.has(node)) hearings.set(node, { ref: heardOf(session.patch, node), ear: null, seen: 0, busy: false });
         if (performance.now() - asked > ASKS) {

@@ -30,7 +30,7 @@
 //! they are restarted.
 
 use crate::cover::Cover;
-use oj_core::{abi::silence, Blob, Step};
+use oj_core::{abi::silence, Blob, Slot, Step};
 use oj_wire::{kind as wire, Event as WireEvent, Region, Shape};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -113,6 +113,8 @@ pub struct Plugin {
     pub main_out: u32,
     /// Whether it takes notes, on the kind's `notes` port.
     pub notes: bool,
+    /// Whether notes come out of it, on the kind's `notes` output.
+    pub gives_notes: bool,
     /// Whether it is an instrument: silent, not let through, when stopped.
     pub instrument: bool,
     /// What the plugin says it is, in CLAP's words (`audio-effect`,
@@ -154,6 +156,9 @@ impl Plugin {
         if !self.features.is_empty() {
             text.push_str(&format!("features {}\n", self.features.join(" ")));
         }
+        if self.gives_notes {
+            text.push_str("gives-notes 1\n");
+        }
         if let (true, Some(file)) = (with_file, &self.file) {
             text.push_str(&format!("file {}\n", file.display()));
         }
@@ -178,6 +183,7 @@ impl Plugin {
             main_in: 0,
             main_out: 0,
             notes: false,
+            gives_notes: false,
             instrument: false,
             features: Vec::new(),
             params: Vec::new(),
@@ -196,6 +202,7 @@ impl Plugin {
                 "vendor" => plugin.vendor = rest.to_string(),
                 "file" => plugin.file = Some(PathBuf::from(rest)),
                 "notes" => plugin.notes = rest == "1",
+                "gives-notes" => plugin.gives_notes = rest == "1",
                 "instrument" => plugin.instrument = rest == "1",
                 "features" => plugin.features = feature_words(rest),
                 "channels" => {
@@ -340,10 +347,14 @@ struct Probed {
 /// The inputs by which a plugin follows the song: the port, the output of the
 /// patch's transport it reads, and what the port takes. A tempo of 0 is that
 /// of a patch that keeps no time.
-const SONG: [(&str, &str, &str); 3] = [
+const SONG: [(&str, &str, &str); 7] = [
     ("song_playing", "playing", "default=0 min=0 max=1"),
     ("song_position", "position", "default=0 unit=beats"),
     ("song_bpm", "bpm", "default=0 min=0 max=999 unit=BPM"),
+    ("song_bar", "bar_number", "default=1"),
+    ("song_bar_start", "bar_start", "default=0 unit=beats"),
+    ("song_per_bar", "per_bar", "default=4 min=1 max=64"),
+    ("song_unit", "unit", "default=4 min=1 max=64"),
 ];
 
 /// CLAP flags of parameters that are not ports: hidden and read only. The
@@ -359,13 +370,27 @@ fn parse_probe(text: &str, file: &Path) -> Result<Vec<Probed>, String> {
         let bad = || format!("the probe said something it should not: '{line}'");
         let num = |s: &str| s.parse::<u32>().map_err(|_| bad());
         match f.as_slice() {
-            ["plugin", id, name, vendor, instrument, main_in, main_out, ins, outs, notes, features, format @ ..] =>
+            ["plugin", id, name, vendor, instrument, main_in, main_out, ins, outs, notes, features, rest @ ..] =>
             {
                 // A host from before it said the format hosted CLAP only.
-                let format = match format {
-                    [] => "clap",
-                    [format] if FORMATS.contains(format) => format,
+                let (format, gives) = match rest {
+                    [] => ("clap", "0"),
+                    [format] if FORMATS.contains(format) => (*format, "0"),
+                    [format, gives] if FORMATS.contains(format) => (*format, *gives),
                     _ => return Err(bad()),
+                };
+                let features_said = feature_words(features);
+                let changes_notes = features_said.iter().any(|f| f == "note-effect");
+                let gives_notes = num(gives)? > 0;
+                // One that makes notes and has no sound of its own is no
+                // instrument, whatever it says.
+                let instrument =
+                    *instrument == "1" && !(gives_notes && (changes_notes || num(main_out)? == 0));
+                // The sound ports of what makes notes only are there for
+                // hosts that know no such plugin.
+                let sounds = |channels: u32| match gives_notes && changes_notes {
+                    true => 0,
+                    false => channels.min(oj_core::MAX_CHANNELS as u32),
                 };
                 found.push(Probed {
                     plugin: Plugin {
@@ -376,15 +401,12 @@ fn parse_probe(text: &str, file: &Path) -> Result<Vec<Probed>, String> {
                         file: Some(file.to_path_buf()),
                         ins: num(ins)?.min(oj_wire::MAX_CHANNELS),
                         outs: num(outs)?.min(oj_wire::MAX_CHANNELS),
-                        main_in: num(main_in)?
-                            .min(num(ins)?)
-                            .min(oj_core::MAX_CHANNELS as u32),
-                        main_out: num(main_out)?
-                            .min(num(outs)?)
-                            .min(oj_core::MAX_CHANNELS as u32),
+                        main_in: sounds(num(main_in)?.min(num(ins)?)),
+                        main_out: sounds(num(main_out)?.min(num(outs)?)),
                         notes: num(notes)? > 0,
-                        instrument: *instrument == "1",
-                        features: feature_words(features),
+                        gives_notes,
+                        instrument,
+                        features: features_said,
                         params: Vec::new(),
                         others: Vec::new(),
                     },
@@ -540,6 +562,9 @@ fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
             "out audio stream formats={} fail={fail}\n",
             plugin.main_out
         ));
+    }
+    if plugin.gives_notes {
+        text.push_str("out notes event note\n");
     }
     plugin.params = params;
     plugin.others = others;
@@ -954,9 +979,26 @@ fn candidates(
     }
 }
 
+/// The plugin files a scan of `dirs` would load, by format, of those the host
+/// hosts. None is loaded: it says what is there by its name alone.
+pub fn files(dirs: &[PathBuf], host: &Path) -> Vec<(String, PathBuf)> {
+    let formats = host_formats(host);
+    let mut files = Vec::new();
+    for dir in dirs {
+        candidates(dir, &formats, 0, &mut files, &mut Vec::new());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    files.retain(|file| seen.insert(file.clone()));
+    let format = |file: &Path| formats.iter().find(|f| is_of(file, f)).cloned();
+    files
+        .into_iter()
+        .filter_map(|file| Some((format(&file)?, file)))
+        .collect()
+}
+
 /// How plugins are read. A part of every stamp: count it up when a probe
 /// finds more or other things in the same file, and all are read once more.
-const PROBE: u64 = 3;
+const PROBE: u64 = 6;
 
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time
@@ -1372,20 +1414,42 @@ pub(crate) fn kinds_in(host: &Path, file: &Path, format: &str) -> Result<Vec<Str
 /// A file that did not change since it was last probed is not probed again,
 /// and one that failed is not tried again until it changes.
 pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, String> {
-    scan_retrying(dirs, index, host, &FORMATS, &|_| false)
+    scan_retrying(dirs, index, host, &FORMATS, &|_| false, None)
+}
+
+/// Files that somebody waits for: they are read before all others, and
+/// `found` hears their kinds as soon as they are in the index.
+pub struct First<'a> {
+    /// The files. One the scan does not come by is passed over.
+    pub files: &'a [PathBuf],
+    /// Told, once, each file that loaded with the kinds it holds.
+    pub found: &'a dyn Fn(Vec<(PathBuf, Vec<String>)>),
+}
+
+/// Write the kind a plugin makes into the index: its id.
+fn write_kind(index: &Path, probed: &Probed) -> std::io::Result<(String, Plugin)> {
+    let (text, plugin) = manifest(probed, None);
+    let id = kind_id(&plugin.format, &plugin.id);
+    let dir = index.join(&id);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("kind.oj"), &text)?;
+    std::fs::write(dir.join(PLUGIN_FILE), plugin.text(true))?;
+    std::fs::write(dir.join(PARAMS_FILE), &probed.source)?;
+    Ok((id, plugin))
 }
 
 /// [`scan`], probing again the files that were left out for which `retry`
 /// is true, though they did not change: a person who fixed what made a
 /// plugin fail (a library it needed, a licence) says to try it again. Only
 /// plugins of the formats in `only` are looked for; what is known of the
-/// others stays as it is.
+/// others stays as it is. `first` is read before the others.
 pub fn scan_retrying(
     dirs: &[PathBuf],
     index: &Path,
     host: &Path,
     only: &[&str],
     retry: &dyn Fn(&Path) -> bool,
+    first: Option<First<'_>>,
 ) -> Result<Scanned, String> {
     may_probe(host)?;
     let cannot = |e: std::io::Error| format!("{}: {e}", index.display());
@@ -1399,6 +1463,46 @@ pub fn scan_retrying(
         candidates(dir, &formats, 0, &mut files, &mut scanned.unread);
     }
     files.dedup();
+    // Probed once: the scan takes these when it comes to the files, so which
+    // of two files with one plugin wins does not depend on who was waited for.
+    let mut ahead = BTreeMap::new();
+    if let Some(first) = first {
+        let mut read = Vec::new();
+        for wanted in first.files {
+            // As the scan names it, which goes through no link.
+            let real = wanted.canonicalize().unwrap_or_default();
+            let Some(file) = files.iter().find(|file| *file == wanted || **file == real) else {
+                continue;
+            };
+            let known = seen.get(file).filter(|known| {
+                let there = |kind: &String| index.join(kind).join(PLUGIN_FILE).is_file();
+                known.stamp == stamp(file)
+                    && known.failed.is_none()
+                    && known.kinds.iter().chain(&known.others).all(there)
+            });
+            if let Some(known) = known {
+                let kinds = [known.kinds.clone(), known.others.clone()].concat();
+                read.push((wanted.clone(), kinds));
+                continue;
+            }
+            let probed = probe(host, file);
+            if let Ok(found) = &probed {
+                let mut kinds = Vec::new();
+                for probed in found {
+                    let id = kind_id(&probed.plugin.format, &probed.plugin.id);
+                    if !index.join(&id).join(PLUGIN_FILE).is_file() {
+                        write_kind(index, probed).map_err(cannot)?;
+                    }
+                    kinds.push(id);
+                }
+                read.push((wanted.clone(), kinds));
+            }
+            ahead.insert(file.clone(), probed);
+        }
+        if !read.is_empty() {
+            (first.found)(read);
+        }
+    }
     let mut list = String::new();
     let mut keep: Vec<String> = Vec::new();
     for (file, known) in &seen {
@@ -1451,23 +1555,19 @@ pub fn scan_retrying(
             _ => {}
         }
         scanned.probed += 1;
-        match probe(host, &file) {
+        let probed = ahead.remove(&file).unwrap_or_else(|| probe(host, &file));
+        match probed {
             Ok(found) => {
                 let mut kinds = Vec::new();
                 let mut others = Vec::new();
                 for probed in &found {
-                    let (text, plugin) = manifest(probed, None);
-                    let id = kind_id(&plugin.format, &plugin.id);
+                    let id = kind_id(&probed.plugin.format, &probed.plugin.id);
                     // The first file that holds a plugin id wins.
                     if keep.contains(&id) {
                         others.push(id);
                         continue;
                     }
-                    let dir = index.join(&id);
-                    std::fs::create_dir_all(&dir).map_err(cannot)?;
-                    std::fs::write(dir.join("kind.oj"), &text).map_err(cannot)?;
-                    std::fs::write(dir.join(PLUGIN_FILE), plugin.text(true)).map_err(cannot)?;
-                    std::fs::write(dir.join(PARAMS_FILE), &probed.source).map_err(cannot)?;
+                    let (id, plugin) = write_kind(index, probed).map_err(cannot)?;
                     keep.push(id.clone());
                     kinds.push(id.clone());
                     scanned.kinds.push((id, plugin));
@@ -1998,10 +2098,13 @@ struct Ports {
     ramp: Option<usize>,
     /// The parameters with no port, reached by name: `name=value` lines.
     more: Option<usize>,
-    /// The first of [`SONG`], which follow each other.
-    song: Option<usize>,
+    /// Those of [`SONG`]. A kind made before all of them were there has only
+    /// the first until it is read anew.
+    song: [Option<usize>; SONG.len()],
     /// The first parameter; they follow in the plugin's order.
     params: usize,
+    /// Where the notes it makes come out, among the step's outputs.
+    made: Option<usize>,
 }
 
 /// One node of a plugin kind.
@@ -2039,6 +2142,8 @@ struct Node {
     /// The keys let go of in blocks its plugin did not run, a bit for each
     /// by channel: it is told with its next block, or they would sound on.
     let_go: [u128; 16],
+    /// The notes that came out of the node.
+    made: Made,
     /// The patch let go of a value, so that the default went over what the
     /// state says: the state is to be kept again.
     owes: bool,
@@ -2071,6 +2176,83 @@ struct Node {
     /// the other follow without a click.
     heard: Heard,
     cover: Cover,
+}
+
+/// The notes a node gave: which of them sound, so that none sounds on when its
+/// plugin stops, and which are to end in the next block, for want of room.
+#[derive(Debug, Clone, Copy, Default)]
+struct Made {
+    sounding: [u128; 16],
+    ending: [u128; 16],
+    /// Those it was played go through, as its plugin makes none.
+    through: bool,
+}
+
+impl Made {
+    /// Give a note, or the end of one.
+    fn give(&mut self, io: &mut oj_core::Io<'_>, out: Slot, event: oj_core::Event) {
+        let Some((on, key, channel)) = key_of(&event) else {
+            return;
+        };
+        let (key, channel) = (1u128 << key, channel as usize);
+        let given = io.emit(out, event);
+        match (on, given) {
+            (true, true) => self.sounding[channel] |= key,
+            (true, false) => {}
+            (false, true) => self.sounding[channel] &= !key,
+            (false, false) => self.ending[channel] |= key,
+        }
+    }
+
+    /// End those of `keys` that sound, on one channel.
+    fn end(&mut self, io: &mut oj_core::Io<'_>, out: Slot, frame: u32, channel: usize, keys: u128) {
+        let mut keys = keys & self.sounding[channel];
+        while keys != 0 {
+            let key = keys.trailing_zeros();
+            keys &= keys - 1;
+            self.give(io, out, note_event(frame, false, key, channel as u32, 0.0));
+        }
+    }
+
+    /// End every note that sounds.
+    fn end_all(&mut self, io: &mut oj_core::Io<'_>, out: Slot) {
+        for channel in 0..16 {
+            self.end(io, out, 0, channel, u128::MAX);
+        }
+    }
+
+    /// End those there was no room for in the block before.
+    fn end_owed(&mut self, io: &mut oj_core::Io<'_>, out: Slot) {
+        for (channel, keys) in std::mem::take(&mut self.ending).into_iter().enumerate() {
+            self.end(io, out, 0, channel, keys);
+        }
+    }
+
+    /// Give what the plugin made in the block done last: on the frames it
+    /// says, or all of it `at` one, when that block is over already.
+    fn take(&mut self, io: &mut oj_core::Io<'_>, out: Slot, region: &Region, at: Option<u32>) {
+        for i in 0..region.notes() {
+            let note = region.note(i);
+            let frame = at.unwrap_or(note.frame);
+            match note.kind {
+                wire::NOTE_ON if note.a < 128 && note.b < 16 && note.value.is_finite() => {
+                    self.give(io, out, note_event(frame, true, note.a, note.b, note.value));
+                }
+                wire::NOTE_OFF => {
+                    let keys = match note.a {
+                        0..128 => 1 << note.a,
+                        _ => u128::MAX,
+                    };
+                    for channel in 0..16 {
+                        if note.b == channel || note.b > 15 {
+                            self.end(io, out, frame, channel as usize, keys);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// What a plugin node's sound is made of.
@@ -2195,21 +2377,27 @@ impl Hosts {
         for (node, kind, plugin, spec) in nodes {
             keep.insert(node.clone());
             let at = |name: &str| spec.ins.iter().position(|p| p.name == name);
+            let params = (plugin.params.first())
+                .and_then(|(name, _)| at(name))
+                .unwrap_or(spec.ins.len());
             let ports = Ports {
                 audio: at("audio").filter(|_| plugin.main_in > 0),
                 notes: at("notes").filter(|_| plugin.notes),
                 state: at("state").unwrap_or(0),
                 ramp: at("ramp"),
                 more: at("more"),
-                song: at(SONG[0].0),
-                params: plugin
-                    .params
-                    .first()
-                    .and_then(|(name, _)| at(name))
-                    .unwrap_or(spec.ins.len()),
+                // A kind from before some of these can have a parameter of
+                // that name, among the parameters.
+                song: SONG.map(|(port, ..)| at(port).filter(|i| *i < params)),
+                params,
+                made: (spec.outs.iter())
+                    .position(|p| p.name == "notes")
+                    .filter(|_| plugin.gives_notes),
             };
             if let Some(old) = self.nodes.get_mut(node) {
                 if old.kind == *kind && old.plugin == *plugin {
+                    // A kind read anew can have its inputs in other places.
+                    old.ports = ports;
                     continue;
                 }
                 // The same plugin with other parameters as ports: the
@@ -2298,6 +2486,7 @@ impl Hosts {
                     since: None,
                     first: false,
                     let_go: [0; 16],
+                    made: Made::default(),
                     owes: false,
                     loose: vec![true; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
@@ -3142,6 +3331,7 @@ impl Hosts {
         if heard != Heard::Plugin {
             silence(step, io);
         }
+        self.give_notes(node, step, io, heard);
         let Some(n) = self.nodes.get_mut(node).filter(|_| self.live) else {
             return;
         };
@@ -3166,6 +3356,38 @@ impl Hosts {
                     *out = sample;
                 }
             }
+        }
+    }
+
+    /// Give the notes of a node for this block: those its plugin made. While
+    /// it has none, those that it was played go through, so that a keyboard is
+    /// not silent for want of its chords.
+    fn give_notes(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>, heard: Heard) {
+        let Some(n) = self.nodes.get_mut(node) else {
+            return;
+        };
+        let Some(out) = n.ports.made.map(|at| step.outs[at]) else {
+            return;
+        };
+        n.made.end_owed(io, out);
+        let through = match heard {
+            Heard::Covered => return,
+            Heard::Plugin => false,
+            Heard::Instead => true,
+        };
+        if through != n.made.through {
+            n.made.end_all(io, out);
+            n.made.through = through;
+        }
+        match (&n.region, n.ports.notes) {
+            (Some(region), _) if !through => n.made.take(io, out, region, None),
+            (_, Some(at)) if through => {
+                for i in 0..io.events(&step.ins[at]).len() {
+                    let event = io.events(&step.ins[at])[i];
+                    n.made.give(io, out, event);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -3259,6 +3481,10 @@ impl Hosts {
         if n.waiting {
             if region.done() == n.seq {
                 n.waiting = false;
+                // The notes of the late block, or one would never end.
+                if let Some(at) = n.ports.made {
+                    n.made.take(io, step.outs[at], region, Some(0));
+                }
             } else {
                 n.late += 1;
                 if let Err(why) = self.alive(node) {
@@ -3405,15 +3631,20 @@ impl Hosts {
             }
         }
         region.set_block(frames as u32, &n.events);
-        let says = |k: usize| Some(io.value(step.ins.get(n.ports.song? + k)?));
-        region.set_song(match (says(0), says(1), says(2)) {
-            (Some(playing), Some(beats), Some(bpm)) if bpm > 0.0 => Some(oj_wire::Song {
-                playing: playing >= 0.5,
-                bpm,
-                beats,
-            }),
-            _ => None,
-        });
+        let says = |k: usize, unsaid: f32| {
+            let input = n.ports.song[k].and_then(|at| step.ins.get(at));
+            input.map_or(unsaid, |input| io.value(input))
+        };
+        let song = oj_wire::Song {
+            playing: says(0, 0.0) >= 0.5,
+            beats: says(1, 0.0),
+            bpm: says(2, 0.0),
+            bar: says(3, 1.0),
+            bar_start: says(4, 0.0),
+            per_bar: says(5, 4.0),
+            unit: says(6, 4.0),
+        };
+        region.set_song((song.bpm > 0.0).then_some(song));
         for channel in 0..n.plugin.ins as usize {
             match n.ports.audio {
                 Some(at) if channel < n.plugin.main_in as usize => {
@@ -3552,6 +3783,20 @@ fn key_of(event: &oj_core::Event) -> Option<(bool, u32, u32)> {
     Some((on, first >> 8 & 0x7f, first >> 16 & 0xf))
 }
 
+/// A key pressed or let go of, as the engine's events say it.
+fn note_event(frame: u32, on: bool, key: u32, channel: u32, velocity: f64) -> oj_core::Event {
+    let status = if on { 0x4090_0000 } else { 0x4080_0000 };
+    // A press of no strength at all would be a letting go in older MIDI.
+    let velocity = match on {
+        true => ((velocity.clamp(0.0, 1.0) * 65535.0).round() as u32).max(1),
+        false => 0,
+    };
+    oj_core::Event {
+        frame,
+        data: [status | channel << 16 | key << 8, velocity << 16, 0],
+    }
+}
+
 /// How a status reads.
 fn describe(status: &Status) -> String {
     match status {
@@ -3611,20 +3856,45 @@ mod tests {
         // The hidden parameter and the one with no range are not ports, and
         // a parameter called "Audio" does not take the audio port's name.
         let song = SONG.map(|(port, ..)| port);
-        assert_eq!(names[..3], ["audio", "state", "ramp"]);
-        assert_eq!(names[3..6], song);
-        assert_eq!(names[6..], ["mix", "audio_2"]);
+        let (host, own) = names.split_at(3 + song.len());
+        assert_eq!(host[..3], ["audio", "state", "ramp"]);
+        assert_eq!(host[3..], song);
+        assert_eq!(own, ["mix", "audio_2"]);
         assert_eq!(
             plugin.params,
             [("mix".to_string(), 0), ("audio_2".to_string(), 2)]
         );
         assert_eq!(spec.outs[0].fail, oj_core::Fail::Bypass);
-        assert_eq!(spec.ins[7].unit, "Hz");
+        assert_eq!(spec.ins[host.len() + 1].unit, "Hz");
         assert_eq!(Plugin::parse(&plugin.text(true)).unwrap(), plugin);
         let kept = Plugin::parse(&plugin.text(false)).unwrap();
         assert_eq!(kept.file, None);
         assert!(parse_probe("plugin\tx", Path::new("/x")).is_err());
         assert!(parse_probe("", Path::new("/x")).is_err(), "no end line");
+    }
+
+    #[test]
+    fn a_parameter_named_like_the_song_is_not_taken_for_it() {
+        let text = "plugin\tcom.acme.verb\tVerb\tAcme\t0\t2\t2\t4\t2\t0\taudio-effect\n\
+                    param\t0\t7\t32\t0\t1\t0.5\t\tUnit\n\
+                    end\n";
+        let found = parse_probe(text, Path::new("/x/verb.clap")).unwrap();
+        let (now, mut plugin) = manifest(&found[0], None);
+        // As it was made before plugins were told of the meter.
+        let before: String = (now.split_inclusive('\n'))
+            .filter(|line| !line.contains(" song_unit "))
+            .collect::<String>()
+            .replace(" unit ", " song_unit ");
+        plugin.params[0].0 = "song_unit".to_string();
+        plugin.file = None;
+        let spec = oj_core::parse_kind(&before).unwrap();
+        assert_eq!(spec.ins.last().unwrap().name, "song_unit");
+        let mut hosts = Hosts::new(64);
+        hosts.prepare(&[("p".to_string(), spec.id.clone(), plugin, &spec)]);
+        let ports = &hosts.nodes["p"].ports;
+        assert_eq!(ports.params, spec.ins.len() - 1);
+        assert_eq!(ports.song.iter().filter(|at| at.is_some()).count(), 6);
+        assert_eq!(ports.song[6], None);
     }
 
     #[test]

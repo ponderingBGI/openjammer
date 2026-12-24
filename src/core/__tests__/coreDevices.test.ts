@@ -5,18 +5,19 @@ import type { CoreGraphBinding } from '../coreGraph';
 import { attachDevices, turnedBy } from '../coreDevices';
 import { useCoreLive } from '../coreLiveStore';
 import { docFromLines } from '../protocol';
-import { useDevices } from '../../midi/deviceStore';
+import { loadLibrary, useDevices } from '../../midi/deviceStore';
+import * as presses from '../presses';
 import * as turns from '../../song/turns';
 
 const PORT = 'Minilab3 MIDI';
 
 /** A session of an engine with devices of its own, that says what the test has it say. */
-function engine() {
+function engine(level: readonly string[] = ['wire m.k1 -> synth.level'], does = 'does=""') {
     const on = new Map<string, (...said: never[]) => void>();
     const note = vi.fn();
     const session = {
         status: 'live',
-        patch: docFromLines(['node m midi.in name="Minilab3" map="k1=74:0..1~0.5"', 'node synth audio.poly', 'wire m.notes -> synth.notes', 'wire m.k1 -> synth.level']),
+        patch: docFromLines([`node m midi.in name="Minilab3" map="k1=74:0..1~0.5" ${does}`, 'node synth audio.poly', 'wire m.notes -> synth.notes', ...level]),
         insides: new Map(),
         on: (event: string, run: (...said: never[]) => void) => (on.set(event, run), () => on.delete(event)),
         request: () => Promise.resolve({ ok: true, lines: [] }),
@@ -25,7 +26,7 @@ function engine() {
     };
     const model = () => ({ patch: session.patch, kinds: new Map() });
     const listening = new Map<string, (value: string) => void>();
-    const hub = { subscribe: (ref: string, listener: (value: string) => void) => (listening.set(ref, listener), () => listening.delete(ref)) };
+    const hub = { subscribe: (ref: string, listener: (value: string) => void) => (listening.set(ref, listener), () => listening.delete(ref)), turned: (ref: string, value: number) => listening.get(ref)?.(String(value)) };
     const written: string[] = [];
     const applyEdit = (lines: (model: unknown) => string[] | null) => (written.push(...lines(model()) ?? []), Promise.resolve({ ok: true }));
     const binding = { session, model, hub, applyEdit } as unknown as CoreGraphBinding;
@@ -57,6 +58,24 @@ describe('a device the engine hears', () => {
         expect(made.note).not.toHaveBeenCalled();
     });
 
+    it('presses the button on the screen that a pad or its own transport is for, once, and as it goes down', async () => {
+        await loadLibrary();
+        const press = vi.spyOn(presses, 'press').mockImplementation(() => {});
+        // One from before its own buttons were known gets them, and the first press counts already.
+        let made = engine(undefined, '');
+        made.say('heard', PORT, [0xb0, 107, 127]);
+        made.say('heard', PORT, [0xb0, 107, 0]);
+        expect(press.mock.calls.map(([word]) => word)).toEqual(['play']);
+        expect(made.written).toContain('set m.does "loop=105 stop=106 play=107 record=108 tap=109"');
+        made.detach();
+        press.mockClear();
+        made = engine(['node two midi.in name="Minilab3" does="loop=n40@10"'], 'does="loop=n40@10 click=64"');
+        detach = made.detach;
+        for (const bytes of [[0x99, 40, 3], [0x89, 40, 0], [0x90, 40, 90], [0xb0, 64, 30], [0xb0, 64, 127], [0xb0, 107, 127]]) made.say('heard', PORT, bytes);
+        expect(press.mock.calls.map(([word]) => word)).toEqual(['loop', 'click']);
+        press.mockRestore();
+    });
+
     it('tells the song which dials a knob turns, and to what', () => {
         const turned = vi.spyOn(turns, 'knobTurned').mockImplementation(() => {});
         const made = engine();
@@ -80,6 +99,17 @@ describe('a device the engine hears', () => {
         turned.mockRestore();
     });
 
+    it('tells the song of the dial itself where something moves that too', () => {
+        const turned = vi.spyOn(turns, 'knobTurned').mockImplementation(() => {});
+        const made = engine(['node lfo ctl.lfo', 'node s ctl.sway', 'wire lfo.value -> s.by', 'wire m.k1 -> s.at', 'wire s.move -> synth.level']);
+        detach = made.detach;
+        made.say('heard', PORT, [0xb0, 74, 1]);
+        made.listening.get('m.k1')!('0.5');
+        made.listening.get('m.k1')!('0.52');
+        expect(turned.mock.calls).toEqual([['m.k1', ['synth.level'], 0.52, 0.5]]);
+        turned.mockRestore();
+    });
+
     it('puts a dial that is turned on the screen where the hand has it, and writes down where either hand left it', () => {
         vi.useFakeTimers();
         const turned = vi.spyOn(turns, 'knobTurned').mockImplementation(() => {});
@@ -87,7 +117,7 @@ describe('a device the engine hears', () => {
         detach = made.detach;
         turnedBy(made.binding, 'synth', 'm.k1')!.turn(1.7);
         expect(made.note.mock.calls).toEqual([['note m put k1 1']]);
-        made.listening.get('m.k1')!('1');
+        // Told at once, without waiting for the engine's word.
         expect(turned.mock.calls).toEqual([['m.k1', ['synth.level'], 1, 0.5]]);
         made.say('heard', PORT, [0xb0, 74, 100]);
         made.listening.get('m.k1')!('0.8');

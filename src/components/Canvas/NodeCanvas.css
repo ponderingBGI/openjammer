@@ -2,11 +2,16 @@
     width: 100%;
     height: 100%;
     position: relative;
-    overflow: hidden;
+    /* Not hidden: a box that hides can still be scrolled, by a button in it that is focused, and then every card lies beside where the hand finds it. */
+    overflow: clip;
+    /* What lies over it: a list that opens on a card keeps clear of that. */
+    scroll-padding: 56px 0 var(--oj-dock-covers);
     background: var(--bg-primary);
     /* A drag here moves things and never marks text: WebKit paints the gaps
        between marked text too, which laid the accent over half the canvas. */
     user-select: none;
+    /* Fingers are read in `touch.ts`; the browser would zoom the whole page. */
+    touch-action: none;
 }
 
 .node-canvas :is(input, textarea) {
@@ -292,3 +297,20 @@
     /* Where the second one will lie. */
     box-shadow: 24px 24px 0 -1px var(--bg-node), 24px 24px 0 0 var(--border-strong), var(--shadow-overlay);
 }
+
+/* Seen from far away, a card says its name louder, in the room its head has (`farness.ts`). Nothing on it moves. */
+.node-canvas-content .oj-node:not(.is-device) > .oj-node__header .name-field {
+    transform-origin: 0 50%;
+    transition: transform var(--motion-spring);
+}
+.node-canvas-content[data-far='1'] { --far: 1.3; --oj-cable-far: 1.2; }
+.node-canvas-content[data-far='2'] { --far: 1.8; --oj-cable-far: 1.5; }
+.node-canvas-content[data-far='3'] { --far: 2.3; --oj-cable-far: 2; }
+.node-canvas-content[data-far] .oj-node:not(.is-device) > .oj-node__header {
+    .oj-node__title { flex: 1; min-width: 0; }
+    .name-field { max-width: min(24ch, calc(100% / var(--far))); transform: scale(var(--far)); }
+}
+/* What could not be read from there makes room for what can, and a socket is met from further away. */
+.node-canvas-content[data-far] .oj-port { --oj-port-hit: 32px; }
+.node-canvas-content .oj-knob__label { transition: opacity var(--motion-fast); }
+.node-canvas-content:is([data-far='2'], [data-far='3']) .oj-knob__label { opacity: 0; }

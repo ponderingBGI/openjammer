@@ -162,8 +162,11 @@ A wire joins two ports of the same flow and the same type. Anything else needs a
 - `choices=up,down,up_and_down` is for a value that chooses. Of a number the value is the place in the list, from 0, and the line says that range too: three choices need `min=0 max=2`. Of a text the word itself is the value (`in fit value text default="contain" choices=contain,cover`); the kind still says what it does with any other. `choices=off,on` is a switch. A word is letters, digits, `-`, `.` and `_`, which is shown as a space. An output can have them too, to be read out as a word.
 - `step=1` is for a number that counts: a dial on it goes by ones.
 - `as=offset` on a number output says that it gives no value but a movement: a part of the whole way of the input it goes to, from -1 to 1. The input keeps the value it is set to, which a hand, a lane of the song or a knob goes on turning, and the engine adds the two where the kind reads it, within the input's own `min` and `max`. An input whose `max` is a hundred times its `min` or more, both above 0, is moved by equal ratios. `ctl.sway` does this.
+- `as=own` on a number input of such a kind is for what turns that input by a wire: a knob of a device, a fader. The movement goes around what is wired there, in place of the value the input is set to, and with nothing wired it goes around that. The kind itself has no use for it.
 
 `kinds` gives both as `"choices"` and `"step"`. They are left out of the hash a kind is pinned and allowed by, so a kind that gains them is the version it was.
+
+**A node that plays on after a crash.** A kind with an event trigger input `resume` and a value output `resume` is asked where it is and told where to go on. The output says how many seconds along what it plays is, and less than 0 while it plays nothing. The engine writes that down once a second, and when a node begins or ends to play. When an engine ends without a word, the next one gives each such node one trigger on `resume`, in its first block, with what was written and the seconds gone by since added up. `data[1]` of the trigger holds the seconds gone by alone, for a node that does not move on by a second in each second, such as a song played faster. `audio.looper` and `audio.player` have the two. A transport goes on in the same way (see [live.md](live.md)).
 
 An input may follow a node the patch has one of without a wire: `in click event trigger from=ctl.transport.click` reads the `click` output of the patch's one `ctl.transport` whenever the patch neither wires nor sets that input. The compiler puts the wire in; the patch file does not hold it. With `unless=<input>` beside it, it follows nothing while that other input of the kind is wired: `note.steps` keeps time with the song unless something is wired into its `step`. With no node of that kind the input is as an unwired one, and with two or more it must be wired to the one it follows, which `oj check` says. The nodes inside kinds made of a patch count among them, however deep they are, and the kind followed may itself be made of a patch, also at any depth: the wire then goes to the output inside that its port leads from. Inside a kind made of a patch, an input that the kind lets out (`in ... -> node.port`) is the patch around it to wire or set; which node it follows is asked only when that patch does neither. This is how every metronome and looper of a patch follows its transport (see [The transport](#the-transport)); the core knows nothing of what the node it follows is.
 
@@ -223,7 +226,7 @@ oj blob gc song.oj                         # remove the files beside the patch t
 
 `audio.recorder` makes them: a served patch keeps each take in `song.oj.blobs` as it is made and says `recorded <node> blob:<hash>:<node>.wav <seconds>`, and `oj render --takes DIR` writes them out. A take is made off the audio clock, which is why that host kind may give bytes from a node with a stream port: its manifest says `host`, which only the kinds `oj` runs itself may say.
 
-`audio.sample` is the shipped kind that reads them: it plays a WAV of 16-bit whole numbers or 32-bit floats, mono or stereo, from its `start` to its `end` (parts of its length; the whole by default) each time a trigger arrives. `examples/kick.oj` plays a kick drum kept in `examples/kick.oj.blobs`. `audio.convolution` reads an impulse response the same way (`examples/room.oj`).
+`audio.sample` is the shipped kind that reads them: it plays a WAV of 16-bit whole numbers or 32-bit floats, mono or stereo, from its `start` to its `end` (parts of its length; the whole by default) each time a trigger arrives. `examples/kick.oj` plays a kick drum kept in `examples/kick.oj.blobs`. `audio.convolution` reads an impulse response the same way (`examples/room.oj`). `audio.player` plays the file as a person has it, MP3 or FLAC too, a whole song long.
 
 ## Shipped sounds
 
@@ -284,7 +287,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.sine`, `audio.saw`, `audio.noise`, `audio.pluck`, `audio.poly` | make sound; `audio.noise` is white, pink or brown; `audio.pluck` plays notes, `audio.poly` holds up to eight voices while their keys are down (see [Playing live](live.md#playing-live)) |
 | `audio.sample` | plays a WAV kept as a blob, from `start` to `end` (a crop) on each trigger (see [Stored bytes](#stored-bytes-blob-constants)) |
 | `audio.sampler` | plays notes on up to eight WAV blobs spread across the keyboard: pitch from a root note, loops, an envelope, sixteen voices (the old app's Sampler) |
-| `audio.slicer` | chops a sample into pieces of the same length, one per key or pad |
+| `audio.slicer` | chops a sample into pieces, one per key or pad: at its strongest `hits`, or all of the same length |
 | `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
 | `instrument.piano`, `instrument.drums` and 26 more | recorded instruments with their sounds, ready to play: a grand piano, electric pianos, guitars, basses, strings, brass, winds, mallets and a drum kit ([where the recordings come from](../sounds/SOURCES.md)) |
 | `audio.multisample` | plays the recorded instrument it is given: strengths, turns, pedal, loops, what is heard as a key goes up ([its format](../kinds/audio.multisample/README.md)) |
@@ -294,7 +297,8 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.voice` | drawn instrument voices in sixteen families, played across the keyboard with no sample file, in older songs: the `instrument.*` kinds took their place |
 | `audio.drums` | a drum kit drawn from sines, squares and noise, played by the General MIDI drum keys (36 kick, 38 snare, 42 closed hat, ...), in older songs: `instrument.drums` is the recorded one |
 | `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
-| `audio.looper` | records a phrase and loops it, round after round, each a layer over the others, until `press` comes again; `drop` and `back` take one layer away and bring it back, beside `undo`, `stop`, `play`, `pause`, `clear` and a mute for each layer that fades; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
+| `audio.player` | plays a whole song or a loop from an MP3, FLAC, WAV, AIFF, M4A or Ogg Vorbis file, in time with the patch's `ctl.transport` with no wire, in its own key at another tempo; a host kind whose code is the `oj-player` crate (`oj/host/audio.player/README.md`, `examples/deck.oj`) |
+| `audio.looper` | records a phrase and loops it, round after round, each a layer over the others, until `press` comes again; `drop` and `back` take one layer away and bring it back, beside `undo`, `stop`, `play`, `pause`, `clear` and a mute for each layer that fades; `layer1` to `layer8` hold layers as files, so a loop is kept with the patch and a file is laid over one; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
 | `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
 | `audio.lowpass`, `audio.filter` | filter: a gentle low-pass, and a resonant low-pass, high-pass, band-pass or notch |
 | `audio.eq` | an equalizer of three bands, low, middle and high, each with its place |
@@ -307,7 +311,9 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.compressor`, `audio.duck` | evens a sound out; makes one sound step back while another is heard, as a pad under a kick |
 | `audio.tuner` | the key a sound is nearest to and how many cents off, to tune a string or a voice by |
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
+| `audio.decks` | up to eight sounds, one in front; `go` brings another in on the transport's next phrase, over so many bars: it rises without its lows, the basses change hands half way, the old one falls away (`kinds/audio.decks/README.md`, `examples/decks.oj`) |
 | `audio.isolator` | a DJ mixer's three knobs, low, mid and high, each from gone to twice as loud |
+| `audio.tune` | puts a voice in tune while it is sung, a few milliseconds late: natural, or hard from key to key |
 | `audio.vocoder` | a synth that speaks what is said into it, the robot voice |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.envelope`, `audio.level`, `audio.sweep` | follow a level as a value; a number between two ends by how loud a sound is, as an ear hears it; a filter swept by an LFO (a kind made of a patch) |
@@ -334,7 +340,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `caption.codex` | describe a picture for training or write its alt text (see [The describer contract](pictures.md#the-describer-contract)) |
 | `dataset.add`, `dataset.sheet` | add one picture and its caption to a training set, see all the pictures on one sheet |
 | `video.in`, `video.out` | live video: a camera or another program's picture coming in, and a picture going out to other programs; host kinds ([Live video](live.md#live-video)) |
-| `audio.out`, `audio.in`, `ctl.probe`, `ctl.print`, `picture.out`, `picture.file`, `keys.in`, `midi.in`, `ctl.transport` | host kinds, run by `oj` itself: hear, take a sound card's input, read numbers, print a text, show a picture, read a picture file, take notes played live, keep time |
+| `audio.out`, `audio.in`, `ctl.probe`, `ctl.print`, `picture.out`, `picture.file`, `keys.in`, `midi.in`, `ctl.transport`, `audio.player` | host kinds, run by `oj` itself: hear, take a sound card's input, read numbers, print a text, show a picture, read a picture file, take notes played live, keep time, play a song |
 | `clap.<plugin id>`, `vst3.<maker>.<name>`, `au.<maker>.<name>` | the plugins found on this computer by `oj plugins scan` (see [Plugins](plugins.md)) |
 
 `oj kinds` lists them with their ports. `examples/space.oj` uses the effects and the maths together.
@@ -350,7 +356,7 @@ node out   audio.out
 wire click.audio -> out.audio
 ```
 
-- **Beats.** A beat is a quarter note, as BPM counts. `beat` fires on each beat of the meter (quarters in 4/4, eighths in 6/8) with its number in the bar, `bar` on each first beat with the bar's number, and `click` on each beat while it plays and while it counts in. `playing`, `counting`, `position` (beats), `bpm`, `bar_number` and `beat_number` are values, and `phase` is a stream of how far through its beat each frame is.
+- **Beats.** A beat is a quarter note, as BPM counts. `beat` fires on each beat of the meter (quarters in 4/4, eighths in 6/8) with its number in the bar, `bar` on each first beat with the bar's number, and `click` on each beat while it plays and while it counts in. `playing`, `counting`, `position` (beats), `bpm`, `bar_number`, `beat_number`, `bar_start` (beats) and the meter there, `per_bar` and `unit`, are values, and `phase` is a stream of how far through its beat each frame is.
 - **On the exact frame.** A beat falls on the frame its tempo puts it, rounded to a whole frame and worked out from the tempo it is in, never added up block by block: at 133.33 BPM the 1,334 beats of ten minutes fall where exact arithmetic puts them, whatever the block size (`oj/tests/transport.rs`).
 - **Playing.** `play` plays from where it stands, after `count_in` bars of clicks; `pause` stands still; `stop` goes back to where play started, and a second `stop` to beat 0; `seek` goes to a beat on the trigger's frame. They are event inputs and `transport` requests to a served patch. `autoplay` (on by default) plays from the first block, so `oj render` plays from frame 0, the same on every run.
 - **Tempo and meter.** `bpm` changes the tempo from where the playhead is, with no jump, and `ramp` makes the change glide over that many beats. `per_bar` and `unit` change the meter from the bar the playhead is in. `loop` with `loop_from` and `loop_to` brings the playhead back on the very frame it reaches the end.

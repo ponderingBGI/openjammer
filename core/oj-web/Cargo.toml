@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 oj-core = { path = "../oj-core" }
 # The transport, `ctl.transport`, run here as the `oj` host runs it.
-oj-transport = { path = "../oj-transport" }
+oj-transport = { path = "../oj-transport", default-features = false }
 # Notes played live, `keys.in` and `midi.in`, run here as the `oj` host runs them.
 oj-notes = { path = "../oj-notes" }
 # Groups made, taken apart and changed inside, as `oj serve` does it.
@@ -21,6 +21,10 @@ oj-group = { path = "../oj-group" }
 # plays them. Its journal of takes writes files, which a page has none of:
 # it is not used here.
 oj-timeline = { path = "../oj-timeline" }
+# Reads sound files, in a worker of the page, off its audio thread.
+oj-sound = { path = "../oj-sound" }
+# A whole song played in time, `audio.player`, run here as the `oj` host runs it.
+oj-player = { path = "../oj-player" }
 # What a render is asked for, when it ends and how its file is written, as
 # `oj render` does: a page exports the same file as the computer.
 oj-render = { path = "../oj-render" }

@@ -129,7 +129,7 @@ impl Playing {
     /// The value an output of the looper holds now.
     fn value(&self, port: &str) -> f32 {
         let outs = [
-            "audio", "state", "layers", "kept", "position", "loop", "level",
+            "audio", "state", "layers", "kept", "position", "loop", "level", "resume",
         ];
         let program = self.player.engine().program();
         let step = program
@@ -486,6 +486,120 @@ fn a_loop_keeps_to_the_patch_transport_with_no_wire() {
     same(p.heard(1.25, 1.75), take, "and again");
 }
 
+/// A looper that follows a transport of 240 BPM: a beat every quarter of a
+/// second, a bar every second. `moves` are the transport's own triggers.
+fn with_transport(cues: &[(&str, &str)], moves: &[(&str, &str)]) -> String {
+    let mut text = patch("wet=1 dry=0", cues);
+    text.push_str("node t ctl.transport bpm=240\n");
+    for (port, times) in moves {
+        text.push_str(&format!(
+            "node t{port} test.cues {times}\nwire t{port}.cue -> t.{port}\n"
+        ));
+    }
+    text
+}
+
+#[test]
+fn a_loop_stops_with_the_transport_and_begins_with_it_on_its_bar_line() {
+    let scratch = Scratch::new("transport-stop");
+    let x = noise(5 * RATE);
+    // The take is the bar from 0.25 s, the second beat, so the first beat of
+    // a bar falls on it at 1 s.
+    let text = with_transport(
+        &[("record", "t1=0.1"), ("stop", "t1=1.1")],
+        &[("stop", "t1=1.6"), ("play", "t1=2")],
+    );
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(1.92);
+    assert_eq!(p.value("state"), 6.0, "held for the transport");
+    p.until(3.0);
+    assert_eq!(p.value("state"), 3.0, "playing with it again");
+    same(p.heard(1.25, 1.6), &x[at(0.25)..at(0.6)], "until it stops");
+    assert!(silent(p.heard(1.61, 2.0)), "nothing while it stands still");
+    same(
+        p.heard(2.0, 2.25),
+        &x[at(1.0)..at(1.25)],
+        "from the bar line",
+    );
+    same(p.heard(2.25, 3.0), &x[at(0.25)..at(1.0)], "and round");
+}
+
+#[test]
+fn a_loop_goes_on_from_where_the_transport_was_paused() {
+    let scratch = Scratch::new("transport-pause");
+    let x = noise(4 * RATE);
+    let text = with_transport(
+        &[("record", "t1=0.1"), ("stop", "t1=1.1")],
+        &[("pause", "t1=1.6"), ("play", "t1=2")],
+    );
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(3.0);
+    assert!(silent(p.heard(1.61, 2.0)), "nothing while it stands still");
+    same(p.heard(2.0, 2.65), &x[at(0.6)..at(1.25)], "where it stood");
+    same(p.heard(2.65, 3.0), &x[at(0.25)..at(0.6)], "and round");
+}
+
+#[test]
+fn a_take_under_way_is_kept_when_the_transport_stops() {
+    let scratch = Scratch::new("transport-take");
+    let x = noise(4 * RATE);
+    // Recorded from the beat at 0.25 s to 0.9 s: three beats, the last cut.
+    let text = with_transport(
+        &[("press", "t1=0.1")],
+        &[("stop", "t1=0.896"), ("play", "t1=1.5")],
+    );
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(1.28);
+    assert_eq!((p.value("state"), p.value("layers")), (6.0, 1.0));
+    assert!((p.value("loop") - 0.75).abs() < 1e-3, "{}", p.value("loop"));
+    p.until(3.0);
+    assert_eq!(p.value("state"), 3.0, "it records no more");
+    assert!(silent(p.heard(0.0, 1.5)));
+    same(
+        p.heard(1.5, 2.146),
+        &x[at(0.25)..at(0.896)],
+        "what was played",
+    );
+    assert!(
+        silent(p.heard(2.146, 2.25)),
+        "silent to the end of the beat"
+    );
+    same(p.heard(2.25, 2.896), &x[at(0.25)..at(0.896)], "and round");
+}
+
+#[test]
+fn a_take_that_waits_for_the_beat_is_called_off_when_the_transport_stops() {
+    let scratch = Scratch::new("transport-wait");
+    let text = with_transport(&[("press", "t1=0.1")], &[("stop", "t1=0.2")]);
+    let mut p = Playing::new(&scratch, &text, noise(6 * RATE));
+    p.until(0.128);
+    assert_eq!(p.value("state"), 1.0, "waiting for the beat");
+    p.until(5.0);
+    assert_eq!(p.value("state"), 0.0, "nothing begins by itself");
+}
+
+#[test]
+fn a_loop_let_go_on_alone_comes_back_to_the_transport() {
+    let scratch = Scratch::new("transport-alone");
+    let x = noise(5 * RATE);
+    let text = with_transport(
+        &[("record", "t1=0.1"), ("stop", "t1=1.1"), ("press", "t1=2")],
+        &[("stop", "t1=1.6"), ("play", "t1=3.1")],
+    );
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(4.0);
+    same(
+        p.heard(2.0, 2.65),
+        &x[at(0.6)..at(1.25)],
+        "alone, from where it was",
+    );
+    same(
+        p.heard(3.1, 3.35),
+        &x[at(1.0)..at(1.25)],
+        "with the transport",
+    );
+}
+
 #[test]
 fn a_loop_behind_a_late_path_keeps_to_the_beat_as_heard() {
     let scratch = Scratch::new("late");
@@ -777,17 +891,90 @@ fn a_round_in_which_nothing_is_played_is_not_kept() {
 #[test]
 fn a_press_a_little_late_ends_the_round_before_and_keeps_nothing_of_the_next() {
     let scratch = Scratch::new("late-press");
-    let cues = "t1=0.1 t2=0.9 t3=1.0 t4=1.85";
+    let cues = "t1=0.1 t2=0.9 t3=1.35 t4=2.2";
     let text = patch("wet=1 dry=0", &[("press", cues)]);
     let mut p = Playing::new(&scratch, &text, noise(3 * RATE));
-    p.until(1.7);
+    p.until(2.05);
     assert_eq!((p.value("layers"), p.value("state")), (1.0, 4.0));
-    // The layer went once round and ended at 1.8 s, 50 ms before the press.
-    p.until(2.0);
+    // The layer went once round and ended at 2.15 s, 50 ms before the press.
+    p.until(2.35);
     assert_eq!((p.value("layers"), p.value("state")), (2.0, 3.0));
     // The next press is a new layer.
-    p.edit(&patch("wet=1 dry=0", &[("press", "t1=2.05")]));
+    p.edit(&patch("wet=1 dry=0", &[("press", "t1=2.65")]));
+    p.until(2.8);
+    assert_eq!(p.value("state"), 4.0);
+}
+
+#[test]
+fn two_presses_stop_the_loop_and_keep_nothing_of_the_layer_the_first_began() {
+    let scratch = Scratch::new("twice");
+    let first = "t1=0.1 t2=1.1 t3=1.7 t4=2.0";
+    let x = noise(6 * RATE);
+    let mut p = Playing::new(
+        &scratch,
+        &patch("wet=1 dry=0", &[("press", first)]),
+        x.clone(),
+    );
+    p.until(1.9);
+    assert_eq!(p.value("state"), 4.0, "the first of the two begins a layer");
     p.until(2.2);
+    assert_eq!((p.value("layers"), p.value("state")), (1.0, 5.0), "stopped");
+    assert!(p.heard(2.1, 2.2).iter().all(|&s| s == 0.0));
+    // One press plays it from its beginning, and a quick one after that lays over it.
+    let mut then = |cues: &str, until: f64| {
+        p.edit(&patch("wet=1 dry=0", &[("press", cues)]));
+        p.until(until);
+        (p.value("layers"), p.value("state"))
+    };
+    assert_eq!(then("t1=2.3 t2=2.6", 2.7), (1.0, 4.0));
+    // A press that ends a layer keeps it, and a quick one after it stops the loop.
+    assert_eq!(then("t1=3.2", 3.3), (2.0, 3.0));
+    assert_eq!(then("t1=3.5", 3.6), (2.0, 5.0));
+}
+
+#[test]
+fn the_first_of_two_presses_may_end_a_round_or_wait_for_the_beat() {
+    // The first take ended at 0.9 s: the press at 0.95 s was meant for it,
+    // and the next one stops the loop.
+    let scratch = Scratch::new("twice-late");
+    let text = patch(
+        "length=0.8 wet=1 dry=0",
+        &[("press", "t1=0.1 t2=0.95 t3=1.2")],
+    );
+    let mut p = Playing::new(&scratch, &text, noise(3 * RATE));
+    p.until(1.1);
+    assert_eq!((p.value("layers"), p.value("state")), (1.0, 3.0));
+    p.until(1.3);
+    assert_eq!((p.value("layers"), p.value("state")), (1.0, 5.0));
+    // Beats every half second: the take asked for at 0.1 s goes from 0.5 s
+    // to the beat at 1.5 s, and the loop stops there.
+    let scratch = Scratch::new("twice-beat");
+    let mut text = patch("wet=1 dry=0", &[("press", "t1=0.1 t2=1.1 t3=1.3")]);
+    text.push_str("node beat ctl.pulse rate=2\nwire beat.tick -> loop.beat\n");
+    let mut p = Playing::new(&scratch, &text, noise(3 * RATE));
+    p.until(1.45);
+    assert_eq!(p.value("state"), 2.0, "until the beat");
+    p.until(1.6);
+    assert_eq!((p.value("layers"), p.value("state")), (1.0, 5.0));
+    assert_eq!(p.value("loop"), 1.0);
+}
+
+#[test]
+fn two_presses_on_a_held_loop_let_it_go_on_and_lay_over_it() {
+    let scratch = Scratch::new("twice-held");
+    let text = patch(
+        "wet=1 dry=0",
+        &[
+            ("press", "t1=0.1 t2=1.1 t3=2.0 t4=2.2"),
+            ("pause", "t1=1.7"),
+        ],
+    );
+    let mut p = Playing::new(&scratch, &text, noise(3 * RATE));
+    p.until(1.9);
+    assert_eq!(p.value("state"), 6.0);
+    p.until(2.1);
+    assert_eq!(p.value("state"), 3.0);
+    p.until(2.3);
     assert_eq!(p.value("state"), 4.0);
 }
 
@@ -947,6 +1134,165 @@ fn a_pause_holds_a_first_take_and_stop_or_record_while_held_act_as_ever() {
     );
 }
 
+impl Playing {
+    /// Keep layer `number` as `oj serve` keeps it: the constant of its file
+    /// beside the patch.
+    fn kept(&mut self, number: usize) -> String {
+        let sandbox = &mut self.player.sandbox;
+        let held = sandbox.sound("loop", number - 1).unwrap();
+        let mut samples = Vec::new();
+        while samples.len() < held.frames * held.channels {
+            assert!(sandbox.read_sound(("loop", number - 1), &held, 1_000, &mut samples));
+        }
+        keep(&self.path, &samples, held.channels as u16, RATE as u32)
+    }
+
+    /// Edit, and give the engine the stored bytes the patch names now.
+    fn edit_stocked(&mut self, text: &str) {
+        self.edit(text);
+        let mut store = oj::blobs::Store::beside(&self.path);
+        assert!(self.player.stock(&mut store).is_empty());
+    }
+}
+
+/// Keep a sound as a WAV file beside the patch at `path`: its constant.
+fn keep(path: &std::path::Path, samples: &[f32], channels: u16, rate: u32) -> String {
+    let bytes = oj::wav::bytes(samples, channels, rate).unwrap();
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(path), &bytes).unwrap();
+    format!("blob:{}:take.wav", oj::hash::hex(&hash))
+}
+
+#[test]
+fn layers_kept_as_files_are_there_again_when_the_patch_is_opened() {
+    let scratch = Scratch::new("kept");
+    let x = noise(RATE);
+    // The second layer goes over a part of the loop only, round its end.
+    let cues = [("record", "t1=0.1 t2=0.28"), ("stop", "t1=0.33")];
+    let text = patch("length=0.1 wet=1 dry=0", &cues);
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(0.6);
+    let loops = p.heard(0.4, 0.5).to_vec();
+    let kept = [p.kept(1), p.kept(2)];
+    assert!(p.player.sandbox.sound("loop", 2).is_none());
+
+    // Named by the patch it plays in, a layer plays on as it is.
+    let named = format!("wet=1 dry=0 layer1={} layer2={}", kept[0], kept[1]);
+    p.edit_stocked(&patch(&named, &[]));
+    p.until(1.0);
+    assert_eq!(
+        p.heard(0.6, 0.7),
+        p.heard(0.7, 0.8),
+        "nothing was read again"
+    );
+    same(p.heard(0.6, 0.7), &loops, "it plays on");
+    assert_eq!(p.value("kept"), 3.0);
+
+    // Opened again, it stands still with both until someone plays it.
+    let text = patch(&named, &[("press", "t1=0.2")]);
+    let mut again = Playing::new(&scratch, &text, Vec::new());
+    again.until(0.19);
+    assert_eq!((again.value("state"), again.value("kept")), (5.0, 3.0));
+    again.until(0.5);
+    assert!(again.heard(0.0, 0.2).iter().all(|s| *s == 0.0));
+    same(again.heard(0.2, 0.3), &loops, "as it was left");
+
+    // A layer whose bytes are named no more goes.
+    let first = format!("wet=1 dry=0 layer1={}", kept[0]);
+    again.edit_stocked(&patch(&first, &[]));
+    again.until(0.8);
+    assert_eq!(again.value("kept"), 1.0);
+    same(
+        again.heard(0.6, 0.7),
+        &x[at(0.1)..at(0.2)],
+        "the first alone",
+    );
+}
+
+#[test]
+fn a_loop_told_where_it_would_be_by_now_plays_on_from_there() {
+    let scratch = Scratch::new("resume");
+    let x = noise(at(0.1));
+    let file = keep(&scratch.0.join("loop.oj"), &x, 1, RATE as u32);
+    let text = patch(&format!("wet=1 dry=0 layer1={file}"), &[("stop", "t1=0.3")]);
+    let mut p = Playing::new(&scratch, &text, Vec::new());
+    let program = p.player.engine().program();
+    let step = program.steps.iter();
+    let kind = &program.kinds[step
+        .clone()
+        .find(|step| program.nodes[step.node as usize] == "loop")
+        .unwrap()
+        .kind as usize];
+    let specs = p.library.specs();
+    let input = specs[kind].ins.iter().position(|i| i.name == "resume");
+    // Twice round and 30 ms on, given before its first block, as after a
+    // crash: the layer is not read yet then.
+    let trigger = oj_core::Event {
+        frame: 0,
+        data: [0.23f32.to_bits(), 0, 0],
+    };
+    assert!(p.player.give_event("loop", input.unwrap(), trigger));
+    p.until(0.2);
+    assert_eq!(p.value("state"), 3.0);
+    assert!((p.value("resume") - 0.03).abs() < 1e-4);
+    same(p.heard(0.07, 0.17), &x, "round from its beginning");
+    // Stopped, it says so, and nothing brings it back.
+    p.until(0.5);
+    assert!(silent(p.heard(0.3, 0.5)));
+    assert_eq!((p.value("state"), p.value("resume")), (5.0, -1.0));
+}
+
+#[test]
+fn a_file_is_a_layer_as_long_as_the_loop() {
+    let scratch = Scratch::new("files");
+    let x = noise(RATE);
+    let path = scratch.0.join("loop.oj");
+    // Alone, a file is the loop, at the rate it is played at.
+    let half = at(0.05);
+    let slow: Vec<f32> = (0..2_205).map(|i| (i as f32 * 0.02).sin() * 0.5).collect();
+    let file = keep(&path, &slow, 1, 22_050);
+    let text = patch(&format!("wet=1 dry=0 layer1={file}"), &[("play", "t1=0.1")]);
+    let mut p = Playing::new(&scratch, &text, Vec::new());
+    p.until(0.4);
+    assert!((p.value("loop") - 0.1).abs() < 1e-4);
+    let step = 22_050.0 / RATE as f32;
+    for (i, s) in p.heard(0.1, 0.19).iter().enumerate().skip(SEAM) {
+        let want = (i as f32 * step * 0.02).sin() * 0.5;
+        assert!((s - want).abs() < 1e-3, "frame {i}: {s} != {want}");
+    }
+
+    // Over a loop, one of half its length goes round twice, one that fits
+    // no whole number of times plays once, and a longer one is cut.
+    let cues = [("record", "t1=0.1"), ("stop", "t1=0.2")];
+    for (frames, want) in [
+        (half, [&x[..half], &x[..half]].concat()),
+        (at(0.03), {
+            // 3.3 times: three rounds would be a tenth too long.
+            let mut once = x[..at(0.03)].to_vec();
+            once.resize(at(0.1), 0.0);
+            once
+        }),
+        (at(0.25), x[..at(0.1)].to_vec()),
+    ] {
+        let file = keep(&path, &x[..frames], 1, RATE as u32);
+        let mut p = Playing::new(&scratch, &patch("wet=1 dry=0", &cues), x.clone());
+        p.until(0.3);
+        p.edit_stocked(&patch(&format!("wet=1 dry=0 layer2={file}"), &[]));
+        p.until(0.6);
+        assert_eq!((p.value("kept"), p.value("state")), (3.0, 3.0));
+        let all = sum(&x[at(0.1)..at(0.2)], &want);
+        // Where the short one ends, the loop fades.
+        same(p.heard(0.4, 0.43), &all[..at(0.03)], "over the loop");
+        same(p.heard(0.43, 0.5), &all[at(0.03)..], "over the rest");
+    }
+
+    // What is no sound changes nothing.
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(&path), b"no sound").unwrap();
+    let text = format!("wet=1 dry=0 layer1=blob:{}", oj::hash::hex(&hash));
+    let mut p = Playing::new(&scratch, &patch(&text, &[]), Vec::new());
+    p.until(0.1);
+    assert_eq!((p.value("kept"), p.value("state")), (0.0, 0.0));
+}
+
 #[test]
 fn a_loop_plays_on_when_its_looper_goes_into_a_group_and_comes_out_again() {
     let scratch = Scratch::new("grouped");
@@ -981,4 +1327,30 @@ fn a_loop_plays_on_when_its_looper_goes_into_a_group_and_comes_out_again() {
         same(p.heard(round, round + 0.1), take, "the take");
     }
     assert_eq!(p.value("layers"), 1.0);
+}
+
+#[test]
+fn a_loop_that_waits_begins_with_the_transport_when_the_patch_is_opened() {
+    let scratch = Scratch::new("waits");
+    let x = noise(at(0.1));
+    let file = keep(&scratch.0.join("loop.oj"), &x, 1, RATE as u32);
+    let looper = |waits: u32| {
+        let looper = format!("wet=1 dry=0 layer1={file} waits={waits}");
+        let mut text = patch(&looper, &[]);
+        text.push_str("node t ctl.transport bpm=240 autoplay=0\n");
+        text + "node tplay test.cues t1=0.2\nwire tplay.cue -> t.play\n"
+    };
+    let mut p = Playing::new(&scratch, &looper(1), Vec::new());
+    p.until(0.19);
+    assert_eq!(p.value("state"), 6.0, "held for the transport");
+    p.until(0.5);
+    assert_eq!(p.value("state"), 3.0);
+    assert!(p.heard(0.0, 0.2).iter().all(|s| *s == 0.0));
+    same(p.heard(0.2, 0.3), &x, "from its beginning");
+    same(p.heard(0.3, 0.4), &x, "and round");
+    // One that was stopped stays stopped.
+    let mut p = Playing::new(&scratch, &looper(0), Vec::new());
+    p.until(0.5);
+    assert_eq!(p.value("state"), 5.0);
+    assert!(p.heard(0.0, 0.5).iter().all(|s| *s == 0.0));
 }

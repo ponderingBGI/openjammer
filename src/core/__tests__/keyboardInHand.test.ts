@@ -1,9 +1,9 @@
 /** One keyboard for the whole song: its cable goes to the instrument in hand, and to nobody else's patch. */
 
 import { describe, expect, it } from 'vitest';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import { patchAfter } from '../joins';
-import { chosenInstrument, givenToNew, handedOn, handLines, isInstrument, playerOf } from '../keyboardInHand';
+import { chosenInstrument, givenToNew, handedOn, handLines, isEmptySampler, isInstrument, playerOf } from '../keyboardInHand';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -30,6 +30,13 @@ describe('the keyboard in hand', () => {
         expect(isInstrument(KINDS.get('timeline.track'))).toBe(false);
     });
 
+    it('knows a sampler with no sound yet, which nothing would be heard from', () => {
+        const empty = ['node pads audio.sampler root1=60'];
+        expect(isEmptySampler(model(SONG, empty), 'pads')).toBe(true);
+        expect(isEmptySampler(model(SONG, [...empty, 'set pads.zone1 blob:ab:Phrase.wav']), 'pads')).toBe(false);
+        expect(isEmptySampler(model(SONG), 'synth')).toBe(false);
+    });
+
     it('leaves what somebody wired: a layer, a cable pulled out, a wheel on something else', () => {
         expect(handLines(model(SONG, ['wire keys.notes -> lane.input']), 'keys', 'synth')).toEqual([]);
         expect(handLines(model(SONG, ['unwire bass.notes']), 'keys', 'synth')).toEqual([]);
@@ -40,13 +47,16 @@ describe('the keyboard in hand', () => {
         expect(playerOf(model(SONG, ['node pads midi.in', 'wire pads.notes -> synth.notes']))).toBeUndefined();
     });
 
-    it('stays with what it plays while a card that is hit by hand is chosen, and goes there by its track', () => {
-        const pads = (more = 'pedal=1') => model(SONG, [`node pads audio.sampler zone1=blob:${'a'.repeat(64)}:audio/wav root1=60 ${more}`, 'node beat timeline.track', 'wire beat.notes -> pads.notes', 'node kit audio.drums']);
+    it('leaves a controller with what it plays while a card that is hit by hand is chosen, and sends it there by its track', () => {
+        const song = SONG.map((line) => line.replace('keys.in', 'midi.in'));
+        const pads = (more = 'pedal=1', on = song) => model(on, [`node pads audio.sampler zone1=blob:${'a'.repeat(64)}:audio/wav root1=60 ${more}`, 'node beat timeline.track', 'wire beat.notes -> pads.notes', 'node kit audio.drums']);
         expect(chosenInstrument(pads(), { node: 'pads' })).toBeUndefined();
         expect(chosenInstrument(pads(), { node: 'kit' })).toBeUndefined();
         expect(chosenInstrument(pads(), { track: 'beat' })).toBe('pads');
         // Samples spread over the keyboard are an instrument for it.
         expect(chosenInstrument(pads('pedal=0'), { node: 'pads' })).toBe('pads');
+        // The keys of the computer hit whatever is chosen.
+        for (const id of ['pads', 'kit']) expect(chosenInstrument(pads(undefined, SONG), { node: id })).toBe(id);
     });
 
     it('plays the instrument a new track brings, where it plays nothing yet', () => {

@@ -38,8 +38,9 @@ async function add(page: Page, word: string, id: string): Promise<void> {
     await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').first()).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(card(page, id)).toBeVisible();
-    let last = NaN;
-    await expect.poll(async () => { const { x } = (await card(page, id).boundingBox())!; const still = x === last; last = x; return still; }, { intervals: [150] }).toBe(true);
+    // The canvas goes to it, to the side or up and down.
+    let last = '';
+    await expect.poll(async () => { const { x, y } = (await card(page, id).boundingBox())!; const at = `${x} ${y}`; const still = at === last; last = at; return still; }, { intervals: [150] }).toBe(true);
 }
 
 const PATTERN = [57, -1, 64, 60, -1, 67, 64, 60];
@@ -67,9 +68,7 @@ test('steps are drawn by hand: a press, a pull and a sweep, each one undo', asyn
     await page.mouse.move((await middle(page, 5))[0], y, { steps: 3 });
     await expect(card(page, 'steps').locator('.step-grid__reads')).toHaveText(/^[A-G]#?\d$/);
     await page.mouse.up();
-    const [, a, b, c, d] = await holds(page);
-    expect([b, c, d]).toEqual([a, a, a]);
-    expect(a).toBeGreaterThan(0);
+    await expect.poll(async () => { const drawn = (await holds(page)).slice(1, 5); return drawn[0]! > 0 && drawn.every((key) => key === drawn[0]); }).toBe(true);
     await page.keyboard.press('Control+z');
     await expect.poll(() => holds(page)).toEqual(PATTERN);
     // A press on a note silences it, and the card neither moved nor opened.

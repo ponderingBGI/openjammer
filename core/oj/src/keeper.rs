@@ -30,9 +30,10 @@ const UNATTENDED: Duration = Duration::from_secs(30 * 60);
 /// opened again at once is no news.
 #[cfg(target_os = "linux")]
 const NEWS_AFTER: Duration = Duration::from_secs(2);
-/// How long an engine whose app is gone may stand still.
-#[cfg(target_os = "linux")]
-const HANGS: Duration = Duration::from_secs(10);
+/// How many looks in a row, a second apart, an engine may stand still. Less
+/// than an engine that comes next has to play the song on (`left_off.rs`).
+#[cfg(any(target_os = "linux", test))]
+const HANGS: u32 = 10;
 
 /// What an engine that is alone is doing.
 pub struct Now {
@@ -154,14 +155,16 @@ impl Keeper {
         }
         self.by = None;
         self.alone = Some(Alone::new(Instant::now()));
-        #[cfg(target_os = "linux")]
-        for mut said in self.said.drain(..) {
-            // Read from now on, or the pipe fills and the next word waits.
-            let _ = std::thread::Builder::new()
-                .name("oj-said".into())
-                .spawn(move || std::io::copy(&mut said, &mut std::io::sink()));
-        }
         true
+    }
+
+    /// The engine goes on with another patch, at another door: the app comes
+    /// back for it there. Until it does the engine is alone.
+    pub fn handed(mut self) -> Keeper {
+        if self.by.take().is_some() {
+            self.alone = Some(Alone::new(Instant::now()));
+        }
+        self
     }
 
     /// Whether an engine that is alone is to end. Asked on every turn of the
@@ -182,6 +185,16 @@ impl Keeper {
             return false;
         }
         alone.looked = Some(at);
+        // An app that is there still reads what the engine says itself.
+        #[cfg(target_os = "linux")]
+        if (self.pulse.as_ref()).is_none_or(|pulse| !runs(pulse.app.load(Ordering::Relaxed))) {
+            for mut said in self.said.drain(..) {
+                // Read from now on, or the pipe fills and the next word waits.
+                let _ = std::thread::Builder::new()
+                    .name("oj-said".into())
+                    .spawn(move || std::io::copy(&mut said, &mut std::io::sink()));
+            }
+        }
         #[cfg(target_os = "linux")]
         if alone.notice.is_none() && at - alone.since >= NEWS_AFTER {
             alone.notice = Some(Notice::show(self.stop.clone()));
@@ -276,21 +289,47 @@ struct Pulse {
     beat: AtomicU32,
 }
 
-/// Kill this process once it has stood still for [`HANGS`] with its app
-/// gone: it would hold the sound card and the patch, and hear no `stop`.
-/// While the app is there, that is the app's to see.
+/// Kill this process once it hangs ([`Still`]). It would hold the sound card
+/// and the patch, and hear no `stop`; and an app that is there starts it
+/// again at once, with the song where it would be.
 #[cfg(target_os = "linux")]
 fn watch_over(pulse: &Pulse) {
-    let mut last = (pulse.beat.load(Ordering::Relaxed), Instant::now());
+    let mut still = Still::default();
     loop {
         std::thread::sleep(LOOK);
         let beat = pulse.beat.load(Ordering::Relaxed);
-        if beat != last.0 {
-            last = (beat, Instant::now());
-        } else if last.1.elapsed() >= HANGS && !runs(pulse.app.load(Ordering::Relaxed)) {
+        let blocks = crate::stage::BLOCKS.load(Ordering::Relaxed);
+        if still.hangs(beat, blocks, || runs(pulse.app.load(Ordering::Relaxed))) {
             let me = rustix::process::getpid();
             let _ = rustix::process::kill_process(me, rustix::process::Signal::KILL);
         }
+    }
+}
+
+/// How long nothing has moved. Looks are counted and not the clock's time, so
+/// that a computer that slept, or a process that was halted, is no hang.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+struct Still {
+    beat: u32,
+    blocks: u32,
+    /// Looks since the service moved on, and since a block was made.
+    service: u32,
+    sound: u32,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Still {
+    /// Whether the engine hangs: its service stands still, and nobody is there
+    /// to end it or nothing is heard any more. With sound and an app it is
+    /// let be: a held note beats a gap.
+    fn hangs(&mut self, beat: u32, blocks: u32, app: impl Fn() -> bool) -> bool {
+        let since = |moved: bool, looks: u32| if moved { 0 } else { looks + 1 };
+        self.service = since(beat != self.beat, self.service);
+        // An engine that plays on no card makes no blocks of its own.
+        self.sound = since(blocks != self.blocks || blocks == 0, self.sound);
+        (self.beat, self.blocks) = (beat, blocks);
+        self.service >= HANGS && (self.sound >= HANGS || !app())
     }
 }
 
@@ -339,6 +378,24 @@ fn program() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_engine_hangs_when_nothing_moves_or_nobody_can_end_it() {
+        // Whether it is killed within a minute of standing still like that.
+        let hangs = |service: bool, sound: bool, app: bool| {
+            let mut still = Still::default();
+            let moves = |stands: bool, at: u32| if stands { 7 } else { at };
+            (1..60).find(|at| still.hangs(moves(service, *at), moves(sound, *at), || app))
+        };
+        assert_eq!(hangs(true, true, true), Some(HANGS + 1));
+        assert_eq!(hangs(true, true, false), Some(HANGS + 1));
+        assert_eq!(hangs(true, false, false), Some(HANGS + 1), "no app");
+        assert_eq!(hangs(true, false, true), None, "it is still heard");
+        assert_eq!(hangs(false, true, true), None, "the card stands still");
+        // One that plays on no card is not taken to be silent.
+        let mut still = Still::default();
+        assert!((1..60).all(|_| !still.hangs(7, 0, || true)));
+    }
 
     #[test]
     fn alone_it_ends_when_it_is_quiet_or_when_nobody_is_there() {

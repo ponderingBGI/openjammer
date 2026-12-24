@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import type { Control } from '../../midi/devices';
 import { arriveLines, controlWire, joinLines, takeDials, takenTo, type Known } from '../deviceEdits';
 import { patchAfter, wiresInto } from '../joins';
@@ -129,9 +129,23 @@ describe('a device that is plugged in', () => {
         // A knob does for the fader it does not have; with nothing left, a dial stays where it is.
         expect(swap({ ...FACE, controls: [controls[0]!, controls[1]!, ['knob', '3', '75']] }).lines).toContain('set m.map "k1=74:0.001..5x~0.01 k2=71:0.001..10x~0.3 f1=75~0.6"');
         expect(swap({ ...FACE, controls: [controls[0]!] }).lines.slice(1, 6)).toEqual(['unwire synth.release', 'set synth.release 0.3', 'unwire synth.level', 'set synth.level 0.6', 'set m.map "k1=74:0.001..5x~0.01"']);
+        // Also where a wave moves it around there: it is the dial that is set, not what moves it.
+        patch.splice(patch.indexOf('wire m.k2 -> synth.release'), 1, 'node lfo ctl.lfo', 'node s ctl.sway', 'wire lfo.value -> s.by', 'wire m.k2 -> s.at', 'wire s.move -> synth.release');
+        expect(swap({ ...FACE, controls: [controls[0]!] }).lines.slice(1, 3)).toEqual(['unwire s.at', 'set synth.release 0.3']);
+        patch.splice(patch.indexOf('node lfo ctl.lfo'), 5, 'wire m.k2 -> synth.release');
         // One that is only another device beside a free instrument leaves the place alone.
         expect(arriveLines(model([...patch, 'node lead audio.poly']), emptyOverlay(), 'Box MIDI', FACE, new Set(), new Set(), new Map([['m', { face: null, gone: true }]]))!.node).not.toBe('m');
         expect(swap(FACE, new Map()).node).not.toBe('m');
+    });
+
+    it('presses what its own transport is for, and the pads of the one before it press what they pressed', () => {
+        const pads = (n: number): Control[] => Array.from({ length: 4 }, (_, i): Control => ['pad', `${i + 1}`, `n${n + i}@10`]);
+        const face = { ...FACE, controls: [...controls, ...pads(60)], does: 'play=20 stop=21' };
+        const does = (lines: string[]) => lines.filter((line) => line.includes('.does'));
+        expect(does(arrive(model(START, PLACES), [], face)!.lines)).toEqual(['set keys.does "play=20 stop=21"']);
+        const patch = ['node m midi.in name="Old" does="play=107 loop=n38@10 record=64"', 'node synth audio.poly', 'wire m.notes -> synth.notes'];
+        const was = { ...FACE, controls: pads(36), does: 'play=107' };
+        expect(does(arriveLines(model(patch), emptyOverlay(), 'Box MIDI', face, new Set(), new Set(), new Map([['m', { face: was, gone: true }]]))!.lines)).toEqual(['set m.does "play=20 stop=21 loop=n62@10 record=64"']);
     });
 
     it('plays the instrument together with the device that plays it, and takes the dials still free', () => {
@@ -181,6 +195,15 @@ describe('a control found on a device nobody drew', () => {
     });
 });
 
+describe('a dial that something moves', () => {
+    const at = model(['node m midi.in name="Box"', 'node synth audio.poly', 'node lfo ctl.lfo', 'node s ctl.sway', 'wire m.notes -> synth.notes', 'wire lfo.value -> s.by', 'wire s.move -> synth.level']);
+    it('is one a device\'s control can take, and is moved around where that stands', () => {
+        expect(takeDials(at, 'm', { controls: [['fader', '', '20']] })).toEqual([expect.stringContaining('set m.map'), 'wire m.f1 -> s.at']);
+        const lines = joinLines(at, 'm', controls, [{ control: 'knob 1', to: 'synth.level' }, { control: 'fader 1', to: 'synth.level' }]) as string[];
+        expect(lines.filter((line) => !line.startsWith('set'))).toEqual(['wire m.k1 -> s.at', 'unwire s.at', 'wire m.f1 -> s.at']);
+    });
+});
+
 describe('controls an agent joins', () => {
     const patch = ['node m midi.in name="Box"', 'node f audio.filter', 'node out audio.out', 'node lfo ctl.lfo', 'wire lfo.value -> f.cutoff'];
     it('are called by name or by what they send, and take the place of what was there', () => {
@@ -207,6 +230,18 @@ describe('a control taken to another dial', () => {
         expect(old).not.toEqual(patch);
         const after = patchAfter(model(old).patch, takenTo(model(old), 'm', controls, controls[0]!, 'f.cutoff') as string[]);
         expect([...after.wires]).toEqual([['synth.level', 'm.k2'], ['f.cutoff', 'm.k1']]);
+    });
+    it('goes under what moves a dial, and gives a dial that something moves back its place', () => {
+        const moved = [...patch, 'node lfo ctl.lfo', 'node s ctl.sway', 'wire lfo.value -> s.by', 'wire s.move -> f.cutoff'];
+        const there = patchAfter(model(moved).patch, takenTo(model(moved), 'm', controls, controls[0]!, 'f.cutoff') as string[]);
+        expect(there.wires.get('s.at')).toBe('m.k1');
+        expect(there.wires.get('f.cutoff')).toBe('s.move');
+        expect(there.nodes.get('synth')?.sets.get('attack')).toBe('0.005');
+        const back = patchAfter(there, takenTo({ ...model(moved), patch: there }, 'm', controls, controls[0]!, 'f.resonance') as string[]);
+        expect(back.wires.has('s.at')).toBe(false);
+        expect(back.wires.get('f.cutoff')).toBe('s.move');
+        expect(back.nodes.get('f')?.sets.has('cutoff')).toBe(true);
+        expect(back.wires.get('f.resonance')).toBe('m.k1');
     });
     it('takes the place of the control that turned the dial until now', () => {
         const after = patchAfter(model(patch).patch, takenTo(model(patch), 'm', controls, controls[0]!, 'synth.level') as string[]);

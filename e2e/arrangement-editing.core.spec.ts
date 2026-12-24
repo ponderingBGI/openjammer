@@ -101,18 +101,66 @@ test.describe('Wave 4a arrangement editing on the core', () => {
 });
 
 test.describe('Wave 4b clipboard and range editing on the core', () => {
+    test('Play starts where the timeline is pressed, and what is copied goes behind it until one presses somewhere else', async ({ page }) => {
+        await openPaperSketch(page);
+        /** Where the line that shows the playhead stands, in the song. */
+        const playhead = () => page.locator('.arrangement-playhead').evaluate((line) => new DOMMatrix(getComputedStyle(line).transform).m41);
+        const leftOf = (at: number) => page.locator('.arrangement-clip').nth(at).evaluate((element) => Number.parseFloat((element as HTMLElement).style.left));
+        const clip = page.locator('.arrangement-clip').first();
+        const box = (await clip.boundingBox())!;
+        const [start, width] = [await leftOf(0), box.width];
+
+        await page.mouse.click(box.x + width * 0.6, box.y + box.height * 0.8);
+        await expect.poll(playhead).toBeGreaterThan(start + width * 0.4);
+        const pointed = await playhead();
+        expect(pointed).toBeLessThan(start + width * 0.8);
+        // The engine is there: it plays from there, and Stop comes back.
+        await page.keyboard.press('Space');
+        await expect.poll(playhead).toBeGreaterThan(pointed + 2);
+        await page.keyboard.press('Space');
+        await expect.poll(playhead).toBeCloseTo(pointed, 0);
+
+        /** The view goes along with what is put down, so not every clip is in sight: the engine has them all. */
+        const inSong = async () => (await askEngine(page, 'song')).filter((line) => / clip .*\bat=/.test(line)).length;
+        const chosen = () => page.locator('.arrangement-clip.is-selected').first().evaluate((element) => Number.parseFloat((element as HTMLElement).style.left));
+        await page.keyboard.press('Control+c');
+        await page.keyboard.press('Control+v');
+        await expect.poll(inSong).toBe(4);
+        expect(await chosen()).toBeGreaterThanOrEqual(start + width - 1);
+        expect(await chosen()).toBeLessThan(start + width * 1.5);
+        await page.keyboard.press('Control+z');
+        await expect.poll(inSong).toBe(3);
+
+        // A stretch of time in the lanes: Play starts where it does.
+        const lane = (await page.locator('.arrangement-lane').nth(2).boundingBox())!;
+        const field = (await page.locator('.arrangement-scroll').boundingBox())!;
+        const right = field.x + field.width - 60;
+        await page.mouse.move(right, lane.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(right - 160, lane.y + 14, { steps: 6 });
+        await page.mouse.up();
+        const [edge, scrolled] = await page.evaluate(() => {
+            const [range, scroll] = [document.querySelector('.arrangement-range-selection')!, document.querySelector('.arrangement-scroll')!];
+            return [range.getBoundingClientRect().left, scroll.getBoundingClientRect().left];
+        });
+        const line = () => page.locator('.arrangement-playhead').evaluate((element) => element.getBoundingClientRect().left);
+        await expect.poll(async () => Math.abs((await line()) - edge!)).toBeLessThan(2);
+        expect(edge).toBeGreaterThan(scrolled!);
+    });
+
     test('copy clip and paste twice advances by the clipboard extent', async ({ page }) => {
         await openPaperSketch(page);
-        const originalCount = await page.locator('.arrangement-clip').count();
+        /** Where the clips of the song begin, those out of sight too. */
+        const starts = async () => (await askEngine(page, 'song')).flatMap((line) => / clip\b.*\bat=(\d+)/.exec(line)?.[1] ?? []).map(Number).sort((a, b) => a - b);
+        const before = await starts();
         await page.locator('.arrangement-clip').first().click({ position: { x: 24, y: 35 } });
         await page.keyboard.press('Control+c');
         await page.keyboard.press('Control+v');
-        const firstPaste = page.locator('.arrangement-clip.is-selected').first();
-        const firstLeft = Number.parseFloat(await firstPaste.evaluate((element) => (element as HTMLElement).style.left));
         await page.keyboard.press('Control+v');
-        await expect(page.locator('.arrangement-clip')).toHaveCount(originalCount + 2);
-        const secondLeft = Number.parseFloat(await page.locator('.arrangement-clip.is-selected').first().evaluate((element) => (element as HTMLElement).style.left));
-        expect(secondLeft).toBeGreaterThan(firstLeft);
+        await expect.poll(async () => (await starts()).length).toBe(before.length + 2);
+        const [first, second] = (await starts()).filter((at) => !before.includes(at));
+        expect(first).toBeGreaterThan(0);
+        expect(second).toBeGreaterThan(first!);
     });
 
     test('range delete removes the middle and leaves two clip pieces', async ({ page }) => {
@@ -130,6 +178,142 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
         await page.keyboard.press('Delete');
         await expect(page.locator('.arrangement-track').first().locator('.arrangement-clip')).toHaveCount(2);
         await expect.poll(() => page.locator('.arrangement-clip').count()).toBeGreaterThan(before);
+    });
+
+    test('the upper part of a clip marks time, and what is marked is pulled away, repeated and silenced by hand', async ({ page }) => {
+        await openPaperSketch(page);
+        const first = page.locator('.arrangement-track').first();
+        const clips = first.locator('.arrangement-clip');
+        const whole = (await clips.first().boundingBox())!;
+        const mark = async (from: number, to: number) => {
+            await page.mouse.move(whole.x + whole.width * from, whole.y + 8);
+            await page.mouse.down();
+            await page.mouse.move(whole.x + whole.width * to, whole.y + 10, { steps: 6 });
+            await page.mouse.up();
+        };
+        const marked = first.locator('.arrangement-marked');
+        await mark(0.25, 0.5);
+        await expect(marked).toHaveCount(1);
+        await expect(clips).toHaveCount(1);
+
+        // Its lower part comes along with the hand, and what was there makes room.
+        const part = (await marked.boundingBox())!;
+        await page.mouse.move(part.x + part.width / 2, part.y + part.height * 0.8);
+        await page.mouse.down();
+        await page.mouse.move(part.x + part.width * 1.5, part.y + part.height * 0.8, { steps: 6 });
+        await page.mouse.up();
+        await expect(clips).toHaveCount(3);
+        await expect.poll(async () => Math.round((await marked.boundingBox())!.x - part.x - part.width)).toBe(0);
+        await page.keyboard.press('Control+z');
+        await expect(clips).toHaveCount(1);
+        await expect.poll(async () => Math.round((await marked.boundingBox())!.x - part.x)).toBe(0);
+
+        // Its end is pulled, and nothing in the song moves.
+        await page.mouse.move(part.x + part.width, part.y + 10);
+        await page.mouse.down();
+        await page.mouse.move(part.x + part.width * 1.5, part.y + 10, { steps: 6 });
+        await page.mouse.up();
+        await expect.poll(async () => Math.round((await marked.boundingBox())!.width / part.width * 2)).toBe(3);
+        await expect(clips).toHaveCount(1);
+
+        // Pressed, it is the clip under it that is chosen.
+        await page.mouse.click(part.x + part.width / 2, part.y + part.height * 0.8);
+        await expect(marked).toHaveCount(0);
+        await expect(clips.first()).toHaveClass(/is-selected/);
+
+        // The ring shows what would be, and lets it go again; done, it is one step.
+        await mark(0.25, 0.5);
+        await page.mouse.move(part.x + part.width / 2, part.y + part.height * 0.8);
+        await page.mouse.down({ button: 'right' });
+        await page.mouse.move(part.x + part.width / 2 - 50, part.y + part.height * 0.8, { steps: 4 });
+        await expect(first.locator('.arrangement-clip.is-muted')).toHaveCount(1);
+        await page.mouse.move(part.x + part.width / 2, part.y + part.height * 0.8, { steps: 4 });
+        await expect(clips).toHaveCount(1);
+        await page.mouse.move(part.x + part.width / 2 - 50, part.y + part.height * 0.8, { steps: 4 });
+        await page.mouse.up({ button: 'right' });
+        await expect(first.locator('.arrangement-clip.is-muted')).toHaveCount(1);
+        await expect.poll(async () => (await askEngine(page, 'song')).filter((line) => / clip .*\bmute\b/.test(line)).length).toBe(1);
+        await page.keyboard.press('Control+z');
+        await expect(clips).toHaveCount(1);
+    });
+
+    test('a marked part has a level of its own, and the arrows move it over what is there', async ({ page }) => {
+        await openPaperSketch(page);
+        const first = page.locator('.arrangement-track').first();
+        const clips = first.locator('.arrangement-clip');
+        const whole = (await clips.first().boundingBox())!;
+        await page.mouse.move(whole.x + whole.width * 0.25, whole.y + 8);
+        await page.mouse.down();
+        await page.mouse.move(whole.x + whole.width * 0.5, whole.y + 10, { steps: 6 });
+        await page.mouse.up();
+        const [marked, line] = [first.locator('.arrangement-marked'), first.locator('.arrangement-marked__level')];
+        const gains = async () => (await askEngine(page, 'song')).filter((one) => / clip /.test(one)).map((one) => Number(/\bgain=([\d.]+)/.exec(one)?.[1] ?? 1)).filter((gain) => gain !== 1);
+
+        // Pulled down, only the part is quieter; Escape takes a pull back and leaves it marked.
+        const at = (await line.boundingBox())!;
+        const x = at.x + at.width / 2;
+        await page.mouse.move(x, at.y + at.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x, at.y + at.height / 2 + 12, { steps: 5 });
+        await page.mouse.up();
+        await expect(clips).toHaveCount(3);
+        await expect.poll(async () => (await gains()).length).toBe(1);
+        const [quiet] = await gains();
+        expect(quiet).toBeLessThan(0.8);
+        const lower = (await line.boundingBox())!;
+        await page.mouse.move(x, lower.y + lower.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x, lower.y - 8, { steps: 4 });
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await expect(marked).toHaveCount(1);
+        await expect.poll(gains).toEqual([quiet]);
+        await page.mouse.dblclick(x, lower.y + lower.height / 2);
+        await expect.poll(gains).toEqual([]);
+        await page.keyboard.press('Control+z');
+        await page.keyboard.press('Control+z');
+        await expect(clips).toHaveCount(1);
+
+        // Two steps along and two back: what it passed over is as it was.
+        const before = (await marked.boundingBox())!;
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowRight');
+        await expect.poll(async () => (await marked.boundingBox())!.x).toBeGreaterThan(before.x + 1);
+        await expect(clips).not.toHaveCount(1);
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowLeft');
+        await expect(clips).toHaveCount(1);
+        await expect.poll(async () => Math.abs((await marked.boundingBox())!.x - before.x)).toBeLessThan(1);
+    });
+
+    test('close to the song, all of it lies in a strip at the foot, and its frame is pulled along', async ({ page }) => {
+        await openPaperSketch(page);
+        const strip = page.getByRole('scrollbar', { name: 'Where in the song' });
+        const field = (await page.locator('.arrangement-scroll').boundingBox())!;
+        await page.keyboard.press('Control+0');
+        await expect(page.locator('.song-strip')).not.toHaveClass(/is-shown/);
+        await page.mouse.move(field.x + field.width / 2, field.y + 60);
+        await page.keyboard.down('Control');
+        for (let turn = 0; turn < 6; turn++) await page.mouse.wheel(0, -200);
+        await page.keyboard.up('Control');
+        await expect(strip).toHaveClass(/is-shown/);
+        await strip.hover();
+        const frame = strip.locator('.song-strip__frame');
+        await expect.poll(async () => (await strip.boundingBox())!.height).toBeGreaterThan(40);
+        const [all, before] = [(await strip.boundingBox())!, (await frame.boundingBox())!];
+        const scrolled = () => page.locator('.arrangement-scroll').evaluate((element) => element.scrollLeft);
+        await page.mouse.move(before.x + before.width / 2, before.y + 20);
+        await page.mouse.down();
+        await page.mouse.move(all.x - 200, before.y + 20, { steps: 6 });
+        await page.mouse.up();
+        await expect.poll(scrolled).toBe(0);
+        // A press beside the frame goes there.
+        await page.mouse.click(all.x + all.width - 4, before.y + 20);
+        await expect.poll(async () => {
+            const { x, width } = (await frame.boundingBox())!;
+            return Math.abs(x + width - all.x - all.width);
+        }).toBeLessThan(1);
+        expect(await scrolled()).toBeGreaterThan(100);
     });
 
     test('selection undo is separate from object undo', async ({ page }) => {

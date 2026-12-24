@@ -94,6 +94,22 @@ test('a cable of several wires shows where it goes too, and is moved there', asy
     await expect.poll(() => wires(page)).toEqual(['k.notes -> two.notes', 'k.sustain -> two.pedal']);
 });
 
+test('a double click on the paper adds a card there, and one on a card asks nothing', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    await showCanvas(page);
+    const field = page.getByRole('combobox', { name: 'Say what you want' });
+    await card(page, 'synth').locator('.oj-node__title').dblclick();
+    await expect(field).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.mouse.dblclick(300, 560);
+    await expect(field).toBeFocused();
+    await page.keyboard.type('tremolo');
+    await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').first()).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(card(page, 'tremolo')).toBeVisible();
+});
+
 test('after the first Play, undo takes back the card that was added, and the song plays on', async ({ page }) => {
     await page.goto('/?core=web');
     await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });

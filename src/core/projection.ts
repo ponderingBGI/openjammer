@@ -17,6 +17,7 @@
  *   what is inside groups is put under its holder by `coreGroups.ts`.
  */
 
+import { fromCards } from './cards';
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
@@ -25,17 +26,21 @@ import { DRUM_KITS, RECORDED, recordedOf, type Choice } from './recorded';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
-import { isPluginParam, pluginFaceParams } from './corePlugins';
+import { isPluginParam, paramLabel, pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import { KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE } from '../components/params/paramModel';
+import { useLibraryStore } from '../store/libraryStore';
 import type { ParamDecl } from '../engine/manifest';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
-import { isKey, leastWord, portWords } from './portWords';
+import { dialWords, isKey, leastWord, portWords } from './portWords';
+import { songCalled } from './coreLibrary';
+import { parseBlobRef } from './coreLive';
+import { PLAYER } from './playsAtOnce';
 import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { mixesOf, wayTo } from './faderLast';
-import { jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
+import { holdOf, jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
 import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type Sway } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
@@ -53,7 +58,7 @@ export function drivenByNode(model: CoreModel): Map<string, Record<string, strin
 }
 
 /** What moves the dials of a node around where they are, by input, out of what is wired into it. */
-function swaysOf(model: CoreModel, overlay: CoreOverlay, kind: string, driven: Record<string, string>): Record<string, Sway> | null {
+function swaysOf(model: CoreModel, overlay: CoreOverlay, kind: string, driven: Readonly<Record<string, string>>): Record<string, Sway> | null {
     const sways = Object.entries(driven).flatMap(([port, from]) => {
         const [node] = splitRef(from);
         if (model.patch.nodes.get(node)?.kind !== SWAY_KIND) return [];
@@ -144,9 +149,9 @@ export function isNumberInput(port: KindPort): boolean {
 /** Whether a face draws a number as a dial: it has two ends, and is no choice. */
 export const isDial = (port: KindPort): boolean => isNumberInput(port) && !port.choices && port.min !== undefined && port.max !== undefined;
 
-/** The trigger inputs a face offers a button for: event triggers that follow nothing. */
+/** The trigger inputs a face offers a button for: event triggers that follow nothing. `resume` is the engine's, after a crash (`core/docs/kinds.md`). */
 export function triggerInputs(kind: Kind): KindPort[] {
-    return kind.in.filter((port) => port.flow === 'event' && port.type === 'trigger' && !port.from);
+    return kind.in.filter((port) => port.flow === 'event' && port.type === 'trigger' && !port.from && port.name !== 'resume');
 }
 
 /**
@@ -255,7 +260,8 @@ export function kindParams(kind: Kind): ParamDecl[] {
         // `valueText` is a plugin's own fixed text, not a format; the unit is shown after the number.
         return {
             id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)),
-            ...(kind.plugin ? {} : { shownAs: portWords(port.name) }),
+            // A plugin's `w` is not our width: its names are only spaced, as in More.
+            shownAs: kind.plugin ? paramLabel(port.name) : dialWords(kind.id, port.name),
             ...(port.unit ? { suffix: port.unit } : {}),
             ...(port.step ? { step: port.step } : {}),
             ...(port.choices ? { choices: port.choices } : {}),
@@ -288,47 +294,12 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
  * The one name of each kind whose last word alone says too little, or says
  * what another kind is called: the field offers it and its card has it.
  */
-const KIND_NAMES: Readonly<Record<string, string>> = {
-    'audio.in': 'Microphone',
-    'audio.out': 'Speaker',
-    'audio.voice': 'Synth keys',
-    'audio.poly': 'Synth',
-    'audio.string': 'Plucked string',
-    'audio.synth': 'Synthesizer',
+export const KIND_NAMES: Readonly<Record<string, string>> = {
+    ...fromCards((card) => card.name),
     'audio.organ': 'Drawbar organ',
-    'audio.drummachine': 'Drum synth',
-    'audio.soundfont': 'SoundFont',
-    'audio.eq': 'EQ',
-    'audio.pitch': 'Pitch shift',
     'audio.multiply': 'Ring mod',
-    'audio.subtract': 'Subtract sound',
     'keys.in': 'Keys',
     'midi.in': 'MIDI in',
-    'note.range': 'Key range',
-    'audio.isolator': 'DJ EQ',
-    'ctl.lfo': 'LFO',
-    'ctl.scale': 'Number range',
-    'colour.hsv': 'HSV',
-    'colour.mix': 'Mix colours',
-    'colour.split': 'Split colour',
-    'text.join': 'Join text',
-    'text.number': 'Number as text',
-    'picture.average': 'Picture colour',
-    'picture.blend': 'Blend pictures',
-    'picture.crop': 'Crop picture',
-    'picture.file': 'Photo',
-    'picture.fill': 'Plain picture',
-    'picture.mask': 'Picture mask',
-    'picture.out': 'Picture out',
-    'picture.pick': 'Switch pictures',
-    'picture.resize': 'Resize picture',
-    'picture.same': 'Compare pictures',
-    'picture.sheet': 'Picture sheet',
-    'video.in': 'Video in',
-    'video.out': 'Video out',
-    'dataset.add': 'Data set: add',
-    'dataset.sheet': 'Data set: sheet',
-    'lora.read': 'LoRA file',
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
@@ -500,13 +471,13 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
     multiplier: { width: 190, height: 216 },
     pan: { width: 190, height: 228 },
     width: { width: 190, height: 228 },
-    speaker: { width: 232, height: 262 },
+    speaker: { width: 232, height: 312 },
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.sample': 300, 'audio.slicer': 335, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])), 'text.lyrics': 379 };
+const TALL_AT_REST: Record<string, number> = { ...fromCards((card) => card.tallAtRest), 'audio.looper': 309, 'audio.sampler': 350, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])) };
 /** The cards that are wider than their dials, for the words on them. */
-const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
+const WIDE_AT_REST: Record<string, number> = { ...fromCards((card) => card.wideAtRest) };
 
 /** The card of a track of sound: its wave, and one socket. */
 export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
@@ -543,13 +514,13 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
 
 /**
  * A card at rest with no face of its own, as drawn: a row of sockets, the
- * picture it may have, its dials in one row, under each other what chooses and
+ * picture it may have, its dials in one row or, when they are many, in a table, under each other what chooses and
  * the numbers with no ends, and what it reads.
  */
 function plainAtRest(kind: Kind, dials: number): { width: number; height: number } {
     const others = kind.in.filter((port) => onGenericFace(kind, port) && !isDial(port) && port.flow !== 'event' && !folded(kind.id, port.name)).length;
     const picture = LIVE_FACES[kind.id];
-    return { width: picture?.width ?? 200, height: 93 + (picture ? PICTURE_HEIGHT - 4 : 0) + (dials ? 83 : 0) + 38 * others + outputsHeight(kind) };
+    return { width: picture?.width ?? (dials > KNOBS_IN_A_ROW ? 258 : 200), height: 93 + (picture ? PICTURE_HEIGHT - 4 : 0) + (dials > KNOBS_IN_A_ROW ? paramsHeight(dials) : dials ? 83 : 0) + 38 * others + outputsHeight(kind) };
 }
 
 /** What a keyboard brings along beside its notes. */
@@ -679,6 +650,12 @@ export function positionOf(model: CoreModel, overlay: CoreOverlay, id: string): 
     return overlay.positions.get(id) ?? placeOf(model.layout, id) ?? overlay.auto.get(id) ?? { x: 0, y: 0 };
 }
 
+/** What the song of a player is called, on its card as on the shelf. */
+function titleOf({ kind, sets }: { kind: string; sets: ReadonlyMap<string, string> }): string | undefined {
+    const song = kind === PLAYER ? parseBlobRef(sets.get('song') ?? '') : null;
+    return song ? songCalled(useLibraryStore.getState().items, song) : undefined;
+}
+
 /** One projected node. */
 function projectNode(
     model: CoreModel,
@@ -691,9 +668,14 @@ function projectNode(
     const kind = model.kinds.get(node.kind);
     const face = faceForKind(node.kind);
     const number = (port: string) => numberOf(model, overlay, id, port);
-    const data: Record<string, unknown> = { [CORE_KIND_KEY]: node.kind, [CORE_DRIVEN_KEY]: driven.get(id) ?? {} };
-    const sways = swaysOf(model, overlay, node.kind, driven.get(id) ?? {});
-    if (sways) data[CORE_SWAYS_KEY] = sways;
+    const wired = driven.get(id) ?? {};
+    const data: Record<string, unknown> = { [CORE_KIND_KEY]: node.kind, [CORE_DRIVEN_KEY]: wired };
+    const sways = swaysOf(model, overlay, node.kind, wired);
+    if (sways) {
+        data[CORE_SWAYS_KEY] = sways;
+        // What moves a dial leaves it to the cable that turns it, where there is one.
+        data[CORE_DRIVEN_KEY] = Object.fromEntries(Object.entries(wired).map(([port, from]) => [port, (port in sways && model.patch.wires.get(holdOf(model.patch, `${id}.${port}`))) || from]));
+    }
     let type: NodeType = 'effect';
     let pluginId: string | undefined;
     let category: NodeCategory = categoryOf(kind);
@@ -730,10 +712,10 @@ function projectNode(
     };
     if (pluginId) projected.pluginId = pluginId;
     const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
-    // A voice nobody named is called by what it plays, anything else by what it is, also a plugin that is not here;
+    // A voice or a player nobody named is called by what it plays, anything else by what it is, also a plugin that is not here;
     // a card of an older face, which draws several kinds, by its kind.
     const itself = pluginId ? (kind ? cardName(kind) : kindLabel(node.kind)) : face && kind ? kindTitle(kind) : undefined;
-    const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : itself));
+    const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : titleOf(node) ?? itself));
     if (name && (given || pluginId || name !== getNodeDefinition(type).name)) projected.name = name;
     if (given) projected.named = true;
     return projected;
@@ -939,7 +921,7 @@ function clampToPort(kind: Kind | undefined, port: string, value: number): numbe
  * and with this the sound stays about as loud as it was.
  */
 const STARTS: Readonly<Record<string, ReadonlyArray<readonly [port: string, value: number]>>> = {
-    'audio.distortion': [['level', 0.3]],
+    ...fromCards((card) => card.starts),
 };
 export const startSets = <Value>(kind: string, sets?: ReadonlyMap<string, Value>): ReadonlyMap<string, number | Value> => new Map<string, number | Value>([...(STARTS[kind] ?? []), ...(sets ?? [])]);
 

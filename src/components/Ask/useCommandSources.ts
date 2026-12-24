@@ -23,11 +23,26 @@ import { useTrackLaneViewStore } from "../../store/trackLaneViewStore";
 import { toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
 import { askDesktopProjectOrSay, requestNewProject } from "../Shell/newProjectDialog";
 import { useExamples, useOtherProjects, type OtherProject } from "../Shell/otherProjects";
+import { useCoreLibraryPanel } from "../../core/coreLibraryPanel";
 import { inDesktopCore } from "../../core/coreSwitch";
+import type { TabId } from "../Settings/SettingsPanel";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
 import { useArrangementStore } from "../../store/arrangementStore";
-import { songCommands, trackCommands } from "./songCommands";
+import { playedOn, useInk } from "../../song/ink";
+import { laneCommands, sectionCommands, songCommands, trackCommands } from "./songCommands";
+
+/** A page of the settings, by its name. */
+const settings = (title: string, page: TabId, keywords: string[], aka: string[] = []): Action => ({
+  id: `app.settings.${page}`,
+  title,
+  group: "App",
+  aka,
+  keywords,
+  targets: ["global"],
+  surfaces: ["palette"],
+  run: () => window.dispatchEvent(new CustomEvent("openjammer:toggle-settings", { detail: page })),
+});
 
 /** What needs something chosen is offered only once it is. */
 const hasChosenTime = () => useEditingContextStore.getState().viewports.arrangement.selection.timeRange !== null;
@@ -41,7 +56,7 @@ const isInsideClip = () => useTrackLaneViewStore.getState().inside !== null;
  * `surfaces: ['palette']`, so they appear ONLY in the Ctrl+K palette (the strict
  * SUPERSET) and never clutter what is offered where a hand points.
  */
-function buildAppCommands(): Array<Command | Action> {
+export function buildAppCommands(): Array<Command | Action> {
   return [
     {
       id: "pianoroll.drums",
@@ -88,7 +103,7 @@ function buildAppCommands(): Array<Command | Action> {
       targets: ["global"],
       surfaces: ["palette"],
       enabled: hasChosenTime,
-      run: loopFromSelection,
+      run: () => loopFromSelection(),
     },
     {
       id: "arrangement.export-song",
@@ -117,13 +132,19 @@ function buildAppCommands(): Array<Command | Action> {
       run: () => void loadAskWork().then(({ runAskTool }) => runAskTool("edit", { lines: "tidy" }, { label: "Tidy up" })),
     },
     {
-      id: "app.settings.toggle",
-      title: "Settings",
+      id: "app.library",
+      title: "Library",
       group: "App",
-      keywords: ["preferences", "theme", "dark mode", "light mode", "colours", "colors", "audio", "sound card", "keybindings"],
-      run: () =>
-        window.dispatchEvent(new CustomEvent("openjammer:toggle-settings")),
+      aka: ["sounds", "samples", "my sounds", "browser"],
+      keywords: ["files", "takes", "recordings", "folder"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      run: () => useCoreLibraryPanel.getState().show(),
     },
+    settings("Settings", "appearance", ["preferences", "theme", "colours", "colors"]),
+    settings("Audio settings", "audio", ["sound card", "audio device", "output device", "input device", "audio interface", "buffer size", "latency"]),
+    settings("Shortcuts", "keybindings", ["keybindings", "hotkeys", "remap", "change shortcut"], ["keyboard shortcuts"]),
+    settings("Updates", "updates", ["check for updates", "new version", "version"]),
     {
       id: "app.help.toggle",
       title: "Help",
@@ -214,7 +235,7 @@ function buildAppCommands(): Array<Command | Action> {
 export function projectCommands(others: OtherProject[], examples: OtherProject[]): Action[] {
   const command = (id: string, title: string, keywords: string[], run: () => void): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run });
   return [
-    ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "load"], open)),
+    ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "next song", "set list", "setlist", "load"], open)),
     ...examples.map(({ id, name, open }) => command(`example.${id}`, `New from ${name}`, ["example", "demo", "template", "start", "new", "project"], open)),
     ...(inDesktopCore() ? [
       command("folder", "Open Project Folder…", ["open", "project", "song", "load"], () => askDesktopProjectOrSay("open")),
@@ -237,5 +258,9 @@ export function useCommandSources(): void {
   const examples = useExamples();
   useEffect(() => registerAll(projectCommands(others, examples)), [others, examples]);
   const tracks = useArrangementStore((state) => state.arrangement?.tracks);
-  useEffect(() => registerAll(trackCommands(tracks ?? [])), [tracks]);
+  // By name, so that a note more of the same lane changes nothing here.
+  const played = useInk((state) => playedOn(state).join(" "));
+  useEffect(() => registerAll([...trackCommands(tracks ?? []), ...(played ? laneCommands() : [])]), [tracks, played]);
+  const locations = useArrangementStore((state) => state.arrangement?.locations);
+  useEffect(() => registerAll(sectionCommands(locations)), [locations]);
 }

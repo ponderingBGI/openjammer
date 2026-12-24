@@ -333,6 +333,8 @@ pub(crate) struct Direct {
     sane: Sane,
     slow: Slow,
     rest: Rest,
+    /// When the card runs dry of what it has.
+    dry: Instant,
 }
 
 impl Direct {
@@ -361,6 +363,7 @@ impl Direct {
             sane: Sane::new(heard),
             slow: Slow::default(),
             rest: Rest::new(),
+            dry: Instant::now(),
         }
     }
 
@@ -538,6 +541,7 @@ impl ByHand for Direct {
                 let now = Instant::now();
                 slow.since = Some(now);
                 self.rest.until = now + Duration::from_secs_f64(self.rest.waits(left));
+                self.dry = now + Duration::from_secs_f64(left);
                 Some(self.rest.until)
             }
             _ => None,
@@ -570,6 +574,8 @@ impl ByHand for Direct {
         let (Some(lines), Some(feed)) = (&mut self.lines, &mut self.feed) else {
             return;
         };
+        let lasts = Duration::from_secs_f64(self.plan.turn as f64 / f64::from(self.plan.rate));
+        feed.heard_after(self.dry.saturating_duration_since(Instant::now()) + lasts);
         let turn = &mut self.out[..self.plan.turn * self.plan.channels];
         feed.fill(turn, whole);
         let given = lines.write(turn);

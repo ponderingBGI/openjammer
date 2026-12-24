@@ -52,12 +52,16 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'tempo <bpm>',
             'meter 3/4',
             'loop <first bar> <last bar>   (or: loop off)',
+            'section <first bar> <last bar> <Name>   (names a part of the song: section 9 16 Chorus. Give a whole song its sections, for they can jump between them live; or: section <Name> off)',
             'play [<bar>]   (or: stop)',
+            'go <section> [now]   (while the song plays: on to that section, in time, where this one or its next 8 bars end; `now` at the next bar line. `stay` goes round the section it is in, and `loop off` lets the song go on. The pads or buttons of a controller do it too, by the name of the section: set <its midi.in>.does "section.verse=n36@10 section.chorus=n37@10 stay=n38@10", where n36@10 is the note 36 on channel 10 and 20 is controller 20, as in its map; keep what is in its `does` already. A press on a section\'s name on the timeline goes there as well)',
+            'played [loop]   (what they have just played by hand, when you are told of some: puts it into the song as they played it, with `loop` as the loop at the tempo they played it. "Loop this and add drums": played loop, and then the drums over as many bars. Never write their notes anew)',
             'record <track> [<bars of count-in, up to 2>]   (records what they play on it, from here; needs the track, and nothing else)',
-            'automate <node>.<input> <bar.beat>=<value> <bar.beat>=<value> ...   (the song moves a number as it plays, in a straight line from one to the next, and holds the last: automate title.opacity 1=0 5=1 fades in over bars 1 to 4. A track has gain, in dB from -60 to 12, and pan. With `steps` at the end it jumps; a new line takes the place of the old; or: automate <node>.<input> off)',
+            'automate <node>.<input> <bar.beat>=<value> <bar.beat>=<value> ...   (the song moves a number as it plays, in a straight line from one to the next, and holds the last: automate title.opacity 1=0 5=1 fades in over bars 1 to 4. With `steps` at the end it jumps; a new line takes the place of the old; or: automate <node>.<input> off)',
+            'set <track>.gain -6   (how loud a track is, in dB from -60 to 12, and set <track>.pan -0.3 its side, -1 to 1; the song moves both with automate)',
             'click on   (the metronome; or: click off)',
-            'chosen [copy <bar>|move <bar>] [+12|-5] [!+15|!90] [snap 1/4]   (what they have chosen on the timeline, when you are told of some: copied or moved to begin in that bar, so many semitones up or down, louder, softer or just as loud, and onto a grid of so many beats; or: chosen del. It keeps how they played it, so never write their notes anew for one of these. "An octave higher": chosen +12)',
-            'bars <first bar> <last bar> [<track> ...] and then as after `chosen`   (the same for any bars, of the tracks you name, else of all. Copied notes come on top of what is there. "The last chorus a step up": bars 25 32 +2, which leaves the drums as they are. "The chorus once more at the end": bars 9 16 copy 33)',
+            'chosen [copy <bar>|move <bar>] [+12|-5] [!+15|!90] [snap 1/4] [swing 60] [loose 8]   (what they have chosen on the timeline, when you are told of some: copied or moved to begin in that bar, so many semitones up or down, louder, softer or just as loud, and onto a grid of so many beats; `swing` puts every second eighth of straight notes later, 55 a little and 67 a shuffle, `swing 60 1/4` every second sixteenth, and `snap 1/2 swing 55` changes the swing of eighths that swing already; `loose` puts notes up to so many ms off the beat and makes them uneven, as a hand does; or: chosen del. It keeps how they played it, so never write their notes anew for one of these. "An octave higher": chosen +12)',
+            'bars <first bar> <last bar> [<track> ...] and then as after `chosen`   (the same for any bars, of the tracks you name, else of all. Copied notes come on top of what is there. "The last chorus a step up": bars 25 32 +2, which leaves the drums as they are. "The chorus once more at the end": bars 9 16 copy 33. "Give it some swing": bars 1 16 swing 58. Write notes straight and even, then this)',
             'Drums: kick, snare, rim, clap, hat, openhat, lowtom, midtom, hightom, crash, ride, bell, shaker, tambourine, cowbell. A beat with the drums that play it:',
             'node drums instrument.drums',
             'wire drums.audio -> out.audio',
@@ -75,10 +79,10 @@ export const ASK_TOOLS: readonly AskTool[] = [
         name: 'look',
         reads: true,
         description:
-            'Look at something: `patch` (every node, value and wire, and the music, as the lines of `edit`), `kinds` (what nodes there are, with their ports; `of` narrows by a word), `node` (one node: ports, wires, trouble, how loud it is; `of` is its id), `sound` (the sound card, plugins, and what the engine said lately; first thing to read when something is wrong).',
+            'Look at something: `patch` (every node, value and wire, and the music, as the lines of `edit`), `kinds` (what nodes there are, with their ports; `of` narrows by a word), `node` (one node: ports, wires, trouble, how loud it is; `of` is its id), `mix` (how loud everything is beside everything else, heard for four seconds as it plays: once before you balance a mix and once after, never node by node; `of` a group hears inside it), `sound` (the sound card, plugins, and what the engine said lately; first thing to read when something is wrong).',
         parameters: {
             type: 'object',
-            properties: { what: { type: 'string', enum: ['patch', 'kinds', 'node', 'sound'] }, of: text('A word for `kinds`, a node id for `node`.') },
+            properties: { what: { type: 'string', enum: ['patch', 'kinds', 'node', 'mix', 'sound'] }, of: text('A word for `kinds`, a node id for `node`, a group for `mix`.') },
             required: ['what'],
             additionalProperties: false,
         },
@@ -134,7 +138,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
     },
     {
         name: 'export_song',
-        description: 'Render the song to a sound file. Answers with how long and how loud it is, and where it lies.',
+        description: 'Render the song to a sound file. Only when they ask for a file; how loud things are, `look` with `mix` tells. Answers with how long it is, how loud (in LUFS; streaming services play at about -14) and where it lies.',
         parameters: {
             type: 'object',
             properties: {

@@ -1,0 +1,41 @@
+kind audio.decks
+in  in1     stream formats=1,2
+in  in2     stream formats=1,2
+in  in3     stream formats=1,2
+in  in4     stream formats=1,2
+in  in5     stream formats=1,2
+in  in6     stream formats=1,2
+in  in7     stream formats=1,2
+in  in8     stream formats=1,2
+in  go      event trigger
+in  go1     event trigger
+in  go2     event trigger
+in  go3     event trigger
+in  go4     event trigger
+in  go5     event trigger
+in  go6     event trigger
+in  go7     event trigger
+in  go8     event trigger
+in  cut     event trigger
+in  bars    value default=16 min=0 max=128 step=1 unit=bars
+in  start   value default=3 min=0 max=3 choices=now,beat,bar,phrase
+in  first   value default=1 min=0 max=8 step=1
+in  level1  value default=0 min=0 max=1
+in  level2  value default=0 min=0 max=1
+in  level3  value default=0 min=0 max=1
+in  level4  value default=0 min=0 max=1
+in  level5  value default=0 min=0 max=1
+in  level6  value default=0 min=0 max=1
+in  level7  value default=0 min=0 max=1
+in  level8  value default=0 min=0 max=1
+in  clock   value from=ctl.transport.playing
+in  tempo   value from=ctl.transport.bpm
+in  beats   value from=ctl.transport.position
+in  bar     event trigger from=ctl.transport.bar
+in  counting value from=ctl.transport.counting
+out audio   stream formats=as:in1,in2,in3,in4,in5,in6,in7,in8
+out front   value
+out coming  value
+out progress value min=0 max=1
+out waiting value
+out arrived event trigger

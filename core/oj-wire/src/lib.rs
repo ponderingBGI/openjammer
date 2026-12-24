@@ -2,8 +2,8 @@
 //!
 //! A plugin runs in a host process of its own, beside the engine. Each node
 //! of a plugin kind has one region of memory that both processes map: a
-//! header, the events of one block, the block's audio in and the audio the
-//! plugin gave back. The engine fills a block and posts its number; the host
+//! header, the events of one block, the notes the plugin made in it, the
+//! block's audio in and the audio the plugin gave back. The engine fills a block and posts its number; the host
 //! processes it and says it is done with the same number. Each side wakes the
 //! other through a futex in the region on Linux, and by looking every 50 µs
 //! elsewhere. Nobody takes a lock and nothing is allocated per block.
@@ -28,8 +28,9 @@ use std::time::{Duration, Instant};
 /// The first word of every region: "OJPW".
 pub const MAGIC: u32 = 0x4f4a_5057;
 /// The layout of the region. A host built for another one refuses it.
-pub const VERSION: u32 = 2;
-/// The most events one block carries to the plugin.
+pub const VERSION: u32 = 4;
+/// The most events one block carries to the plugin, and the most notes it
+/// carries back.
 pub const MAX_EVENTS: usize = 256;
 /// The most channels on each side.
 pub const MAX_CHANNELS: u32 = 64;
@@ -57,9 +58,15 @@ const STATUS_AT: usize = 264;
 const SONG_AT: usize = 268;
 const BPM_AT: usize = 272;
 const BEAT_AT_FRAME_0: usize = 276;
+const NOTES_AT: usize = 280;
+const BAR_AT: usize = 284;
+const BAR_START_AT: usize = 288;
+const PER_BAR_AT: usize = 292;
+const UNIT_AT: usize = 296;
 const EVENTS_AT: usize = 320;
 const EVENT_BYTES: usize = 24;
-const AUDIO_AT: usize = EVENTS_AT + MAX_EVENTS * EVENT_BYTES;
+const MADE_AT: usize = EVENTS_AT + MAX_EVENTS * EVENT_BYTES;
+const AUDIO_AT: usize = MADE_AT + MAX_EVENTS * EVENT_BYTES;
 
 /// What one event is. The meaning of `a`, `b` and `value` depends on it.
 pub mod kind {
@@ -69,7 +76,8 @@ pub mod kind {
     /// A note starts: `a` is the key, `b` the MIDI channel, `value` the
     /// velocity from 0 to 1.
     pub const NOTE_ON: u32 = 2;
-    /// A note ends, with the same fields as [`NOTE_ON`].
+    /// A note ends, with the same fields as [`NOTE_ON`]. In what a plugin
+    /// made, a key over 127 is every key, and a channel over 15 every channel.
     pub const NOTE_OFF: u32 = 3;
 }
 
@@ -97,6 +105,14 @@ pub struct Song {
     pub bpm: f32,
     /// Quarter notes since its start.
     pub beats: f32,
+    /// The bar it is in, 1 for the first.
+    pub bar: f32,
+    /// Where that bar starts, in quarter notes since the song's start.
+    pub bar_start: f32,
+    /// Beats of the meter in that bar: the 3 of 3/4.
+    pub per_bar: f32,
+    /// The note a beat of the meter is: the 4 of 3/4.
+    pub unit: f32,
 }
 
 /// How many channels go in and out, and the longest block.
@@ -338,17 +354,41 @@ impl Region {
         let count = events.len().min(MAX_EVENTS);
         self.put(FRAMES_AT, frames);
         for (i, event) in events[..count].iter().enumerate() {
-            let at = EVENTS_AT + i * EVENT_BYTES;
-            self.put(at, event.frame.min(frames.saturating_sub(1)));
-            self.put(at + 4, event.kind);
-            self.put(at + 8, event.a);
-            self.put(at + 12, event.b);
-            let bits = event.value.to_bits();
-            self.put(at + 16, bits as u32);
-            self.put(at + 20, (bits >> 32) as u32);
+            self.put_event(EVENTS_AT + i * EVENT_BYTES, event, frames);
         }
         self.put(COUNT_AT, count as u32);
         count
+    }
+
+    fn put_event(&self, at: usize, event: &Event, frames: u32) {
+        self.put(at, event.frame.min(frames.saturating_sub(1)));
+        self.put(at + 4, event.kind);
+        self.put(at + 8, event.a);
+        self.put(at + 12, event.b);
+        let bits = event.value.to_bits();
+        self.put(at + 16, bits as u32);
+        self.put(at + 20, (bits >> 32) as u32);
+    }
+
+    /// Write the notes the plugin made in the posted block. Those past
+    /// [`MAX_EVENTS`] are left out.
+    pub fn set_notes(&self, notes: &[Event]) {
+        let count = notes.len().min(MAX_EVENTS);
+        for (i, note) in notes[..count].iter().enumerate() {
+            self.put_event(MADE_AT + i * EVENT_BYTES, note, self.frames());
+        }
+        self.put(NOTES_AT, count as u32);
+    }
+
+    /// How many notes the plugin made in the block done last, held to
+    /// [`MAX_EVENTS`].
+    pub fn notes(&self) -> usize {
+        (self.get(NOTES_AT) as usize).min(MAX_EVENTS)
+    }
+
+    /// Note `i` of the block done last.
+    pub fn note(&self, i: usize) -> Event {
+        self.event_at(MADE_AT + i.min(MAX_EVENTS - 1) * EVENT_BYTES)
     }
 
     /// Say where the song is in the next block: `None` in a patch that keeps
@@ -360,18 +400,32 @@ impl Region {
         self.put(SONG_AT, 1 + u32::from(song.playing));
         self.put(BPM_AT, song.bpm.to_bits());
         self.put(BEAT_AT_FRAME_0, song.beats.to_bits());
+        self.put(BAR_AT, song.bar.to_bits());
+        self.put(BAR_START_AT, song.bar_start.to_bits());
+        self.put(PER_BAR_AT, song.per_bar.to_bits());
+        self.put(UNIT_AT, song.unit.to_bits());
     }
 
     /// Where the song is in the posted block. `None` too for a tempo or a
     /// place no song has.
     pub fn song(&self) -> Option<Song> {
         let state = self.get(SONG_AT);
+        let number = |at| f32::from_bits(self.get(at));
         let song = Song {
             playing: state == 2,
-            bpm: f32::from_bits(self.get(BPM_AT)),
-            beats: f32::from_bits(self.get(BEAT_AT_FRAME_0)),
+            bpm: number(BPM_AT),
+            beats: number(BEAT_AT_FRAME_0),
+            bar: number(BAR_AT),
+            bar_start: number(BAR_START_AT),
+            per_bar: number(PER_BAR_AT),
+            unit: number(UNIT_AT),
         };
-        let fits = song.bpm.is_finite() && song.bpm > 0.0 && song.beats.is_finite();
+        let places = [song.beats, song.bar, song.bar_start];
+        let fits = song.bpm.is_finite()
+            && song.bpm > 0.0
+            && places.iter().all(|x| x.is_finite())
+            && song.per_bar >= 1.0
+            && song.unit >= 1.0;
         (state != 0 && fits).then_some(song)
     }
 
@@ -387,7 +441,10 @@ impl Region {
 
     /// Event `i` of the posted block.
     pub fn event(&self, i: usize) -> Event {
-        let at = EVENTS_AT + i.min(MAX_EVENTS - 1) * EVENT_BYTES;
+        self.event_at(EVENTS_AT + i.min(MAX_EVENTS - 1) * EVENT_BYTES)
+    }
+
+    fn event_at(&self, at: usize) -> Event {
         let bits = self.get(at + 16) as u64 | (self.get(at + 20) as u64) << 32;
         Event {
             frame: self.get(at),

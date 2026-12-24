@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useLibraryStore } from '../../store/libraryStore';
+import type { CoreSession } from '../CoreSession';
 import { parseStoredLine, type StoredBlob } from '../coreLive';
-import { callSound, constantOf, CORE_LIBRARY_ID, itemIdOf, hashOfItem, libraryRows, syncCoreLibrary, wordsOf } from '../coreLibrary';
+import { attachTakeNames, callSound, constantOf, CORE_LIBRARY_ID, itemIdOf, hashOfItem, libraryRows, syncCoreLibrary, wordsOf } from '../coreLibrary';
 
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
@@ -53,6 +54,17 @@ describe('the core library in the library store', () => {
         expect(items()[itemIdOf(C)]!.fileName).toBe('pad.wav');
     });
 
+    it('names a take as its recorder does, and a layer as its looper does, though nothing in the patch names it', () => {
+        const hear: Record<string, (...said: unknown[]) => void> = {};
+        const session = { on: (event: string, listener: (...said: unknown[]) => void) => ((hear[event] = listener), () => {}) } as unknown as CoreSession;
+        attachTakeNames(session);
+        hear.recorded!('band/rec', `blob:${C}:rec.wav`, 2);
+        hear.taken!('loop', 2, `blob:${B}:loop-2.wav`, 2);
+        expect(useLibraryStore.getState().items[itemIdOf(B)]!.fileName).toBe('loop-2.wav');
+        syncCoreLibrary([list[2]!]);
+        expect(useLibraryStore.getState().items[itemIdOf(C)]).toMatchObject({ fileName: 'rec.wav', fileSize: 50, status: 'available' });
+    });
+
     it('reads a name and tags from one field, and writes them back', () => {
         syncCoreLibrary(list);
         const id = itemIdOf(A);
@@ -71,18 +83,17 @@ describe('the core library in the library store', () => {
         expect(useLibraryStore.getState().items[itemIdOf(B)]).toMatchObject({ fileName: 'snare.wav', tags: ['snares'] });
     });
 
-    it('filters by search and tag, leaves out what was taken off the shelf unless it is played, and puts what is missing first', () => {
+    it('filters by a search, leaves out what was taken off the shelf unless it is played, and puts what is missing first', () => {
         syncCoreLibrary(list);
         callSound(itemIdOf(A), 'kick #drums');
         useLibraryStore.getState().trashItem(itemIdOf(A));
         useLibraryStore.getState().trashItem(itemIdOf(C));
         const items = useLibraryStore.getState().items;
-        const names = (query: string, tag: string | null) => libraryRows(list, items, query, tag).map((row) => row.blob.hash);
-        expect(names('', null)).toEqual([B, A]);
-        expect(names('', 'drums')).toEqual([A]);
-        expect(names('DRUM', null)).toEqual([A]);
-        expect(names('kick drums', null)).toEqual([A]);
-        expect(names('hat', null)).toEqual([]);
+        const names = (query: string) => libraryRows(list, items, query).map((row) => row.blob.hash);
+        expect(names('')).toEqual([B, A]);
+        expect(names('DRUM')).toEqual([A]);
+        expect(names('kick drums')).toEqual([A]);
+        expect(names('hat')).toEqual([]);
     });
 
     it('sets an input to a row as the blob constant, named for the kinds', () => {

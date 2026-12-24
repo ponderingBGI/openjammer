@@ -8,27 +8,22 @@
  * Outputs have the same rule in `shownOutputs.ts` (`OUTPUTS_WHEN_WIRED`).
  */
 
-import { LOOPER_LAYERS, looperMute, MORPH_INPUTS, STEPS_CLOCK } from './liveFaces';
+import { fromCards } from './cards';
+import { LOOPER_LAYERS, looperLayer, looperMute, MORPH_INPUTS, STEPS_CLOCK } from './liveFaces';
 import { generatorOf, generatorShowsInput } from './corePictures';
 import type { Kind } from './protocol';
 import { RECORDED } from './recorded';
 
 const HIDDEN: Readonly<Record<string, readonly string[]>> = {
+    ...fromCards((card) => card.inputsWhenWired),
     // `press` shows: it is the one a pedal or a pad goes to.
-    'audio.looper': ['record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'beat', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))],
+    'audio.looper': ['record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'beat', 'playing', 'position', 'bpm', 'waits', 'resume', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), looperLayer(i + 1)]).flat()],
     'audio.sampler': Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat(),
-    // The picker sets the family.
-    'audio.voice': ['family'],
     // A keyboard brings its bend and its pedal along.
     ...Object.fromEntries(RECORDED.map(({ kind }) => [kind, ['pedal', 'bend', 'transpose']])),
-    // Record and Stop fire start and stop; the gate is there to be wired.
-    'audio.recorder': ['start', 'stop', 'gate'],
-    'audio.in': ['mute'],
     // It follows the song with no wire.
     'note.steps': STEPS_CLOCK,
     'ctl.morph': MORPH_INPUTS,
-    // A Photo's file is dropped, pasted or chosen on its picture.
-    'picture.file': ['file'],
 };
 
 /**

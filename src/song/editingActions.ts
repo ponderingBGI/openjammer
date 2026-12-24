@@ -1,21 +1,26 @@
 import { useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
+import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { removeTracks } from './groups';
-import { deleteRange, deleteTime, duplicateClips, insertTime, pasteCutBuffer, splitAt, splitRange } from './ops';
+import { closeLoop } from './loopInk';
+import { again, carried, lanesDown, movedBy, silenced, type Stretch } from './stretch';
+import { deleteRange, deleteTime, duplicateClips, insertTime, nudge, pasteCutBuffer, splitAt, splitRange } from './ops';
 import { buildTempoMap, sampleToTick } from './tempoMap';
 import { arrangementLengthTicks, timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
-import type { Verb } from './verbs';
+import { applyVerbs, type Verb } from './verbs';
 
-export function copySelection(): boolean {
+export function copySelection(cut = false): boolean {
     const store = useArrangementStore.getState();
     if (!store.arrangement) return false;
     const editing = useEditingContextStore.getState();
     const { selection } = editing.viewports.arrangement;
     const buffer = captureCutBuffer(store.arrangement, selection, editing.enteredClipId ?? selection.clipIds[0]);
     if (!buffer) return false;
-    useClipboardStore.getState().setBuffer(buffer);
+    useClipboardStore.getState().setBuffer(buffer, { playhead: store.playOriginTick, stays: !cut });
+    // Until another lane is pressed it goes back to the one it is from.
+    useEditingContextStore.setState({ enteredTrackId: null });
     return true;
 }
 
@@ -36,7 +41,7 @@ function removalVerbs(): Verb[] {
 }
 
 export function cutSelection(): boolean {
-    if (!copySelection()) return false;
+    if (!copySelection(true)) return false;
     const verbs = removalVerbs();
     if (!verbs.length) return false;
     useArrangementStore.getState().apply(verbs);
@@ -55,18 +60,32 @@ export function deleteSelection(): boolean {
     return true;
 }
 
-function resolveTargetTracks(): string[] {
+/** Everything: a stretch of time first goes through all tracks, and only then, or without one, it is every clip. */
+export function chooseAll(): boolean {
+    const { arrangement } = useArrangementStore.getState();
+    const { viewports, setSelection } = useEditingContextStore.getState();
+    const { timeRange } = viewports.arrangement.selection;
+    if (!arrangement) return true;
+    const trackIds = arrangement.tracks.map((track) => track.id ?? track.ref);
+    if (timeRange && trackIds.some((id) => !timeRange.trackIds.includes(id))) setSelection('arrangement', { timeRange: { ...timeRange, trackIds } });
+    else setSelection('arrangement', { clipIds: arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => clip.id ?? [])) });
+    return true;
+}
+
+/** The tracks a paste goes to: the chosen ones, one after the other, or all from where one is or where it was taken, `spaced` as it lay there. */
+function resolveTargetTracks(): { targetTrackIds: string[]; spaced?: boolean } {
     const store = useArrangementStore.getState();
     const arrangement = store.arrangement;
-    if (!arrangement) return [];
+    if (!arrangement) return { targetTrackIds: [] };
     const editing = useEditingContextStore.getState();
     const explicit = [...new Set(editing.viewports.arrangement.selection.trackIds)];
-    if (explicit.length) return arrangement.tracks.map((track) => track.id ?? track.ref).filter((id) => explicit.includes(id));
+    if (explicit.length) return { targetTrackIds: arrangement.tracks.map((track) => track.id ?? track.ref).filter((id) => explicit.includes(id)) };
     let base = editing.enteredTrackId;
     if (!base && editing.enteredClipId) base = arrangement.tracks.find((track) => track.clips.some((clip) => clip.id === editing.enteredClipId))?.id ?? null;
-    if (!base) base = useClipboardStore.getState().buffer?.buckets[0]?.sourceTrackId ?? null;
+    const { buffer } = useClipboardStore.getState();
+    if (!base) base = buffer?.stretch?.firstTrackId ?? buffer?.buckets[0]?.sourceTrackId ?? null;
     const index = arrangement.tracks.findIndex((track) => (track.id ?? track.ref) === base);
-    return index < 0 ? [] : arrangement.tracks.slice(index).map((track) => track.id ?? track.ref);
+    return { targetTrackIds: index < 0 ? [] : arrangement.tracks.slice(index).map((track) => track.id ?? track.ref), spaced: true };
 }
 
 /** `notes`: inside a clip, where what is pasted is notes and goes into it. */
@@ -76,14 +95,20 @@ export function paste(options: { atTick?: number; times?: number; notes?: boolea
     const clipboard = useClipboardStore.getState();
     if (!arrangement || !clipboard.buffer) return false;
     const editing = useEditingContextStore.getState();
-    const position = Math.max(0, Math.round(options.atTick ?? arrangementStore.playheadTick));
-    const count = clipboard.notePasteAttempt(position);
+    const { buffer: { originTick, durationTick }, taken } = clipboard;
+    const { playOriginTick, playheadTick } = arrangementStore;
+    // Nobody has pointed anywhere since the playhead stood in what was taken: a copy goes
+    // right behind it, and what was cut comes back.
+    const there = options.atTick === undefined && !options.notes && taken?.playhead === playOriginTick
+        && playOriginTick >= originTick && playOriginTick <= originTick + durationTick;
+    const position = Math.max(0, Math.round(options.atTick ?? (there ? originTick : options.notes ? playheadTick : playOriginTick)));
+    const count = clipboard.notePasteAttempt(position) + Number(there && taken.stays);
     const tb = timebase(arrangement);
     const grid = gridTicks(editing.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, editing.viewports.arrangement.pxPerTick, true) ?? 1;
     const spacingTick = options.notes ? Math.ceil(clipboard.buffer.durationTick / grid) * grid : clipboard.buffer.durationTick;
     const result = pasteCutBuffer(arrangement, clipboard.buffer, {
         atTick: position,
-        targetTrackIds: options.toTrackIds ?? resolveTargetTracks(),
+        ...(options.toTrackIds ? { targetTrackIds: options.toTrackIds } : resolveTargetTracks()),
         focusedClipId: editing.enteredClipId,
         times: options.times,
         repeatOffset: pasteOffset(position, count, spacingTick, grid),
@@ -149,10 +174,12 @@ export function takeTimeOut(): boolean {
 }
 
 /**
- * L: loop what is chosen, a stretch of time or clips, and with nothing chosen the
- * whole song. Said again for the same stretch it turns the loop off, and on.
+ * L, pressed at `at`: loop what was just played (`loopInk.ts`), else what is chosen, a
+ * stretch of time or clips, and with nothing chosen the whole song. Said again for the
+ * same stretch it turns the loop off, and on. `said`: when it was said, in words, so not in the rhythm.
  */
-export function loopFromSelection(): boolean {
+export function loopFromSelection(at?: number, said?: number): boolean {
+    if (closeLoop(at, said)) return true;
     const store = useArrangementStore.getState();
     const { arrangement } = store;
     if (!arrangement) return false;
@@ -175,14 +202,60 @@ export function duplicateSelectedRange(): boolean {
     const selection = context.viewports.arrangement.selection;
     const range = selection.timeRange;
     if (!arrangement || !range) return false;
-    const temporary = captureCutBuffer(arrangement, selection, null);
-    if (!temporary) return false;
-    const result = pasteCutBuffer(arrangement, temporary, { atTick: range.toTick, targetTrackIds: range.trackIds, mint: store.mintId });
-    if (!result.verbs.length) return false;
-    store.apply(result.verbs);
-    context.setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+    const verbs = again(arrangement, range, store.mintId);
+    if (!verbs.length) return false;
+    store.apply(verbs);
+    // The second one is in the hand, for a third.
+    context.setSelection('arrangement', { timeRange: movedBy(range, range.toTick - range.fromTick) });
     context.beginSelectionOpHistory('arrangement');
     return true;
+}
+
+/** A marked part on its way by the arrows: the song it was taken from, how far it has gone, and what takes the last step back. */
+let onItsWay: { song: Arrangement; marked: Stretch; by: number; lanes: number; back: Verb[]; step: HistoryEntry | undefined } | undefined;
+const lastStep = () => { const { entries, cursor } = useHistoryStore.getState(); return entries[cursor - 1]; };
+
+/**
+ * The arrows: what is chosen goes `by` ticks along the song, or `lanes` tracks further
+ * down. A marked part takes what it is of along; what it passes on its way comes back
+ * when it has passed, as under a hand that pulls it.
+ */
+function moveChosen(by: number, lanes: number): boolean {
+    const { arrangement, apply, mintId } = useArrangementStore.getState();
+    const context = useEditingContextStore.getState();
+    const { clipIds, timeRange } = context.viewports.arrangement.selection;
+    if (!arrangement) return true;
+    if (!timeRange) {
+        const from = arrangement.tracks.filter((track) => track.clips.some((clip) => clip.id && clipIds.includes(clip.id))).map((track) => track.id ?? track.ref);
+        const to = lanesDown(arrangement, { fromTick: 0, toTick: 0, trackIds: from }, lanes);
+        if (to) apply(lanes
+            ? arrangement.tracks.flatMap((track) => track.clips.flatMap((clip): Verb[] => (clip.id && !clip.locked && clipIds.includes(clip.id) ? [{ kind: 'moveClip', clipId: clip.id, startTick: clip.startTick, trackId: to[from.indexOf(track.id ?? track.ref)]! }] : [])))
+            : nudge(arrangement, clipIds, Math.abs(by), by < 0 ? -1 : 1).verbs);
+        return true;
+    }
+    const goesOn = onItsWay?.step && onItsWay.step === lastStep() && onItsWay.marked.toTick + onItsWay.by === timeRange.toTick && onItsWay.marked.fromTick + onItsWay.by === timeRange.fromTick;
+    const { song, marked, back, ...so } = goesOn ? onItsWay! : { song: arrangement, marked: timeRange, by: 0, lanes: 0, back: [] };
+    const next = { by: Math.max(-marked.fromTick, so.by + by), lanes: so.lanes + lanes };
+    const trackIds = lanesDown(song, marked, next.lanes);
+    if (!trackIds || (next.by === so.by && next.lanes === so.lanes)) return true;
+    const verbs = carried(song, marked, next.by, next.lanes, false, mintId);
+    apply([...back, ...verbs]);
+    onItsWay = { song, marked, ...next, back: applyVerbs(song, verbs).inverse, step: lastStep() };
+    context.setSelection('arrangement', { timeRange: { ...movedBy(marked, next.by), trackIds } });
+    context.beginSelectionOpHistory('arrangement');
+    return true;
+}
+
+export const moveChosenDown = (lanes: 1 | -1): boolean => moveChosen(0, lanes);
+
+/** Along the song by what the grid shows, a sixteenth of that, or a bar. */
+export function nudgeChosen(way: 1 | -1, step: 'grid' | 'fine' | 'bar'): boolean {
+    const { arrangement } = useArrangementStore.getState();
+    if (!arrangement) return true;
+    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
+    const { gridUnit, viewports } = useEditingContextStore.getState();
+    const grid = gridTicks(gridUnit, ticksPerBeat, ticksPerBar, viewports.arrangement.pxPerTick, true) ?? 1;
+    return moveChosen(way * (step === 'bar' ? ticksPerBar : step === 'fine' ? Math.max(1, Math.round(grid / 16)) : grid), 0);
 }
 
 /** The tracks that are chosen, in the order of the song. */
@@ -195,6 +268,23 @@ export function chosenTracks(): ArrangementTrack[] {
 export function chosenClips(): Array<ArrangementClip & { id: string }> {
     const ids = new Set(useEditingContextStore.getState().viewports.arrangement.selection.clipIds);
     return (useArrangementStore.getState().arrangement?.tracks ?? []).flatMap((track) => track.clips).filter((clip): clip is ArrangementClip & { id: string } => clip.id !== undefined && ids.has(clip.id));
+}
+
+/** The chosen clips that are sound: only these swell and fade. */
+export function chosenSounds(): Array<ArrangementClip & { id: string }> {
+    const sources = useArrangementStore.getState().arrangement?.sources;
+    return chosenClips().filter(({ sourceId }) => sources?.[sourceId]?.kind === 'audio');
+}
+
+/** Let the chosen sounds come in or go out over a bar, or half of a shorter one. The corner of a clip draws it longer or shorter. */
+export function fadeSelection(edge: 'in' | 'out'): void {
+    const { arrangement, apply } = useArrangementStore.getState();
+    if (!arrangement) return;
+    const bar = timebase(arrangement).ticksPerBar;
+    apply(chosenSounds().map(({ id, lengthTick, fadeIn, fadeOut }) => {
+        const [was, other] = edge === 'in' ? [fadeIn, fadeOut] : [fadeOut, fadeIn];
+        return { kind: 'setClipFade' as const, clipId: id, edge, fade: { ...was, lengthTick: Math.min(bar, Math.round(lengthTick / 2), lengthTick - (other?.lengthTick ?? 0)) } };
+    }));
 }
 
 /** How far on a second one of something goes: right behind the first, on the grid. */
@@ -242,6 +332,13 @@ export function editPoint(): number {
 
 /** Silence each of the chosen clips, or let it be heard again. */
 export function muteSelection(): boolean {
+    const { arrangement, apply, mintId } = useArrangementStore.getState();
+    const { timeRange } = useEditingContextStore.getState().viewports.arrangement.selection;
+    if (arrangement && timeRange) {
+        const verbs = silenced(arrangement, timeRange, mintId);
+        if (verbs.length) apply(verbs);
+        return verbs.length > 0;
+    }
     const clips = chosenClips();
     if (!clips.length) return false;
     useArrangementStore.getState().apply(clips.map((clip) => ({ kind: 'setClipMute' as const, clipId: clip.id, mute: !clip.mute })));

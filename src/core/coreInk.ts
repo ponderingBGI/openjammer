@@ -11,6 +11,7 @@ import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { instrumentPlayed, playerOf, playsTrack } from '../song/beginSong';
 import { useInk, type InkPlace } from '../song/ink';
+import { followLeft } from '../song/inkLeft';
 import { followSong } from '../song/playInk';
 import { followShow } from '../song/show';
 import { followHands } from '../song/turns';
@@ -19,10 +20,11 @@ import { COUNTING_IN } from '../song/transportFrame';
 import type { Verb } from '../song/verbs';
 import type { CoreSession } from './CoreSession';
 import { parseNote, type CoreNote } from './coreLive';
-import { PADS, padHasJob } from './drumPads';
+import { PADS, padHasJob, padIsJoining } from './drumPads';
 import { inputNamed, nodesHearingInput, type MidiInput } from './deviceEdits';
 import { goesIntoLoop } from './looperTakes';
 import { CORE_KIND_KEY } from './nodeKeys';
+import { openPatchKey } from './patchKey';
 
 const KEYBOARDS = new Set(['keys.in', 'midi.in']);
 const SUSTAIN = 64;
@@ -116,7 +118,7 @@ export function attachCoreInk(session: CoreSession): () => void {
             // The engine leaves the first channel unsaid.
             const channel = note.channel ?? 1;
             const drum = !hit && note.channel === DRUM_CHANNEL;
-            if (drum && note.what === 'on' && note.key !== undefined && padHasJob(useGraphStore.getState(), node, note.key)) continue;
+            if (!hit && note.what === 'on' && note.key !== undefined && (padHasJob(useGraphStore.getState(), node, note.key, channel) || padIsJoining(session))) continue;
             // Drums of their own are a performance of their own.
             const pads = drum && [...useGraphStore.getState().connections.values()].some((wire) => wire.sourceNodeId === node && wire.sourcePortId === PADS);
             if (note.what === 'on' && note.key !== undefined) {
@@ -125,7 +127,7 @@ export function attachCoreInk(session: CoreSession): () => void {
                 if (goesIntoLoop(session, on)) place.looped = true;
                 if (hit || !isTaken(node, place.tick, pads)) press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place, on, channel);
             } else if (note.what === 'off' && note.key !== undefined) release(node, note.key, at, channel);
-            else if (note.what === 'all') release(node, null, at);
+            else if (note.what === 'all') letGo([node]);
             else if (note.what === 'cc' && note.controller === SUSTAIN) pedal(node, (note.amount ?? 0) >= 0.5, at);
         }
     };
@@ -167,7 +169,9 @@ export function attachCoreInk(session: CoreSession): () => void {
             if (cursor !== before.cursor && entries === before.entries) follow(entries[Math.min(cursor, before.cursor)], cursor > before.cursor);
         }),
     ];
-    const unfollow = [followSong(), followHands(), followShow()];
+    const key = openPatchKey();
+    // Behind a door it is not known whose patch it is.
+    const unfollow = [followSong(), followHands(), followShow(), ...(key === 'door' ? [] : [followLeft(key)])];
     if (session.status === 'live') void list();
     return () => {
         gone = true;

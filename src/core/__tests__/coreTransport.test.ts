@@ -10,6 +10,7 @@ import {
     attachCoreTransport,
     barBeat,
     firstTransport,
+    isRolling,
     parseTransportLine,
     seekCoreTransport,
     seekPlace,
@@ -22,7 +23,7 @@ import {
 } from '../coreTransport';
 import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
 import type { CoreGraphBinding } from '../coreGraph';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 
@@ -40,6 +41,8 @@ describe('reading a transport', () => {
             loop: false,
         });
         expect(parseTransportLine('clock counting position=0 bar=1 beat=1 bpm=120 meter=6/8 map=given')).toMatchObject({ state: 'counting', meter: [6, 8], map: true });
+        // For the bar of those it plays in time with: Play was pressed, so it rolls.
+        expect(isRolling(parseTransportLine('clock waiting position=0 bpm=125.5')?.state)).toBe(true);
         expect(parseTransportLine('clock dancing position=0')).toBeNull();
         expect(parseTransportLine('')).toBeNull();
     });
@@ -60,6 +63,12 @@ describe('reading a transport', () => {
         expect(alone([...played, 'node mic audio.in', 'node room audio.reverb', 'wire mic.audio -> room.audio', 'wire room.audio -> out.audio'])).toBe(false);
         expect(alone(['node osc audio.saw', 'node lfo ctl.lfo', 'node out audio.out', 'wire lfo.out -> osc.freq', 'wire osc.audio -> out.audio'])).toBe(true);
         expect(alone(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio'])).toBe(true);
+        // What presses a speaker's `keep` is not heard.
+        expect(alone([...played, 'node pad ctl.trigger', 'wire pad.press -> out.keep'])).toBe(false);
+        // A track that counts along with the transport plays what the hands play, or nothing.
+        const track = ['node clock ctl.transport', 'node lane timeline.track', 'wire clock.beat -> lane.clock', 'node bass audio.voice', 'wire lane.notes -> bass.notes', 'wire bass.audio -> out.audio'];
+        expect(alone([...played, ...track])).toBe(false);
+        expect(alone([...played, ...track, 'wire keys.notes -> lane.input'])).toBe(false);
         // A kit under the hand is as silent as a synth under its keyboard, and so are a sample nothing starts and an effect nothing runs into.
         expect(alone([...played, 'node kit audio.drums', 'wire kit.audio -> out.audio'])).toBe(false);
         expect(alone(['node kick audio.sample', 'node out audio.out', 'wire kick.audio -> out.audio'])).toBe(false);

@@ -664,6 +664,9 @@ fn spec(
     if let Some(video) = &files.video {
         env.push(("OJ_VIDEO".into(), video.clone().into_os_string()));
     }
+    if let Some(link) = &files.link {
+        env.push(("OJ_LINK".into(), link.clone().into_os_string()));
+    }
     if let Some(prebuilt) = &files.prebuilt {
         env.push(("OJ_PREBUILT".into(), prebuilt.clone().into_os_string()));
     }
@@ -1138,6 +1141,23 @@ pub fn core_plugin_list() -> Vec<fetch_plugin::Offered> {
     fetch_plugin::offered()
 }
 
+/// The plugin files on this computer, by format, none of them loaded
+/// (`oj plugins files`).
+#[tauri::command]
+pub async fn core_plugin_files(app: tauri::AppHandle) -> Result<Vec<(String, String)>, String> {
+    let (files, env) = installs_with(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let oj = allow::Oj {
+            program: &files.oj,
+            env: &env,
+        };
+        let words = ["plugins", "files", "--json"];
+        oj.tell(words.into_iter().map(std::ffi::OsStr::new), None)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Fetch a plugin of that list and install it, after the person said yes in
 /// the system's dialog ([`fetch_plugin::get`]). The page names only the
 /// plugin. How far it is, is told as [`fetch_plugin::EVENT`].
@@ -1153,6 +1173,7 @@ pub async fn core_fetch_plugin(
         ..NativeAsk::allow(&app)
     };
     let fetches = fetches.inner().clone();
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Emitter;
         let oj = allow::Oj {
@@ -1168,7 +1189,15 @@ pub async fn core_fetch_plugin(
                 let _ = app.emit(fetch_plugin::EVENT, told);
             }
         };
-        fetch_plugin::get(&oj, &id, &fetches, &ask, allow::QUICKEST_YES, &progress)
+        fetch_plugin::get(
+            &oj,
+            &home.join(".local/share"),
+            &id,
+            &fetches,
+            &ask,
+            allow::QUICKEST_YES,
+            &progress,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1446,6 +1475,7 @@ mod tests {
             oj: PathBuf::from("/app/bin/openjammer-oj"),
             plughost: Some(PathBuf::from("/app/bin/openjammer-oj-plughost")),
             video: Some(PathBuf::from("/app/bin/openjammer-oj-video")),
+            link: Some(PathBuf::from("/app/bin/openjammer-oj-link")),
             oj_home: Some(PathBuf::from("/app/core")),
             prebuilt: Some(PathBuf::from("/app/core/prebuilt")),
             sounds: Some(PathBuf::from("/app/core/sounds")),
@@ -1474,6 +1504,10 @@ mod tests {
                     OsString::from("/app/bin/openjammer-oj-video")
                 ),
                 (
+                    OsString::from("OJ_LINK"),
+                    OsString::from("/app/bin/openjammer-oj-link")
+                ),
+                (
                     OsString::from("OJ_PREBUILT"),
                     OsString::from("/app/core/prebuilt")
                 ),
@@ -1498,6 +1532,7 @@ mod tests {
         let bare = locate::CoreFiles {
             plughost: None,
             video: None,
+            link: None,
             oj_home: None,
             prebuilt: None,
             sounds: None,
@@ -1906,6 +1941,7 @@ mod tests {
                 oj: engine,
                 plughost: None,
                 video: None,
+                link: None,
                 oj_home: None,
                 prebuilt: None,
                 sounds: None,
@@ -2001,6 +2037,7 @@ mod tests {
                 oj: engine,
                 plughost: None,
                 video: None,
+                link: None,
                 oj_home: None,
                 prebuilt: None,
                 sounds: None,

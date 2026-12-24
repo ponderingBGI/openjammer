@@ -52,7 +52,8 @@ test('a cable let go on a dial turns it, and pulled from there only that one com
     await expect.poll(() => wire(page, 'synth.release')).toBe('keys.wheel');
 
     // The dial is the cable's now: it stands where the wheel stands, and no key turns it.
-    const release = card(page, 'synth').getByRole('slider', { name: 'release' });
+    // The card folds up again now that no cable is held over it, and the dial goes on under the fold.
+    const release = card(page, 'synth').getByRole('slider', { name: 'release', includeHidden: true });
     await expect(release).toHaveAttribute('aria-readonly', 'true');
     await expect(release).toHaveAttribute('aria-valuenow', '0');
     // The rope into the synth goes in at its notes, as before.
@@ -105,6 +106,24 @@ test('an opened card pushes the ones beside it out of its way, and they come bac
     await expect.poll(() => under('synth', 'room')).toBeCloseTo(atRest, 0);
 });
 
+test('what is focused beyond the edge of the canvas does not shift it under the hand', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const canvas = page.locator('.node-canvas');
+    const box = (await canvas.boundingBox())!;
+    // The paper is moved until the speaker lies half over the right edge.
+    const out = (await card(page, 'out').locator('.oj-node').first().boundingBox())!;
+    await page.mouse.move(box.x + 60, box.y + box.height / 3);
+    await page.mouse.wheel(-(box.x + box.width - out.x - out.width / 2), 0);
+    await expect.poll(async () => (await card(page, 'out').locator('.oj-node').first().boundingBox())!.x).toBeGreaterThan(out.x + 60);
+    await page.waitForTimeout(300);
+    const now = (await card(page, 'out').locator('.oj-node').first().boundingBox())!;
+    expect(now.x + now.width).toBeGreaterThan(box.x + box.width + 20);
+    await card(page, 'out').getByRole('button').last().focus();
+    await card(page, 'out').getByRole('button').last().evaluate((button) => button.scrollIntoView());
+    expect(await canvas.evaluate((element) => [element.scrollLeft, element.scrollTop])).toEqual([0, 0]);
+});
+
 test('a card laid on the edge of another slides off it, and one that lies there in the patch is shown beside it', async ({ page }) => {
     await page.goto('/?core=web');
     await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
@@ -154,4 +173,28 @@ test('E on a built-in instrument brings its card close, for nobody can change wh
     await expect(card(page, 'synth').getByRole('slider', { name: 'tone' })).toBeVisible();
     await page.keyboard.press('q');
     await expect.poll(async () => Math.round((await card(page, 'synth').boundingBox())!.width)).toBe(Math.round(before.width));
+});
+
+test('seen from far away a card says its name louder, and nothing on it moves', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const name = card(page, 'synth').locator('.name-field');
+    const near = (await name.boundingBox())!.height;
+    const sizes = () => page.locator('.oj-node').evaluateAll((all) => all.map((one) => [(one as HTMLElement).offsetWidth, (one as HTMLElement).offsetHeight]));
+    const before = await sizes();
+    const zoom = () => page.locator('.node-canvas-content').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+    const box = (await card(page, 'synth').locator('.oj-node__header').boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height + 60);
+    await page.keyboard.down('Control');
+    for (let turn = 0; turn < 40 && (await zoom()) > 0.45; turn++) await page.mouse.wheel(0, 60);
+    await page.keyboard.up('Control');
+    expect(await zoom()).toBeLessThan(0.45);
+    // Less than half the size, and the name lost less than a third.
+    await expect.poll(async () => (await name.boundingBox())!.height).toBeGreaterThan(near * 0.68);
+    expect(await sizes()).toEqual(before);
+    // It stays in the head of its card.
+    const [head, said] = [(await card(page, 'synth').locator('.oj-node__header').boundingBox())!, (await name.boundingBox())!];
+    expect(said.x).toBeGreaterThanOrEqual(head.x);
+    expect(said.x + said.width).toBeLessThanOrEqual(head.x + head.width);
+    expect(Math.abs(said.y + said.height / 2 - head.y - head.height / 2)).toBeLessThan(1.5);
 });

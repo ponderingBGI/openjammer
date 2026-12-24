@@ -1,0 +1,49 @@
+{
+  "id": "colour.split",
+  "dir": "core/kinds/colour.split",
+  "in": [
+    {
+      "name": "colour",
+      "flow": "value",
+      "type": "colour",
+      "default": [
+        0,
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "red",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "green",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "blue",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "alpha",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "colour"
+}

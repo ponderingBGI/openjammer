@@ -1,0 +1,22 @@
+{
+  "id": "ctl.trigger",
+  "dir": "core/kinds/ctl.trigger",
+  "in": [
+    {
+      "name": "value",
+      "flow": "value",
+      "type": "number",
+      "default": 0
+    }
+  ],
+  "out": [
+    {
+      "name": "press",
+      "flow": "event",
+      "type": "trigger",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "core"
+}

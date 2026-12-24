@@ -1,0 +1,69 @@
+{
+  "id": "audio.vocoder",
+  "dir": "core/kinds/audio.vocoder",
+  "in": [
+    {
+      "name": "voice",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    },
+    {
+      "name": "synth",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    },
+    {
+      "name": "shift",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -12,
+      "max": 12,
+      "unit": "st"
+    },
+    {
+      "name": "consonants",
+      "flow": "value",
+      "type": "number",
+      "default": 0.3,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "release",
+      "flow": "value",
+      "type": "number",
+      "default": 0.02,
+      "min": 0.005,
+      "max": 1,
+      "unit": "s"
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

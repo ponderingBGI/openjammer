@@ -10,7 +10,7 @@ use crate::backend::{self, EditorBackend, HostedBackend, HostedEvent, MainSide, 
 use crate::descriptor::PluginDescriptor;
 use crate::error::HostError;
 use crate::guard::sanitize;
-use crate::song::SongClock;
+use crate::song::{Song, SongClock};
 
 /// A loaded, processable third-party plugin. The safe wrapper over a
 /// backend-specific implementation. Construct via [`HostedPlugin::load`].
@@ -148,12 +148,11 @@ impl HostedPlugin {
         self.backend.deactivate();
     }
 
-    /// Say where the song is in the next block, of `nframes`: whether it
-    /// plays, its tempo and its beats, or `None` when nothing keeps time.
+    /// Say where the song is in the next block, of `nframes`, or `None` when
+    /// nothing keeps time.
     /// RT-safe.
-    pub fn set_song(&mut self, song: Option<(bool, f64, f64)>, nframes: usize) {
-        let song = song
-            .map(|(playing, bpm, beats)| (self.clock).at(playing, bpm, beats, nframes, self.rate));
+    pub fn set_song(&mut self, song: Option<Song>, nframes: usize) {
+        let song = song.map(|song| self.clock.at(song, nframes, self.rate));
         self.backend.set_song(song);
     }
 
@@ -220,6 +219,11 @@ impl HostedPlugin {
     /// See [`HostedBackend::drain_param_gestures`].
     pub fn drain_param_gestures(&mut self, into: &mut Vec<ParamGesture>) {
         self.backend.drain_param_gestures(into);
+    }
+
+    /// See [`HostedBackend::drain_output_events`].
+    pub fn drain_output_events(&mut self, into: &mut Vec<HostedEvent>) {
+        self.backend.drain_output_events(into);
     }
 
     /// See [`HostedBackend::main_side`]. `[main-thread]`.

@@ -1,5 +1,5 @@
 kind audio.looper
-limit memory 512
+limit memory 2048
 in  audio    stream formats=1,2
 in  press    event trigger
 in  record   event trigger
@@ -11,6 +11,9 @@ in  undo     event trigger
 in  drop     event trigger
 in  back     event trigger
 in  beat     event trigger from=ctl.transport.beat
+in  playing  value default=0 min=0 max=1 from=ctl.transport.playing unless=beat
+in  position value unit=beats from=ctl.transport.position unless=beat
+in  bpm      value default=120 min=10 max=999 unit=BPM from=ctl.transport.bpm unless=beat
 in  length   value default=0 min=0 max=60 unit=s
 in  wet      value default=0.9 min=0 max=1
 in  dry      value default=1 min=0 max=1
@@ -22,6 +25,16 @@ in  mute5    value default=0 min=0 max=1 choices=off,on
 in  mute6    value default=0 min=0 max=1 choices=off,on
 in  mute7    value default=0 min=0 max=1 choices=off,on
 in  mute8    value default=0 min=0 max=1 choices=off,on
+in  layer1   value bytes
+in  layer2   value bytes
+in  layer3   value bytes
+in  layer4   value bytes
+in  layer5   value bytes
+in  layer6   value bytes
+in  layer7   value bytes
+in  layer8   value bytes
+in  waits    value default=0 min=0 max=1 choices=off,on
+in  resume   event trigger
 out audio    stream formats=as:audio fail=bypass
 out state    value
 out layers   value
@@ -29,3 +42,4 @@ out kept     value
 out position value
 out loop     value unit=s
 out level    value
+out resume   value unit=s

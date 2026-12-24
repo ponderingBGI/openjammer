@@ -2,10 +2,12 @@
  * The deploy of the page and its core (`.github/workflows/deploy-web.yml`):
  * a run of `main` by hand and one after CI wait in the same queue, and a
  * production run for a commit that is no longer main's head deploys nothing.
- * The step is run as written, with a `gh` that answers main's head.
+ * canari goes up at once, and after 50 times in a day at most every half hour
+ * (`scripts/ci/web-due.sh`); a refusal at the day's limit is no failure. The steps are run as written, with
+ * a `gh` and a Vercel CLI that answer what the test says.
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -56,7 +58,65 @@ function fresh(sha: string, head: string, production: boolean): string {
     return readFileSync(output, 'utf8');
 }
 
+/** An executable of this name in `dir` that does what the script says. */
+function standIn(name: string, script: string) {
+    const file = join(dir, name);
+    writeFileSync(file, `#!/bin/bash\n${script}\n`);
+    chmodSync(file, 0o755);
+}
+
+/** What `web-due.sh` says when CI passed on `new` and this was deployed so many minutes ago, as the last of so many that day; `there` is where `new` stands to it. */
+function due(deployed?: { minutesAgo: number; there: 'ahead' | 'identical' | 'behind'; today?: number }): string {
+    dir = mkdtempSync(join(tmpdir(), 'deploy-web-'));
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d+Z$/, 'Z');
+    const list = deployed
+        ? Array.from({ length: 50 }, (_, i) => ({ sha: i ? `old${i}` : 'last', created_at: minutesAgo(i < (deployed.today ?? 50) ? deployed.minutesAgo + i : 1500 + i) }))
+        : [];
+    standIn('gh', `case "$2" in
+*/runs*) said='{"workflow_runs":[{"head_sha":"new"}]}';;
+*/deployments*) said='${JSON.stringify(list)}';;
+*/compare/last...new) said='{"status":"${deployed?.there}"}';;
+esac
+jq -r "$4" <<< "$said"`);
+    const said = execFileSync('bash', ['scripts/ci/web-due.sh'], { env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'owner/repo' }, encoding: 'utf8' });
+    rmSync(dir, { recursive: true, force: true });
+    dir = '';
+    return said.split(' ')[0]!.trim();
+}
+
+/** Run the deploy with a Vercel that says this; whether the step passed, and what it outputs. */
+function deploy(vercel: string, canari: boolean): { passed: boolean; output: string } {
+    dir = mkdtempSync(join(tmpdir(), 'deploy-web-'));
+    standIn('bunx', vercel);
+    const output = join(dir, 'output');
+    writeFileSync(output, '');
+    const { status } = spawnSync('bash', ['-e', '-c', stepScript('- name: Deploy prebuilt')], {
+        env: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, 'summary'), RUNNER_TEMP: dir, VERCEL_CLI: 'vercel', PROD: '', CANARI: String(canari) },
+    });
+    const said = readFileSync(output, 'utf8');
+    rmSync(dir, { recursive: true, force: true });
+    dir = '';
+    return { passed: status === 0, output: said };
+}
+
 describe('deploy-web', () => {
+    it('puts canari up at once, after 50 times in a day at most every half hour, and never goes back', () => {
+        expect(due()).toBe('due');
+        expect(due({ minutesAgo: 31, there: 'ahead' })).toBe('due');
+        expect(due({ minutesAgo: 12, there: 'ahead' })).toBe('wait');
+        expect(due({ minutesAgo: 12, there: 'ahead', today: 49 })).toBe('due');
+        expect(due({ minutesAgo: 90, there: 'identical' })).toBe('wait');
+        expect(due({ minutesAgo: 90, there: 'behind' })).toBe('wait');
+    });
+
+    it('takes a refusal at the day\'s limit as no failure of canari, and any other as one', () => {
+        const refusal = 'echo \'(code: "api-deployments-free-per-day")\' >&2; exit 1';
+        expect(deploy('echo https://page.example', true)).toEqual({ passed: true, output: 'url=https://page.example\n' });
+        expect(deploy(refusal, true)).toEqual({ passed: true, output: '' });
+        expect(deploy(refusal, false).passed).toBe(false);
+        expect(deploy('exit 1', true).passed).toBe(false);
+    });
+
     it('queues a run of main by hand with the runs after CI on main', () => {
         const group = /^concurrency:\n {2}group: (.+)$/m.exec(workflow)?.[1];
         // `github.ref` is `refs/heads/main` by hand, where head_branch is `main`.

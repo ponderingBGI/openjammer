@@ -17,6 +17,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { OTHER_BUILD } from '../../core/web/webAssets';
 import { useWebProject } from '../../core/web/webProjectStore';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { registerAll, type Action } from '../../store/commandRegistry';
 import { versionLabel, versionTime } from '../../core/web/versionWords';
 import './WebProjectBar.css';
 
@@ -28,12 +29,16 @@ const VersionsGlyph = () => (
     </svg>
 );
 
+const byName = (title: string, aka: string[], run: () => void): Action => ({ id: `app.project.${title.toLowerCase().replace(' ', '-')}`, title, group: 'Projects', aka, targets: ['global'], surfaces: ['palette'], run });
+
 function ProjectName() {
     const name = useWebProject((s) => s.name);
     const actions = useWebProject((s) => s.actions);
     // Open in another tab: that tab names it, so here the name is only shown.
     const readOnly = useWebProject((s) => s.save === 'readonly');
     const [editing, setEditing] = useState<string | null>(null);
+    const renames = Boolean(name && actions && !readOnly);
+    useEffect(() => (renames ? registerAll([byName('Rename project', ['name project', 'name this song'], () => setEditing(useWebProject.getState().name))]) : undefined), [renames]);
     if (!name) return null;
     if (editing !== null) {
         const done = (keep: boolean) => {
@@ -47,6 +52,7 @@ function ProjectName() {
                     autoFocus
                     value={editing}
                     maxLength={80}
+                    onFocus={(event) => event.target.select()}
                     onChange={(event) => setEditing(event.target.value)}
                     onBlur={() => done(true)}
                     onKeyDown={(event) => { if (event.key === 'Escape') done(false); }}
@@ -78,6 +84,8 @@ function Versions() {
 
     useEffect(() => {
         if (!open) return undefined;
+        // Opened by its name, the keys go on in the list.
+        wrapRef.current?.querySelector<HTMLElement>('[data-testid="web-version"]')?.focus();
         const away = (event: PointerEvent) => {
             if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
         };
@@ -92,7 +100,9 @@ function Versions() {
         };
     }, [open]);
 
-    if (!actions || versions.length === 0) return null;
+    const some = actions !== null && versions.length > 0;
+    useEffect(() => (some ? registerAll([byName('Versions', ['history', 'go back', 'earlier version', 'restore', 'backup'], () => setOpen(true))]) : undefined), [some]);
+    if (!actions || !some) return null;
 
     const back = (id: string) => {
         setBusy(true);

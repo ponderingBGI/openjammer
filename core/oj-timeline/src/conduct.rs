@@ -95,7 +95,7 @@ struct Stand {
 #[derive(Debug, Clone)]
 pub struct Sound {
     /// For each frame one sample per channel.
-    pub samples: Arc<[f32]>,
+    pub samples: Arc<Vec<f32>>,
     /// Samples a frame: 1 or 2.
     pub channels: usize,
     /// Frames a second.
@@ -856,10 +856,34 @@ impl Conductor {
             .collect()
     }
 
+    /// Whether it holds nothing of this sound.
+    pub fn lacks_sound(&self, hash: &[u8; 32]) -> bool {
+        !self.sounds.contains_key(hash)
+    }
+
     /// A sound its song plays, decoded, by the hash of its bytes. Not
     /// called while a block runs.
     pub fn give_sound(&mut self, hash: [u8; 32], sound: Sound) {
         self.sounds.insert(hash, sound);
+    }
+
+    /// More of a sound it was given the beginning of: the samples from the
+    /// one at `from` on, for each frame one per channel. It plays what is
+    /// here, and what is here already is not taken again. How many are here
+    /// now, or none when it plays no such sound, or lacks what comes before.
+    /// Not called while a block runs.
+    pub fn more_sound(
+        &mut self,
+        hash: &[u8; 32],
+        from: usize,
+        samples: impl ExactSizeIterator<Item = f32>,
+    ) -> Option<usize> {
+        let here = &mut self.sounds.get_mut(hash)?.samples;
+        let there = here.len().checked_sub(from)?;
+        if there < samples.len() {
+            Arc::get_mut(here)?.extend(samples.skip(there));
+        }
+        Some(here.len())
     }
 
     /// Let go of the sounds its song no longer plays, and give them, so
@@ -1331,7 +1355,16 @@ impl Conductor {
 }
 
 impl Follower for Conductor {
-    fn ran(&mut self, node: &str, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
+    fn ran(
+        &mut self,
+        node: &str,
+        at: usize,
+        map: &Map,
+        from: i64,
+        frames: usize,
+        moved: bool,
+        between: f64,
+    ) {
         let to = from + frames as i64;
         let frame_of = |beat: f64| at as i64 + (map.frame_at(beat) - from).max(0);
         let recording = self.recording;
@@ -1341,7 +1374,7 @@ impl Follower for Conductor {
             if clock.recording {
                 let mut beat = map.beat_at(from as f64);
                 if let Some(slot) = clock.moved.get_mut(at) {
-                    *slot = moved;
+                    *slot |= moved;
                 }
                 for k in 0..frames {
                     let after = map.beat_at((from + k as i64 + 1) as f64);
@@ -1499,7 +1532,7 @@ impl Follower for Conductor {
                     player.segments.push(Segment {
                         at: (at as i64 + first - from) as u32,
                         frames: (last - first) as u32,
-                        offset: (first - origin) as f64,
+                        offset: (first - origin) as f64 + between,
                         start: audio.start,
                         sound: audio.sound,
                         gain: audio.gain,

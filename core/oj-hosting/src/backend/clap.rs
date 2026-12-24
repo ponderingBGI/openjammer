@@ -1613,6 +1613,12 @@ impl HostedBackend for ClapBackend {
         into.extend(self.pending_gestures.drain(..n));
     }
 
+    fn drain_output_events(&mut self, into: &mut Vec<HostedEvent>) {
+        let room = into.capacity() - into.len();
+        let n = room.min(self.pending_output_events.len());
+        into.extend(self.pending_output_events.drain(..n));
+    }
+
     fn main_side(&self) -> Box<dyn MainSide> {
         Box::new(Arc::clone(&self.instance))
     }
@@ -1761,29 +1767,30 @@ impl ClapBackend {
     }
 }
 
-/// Where the song is, in CLAP's words. The bar is not said: the engine does
-/// not know which beat begins one.
-fn transport(song: &SongAt, rate: f64) -> TransportEvent {
+/// Where the song is, in CLAP's words.
+fn transport(at: &SongAt, rate: f64) -> TransportEvent {
+    let song = &at.song;
     let nothing = FixedPoint::from_int(0);
     let mut flags = TransportFlags::HAS_TEMPO
         | TransportFlags::HAS_BEATS_TIMELINE
-        | TransportFlags::HAS_SECONDS_TIMELINE;
+        | TransportFlags::HAS_SECONDS_TIMELINE
+        | TransportFlags::HAS_TIME_SIGNATURE;
     flags.set(TransportFlags::IS_PLAYING, song.playing);
     TransportEvent {
         header: EventHeader::new_core(0, EventFlags::empty()),
         flags,
         song_pos_beats: FixedPoint::from_float(song.beats),
-        song_pos_seconds: FixedPoint::from_float(song.frame as f64 / rate),
+        song_pos_seconds: FixedPoint::from_float(at.frame as f64 / rate),
         tempo: song.bpm,
         tempo_inc: 0.0,
         loop_start_beats: nothing,
         loop_end_beats: nothing,
         loop_start_seconds: nothing,
         loop_end_seconds: nothing,
-        bar_start: nothing,
-        bar_number: 0,
-        time_signature_numerator: 0,
-        time_signature_denominator: 0,
+        bar_start: FixedPoint::from_float(song.bar_start),
+        bar_number: song.bar,
+        time_signature_numerator: song.meter.0,
+        time_signature_denominator: song.meter.1,
     }
 }
 
@@ -1837,7 +1844,7 @@ fn capture_output_events(
     notes: &mut Vec<HostedEvent>,
 ) {
     use clack_host::events::event_types::{
-        NoteChokeEvent, NoteEndEvent, NoteOffEvent, NoteOnEvent, ParamGestureBeginEvent,
+        MidiEvent, NoteChokeEvent, NoteEndEvent, NoteOffEvent, NoteOnEvent, ParamGestureBeginEvent,
         ParamGestureEndEvent, ParamValueEvent,
     };
     for event in events {
@@ -1882,6 +1889,11 @@ fn capture_output_events(
             push_note_output(notes, note.pckn(), event.header().time(), 2, 0.0);
         } else if let Some(note) = event.as_event::<NoteEndEvent>() {
             push_note_output(notes, note.pckn(), event.header().time(), 3, 0.0);
+        } else if let Some(midi) = event.as_event::<MidiEvent>() {
+            let note = super::note_of_midi(event.header().time(), midi.data());
+            if notes.len() < notes.capacity() {
+                notes.extend(note);
+            }
         }
     }
 }

@@ -6,7 +6,7 @@ import { swayOf } from '../nodeKeys';
 import { emptyOverlay, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import { swayed, swingOf } from '../sway';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const model: CoreModel = {
@@ -25,6 +25,15 @@ describe('movement on a dial', () => {
         // The hand has it still.
         expect((data as unknown as { cutoff: number }).cutoff).toBe(600);
         expect([...connections.values()].map(({ sourceNodeId, targetPortId }) => `${sourceNodeId} ${targetPortId}`)).toContain('lfo cutoff');
+    });
+
+    it('names the cable that turns the dial, where one does', () => {
+        const patch = docFromLines(['node hand ctl.scale', 'node lfo ctl.lfo', 'node s ctl.sway', 'node lp audio.filter', 'wire lfo.value -> s.by', 'wire hand.value -> s.at', 'wire s.move -> lp.cutoff']);
+        const { nodes, connections } = projectGraph({ ...model, patch }, emptyOverlay());
+        const { data } = nodes.get('lp')!;
+        expect((data as unknown as { coreDriven: unknown }).coreDriven).toEqual({ cutoff: 'hand.value' });
+        expect(swayOf(data, 'cutoff')?.node).toBe('s');
+        expect([...connections.values()].map(({ sourceNodeId, targetPortId }) => `${sourceNodeId} ${targetPortId}`).sort()).toEqual(['hand cutoff', 'lfo cutoff']);
     });
 
     it('takes the dial along its own way, and no further than its ends', () => {

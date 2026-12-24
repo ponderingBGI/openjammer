@@ -31,7 +31,8 @@
  * and `pan-x pan-y` on the scroll container itself, so one finger on empty lane
  * ground still scrolls the field in both axes. A lane is deliberately NOT `none`:
  * empty space is where the field is scrolled, and a surface a finger cannot pan
- * is worse than a time-range selection a finger cannot draw.
+ * is worse than a time-range selection a finger cannot draw. Two fingers zoom time
+ * (`pinch.ts`).
  */
 .arrangement-scroll { touch-action: pan-x pan-y; }
 
@@ -67,13 +68,14 @@
     bottom: 0;
     z-index: 20;
     width: 6px;
-    transform: translateX(-3px);
+    /* All of it on the heads: what begins at the song's first bar is held by its very edge. */
+    transform: translateX(-100%);
     cursor: col-resize;
 }
 .arrangement-header-resize::after {
     content: '';
     position: absolute;
-    inset: 0 auto 0 3px;
+    inset: 0 0 0 auto;
     width: 1px;
     background: var(--accent-primary);
     opacity: 0;
@@ -230,6 +232,7 @@
 }
 
 .arrangement-grid-anchor,
+.arrangement-origin,
 .arrangement-playhead {
     left: var(--arrangement-header-width, 148px);
 }

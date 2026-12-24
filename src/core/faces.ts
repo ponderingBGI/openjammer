@@ -36,6 +36,8 @@ export interface FaceEntry {
     type: NodeType;
     /** Number inputs the face edits. */
     bind: readonly FaceBinding[];
+    /** Inputs that are only pressed, whose socket the face draws where they are. */
+    sockets?: readonly string[];
     /** What the face shows or lets you edit that the kind does not have, said plainly. */
     unbound?: string;
 }
@@ -62,7 +64,8 @@ export const FACE_TABLE: readonly FaceEntry[] = [
     {
         kind: 'audio.out', type: 'speaker',
         // The output device is not the patch's: the face routes the node on this computer (`audio route`).
-        bind: [{ port: 'volume', path: ['volume'], range: [0, 1] }, { port: 'mute', path: ['isMuted'], boolean: true }],
+        bind: [{ port: 'volume', path: ['volume'], range: [0, 1] }, { port: 'mute', path: ['isMuted'], boolean: true }, { port: 'bars', path: ['bars'] }],
+        sockets: ['keep'],
     },
 ];
 

@@ -95,8 +95,10 @@ long as the sound at the tempo there, and a drop is one step of undo. On an empt
 begins the song, and a file that is no sound goes to the canvas as its card.
 
 **A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
-go like a sound. Each part becomes a track of its own, called as the file calls it, with an
-instrument made for it on the canvas: the recorded instrument nearest to the one the file asks
+go like a sound, on a bar line unless another grid was chosen; a file of several parts let go on
+an empty timeline is the song, and begins at its first bar. A song that comes in or is opened is
+seen from its first bar to its last. Each part becomes a track of its own, called as the file calls
+it, with an instrument of that name made for it on the canvas: the recorded instrument nearest to the one the file asks
 for (`src/core/recorded.ts`), by the octaves that bring its notes where that has a sound, a synth
 for a lead or a pad, and the drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
 that instrument. The file's tempo and meter are taken by a song that has no clips yet; any other
@@ -105,6 +107,19 @@ back with their tracks, unless a keyboard plays them by then (`instrumentLines`,
 in `src/core/coreSong.ts`). Each part is as loud beside the others, and as far to a side, as the file
 has it when the part begins (volume, expression and pan), and all of them are turned down together by
 the root of how many they are, so a song of ten parts is about as loud as one instrument.
+
+**A project of another program into the song** (`src/song/dropProject.ts`,
+`src/song/files/readDawproject.ts`). A DAWproject, the open format Bitwig Studio, Studio One and Cubase
+save, is let go like a MIDI file: on the canvas or on the timeline. Its tracks come in the groups they
+are in, with their names, colours, levels and pan, the lines that move those, their clips with loops,
+fades and levels, their notes, their sounds and the marks. A track of notes is played by the instrument
+its name says (`playsOld` in `src/core/recorded.ts`), and by a piano when it says none. In a song with no
+clip yet it begins at the first bar, at its own tempo and meter; in any other it goes where it was let go,
+the notes on that song's beat and the sounds at their own speed. All of it is one step of undo.
+What stays behind is said on the timeline: a sound that was stretched there plays at its own speed,
+a tempo that changes keeps its first value, and a sound that is not in the file is missing. Plugins,
+sends, the clip launcher and tracks with nothing on them are left out. Pro Tools and Ableton Live
+do not write this format: bring their songs as one sound file per track and a MIDI file.
 
 **A track of sound has a card** on the canvas (`src/components/Nodes/TrackFace.tsx`): its clips as
 one wave on the track's colour, with the playhead; a press or a drag on the wave moves the song
@@ -137,6 +152,10 @@ still the hand moves the whole line up or down. With the wheel or the keys the h
 moment after the last turn. Only a hand writes: what the assistant sets, an undo or a cable from
 another node does not.
 
+**What turns a dial by a cable goes into the song too**: the fader between two moods (`ctl.morph`), the
+rate of a slow wave. Slid while the song plays, the fader leaves one line, "Fader", and every dial it
+turns follows it. The line is on the first track whose sound a dial of it shapes.
+
 **A knob of a device does the same**, though it turns the dial through a cable. Its movement hangs under
 the card it turns, and knobs turned together are one movement. Once the dial has a line, the knob has
 the dial from its first move until 0.6 s after its last, and the line goes on from there within 0.2 s
@@ -149,7 +168,8 @@ along from where it is, also from where the line has it, so nothing jumps
 (in dB, as the head says it) or pan, or a number value input of a node on the canvas: the name of the
 dial is a menu of the inputs of the nodes the track's sound reaches (its instrument and what follows
 it), that nothing but a device's control is wired to; of a recorded instrument or a group, which are made
-of a patch, the dials its card shows. A line of one moves every input inside that the dial leads to,
+of a patch, the dials its card shows; then the inputs of what turns those by a cable, where they say
+from where to where they go (`turning` in `src/core/coreAutomation.ts`). A line of a group moves every input inside that the dial leads to,
 however deep. Each dial has a line of its own, and one of a track's lines is shown at a time.
 
 Pull across the paper and the line goes where the hand went; before and after, it is as it was. Up the
@@ -214,7 +234,7 @@ the canvas, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
-`src/song/ink.ts`, `src/song/playInk.ts`, `src/core/coreInk.ts`,
+`src/song/ink.ts`, `src/song/playInk.ts`, `src/song/inkLeft.ts`, `src/song/soundLeft.ts`, `src/core/coreInk.ts`,
 `src/components/Arrangement/InkView.tsx`.
 
 There is no need to press Record. Whatever is played on a keyboard of the patch, or sung into a
@@ -228,11 +248,34 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **In a loop, each round is heard in the next.** What was played goes into the song just before the
   loop comes round. A key still held ends with the round. One struck a moment before the end is the
   first beat of the next round, played early, and stands on it.
+- **L closes the loop around what was just played**, as a looper's pedal does (`src/song/loopInk.ts`);
+  so does the loop beside Play, which is there as soon as something was played. While the song plays
+  the loop is the bars that were played. Pressed late, the song goes back by whole rounds, so the beat
+  goes on; within 150 ms what began in the round meanwhile is heard at once. A stroke that is only the
+  first beat of the next round is not doubled.
+- **Over a loop that runs, L is another layer** while the timeline is away: the last round of what was
+  played goes into the loop, which goes on, as one step of undo. With nothing new played it turns the
+  loop off. With the timeline open each round goes in by itself (below).
+- **The first beat there is sets the tempo.** In a song with nothing in it, played while it stands,
+  the time from the first stroke to L is one, two, four or more bars, whichever is nearest to the
+  tempo that was set, or to 105. The song goes on from where the hand is, however long the engine
+  took. More than two seconds after the last stroke L is no beat: the loop is laid down in whole bars
+  of the song's tempo, and nothing starts by itself. All of it is one step of undo.
 - **What a looper records is the looper's.** Played while a looper behind the instrument records, it
   is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
   would be heard twice. A press or `Enter` still makes it a clip.
+- **What is done to the whole song is done to it too.** "Quantize", "swing", "octave up", "turn up bass",
+  "from the top" and Export take what the lanes show, as Play does. With clips or notes chosen only those are meant.
+- **It is still there when the project is opened again.** What each lane shows comes back as ink
+  after a reload, another project, or the app closed: kept in this browser, not in the project. A
+  phrase that is still being sung then is not.
 - **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
   with the canvas alone, a loop stays as it is under any solo.
+- **A song comes along.** A song that a Player played while something was played to it goes into the
+  song with that, on a track of its own, from the beat it came in on (`src/core/songsAlong.ts`): the
+  next Play has both, from the timeline, and so has the export. Stopped with its own button it ends
+  there; stopped with the transport it lies there to its end. Only what ran at the song's own tempo,
+  and not what went through a Decks. It is a step of undo of its own.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
 - **Press it, or press `Enter`, and it is a clip.** One step of undo.
@@ -246,6 +289,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **Played over a clip, it joins that clip**, so all that was heard together stays. Between
   clips it gets one of its own. A clip that is muted, locked or sound is left
   as it is and heard with the new one; a copy that shares its notes with others gets its own.
+- **Struck a hair early, it is not lost.** A note that comes up to 60 ms before a clip, the next round
+  of a loop or the first bar of a new clip begins, and is held over that line, is the first note
+  there.
 - **Three seconds without a key** begin another phrase. The arrows on the ink look at the ones
   before; the cross wipes one away.
 - An instrument that has no track gets a lane of its own once it is played.
@@ -254,6 +300,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 **What is sung** (`src/song/soundInk.ts`, `src/core/coreSoundInk.ts`, `InkWave.tsx`) is a wave in
 the lane of the microphone, an `audio.in`.
 
+- A microphone that only feeds what measures it (a tuner, a level) is not taken down.
+- Two microphones that hear the same `channel` hear one voice: it goes to the one chosen last, by its
+  card or its lane, so a second voice gets a lane of its own and the first is not doubled.
 - The page asks the engine for every sample the microphone hears (`tap`), and learns how loud the
   room is. What stands out from it is a phrase, from just before its first sound to three seconds
   of quiet, whose silence is cut off again.
@@ -273,6 +322,51 @@ the lane of the microphone, an `audio.in`.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed.
+
+## The whole song at its foot
+
+While some of the song is out of sight, all of it lies along the bottom of the timeline, where a
+scrollbar would be (`SongStrip.tsx`): a thin line of clips in the colours of their tracks, taller
+under the hand, with the playhead in it and a frame round what the timeline shows. The frame is
+pulled along, its ends are pulled for more or less of the song, a press beside it goes there and
+`Escape` goes back. A song that is all in sight has none.
+
+## The colours of the tracks
+
+A track wears its own colour, or one by its instrument, so that it is the same each time the song is
+opened. One that comes into a song where another wears it already is given the colour worn least, and
+keeps it in the song (`trackTint.ts`). There are eight; red and grey are not among them, for they say
+that something records or is silent.
+
+## A part of the song in the hand
+
+A stretch of time is marked by a drag over empty lanes, and over clips by a drag in their upper part:
+above the line of a clip at 0 dB the hand marks, below it the hand takes the clip. A hairline shows
+where the stretch would begin (`.arrangement-clip__time`). A press there without a drag chooses the
+clip, two go inside it. A named clip is still moved by its name.
+
+What is marked is a thing of its own (`MarkedPart.tsx`, `holdMarked.ts`). Its ends are pulled, and
+taken lower down it comes along: over what lies there, to other tracks too, with `Alt` a copy of it.
+A press on it chooses the clip under it. `Ctrl+A` marks the same time in all tracks, and pressed
+again chooses every clip. The right button brings the ring (`stretchTools.tsx`), and the song itself
+shows what each tool would make of it.
+
+- **Once more** (`Ctrl+D`) puts it right behind itself, and marks that, for a third. Marked through
+  all that sounds it is a part of the song, and the song opens up for it: marks and what comes behind
+  go along. Marked in some tracks it takes the place of what they play there, so that they stay in
+  time with the others.
+- **Its level is its own.** The line of a clip's level is drawn anew in what is marked
+  (`MarkedPart.tsx`): pulled up or down, only that part gets louder or quieter, all that is marked by
+  as much. Two presses on it bring it back to 0 dB.
+- **The arrows move it** by the grid (`Shift` finer, `Alt` by a bar) and from track to track. What it
+  only passes over is there again when it has passed, as under a hand (`nudgeChosen`,
+  `moveChosenDown`). Clips that are chosen go from track to track together, or not at all.
+- **It keeps its silence and its place.** What is copied begins where the stretch does, not at its
+  first clip, and an empty track between two others stays between them.
+- **The lines of its dials come along**, and beside the stretch each line goes as it did
+  (`src/song/lines.ts`).
+
+What is done to it is worked out in `src/song/stretch.ts`, from the same verbs as everything else.
 
 ## Room in the song
 
@@ -327,7 +421,7 @@ it.
   round the pointer, double-click for the whole song and again for where you were. Hold still
   and the song opens there ([Room in the song](#room-in-the-song)). The strip on
   its top edge is the loop: drag across it to loop a stretch, press the loop to turn it off or
-  on, drag its ends. `L` loops what is chosen, or the whole song, and again turns it off and on, and so does the loop beside Play, which is there once a song has a clip. Sections have a row above the bars once the song has one.
+  on, drag its ends. `L` loops what was just played, else what is chosen, or the whole song, and again turns it off and on, and so does the loop beside Play, which is there once something was played or is in the song. Sections have a row above the bars once the song has one.
 - **The corner** left of the ruler has the export once there are clips. What the
   hand would do differently now stands there too, only while it is so: a tool other than the
   hand, ripple, snapping turned off, a chosen grid. Press it and it is as before
@@ -393,8 +487,9 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   group stands between the two. The canvas does not show it: the cables run on as if it were not
   there. The first track's way to the speaker becomes the group's. Taken apart, its tracks stay in
   the effects it had; one that leaves it goes where the group goes, without them.
-- **An effect on a lane**: with the head of a lane chosen, what is added from the field (`Ctrl+K`, or up
-  in the ring) goes on that track, behind what is on it already. On a group it is for all in it.
+- **An effect on a lane**: with the head of a lane or a clip on it chosen, what is added from the field
+  (`Ctrl+K`, or up in the ring) goes on that track, behind what is on it already. On a group it is for
+  all in it.
 
 ## The song document and playback
 
@@ -407,9 +502,15 @@ The engine keeps the song beside the patch and plays it. `src/core/coreSong.ts` 
 edit as lines of that song and reads the engine's own changes back, so preview and export play
 the same song.
 
+**Play starts where you point** (`pointed.ts`). A press in a lane or on a clip puts the playhead
+there, and a stretch of time puts it at its start. A drag, or a press with `Shift`, `Ctrl` or `Alt`,
+leaves it alone. A song that plays is not thrown off by it: a quiet line shows where Stop will go
+back to. Pressed twice, an empty bar becomes a clip with the playhead at its start, and a clip is
+gone into ([Inside a clip](#inside-a-clip)).
+
 **Stop goes back to where you put the playhead.** `Space` and the transport's button make the
 same call: play from the playhead, and stop there again. So a phrase is tried again with two
-presses. To go on from somewhere else, press the ruler there, also while it plays. Without a loop
+presses. To jump while it plays, press the ruler there. Without a loop
 the song plays on past its last clip, so there is always room to play into. A loop is there only
 when the song has a `loop` location.
 
@@ -454,7 +555,9 @@ reported in the transport status and in the next `describe_arrangement` result.
 - Nudge is grid-aware (BC-21). Object and range selection are exclusive (BC-23), and
   range delete/split preserve material outside the range (BC-25).
 - Selection, cut, copy-drag, paste and repeat-paste remain atomic and clipboard-safe
-  (BC-14, BC-26–29). Delete does not unexpectedly replace the clipboard.
+  (BC-14, BC-26–29). Delete does not unexpectedly replace the clipboard. What is copied goes
+  right behind the original, again and again, until one points somewhere else: then it goes
+  there. What is cut comes back to its place first.
 
 ### A track's voice: `setTrackRef`, `addGraphNode`, `removeGraphNode`
 
@@ -495,7 +598,13 @@ window pointer-up commits, while pointer-cancel, blur, Escape, and that surface 
 restore the exact pre-gesture document. Arrangement teardown never aborts a note's
 gesture. Preview writes share one animation frame. The dominant axis freezes after the
 4 px threshold (scaled 1.75 for coarse pointers), copy-drag is **Alt** held during the drag
-and requires 12 px horizontally. Ctrl/Cmd during a drag inverts snap; it does not copy.
+and requires 12 px horizontally. Ctrl/Cmd during a drag inverts snap; it does not copy. The copy is
+what is chosen afterwards.
+
+**Below the last lane** a clip, or a copy of one, gets a track of its own, which rolls out under the hand
+before it lets go (`LanesToBe`). It sounds as it did: the track brings a copy of its instrument as it is
+set now, turned by what turns that one, and is heard where the track it comes from is, behind the same
+effects (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`). Clips of several tracks get one each.
 
 **At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
 timeline along for as long as it is held there: a clip, a note, a frame, a stretch of time,
@@ -531,7 +640,7 @@ arrangement renders a positioned `.arrangement-snap-indicator`; its visual hairl
 belongs to the CSS lane and is not part of this TypeScript round. This supersedes BC-06's
 former flat 25 px law.
 
-Empty-lane drag selects a snapped time range; Alt+drag is object marquee, Ctrl toggles
+A drag over empty lanes, or in the upper part of a clip, selects a snapped time range; Alt+drag is object marquee, Ctrl toggles
 objects in that marquee, and Shift extends. Section/marker chips write
 `selection.sectionIds`; Delete emits `removeLocation`. Double-clicking a chip's **label**
 opens its inline rename; double-clicking the **uncovered** sections row creates a marker;
@@ -556,7 +665,7 @@ everything, and a tool that is held shows in the ruler's corner and in the point
 
 | Key | Tool | On clips | On notes |
 |---|---|---|---|
-| `V` | Select | click selects, drag marquees / selects a time range | click selects, drag marquees |
+| `V` | Select | click selects, drag moves a clip or marks a stretch of time | click selects, drag marquees |
 | `B` | Draw | drag draws a clip (`createClip`) | drag draws a note (`drawNotes`); `Ctrl` with the hand does the same |
 | `X` | Erase | click deletes the clip under the pointer, drag deletes everything the stroke sweeps (`deleteClips`) | the same (`eraseNotes`) |
 | `K` | Knife | click splits the clip at the snapped pointer tick (`splitAt`) | click splits the note there (`splitNotes`) |
@@ -602,8 +711,9 @@ the playhead, the view stays with the music.
 
 The card of an instrument or of a sound wears the colour of its lane (`cardLanes.ts`), so the eye finds
 one from the other. A card that several tracks play wears none. Choose the card and its lane shows it
-and comes into sight; choose the lane, or a clip in it, and the card shows it. Clips, notes and tracks
-are chosen one kind at a time, so what Delete takes is what was chosen last.
+and comes into sight; choose the lane, or a clip in it, and the card shows it. One thing is chosen at a
+time, a card or something on the timeline, of one kind (`src/song/chosen.ts`): Delete, Duplicate and
+the keyboard mean what shows that it is chosen.
 
 ### Track headers, lanes and time
 
@@ -656,7 +766,8 @@ scale, the same height, the clip chosen. All of it can be turned round at any mo
   a glow, and its key goes down, from the timeline's one shared frame.
 - **The strip below** shows how hard each note was played. Draw over it to change it; with `Alt` a
   straight line from where you began.
-- **Playing.** Going in takes the playhead to the clip unless it is in it already. What is played
+- **Playing.** Going in takes the playhead to the clip unless it is in it already. In a clip too long
+  to be seen whole it stands where one pressed, and that is the part one sees. What is played
   while the song stands still goes into the clip one is inside of ([What you play
   is kept](#what-you-play-is-kept)).
 

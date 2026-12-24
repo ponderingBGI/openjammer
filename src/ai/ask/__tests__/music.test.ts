@@ -47,6 +47,17 @@ describe('music lines', () => {
         expect([loop, then]).toEqual([true, { play: true }]);
     });
 
+    it('gives the song its parts, and goes from one to another by name', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x8 kick\nsection 1 4 Verse\nsection 5 8 Last Chorus');
+        expect(print(song).filter((line) => line.startsWith('section'))).toEqual(['section 1 4 Verse', 'section 5 8 Last Chorus']);
+        const said = (lines: string) => plan(lines, song);
+        expect(said('go chorus now')).toMatchObject({ verbs: [], then: { go: 'chorus', now: true } });
+        expect(said('stay')).toMatchObject({ then: { stay: true } });
+        expect(said('go bridge')).toEqual({ refused: 'there is no section bridge; there are Verse, Last Chorus; make one with: section <first bar> <last bar> <Name>' });
+        // Named anew over what was there, the old one ends where the new begins.
+        expect(said('section 3 8 Bridge\nsection verse off')).toMatchObject({ verbs: expect.arrayContaining([expect.objectContaining({ kind: 'removeLocation' })]) });
+    });
+
     it('are read back as the lines that write the same notes', () => {
         const { song } = write('track beat -> drums\nnotes beat 1 x2 kick snare kick snare\nnotes beat 1 x4 hat:0.5!70 hat!50\ntrack lead -> bass\nnotes lead 3.2 E2:1.5 -:0.5 G2+B2:4\nloop 1 4');
         const lines = print(song, true);
@@ -90,6 +101,27 @@ describe('music lines', () => {
         expect(notesOf(write('clear beat 2 3', song).song).map(([tick]) => tick)).toEqual([0, 1920, 11520, 13440]);
         expect(write('clear beat', song).song.tracks[0]!.clips).toEqual([]);
         expect(write('del beat', song).song.tracks).toEqual([]);
+    });
+
+    it('set how loud a track is and its side, also of one the same edit makes', () => {
+        const { song } = write('set beat.gain -6 # softer\ntrack beat -> drums\nset beat.pan -0.35');
+        expect(song.tracks[0]).toMatchObject({ gainDb: -6, pan: -0.35 });
+        expect(print(song)).toEqual(['tempo 120', 'track beat -> drums', 'set beat.gain -6', 'set beat.pan -0.35']);
+        expect(write('unset beat.gain', song).song.tracks[0]!.gainDb).toBeUndefined();
+        expect(plan('set beat.gain 20', song)).toEqual({ refused: expect.stringContaining('-60 to 12 dB') });
+        expect(plan('set beat.pan left', song)).toEqual({ refused: expect.stringContaining('it is one number') });
+        const moved = write('automate beat.gain 1=-60 3=0', song).song;
+        expect(plan('set beat.gain -3', moved)).toEqual({ refused: expect.stringContaining('automate beat.gain off') });
+        expect(write('automate beat.gain off\nset beat.gain -3', moved).song.tracks[0]!.gainDb).toBe(-3);
+    });
+
+    it('leave the inputs of a node to the patch, though a track is called so', () => {
+        const { song } = write('track beat -> drums\nname beat amp');
+        const rest = (text: string, title?: string) => { const split = splitMusic(text, song, () => title); return 'refused' in split ? split : split.rest; };
+        expect(rest('set amp.gain 2', 'Amp')).toBe('set amp.gain 2');
+        expect(rest('node amp audio.gain\nset amp.gain 2')).toBe('node amp audio.gain\nset amp.gain 2');
+        expect(rest('set beat.cutoff 2')).toBe('set beat.cutoff 2');
+        expect(rest('set amp.gain 2')).toBe('');
     });
 
     it('give a track another name when its own is taken, and go on under the one said', () => {
@@ -269,6 +301,34 @@ describe('chosen on the timeline', () => {
         const loose = write('track lead -> piano\nnotes lead 1.1.04 C4:0.5 -:0.49 E4').song;
         const all = { clipIds: [loose.tracks[0]!.clips[0]!.id!] };
         expect(notesOf(change('chosen snap 1/2', all, loose)).map(([tick]) => tick)).toEqual([0, 960]);
+    });
+
+    it('straight notes swing, each ending where the next begins', () => {
+        const straight = write('track lead -> piano\nnotes lead 1 C4:0.5 D4 E4 F4 G4:0.25 A4 B4 C5').song;
+        const swing = (line: string) => notesOf(change(line, { noteIds: [] }, straight)).map(([tick, long]) => [tick, long]);
+        expect(swing('bars 1 1 swing 60')).toEqual([[0, 576], [576, 384], [960, 576], [1536, 384], [1920, 288], [2208, 288], [2496, 192], [2688, 192]]);
+        expect(swing('bars 1 1 lead swing 75% 1/4').slice(4)).toEqual([[1920, 360], [2280, 120], [2400, 360], [2760, 120]]);
+        // Another swing for what swings already.
+        const swung = change('bars 1 1 swing 62', { noteIds: [] }, straight);
+        expect(notesOf(change('bars 1 1 snap 1/2 swing 55', { noteIds: [] }, swung)).slice(0, 4)).toEqual(notesOf(change('bars 1 1 swing 55', { noteIds: [] }, straight)).slice(0, 4));
+        for (const line of ['chosen swing', 'chosen swing 50', 'chosen swing 90', 'chosen swing 60 0', 'chosen loose', 'chosen loose 0', 'chosen loose 200']) expect(typeof parseMusic(line), line).toBe('string');
+    });
+
+    it('a loose hand plays near the beat, not all as hard, and no key into itself', () => {
+        const even = write('track lead -> piano\nnotes lead 1 x4 C4:0.5 C4 E4 C4').song;
+        const played = notesOf(change('bars 1 4 loose 10', { noteIds: [] }, even));
+        // 10 ms at 120 beats a minute are 19 ticks.
+        const off = played.map(([tick], at) => Number(tick) - at * 480);
+        expect(Math.max(...off.map(Math.abs))).toBeLessThanOrEqual(19);
+        expect(new Set(off).size).toBeGreaterThan(6);
+        expect(off[0]).toBeGreaterThanOrEqual(0);
+        expect(new Set(played.map(([, , , hard]) => hard)).size).toBeGreaterThan(4);
+        for (const [at, [tick, long, key]] of played.entries()) {
+            const again = played.slice(at + 1).find(([, , other]) => other === key);
+            if (again) expect(Number(tick) + Number(long)).toBeLessThanOrEqual(Number(again[0]));
+        }
+        // The same words give the same notes.
+        expect(notesOf(change('bars 1 4 loose 10', { noteIds: [] }, even))).toEqual(played);
     });
 
     it('is told in words, and refused when there is nothing to do it to', () => {

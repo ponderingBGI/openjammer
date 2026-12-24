@@ -18,7 +18,14 @@ export type ToPictures = ArrayBuffer | { patch: string; own: string; rate: numbe
 export type FromPictures = ArrayBuffer | { lost: true } | { told: string[] };
 
 /** What the pictures' engine needs not hear: it changes neither the patch, nor a kind. */
-const ELSE = /^(layout|song|record|takes|transport|news|time|told|note|watch|pixels|missing|kinds|parts|leave|patch$|own$|log$|check$)/;
+const ELSE = /^(layout|song|record|takes|made|transport|news|time|past|told|note|watch|pixels|missing|kinds|parts|leave|patch$|own$|log$|check$)/;
+
+/**
+ * Bytes a block's sound waits for at most, when a blob is given while the page
+ * sounds. They are only copied, not checked, so a grand piano of 17 MB is there
+ * in a tenth of a second.
+ */
+const PIECE = 512 * 1024;
 
 /** The parts of a `MessagePort` used here. */
 interface Port {
@@ -39,6 +46,11 @@ export class PictureLink implements Engine {
     private look = 2;
     /** Bytes only pictures are made of, for a worker that is on its way. */
     private kept: { hash: string; bytes: Uint8Array }[] = [];
+    /** Blobs the engine is being given, the first one a piece after each block. */
+    private coming: { hash: string; bytes: Uint8Array; at: number }[] = [];
+    /** Sounds the song is being given, the same way; what came of one is played. */
+    private heard: { hash: string; sound: DecodedSound; at: number }[] = [];
+    private sounding = false;
     /** An edit is half made (`hold`): the patch is not what plays, so the worker is given none before it is whole. */
     private holds = false;
     /** What waits for that. */
@@ -52,6 +64,8 @@ export class PictureLink implements Engine {
     }
 
     say(text: string): string {
+        // A note that is played waits for no piece: it would start nothing, and be lost.
+        if (this.coming.length && text.startsWith('note ')) while (this.coming.length) this.feed();
         const answer = this.engine.say(text);
         if (!ELSE.test(text) && answer.endsWith('ok')) {
             this.look = 2;
@@ -66,16 +80,63 @@ export class PictureLink implements Engine {
         return answer;
     }
 
-    /** Bytes only pictures are made of go on to the worker, not into this engine: checking them takes long. */
+    /** Whether blocks of sound run: a blob then comes in pieces between them, and else at once. */
+    sounds(running: boolean): void {
+        this.sounding = running;
+        while (!running && this.coming.length) this.feed();
+        while (!running && this.heard.length) this.feedSound();
+    }
+
+    /**
+     * Bytes only pictures are made of go on to the worker, not into this
+     * engine. To copy megabytes takes longer than a block lasts, so while the
+     * page sounds the engine is given them in pieces: `ok` then says that they
+     * are on their way.
+     */
     give(hash: string, bytes: Uint8Array): string {
-        if (this.engine.say(`leave ${hash}`) !== 'ok') return this.engine.give(hash, bytes);
+        if (this.engine.say(`leave ${hash}`) !== 'ok') {
+            if (!this.sounding || bytes.length <= PIECE) return this.engine.give(hash, bytes);
+            if (this.coming.some((blob) => blob.hash === hash)) return 'ok';
+            // The engine is told of it now, so it never says that it is missing.
+            const said = this.engine.givePiece(hash, bytes.length, 0, bytes.subarray(0, PIECE));
+            if (said === 'ok') this.coming.push({ hash, bytes, at: PIECE });
+            return said;
+        }
         if (this.port) this.port.postMessage({ hash, bytes }, [bytes.buffer as ArrayBuffer]);
         else this.kept.push({ hash, bytes });
         return 'ok';
     }
 
+    /** One more piece of the blob that is coming. */
+    private feed(): void {
+        const blob = this.coming[0]!;
+        const said = this.engine.givePiece(blob.hash, blob.bytes.length, blob.at, blob.bytes.subarray(blob.at, blob.at + PIECE));
+        blob.at += PIECE;
+        if (said !== 'ok') this.told([`problem ${said.replace(/^why |\nrefused$/g, '')}`]);
+        if (said !== 'ok' || blob.at >= blob.bytes.length) this.coming.shift();
+    }
+
+    takeSound(node: string, number: number): string {
+        return this.engine.takeSound(node, number);
+    }
+
+    /** A sound of the song goes in as a blob does: in pieces while the page sounds, and `ok` says that it is on its way. */
     giveSound(hash: string, sound: DecodedSound): string {
-        return this.engine.giveSound(hash, sound);
+        if (!this.sounding || sound.samples.byteLength <= PIECE) return this.engine.giveSound(hash, sound);
+        const said = this.engine.giveSound(hash, sound, 0, PIECE);
+        if (said === 'ok') this.heard.push({ hash, sound, at: PIECE });
+        return said;
+    }
+
+    /**
+     * One more piece of the sound that is coming. Refused, the song let go of
+     * it meanwhile: it asks again once it plays it (`missing sound:`).
+     */
+    private feedSound(): void {
+        const { hash, sound, at } = this.heard[0]!;
+        const said = this.engine.giveSound(hash, sound, at, PIECE);
+        this.heard[0]!.at += PIECE;
+        if (said !== 'ok' || at + PIECE >= sound.samples.byteLength) this.heard.shift();
     }
 
     pixels(): Uint8Array {
@@ -104,6 +165,9 @@ export class PictureLink implements Engine {
 
     /** After each block of sound. */
     ran(): void {
+        // One piece a block, of either.
+        if (this.coming.length) this.feed();
+        else if (this.heard.length) this.feedSound();
         if (this.look && !--this.look && !this.asked && this.engine.say('parts') === 'ok') {
             this.asked = true;
             this.start();

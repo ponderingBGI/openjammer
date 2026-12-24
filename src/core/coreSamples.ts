@@ -18,6 +18,9 @@ import { refreshMissing, setSending } from './coreLiveStore';
 import { BLOB_DRAG_TYPE, isBlobConstant } from './nodeKeys';
 import { wavRoot } from './coreSampler';
 import { asStill } from './coreStills';
+import { fromBase64 } from './base64';
+import { isComing } from './keptDrag';
+import { heldSounds } from '../utils/droppedFiles';
 
 /** Where a load stands, for the face. */
 export type SampleLoad =
@@ -75,26 +78,33 @@ export function readWav(bytes: Uint8Array): Wav | string {
     return 'a WAV with no sound in it';
 }
 
+/** The head of a WAV file of `length` bytes of 32-bit floats: the one `oj` writes (`oj_render::wav::bytes`). */
+export function wavHead(length: number, channels: number, rate: number): Uint8Array {
+    const head = new Uint8Array(44);
+    const view = new DataView(head.buffer);
+    const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    text(0, 'RIFF');
+    view.setUint32(4, 36 + length, true);
+    text(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 3, true);
+    view.setUint16(22, channels, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * channels * 4, true);
+    view.setUint16(32, channels * 4, true);
+    view.setUint16(34, 32, true);
+    text(36, 'data');
+    view.setUint32(40, length, true);
+    return head;
+}
+
 /** A 32-bit float WAV of some channels. */
 export function writeWav(channels: readonly Float32Array[], rate: number): Uint8Array {
     const frames = channels[0]?.length ?? 0;
     const count = channels.length;
     const bytes = new Uint8Array(44 + frames * count * 4);
+    bytes.set(wavHead(frames * count * 4, count, rate));
     const view = new DataView(bytes.buffer);
-    const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-    text(0, 'RIFF');
-    view.setUint32(4, 36 + frames * count * 4, true);
-    text(8, 'WAVE');
-    text(12, 'fmt ');
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 3, true);
-    view.setUint16(22, count, true);
-    view.setUint32(24, rate, true);
-    view.setUint32(28, rate * count * 4, true);
-    view.setUint16(32, count * 4, true);
-    view.setUint16(34, 32, true);
-    text(36, 'data');
-    view.setUint32(40, frames * count * 4, true);
     for (let frame = 0; frame < frames; frame++) {
         for (let c = 0; c < count; c++) view.setFloat32(44 + (frame * count + c) * 4, channels[c]![frame]!, true);
     }
@@ -107,7 +117,7 @@ export interface Shape {
     seconds: number;
 }
 
-export function shapeOf(wav: Wav, bars = 64): Shape {
+export function shapeOf(wav: Pick<Wav, 'frames' | 'rate' | 'at'>, bars = 64): Shape {
     const peaks: number[] = [];
     const per = Math.max(1, Math.floor(wav.frames / bars));
     for (let bar = 0; bar < bars; bar++) {
@@ -127,7 +137,8 @@ export const SOUND_FILE = /\.(wav|mp3|flac|og[ga]|opus|m4a|aac|aiff?|caf)$/i;
 /** Whether a file is a sound, by what the browser says of it or its ending: notes are none. */
 export const isSoundFile = (file: File): boolean => /^(audio|video)\/(?!(x-)?midi?$)/.test(file.type) || SOUND_FILE.test(file.name);
 
-export type SoundLetGo = { constant: string } | { file: File };
+/** A row of the project's sounds, or a file that is read once it is wanted: one of the person's folders lies there until then. */
+export type SoundLetGo = { constant: string } | { name: string; file: () => Promise<File> };
 
 /**
  * The sound a drag let go on a card that plays one: a row of the library, or a
@@ -136,9 +147,9 @@ export type SoundLetGo = { constant: string } | { file: File };
  */
 export function soundLetGo(data: DataTransfer): SoundLetGo | null {
     const constant = data.getData(BLOB_DRAG_TYPE);
-    if (constant && isBlobConstant(constant)) return { constant };
-    const [file, ...others] = data.files;
-    return file && !others.length && isSoundFile(file) ? { file } : null;
+    if (constant && (isBlobConstant(constant) || isComing(constant))) return { constant };
+    const [first, ...more] = [...heldSounds(data), ...Array.from(data.files).filter(isSoundFile).map((file) => ({ name: file.name, file: async () => file }))];
+    return first && !more.length && data.files.length < 2 ? first : null;
 }
 
 /** The same for a file picker. */
@@ -152,7 +163,7 @@ export async function fetchBlob(session: CoreSession, hash: string, kept = false
     const answer = await session.request(`fetch ${hash}${kept ? ' kept' : ''}`);
     if (!answer.ok) return null;
     const pieces = answer.lines.filter((l) => l.head === 'blob').map((l) => l.rest.split(' ')[3] ?? '');
-    const parts = pieces.map((piece) => Uint8Array.from(atob(piece), (c) => c.charCodeAt(0)));
+    const parts = pieces.map(fromBase64);
     const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let at = 0;
     for (const part of parts) {
@@ -160,6 +171,22 @@ export async function fetchBlob(session: CoreSession, hash: string, kept = false
         at += part.length;
     }
     return bytes;
+}
+
+/** From here a file is read at a low rate for its picture, which keeps the memory it takes small. */
+const SONG_SIZE = 1024 ** 2;
+
+let last: Promise<unknown> = Promise.resolve();
+/** The shape of any sound file the browser reads: one after the other, since each takes a while, and null when nobody wants it any more. The browser decodes it on a thread of its own. */
+export function drawSound(read: () => Promise<ArrayBuffer>, long: boolean, wanted: () => boolean = () => true): Promise<Shape | null> {
+    const turn = last.then(async () => {
+        if (!wanted()) return null;
+        const buffer = await new OfflineAudioContext(1, 1, long ? 8000 : 48_000).decodeAudioData(await read());
+        const first = buffer.getChannelData(0);
+        return shapeOf({ frames: buffer.length, rate: buffer.sampleRate, at: (frame) => first[frame]! });
+    });
+    last = turn.catch(() => null);
+    return turn;
 }
 
 /** What a page knows of a sample from its bytes: its shape, and the root note its `smpl` chunk names. */
@@ -180,7 +207,9 @@ export function sampleInfoOf(session: CoreSession, hash: string, read: typeof fe
                 return null;
             }
             const wav = readWav(bytes);
-            return typeof wav === 'string' ? null : { shape: shapeOf(wav), root: wavRoot(bytes) };
+            if (typeof wav !== 'string') return { shape: shapeOf(wav), root: wavRoot(bytes) };
+            // A song is kept as its file was made.
+            return drawSound(async () => bytes.slice().buffer, bytes.length > SONG_SIZE).then((shape) => shape && { shape, root: null }, () => null);
         });
         infos.set(hash, found);
     }

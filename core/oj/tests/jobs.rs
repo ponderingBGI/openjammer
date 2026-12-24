@@ -2390,7 +2390,9 @@ fn a_press_above_a_chain_runs_each_job_once_in_order_and_lets_go_below_a_job_tha
         &patch,
         &["set words.a \"boat\"", "set b.take 2", "make words"],
     );
-    assert!(said.contains("making a kept"), "{said}");
+    // "done" when `a` had its kept answer before the press came.
+    let a_kept = said.contains("making a kept") || said.contains("making a done");
+    assert!(a_kept, "{said}");
     assert!(said.contains("making b started"), "{said}");
     until("b's take 2", || takes("b") == 3);
     assert_eq!(takes("a"), 2);
@@ -4388,7 +4390,12 @@ fn the_last_checkpoint_survives_a_result_that_cannot_be_kept() {
 }
 
 fn step_news(patch: &str, commands: &[&str], last: &str) -> String {
-    let (said, got) = say_within(patch, commands, last, 12);
+    let (mut said, mut got) = say_within(patch, commands, last, 12);
+    // On a busy machine the worker of the press before may not have ended yet:
+    // the engine says so, and a person presses again.
+    if !got && said.contains("press again in a moment") {
+        (said, got) = say_within(patch, &["make gen"], last, 12);
+    }
     assert!(got, "waiting for {last} after {commands:?}: {said}");
     said
 }

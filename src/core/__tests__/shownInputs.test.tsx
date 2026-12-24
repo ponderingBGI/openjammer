@@ -17,7 +17,7 @@ import { CoreValueHub } from '../coreValues';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import { hiddenInputCount, inputShown } from '../shownInputs';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const frames: Array<() => void> = [];
@@ -100,7 +100,7 @@ describe('the rule', () => {
         expect(inputShown('audio.looper', 'press')).toBe(true);
         expect(inputShown('audio.looper', 'mute3')).toBe(false);
         expect(inputShown('audio.lowpass', 'cutoff')).toBe(true);
-        expect(hiddenInputCount('audio.looper')).toBe(17);
+        expect(hiddenInputCount('audio.looper')).toBe(30);
         expect(hiddenInputCount('audio.lowpass')).toBe(0);
     });
 

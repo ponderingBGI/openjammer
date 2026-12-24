@@ -1,7 +1,11 @@
 import { announce } from '../../a11y/announce';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
+import { chosenInSong } from '../../song/chosen';
 import { chosenClips, stepBehind } from '../../song/editingActions';
-import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether } from '../../song/ops';
+import { emptySong } from '../../song/emptySong';
+import { shownNotes } from '../../song/playInk';
+import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, loosenNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes } from '../../song/ops';
+import { SHUFFLE, swingIn } from '../../song/feel';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
@@ -204,17 +208,87 @@ export function quantizeChosenNotes(): void {
     if (verbs.length) useArrangementStore.getState().apply(verbs);
 }
 
-/** Every note of the chosen clips so; what several of them play is moved once. */
-export function quantizeChosenClips(): void {
+/** Do something to every note of the chosen clips, in one step; what several of them play is changed once. */
+function editClips(clips: ArrangementClip[], edit: (arrangement: Arrangement, noteIds: string[], clip: ArrangementClip) => OpResult): void {
     const { arrangement, apply } = useArrangementStore.getState();
     if (!arrangement) return;
-    const played = new Map(chosenClips().map((clip) => [clip.sourceId, clip]));
-    const verbs = [...played.values()].flatMap((clip) => {
+    const played = new Map(clips.map((clip) => [clip.sourceId, clip]));
+    const edits = [...played.values()].map((clip) => {
         const source = arrangement.sources?.[clip.sourceId];
-        const noteIds = source?.kind === 'midi' ? source.notes.flatMap((note) => note.id ?? []) : [];
-        return quantizedNotes({ arrangement, noteIds, ...gridOf(arrangement, clip) }).verbs;
+        return edit(arrangement, source?.kind === 'midi' ? source.notes.flatMap((note) => note.id ?? []) : [], clip);
     });
+    // One that cannot come along holds the others back: half a song in another key is no song.
+    const verbs = edits.some(({ rejected }) => rejected) ? [] : edits.flatMap((done) => done.verbs);
     if (verbs.length) apply(verbs);
+}
+
+/** What the clips that are meant play: the chosen ones, else the one a person is inside of, else all of the song. */
+function clipsInHand() {
+    const { arrangement } = useArrangementStore.getState();
+    const chosen = chosenInSong();
+    const ids = chosen && new Set('clipIds' in chosen ? chosen.clipIds : []);
+    return (arrangement?.tracks ?? []).flatMap((track) => track.clips.flatMap((clip) =>
+        (!ids || ids.has(clip.id!) ? [{ track, clip, source: arrangement!.sources?.[clip.sourceId] }] : [])));
+}
+
+export const notesToQuantize = (): ArrangementClip[] => clipsInHand().flatMap(({ clip, source }) => (source?.kind === 'midi' ? [clip] : []));
+export const quantizeClips = (): void => editClips(notesToQuantize(), (arrangement, noteIds, clip) => quantizedNotes({ arrangement, noteIds, ...gridOf(arrangement, clip) }));
+
+/** Every second eighth late, or sixteenth: of the chosen notes, else of all that is meant, which swing together. */
+export function swingTunes(): void {
+    const hand = notesInHand();
+    const chosen = hand && hand.noteIds.length > 0 ? new Set(hand.noteIds) : null;
+    const { arrangement } = useArrangementStore.getState();
+    const clips = chosen ? [hand!.clip] : notesToQuantize();
+    if (!arrangement) return;
+    const places = clips.flatMap((clip) => {
+        const source = arrangement.sources?.[clip.sourceId];
+        const { shift } = gridOf(arrangement, clip);
+        return source?.kind === 'midi' ? source.notes.flatMap(({ id, tick }) => (!chosen || chosen.has(id!) ? [tick + shift] : [])) : [];
+    });
+    const { step, late } = swingIn(places, timebase(arrangement).ticksPerBeat);
+    // Asked twice, it is the same swing.
+    if (!late) editClips(clips, (song, noteIds, clip) => swingNotes(song, chosen ? [...chosen] : noteIds, { step, share: SHUFFLE, position: gridOf(song, clip).shift }));
+}
+
+/** How far beside the beat a hand is, in milliseconds, and how much softer or harder. */
+const LOOSE = { ms: 15, hard: 12 };
+
+/** The chosen notes, else all that is meant, as a hand plays them. Asked again, looser. */
+export function loosenTunes(): void {
+    const hand = notesInHand();
+    const chosen = hand && hand.noteIds.length > 0 ? hand.noteIds : null;
+    editClips(chosen ? [hand!.clip] : notesToQuantize(), (song, noteIds, clip) => {
+        const { tempoBpm, ppq } = timebase(song);
+        return loosenNotes(song, chosen ?? noteIds, { position: gridOf(song, clip).shift, from: clip.startTick, ticks: (LOOSE.ms * tempoBpm * ppq) / 60_000, hard: LOOSE.hard });
+    });
+}
+
+/**
+ * What another key is meant for. Never drums: another key of a kit is another drum. A whole song only
+ * when it is all notes, for a recording would stay behind in the old key.
+ */
+export function tunesInHand(): ArrangementClip[] {
+    const { arrangement } = useArrangementStore.getState();
+    const clips = clipsInHand();
+    if (!chosenInSong() && clips.some(({ source }) => source?.kind !== 'midi')) return [];
+    return clips.flatMap(({ track, clip, source }) => (source?.kind === 'midi' && !playsDrums(arrangement!, track, source.notes) ? [clip] : []));
+}
+
+/** The same of what was just played and is not a clip yet. */
+export const tunesJustPlayed = (): boolean => {
+    const { arrangement } = useArrangementStore.getState();
+    const song = arrangement ?? emptySong();
+    return shownNotes().some(({ name, notes }) => !playsDrums(song, { ref: '', name, clips: [] }, notes));
+};
+
+export const transposeTunes = (semitones: number): void => editClips(tunesInHand(), (arrangement, noteIds) => transposeNotes(arrangement, noteIds, semitones));
+
+export function transposeChosenNotes(semitones: number): void {
+    const hand = notesInHand();
+    if (!hand) return;
+    const { verbs } = transposeNotes(hand.arrangement, hand.noteIds, semitones);
+    if (verbs.length) useArrangementStore.getState().apply(verbs);
 }
 
 type PianoRollAuditionToken = number;

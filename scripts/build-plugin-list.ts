@@ -8,12 +8,20 @@
  * The app carries the list, with the SHA-256 of every file in it, so it asks
  * nobody while a person types, and a file that is not the listed one is never
  * unpacked. Only what can be installed as it lies is listed: an archive on
- * GitHub's releases with a CLAP, VST3 or Audio Unit in it, no installer. A file
+ * GitHub's releases with a CLAP, VST3 or Audio Unit in it, or for Linux a
+ * Debian package, which is unpacked as one and never run. No installer. A file
  * its maker took away or replaced since the registry saw it is left out, and the
  * next best of the plugin is taken.
+ *
+ * What a download gives under other names than its own (a pack, a synthesizer
+ * with its effects) no registry says: `src-tauri/plugins/names.json` has it by
+ * the plugin's id, each name with the maker it says, as `oj plugins scan` found
+ * them on Linux.
  */
 
 import { join } from 'node:path';
+
+import names from '../src-tauri/plugins/names.json';
 
 const REGISTRY = 'https://open-audio-stack.github.io/open-audio-stack-registry/plugins/index.json';
 const OUT = join(import.meta.dirname, '..', 'src-tauri', 'plugins', 'list.json');
@@ -25,6 +33,7 @@ const PROCESSORS: Readonly<Record<string, string>> = { x64: 'x86_64', arm64: 'aa
 const FORMATS = ['clap', 'vst3', 'component'];
 /** What the app unpacks (`core_engine/fetch_plugin.rs`). */
 const ARCHIVE = /\.(zip|tar\.gz|tgz|tar\.xz)$/i;
+const PACKAGE = /\.deb$/i;
 const RELEASE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/download\/[^?#]+$/;
 /** Files that are what the registry says and give no plugin, by SHA-256. All are for Linux. */
 const USELESS: ReadonlySet<string> = new Set([
@@ -40,7 +49,26 @@ const USELESS: ReadonlySet<string> = new Set([
     // Made against libraries that few computers have and that are not in it: Intel's IPP, yaml-cpp.
     '70bcc4a7c4d66c156ce4521d0b43976088711461ebe14c88f8184e74db1740d0', // Key Detect 0.0.1
     '5725b1818b1e935fb814475bc2f2e57561e0db235f3da9924c416954445853ae', // osccontrol-light
+    // Made for a Linux newer than the most have (glibc 2.43), and against a library that is not in it.
+    '59b7915a91b896e71b151b94a134424de2dc24005315b2257b8bc83138c15be7', // MidiMonitor
+    '39709ecbea8e8e3cc049cc0cc96c208429f8c40a5feb22996d9c4dd0443573ce', // SpectMorph 1.0.0 beta 3
+    // Crashes while it is loaded.
+    '4f304e5ac4275ecfbcc625acfd8dc7a0f6a5ae3553389ecd5af00d27da34b540', // TetraOP 1.0.3
+    // End by an error of their own as soon as sound goes through them.
+    'c3e8a233f9d74f523741fe28cd6a592df69517ce0845ad56a6077678322f13b1', // Live Sampler 0.0.6
+    '01fe42b0a3bdc979ee5fd1ca50c8f8162679e6da0613d0809c38fdd4783137f0', // Beatrec 0.2.1
+    // The same versions in another build, not tried by themselves.
+    '9d17a3791a009daea7a5e753c0394f0587c9c03a2ba1216a1c9e18acf47bfda8', // Live Sampler 0.0.6 with another window
+    'ad7383651a2f1b867aebf44553400e40532ddb1705ba853e42158da364d98303', // Beatrec 0.2.1 as VST3
 ]);
+/**
+ * The folder with a plugin's sounds in its Debian package's `usr/share`, which
+ * the plugin finds in `~/.local/share` too. Its archive lacks them.
+ */
+const SOUNDS: Readonly<Record<string, string>> = {
+    'surge-synthesizer/ob-xf': 'Surge Synth Team/OB-Xf',
+    'surge-synthesizer/surge': 'surge-xt',
+};
 /** How many files are asked about at once. */
 const AT_ONCE = 24;
 /** No plugin to have while the music waits. */
@@ -60,14 +88,15 @@ interface RegistryPlugin {
     versions: Record<string, { name: string; author: string; type: string; tags?: string[]; files: RegistryFile[] }>;
 }
 
-/** The files for one system and processor: those with the best format in them first, and of those the smallest. */
-function filesFor(files: readonly RegistryFile[], system: string, processor: string): RegistryFile[] {
+/** The files for one system and processor: those with the best format in them first, of those the archives (or else `packages`), and of those the smallest. */
+function filesFor(files: readonly RegistryFile[], system: string, processor: string, packages: boolean): RegistryFile[] {
     const formats = FORMATS.filter((format) => format !== 'component' || system === 'mac');
     const best = ({ contains }: RegistryFile) => formats.findIndex((format) => contains.includes(format));
+    const worse = ({ url }: RegistryFile) => Number(PACKAGE.test(url) !== packages);
     return files
-        .filter((file) => file.type === 'archive' && file.systems.some(({ type }) => type === system) && file.architectures.includes(processor)
-            && best(file) >= 0 && ARCHIVE.test(file.url) && RELEASE.test(file.url) && /^[0-9a-f]{64}$/.test(file.sha256) && file.size > 0 && file.size <= MOST)
-        .sort((a, b) => best(a) - best(b) || a.size - b.size);
+        .filter((file) => file.systems.some(({ type }) => type === system) && file.architectures.includes(processor)
+            && best(file) >= 0 && (file.type === 'archive' && ARCHIVE.test(file.url) || PACKAGE.test(file.url)) && RELEASE.test(file.url) && /^[0-9a-f]{64}$/.test(file.sha256) && file.size > 0 && file.size <= MOST)
+        .sort((a, b) => best(a) - best(b) || worse(a) - worse(b) || a.size - b.size);
 }
 
 const asked = new Map<string, Promise<boolean>>();
@@ -91,15 +120,16 @@ const answer = await fetch(REGISTRY);
 if (!answer.ok) throw new Error(`${REGISTRY}: ${answer.status}`);
 const registry = await answer.json() as Record<string, RegistryPlugin>;
 const left: string[] = [];
+const gives: Readonly<Record<string, string[][]>> = names;
 
 async function line([id, plugin]: [string, RegistryPlugin]) {
     const { name, author, type, tags = [], files } = plugin.versions[plugin.version]!;
-    const get: Record<string, { url: string; sha256: string; size: number }> = {};
+    const get: Record<string, { url: string; sha256: string; size: number; share?: string }> = {};
     for (const [system, os] of Object.entries(SYSTEMS)) {
         for (const [processor, arch] of Object.entries(PROCESSORS)) {
-            for (const file of filesFor(files, system, processor)) {
+            for (const file of filesFor(files, system, processor, id in SOUNDS)) {
                 if (await isThere(file)) {
-                    get[`${os}-${arch}`] = { url: file.url, sha256: file.sha256, size: file.size };
+                    get[`${os}-${arch}`] = { url: file.url, sha256: file.sha256, size: file.size, ...(PACKAGE.test(file.url) && id in SOUNDS && { share: SOUNDS[id] }) };
                     break;
                 }
                 left.push(file.url);
@@ -108,7 +138,7 @@ async function line([id, plugin]: [string, RegistryPlugin]) {
     }
     if (!Object.keys(get).length) return [];
     const words = [...new Set([type, ...tags].map((word) => word.toLowerCase()))].filter((word) => word !== name.toLowerCase()).sort();
-    return [{ id, name: name.trim(), by: author.trim(), words, get }];
+    return [{ id, name: name.trim(), by: author.trim(), words, ...(gives[id] && { gives: gives[id] }), get }];
 }
 
 const waiting = Object.entries(registry);

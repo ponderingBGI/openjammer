@@ -1,0 +1,42 @@
+{
+  "id": "note.sing",
+  "dir": "core/kinds/note.sing",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 0.01,
+      "min": 0.0005,
+      "max": 0.5
+    },
+    {
+      "name": "transpose",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -48,
+      "max": 48,
+      "unit": "semitones",
+      "step": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "patterns"
+}

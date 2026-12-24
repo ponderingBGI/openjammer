@@ -97,3 +97,20 @@
     outline: 1.5px solid var(--timeline-selection);
     outline-offset: -2px;
 }
+
+/* A lane that is there as soon as the clip is let go: it unrolls from its head. */
+.arrangement-lane-to-be {
+    position: absolute;
+    right: 0;
+    left: 0;
+    box-sizing: border-box;
+    border-left: 3px solid var(--track-tint);
+    border-bottom: 1px solid var(--border-subtle);
+    background:
+        linear-gradient(color-mix(in oklab, var(--track-tint) 18%, transparent) 0 0) 0 0 / var(--arrangement-header-width, 148px) 100% no-repeat,
+        color-mix(in oklab, var(--track-tint) 6%, var(--bg-node));
+    animation: arrangement-lane-to-be var(--motion-spring);
+    pointer-events: none;
+}
+@keyframes arrangement-lane-to-be { from { clip-path: inset(0 100% 100% 0); } to { clip-path: inset(0); } }
+@media (prefers-reduced-motion: reduce) { .arrangement-lane-to-be { animation: none; } }

@@ -2,8 +2,10 @@ import {
     useEffect,
     useId,
     useImperativeHandle,
+    useLayoutEffect,
     useRef,
     useState,
+    type CSSProperties,
     type HTMLAttributes,
     type PointerEvent as ReactPointerEvent,
     type RefObject,
@@ -47,8 +49,26 @@ export interface TransportTempo {
     /** No song, no tempo. Dimmed and inert, with a reason instead of a shrug. */
     disabled?: boolean;
     disabledReason?: string;
-    /** Opens the number to be typed, as a double click does. */
+    /** Opens the number to be typed, as a click does. */
     openRef?: RefObject<(() => void) | null>;
+    /** What else can set the tempo: a session of programs, a drum machine. Named beside the number while it is typed. */
+    inTime?: readonly TransportInTime[];
+    /** One of those leads: the number is its, and is only shown here. */
+    led?: boolean;
+}
+
+/** One thing outside the app to play in time with. */
+export interface TransportInTime {
+    name: string;
+    words: HintEntry;
+    on: boolean;
+    /** How many programs are there, where that is known. */
+    others?: number;
+    /** Whether the tempo comes from it, or goes to it; both ways without. */
+    way?: 'from' | 'to';
+    /** It is on, and not there yet. */
+    waits?: boolean;
+    onToggle: () => void;
 }
 
 /** Loop toggle. Omit to hide. */
@@ -133,13 +153,57 @@ const ClickGlyph = () => (
     </svg>
 );
 
+/** Which way the tempo goes between the number and the name beside it. */
+const WayGlyph = ({ way }: { way: 'from' | 'to' }) => (
+    <svg viewBox="0 0 12 10" width="11" height="9" aria-hidden="true" focusable="false">
+        <path d={way === 'from' ? 'M11 5H1.6M5 1.4 1.4 5 5 8.6' : 'M1 5h9.4M7 1.4 10.6 5 7 8.6'} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+);
+
 /** How long a press must hold before it opens the count-in popover. */
 const LONG_PRESS_MS = 450;
 
 /** Tempo drag: 3px of travel per BPM (the handoff's feel). */
 const PX_PER_BPM = 3;
 
-function TempoZone({ tempo, words }: { tempo: TransportTempo; words: HintEntry }) {
+/** How long a name that was pressed is seen lit before the pill closes. */
+const LIT_MS = 420;
+
+const hundredths = (bpm: number) => Math.round(bpm * 100) / 100;
+
+/**
+ * The names beside the number: the pill grows to the right for them, and what
+ * is under the hand stays where it is. `onRoom` says how much it grows.
+ */
+function InTimeZone({ all, open, onRoom, onPick }: { all: readonly TransportInTime[]; open: boolean; onRoom: (px: number) => void; onPick: () => void }) {
+    const row = useRef<HTMLSpanElement>(null);
+    const names = all.map((one) => one.name).join('\n');
+    useLayoutEffect(() => {
+        onRoom(open ? Math.ceil(row.current?.getBoundingClientRect().width ?? 0) : 0);
+        return () => onRoom(0);
+    }, [open, names, onRoom]);
+    return (
+        <span className="oj-transport__in-time" inert={!open}>
+            <span ref={row} className="oj-transport__in-time-row" role="group" aria-label="Play in time with">
+                {all.map((one) => (
+                    <Hint key={one.name} {...one.words}><button
+                        type="button"
+                        className={`oj-transport__in-time-name${one.on ? ' is-on' : ''}${one.waits ? ' is-waiting' : ''}`}
+                        aria-pressed={one.on}
+                        // The number keeps the keyboard, so that pressing here is not leaving it.
+                        onPointerDown={(e) => e.preventDefault()}
+                        onClick={() => { one.onToggle(); onPick(); }}
+                    >
+                        {one.way && <WayGlyph way={one.way} />}
+                        <span>{one.name}</span>
+                    </button></Hint>
+                ))}
+            </span>
+        </span>
+    );
+}
+
+function TempoZone({ tempo, words, onRoom }: { tempo: TransportTempo; words: HintEntry; onRoom: (px: number) => void }) {
     const min = tempo.min ?? 20;
     const max = tempo.max ?? 300;
     const [editing, setEditing] = useState(false);
@@ -148,8 +212,16 @@ function TempoZone({ tempo, words }: { tempo: TransportTempo; words: HintEntry }
     // while a finger is down, never per audio frame.
     const [dragValue, setDragValue] = useState<number | null>(null);
     const moved = useRef(false);
+    const closes = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => { if (closes.current) clearTimeout(closes.current); }, []);
 
-    const shown = dragValue ?? tempo.value;
+    const inTime = tempo.inTime ?? [];
+    const together = inTime.filter((one) => one.on && !one.waits);
+    const lit = together.length > 0;
+    const current = dragValue ?? tempo.value;
+    // In time with something else its number is compared with the one shown
+    // there; else whole numbers, which stand still while a tempo glides.
+    const shown = lit ? hundredths(current) : Math.round(current);
     const clamp = (v: number) => Math.max(min, Math.min(max, v));
 
     const onPointerDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
@@ -162,6 +234,8 @@ function TempoZone({ tempo, words }: { tempo: TransportTempo; words: HintEntry }
         const move = (e: PointerEvent) => {
             // Shift = fine (a tenth), Alt = coarse (five times) — the same
             // modifier grammar every scrubbable value in the app uses.
+            // Less than one step is a press, not a drag.
+            if (tempo.led || (!moved.current && Math.abs(e.clientX - startX) < PX_PER_BPM)) return;
             const scale = e.shiftKey ? 0.1 : e.altKey ? 5 : 1;
             const next = clamp(Math.round(start + ((e.clientX - startX) / PX_PER_BPM) * scale));
             if (next !== latest) {
@@ -170,13 +244,15 @@ function TempoZone({ tempo, words }: { tempo: TransportTempo; words: HintEntry }
                 setDragValue(next);
             }
         };
-        const up = () => {
+        const up = (event: PointerEvent) => {
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
             window.removeEventListener('pointercancel', up);
             setDragValue(null);
             // ONE commit per gesture — one engine write, one undo step.
             if (moved.current && latest !== start) tempo.onCommit(latest);
+            // Pressed and not dragged: the number opens, unless the press was for something else.
+            else if (!moved.current && !event.defaultPrevented) openEditor();
         };
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
@@ -185,7 +261,8 @@ function TempoZone({ tempo, words }: { tempo: TransportTempo; words: HintEntry }
 
     const openEditor = () => {
         if (tempo.disabled) return;
-        setDraft(String(Math.round(tempo.value)));
+        if (closes.current) clearTimeout(closes.current);
+        setDraft(String(shown));
         setEditing(true);
     };
 
@@ -194,57 +271,78 @@ function TempoZone({ tempo, words }: { tempo: TransportTempo; words: HintEntry }
     const commitEditor = () => {
         const parsed = Number.parseFloat(draft);
         setEditing(false);
-        if (Number.isFinite(parsed)) {
-            const next = clamp(Math.round(parsed));
-            if (next !== tempo.value) tempo.onCommit(next);
-        }
+        // Left as it was, it asks for nothing: a number shown rounded is not a new one.
+        if (!tempo.led && Number.isFinite(parsed) && parsed !== shown) tempo.onCommit(clamp(hundredths(parsed)));
     };
 
+    const names = inTime.length > 0 && (
+        <InTimeZone
+            all={inTime}
+            open={editing}
+            onRoom={onRoom}
+            onPick={() => { closes.current = setTimeout(() => setEditing(false), LIT_MS); }}
+        />
+    );
+
     if (editing) {
-        return (
+        return (<span
+            className="oj-transport__tempo-zone"
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) commitEditor(); }}
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setEditing(false); } }}
+        >
             <span className="oj-transport__tempo is-editing">
                 <Input
                     autoFocus
                     mono
-                    type="number"
                     inputMode="decimal"
+                    role="spinbutton"
+                    aria-valuenow={Number.parseFloat(draft) || undefined}
                     className="oj-transport__tempo-input"
+                    // As wide as what is typed: the number stands where it stood.
+                    style={{ width: `${Math.max(3, tempo.led ? String(shown).length : draft.length)}ch` }}
                     aria-label="Tempo in BPM"
-                    value={draft}
+                    readOnly={tempo.led}
+                    value={tempo.led ? String(shown) : draft}
                     onChange={(e) => setDraft(e.target.value)}
-                    onFocus={(e) => e.currentTarget.select()}
-                    onBlur={commitEditor}
+                    onFocus={(e) => { if (!tempo.led) e.currentTarget.select(); }}
                     onKeyDown={(e) => {
+                        const step = { ArrowUp: 1, ArrowDown: -1 }[e.key];
                         if (e.key === 'Enter') { e.preventDefault(); commitEditor(); }
-                        else if (e.key === 'Escape') { e.preventDefault(); setEditing(false); }
+                        else if (step && !tempo.led) { e.preventDefault(); setDraft((was) => String(hundredths(clamp((Number.parseFloat(was) || current) + step)))); }
                     }}
                 />
             </span>
-        );
+            {names}
+        </span>);
     }
 
-    return (
-        <Hint {...(tempo.disabled ? { hint: tempo.disabledReason ?? words.hint } : words)}>
+    const count = ({ others }: TransportInTime) => (others === undefined ? '' : others === 1 ? ', 1 other' : `, ${others} others`);
+    const company = lit && { hint: `With ${together.map((one) => `${one.name}${count(one)}`).join(' and ')}` };
+
+    return (<span className="oj-transport__tempo-zone">
+        <Hint {...(tempo.disabled ? { hint: tempo.disabledReason ?? words.hint } : company || words)}>
             <span
-                className={`oj-transport__tempo${tempo.disabled ? ' is-disabled' : ''}`}
+                className={`oj-transport__tempo${tempo.disabled ? ' is-disabled' : ''}${lit ? ' is-in-time' : ''}${tempo.led ? ' is-led' : ''}`}
                 role="button"
+                data-press="tap"
                 tabIndex={tempo.disabled ? -1 : 0}
                 aria-disabled={tempo.disabled || undefined}
-                aria-label={`Tempo ${Math.round(shown)} BPM`}
+                aria-label={`Tempo ${shown} BPM`}
                 onPointerDown={onPointerDown}
-                onDoubleClick={openEditor}
                 onKeyDown={(e) => {
                     if (tempo.disabled) return;
                     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEditor(); return; }
+                    if (tempo.led) return;
                     const step = e.shiftKey ? 10 : 1;
                     if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); tempo.onCommit(clamp(tempo.value + step)); }
                     else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); tempo.onCommit(clamp(tempo.value - step)); }
                 }}
             >
-                {Math.round(shown)}
+                {shown}
             </span>
         </Hint>
-    );
+        {names}
+    </span>);
 }
 
 function PositionZone({ position, elementRef, words }: { position: TransportPosition; elementRef?: RefObject<HTMLSpanElement | null>; words: HintEntry }) {
@@ -341,13 +439,14 @@ function MetronomeZone({ metronome, words }: { metronome: TransportMetronome; wo
             <Hint {...words}>
                 <button
                     type="button"
+                    data-press="click"
                     className={`oj-transport__btn oj-transport__click${metronome.on ? ' is-on' : ''}`}
                     aria-pressed={metronome.on}
                     aria-haspopup="menu"
                     aria-expanded={menuOpen}
                     aria-label={`Metronome${metronome.countInBars ? `, ${metronome.countInBars} bar count-in` : ''}`}
                     onPointerDown={startHold}
-                    onPointerUp={endHold}
+                    onPointerUp={(e) => { endHold(); if (e.defaultPrevented) setMenuOpen(false); }}
                     onPointerLeave={endHold}
                     onContextMenu={(e) => { e.preventDefault(); endHold(); setMenuOpen(true); }}
                     onClick={() => { if (opened.current) { opened.current = false; return; } metronome.onToggle(); }}
@@ -417,9 +516,10 @@ export function TransportPill({
     const faultId = useId();
     const transportName = playing ? stopLabel : playLabel;
     const words: TransportHints = { ...TRANSPORT_HINTS, ...hints };
+    const [room, setRoom] = useState(0);
 
     return (
-        <div className={['oj-transport', className].filter(Boolean).join(' ')} role="group" aria-label="Transport" {...rest}>
+        <div className={['oj-transport', className].filter(Boolean).join(' ')} role="group" aria-label="Transport" {...rest} style={{ ...rest.style, '--oj-transport-room': `${room}px` } as CSSProperties}>
             {/* A fault is said in the bubble too: it is the warning the ring stands for. */}
             {onPlayToggle && <Hint
                 {...words.play}
@@ -430,6 +530,7 @@ export function TransportPill({
             >
                 <button
                     type="button"
+                    data-press="play"
                     className={`oj-transport__play${playing ? ' is-playing' : ''}`}
                     aria-label={transportName}
                     aria-describedby={faultReason ? faultId : undefined}
@@ -448,6 +549,7 @@ export function TransportPill({
                 <Hint {...(record.disabled ? { hint: record.disabledReason ?? 'Recording is unavailable' } : { ...words.record, hint: record.recording ? 'Stop recording' : words.record.hint })}>
                     <button
                         type="button"
+                        data-press="record"
                         className={[
                             'oj-transport__record',
                             record.recording && 'is-recording',
@@ -468,6 +570,7 @@ export function TransportPill({
                 <Hint {...words.loop}>
                     <button
                         type="button"
+                        data-press="loop"
                         className={`oj-transport__btn${loop.on ? ' is-on' : ''}`}
                         aria-pressed={loop.on}
                         aria-label="Loop"
@@ -478,7 +581,7 @@ export function TransportPill({
                 </Hint>
             )}
             {metronome && <MetronomeZone metronome={metronome} words={words.click} />}
-            {tempo && <TempoZone tempo={tempo} words={words.tempo} />}
+            {tempo && <TempoZone tempo={tempo} words={words.tempo} onRoom={setRoom} />}
         </div>
     );
 }

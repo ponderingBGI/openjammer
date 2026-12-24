@@ -27,12 +27,16 @@ import {
     NodeFold,
     NodeShell,
     PortRow,
+    SegmentedControl,
     type MeterHandle,
 } from '@openjammer/oj-ui';
 import { useGestureBracket, useNodeRefusal } from './nodeControls';
 import { CardTitle } from './CardTitle';
 import { MuteButton } from './MuteButton';
 import { PortDial } from './PortDial';
+import { SpeakerHeard } from './drawn/HeardStrip';
+import { BARS } from './drawn/strip';
+import { HINTS } from '../../hints';
 import { drivenFacePaths } from '../../core/faces';
 import { inWebCore } from '../../core/coreSwitch';
 import { CoreRoutePicker, CoreRouteAway, CoreRouteDelay } from './CoreSpeakerRoute';
@@ -86,7 +90,8 @@ export const SpeakerNode = memo(function SpeakerNode({
     const readoutRef = useRef<HTMLSpanElement>(null);
 
     // The engine routes the patch's own speakers: one inside a group plays where the group does.
-    const routable = !inWebCore() && splitStoreId(node.id).holder === null;
+    const own = splitStoreId(node.id).holder === null;
+    const routable = !inWebCore() && own;
 
     // The meter AND the dB readout, from the engine's per-node level for this
     // SpeakerOut (VIS-1), on the app's ONE shared frame. No React state: one
@@ -120,6 +125,8 @@ export const SpeakerNode = memo(function SpeakerNode({
         level.begin();
         updateNodeData<SpeakerNodeData>(node.id, { volume: Math.max(0, Math.min(1, next)) });
     }, [level, node.id, updateNodeData]);
+
+    const wired = data.coreDriven as Record<string, string> | undefined;
 
     const inputPort = node.ports.find((p) => p.direction === 'input' && p.type === 'audio');
 
@@ -177,6 +184,19 @@ export const SpeakerNode = memo(function SpeakerNode({
                     </span></NodeFold>
                 </div>
             </div>
+
+            {/* What is in a group is heard, and kept, where the group is. */}
+            {own && <SpeakerHeard node={node.id} />}
+            {own && (wired?.keep ?? wired?.bars) && <NodeFold><PortDial node={node.id} port="bars" from={driven.get('bars')} value={data.bars ?? 4}>{({ value, driven: fed, socket }) => <div className="speaker-heard" onMouseDown={(e) => e.stopPropagation()}>
+                {socket}
+                <SegmentedControl
+                    aria-label="What a press keeps"
+                    value={String(Math.round(value))}
+                    disabled={fed}
+                    onChange={(bars) => updateNodeData<SpeakerNodeData>(node.id, { bars: Number(bars) })}
+                    options={[{ value: '0', label: 'Phrase', hint: HINTS.keepPhrase }, ...BARS.map((bars) => ({ value: String(bars), label: String(bars), hint: { hint: bars === 1 ? 'The last bar' : `The last ${bars} bars` } }))]}
+                />
+            </div>}</PortDial></NodeFold>}
 
             {routable && <CoreRouteAway node={node.id} />}
             {/* The engine in a page plays where the browser plays: there is no output to choose. */}

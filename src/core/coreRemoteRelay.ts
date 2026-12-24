@@ -32,6 +32,7 @@
  */
 
 import { parsePresence, presenceFields } from './corePresence';
+import { fromBase64, toBase64 } from './base64';
 import type { PeerPresence } from './peerPresence';
 import { printOp, words, type CoreDoc, type CoreOp, type Kind } from './protocol';
 
@@ -281,23 +282,13 @@ export function stampKey(edit: StampedEdit): string {
 }
 
 /** Strict base64, as the engine writes it. Null when it is not. */
-export function fromBase64(text: string): Uint8Array | null {
+export function strictBase64(text: string): Uint8Array | null {
     if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return null;
     try {
-        const binary = atob(text);
-        const out = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-        return out;
+        return fromBase64(text);
     } catch {
         return null;
     }
-}
-
-/** Base64 of some bytes. */
-export function toBase64(data: Uint8Array): string {
-    let binary = '';
-    for (let i = 0; i < data.length; i += 0x8000) binary += String.fromCharCode(...data.subarray(i, i + 0x8000));
-    return btoa(binary);
 }
 
 function whole(word: string | undefined, most: number): number | null {
@@ -358,7 +349,7 @@ export function readPeerMessage(raw: unknown, now = Date.now()): PeerReading {
             const size = whole(w[1], LIMITS.blob);
             const offset = whole(w[2], LIMITS.blob);
             if (size === null || offset === null) return drop('malformed');
-            const data = fromBase64(w[3]!);
+            const data = strictBase64(w[3]!);
             if (!data) return drop('malformed');
             if (data.length > LIMITS.piece) return drop('too-long');
             if (offset + data.length > size || (data.length === 0 && size > 0)) return drop('malformed');

@@ -1,0 +1,310 @@
+{
+  "id": "audio.decks",
+  "dir": "core/kinds/audio.decks",
+  "in": [
+    {
+      "name": "in1",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "in2",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "in3",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "in4",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "in5",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "in6",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "in7",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "in8",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "go",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "go1",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "go2",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "go3",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "go4",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "go5",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "go6",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "go7",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "go8",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "cut",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "bars",
+      "flow": "value",
+      "type": "number",
+      "default": 16,
+      "min": 0,
+      "max": 128,
+      "unit": "bars",
+      "step": 1
+    },
+    {
+      "name": "start",
+      "flow": "value",
+      "type": "number",
+      "default": 3,
+      "min": 0,
+      "max": 3,
+      "choices": [
+        "now",
+        "beat",
+        "bar",
+        "phrase"
+      ]
+    },
+    {
+      "name": "first",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 8,
+      "step": 1
+    },
+    {
+      "name": "level1",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "level2",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "level3",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "level4",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "level5",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "level6",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "level7",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "level8",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "clock",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "from": "ctl.transport.playing"
+    },
+    {
+      "name": "tempo",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "from": "ctl.transport.bpm"
+    },
+    {
+      "name": "beats",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "from": "ctl.transport.position"
+    },
+    {
+      "name": "bar",
+      "flow": "event",
+      "type": "trigger",
+      "from": "ctl.transport.bar"
+    },
+    {
+      "name": "counting",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "from": "ctl.transport.counting"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "in1,in2,in3,in4,in5,in6,in7,in8",
+      "fail": "zero"
+    },
+    {
+      "name": "front",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "coming",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "progress",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "hold"
+    },
+    {
+      "name": "waiting",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "arrived",
+      "flow": "event",
+      "type": "trigger",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "samples"
+}

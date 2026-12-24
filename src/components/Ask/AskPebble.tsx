@@ -120,7 +120,7 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
             data-open={open}
             data-pulled={pulled}
             aria-label="Ask"
-            style={{ left: rest.x, top: rest.y, minWidth: rest.width, height: rest.height }}
+            style={{ left: rest.x, top: rest.y }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={(event) => letGo(event, true)}
@@ -132,7 +132,7 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
             onContextMenu={(event) => event.preventDefault()}
             onClick={() => !notAPress.current && onPress(here())}
         >
-            <span className="ask-pebble__string" style={{ width: rest.width }}><Strand mood="still" pluck={plucked} width={26} height={22} /></span>
+            <span className="ask-pebble__string"><Strand mood="still" pluck={plucked} width={26} height={22} /></span>
             <span className="ask-pebble__says" aria-hidden="true"><span>{SAYS[says]}</span></span>
         </button>
         </Hint>

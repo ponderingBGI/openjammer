@@ -12,7 +12,7 @@
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi here|opened|closed`, `heard`, `missing`, `recorded` (a
  *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`,
- *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library),
+ *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library), `waved` (a song was looked at),
  *   `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
  *   (an edit of the patch inside a kind) and `kinds changed <kind>`; `here` and
@@ -38,6 +38,7 @@ import {
     printOp,
     editRequests,
     songOpsRequest,
+    quoteText,
     unquoteText,
     type Addon,
     type CoreDoc,
@@ -45,6 +46,7 @@ import {
     type Kind,
     type ServerLine,
 } from './protocol';
+import { parseHeard, type HeardPart } from './heard';
 import { parseRenderNews, type RenderNews } from './coreRenderNews';
 import type { PictureSource } from './corePictureFeed';
 import { parseJobNews, type JobNews } from './coreJobs';
@@ -121,6 +123,20 @@ export interface CoreSnapshot {
     layoutProblem?: string;
 }
 
+/** A stretch of what a speaker played: whole bars up to the last bar line, the last phrase, or between two frames. */
+export type HeardWhat = 'phrase' | { bars: number } | { from: number; to: number };
+
+/** A stretch that lies beside the patch as a sound. */
+export interface KeptPast {
+    constant: string;
+    seconds: number;
+    /** How long ago it ended when the engine told of it, in seconds, where that is known. */
+    ended?: number;
+}
+
+/** The longest a kept stretch is waited for, in milliseconds. */
+const KEPT_WITHIN = 20_000;
+
 /** Events a session emits. */
 export interface CoreSessionEvents {
     status: (status: CoreStatus, detail?: string) => void;
@@ -146,6 +162,8 @@ export interface CoreSessionEvents {
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
     problem: (reason: string) => void;
+    /** What comes after this patch: `off`, `opens|ready|waits "<patch>"`, `on "<patch>" <door>` or `failed "<patch>" "<why>"`. */
+    next: (rest: string) => void;
     /** `allowed <kind>`: the person allowed a worker or a written kind; the kinds are read again. */
     allowed: (kind: string) => void;
     reloaded: () => void;
@@ -174,10 +192,14 @@ export interface CoreSessionEvents {
     heard: (device: string, bytes: number[]) => void;
     /** The patch names a blob whose bytes are not here (`missing blob:<hash>...`). */
     missing: (rest: string) => void;
-    /** A recorder kept a take beside the patch: `recorded <node> blob:<hash>:<name>.wav <seconds>`. */
-    recorded: (node: string, constant: string, seconds: number) => void;
+    /** A song asked for with `wave <hash>` was looked at: ask again for its beat and its drawing. */
+    waved: (hash: string) => void;
+    /** A recorder kept a take beside the patch, or a speaker what it played (`past`, the number {@link CoreSession.keepPast} waits for; `ended`, how many seconds ago the stretch ended; `keep` when it was a press on the speaker's `keep` input, for that many bars, 0 the phrase, and this page is the one to place it): `recorded <node> blob:<hash>:<name>.wav <seconds> [past=<n> [ended=<seconds>] [keep=<bars>]]`. */
+    recorded: (node: string, constant: string, seconds: number, past?: number, ended?: number, keep?: number) => void;
     /** The timeline started or stopped recording: `record on [punch=<from>-<to>]` or `record off`. */
     record: (on: boolean, punch: [from: number, to: number] | null) => void;
+    /** A sound a node holds, asked for with `take <node> <number>`, is kept: `taken <node> <number> blob:<hash>:<name>.wav <seconds>`. */
+    taken: (node: string, number: number, constant: string, seconds: number) => void;
     /** A pass the timeline recorded went into the song, after its `song` ops: `took <track> <clip> <source>`. */
     took: (track: string, clip: string, source: string) => void;
     /** A plugin node stopped (its host crashed or hung): `stopped <node> "<why>"`. */
@@ -208,11 +230,26 @@ export interface CoreSessionEvents {
      */
     transport: (node: string, rest: string) => void;
     /**
+     * Whether the engine plays in time with other programs through Ableton
+     * Link, and with how many: `link on|off peers=<n> why="..."`, said to every
+     * client when it changes, and in answer to a `link` request. `rest` is the
+     * line after `link `.
+     */
+    link: (rest: string) => void;
+    /**
+     * How a machine that plays in time over MIDI's clock is:
+     * `clock "<name>" leads=.. follows=..`, or `clock "<name>" gone`. `rest` is
+     * the line after `clock `.
+     */
+    clock: (rest: string) => void;
+    /**
      * A scan for plugins that a client asked for is done (`scan`): the files
      * it left out (`left-out` lines, said just before) and what it counted,
      * or why it could not scan. The session reads the kinds again by itself.
      */
     scanned: (result: CoreScan) => void;
+    /** A file a scan was to read first is read (`scan first "<file>"`), and the scan goes on: its kinds, which the session has read by now. */
+    found: (file: string, kinds: readonly string[]) => void;
     /**
      * The patch or layout inside a kind made of a patch changed, or its ports
      * did (`inside <kind> <op|layout op|port line>`). A copy this session
@@ -293,6 +330,9 @@ export interface SocketLike {
 
 export type SocketFactory = (url: string) => SocketLike;
 
+/** Opens a sound input by its name, and says whether it is still the choice then. Fails with why not, in words for a person. */
+export type OpenInput = (name: string) => Promise<boolean>;
+
 interface CoreSessionOptions {
     /** The door, such as `ws://127.0.0.1:41234`. */
     url: string;
@@ -302,6 +342,8 @@ interface CoreSessionOptions {
     socket?: SocketFactory;
     /** Where the patch's pictures come from as they change, for an engine in this page. */
     pictures?: PictureSource;
+    /** See {@link CoreSession.openInput}. */
+    openInput?: OpenInput;
     /** Reconnect after the engine goes away (default true). */
     reconnect?: boolean;
     /** Longest wait between reconnect attempts, in ms (default 5000). */
@@ -327,6 +369,8 @@ const ANSWER_HEADS = new Set([
     'you',
     // `workflow add` answers `workflow <kind>`.
     'workflow',
+    // `wave <hash>` answers what was found in a song, the frames of its hits, and a `bands` line for each piece of its drawing.
+    'wave', 'hits', 'bands',
     // `song sound <hash>` answers what the song says of a sound kept beside the patch.
     'sound',
     // `render` answers with the render's number, `render cancel` with the one it stops.
@@ -344,6 +388,8 @@ const ANSWER_HEADS = new Set([
     'video',
     // `tap <node.port>` answers the samples it carried.
     'tap',
+    // `past <speaker>` answers what it played last, and `keep` that a stretch of it is being kept (`keeping`).
+    'past',
 ]);
 
 /** A request of an edit that the engine took: its lines, and those that take them back. */
@@ -391,11 +437,12 @@ export class CoreSession {
     private everLive = false;
     private readonly listeners: Listeners = {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
-        failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
+        failed: new Set(), print: new Set(), problem: new Set(), next: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
-        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
-        scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
+        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
+        waved: new Set(), taken: new Set(),
+        scanned: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
     };
@@ -451,9 +498,17 @@ export class CoreSession {
 
     /** Where the patch's pictures come from as they change, for an engine in this page. */
     readonly pictures?: PictureSource;
+    /**
+     * Opens the sound input of an engine in this page, before `audio input` asks
+     * for it. The browser asks the person, who may take their time or never
+     * answer, and what waited for that on the line would wait with them: every
+     * edit, every note and Stop.
+     */
+    readonly openInput?: OpenInput;
 
     constructor(options: CoreSessionOptions) {
         this.pictures = options.pictures;
+        this.openInput = options.openInput;
         this.url = options.url;
         this.word = options.word;
         this.reconnect = options.reconnect ?? true;
@@ -676,7 +731,7 @@ export class CoreSession {
                 const op = safeOp(rest);
                 if (!op) return;
                 applyOp(this.patch, op);
-                this.emit('op', op, rest, this.editing.has(rest));
+                this.emit('op', op, rest, this.isEcho(rest));
                 return;
             }
             case 'layout': {
@@ -688,7 +743,7 @@ export class CoreSession {
                 const op = safeOp(rest);
                 if (!op) return;
                 applyOp(this.layout, op);
-                this.emit('layout', op, rest, this.editing.has(`layout ${rest}`));
+                this.emit('layout', op, rest, this.isEcho(`layout ${rest}`));
                 return;
             }
             case 'song': {
@@ -807,9 +862,18 @@ export class CoreSession {
                 this.emit('missing', rest);
                 return;
             }
+            case 'waved':
+                return this.emit('waved', rest);
             case 'recorded': {
-                const [node, constant, seconds] = rest.split(' ');
-                if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0);
+                const [node, constant, seconds, ...more] = rest.split(' ');
+                const said = new Map(more.map((word) => word.split('=') as [string, string]));
+                const number = (key: string) => (said.has(key) ? Number(said.get(key)) : undefined);
+                if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0, number('past'), number('ended'), number('keep'));
+                return;
+            }
+            case 'taken': {
+                const [node, number, constant, seconds] = rest.split(' ');
+                if (node && constant?.startsWith('blob:')) this.emit('taken', node, Number(number), constant, Number(seconds) || 0);
                 return;
             }
             case 'record': {
@@ -854,9 +918,27 @@ export class CoreSession {
                 if (gap > 0) this.emit('transport', rest.slice(0, gap), rest);
                 return;
             }
+            case 'next':
+                // What plays after this patch, said to everyone when it changes; also the answer to `next` alone.
+                if (this.waiting[0]?.line === 'next') this.waiting[0].lines.push(said);
+                this.emit('next', rest);
+                return;
+            case 'link':
+            case 'clock':
+                // Also the answer to such a request: kept for it.
+                if (this.waiting[0]?.line.startsWith(head)) this.waiting[0].lines.push(said);
+                this.emit(head, rest);
+                return;
             case 'left-out': {
                 const [file, why] = words(rest);
                 if (file) this.leftOut.push({ file: unquoteText(file), why: why ? unquoteText(why) : '' });
+                return;
+            }
+            case 'found': {
+                const [file, ...kinds] = words(rest);
+                const said = () => this.emit('found', unquoteText(file ?? ''), kinds);
+                if (this.autoLoad) void this.load().then(said);
+                else said();
                 return;
             }
             case 'scanned': {
@@ -936,6 +1018,23 @@ export class CoreSession {
     /** Say one request and wait for its answer. */
     request(line: string): Promise<CoreAnswer> {
         return this.ask(line);
+    }
+
+    /**
+     * {@link request} on a conversation of its own, for a question that takes
+     * the engine long to answer. It answers a client in order, so on this one
+     * every edit, every note and Stop asked for meanwhile would wait with it.
+     */
+    async askApart(line: string): Promise<CoreAnswer> {
+        const apart = new CoreSession({ url: this.url, word: this.word, socket: this.makeSocket, reconnect: false, autoLoad: false });
+        try {
+            await apart.connect();
+            return await apart.request(line);
+        } catch (error) {
+            return { ok: false, lines: [], reasons: [error instanceof Error ? error.message : String(error)], gone: true };
+        } finally {
+            apart.close();
+        }
     }
 
     /** {@link request}, with `heard` run as the answer arrives, before the lines that follow it. */
@@ -1100,6 +1199,11 @@ export class CoreSession {
         }
         const why = await go();
         return why.length ? refused(why) : { ok: true, undo: undoOf(steps), reasons: [] };
+    }
+
+    /** Whether an op is the word of an edit under way: one of its lines, or what the engine makes of a `group` or `ungroup`. */
+    private isEcho(line: string): boolean {
+        return this.editing.has(line) || [...this.editing.keys()].some((asked) => /^(un)?group /.test(asked));
     }
 
     /** Ask for one request of an edit: a line, or ops of the patch that the engine takes all or none, checked once. */
@@ -1370,6 +1474,41 @@ export class CoreSession {
         return answer.ok && line ? parsePiece(line.rest) : null;
     }
 
+    /** What a speaker played last, a minute of it: all, or what came since the frame the last answer ended at. */
+    async past(speaker: string, since?: number): Promise<HeardPart | null> {
+        const answer = await this.request(since === undefined ? `past ${speaker}` : `past ${speaker} ${since}`);
+        const line = answer.lines.find((l) => l.head === 'past');
+        return answer.ok && line ? parseHeard(line.rest) : null;
+    }
+
+    /** Keep a stretch of what a speaker played as a sound beside the patch; `null` when it is no longer there, or nothing was heard. */
+    async keepPast(speaker: string, what: HeardWhat): Promise<KeptPast | null> {
+        // Its file may be there before the answer is read.
+        const made = new Map<number, KeptPast>();
+        let look: () => void = () => {};
+        const off = this.on('recorded', (_node, constant, seconds, past, ended) => {
+            if (past === undefined) return;
+            made.set(past, { constant, seconds, ended });
+            look();
+        });
+        try {
+            const words = what === 'phrase' ? what : 'bars' in what ? `bars ${what.bars}` : `${Math.round(what.from)} ${Math.round(what.to)}`;
+            const answer = await this.request(`past ${speaker} keep ${words}`);
+            const number = Number(answer.lines.find((l) => l.head === 'keeping')?.rest);
+            if (!answer.ok || !Number.isFinite(number)) return null;
+            return await new Promise<KeptPast | null>((resolve) => {
+                look = () => {
+                    const kept = made.get(number);
+                    if (kept) resolve(kept);
+                };
+                look();
+                setTimeout(() => resolve(null), KEPT_WITHIN);
+            });
+        } finally {
+            off();
+        }
+    }
+
     /** Stop watching an output. */
     async unwatch(ref: string): Promise<CoreAnswer> {
         this.watched.delete(ref);
@@ -1576,10 +1715,11 @@ export class CoreSession {
     /**
      * Look for plugins on the engine's computer (`scan`), probing again a file
      * that was left out (`retry` its path) or every one (`'all'`). Resolves
-     * once the engine started; the result comes as a `scanned` event.
+     * once the engine started; the result comes as a `scanned` event. The files
+     * `first` are read before the others, and said by themselves (`found`).
      */
-    scan(retry?: string): Promise<CoreAnswer> {
-        return this.request(retry ? `scan retry ${retry}` : 'scan');
+    scan(retry?: string, first: readonly string[] = []): Promise<CoreAnswer> {
+        return this.request(retry ? `scan retry ${retry}` : ['scan', ...(first.length ? ['first', ...first.map(quoteText)] : [])].join(' '));
     }
 
     /** The add-ons and which are on, and whether one a file needs is added without asking (`addons`). Throws why when the engine refused. */

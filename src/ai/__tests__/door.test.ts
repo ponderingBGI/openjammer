@@ -101,6 +101,8 @@ describe('the page and an outside agent', () => {
         const agent = at(47800);
         await agent.greet();
         expect(agent.sent[0]).toMatchObject({ hello: 'openjammer', version: 1 });
+        // Writing a node works in the desktop app only.
+        expect((agent.sent[0]!.tools as { name: string }[]).map(({ name }) => name)).not.toContain('write_node');
         expect(door.useDoor.getState()).toMatchObject({ state: 'asking', asking: { port: 47800, name: 'Claude' }, agents: [] });
 
         agent.hear({ id: 1, tool: 'edit', args: { lines: 'del lead' } });

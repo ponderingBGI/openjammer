@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Spring } from '../../motion/spring';
 import { useEditingContextStore, zoomAroundPointer } from '../../store/editingContextStore';
 import { registerScrollWriter, writeScrollTransforms } from './usePlayheadTransform';
+import { onPinch } from './pinch';
 
 export interface TimeView {
     leftTick: number;
@@ -150,6 +151,13 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
         spring.to(1);
     }, [stopGlide]);
 
+    /** Be there with the hand that pulls the view along. */
+    const showNow = useCallback((to: TimeView) => {
+        stopGlide();
+        before.current = null;
+        showView(to);
+    }, [stopGlide]);
+
     const field = Math.max(1, size.width - headerWidth);
 
     /** One step closer or further round the playhead, or round the middle when it is out of sight. Quick steps add up. */
@@ -181,7 +189,15 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
             zoomBy(event.clientX - element.getBoundingClientRect().left - headerWidth, Math.exp(-event.deltaY * 0.002));
         };
         element.addEventListener('wheel', wheel, { passive: false });
-        return () => element.removeEventListener('wheel', wheel);
+        const stop = onPinch(element, (factor, at, moved) => {
+            useEditingContextStore.setState({ followPlayhead: false });
+            element.scrollTop -= moved.y;
+            zoomBy(at.x - element.getBoundingClientRect().left - headerWidth, factor, moved.x);
+        });
+        return () => {
+            element.removeEventListener('wheel', wheel);
+            stop();
+        };
     }, [headerWidth, stopGlide, zoomBy]);
 
     const onScroll = useCallback((event: React.UIEvent<HTMLElement>) => {
@@ -221,5 +237,5 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
     }, [field, glideTo]);
 
     const view = useMemo(() => ({ ...size, left: leftTick * pxPerTick, top: yOrigin }), [size, leftTick, pxPerTick, yOrigin]);
-    return { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, seeAll, bringIntoSight };
+    return { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight };
 }

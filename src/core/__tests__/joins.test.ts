@@ -2,10 +2,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { throughTrack } from '../backstage';
-import { jointsOf, leftToDo, patchAfter, tidyLines, withJoints } from '../joins';
+import { jointsOf, leftToDo, ownMixLines, patchAfter, swingsOn, tidyLines, withJoints } from '../joins';
 import { againLines, connectLines, deleteLines, emptyOverlay, projectGraph, takeCopy, type CoreModel } from '../projection';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const model = (patch: CoreDoc): CoreModel => ({ kinds: KINDS, patch, layout: docFromLines([]) });
@@ -195,6 +195,43 @@ describe('a cable between two sorts of signal', () => {
         expect(seen(edited(waved, connectLines(model(waved), 'bass.audio', 'dot.size')))).toEqual(['bass -> dot.size', 'keys -> bass.notes']);
     });
 
+    it('what turns a dial and what moves it are both there, whichever came first', () => {
+        const patch = patchAfter(PATCH, ['node hand ctl.scale', 'node other ctl.scale', 'node beat ctl.cycle']);
+        const wave = connect(connect(patch, 'hand.value', 'dot.size'), 'lfo.value', 'dot.size');
+        const hand = connect(connect(patch, 'lfo.value', 'dot.size'), 'hand.value', 'dot.size');
+        for (const both of [wave, hand]) {
+            expect(seen(both)).toEqual(['hand -> dot.size', 'keys -> bass.notes', 'lfo -> dot.size']);
+            expect(both.wires.get('lfo-sway.at')).toBe('hand.value');
+            expect(both.nodes.size).toBe(patch.nodes.size + 1);
+            for (const from of ['hand.value', 'lfo.value']) expect(connectLines(model(both), from, 'dot.size')).toEqual([]);
+            // Each gives its place to one of its own sort.
+            expect(seen(edited(both, connectLines(model(both), 'other.value', 'dot.size')))).toEqual(['keys -> bass.notes', 'lfo -> dot.size', 'other -> dot.size']);
+            expect(seen(edited(both, connectLines(model(both), 'beat.value', 'dot.size')))).toEqual(['beat -> dot.size', 'hand -> dot.size', 'keys -> bass.notes']);
+            // Pulled out or gone, it leaves the other as if it had been alone.
+            const id = (from: string) => cables(both).find((wire) => wire.sourceNodeId === from)!.id;
+            for (const without of [edited(both, [`unwire ${id('lfo')}`]), edited(both, deleteLines(model(both), ['lfo']))]) {
+                expect(without.wires.get('dot.size')).toBe('hand.value');
+                expect(jointsOf(without).size).toBe(0);
+            }
+            for (const without of [edited(both, [`unwire ${id('hand')}`]), edited(both, deleteLines(model(both), ['hand']))]) {
+                expect(wires(without)).toEqual(wires(connect(patch, 'lfo.value', 'dot.size')));
+            }
+            expect(edited(both, deleteLines(model(both), ['dot'])).nodes.has('lfo-sway')).toBe(false);
+            // In a group with all of it; else it stays at the dial.
+            expect(withJoints(both, ['lfo', 'hand', 'dot'])).toContain('lfo-sway');
+            expect(withJoints(both, ['lfo', 'dot'])).toEqual(['lfo', 'dot']);
+        }
+    });
+
+    it('notes and a sound share a dial too', () => {
+        const both = connect(connect(PATCH, 'keys.notes', 'dot.size'), 'bass.audio', 'dot.size');
+        expect(seen(both)).toEqual(['bass -> dot.size', 'keys -> bass.notes', 'keys -> dot.size']);
+        expect(cards(both)).toEqual(cards(PATCH));
+        const other = connect(connect(PATCH, 'bass.audio', 'dot.size'), 'keys.notes', 'dot.size');
+        expect(seen(other)).toEqual(seen(both));
+        expect(cards(other)).toEqual(cards(PATCH));
+    });
+
     it('goes into a group and into a copy with what it joins', () => {
         const [level] = jointsOf(loud).keys();
         expect(withJoints(loud, ['bass', 'dot'])).toContain(level);
@@ -205,5 +242,36 @@ describe('a cable between two sorts of signal', () => {
         expect(withJoints(waved, ['lfo'])).toEqual(['lfo']);
         expect(withJoints(waved, ['dot'])).toEqual(['dot']);
         expect(withJoints(waved, ['lfo', 'dot'])).toEqual(['lfo', 'dot', 'lfo-sway']);
+    });
+});
+
+describe('movement on a dial, when what is around it changes', () => {
+    const moved = docFromLines(['node v audio.voice', 'node lfo ctl.lfo', 'node s ctl.sway rest=0.5 depth=-0.7', 'wire lfo.value -> s.by', 'wire s.move -> v.decay']);
+    const become = (kind: string) => {
+        const lines = [`kind v ${kind}`];
+        return patchAfter(moved, [...lines, ...tidyLines(moved, lines, [], undefined, KINDS)], KINDS);
+    };
+
+    it('goes with the dial that a new kind does not have, and stays on one it has', () => {
+        expect(cards(become('audio.sine'))).toEqual(['v', 'lfo']);
+        expect(wires(become('audio.sine'))).toEqual([]);
+        expect(wires(become('audio.sampler'))).toEqual(wires(moved));
+    });
+
+    it('goes when the wave becomes what gives no number', () => {
+        const lines = ['kind lfo audio.sine'];
+        expect([...patchAfter(moved, [...lines, ...tidyLines(moved, lines, [], undefined, KINDS)], KINDS).nodes.keys()]).toEqual(['v', 'lfo']);
+    });
+
+    it('swings another dial as far, once its cable is moved there', () => {
+        expect(swingsOn(moved, 's.by', ['node s2 ctl.sway rest=0.5 depth=0.3', 'wire lfo.value -> s2.by'])).toEqual(['set s2.depth -0.7']);
+        expect(swingsOn(moved, 's.by', ['wire lfo.value -> v.family'])).toEqual([]);
+        expect(swingsOn(START, 'out.audio', ['node s2 ctl.sway rest=0.5 depth=0.3'])).toEqual([]);
+    });
+
+    it('stays on the speaker when a track takes its fader off that', () => {
+        const patch = docFromLines(['node t timeline.track', 'node a audio.sine', 'node lfo ctl.lfo', 'node s ctl.sway', 'node out audio.out', 'wire a.audio -> out.audio', 'wire lfo.value -> s.by', 'wire t.gain -> s.at', 'wire s.move -> out.volume']);
+        const after = patchAfter(patch, ownMixLines(patch, 'out.audio', (base) => base));
+        expect(wires(after)).toEqual(['a.audio -> t-gain.audio', 'lfo.value -> s.by', 's.move -> out.volume', 't-gain.audio -> out.audio', 't.level -> t-gain.gain']);
     });
 });

@@ -63,6 +63,7 @@ typedef struct OjPluginDesc {
     OjPluginFormat format;
     int32_t is_instrument;
     int32_t accepts_midi;
+    int32_t makes_midi;
     int32_t has_editor;
     uint16_t main_in;       /* channels of the main input and output bus */
     uint16_t main_out;
@@ -115,10 +116,28 @@ void ojhost_queue_param(OjPlugin* plugin, uint32_t index, float value);
 /* [audio] A MIDI 1.0 message on `frame` of the next block. */
 void ojhost_queue_midi(OjPlugin* plugin, int32_t frame, uint8_t status, uint8_t data1, uint8_t data2);
 
-/* [audio] Where the song is on the first frame of the next block: its tempo in
- * quarter notes a minute, and the quarter notes and frames since its start.
- * With `known` 0, nothing keeps time. */
-void ojhost_song(OjPlugin* plugin, int32_t known, int32_t playing, double bpm, double beats, int64_t frame);
+/* [audio] The next of the short MIDI 1.0 messages the plugin made in the block
+ * processed last: 1 and the message, or 0 when there are no more. */
+int32_t ojhost_next_midi(OjPlugin* plugin, int32_t* frame, uint8_t message[3]);
+
+/* Where the song is on the first frame of a block: its tempo in quarter notes a
+ * minute, the quarter notes and frames since its start, the bar it is in (0 for
+ * the first), the quarter note that bar starts on, and its meter: 3 and 4 for
+ * 3/4. */
+typedef struct OjSong {
+    double bpm;
+    double beats;
+    int64_t frame;
+    double bar_start;
+    int32_t bar;
+    int32_t per_bar;
+    int32_t unit;
+    int32_t playing;
+} OjSong;
+
+/* [audio] Where the song is in the next block, or NULL when nothing keeps
+ * time. */
+void ojhost_song(OjPlugin* plugin, const OjSong* song);
 
 /* [audio] Render `nframes` (at most the prepared block) from the inputs into
  * the outputs, with what was queued. Channels beyond the plugin's are silent. */

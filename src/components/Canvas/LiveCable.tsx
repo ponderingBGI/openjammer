@@ -8,7 +8,7 @@ import type { CableFeed } from './cableSignal';
 
 const NONE: readonly CableFeed[] = [];
 
-function useCableMotion(start: CablePoint, end: CablePoint, feeds: readonly CableFeed[] | null): RefObject<CableHandle | null> {
+function useCableMotion(start: CablePoint, end: CablePoint, feeds: readonly CableFeed[] | null, way?: readonly CablePoint[]): RefObject<CableHandle | null> {
     const cable = useRef<CableHandle>(null);
     const motion = useRef<CableMotion | null>(null);
     useLayoutEffect(() => {
@@ -19,7 +19,7 @@ function useCableMotion(start: CablePoint, end: CablePoint, feeds: readonly Cabl
     // Told of every render, before it is painted: it takes a render that changed nothing for what it is.
     useLayoutEffect(() => {
         motion.current?.follow(feeds ?? NONE);
-        motion.current?.to(start, end, feeds !== null);
+        motion.current?.to(start, end, feeds !== null, way);
     });
     return cable;
 }
@@ -30,12 +30,12 @@ interface Carries {
 }
 
 export function LiveCable({ feeds = NONE, ...cable }: Omit<CableProps, 'ref'> & Carries) {
-    return <Cable ref={useCableMotion(cable.start, cable.end, feeds)} {...cable} />;
+    return <Cable ref={useCableMotion(cable.start, cable.end, feeds, cable.way)} {...cable} />;
 }
 
 export function LiveBundle({ feeds = NONE, ...bundle }: CableBundleProps & Carries) {
     const { ropeStart, ropeEnd } = bundleGeometry(bundle.wires);
-    return <CableBundle ref={useCableMotion(ropeStart, ropeEnd, feeds)} {...bundle} />;
+    return <CableBundle ref={useCableMotion(ropeStart, ropeEnd, feeds, bundle.way)} {...bundle} />;
 }
 
 /** A cable that was pulled out and let go: its loose end runs back into the output it hangs from, and it is gone. */

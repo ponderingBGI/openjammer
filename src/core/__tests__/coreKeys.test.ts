@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { registerBindingSet } from '../../keymap/registry';
-import { installCoreKeys, KEYS_GONE_MS, keyForCode, keysNow, labelForKey, modeNode, pressPedal, releasePedal, rowKeyForCode, setKeysMode, setKeysModes, setKeysRows, toggleKeys, useCoreKeys } from '../coreKeys';
+import { installCoreKeys, KEYS_GONE_MS, keyForCode, keysNow, labelForKey, modeNode, pressPedal, releasePedal, rowKeyForCode, setKeysDrums, setKeysMode, setKeysModes, setKeysRows, toggleKeys, useCoreKeys } from '../coreKeys';
 import { useAudioStore } from '../../store/audioStore';
 
 function fakeSession(sent: string[]): CoreSession {
@@ -358,6 +358,40 @@ describe('the keys of the computer', () => {
         press('KeyQ', 'keyup');
         expect(useCoreKeys.getState().down.split).toBeUndefined();
         expect(sent).toEqual(['note split on 72 0.8 row=1', 'note split on 72 0.8 row=2', 'note split off 72 row=2', 'note split off 72 row=1']);
+    });
+
+    it('on drums a column of letters is one of them, struck again by another finger, at any octave', () => {
+        const sent: string[] = [];
+        play(sent, { keys: 2, other: 3 }, 2);
+        press('Equal');
+        press('Equal', 'keyup');
+        setKeysDrums(new Map([['keys', { card: 'kit', keys: [36, 38, 42] }]]));
+        press('KeyZ');
+        press('KeyQ');
+        press('KeyZ', 'keyup');
+        press('KeyQ', 'keyup');
+        press('KeyS');
+        press('KeyS', 'keyup');
+        expect(sent).toEqual(['note keys on 36 0.8', 'note keys off 36', 'note keys on 36 0.8', 'note keys off 36', 'note keys on 38 0.8', 'note keys off 38']);
+        // A letter with no drum is silent, L stays the loop's, and the octave is nobody's.
+        sent.length = 0;
+        for (const code of ['KeyV', 'KeyL', 'Minus']) press(code);
+        expect(sent).toEqual([]);
+        expect(useCoreKeys.getState().octave).toBe(1);
+        // The numbers are no notes here: 3 is the other keyboard.
+        press('Digit3');
+        expect(useAudioStore.getState().currentMode).toBe(3);
+        press('KeyZ');
+        expect(sent).toEqual(['note other on 60 0.8']);
+    });
+
+    it('on drums only the rows chosen strike, each with its row', () => {
+        const sent: string[] = [];
+        play(sent, { keys: 2 }, 2);
+        setKeysRows(new Map([['keys', '2']]));
+        setKeysDrums(new Map([['keys', { card: 'kit', keys: [36, 38, 42, 46, 39, 41, 45, 48, 49, 51] }]]));
+        for (const code of ['KeyZ', 'KeyA', 'KeyL']) press(code);
+        expect(sent).toEqual(['note keys on 36 0.8 row=2', 'note keys on 49 0.8 row=2']);
     });
 
     it('a mode two keyboards share follows the first of them when their order changes', () => {

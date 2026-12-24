@@ -13,6 +13,8 @@ import { toast } from 'sonner';
 import { useGraphStore } from '../../store/graphStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasStore } from '../../store/canvasStore';
+import { useInk } from '../../song/ink';
+import { registerAll } from '../../store/commandRegistry';
 import { useHistoryStore } from '../../store/historyStore';
 import { showAll } from '../Canvas/showWhole';
 import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu';
@@ -53,7 +55,8 @@ export function AppMenuBar() {
     const hasChosen = useGraphStore((s) => s.selectedNodeIds.size + s.selectedConnectionIds.size > 0);
     const canUndo = useHistoryStore((s) => s.cursor > 0);
     const canRedo = useHistoryStore((s) => s.cursor < s.entries.length);
-    const hasSong = useArrangementStore((s) => s.arrangement !== null);
+    const played = useInk((s) => s.phrases.length > 0);
+    const hasSong = useArrangementStore((s) => s.arrangement !== null) || played;
 
     const zoom = useCanvasStore((s) => s.zoom);
     const zoomTo = useCanvasStore((s) => s.zoomTo);
@@ -173,6 +176,10 @@ export function AppMenuBar() {
         const once = oneAtATime(exportCore);
         return () => void once();
     }, [exportCore]);
+    useEffect(() => registerAll([{
+        id: 'app.project.copy', title: 'Save a copy', group: 'Projects', aka: ['save as', 'save project', 'download project'],
+        targets: ['global'], surfaces: ['palette'], run: handleExportCore,
+    }]), [handleExportCore]);
 
     // Import workflow
     const handleImport = useCallback(() => {

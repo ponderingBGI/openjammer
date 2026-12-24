@@ -98,6 +98,24 @@ describe('CoreSession', () => {
         expect(loaded).toHaveBeenCalledTimes(1);
     });
 
+    it('asks what takes long on a conversation of its own, so nothing on this one waits behind it', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });
+        await session.connect();
+        const heard = engine.doors[0]!.heard.length;
+        engine.refuse.add('song sound ff');
+        expect(await session.askApart('song sound ab')).toMatchObject({ ok: true });
+        expect(await session.askApart('song sound ff')).toMatchObject({ ok: false, reasons: ['song sound ff is not allowed'] });
+        expect(engine.doors.map((door) => door.heard).slice(1)).toEqual([
+            ['hello oj 1 secret', 'song sound ab', 'bye'],
+            ['hello oj 1 secret', 'song sound ff', 'bye'],
+        ]);
+        expect(engine.doors[0]!.heard).toHaveLength(heard);
+        engine.word = 'another';
+        expect((await session.askApart('song sound ab')).ok).toBe(false);
+        expect(session.status).toBe('live');
+    });
+
     it('keeps an op that lands between the patch and the layout answers of a load', async () => {
         const engine = new FakeEngine();
         // Another canvas edits after the engine answered `patch` and before it answers `layout`.
@@ -325,6 +343,21 @@ describe('CoreSession', () => {
         // Each op the engine told is the echo of the edit, and the edit settled once.
         expect(echoes).toEqual(Array(10).fill(true));
         expect(settled).toHaveBeenCalledTimes(2);
+    });
+
+    it('hears what the engine makes of an ungroup as the word of that edit, and nothing after it', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'ungroup g' ? ['op del g', 'op node osc audio.sine', 'layout node osc place', 'ok'] : answer(line));
+        const echoes: boolean[] = [];
+        session.on('op', (_op, _line, echoOfEdit) => echoes.push(echoOfEdit));
+        session.on('layout', (_op, _line, echoOfEdit) => echoes.push(echoOfEdit));
+        expect((await session.edit(['ungroup g'])).ok).toBe(true);
+        expect(echoes).toEqual([true, true, true]);
+        engine.doors[0]!.say('op node lp audio.lowpass');
+        expect(echoes).toEqual([true, true, true, false]);
     });
 
     it('lets one edit be read, written and answered before the next is written', async () => {
@@ -573,6 +606,35 @@ describe('CoreSession', () => {
         expect(engine.doors[0]!.heard.filter((l) => l.startsWith('fire'))).toEqual(['fire loop.record', 'fire clock.seek 0', 'fire lfo.rate']);
     });
 
+    it('keeps a stretch of what a speaker played, and answers with the sound once it lies there', async () => {
+        const engine = new FakeEngine();
+        const answer = engine.answer.bind(engine);
+        const sound = (n: number) => `blob:${String(n).repeat(64)}:2-bars.wav`;
+        engine.answer = (line) => {
+            if (line === 'past out') return ['past out rate=48000 from=0 to=1024 phrase=- whole=0 lines=- points=0:/w==', 'ok'];
+            // A file may be there before its number is said, and another's comes between.
+            if (line === 'past out keep bars 2') return [`recorded out ${sound(6)} 1 past=6`, `recorded out ${sound(7)} 4 past=7 ended=0.25`, 'keeping 7', 'ok'];
+            if (line === 'past out keep 10 20') return ['keeping 8', 'ok'];
+            if (line === 'past out keep phrase') return ['why nothing was heard', 'refused'];
+            return answer(line);
+        };
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        expect(await session.past('out')).toMatchObject({ to: 1024, peaks: Uint8Array.of(255) });
+        expect(await session.keepPast('out', { bars: 2 })).toEqual({ constant: sound(7), seconds: 4, ended: 0.25 });
+        expect(await session.keepPast('out', 'phrase')).toBeNull();
+        const later = session.keepPast('out', { from: 10, to: 20 });
+        await settle();
+        engine.doors[0]!.say(`recorded out ${sound(8)} 0.5 past=8`);
+        expect(await later).toEqual({ constant: sound(8), seconds: 0.5 });
+        // One a pad or a pedal asked for says how many bars it is.
+        const news: unknown[] = [];
+        session.on('recorded', (...said) => news.push(said));
+        engine.doors[0]!.say(`recorded out ${sound(9)} 4 past=9 ended=1.5 keep=2`);
+        engine.doors[0]!.say(`recorded out ${sound(8)} 4 past=10`);
+        expect(news).toEqual([['out', sound(9), 4, 9, 1.5, 2], ['out', sound(8), 4, 10, undefined, undefined]]);
+    });
+
     it('hands on takes, stopped plugins and their notes, and reads the kinds again when the ports of a plugin change', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
@@ -676,6 +738,21 @@ describe('CoreSession', () => {
         expect(engine.doors).toHaveLength(2);
         expect(engine.doors[1]!.heard[0]).toBe('hello oj 1 secret');
         expect(session.patch.nodes.has('lfo')).toBe(true);
+    });
+
+    it('takes the lines of a song looked at as the answer, and hears when one it waits for was', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const answer = engine.answer.bind(engine);
+        const hash = 'a'.repeat(64);
+        engine.answer = (line) => (line === `wave ${hash}` ? [`wave ${hash} frames=9`, 'bands 0 AAAA', 'ok'] : answer(line));
+        const said = await session.request(`wave ${hash}`);
+        expect(said.lines.map((line) => line.head)).toEqual(['wave', 'bands']);
+        const waved: string[] = [];
+        session.on('waved', (of) => waved.push(of));
+        engine.doors[0]!.say(`waved ${hash}`);
+        expect(waved).toEqual([hash]);
     });
 
     it('says the blob check went unanswered, not that nothing is missing, when the connection drops', async () => {

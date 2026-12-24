@@ -1,8 +1,9 @@
 /** What an agent reads of one node: the engine's lines about that node and no other. */
 
-import { beforeEach, describe, expect, it } from 'vitest';
-import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import shipped from '../../../core/__tests__/fixtures/kinds';
 import type { CoreGraphBinding } from '../../../core/coreGraph';
+import { setKeysMode, setKeysModes } from '../../../core/coreKeys';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import { docFromLines, type Kind } from '../../../core/protocol';
 import { useLogStore } from '../../../store/logStore';
@@ -37,6 +38,39 @@ describe('the engine\'s lines about a node', () => {
         expect((other.data as { recentLogs: unknown[] }).recentLogs).toEqual([]);
         const own = await lookAtNode(binding, 'synth');
         expect((own.data as { recentLogs: Array<{ message: string }> }).recentLogs.map((l) => l.message)).toEqual(['stopped: timed out']);
+    });
+});
+
+describe('whether the letters of the computer play', () => {
+    const keyed = docFromLines(['node keys keys.in', 'node pads keys.in']);
+    const at = { model: () => ({ kinds, patch: keyed, layout: docFromLines([]) }), session: { patch: keyed, insides: new Map(), watched: new Set(), values: new Map(), request: async () => ({ ok: true, lines: [], reasons: [] }) } } as unknown as CoreGraphBinding;
+    const says = async (id: string) => ((await lookAtNode(at, id)).data as { computerKeys?: string }).computerKeys;
+    afterEach(() => {
+        setKeysMode(1);
+        setKeysModes(new Map());
+    });
+
+    it('is said of each keyboard, with the number that switches it on', async () => {
+        setKeysModes(new Map([['keys', 2], ['pads', 3]]));
+        expect(await says('pads')).toBe('The letters of the computer are shortcuts now and play nothing: to play pads the person presses 3, its number.');
+        setKeysMode(3);
+        expect(await says('pads')).toBe('The letters of the computer play pads.');
+        expect(await says('keys')).toContain('the person presses 2');
+    });
+});
+
+describe('what a node says', () => {
+    it('is each number it gives, and a looper is not called sounding for what it hears', async () => {
+        const looped = docFromLines(['node loop audio.looper', 'node out audio.out', 'wire loop.audio -> out.audio']);
+        const says: Record<string, string> = { state: '5', layers: '2', level: '0.4' };
+        const values = new Map([...Object.entries(says).map(([name, value]) => [`loop.${name}`, value] as const), ['out.peak_left', '0'], ['out.peak_right', '0']]);
+        const at = {
+            model: () => ({ kinds, patch: looped, layout: docFromLines([]) }),
+            session: { patch: looped, insides: new Map(), watched: new Set(values.keys()), values, request: async () => ({ ok: false, lines: [], reasons: ['no such output'] }) },
+        } as unknown as CoreGraphBinding;
+        const { summary, data } = await lookAtNode(at, 'loop');
+        expect((data as { reads: unknown }).reads).toEqual(says);
+        expect(summary).toContain('silent');
     });
 });
 

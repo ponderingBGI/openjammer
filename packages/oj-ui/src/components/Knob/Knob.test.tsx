@@ -300,6 +300,38 @@ describe('Knob quiet commit coalescing', () => {
         expect(onCommit.mock.lastCall?.[0]).toBeCloseTo(70, 9);
     });
 
+    it('keeps the wheel from what lies under it, so it stays under the pointer', () => {
+        const under = vi.fn();
+        render(<Host initial={99} />);
+        const el = dial();
+        document.body.addEventListener('wheel', under);
+        el.focus();
+        // At its end as well.
+        for (let i = 0; i < 3; i += 1) fireEvent.wheel(el, { deltaY: -1 });
+        expect(under).not.toHaveBeenCalled();
+        el.blur();
+        fireEvent.wheel(el, { deltaY: -1 });
+        expect(under).toHaveBeenCalledTimes(1);
+        document.body.removeEventListener('wheel', under);
+    });
+
+    it('counts each press, also while what it is given lags behind them', () => {
+        vi.useFakeTimers();
+        const onChange = vi.fn();
+        const knob = (value: number) => <Knob label="CUTOFF" min={0} max={100} value={value} onChange={onChange} />;
+        const { rerender } = render(knob(50));
+        for (let i = 0; i < 5; i += 1) {
+            fireEvent.keyDown(dial(), { key: 'ArrowUp' });
+            rerender(knob(50));
+        }
+        expect(onChange.mock.lastCall?.[0]).toBeCloseTo(55, 6);
+        // Once it is quiet it goes by what it is given again.
+        act(() => { vi.advanceTimersByTime(180); });
+        rerender(knob(20));
+        fireEvent.keyDown(dial(), { key: 'ArrowUp' });
+        expect(onChange.mock.lastCall?.[0]).toBeCloseTo(21, 6);
+    });
+
     it('coalesces held ArrowUp repeat events into one commit', () => {
         vi.useFakeTimers();
         const onChange = vi.fn();

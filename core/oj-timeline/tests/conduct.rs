@@ -34,8 +34,9 @@ impl Sink for Forward<'_> {
         }
     }
     fn phase(&mut self, _: usize, _: f32) {}
-    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
-        self.conductor.ran("clock", at, map, from, frames, moved);
+    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool, between: f64) {
+        self.conductor
+            .ran("clock", at, map, from, frames, moved, between);
     }
 }
 
@@ -327,6 +328,75 @@ fn a_seek_lets_go_of_what_is_on_and_plays_on_from_where_it_lands() {
     assert_eq!(run.offs()[0], (at + 10, 50));
     assert_eq!(run.offs().len(), 2);
     assert_eq!(run.conductor.sounding(), 0);
+}
+
+#[test]
+fn a_loop_closed_after_its_end_goes_on_in_time_with_what_it_owes() {
+    // A beat on beats 0 and 1, and behind the loop's end a note that is held.
+    let beat = song(&[(0, 480, 36), (960, 240, 38), (3840, 3840, 50)]);
+    let heard = |late: bool, by: u64| {
+        let mut run = Run::new(&beat, settings(120.0));
+        run.play(96_000 + by, 64);
+        run.settings.looped = Some((0.0, 4.0));
+        let at = run.start;
+        run.block(64, &[(0, Command::Round(0.0, 4.0, late))]);
+        run.play(96_000, 64);
+        (at, run)
+    };
+    // 100 ms late: the first beat sounds at once, and all the rest where a
+    // loop that was closed in time has it.
+    let (at, run) = heard(true, 4_800);
+    assert_eq!(at, 100_800);
+    let after = |run: &Run| {
+        run.ons()
+            .into_iter()
+            .filter(|(f, _)| *f >= 96_064)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(after(&run), [(at, 36), (120_000, 38), (192_000, 36)]);
+    // The held note is let go where it jumped, and the late one ends in time.
+    assert!(run.offs().contains(&(at, 50)) && run.offs().contains(&(108_000, 36)));
+    // A hand that plays the round itself is owed nothing.
+    let (_, run) = heard(false, 4_800);
+    assert_eq!(after(&run), [(120_000, 38), (192_000, 36)]);
+    // Two rounds and a bit late it is as far into the round.
+    let (_, run) = heard(false, 2 * 96_000 + 4_800);
+    assert_eq!(run.ons().last(), Some(&(384_000, 36)));
+    // Before the end nothing happens: it comes round by itself.
+    let mut run = Run::new(&beat, settings(120.0));
+    run.settings.looped = Some((0.0, 4.0));
+    run.play(12_032, 64);
+    run.block(64, &[(0, Command::Round(0.0, 4.0, true))]);
+    run.play(96_000, 64);
+    assert_eq!(run.ons(), [(0, 36), (24_000, 38), (96_000, 36)]);
+    assert_eq!(run.offs()[0], (12_000, 36));
+}
+
+#[test]
+fn another_part_of_the_song_begins_on_the_line_and_owes_nothing() {
+    // The part that comes next by itself, and at beat 8 the one to go to.
+    let parts = song(&[
+        (2880, 1920, 36),
+        (3840, 960, 50),
+        (7680, 480, 40),
+        (8640, 240, 42),
+    ]);
+    let mut run = Run::new(&parts, settings(120.0));
+    run.play(48_000, 64);
+    run.block(64, &[(0, Command::SeekAt(8.0, 4.0))]);
+    run.play(96_000, 64);
+    assert_eq!(run.ons(), [(72_000, 36), (96_000, 40), (120_000, 42)]);
+    // What reaches over the line is let go on it.
+    assert_eq!(run.offs()[0], (96_000, 36));
+
+    // Asked 100 ms after the line, the first note sounds at once, and the
+    // rest where a jump in time has it.
+    let mut run = Run::new(&parts, settings(120.0));
+    run.play(100_800, 64);
+    let at = run.start;
+    run.block(64, &[(0, Command::SeekAt(8.0, 4.0))]);
+    run.play(48_000, 64);
+    assert_eq!(run.ons()[2..], [(at, 40), (120_000, 42)]);
 }
 
 #[test]
@@ -1496,7 +1566,8 @@ fn wave_run(clips: &str, settings: Settings) -> Run {
     let sound = Sound {
         samples: (0..200_000u32)
             .map(|n| libm::cosf((n % 480) as f32 * turn))
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
         channels: 1,
         rate: RATE as f32,
     };
@@ -1574,7 +1645,10 @@ fn a_loop_is_laid_out_in_the_song_under_the_playhead_and_nobody_hears_it() {
     let start = |song: &str, beats: f64| {
         let mut run = Run::new(song, looped(beats));
         let sound = Sound {
-            samples: (0..200_000u32).map(|n| (n % 977) as f32 / 977.0).collect(),
+            samples: (0..200_000u32)
+                .map(|n| (n % 977) as f32 / 977.0)
+                .collect::<Vec<_>>()
+                .into(),
             channels: 1,
             rate: RATE as f32,
         };

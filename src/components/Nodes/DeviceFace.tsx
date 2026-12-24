@@ -12,7 +12,9 @@ import { Hint } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { HINTS } from '../../hints';
 import { outputsOf, partOf, readMap } from '../../midi/controls';
-import { controlFor, controlName, nameMatches, readSource } from '../../midi/devices';
+import { pressName } from '../../core/presses';
+import { readDoes } from '../../midi/does';
+import { controlFor, controlName, nameMatches, readSource, sameSource } from '../../midi/devices';
 import { onHeard, useDevices } from '../../midi/deviceStore';
 import { drawnSize, type Face } from '../../midi/learn';
 import { Spring } from '../../motion/spring';
@@ -44,7 +46,8 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
     const name = heardName(node);
     const here = useDevices((state) => state.here.some((port) => nameMatches(name, port)));
     const first = useDevices((state) => state.first[node.id] ?? -1);
-    const map = (node.data as Record<string, unknown>).map;
+    const { map, does } = node.data as Record<string, unknown>;
+    const presses = useMemo(() => [...readDoes(typeof does === 'string' ? does : '')], [does]);
     const entries = useMemo(() => readMap(typeof map === 'string' ? map : ''), [map]);
     const outputs = useMemo(() => outputsOf(device.controls, entries, first), [device.controls, entries, first]);
     const pads = useMemo(() => new Set(device.controls.filter(([type]) => type === 'pad').flatMap((control) => {
@@ -148,7 +151,8 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
                 const [main, ...more] = outputs[index] ?? [];
                 const from = main ? socket?.(main) : undefined;
                 const words = controlName(control);
-                return <Hint key={source} {...HINTS.deviceControl} hint={words}><button
+                const press = presses.find(([, other]) => sameSource(other, source))?.[0];
+                return <Hint key={source} {...HINTS.deviceControl} hint={press ? `${words}: ${pressName(press)}` : words}><button
                     type="button"
                     {...from}
                     className={`device__control device__control--${type}${type === 'wheel' && w > h ? ' is-across' : ''}${sticks.some((one) => one.includes(source)) ? ' is-stick' : ''}${from?.['data-port-connected'] ? ' is-wired' : ''}${device.guessed?.has(source) ? ' is-guessed' : ''}`}

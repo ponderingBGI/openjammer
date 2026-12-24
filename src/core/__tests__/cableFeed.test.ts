@@ -6,7 +6,7 @@ import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import { CORE_KIND_KEY } from '../nodeKeys';
 import { docFromLines, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 

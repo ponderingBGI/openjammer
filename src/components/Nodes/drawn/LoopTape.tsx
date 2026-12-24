@@ -7,20 +7,23 @@
  * (`core/looperTakes.ts`).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { Hint, IconButton, IconClose, IconMute, Input } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { useCoreRuntime } from '../../../core/coreRuntime';
-import { LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../../core/liveFaces';
+import { soundLetGo } from '../../../core/coreSamples';
+import { LOOPER_LAYERS, LOOPER_STATES, looperLayer, looperMute } from '../../../core/liveFaces';
+import { loadLayer } from '../../../core/looperFiles';
 import { barsPath, layersIn, LoopMemory, LOOPING, PARTS, spanOf } from '../../../core/loopMemory';
 import { looperNow, looperSeen } from '../../../core/looperTakes';
-import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { useCoreValue } from '../../../core/useCoreValue';
 import { HINTS } from '../../../hints';
+import { carriesFiles } from '../../../utils/droppedFiles';
 import { useScrollCapture } from '../../../hooks/useScrollCapture';
 import { everyFrame } from '../../../motion/spring';
 import { useGraphStore } from '../../../store/graphStore';
-import { useGestureBracket } from '../nodeControls';
+import { atOnce, useGestureBracket } from '../nodeControls';
 import { useSocket } from '../sockets';
 import { useDialled } from '../useDialled';
 import './LoopTape.css';
@@ -37,7 +40,8 @@ const secondsText = (seconds: number) => String(Number(seconds.toFixed(1)));
 
 export function LoopTape({ node }: { node: GraphNode }) {
     const hub = useCoreRuntime((state) => state.hub);
-    const session = useCoreRuntime((state) => state.binding?.session);
+    const binding = useCoreRuntime((state) => state.binding);
+    const session = binding?.session;
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const data = node.data as Record<string, unknown>;
     const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
@@ -46,6 +50,7 @@ export function LoopTape({ node }: { node: GraphNode }) {
     const layers = layersIn(kept);
     const length = useDialled(node.id, 'length', from.length, Number(data.length ?? 0));
     const [problem, setProblem] = useState('');
+    const [over, setOver] = useState(false);
 
     const nothing = useMemo(() => new LoopMemory(), []);
     const memory = looperSeen(hub, node.id)?.memory ?? nothing;
@@ -103,11 +108,37 @@ export function LoopTape({ node }: { node: GraphNode }) {
     const sounds = state === LOOPING.playing;
     const seconds = Number(useCoreValue(first || !kept ? null : `${node.id}.loop`) ?? 0);
 
+    const carries = (event: DragEvent) => carriesFiles(event.dataTransfer) || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
+    const drop = (event: DragEvent) => {
+        setOver(false);
+        const sound = soundLetGo(event.dataTransfer);
+        if (!sound || !binding) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setProblem('');
+        void loadLayer(binding, node.id, sound).then((why) => setProblem(why ?? ''), (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)));
+    };
+
     // A button that is pressed with the keyboard keeps its keys: they are not the canvas's.
     const keepKeys = (event: KeyboardEvent) => {
         if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
     };
-    return <div className={`loop-tape${busy ? ' is-recording' : ''}`} data-core-live-panel="audio.looper" data-looper-state={state} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepKeys} onKeyUp={keepKeys}>
+    return <div
+        className={`loop-tape${busy ? ' is-recording' : ''}${over ? ' is-drop-target' : ''}`}
+        data-core-live-panel="audio.looper"
+        data-looper-state={state}
+        onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={keepKeys}
+        onKeyUp={keepKeys}
+        onDragOver={(event) => {
+            if (!carries(event)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setOver(true);
+        }}
+        onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); }}
+        onDrop={drop}
+    >
         <div className="loop-tape__top">
             {recording && <span className="loop-tape__clock"><span ref={clockRef} />{(!first || wanted > 0) && <span className="loop-tape__of">/</span>}</span>}
             {kept || (first && wanted === 0)
@@ -116,7 +147,7 @@ export function LoopTape({ node }: { node: GraphNode }) {
             {kept > 0 && !recording && <IconButton variant="node" className="loop-tape__clear" label={`${node.id}: ${HINTS.loopClear.hint}`} hint={HINTS.loopClear} icon={<IconClose size={14} />} onClick={(event) => { event.currentTarget.blur(); void fire('clear'); }} />}
         </div>
         <div className="loop-tape__rows" role="group" aria-label={`${node.id} layers`} style={{ '--rows': rows } as CSSProperties}>
-            {layers.map((n) => <Layer key={n} node={node.id} n={n} path={barsPath(memory.layers.get(n) ?? null)} set={Number(data[looperMute(n)] ?? 0) >= 0.5} from={from[looperMute(n)]} drop={() => void fire(`drop ${n}`)} />)}
+            {layers.map((n) => <Layer key={n} node={node.id} n={n} path={barsPath(memory.layers.get(n) ?? null)} set={Number(data[looperMute(n)] ?? 0) >= 0.5} from={from[looperMute(n)]} file={String(data[looperLayer(n)] ?? '')} drop={() => void fire(`drop ${n}`)} />)}
             {(busy || !layers.length) && <div className={`loop-tape__row${busy ? ' is-take' : ''}${state === LOOPING.waiting ? ' is-waiting' : ''}`}>
                 <svg viewBox={`0 0 ${PARTS} 2`} preserveAspectRatio="none" aria-hidden="true"><path ref={takeRef} /></svg>
             </div>}
@@ -147,25 +178,39 @@ export function LoopTape({ node }: { node: GraphNode }) {
     </div>;
 }
 
-/** One layer. Pressed, it is silent or heard again. */
-function Layer({ node, n, path, set, from, drop }: { node: string; n: number; path: string; set: boolean; from: string | undefined; drop: () => void }) {
+/** One layer. Pressed, it is silent or heard again; dragged, it is a sound for anything that plays one. */
+function Layer({ node, n, path, set, from, file, drop }: { node: string; n: number; path: string; set: boolean; from: string | undefined; file: string; drop: () => void }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const mute = useDialled(node, looperMute(n), from, Number(set));
     const muted = mute.value >= 0.5;
+    const press = () => {
+        if (mute.turn) mute.turn(muted ? 0 : 1);
+        else if (!mute.driven) updateNodeData<NodeData>(node, { [looperMute(n)]: muted ? 0 : 1 });
+    };
     return <div className={`loop-tape__row${muted ? ' is-muted' : ''}`} data-looper-layer={n}>
         <Hint {...(muted ? HINTS.loopUnmute : HINTS.loopMute)}>
-            <button
-                type="button"
+            {/* Not a <button>: Firefox drags none. */}
+            <div
+                role="button"
+                tabIndex={0}
                 className="loop-tape__layer"
+                draggable={Boolean(file)}
+                onDragStart={(event) => {
+                    event.dataTransfer.setData(BLOB_DRAG_TYPE, file);
+                    event.dataTransfer.effectAllowed = 'copy';
+                }}
                 aria-pressed={muted}
                 aria-disabled={mute.driven}
                 aria-label={`Layer ${n}${muted ? ', muted' : ''}${mute.driven ? `, by ${from}` : ''}`}
                 onClick={(event) => {
                     if (event.detail) event.currentTarget.blur();
-                    if (mute.turn) mute.turn(muted ? 0 : 1);
-                    else if (!mute.driven) updateNodeData<NodeData>(node, { [looperMute(n)]: muted ? 0 : 1 });
+                    press();
                 }}
                 onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        if (!event.repeat) press();
+                    }
                     if (event.key !== 'Delete' && event.key !== 'Backspace') return;
                     // Not the card: the layer.
                     event.preventDefault();
@@ -175,7 +220,7 @@ function Layer({ node, n, path, set, from, drop }: { node: string; n: number; pa
             >
                 <svg viewBox={`0 0 ${PARTS} 2`} preserveAspectRatio="none" aria-hidden="true"><path d={path} /></svg>
                 {muted && <IconMute size={14} className="loop-tape__muted" />}
-            </button>
+            </div>
         </Hint>
         <IconButton variant="node" className="loop-tape__drop" label={`${node}: ${HINTS.loopDrop.hint}, ${n}`} hint={HINTS.loopDrop} icon={<IconClose size={12} />} onClick={drop} />
     </div>;
@@ -264,21 +309,4 @@ function LoopLength({ node, value, driven, set }: { node: string; value: number;
             >{value > 0 ? <>{secondsText(value)}<small>s</small></> : '∞'}</span>
         </Hint>
     </>;
-}
-
-/**
- * Done as the finger comes down, not as it lifts: a loop is closed on the beat.
- * What presses it without a pointer (a key, a screen reader) clicks.
- */
-function atOnce(run: () => void) {
-    return {
-        onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
-            if (event.button === 0) run();
-        },
-        onClick: (event: MouseEvent<HTMLButtonElement>) => {
-            if (event.detail === 0) run();
-            // The keys stay with the music.
-            else event.currentTarget.blur();
-        },
-    };
 }

@@ -20,8 +20,9 @@
  */
 
 import { isMappedOutput, outputsOf, readMap, widened, writeMap, type Entry } from '../midi/controls';
+import { boundTo, PEDAL, readDoes, writeDoes, type Does } from '../midi/does';
 import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, type Control, type Heard } from '../midi/devices';
-import { deviceKey, faceFor, heldDial, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
+import { deviceKey, faceFor, followButtons, heldButton, heldDial, heldIsJoined, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
 import { followGamepads } from '../midi/gamepads';
 import { drawnSize, touched, type Sent } from '../midi/learn';
 import { knobTurned } from '../song/turns';
@@ -36,10 +37,14 @@ import { midiLine } from './coreLive';
 import { showPlayed } from './coreLiveStore';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
-import { arriveLines, takeDials, takenTo, textOf } from './deviceEdits';
+import { arriveLines, midiNodes, takeDials, takenTo, textOf } from './deviceEdits';
+import { flips } from './flips';
+import { dialOf, holdOf } from './joins';
 import { morphAt } from './morph';
+import { doesHere, forgetPadsBefore, padsBefore } from './padsAlong';
 import { emptyOverlay, type CoreModel } from './projection';
-import { formatNumber, quoteText, type CoreDoc } from './protocol';
+import { press } from './presses';
+import { formatNumber, quoteText } from './protocol';
 
 const log = logger('midi');
 
@@ -49,27 +54,6 @@ const TOGETHER_MS = 250;
 const RESTS_MS = 900;
 /** How long after a knob's last word what it gives is still its hand's: less than the engine leaves its dial to it (`HOLDS` in `oj-timeline`'s `host.rs`). */
 const HAND_MS = 400;
-/** How deep groups inside groups are looked into for a `midi.in`. */
-const MOST_DEPTH = 8;
-
-/** Every `midi.in` of the patch, inside the groups that are read too, by store id. */
-function midiNodes(binding: CoreGraphBinding): Array<{ id: string; name: string; map: string; any: boolean }> {
-    const found: Array<{ id: string; name: string; map: string; any: boolean }> = [];
-    const look = (doc: CoreDoc, prefix: string, depth: number) => {
-        for (const [local, node] of doc.nodes) {
-            if (node.kind === 'midi.in') {
-                const model = { patch: doc } as CoreModel;
-                const name = textOf(model, local, 'name');
-                found.push({ id: `${prefix}${local}`, name, map: textOf(model, local, 'map'), any: name === '' && !node.sets.has('device') });
-            }
-            const inside = depth < MOST_DEPTH ? binding.session.insides.get(node.kind) : undefined;
-            if (inside) look(inside.patch, `${prefix}${local}/`, depth + 1);
-        }
-    };
-    look(binding.session.patch, '', 0);
-    return found;
-}
-
 interface Access {
     inputs: Map<string, { name: string | null; state?: string; onmidimessage: ((event: { data: Uint8Array | null }) => void) | null }>;
     onstatechange: ((event: unknown) => void) | null;
@@ -110,7 +94,7 @@ export async function openWebMidi(ask = true): Promise<void> {
 function tellTurned(binding: CoreGraphBinding, node: string, output: string, value: number, before: number): void {
     const { holder, local } = splitStoreId(node);
     const level = scopeOf(binding.model(), binding.session.insides, holder);
-    const refs = [...level?.model.patch.wires ?? []].flatMap(([to, from]) => (from === `${local}.${output}` ? [`${level!.prefix}${to}`] : []));
+    const refs = [...level?.model.patch.wires ?? []].flatMap(([to, from]) => (from === `${local}.${output}` ? [`${level!.prefix}${dialOf(level!.model.patch, to)}`] : []));
     if (refs.length) knobTurned(`${node}.${output}`, refs, value, before);
 }
 
@@ -120,9 +104,14 @@ const followed = new WeakMap<CoreGraphBinding, (node: string, output: string, st
 /** Turn what a device's control turns, from the screen. The control takes it on from there, wherever it stands itself. */
 function turnControl(binding: CoreGraphBinding, node: string, output: string, { low, high, start }: Entry, value: number): void {
     const [least, most] = low < high ? [low, high] : [high, low];
-    void binding.session.note(`note ${node} put ${output} ${formatNumber(Math.min(most, Math.max(least, value)))}`);
+    const to = Math.min(most, Math.max(least, value));
+    void binding.session.note(`note ${node} put ${output} ${formatNumber(to)}`);
     followed.get(binding)?.(node, output, start);
+    binding.hub.turned(`${node}.${output}`, to);
 }
+
+/** Whether a message is a press: a pad hit however softly, a button or a pedal past its middle. */
+const pressed = ({ what, raw }: Heard): boolean => (what === 'note' ? raw > 0 : what === 'cc' && raw >= 64);
 
 /** Ports a device has arrived by since it was plugged in: taken back, it stays away. */
 const arrived = new Set<string>();
@@ -164,7 +153,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
 
     const arrive = async (port: string) => {
         if (arrived.has(port) || coming.has(port) || session.status !== 'live') return;
-        if (midiNodes(binding).some(({ name }) => nameMatches(name, port))) return;
+        if (midiNodes(session).some(({ name }) => nameMatches(name, port))) return;
         const held = new Map<number, number[]>();
         coming.set(port, held);
         arrived.add(port);
@@ -178,7 +167,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             // Where the cards are on screen: some have no place in the song yet.
             const overlay = { ...emptyOverlay(), positions: new Map([...nodes].filter(([id]) => splitStoreId(id).holder === null).map(([id, { position }]) => [id, position])) };
             const { here } = useDevices.getState();
-            const known = new Map(midiNodes(binding)
+            const known = new Map(midiNodes(session)
                 .filter((one) => one.name && splitStoreId(one.id).holder === null)
                 .map((one) => [one.id, { face: faceFor(useDevices.getState(), one.name), gone: !here.some((other) => nameMatches(one.name, other)) }]));
             const made = arriveLines(model, overlay, name, face, chosen, reserved, known);
@@ -196,6 +185,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             log.warn(`${name} could not be put into the patch: ${answer.reasons.join('; ')}`);
             return;
         }
+        bringPads();
         if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([...new Set([node, ...cards])]);
         // The keys that brought it are still down: they sound now.
         if (node) for (const [key, bytes] of held) {
@@ -287,7 +277,8 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     const turn = (id: string, map: string, heard: Heard) => {
         for (const [output, entry] of readMap(map)) {
             const source = readSource(entry.source);
-            if (entry.start !== null && source && hears(source, heard)) follow(id, output, entry.start);
+            // What a pad gives while it is down is no place it stays at.
+            if (entry.start !== null && (heard.what !== 'note' || entry.toggle) && source && hears(source, heard)) follow(id, output, entry.start);
         }
     };
 
@@ -302,11 +293,31 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const controls = level ? controlsOf(level.model, local) : [];
         const control = controlFor(controls, heard);
         if (!level || control < 0 || controls[control]![0] === 'keys') return;
+        const [target, type] = [level.model.patch.nodes.get(splitStoreId(dial.node).local), controls[control]![0]];
+        const input = level.model.kinds.get(target?.kind ?? '')?.in.find(({ name }) => name === dial.port);
+        // A pad that hits a switch means it at once.
+        const hit = (type === 'pad' || type === 'button') && input !== undefined && flips(input);
+        if (heard.what === 'note' ? !hit || heard.raw === 0 : hit && !pressed(heard)) return;
         moved = moved.dial === dial && moved.control === control ? { ...moved, times: moved.times + 1 } : { dial, control, times: 1 };
-        if (moved.times !== 3) return;
+        if (moved.times !== (hit ? 1 : 3)) return;
         const outputs = outputsOf(controls, readMap(map), control)[control]!;
-        const now = level.model.patch.wires.get(`${splitStoreId(dial.node).local}.${dial.port}`);
-        if (!outputs.length || outputs.some((output) => now === `${local}.${output}`)) return;
+        const now = level.model.patch.wires.get(holdOf(level.model.patch, `${splitStoreId(dial.node).local}.${dial.port}`));
+        if (outputs.some((output) => now === `${local}.${output}`)) {
+            // The pad that switches it already lets go of it, as one does of a button.
+            const { connections, removeConnection } = useGraphStore.getState();
+            const wire = hit && [...connections].find(([, { targetNodeId, targetPortId }]) => targetNodeId === dial.node && targetPortId === dial.port);
+            if (!wire) return;
+            removeConnection(wire[0]);
+            heldIsJoined();
+            return;
+        }
+        if (!outputs.length) return;
+        if (hit) {
+            useDevices.setState((state) => ({ first: { ...state.first, [id]: control } }));
+            useGraphStore.getState().addConnection(id, outputs[0]!, dial.node, dial.port);
+            heldIsJoined();
+            return;
+        }
         const to = `${splitStoreId(dial.node).local}.${dial.port}`;
         let taken = false;
         void binding.applyEdit((model) => {
@@ -324,6 +335,33 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         });
     };
 
+    /** Hold a button on the screen and hit a pad, a button or the pedal: that presses it from now on, and hit once more it does not. */
+    const joinButton = (word: string, id: string, does: Does, port: string, heard: Heard): void => {
+        const { local, holder } = splitStoreId(id);
+        const level = scopeOf(binding.model(), session.insides, holder);
+        const controls = level ? controlsOf(level.model, local) : [];
+        const [type, , source] = controls[controlFor(controls, heard)] ?? (heard.what === 'cc' && String(heard.number) === PEDAL ? ['button', '', PEDAL] as const : []);
+        if (!source || (type !== 'pad' && type !== 'button')) return;
+        heldIsJoined();
+        forgetPadsBefore(port);
+        void binding.applyEdit(() => [`set ${local}.does ${quoteText(writeDoes(boundTo(does, word, source)))}`], 'Connect', { holder });
+    };
+
+    /** What was pressed on a device presses its button on the screen: once, however many cards hear it. */
+    const pressButtons = (nodes: ReturnType<typeof midiNodes>, port: string, heard: Heard): void => {
+        if (!pressed(heard)) return;
+        const word = heldButton();
+        const done = new Set<string>();
+        for (const { id, does: written } of nodes) {
+            const does = readDoes(written ?? faceFor(useDevices.getState(), port)?.does ?? '');
+            if (word) joinButton(word, id, does, port, heard);
+            else for (const [each, source] of does) if (!done.has(each) && hears(readSource(source)!, heard)) {
+                done.add(each);
+                press(each, does);
+            }
+        }
+    };
+
     /** Devices no one drew, with controls found since they came: like a known one's, those take the dials still free. */
     const learning = new Set<string>();
     let offering: ReturnType<typeof setTimeout> | null = null;
@@ -332,7 +370,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const state = useDevices.getState();
         for (const port of learning) {
             if (deviceOf(state.library, port)?.height !== undefined) continue;
-            for (const { id } of midiNodes(binding).filter(({ name }) => nameMatches(name, port))) {
+            for (const { id } of midiNodes(session).filter(({ name }) => nameMatches(name, port))) {
                 const { holder, local } = splitStoreId(id);
                 void binding.applyEdit((model) => {
                     const face = faceFor(useDevices.getState(), textOf(model, local, 'name'));
@@ -349,18 +387,30 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     /** A control that sends another number in the device's other mode is heard by both from now on. */
     const widen = (id: string, map: string) => {
         if (looked.get(id) === map) return;
+        // Only once: a pad that is let go of here stays so.
+        const first = !looked.has(id);
         looked.set(id, map);
         const { holder, local } = splitStoreId(id);
         void binding.applyEdit((model) => {
             const wide = widened(readMap(textOf(model, local, 'map')), controlsOf(model, local));
-            return wide && [`set ${local}.map ${quoteText(writeMap(wide))}`];
+            // One that came before its own buttons were known gets what they press, and what the song before put on its pads.
+            const does = doesHere(model, local, first);
+            const lines = [...(wide ? [`set ${local}.map ${quoteText(writeMap(wide))}`] : []), ...(does !== null ? [`set ${local}.does ${quoteText(does)}`] : [])];
+            return lines.length ? lines : null;
         }, 'Turn', { record: false, holder });
     };
+
+    /** What the song before put on the pads of a device is on them before one is hit. */
+    const bringPads = () => {
+        if (!alive || !useDevices.getState().library.length) return;
+        for (const { id, name, map } of midiNodes(session)) if (name && padsBefore(name).size) widen(id, map);
+    };
+    offs.push(session.on('loaded', bringPads));
 
     const heardFrom = (port: string, bytes: number[]) => {
         const heard = readMessage(bytes);
         if (!heard) return;
-        const nodes = midiNodes(binding).filter(({ name, any }) => any || nameMatches(name, port));
+        const nodes = midiNodes(session).filter(({ name, any }) => any || nameMatches(name, port));
         for (const { id } of nodes) (passes(port) ? pass : light)(id, bytes);
         if (heard.what === 'note') {
             const keys = down.get(port) ?? new Map<number, { bytes: number[]; nodes: string[] }>();
@@ -383,18 +433,23 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
                 offering = setTimeout(offerDials, RESTS_MS);
             }
             if (!named.length) {
+                // A pad the song before gave a button presses it here too, also with the touch that brings its device; not while a button is held for it.
+                const does = padsBefore(port);
+                const word = !arrived.has(port) && pressed(heard) && !heldButton() && [...does].find(([, source]) => hears(readSource(source)!, heard))?.[0];
                 if (!arrived.has(port) && !(heard.what === 'note' && heard.raw === 0)) void arrive(port);
+                if (word) press(word, does);
                 const held = coming.get(port);
-                if (held && heard.what === 'note') {
+                if (held && !word && heard.what === 'note') {
                     if (heard.raw) held.set(heard.number, bytes);
                     else held.delete(heard.number);
                 }
             }
         }
-        if (heard.what !== 'note') for (const { id, map } of named) {
+        for (const { id, map } of named) {
             join(id, map, heard);
             turn(id, map, heard);
         }
+        pressButtons(named, port, heard);
         tellHeard(port, heard);
     };
 
@@ -402,7 +457,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     offs.push(useDevices.subscribe((now, before) => {
         if (now.learned === before.learned && now.drawn === before.drawn) return;
         const { nodes, moveNodes } = useGraphStore.getState();
-        for (const { id, name } of midiNodes(binding)) {
+        for (const { id, name } of midiNodes(session)) {
             const [face, was] = [faceFor(now, name), faceFor(before, name)];
             const at = nodes.get(id)?.position;
             if (!face || !was || !at) continue;
@@ -413,7 +468,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         }
     }));
 
-    void loadLibrary().catch((error: unknown) => log.warn(`the device library could not be read: ${String(error)}`));
+    void loadLibrary().then(bringPads).catch((error: unknown) => log.warn(`the device library could not be read: ${String(error)}`));
 
     if (web) {
         let known = new Set<string>();
@@ -475,7 +530,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         );
         if (session.status === 'live') void hear();
     }
-    offs.push(followGamepads({
+    offs.push(followButtons(), followGamepads({
         came: (port) => {
             pads.add(port);
             came(port);

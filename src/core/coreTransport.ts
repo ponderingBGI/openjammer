@@ -25,20 +25,24 @@ import { useCoreRuntime } from './coreRuntime';
 import { useCoreValue } from './useCoreValue';
 import { PLAYABLE_KINDS } from './coreKeys';
 import { formatNumber, splitRef, type CoreDoc, type Kind } from './protocol';
-import { silentAlone, waitsForSong } from './playsAtOnce';
-import { TRANSPORT_KIND } from './backstage';
+import { PLAYER, silentAlone, waitsForSong } from './playsAtOnce';
+import { TRACK_KIND, TRANSPORT_KIND } from './backstage';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { settledOps } from './settledOps';
-import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
+import { HINTS } from '../hints';
+import { leader, machineName, nextWay, setCoreClock, useCoreClock } from './coreClock';
+import { setCoreLink, useCoreLink } from './coreLink';
+import { songOpening, songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { openLanes } from '../song/beginSong';
 import { playSong, showsInk } from '../song/playInk';
 import { writeText } from '../utils/writeText';
+import type { TransportInTime, TransportTempo } from '@openjammer/oj-ui';
 
 export { TRANSPORT_KIND };
 
 /** What a transport is doing, as its status line says. */
-export type CoreTransportState = 'playing' | 'paused' | 'stopped' | 'counting';
+export type CoreTransportState = 'playing' | 'paused' | 'stopped' | 'counting' | 'waiting';
 
 /** One `transport <node> ...` status line, read. */
 export interface CoreTransportStatus {
@@ -55,9 +59,11 @@ export interface CoreTransportStatus {
     map: boolean;
     /** Whether it goes round a loop. */
     loop: boolean;
+    /** Where it goes next, and the beat it goes there on. */
+    goes?: { to: number; at: number };
 }
 
-const STATES = new Set<CoreTransportState>(['playing', 'paused', 'stopped', 'counting']);
+const STATES = new Set<CoreTransportState>(['playing', 'paused', 'stopped', 'counting', 'waiting']);
 
 /** Read the words after `transport ` in a status line. `null` when it is not one. */
 export function parseTransportLine(rest: string): CoreTransportStatus | null {
@@ -71,6 +77,7 @@ export function parseTransportLine(rest: string): CoreTransportStatus | null {
         const value = Number(fields.get(key));
         return fields.has(key) && Number.isFinite(value) ? value : fallback;
     };
+    const [to, at] = (fields.get('goes') ?? '').split('@').map(Number);
     const [n, d] = (fields.get('meter') ?? '4/4').split('/').map(Number);
     return {
         node,
@@ -82,12 +89,21 @@ export function parseTransportLine(rest: string): CoreTransportStatus | null {
         meter: [Number.isFinite(n) && n! > 0 ? n! : 4, Number.isFinite(d) && d! > 0 ? d! : 4],
         map: fields.get('map') === 'given',
         loop: (fields.get('loop') ?? 'off') !== 'off',
+        goes: Number.isFinite(to) && Number.isFinite(at) ? { to: to!, at: at! } : undefined,
     };
 }
 
-/** Whether the transport moves: playing, or counting in before it plays. */
+/** Where the patch's transport is, as the engine says now. Null without one. */
+export async function transportNow(session: CoreSession): Promise<CoreTransportStatus | null> {
+    const { node } = useCoreTransport.getState();
+    const answer = node ? await session.transport('', node) : null;
+    const line = answer?.lines.find((l) => l.head === 'transport');
+    return line ? parseTransportLine(line.rest) : null;
+}
+
+/** Whether the transport moves: playing, or about to: counting in, or waiting for the bar of those it plays in time with. */
 export function isRolling(state: CoreTransportState | undefined): boolean {
-    return state === 'playing' || state === 'counting';
+    return state === 'playing' || state === 'counting' || state === 'waiting';
 }
 
 /** The transport the pill plays: the patch's first `ctl.transport` node, in the order the patch holds them. */
@@ -101,8 +117,10 @@ export function firstTransport(patch: CoreDoc): string | null {
  * not played by a person. A keyboard into a synth is silent until a key is
  * pressed, a drum kit until it is hit, a sample until it is started and a
  * microphone until someone sings; an oscillator or a clock is not. A slow wave
- * on a dial, like all that only moves values, starts nothing. With a sequencer that waits for the song, and that nothing
- * else steps, it is Play that starts it, whatever else sounds.
+ * on a dial, like all that only moves values, starts nothing, nor does what
+ * presses a speaker's `keep`, nor a track that counts along. With a sequencer
+ * that waits for the song, and that nothing else steps, it is Play that starts
+ * it, whatever else sounds.
  */
 export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): boolean {
     const movesValues = (id: string) => Boolean(kinds.get(patch.nodes.get(id)?.kind ?? '')?.out.every((port) => port.flow === 'value'));
@@ -110,8 +128,9 @@ export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>)
     const feeding = new Set<string>();
     for (const [to, from] of patch.wires) {
         const source = splitRef(from)[0];
-        if (movesValues(source)) continue;
-        fed.add(splitRef(to)[0]);
+        const [into, port] = splitRef(to);
+        if (movesValues(source) || (patch.nodes.get(into)?.kind === 'audio.out' && port !== 'audio') || (patch.nodes.get(into)?.kind === TRACK_KIND && port === 'clock')) continue;
+        fed.add(into);
         feeding.add(source);
     }
     const waits = (id: string) => {
@@ -121,8 +140,20 @@ export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>)
     if ([...feeding].some(waits)) return false;
     return [...feeding].some((id) => {
         const kind = patch.nodes.get(id)?.kind ?? '';
-        return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && kind !== AUDIO_IN_KIND && !silentAlone(kinds.get(kind));
+        return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && kind !== AUDIO_IN_KIND && kind !== TRACK_KIND && !silentAlone(kinds.get(kind));
     });
+}
+
+/** Whether something is heard now with no hand on it: the patch goes on by itself, the song or a sequencer plays, or a player or a looper goes round. */
+export async function playsByItself(session: CoreSession): Promise<boolean> {
+    const { patch, kinds } = session;
+    if (soundsByItself(patch, kinds)) return true;
+    const inSong = useArrangementStore.getState().arrangement?.tracks.some(({ clips }) => clips.length) || [...patch.nodes.values()].some(({ kind }) => waitsForSong(kinds.get(kind)));
+    if (inSong && transportRolling(useCoreTransport.getState())) return true;
+    // A looper that plays says 3, and 4 while a layer is played over it.
+    const going = [...patch.nodes].flatMap(([id, { kind }]) => (kind === PLAYER ? [`${id}.playing 1`] : kind === 'audio.looper' ? [`${id}.state 3`, `${id}.state 4`] : []));
+    const said = await Promise.all(going.map((one) => session.watch(one.split(' ')[0]!)));
+    return said.some(({ lines }, n) => lines.some(({ rest }) => rest === going[n]));
 }
 
 /** `bar.beat`, as the old pill shows a song's position. */
@@ -253,6 +284,8 @@ export function attachCoreTransport(session: CoreSession): () => void {
  * the patch too.
  */
 export function toggleCoreTransport(session: CoreSession | null): void {
+    const opening = songOpening();
+    if (opening) return void opening.then((there) => there && toggleCoreTransport(session));
     const view = useCoreTransport.getState();
     const song = useArrangementStore.getState();
     const muted = useCoreLive.getState().audio?.muted;
@@ -312,6 +345,12 @@ export function seekCoreTransport(session: CoreSession | null, text: string): vo
 export function setCoreTempo(binding: CoreGraphBinding | null, bpm: number): Promise<boolean> {
     const node = useCoreTransport.getState().node;
     if (!binding || !node || !Number.isFinite(bpm)) return Promise.resolve(false);
+    // A machine leads: its tempo is set on it, and this one would only change unheard.
+    if (leader(useCoreClock.getState().machines)) return Promise.resolve(false);
+    // The patch has it already, and those it plays in time with do not.
+    if (useCoreLink.getState().others > 0 && Number(binding.session.patch.nodes.get(node)?.sets.get('bpm') ?? 120) === bpm) {
+        return binding.session.transport(`tempo ${formatNumber(bpm)}`, node).then((answer) => answer.ok);
+    }
     return binding.setInput(node, 'bpm', formatNumber(bpm), 'Set tempo');
 }
 
@@ -326,7 +365,7 @@ export interface PillTransport {
     node: string;
     /** Rolling, as asked or as the engine said. */
     rolling: boolean;
-    tempo: { value: number; min: number; max: number; onCommit: (bpm: number) => void };
+    tempo: TransportTempo & { min: number; max: number };
     position: { display: string; pending: boolean; onSeek: (text: string) => void };
 }
 
@@ -368,20 +407,44 @@ export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTr
     // starts; the status's before the engine has said the output.
     const watched = Number(useCoreValue(node ? `${node}.bpm` : null) ?? Number.NaN);
     const bpm = Number.isFinite(watched) && watched > 0 ? watched : status?.bpm;
+    const { can, on, others } = useCoreLink();
+    const machines = useCoreClock((state) => state.machines);
+    const inTime = useMemo((): TransportInTime[] => {
+        if (!session) return [];
+        const link = can ? [{ name: 'Ableton Link', words: HINTS.transportLink, on, others, onToggle: (): void => void setCoreLink(session, !on) }] : [];
+        return [...link, ...machines.flatMap((machine) => {
+            const name = machineName(machine);
+            if (!name) return [];
+            const { port, leads, follows, waits } = machine;
+            const way = leads === 'on' || (leads === 'off' && follows !== 'on') ? 'from' as const : 'to' as const;
+            return [{
+                name,
+                words: way === 'from' ? HINTS.transportLeads : HINTS.transportFollows,
+                on: leads === 'on' || follows === 'on',
+                way,
+                waits,
+                onToggle: (): void => void setCoreClock(session, port, nextWay(machine)),
+            }];
+        })];
+    }, [can, on, others, session, machines]);
+    const led = leader(machines) !== undefined;
     const tempo = useMemo(() => ({
         value: bpm ?? 120,
+        inTime,
+        led,
         min: range?.min ?? 10,
         max: range?.max ?? 999,
         onCommit: (next: number): void => {
             void setCoreTempo(binding, Math.round(next * 100) / 100);
         },
-    }), [bpm, range, binding]);
+    }), [bpm, range, binding, inTime, led]);
     const bar = status?.bar;
     const beat = status?.beat;
+    const waiting = status?.state === 'waiting';
     const position = useMemo(() => ({
         display: barBeat(bar ?? 1, beat ?? 1),
-        pending: asked !== null,
+        pending: asked !== null || waiting,
         onSeek: (text: string) => seekCoreTransport(session, text),
-    }), [bar, beat, asked, session]);
+    }), [bar, beat, asked, waiting, session]);
     return node ? { node, rolling, tempo, position } : null;
 }

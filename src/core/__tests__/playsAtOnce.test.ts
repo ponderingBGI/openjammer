@@ -2,9 +2,9 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadLibrary } from '../../midi/deviceStore';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import { goesOnAWire } from '../kindActions';
-import { patchAfter } from '../joins';
+import { jointsOf, patchAfter } from '../joins';
 import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce } from '../playsAtOnce';
 import { padHasJob } from '../drumPads';
 import { handLines } from '../keyboardInHand';
@@ -14,7 +14,7 @@ import { docFromLines, type Kind } from '../protocol';
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 /** The patch a new project opens with. */
 const START = ['node keys keys.in', 'node voice audio.voice', 'node out audio.out', 'wire keys.notes -> voice.notes', 'wire voice.audio -> out.audio'];
-const add = (kind: string, patch: string[] = START, beside?: string, sets?: ReadonlyMap<string, number>) =>
+const add = (kind: string, patch: string[] = START, beside?: string, sets?: ReadonlyMap<string, number | string>) =>
     playsAtOnce({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) }, new Set(), kind, sets, beside);
 
 describe('an effect', () => {
@@ -96,6 +96,13 @@ describe('a tuner', () => {
 });
 
 describe('an instrument', () => {
+    it('leaves the keyboard to what it plays while it is a sampler with no sound yet, and takes one that plays nothing', () => {
+        const song = ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
+        expect(add('audio.sampler', song)!.join()).not.toContain('keys.');
+        expect(add('audio.sampler', song, undefined, new Map([['zone1', 'blob:ab:Phrase.wav']]))!.join()).toContain('wire keys.notes -> sampler.notes');
+        expect(add('audio.sampler', song.filter((line) => !line.includes('synth')))!.join()).toContain('wire keys.notes -> sampler.notes');
+    });
+
     it('hears the keyboard, its bend and its pedal, and goes to the speaker', () => {
         expect(add('audio.voice', ['node keys keys.in', 'node out audio.out'], undefined, new Map([['family', 1]]))).toEqual([
             'node voice audio.voice family=1', 'wire keys.notes -> voice.notes', 'wire keys.bend -> voice.bend', 'wire keys.sustain -> voice.pedal', 'wire voice.audio -> out.audio',
@@ -125,10 +132,13 @@ describe('an instrument', () => {
         expect(add('audio.string', two, 'pads')).toContain('wire pads.notes -> string.notes');
     });
 
-    it('leaves the keyboard alone when it is hit on its own card, unless the keyboard plays nothing yet or is the one chosen', () => {
-        expect(add('audio.drums')).toEqual(['node drums audio.drums', 'wire drums.audio -> out.audio']);
-        expect(add('audio.drums', ['node keys keys.in', 'node out audio.out'])).toContain('wire keys.notes -> drums.notes');
-        expect(add('audio.drums', START, 'keys')).toContain('wire keys.notes -> drums.notes');
+    it('leaves a controller alone when it is hit on its own card, unless that plays nothing yet or is the one chosen', () => {
+        const box = (lines: string[]) => lines.map((line) => line.replace('keys.in', 'midi.in'));
+        expect(add('audio.drums', box(START))).toEqual(['node drums audio.drums', 'wire drums.audio -> out.audio']);
+        expect(add('audio.drums', box(['node keys keys.in', 'node out audio.out']))).toContain('wire keys.notes -> drums.notes');
+        expect(add('audio.drums', box(START), 'keys')).toContain('wire keys.notes -> drums.notes');
+        // The keys of the computer go there: they hit what is in hand.
+        expect(add('audio.drums')).toEqual(['node drums audio.drums', 'unwire voice.notes', 'wire keys.notes -> drums.notes', 'wire drums.audio -> out.audio']);
         expect(add('audio.drums', ['node out audio.out'])).toEqual(['node drums audio.drums', 'wire drums.audio -> out.audio']);
     });
 
@@ -146,6 +156,33 @@ it('a plugin is what it says it is, whatever else it takes in', () => {
     const plugged = ['node box midi.in name="Box"', 'node synth audio.poly', 'node out audio.out', 'wire box.notes -> synth.notes', 'wire box.bend -> synth.bend', 'wire box.f1 -> synth.level', 'wire synth.audio -> out.audio'];
     expect(add('clap.surge', plugged)).toEqual(['node surge clap.surge', 'unwire synth.notes', 'unwire synth.bend', 'unwire synth.level', 'wire box.notes -> surge.notes', 'wire surge.audio -> out.audio']);
     expect(['clap.surge', 'clap.vocoder'].map((id) => goesOnAWire(KINDS.get(id)!))).toEqual([false, true]);
+});
+
+it('a plugin that makes notes is wired like our own: a sequencer beside the keyboard, a chord between it and what it plays', () => {
+    const port = (name: string, flow: string, type: string, from?: string) => ({ name, flow, type, from });
+    const song = [port('song_playing', 'value', 'number', 'ctl.transport.playing')];
+    const notes = port('notes', 'event', 'note');
+    const plugin = (id: string, ins: object[]) => KINDS.set(id, { id, in: [...ins, ...song], out: [notes], plugin: { instrument: false } } as unknown as Kind);
+    plugin('clap.pattern', []);
+    plugin('clap.chords', [notes]);
+    expect(add('clap.pattern')).toEqual(['node pattern clap.pattern', 'wire pattern.notes -> voice.notes']);
+    expect(add('clap.chords')).toEqual(['node chords clap.chords', 'wire keys.notes -> chords.notes', 'unwire voice.notes', 'wire chords.notes -> voice.notes']);
+    // It is no second keyboard: the next instrument still gets the keys.
+    const beside = [...START, 'node pattern clap.pattern', 'node kit audio.drums', 'wire pattern.notes -> kit.notes'];
+    expect(add('audio.string', beside)).toContain('wire keys.notes -> string.notes');
+});
+
+it('a synthesizer that sends notes too is played, and plays nothing until a cable says so', () => {
+    const port = (name: string, flow: string, type: string) => ({ name, flow, type });
+    const notes = port('notes', 'event', 'note');
+    KINDS.set('clap.synth', { id: 'clap.synth', in: [notes], out: [port('audio', 'stream', 'audio'), notes], plugin: { instrument: true } } as unknown as Kind);
+    const added = add('clap.synth')!;
+    expect(added).toContain('wire keys.notes -> synth.notes');
+    expect(added.filter((line) => line.includes('synth.notes ->'))).toEqual([]);
+    // Chosen, it is what an instrument is added beside, not what plays it.
+    const chosen = ['node keys keys.in', 'node synth clap.synth', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
+    expect(add('audio.string', chosen, 'synth')).toContain('wire keys.notes -> string.notes');
+    expect(add('note.chord', chosen, 'synth')).toEqual(['node chord note.chord', 'wire keys.notes -> chord.notes', 'unwire synth.notes', 'wire chord.notes -> synth.notes']);
 });
 
 it('a sample, which waits to be started, goes to the speaker beside what plays', () => {
@@ -168,6 +205,18 @@ describe('a sequencer', () => {
     it('plays a beat on drums, and takes them only where there is nothing else to play', () => {
         expect(add('note.steps', ['node kit audio.drums'])).toEqual(['node steps note.steps s1=36 s2=42 s3=-1 s4=42 s5=38 s6=42 s7=36 s8=42 beats=0.25', 'wire steps.notes -> kit.notes']);
         expect(add('note.steps', [...START, 'node kit audio.drums'])).toEqual(add('note.steps'));
+    });
+
+    it('plays what is heard in the effect or the looper that is chosen, where that is one instrument', () => {
+        const drums = [...START.slice(0, -1), 'node kit audio.drums', 'node room audio.reverb', 'node loop audio.looper', 'node mix audio.mix',
+            'wire kit.audio -> room.audio', 'wire room.audio -> loop.audio', 'wire voice.audio -> mix.a', 'wire loop.audio -> mix.b', 'wire mix.audio -> out.audio'];
+        for (const beside of ['kit', 'room', 'loop']) {
+            const lines = add('note.steps', drums, beside)!;
+            expect(lines.at(-1), beside).toBe('wire steps.notes -> kit.notes');
+            expect(lines[0], beside).toContain('s1=36');
+        }
+        // The speaker hears both: the keyboard's own, as ever.
+        expect(add('note.steps', drums, 'out')).toEqual(add('note.steps'));
     });
 
     it('has its pattern where it stays loose too', () => {
@@ -235,6 +284,18 @@ describe('a copy', () => {
         expect(copyBehind(model(START), new Set(), 'voice')).toBeNull();
     });
 
+    it('of an effect is moved by a wave as the original is, and each has movement of its own', () => {
+        const room = [...START.slice(0, 4), 'node room audio.reverb', 'node lfo ctl.lfo', 'node hand ctl.scale', 'node s ctl.sway rest=0.5 depth=0.4', 'wire voice.audio -> room.audio', 'wire lfo.value -> s.by', 'wire hand.value -> s.at', 'wire s.move -> room.mix', 'wire room.audio -> out.audio'];
+        const patch = docFromLines(room);
+        const after = patchAfter(patch, copyBehind({ kinds: KINDS, patch, layout: docFromLines([]) }, new Set(), 'room')!);
+        const joints = [...jointsOf(after)].filter(([id]) => after.nodes.get(id)!.kind === 'ctl.sway');
+        expect(joints.map(([, to]) => to).sort()).toEqual(['reverb.mix', 'room.mix']);
+        for (const [id] of joints) {
+            expect([after.wires.get(`${id}.by`), after.wires.get(`${id}.at`)]).toEqual(['lfo.value', 'hand.value']);
+            expect([...after.nodes.get(id)!.sets]).toEqual([['rest', '0.5'], ['depth', '0.4']]);
+        }
+    });
+
     it('of what nobody hears is heard by nobody', () => {
         expect(copied(['node voice audio.voice', 'node out audio.out'], 'voice')).toEqual([]);
         expect(copied(START, 'keys')).toEqual([]);
@@ -278,6 +339,10 @@ describe('a pad with a job of its own', () => {
             nodes: new Map([['m', { data: { map: 'p1=n36|44@10 p2=n37@10' } }]]),
             connections: new Map([['w', { sourceNodeId: 'm', sourcePortId: 'p1' }]]),
         } as unknown as Parameters<typeof padHasJob>[0];
-        expect([36, 44, 37, 38].map((key) => padHasJob(graph, 'm', key))).toEqual([true, true, false, false]);
+        expect([36, 44, 37, 38].map((key) => padHasJob(graph, 'm', key, 10))).toEqual([true, true, false, false]);
+        expect(padHasJob(graph, 'm', 36, 1)).toBe(false);
+        // One that presses a button on the screen, on the channel it says.
+        const presses = { nodes: new Map([['m', { data: { does: 'loop=n40@10 play=n91' } }]]), connections: new Map() } as unknown as Parameters<typeof padHasJob>[0];
+        expect([[40, 10], [40, 1], [91, 1]].map(([key, channel]) => padHasJob(presses, 'm', key!, channel!))).toEqual([true, false, true]);
     });
 });

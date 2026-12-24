@@ -111,6 +111,7 @@ function App() {
   const CoreStatusHost = coreParts()?.CoreStatusHost;
   // On the core the engine keeps the samples: its own library.
   const CoreLibraryHost = coreParts()?.CoreLibraryHost;
+  const toasts = useFollowsDock<HTMLDivElement>();
   const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
     getSavedThemeId() === 'dark' ? 'dark' : 'light',
   );
@@ -187,8 +188,14 @@ function App() {
           return true;
         },
       },
-      { actionId: 'transport.tap', guard: (event: KeyboardEvent) => !event.repeat, run: (event) => { tapTempo(event.timeStamp); return true; } },
+      { actionId: 'transport.tap', guard: (event: KeyboardEvent) => !event.repeat, run: (event: KeyboardEvent) => { tapTempo(event.timeStamp); return true; } },
       { actionId: 'transport.silence', run: () => { silence(); return true; } },
+      { actionId: 'heard.pad', guard: (event: KeyboardEvent) => !event.repeat, run: () => { void coreParts()?.keepLast(0); return true; } },
+      ...[1, 2, 4, 8].map((bars) => ({
+        actionId: `heard.bars${bars}`,
+        guard: (event: KeyboardEvent) => !event.repeat,
+        run: () => { void coreParts()?.keepLast(bars); return true; },
+      })),
       ...Array.from({ length: 9 }, (_, index) => ({
         actionId: `mode.${index + 1}`,
         run: () => {
@@ -290,15 +297,18 @@ function App() {
       {/* The one hover bubble every control's hint shows in. */}
       <HintLayer keysNow={keysNow} />
 
-      {/* Toast Notifications */}
-      <Toaster
-        theme={toastTheme}
-        position="top-left"
-        expand={true}
-        visibleToasts={5}
-        gap={12}
-        offset="80px"
-      />
+      {/* Short messages, over the dock's right end (`global.css`): never on a track or under the hand. */}
+      <div ref={toasts} className="oj-toasts">
+        <Toaster
+          theme={toastTheme}
+          position="bottom-right"
+          expand={true}
+          visibleToasts={5}
+          gap={12}
+          offset={{ bottom: 'var(--toast-foot)', right: 'var(--space-md)' }}
+          mobileOffset={{ bottom: 'calc(var(--toast-foot) + 60px)' }}
+        />
+      </div>
     </>
   );
 }

@@ -1,0 +1,271 @@
+/* A song that runs into its one button (`SongDeck.tsx`). */
+
+.song-deck {
+    /* One colour, sound's own, in three depths: the lows stand out most on either ground. */
+    --song-low: color-mix(in oklab, var(--audio-connection) 72%, var(--text-primary));
+    --song-mid: color-mix(in oklab, var(--audio-connection) 78%, var(--bg-tertiary));
+    --song-high: color-mix(in oklab, var(--audio-connection) 38%, var(--bg-node));
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 352px;
+    padding-bottom: 6px;
+}
+.song-deck button:focus-visible,
+.song-deck__whole:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+/* ---- Name and tempo: between the sockets, as a looper's time ------------- */
+.song-deck__top {
+    position: relative;
+    margin: -43px 28px 2px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    height: 36px;
+    line-height: 36px;
+}
+.song-deck__name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-size: var(--text-lg);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.song-deck__now,
+.song-deck__own,
+.song-deck__scale {
+    flex: none;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+.song-deck__now {
+    color: var(--text-primary);
+    font-size: var(--text-2xl);
+    font-weight: 600;
+}
+.song-deck__now small { font-size: var(--text-lg); }
+.song-deck__own,
+.song-deck__scale button {
+    height: 26px;
+    padding: 0 6px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--text-lg);
+    line-height: 26px;
+    cursor: pointer;
+    transition: background var(--motion-fast), color var(--motion-fast);
+}
+.song-deck__own:not(:disabled):hover,
+.song-deck__scale button:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+.song-deck__own:disabled { cursor: default; }
+
+
+/* ---- The wave ------------------------------------------------------------ */
+.song-deck__wave {
+    position: relative;
+    height: 116px;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background: var(--bg-tertiary);
+}
+.song-deck__ahead {
+    position: absolute;
+    inset: 0 0 0 var(--ahead);
+    touch-action: none;
+}
+.song-deck__ahead canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.song-deck__ahead.is-loose { cursor: grab; }
+.song-deck__ahead.is-line { cursor: ew-resize; }
+.song-deck__ahead.is-record { cursor: grabbing; }
+/* Where it is heard. */
+.song-deck__line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--ahead) - 2px);
+    width: 3px;
+    background: var(--text-primary);
+    pointer-events: none;
+}
+
+/* ---- How it will come in, while the button is pulled ---------------------- */
+.song-deck__bring {
+    position: absolute;
+    inset: 0 0 0 var(--ahead);
+    background: var(--bg-tertiary);
+    pointer-events: none;
+    animation: song-deck-bring var(--motion-fast);
+}
+@keyframes song-deck-bring {
+    from { opacity: 0; }
+}
+.song-deck__bring canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.song-deck__bring span {
+    position: absolute;
+    bottom: 0;
+    margin-left: 5px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    font-weight: 600;
+    line-height: 26px;
+}
+.song-deck__bring span.is-chosen {
+    color: var(--text-primary);
+    font-size: var(--text-xl);
+}
+
+/* ---- The one button ------------------------------------------------------ */
+.song-deck__press {
+    position: absolute;
+    top: 50%;
+    left: 3px;
+    width: 68px;
+    height: 68px;
+    margin-top: -34px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    cursor: pointer;
+    touch-action: none;
+    transition: transform var(--motion-fast);
+}
+.song-deck__press svg { display: block; }
+.song-deck__press:active { transform: scale(0.95); }
+.song-deck__press:disabled {
+    cursor: default;
+    opacity: 0.4;
+}
+.song-deck__disc {
+    fill: var(--bg-node);
+    transition: fill var(--motion-fast);
+}
+.song-deck__press:hover .song-deck__disc { fill: var(--bg-secondary); }
+.song-deck__mark { fill: var(--text-primary); }
+path.song-deck__mark {
+    stroke: var(--text-primary);
+    stroke-width: 2.5;
+    stroke-linejoin: round;
+}
+.song-deck__press.is-playing .song-deck__disc { fill: var(--audio-connection); }
+.song-deck__press.is-playing .song-deck__mark { fill: var(--bg-node); }
+.song-deck__track,
+.song-deck__ring {
+    fill: none;
+    stroke-width: 5;
+}
+.song-deck__track { stroke: var(--border-strong); }
+.song-deck__ring { stroke: var(--audio-connection); }
+
+/* ---- The whole song ------------------------------------------------------ */
+.song-deck__whole {
+    position: relative;
+    height: 26px;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    cursor: pointer;
+    touch-action: none;
+}
+.song-deck__whole canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+/* In the line of the tempo, where the name would be. */
+.song-deck__top .song-deck__whole {
+    flex: 1;
+    min-width: 0;
+}
+/* What is still to come lies under a veil, the part played does not. */
+.song-deck__place {
+    position: absolute;
+    inset: 0;
+    border-left: 3px solid var(--text-primary);
+    margin-left: -1.5px;
+    background: color-mix(in oklab, var(--bg-tertiary) 55%, transparent);
+    pointer-events: none;
+}
+.song-deck__round {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in oklab, var(--audio-connection) 30%, transparent);
+    pointer-events: none;
+}
+
+/* ---- The loop ------------------------------------------------------------ */
+.song-deck__loops {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 3px;
+}
+.song-deck__loops button {
+    height: 34px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--motion-fast), color var(--motion-fast);
+}
+.song-deck__loops button:first-child { border-radius: var(--radius-md) var(--radius-sm) var(--radius-sm) var(--radius-md); }
+.song-deck__loops button:last-child { border-radius: var(--radius-sm) var(--radius-md) var(--radius-md) var(--radius-sm); }
+.song-deck__loops button:hover { color: var(--text-primary); }
+.song-deck__loops button[aria-pressed='true'] {
+    background: var(--audio-connection);
+    color: var(--bg-node);
+}
+
+/* It needs the room of the sockets' names: their colour says what they are. */
+.oj-node:has(.song-deck__top) .oj-port-row:first-child .oj-port-row__label { display: none; }
+
+/* ---- Without a song ------------------------------------------------------ */
+.song-deck__empty {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    border: 1px dashed var(--border-control);
+    border-radius: inherit;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    cursor: pointer;
+}
+.song-deck__empty:hover { color: var(--text-primary); }
+.song-deck.is-drop-target .song-deck__wave {
+    outline: 1.5px dashed var(--accent-primary);
+    outline-offset: -1.5px;
+}
+.song-deck__problem {
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+    line-height: 1.3;
+}

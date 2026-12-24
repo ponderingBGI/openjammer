@@ -4,15 +4,18 @@
 //! `../dist` in a release build). The sound comes from the engine in `core/`:
 //! `oj serve` in its own process, started and supervised by [`core_engine`]. The
 //! page talks to that engine itself, over the door the shell hands it; the
-//! commands below are what only the app can do (projects, updates, an agent outside the app).
+//! commands below are what only the app can do (projects, the person's sample folders, updates, an
+//! agent outside the app).
 
 mod agent_program;
 mod awake;
 mod backup;
 mod chatgpt;
 mod core_engine;
+mod folders;
 mod fs;
 mod logging;
+mod paper;
 mod update_gate;
 mod updater;
 
@@ -182,6 +185,10 @@ pub fn run() {
             agent_program::agent_program,
             agent_program::agent_extension_open,
             awake::core_playing,
+            folders::folder_pick,
+            folders::folder_list,
+            folders::folder_read,
+            folders::folder_add,
             chatgpt::chatgpt_sign_in,
             chatgpt::chatgpt_stop,
             chatgpt::chatgpt_token,
@@ -200,6 +207,7 @@ pub fn run() {
             core_engine::core_allow_written,
             core_engine::core_install_plugins,
             core_engine::core_plugin_list,
+            core_engine::core_plugin_files,
             core_engine::core_fetch_plugin,
             core_engine::core_fetch_plugin_stop,
             core_engine::core_write_kind,
@@ -208,7 +216,8 @@ pub fn run() {
             core_engine::core_rust_install,
             core_engine::core_rust_install_from_settings,
             core_engine::core_rust_cancel,
-            core_engine::core_rust_remove
+            core_engine::core_rust_remove,
+            paper::window_paper
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenJammer tauri application")
@@ -259,7 +268,9 @@ fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
         .cloned()
         .ok_or("tauri.conf.json names no main window")?;
     config.url = WebviewUrl::App(core_engine::CORE_PAGE.into());
-    let window = WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
+        .background_color(paper::last(app.handle()))
+        .build()?;
     load_again_after_a_crash(&window)?;
     Ok(())
 }

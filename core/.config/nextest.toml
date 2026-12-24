@@ -1,5 +1,5 @@
 # How `cargo nextest run` runs the tests: one per processor core, each in a
-# process of its own.
+# process of its own. `--profile ci` is for GitHub's machines.
 
 [test-groups]
 alone = { max-threads = 1 }
@@ -7,6 +7,18 @@ alone = { max-threads = 1 }
 # These load the computer or count underruns: nothing else runs meanwhile.
 # They call `quiet::alone()` (`oj/tests/quiet/mod.rs`), which fails for a test
 # that is not in this list.
+[[profile.default.overrides]]
+filter = '''
+binary(next) & (
+    test(=a_held_key_rings_on_into_the_next_patch_and_new_keys_play_there)
+    | test(=a_note_for_a_patch_that_waits_is_refused_and_one_just_after_the_change_is_on_time)
+    | test(=stopping_the_patch_that_rings_out_leaves_no_hole)
+    | test(=the_next_song_starts_on_the_beat_it_is_due_at)
+)
+'''
+test-group = "alone"
+threads-required = "num-test-threads"
+
 [[profile.default.overrides]]
 filter = '''
 binary(notes) & (
@@ -35,3 +47,16 @@ binary(notes) & (
 '''
 test-group = "alone"
 threads-required = "num-test-threads"
+
+# On a machine of four cores that does nothing else. The tests of jobs, pictures,
+# plugins and the sound card wait most of their time, so eight of those run at
+# once. Any other counts as two, so there are four of them, as above.
+[profile.ci]
+test-threads = 8
+fail-fast = false
+
+# Without the programs that hold a test of the group `alone`: what is said here
+# comes before the list above.
+[[profile.ci.overrides]]
+filter = 'not (binary(jobs) | binary(pictures) | binary(plugins) | binary(sound) | binary(notes) | binary(render) | binary(next))'
+threads-required = 2

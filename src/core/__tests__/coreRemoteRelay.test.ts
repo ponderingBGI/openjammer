@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import {
     LIMITS,
     engineLine,
-    fromBase64,
+    strictBase64,
     heldKind,
     hostOnly,
     isConstant,
@@ -23,11 +23,11 @@ import {
     printStamped,
     readPeerMessage,
     runsWorker,
-    toBase64,
     type PeerMessage,
 } from '../coreRemoteRelay';
+import { toBase64 } from '../base64';
 import { docFromLines, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const HASH = 'e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c';
 const STAMP = '1764753600000.0@anna';
@@ -351,8 +351,8 @@ describe('what the other page may send', () => {
         }
         expect(readPeerMessage(`missing ${HASH}`)).toEqual({ ok: true, message: { type: 'missing', hash: HASH } });
         expect(readPeerMessage(`missing ${HASH} extra`)).toEqual({ ok: false, reason: 'malformed' });
-        expect(fromBase64('AQID')).toEqual(new Uint8Array([1, 2, 3]));
-        expect(fromBase64('AQI')).toBeNull();
+        expect(strictBase64('AQID')).toEqual(new Uint8Array([1, 2, 3]));
+        expect(strictBase64('AQI')).toBeNull();
     });
 
     it('writes what it sends from the parsed form, and reads it back the same', () => {

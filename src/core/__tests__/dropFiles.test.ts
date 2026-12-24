@@ -29,7 +29,7 @@ import { acceptAsk, dropFiles } from '../dropFiles';
 import { packed, pluginsIn } from '../dropPlugin';
 import { useMorePlugins } from '../morePlugins';
 import { writeWav } from '../coreSamples';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const ok: CoreAnswer = { ok: true, lines: [], reasons: [] };
@@ -57,6 +57,7 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
     const asked: string[] = [];
     const session = {
         kinds,
+        on: () => () => {},
         scan: async () => {
             asked.push('scan');
             setTimeout(() => {
@@ -123,10 +124,10 @@ describe('a file whose add-on is on', () => {
         ]);
     });
 
-    it('is a pad beside the others when it is short, and leaves the keyboard to what it plays', async () => {
+    it('is a pad beside the others when it is short, and leaves a controller to what it plays', async () => {
         const { edits } = engine();
         const { binding } = useCoreRuntime.getState();
-        for (const line of ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']) applyOp(binding!.model().patch, parseOp(line)!);
+        for (const line of ['node keys midi.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']) applyOp(binding!.model().patch, parseOp(line)!);
         await dropFiles([wav(), wav()], AT, null);
         expect(edits).toHaveLength(1);
         expect(edits[0]!.lines.filter((line) => /^(un)?wire |^node /.test(line))).toEqual([
@@ -403,7 +404,7 @@ describe('a plugin', () => {
         const { edits, asked } = engine();
         const invoke = app(() => {
             expect(asks()).toMatchObject([{ state: 'adding', at: AT, needs: [], names: ['Surge.clap'] }]);
-            return { kinds: ['clap.org.surge'], refused: [] };
+            return { kinds: ['clap.org.surge'], files: [], refused: [] };
         });
         await dropFiles([file('Surge.clap')], AT, null);
         expect(invoke).toHaveBeenCalledExactlyOnceWith('core_install_plugins', expect.any(Uint8Array));
@@ -414,7 +415,7 @@ describe('a plugin', () => {
 
     it('is not there after a no, and nothing is said', async () => {
         const { edits, asked } = engine();
-        app(() => ({ kinds: [], refused: [] }));
+        app(() => ({ kinds: [], files: [], refused: [] }));
         await dropFiles([file('Surge.clap')], AT, null);
         expect([asks(), edits, asked]).toEqual([[], [], []]);
     });
@@ -430,7 +431,7 @@ describe('a plugin', () => {
             useCorePlugins.setState({ scan: { running: false, result: null } });
             return { ok: true, reasons: [], lines: [] };
         }) as never;
-        const invoke = app(() => ({ kinds: here ? ['clap.org.surge'] : [], refused: [] }));
+        const invoke = app(() => ({ kinds: here ? ['clap.org.surge'] : [], files: [], refused: [] }));
         const song = () => file('pad.oj', 'node s clap.org.surge\nnode out audio.out\n');
         await dropFiles([song()], AT, null);
         expect(invoke).toHaveBeenLastCalledWith('core_fetch_plugin', { id: 'surge/surge' });
@@ -456,7 +457,7 @@ describe('a plugin', () => {
         const { edits } = engine();
         const kinds = useCoreRuntime.getState().binding!.session.kinds as Map<string, Kind>;
         for (const id of ['clap.a', 'clap.b']) kinds.set(id, { id, in: [], out: [], plugin: { format: 'clap', vendor: 'LSP' } } as unknown as Kind);
-        app(() => ({ kinds: ['clap.a', 'clap.b'], refused: [] }));
+        app(() => ({ kinds: ['clap.a', 'clap.b'], files: [], refused: [] }));
         const heard = vi.fn();
         window.addEventListener('openjammer:ask', heard, { once: true });
         await dropFiles([file('lsp.clap')], AT, null);
@@ -479,7 +480,7 @@ describe('a plugin', () => {
             let shown: string[] = [];
             app(() => {
                 shown = chosen();
-                return { kinds: [kind], refused: [] };
+                return { kinds: [kind], files: [], refused: [] };
             });
             await dropFiles([file('Some.clap')], AT, null, { wire });
             return shown;
@@ -526,7 +527,7 @@ describe('a plugin', () => {
         const sent: string[] = [];
         app((bytes) => {
             sent.push(new TextDecoder().decode(bytes.subarray(4)));
-            return { kinds: ['clap.org.surge'], refused: [] };
+            return { kinds: ['clap.org.surge'], files: [], refused: [] };
         });
         const zip = zipSync({ 'Surge/Manual.pdf': strToU8('pages'), 'Surge/shot.png': strToU8('picture'), 'Surge/Windows/Surge.clap': strToU8('exe'), 'Surge/Linux/Surge.clap': strToU8('elf'), '__MACOSX/Surge/._Surge.clap': strToU8('shadow') });
         await dropFiles([file('Surge-1.3.zip', zip.slice())], AT, null);
@@ -543,11 +544,11 @@ describe('a plugin', () => {
         const heard = (event: Event) => words.push((event as CustomEvent<{ words: string }>).detail.words);
         window.addEventListener('openjammer:ask', heard);
         const zip = () => file('Dragonfly.zip', zipSync({ 'D/Hall.clap': strToU8('a'), 'D/Room.clap': strToU8('b'), 'D/Win.clap': strToU8('c') }).slice());
-        const invoke = app(() => ({ kinds: ['clap.Hall', 'clap.Room'], refused: [['Win.clap', 'it is made for Windows']] }));
+        const invoke = app(() => ({ kinds: ['clap.Hall', 'clap.Room'], files: [], refused: [['Win.clap', 'it is made for Windows']] }));
         await dropFiles([zip()], AT, null);
         expect(invoke).toHaveBeenCalledOnce();
         expect(asks()).toMatchObject([{ state: 'failed', why: 'it is made for Windows', names: ['Win.clap'] }]);
-        app(() => ({ kinds: ['clap.Hall', 'clap.Plate'], refused: [] }));
+        app(() => ({ kinds: ['clap.Hall', 'clap.Plate'], files: [], refused: [] }));
         await dropFiles([zip()], AT, null);
         window.removeEventListener('openjammer:ask', heard);
         expect(words).toEqual(['Willis', 'Dragonfly']);

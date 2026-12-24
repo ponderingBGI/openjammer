@@ -10,8 +10,9 @@
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`). One that is played on its own card (`playedByHand.ts`)
- *   leaves the keyboard to what it plays; a drum kit is played by the pads of a controller.
- * - A sound that waits to be started (a sample) goes to the speaker the same way.
+ *   leaves the keyboard to what it plays, and so does a sampler with no sound yet;
+ *   a drum kit is played by the pads of a controller.
+ * - A sound that waits to be started (a sample, a song) goes to the speaker the same way.
  * - What changes notes on their way (a chord for each key, an arpeggio) goes
  *   right before the instrument, behind its track: what is kept is what the hand did.
  * - A sequencer plays the instrument, beside the keyboard, with a pattern to
@@ -20,6 +21,8 @@
  *   chosen: beside it, not in between.
  * - A tuner listens beside too, to the card that is chosen or to the microphone,
  *   and brings one where there is none.
+ *
+ * The instrument is the chosen one, or the one that is heard in the chosen effect.
  *
  * Only where there is one answer: with two speakers, two keyboards or two
  * instruments and none of them chosen, the card stays loose. So does anything
@@ -31,16 +34,18 @@ import { afterStrip, backstage, TRACK_KIND } from './backstage';
 import { mixesOf } from './faderLast';
 import { controllerWithPads, PADS } from './drumPads';
 import { jointsOf, patchAfter, wiresInto } from './joins';
-import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
+import { handLines, isEmptySampler, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
 import { MORPH_KIND } from './morph';
-import { playedByHand } from './playedByHand';
+import { leavesKeys, playedByHand } from './playedByHand';
 import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
-import { connectLines, freeId, startSets, type CoreModel } from './projection';
+import { connectLines, freeId, freeName, startSets, type CoreModel } from './projection';
 import { parseOp, splitRef, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
 const RECORDER = 'audio.recorder';
+/** It says where its song is beside the sound it makes. */
+export const PLAYER = 'audio.player';
 const STEPS = 'note.steps';
 const TUNER = 'audio.tuner';
 const MICROPHONE = 'audio.in';
@@ -52,7 +57,7 @@ const BEAT = [36, 42, -1, 42, 38, 42, 36, 42];
 /** The lines that add a node of `kind` where it plays, or null when nobody can say where that is. */
 export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number | string> = new Map(), beside?: string): string[] | null {
     const id = freeId(model, kind, claimed);
-    const joins = joinsOf({ ...model, patch: patchAfter(model.patch, [`node ${id} ${kind}`]) }, id, beside);
+    const joins = joinsOf({ ...model, patch: patchAfter(model.patch, [[`node ${id} ${kind}`, ...[...sets].map(([port, value]) => `${port}=${value}`)].join(' ')]) }, id, beside);
     if (!joins.length) return null;
     const first = parseOp(joins[0]!);
     const player = first?.op === 'wire' ? kindOf(model, splitRef(first.to)[0])?.id : undefined;
@@ -97,8 +102,9 @@ export function heardToo(model: CoreModel, claimed: ReadonlySet<string>, names: 
 
 /**
  * The lines that copy an effect: behind the original, for beside it the same
- * sound would only be louder. What turns the original turns the copy too. Null
- * for what is no effect, and where the original is not heard.
+ * sound would only be louder. What turns the original turns the copy too, each
+ * through joints of its own: one of two dials would be a card. Null for what is
+ * no effect, and where the original is not heard.
  */
 export function copyBehind(model: CoreModel, claimed: ReadonlySet<string>, node: string): string[] | null {
     const passes = effectOf(kindOf(model, node));
@@ -106,11 +112,20 @@ export function copyBehind(model: CoreModel, claimed: ReadonlySet<string>, node:
     const lines = passes ? playsAtOnce(model, claimed, kind, sets, node) : null;
     if (!lines) return null;
     const copy = lines[0]!.split(' ')[1]!;
-    const turned = [...model.patch.wires].flatMap(([to, from]) => {
-        const [target, port] = splitRef(to);
-        return target === node && port !== passes!.in.name ? [`wire ${from} -> ${copy}.${port}`] : [];
+    const joints = jointsOf(model.patch);
+    const taken = new Set([...claimed, copy]);
+    const wires = [...model.patch.wires];
+    const into = (from: string, to: string, but?: string): string[] => wires.flatMap(([end, source]) => {
+        const [target, port] = splitRef(end);
+        if (target !== from || port === but) return [];
+        const [id, output] = splitRef(source);
+        const joint = joints.has(id) ? model.patch.nodes.get(id) : undefined;
+        if (!joint) return [`wire ${source} -> ${to}.${port}`];
+        const own = freeName(model, id.replace(/\d+$/, '') || id, taken);
+        taken.add(own);
+        return [[`node ${own} ${joint.kind}`, ...[...joint.sets].map(([name, value]) => `${name}=${value}`)].join(' '), ...into(id, own), `wire ${own}.${output} -> ${to}.${port}`];
     });
-    return [...lines, ...turned];
+    return [...lines, ...into(node, copy, passes!.in.name)];
 }
 
 /** The lines that join a node of the patch, which nothing is wired to yet, to what plays there. None when nobody can say where. */
@@ -138,7 +153,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
 }
 
 /** Makes a sound, and nothing else, only when it is told to, by a trigger that nothing gives it by itself. */
-const waits = (kind: Kind) => kind.out.length > 0 && kind.out.every(isSound) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
+const waits = (kind: Kind) => (kind.id === PLAYER || (kind.out.length > 0 && kind.out.every(isSound))) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
 
 /** Plays notes of its own once the song plays: a sequencer. */
 export const waitsForSong = (kind: Kind | undefined): boolean => Boolean(kind?.out.some(isNotes) && !kind.in.some(isNotes) && kind.in.some((port) => port.from === 'ctl.transport.playing'));
@@ -155,13 +170,13 @@ function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | 
     const beat = drums === undefined ? undefined : kindOf(model, drums)?.out.find(isSound);
     const { from, to } = beat ? besideDrums(model, drums!, place) : place;
     // It steps back for the drums where they are not in what steps back.
-    const heard = beat && !comesFrom(model, from!, drums!) ? [`wire ${drums}.${beat.name} -> ${id}.${ears[0]!.name}`] : [];
+    const heard = beat && !comesFrom(model, splitRef(from!)[0], drums!) ? [`wire ${drums}.${beat.name} -> ${id}.${ears[0]!.name}`] : [];
     return [`wire ${from} -> ${id}.${into.name}`, ...to.map((input) => `wire ${id}.${out.name} -> ${input}`), ...heard];
 }
 
-/** Whether `node` is heard in the sound of an output. */
-function comesFrom(model: CoreModel, output: string, node: string): boolean {
-    const [seen, left] = [new Set<string>(), [splitRef(output)[0]]];
+/** Whether `node` is heard in the sound of `card`. */
+function comesFrom(model: CoreModel, card: string, node: string): boolean {
+    const [seen, left] = [new Set<string>(), [card]];
     for (let at = left.pop(); at !== undefined; at = left.pop()) {
         if (at === node) return true;
         if (seen.has(at)) continue;
@@ -179,7 +194,7 @@ function besideDrums(model: CoreModel, drums: string, place: SoundPlace): SoundP
     const node = splitRef(place.from!)[0];
     if (!jointsOf(model.patch).has(node)) return place;
     const sides = [...model.patch.wires].filter(([to]) => splitRef(to)[0] === node);
-    const others = sides.filter(([, from]) => !comesFrom(model, from, drums));
+    const others = sides.filter(([, from]) => !comesFrom(model, splitRef(from)[0], drums));
     const other = others.length < sides.length ? only(others) : undefined;
     return other ? { from: other[1], to: [other[0]] } : place;
 }
@@ -228,23 +243,31 @@ function soundAt(model: CoreModel, beside: string | undefined): SoundPlace {
 }
 
 function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
-    const byHand = playedByHand(model.patch.nodes.get(id)!);
     const chosen = chosenPlayer(model, beside);
     const keyboard = chosen ?? playerOf(model);
-    const player = byHand && !chosen && keyboard !== undefined && plays(model, keyboard) ? undefined : keyboard;
+    const empty = isEmptySampler(model, id);
+    const player = !chosen && keyboard !== undefined && plays(model, keyboard) && (empty || leavesKeys(model.patch, id, keyboard)) ? undefined : keyboard;
     // A sampler's pads lie on keys of their own, not on a controller's drums.
     const pads = PLAYED_BY_HAND.has(spec.id) && player === undefined ? controllerWithPads(model) : undefined;
     const notes = pads !== undefined ? [`wire ${pads}.${PADS} -> ${notesInto(model, id)}`] : player === undefined ? [] : handLines(model, player, id, true);
     // Played by nobody, it would only seem to work.
-    return notes.length || byHand ? [...notes, ...toSpeaker(model, id, spec)] : [];
+    return notes.length || empty || playedByHand(model.patch.nodes.get(id)!) ? [...notes, ...toSpeaker(model, id, spec)] : [];
 }
 
 const instrumentsOf = (model: CoreModel): string[] => [...model.patch.nodes.keys()].filter((node) => isInstrument(kindOf(model, node)));
 
+/** The instrument that is chosen, or the one that is heard in the effect or the looper that is. */
+function instrumentMeant(model: CoreModel, beside: string | undefined): string | undefined {
+    if (beside === undefined) return undefined;
+    const all = instrumentsOf(model);
+    return all.includes(beside) ? beside : only(all.filter((node) => comesFrom(model, beside, node)));
+}
+
 /** The instrument that is chosen, else the one the keyboard plays, else the only one; one that is hit by hand only where there is no other. */
 function instrumentAt(model: CoreModel, beside: string | undefined): string | undefined {
+    const meant = instrumentMeant(model, beside);
+    if (meant !== undefined) return meant;
     const all = instrumentsOf(model);
-    if (beside !== undefined && all.includes(beside)) return beside;
     const byKeys = all.filter((node) => !playedByHand(model.patch.nodes.get(node)!));
     const player = playerOf(model);
     return only(byKeys.filter((node) => player !== undefined && hears(model, node, player))) ?? only(byKeys.length ? byKeys : all);
@@ -268,7 +291,11 @@ function sequencerJoins(model: CoreModel, id: string, spec: Kind, beside: string
     return instrument === undefined ? [] : [`wire ${id}.${spec.out.find(isNotes)!.name} -> ${notesInto(model, instrument)}`];
 }
 
-const chosenPlayer = (model: CoreModel, beside: string | undefined) => (beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : undefined);
+/** The card that is chosen, where notes are what it gives: one with a sound of its own is played, and plays nothing by itself. */
+function chosenPlayer(model: CoreModel, beside: string | undefined): string | undefined {
+    const kind = beside === undefined ? undefined : kindOf(model, beside);
+    return kind?.out.some(isNotes) && !isInstrument(kind) ? beside : undefined;
+}
 
 /** The output of a player its notes come out of. */
 function notesOf(model: CoreModel, player: string | undefined): string | undefined {
@@ -292,7 +319,8 @@ function noteJoins(model: CoreModel, id: string, spec: Kind, beside: string | un
     const chosen = beside === undefined ? undefined : kindOf(model, beside);
     const wires = wiresOut(model.patch);
     const heard = () => {
-        if (isInstrument(chosen)) return [`${beside}.notes`];
+        const meant = instrumentMeant(model, beside);
+        if (meant !== undefined) return [`${meant}.notes`];
         if (noteEffectOf(chosen)) return wires(beside!).map(([, target, port]) => `${target}.${port}`);
         const player = chosenPlayer(model, beside) ?? playerOf(model);
         const played = (player === undefined ? undefined : only(playedBy(wires, player))) ?? instrumentAt(model, beside);

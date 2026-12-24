@@ -55,6 +55,9 @@ export const keybindingActions: KeybindingAction[] = [
     ...(inDesktopCore() ? [
         { id: 'file.new', label: 'New Project', category: 'File', defaultBinding: { key: 'n', ctrl: true, shift: true }, scope: 'global' },
         { id: 'file.open', label: 'Open Project Folder', category: 'File', defaultBinding: { key: 'o', ctrl: true, shift: true }, scope: 'global' },
+        // What a pedal that turns pages sends.
+        { id: 'set.next', label: 'Next Song', category: 'File', defaultBinding: { key: 'PageDown' }, scope: 'global' },
+        { id: 'set.back', label: 'Song Before', category: 'File', defaultBinding: { key: 'PageUp' }, scope: 'global' },
     ] satisfies KeybindingAction[] : []),
     {
         id: 'file.export',
@@ -133,6 +136,14 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'view.toggleArrangement', label: 'Timeline', category: 'View', defaultBinding: { key: 'Tab' }, scope: 'global' },
     { id: 'transport.tap', label: 'Tap the Tempo', category: 'View', defaultBinding: { key: 't' }, scope: 'global' },
     { id: 'transport.silence', label: 'Stop All Sound', category: 'View', defaultBinding: { key: '.', ctrl: true }, scope: 'global' },
+    { id: 'heard.pad', label: 'Keep the Last Phrase on a Pad', category: 'View', defaultBinding: { key: 'p', alt: true }, scope: 'global' },
+    ...([1, 2, 4, 8] as const).map((bars): KeybindingAction => ({
+        id: `heard.bars${bars}`,
+        label: `Keep the Last ${bars === 1 ? 'Bar' : `${bars} Bars`} as a Loop`,
+        category: 'View',
+        defaultBinding: { key: String(bars), alt: true },
+        scope: 'global',
+    })),
     { id: 'timeline.keepInk', label: 'Keep What You Played', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'global' },
     { id: 'window.focusHost', label: 'Return to OpenJammer', category: 'View', defaultBinding: { key: 'F6' }, scope: 'global' },
     { id: 'commandBar.toggle', label: 'Open Command Bar', category: 'View', defaultBinding: { key: 'k', ctrl: true }, scope: 'global' },
@@ -206,7 +217,7 @@ export const keybindingActions: KeybindingAction[] = [
 
     // Arrangement - transport, loop/punch and markers
     { id: 'arrangement.playFromSelection', label: 'Play From Selection', category: 'Arrangement Transport', defaultBinding: { key: ' ', shift: true }, scope: 'surface', surface: 'arrangement' },
-    { id: 'arrangement.loop', label: 'Loop What Is Chosen', category: 'Arrangement Transport', defaultBinding: { key: 'l' }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.loop', label: 'Loop What Was Played or Chosen', category: 'Arrangement Transport', defaultBinding: { key: 'l' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.loopIn', label: 'Set Loop In', category: 'Arrangement Transport', defaultBinding: { key: 'i' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.loopOut', label: 'Set Loop Out', category: 'Arrangement Transport', defaultBinding: { key: 'o' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.punch', label: 'Toggle Punch Recording', category: 'Arrangement Transport', defaultBinding: { key: 'p' }, scope: 'surface', surface: 'arrangement' },

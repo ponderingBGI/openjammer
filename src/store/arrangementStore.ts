@@ -84,9 +84,10 @@ function clearPendingTransportTimer(): void {
 /**
  * What to SAY when a transport command goes unanswered.
  *
- * "The audio engine did not acknowledge the transport command" is honest about
- * the symptom and silent about the cause, and the cause a first-time player hits
- * is not the engine at all: a track whose `ref` names nothing cannot be voiced,
+ * The engine answers in the blocks of sound it makes, and a sound card that
+ * takes none (it starts slowly, or fell out) holds the answer up: what was asked
+ * then happens when the card goes on, so that is what is said. The cause a
+ * first-time player hits is another: a track whose `ref` names nothing cannot be voiced,
  * so there is nothing for the engine to play (FH-1 F11 — she was accused of a
  * broken engine while the fix was one chip away on her own track). When the song
  * has an unbound track we name that, and point at the gesture that fixes it. The
@@ -103,20 +104,21 @@ function transportTimeoutMessage(kind: TransportCommandKind): string {
         if (unbound.length === 1) return `${unbound[0]!.name} has no instrument yet — choose one on the track and it will play.`;
         if (unbound.length > 1) return `${unbound.length} tracks have no instrument yet (starting with ${unbound[0]!.name}) — choose one on each and they will play.`;
     }
-    return 'The audio engine did not acknowledge the transport command. The last confirmed position was preserved.';
+    return 'The sound has not answered yet. What you asked for happens as soon as it does. If it stays like this, look at the sound card.';
 }
 
 function armPendingTransportTimeout(generation: number, kind: TransportCommandKind): void {
     clearPendingTransportTimer();
     pendingTransportTimer = setTimeout(() => {
-        if (generation !== transportGeneration) return;
+        pendingTransportTimer = null;
+        // Settled without the engine: there is nobody left to answer.
+        if (generation !== transportGeneration || useArrangementStore.getState().transportPending === null) return;
         useArrangementStore.setState({
             transportPending: null,
             pendingSeekSample: null,
             transportAwaitedCommand: kind,
             transportError: transportTimeoutMessage(kind),
         });
-        pendingTransportTimer = null;
     }, 1500);
 }
 
@@ -130,15 +132,29 @@ const NO_ENGINE = 'the engine is not connected yet.';
  * through `receiveTransportFrame`. `null` (until the core binds): nothing
  * plays; the store keeps its own playhead and switches.
  */
+/** A beat that a hand began, and the song goes on with. */
+export interface BeatGoingOn {
+    /** When the place it plays from was, on the page's clock: the song is as far behind that by now as the time since. */
+    since: number;
+    /** What began there meanwhile is heard at once: no hand struck it. */
+    late: boolean;
+}
+
 export interface SongTransportDriver {
+    /** The song being read for the first time: what is done to it before that is lost. Whether it was read, or `null` when it is not under way. */
+    opening?: () => Promise<boolean> | null;
     /** Play from `tick`. Throws with words for the player when it cannot. */
-    play: (arr: Arrangement, tick: number) => void;
+    play: (arr: Arrangement, tick: number, beat?: BeatGoingOn) => void;
     /** Hold the playhead where it is. */
     pause: () => void;
     /** Move the playhead to `tick`, playing or not. */
     seek: (arr: Arrangement, tick: number) => void;
+    /** Go to `toTick` once the playhead gets to `atTick`; `null` calls it off. Absent: it goes there at once. */
+    goOn?: (arr: Arrangement, toTick: number | null, atTick: number) => void;
     /** The song's loop was switched on or off (`loopEnabled`). */
     loop: () => void;
+    /** Be in the loop, as far into a round as it is now (`comeRound`). Absent: it plays on. */
+    comeRound?: (late: boolean) => void;
     /** The tempo and meter it is at. Absent, or `null`: it has none of its own. */
     clock?: () => Pick<Arrangement, 'tempoBpm' | 'timeSignature'> | null;
     /** Why a feature is not on this transport yet, for the player to read. */
@@ -185,6 +201,9 @@ export function songTransportDriven(): boolean {
     return songTransport !== null;
 }
 
+/** The song that is being opened, to wait for: whether it came. */
+export const songOpening = (): Promise<boolean> | null => songTransport?.opening?.() ?? null;
+
 /** The tempo and meter of the patch's own clock, when it has one: a song that begins there keeps them. */
 export function songClock(): Pick<Arrangement, 'tempoBpm' | 'timeSignature'> | undefined {
     return songTransport?.clock?.() ?? undefined;
@@ -208,11 +227,25 @@ export async function gestureOver(): Promise<void> {
     while (useArrangementStore.getState().isGestureOpen()) await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
-/** A sound of the library, or a file, which may begin with a `lead` of that many frames that is not heard until its edge is pulled out. */
-export type SoundDrop = { blob: string; name?: string } | { file: File; name?: string; lead?: number; layer?: number };
+/**
+ * A sound of the library, or a part of one `from` a second on and `ticks` long; or a file, which may begin with a `lead`
+ * of that many frames that is not heard until its edge is pulled out.
+ */
+export type SoundDrop = { blob: string; name?: string; from?: number; ticks?: number; gain?: number } | { file: File; name?: string; lead?: number; layer?: number };
 
 /** What a sound let go on the timeline is called before it is in the song. */
 export const soundName = (sound: SoundDrop): string => (sound.name ?? ('file' in sound ? sound.file.name : 'the sound'));
+
+const NO_SOUNDS = 'Sounds are dropped into the song on the core.';
+
+/** Make a sound a source the song can play, or say why it cannot be. */
+export async function bringSound(sound: SoundDrop): Promise<AudioSource | string> {
+    try {
+        return (await songTransport?.bringSound?.(sound)) ?? NO_SOUNDS;
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+}
 
 /** Where sounds go: one after the other on a track of the song, or, by their names, each on a track of its own that `verbs` make. */
 export type SoundPlace = string | ((names: string[]) => { trackIds: string[]; verbs: Verb[] });
@@ -228,22 +261,17 @@ export type SoundPlace = string | ((names: string[]) => { trackIds: string[]; ve
 export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly SoundDrop[]): Promise<{ clipIds: string[]; problems: string[] }> {
     const driver = songTransport;
     const generation = documentGeneration;
-    if (!driver?.bringSound) return { clipIds: [], problems: ['Sounds are dropped into the song on the core.'] };
+    if (!songTakesSounds()) return { clipIds: [], problems: [NO_SOUNDS] };
     const sources: AudioSource[] = [];
-    /** How much of each stays unheard at its start, and on which layer it goes. */
-    const cuts: Array<{ lead: number; layer: number }> = [];
+    /** How much of each stays unheard at its start, on which layer it goes, how long at most and how loud. */
+    const cuts: Array<{ lead: number; layer: number; ticks?: number; gain?: number }> = [];
     const problems: string[] = [];
     for (const sound of sounds) {
-        let source: AudioSource | string;
-        try {
-            source = await driver.bringSound(sound);
-        } catch (error) {
-            source = error instanceof Error ? error.message : String(error);
-        }
+        const source = await bringSound(sound);
         if (typeof source === 'string') problems.push(`${soundName(sound)} could not go into the song: ${source}`);
         else {
             sources.push(source);
-            cuts.push({ lead: 0, layer: 0, ...sound });
+            cuts.push({ lead: 'from' in sound ? Math.round((sound.from ?? 0) * source.sampleRate) : 0, layer: 0, ...sound });
         }
     }
     if (!sources.length) return { clipIds: [], problems };
@@ -259,14 +287,14 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     const known = new Set(Object.keys(arr.sources ?? {}));
     let startTick = Math.max(0, Math.round(tick));
     const clipIds = sources.map((source, at) => {
-        const { lead, layer } = cuts[at]!;
+        const { lead, layer, ticks = Infinity, gain = 1 } = cuts[at]!;
         const seconds = (source.frames - lead) / Math.max(1, source.sampleRate);
         const endTick = sampleToTick(map, tickToSample(map, startTick) + seconds * map.sample_rate);
-        const lengthTick = Math.max(1, Math.round(endTick - startTick));
+        const lengthTick = Math.max(1, Math.round(Math.min(ticks, endTick - startTick)));
         const id = store.mintId('clip');
         if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
         known.add(source.id);
-        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick, ...(lead ? { sourceStart: lead } : {}), ...(layer ? { layerIndex: layer } : {}) } });
+        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick, ...(lead ? { sourceStart: lead } : {}), ...(layer ? { layerIndex: layer } : {}), ...(gain === 1 ? {} : { gain }) } });
         if (typeof on === 'string') startTick += lengthTick;
         return id;
     });
@@ -281,9 +309,9 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
 }
 
 /** Play `arr` from `playheadTick` on the song's transport, until it is stopped. Throws when nothing plays the song. */
-function startPreview(arr: Arrangement, playheadTick: number): void {
+function startPreview(arr: Arrangement, playheadTick: number, beat?: BeatGoingOn): void {
     if (!songTransport) throw new Error(NO_ENGINE);
-    songTransport.play(arr, playheadTick);
+    songTransport.play(arr, playheadTick, ...(beat ? [beat] : []));
 }
 
 /** Stop the song's transport. Never throws. */
@@ -367,6 +395,8 @@ interface ArrangementStore {
     lastQueuedEditResult: QueuedEditResult | null;
     pendingSeekSample: number | null;
     playOriginTick: number;
+    /** Where the song goes next, and the tick it goes there on: another part of it, asked for while it plays. */
+    comesNext: { toTick: number; atTick: number } | null;
     loopOn: boolean;
     loopEnabled: boolean;
     armedTrackIds: string[];
@@ -439,15 +469,22 @@ interface ArrangementStore {
     selectClip: (clipId: string | null) => void;
 
     /** Play from where the playhead stands, or from `from`; Stop goes back to the playhead's place. */
-    play: (from?: number) => void;
+    play: (from?: number, beat?: BeatGoingOn) => void;
     stop: () => void;
     /** Ask the engine to start again after it never answered. See {@link transportAwaitingEngine}. */
     retryTransport: () => void;
     /** Move the playhead to a tick (keeps playing if it was playing). */
     seek: (tick: number) => void;
+    /** Go to `toTick` once the song gets to `atTick`; `null` calls that off. The engine says so (`comesNext`). */
+    goOn: (toTick: number | null, atTick?: number) => void;
     returnToStart: () => void;
     setTempo: (tempoBpm: number) => void;
     setLoopEnabled: (on: boolean) => void;
+    /**
+     * The loop was closed while the song plays: past its end already, it goes back by whole rounds, so
+     * that the beat goes on. With `late`, what began in the round meanwhile is heard at once.
+     */
+    comeRound: (late: boolean) => void;
     setPunchEnabled: (on: boolean) => void;
     setClick: (on: boolean) => void;
     setCountIn: (bars: 0 | 1 | 2) => void;
@@ -571,6 +608,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         lastQueuedEditResult: null,
         pendingSeekSample: null,
         playOriginTick: 0,
+        comesNext: null,
         loopOn: false,
         loopEnabled: false,
         armedTrackIds: [],
@@ -616,7 +654,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 docVersion: get().docVersion + 1,
                 arrangement: normalized,
                 selectedClipId: null,
-                ...(goesOn ? {} : { isPlaying: false, playheadTick: 0, transportSample: 0, transportMotion: 0, transportFrameAtMs: null, playOriginTick: 0 }),
+                ...(goesOn ? {} : { isPlaying: false, playheadTick: 0, transportSample: 0, transportMotion: 0, transportFrameAtMs: null, playOriginTick: 0, comesNext: null }),
                 transportPending: null,
                 transportError: null,
                 transportAwaitedCommand: null,
@@ -821,7 +859,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
 
         selectClip: (clipId) => set({ selectedClipId: clipId }),
 
-        play: (from) => {
+        play: (from, beat) => {
             if (get().isPlaying) return;
             const arr = get().arrangement;
             if (!arr) return;
@@ -832,7 +870,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const origin = from ?? placed;
             try {
                 playCommandSample = tickToSample(buildTempoMap(arr), origin);
-                startPreview(arr, origin);
+                startPreview(arr, origin, beat);
                 const generation = ++transportGeneration;
                 set({ isPlaying: true, playOriginTick: placed, transportPending: 'play', transportError: null, transportAwaitedCommand: null });
                 armPendingTransportTimeout(generation, 'play');
@@ -900,10 +938,18 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             set({ playOriginTick: clamped, transportPending: 'seek', transportError: null, transportAwaitedCommand: null, pendingSeekSample: samples });
             try {
                 songTransport.seek(arr, clamped);
+                // Nothing plays: the playhead is where it was put, however long the engine takes to say so.
+                if (!get().isPlaying) set({ playheadTick: clamped, transportSample: samples });
                 armPendingTransportTimeout(generation, 'seek');
             } catch (error) {
                 set({ transportPending: null, pendingSeekSample: null, transportError: `Seek failed: ${error instanceof Error ? error.message : String(error)}` });
             }
+        },
+        goOn: (toTick, atTick = 0) => {
+            const { arrangement, seek } = get();
+            if (!arrangement) return;
+            if (songTransport?.goOn) songTransport.goOn(arrangement, toTick, atTick);
+            else if (toTick !== null) seek(toTick);
         },
         returnToStart: () => get().seek(0),
         setTempo: (tempoBpm) => {
@@ -920,6 +966,8 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             // Nothing plays the song: only the switch moves.
             set({ loopEnabled: on, punchEnabled: on ? false : get().punchEnabled });
         },
+
+        comeRound: (late) => { if (get().isPlaying && get().loopEnabled) songTransport?.comeRound?.(late); },
 
         setPunchEnabled: (on) => {
             if (songTransport) {
@@ -1081,6 +1129,8 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const map = buildTempoMap(arrangement);
             const elapsedSamples = Math.max(0, visualNow() - transportFrameAtMs) * map.sample_rate / 1000;
             const tick = sampleToTick(map, state.transportSample + elapsedSamples);
+            const next = state.comesNext;
+            if (next && playheadTick < next.atTick && tick >= next.atTick) return next.toTick + tick - next.atTick;
             // Between two words of the engine the loop comes round too.
             const loop = state.loopOn ? arrangement.locations?.find((location) => location.kind === 'loop') : undefined;
             if (loop?.endTick === undefined || loop.endTick <= loop.startTick || playheadTick >= loop.endTick || tick < loop.endTick) return tick;

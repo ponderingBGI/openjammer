@@ -133,16 +133,27 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # Kept, so that a run does not depend on a download that is refused at times.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: nextest
+        with:
+          path: ~/.cargo/bin/cargo-nextest
+          key: nextest-0.9.154-${{ runner.os }}-${{ runner.arch }}
       - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        if: steps.nextest.outputs.cache-hit != 'true'
         with:
           tool: nextest@0.9.154
       # The tests `cargo test --workspace` runs. nextest runs those of all the
-      # test programs together, one per processor core, and not one program after
-      # the other. More at once is faster still, but then a kind misses the 5 ms
-      # it may take. It leaves out the examples in the documentation.
+      # test programs together, and not one program after the other. How many at
+      # once is in core/.config/nextest.toml: with more that compute, a kind
+      # misses the 5 ms it may take. It leaves out the examples in the
+      # documentation. The page's engine, which tests/web.rs asks for with the
+      # same command, is built meanwhile, or four tests stand still for it.
       - name: Test
         run: |
-          cargo nextest run --workspace --no-fail-fast
+          cargo build --release -p oj-web --target wasm32-unknown-unknown --target-dir target/web &
+          cargo nextest run --workspace --profile ci
+          wait
           cargo test --workspace --doc
       # The workspace build above unifies oj-hosting's features with
       # oj-plughost's, so it is built and tested with its CLAP backend only.
@@ -156,7 +167,7 @@ jobs:
           cargo test -p oj-hosting
 
   app-core:
-    name: App on the core
+    name: App on the core (${{ matrix.part }})
     # The React app against a real new-core engine: the src/core integration
     # files and the e2e/core-* Playwright specs. Every one of them finds `oj` in
     # core/target (src/core/__tests__/ojBinary.ts) and skips without it;
@@ -165,9 +176,14 @@ jobs:
     # engine says a kind cannot run here, so kinds really run: the engines
     # build them with the toolchain of rust-toolchain.toml.
     # Chosen by "Quick checks" (the `app` output) and then required by
-    # the Merge gate.
+    # the Merge gate. The browser specs are three quarters of the time, so two
+    # machines share them.
     needs: quick
     if: needs.quick.outputs.app == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -181,7 +197,12 @@ jobs:
       - name: Install Playwright browser
         id: browser
         background: true
-        run: bunx playwright install --with-deps chromium
+        # Without `--with-deps`: the image has every library Chromium needs, and
+        # all that adds is fonts for scripts no test reads. Its package server
+        # once did not answer for 25 minutes. A download that hangs starts again.
+        run: |
+          get() { timeout 120 bunx playwright install chromium; }
+          get || get
       - uses: ./.github/actions/setup-core
       # Debug is enough: the tests measure behaviour, not speed. The plugin
       # host and the test plugins are what corePlugins.integration needs
@@ -202,6 +223,7 @@ jobs:
       - name: Check the staged core against its index
         run: bun run check:core-web
       - name: Integration tests on the real engine (none may skip)
+        if: matrix.part == 1
         shell: bash
         env:
           # Bun sets gigabytes of address space aside for each module's memory,
@@ -232,7 +254,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/core-e2e.json
         run: |
           set -o pipefail
-          bun run test:e2e -- e2e/core-*.spec.ts e2e/arrangement-editing.core.spec.ts e2e/living-cables.core.spec.ts e2e/pwa-smoke.core.spec.ts e2e/timeline-preview.core.spec.ts --project=chromium --workers=2 --trace off --reporter=line,json
+          bun run test:e2e -- e2e/core-*.spec.ts e2e/arrangement-editing.core.spec.ts e2e/living-cables.core.spec.ts e2e/pwa-smoke.core.spec.ts e2e/timeline-preview.core.spec.ts --project=chromium --shard=${{ matrix.part }}/2 --workers=2 --trace off --reporter=line,json
           jq -e '.stats.expected > 0 and .stats.skipped == 0 and .stats.unexpected == 0' "$PLAYWRIGHT_JSON_OUTPUT_FILE" > /dev/null || {
             echo "::error::Every core e2e spec must run and pass:"
             jq '.stats' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
@@ -298,6 +320,11 @@ jobs:
         run: |
           cargo clippy -p oj-video --features pipewire --all-targets -- -D warnings
           cargo test -p oj-video --features pipewire
+      - name: Ableton Link, between two programs (oj-link)
+        working-directory: core
+        run: |
+          cargo clippy -p oj-link --features link --all-targets -- -D warnings
+          cargo test -p oj-link --features link
       - name: The desktop app and its engine (none may skip)
         shell: bash
         env:
@@ -368,9 +395,12 @@ jobs:
       - name: Live video through Spout, from one process to another (oj-video)
         working-directory: core
         run: cargo test -p oj-video
-      - name: Whether both start on a new Windows
+      - name: Ableton Link (oj-link)
+        working-directory: core
+        run: cargo test -p oj-link --features link
+      - name: Whether they start on a new Windows
         shell: bash
-        run: scripts/ci/msvc-runtime.sh core/target/debug/oj.exe core/target/debug/oj-video.exe
+        run: scripts/ci/msvc-runtime.sh core/target/debug/oj.exe core/target/debug/oj-video.exe core/target/debug/oj-link.exe
 
   arm64-native:
     name: Engine on arm64 + audio gate (Linux)
@@ -406,6 +436,9 @@ jobs:
       - name: Live video through Syphon, from one process to another (oj-video)
         working-directory: core
         run: cargo test -p oj-video
+      - name: Ableton Link (oj-link)
+        working-directory: core
+        run: cargo test -p oj-link --features link
 
   gate:
     name: Merge gate

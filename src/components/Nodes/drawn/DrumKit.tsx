@@ -6,15 +6,18 @@
  * the same drums.
  */
 
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { GraphNode } from '../../../engine/types';
 import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
+import { useStruckBy } from '../../../core/keysOnDrums';
 import { DRUM_KIT } from '../../../core/recorded';
 import { useStruck } from '../../../core/useStruck';
 import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
 import { useDialled } from '../useDialled';
-import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, pieceOf, recordedKey, recordedPieceOf, under as placeUnder, type Piece } from './kit';
+import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, letterAt, pieceOf, recordedKey, recordedPieceOf, under as placeUnder, type Piece } from './kit';
+import { Letter } from './Letter';
+import { useHands } from './useHands';
 import './DrumKit.css';
 
 type Under = NonNullable<ReturnType<typeof placeUnder>>;
@@ -27,6 +30,8 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
     const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const tune = useDialled(node.id, 'tune', from.tune, Number(data.tune ?? 0)).value;
     const decay = useDialled(node.id, rings, from[rings], Number(data[rings] ?? 1)).value;
+
+    const letters = useStruckBy(node.id);
 
     const svgRef = useRef<SVGSVGElement>(null);
     const motion = useRef(new KitMotion());
@@ -55,67 +60,22 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
         const shown = recorded ? recordedPieceOf(key) : pieceOf(key);
         if (shown) strike(shown.piece, shown.edge, velocity);
     }, [recorded, strike]));
-    const under = (...at: readonly [number, number]): Under | null => {
-        const on = placeUnder(...at);
-        return on && recorded ? { ...on, key: recordedKey(on.key) } : on;
-    };
-
-    /** What each finger is on. */
-    const hands = useRef(new Map<number, Under | null>());
-    const [near, setNear] = useState<Under | null>(null);
-    const lift = (pointer: number) => {
-        const on = hands.current.get(pointer);
-        if (on) releaseKey(node.id, on.key);
-        hands.current.delete(pointer);
-    };
-    // A drum still held when the card goes is let go: no pointer will lift there.
-    useEffect(() => {
-        const held = hands.current;
-        return () => {
-            for (const on of held.values()) if (on) releaseKey(node.id, on.key);
-            held.clear();
-        };
-    }, [node.id]);
-    const place = (event: PointerEvent): readonly [number, number] => {
-        const box = svgRef.current!.getBoundingClientRect();
-        return [((event.clientX - box.left) / (box.width || KIT_WIDTH)) * KIT_WIDTH, ((event.clientY - box.top) / (box.height || KIT_HEIGHT)) * KIT_HEIGHT];
-    };
-    const land = (event: PointerEvent, on: Under, [x, y]: readonly [number, number]) => {
-        const one = KIT[on.piece]!;
-        // A pen says how hard it is pressed.
-        const velocity = event.pointerType === 'pen' && event.pressure > 0 ? 0.3 + 0.7 * event.pressure : on.velocity;
-        // Another finger may hold it: a drum that is hit again starts again.
-        releaseKey(node.id, on.key);
-        pressKey(node.id, on.key, velocity);
-        strike(on.piece, on.edge, velocity, [(x - one.x) / one.r, (y - one.y) / one.r]);
-    };
-    const down = (event: PointerEvent<SVGSVGElement>) => {
-        if (event.button !== 0) return;
-        const at = place(event);
-        const on = under(...at);
-        if (!on) return;
-        event.preventDefault();
-        event.stopPropagation();
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-        hands.current.set(event.pointerId, on);
-        setNear(on);
-        land(event, on, at);
-    };
-    const move = (event: PointerEvent<SVGSVGElement>) => {
-        const at = place(event);
-        const on = under(...at);
-        if (on?.piece !== near?.piece || on?.edge !== near?.edge) setNear(on);
-        const was = hands.current.get(event.pointerId);
-        if (was === undefined || on?.key === was?.key) return;
-        lift(event.pointerId);
-        hands.current.set(event.pointerId, on);
-        if (on) land(event, on, at);
-    };
-    const up = (event: PointerEvent<SVGSVGElement>) => lift(event.pointerId);
-    /** The press was the drum's, so the card neither moves nor opens with it. */
-    const keep = (event: MouseEvent) => {
-        if (near) event.stopPropagation();
-    };
+    const { near, on } = useHands<Under>({
+        width: KIT_WIDTH, height: KIT_HEIGHT,
+        same: (a, b) => a.piece === b.piece && a.key === b.key,
+        under: (at) => {
+            const one = placeUnder(...at);
+            return one && recorded ? { ...one, key: recordedKey(one.key) } : one;
+        },
+        land: ({ piece, edge, key }, [x, y], velocity) => {
+            const one = KIT[piece]!;
+            // Another finger may hold it: a drum that is hit again starts again.
+            releaseKey(node.id, key);
+            pressKey(node.id, key, velocity);
+            strike(piece, edge, velocity, [(x - one.x) / one.r, (y - one.y) / one.r]);
+        },
+        lift: ({ key }) => releaseKey(node.id, key),
+    });
 
     return <svg
         ref={svgRef}
@@ -123,15 +83,7 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
         viewBox={`0 0 ${KIT_WIDTH} ${KIT_HEIGHT}`}
         role="group"
         aria-label={`${node.id} kit`}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={up}
-        onLostPointerCapture={up}
-        onPointerLeave={(event) => { if (!hands.current.has(event.pointerId)) setNear(null); }}
-        onMouseDown={keep}
-        onClick={keep}
-        onDoubleClick={keep}
+        {...on}
     >
         <defs>
             {KIT.map((one, i) => one.make === 'skin' && <clipPath key={i} id={`${node.id}-skin-${i}`}><circle r={one.r * 0.86} /></clipPath>)}
@@ -139,6 +91,7 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
         {KIT.map((one, i) => <g key={one.name} data-drum={one.name} role="button" aria-label={one.name} className={`drum-kit__piece is-${one.make}${near?.piece === i ? near.edge ? ' is-near-edge' : ' is-near-middle' : ''}`}>
             <Shape one={one} skin={`${node.id}-skin-${i}`} />
         </g>)}
+        {letters && [...letters].map(([key, letter], at) => <Letter key={key} letter={letter} at={at} {...letterAt(key)} />)}
     </svg>;
 }
 
