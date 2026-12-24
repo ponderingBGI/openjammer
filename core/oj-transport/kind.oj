@@ -13,6 +13,7 @@ in  loop_from   value default=0 min=0 max=1000000 unit=beats
 in  loop_to     value default=4 min=0 max=1000000 unit=beats
 in  autoplay    value default=1 min=0 max=1 choices=off,on
 in  map         value text
+in  given       value default=120 min=0 max=999 unit=BPM
 out beat        event trigger
 out bar         event trigger
 out click       event trigger
