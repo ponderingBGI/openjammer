@@ -4,6 +4,7 @@
  * that adds one.
  */
 
+import { toast } from 'sonner';
 import { nodeName } from '../../engine/registry';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { wordsForKind } from '../../core/kindWords';
@@ -13,13 +14,13 @@ import { playInstrument } from '../../core/names';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
 import { recordedOf } from '../../core/recorded';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { canPress, pressCard, takesNow, type Press } from '../../core/takePress';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { recordNow } from '../../song/recordNow';
 import { useArrangementStore } from '../../store/arrangementStore';
 import type { Action } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { canvasVerbs } from '../Canvas/canvasVerbs';
-import { comeClose } from '../Canvas/cardRoom';
 import { goInside } from '../Canvas/goInside';
 import { joining } from '../Canvas/leanIn';
 import { nameCard } from '../Nodes/naming';
@@ -33,13 +34,40 @@ const MUTES: Readonly<Record<string, { is: (data: Record<string, unknown>) => bo
     'audio.out': { is: ({ isMuted }) => isMuted === true, to: (isMuted) => ({ isMuted }) as Partial<NodeData> },
 };
 
-const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute' | 'Unmute' | 'Record', { said: string; run: (node: GraphNode) => void; can?: (node: GraphNode) => boolean }>> = {
+/** The button of that name on a looper or a recorder. What could not be done is said where the words were. */
+const pressed = (press: Press) => (node: GraphNode): void => {
+    const session = useCoreRuntime.getState().binding?.session;
+    if (session) void pressCard(session, press, kindOf(node), node.id).then(({ refused, shut }) => {
+        const why = refused.join('; ') || shut?.why;
+        if (why) toast.error(why);
+    });
+};
+const can = (press: Press) => (node: GraphNode): boolean => canPress(press, kindOf(node), node.id);
+
+/** The loopers and recorders in sight that take something in now. */
+export const cardsTaking = (): GraphNode[] => cardsInSight().filter((node) => takesNow(kindOf(node), node.id));
+/** End those takes, each as its own button does. */
+export const endTakes = (): void => cardsTaking().forEach(pressed('Stop'));
+
+const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute' | 'Unmute' | 'Play' | 'Record' | 'Stop' | 'Clear', { said: string; run: (node: GraphNode) => void; can?: (node: GraphNode) => boolean }>> = {
     Remove: { said: 'remove|delete|erase|throw away|get rid of', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.remove(); } },
     Duplicate: { said: 'duplicate|copy|double', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.duplicate(); } },
     Rename: { said: 'rename|name', run: ({ id }) => nameCard(id) },
-    Open: { said: 'open|show|go to|look at|find|zoom to|zoom in on', run: (node) => { graph().selectNodes([node.id]); if (!goInside(node)) comeClose(node.id); } },
-    // Chosen, it has the keyboard: what is played now is what is recorded.
-    Record: { said: 'record', run: ({ id }) => { graph().selectNodes([id]); recordNow(id); }, can: (node) => !useArrangementStore.getState().isRecording && isInstrument(useCoreRuntime.getState().binding?.session.kinds.get(kindOf(node))) },
+    Open: { said: 'open|show|go to|look at|find|zoom to|zoom in on', run: (node) => { graph().selectNodes([node.id]); goInside(node); } },
+    // Before Record: "start looper" plays the loop where there is one.
+    Play: { said: 'play|start|resume', run: pressed('Play'), can: can('Play') },
+    // Chosen, an instrument has the keyboard: what is played now is what is recorded.
+    Record: {
+        said: 'record on|record into|record with|record|overdub on|overdub|start',
+        run: (node) => {
+            if (can('Record')(node)) return pressed('Record')(node);
+            graph().selectNodes([node.id]);
+            recordNow(node.id);
+        },
+        can: (node) => can('Record')(node) || (!useArrangementStore.getState().isRecording && isInstrument(useCoreRuntime.getState().binding?.session.kinds.get(kindOf(node)))),
+    },
+    Stop: { said: 'stop recording on|stop|end', run: pressed('Stop'), can: can('Stop') },
+    Clear: { said: 'clear|empty|wipe', run: pressed('Clear'), can: can('Clear') },
     Mute: { said: 'mute', run: (node) => graph().updateNodeData(node.id, MUTES[kindOf(node)]!.to(true)), can: (node) => MUTES[kindOf(node)]?.is(node.data as Record<string, unknown>) === false },
     Unmute: { said: 'unmute', run: (node) => graph().updateNodeData(node.id, MUTES[kindOf(node)]!.to(false)), can: (node) => MUTES[kindOf(node)]?.is(node.data as Record<string, unknown>) === true },
 };

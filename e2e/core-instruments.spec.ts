@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { keyboardOn } from './helpers/keyboardOn';
 import { openCard } from './helpers/openCard';
-import { loudness, showArrangement, showCanvas } from './journeys/coreSupport';
+import { bootCore, loudness, showArrangement, showCanvas } from './journeys/coreSupport';
 
 /**
  * A recorded instrument the way a person comes by it: its name typed on the
@@ -57,12 +57,52 @@ test('a piano that is typed is the recorded one, plays at once, and becomes a vi
 
     await openCard(page, 'piano');
     await card(page, 'piano').getByRole('button', { name: /^piano plays Piano/ }).click();
-    await card(page, 'piano').getByRole('menuitem', { name: 'Violin' }).click();
+    await card(page, 'piano').getByRole('option', { name: 'Violin' }).click();
     await expect(card(page, 'piano').locator('.oj-node__title')).toHaveText('Violin');
     expect(await holds(page, 'piano')).toEqual({ kind: 'instrument.violin', notes, heard: true });
     await page.keyboard.press('Control+z');
     await expect(card(page, 'piano').locator('.oj-node__title')).toHaveText('Piano');
     expect(await holds(page, 'piano')).toEqual({ kind: 'instrument.piano', notes, heard: true });
+});
+
+test('instruments are tried one after the other by their pictures, each is heard, and the letters go on playing', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const synth = card(page, 'synth');
+    const pictures = synth.getByRole('listbox');
+    const quiet = () => expect.poll(() => loudness(page), { timeout: 15_000 }).toBeLessThan(0.0005);
+    const sounds = () => expect.poll(() => loudness(page), { intervals: [20], timeout: 15_000 }).toBeGreaterThan(0.001);
+    await openCard(page, 'synth');
+    const before = (await synth.boundingBox())!;
+    await synth.getByRole('button', { name: /^synth plays Synth/ }).click();
+    await expect(pictures.getByRole('option')).toHaveCount(37);
+    await still(page, 'synth');
+
+    // They stand on the card, clear of the transport, with no keyboard on.
+    const box = (await synth.boundingBox())!;
+    const wall = (await synth.locator('.core-voice-picker__things').boundingBox())!;
+    expect(wall.x + wall.width).toBeLessThan(box.x + box.width);
+    expect(box.y + box.height).toBeLessThan((await page.locator('.oj-transport').boundingBox())!.y);
+    for (const name of ['Marimba', 'Drums', 'Pipe organ']) {
+        await quiet();
+        await pictures.getByRole('option', { name, exact: true }).click();
+        await sounds();
+        await expect(pictures.getByRole('option', { selected: true })).toHaveText(name);
+    }
+    // The song has nothing of it.
+    await expect(page.getByTestId('ink')).toHaveCount(0);
+
+    await quiet();
+    await keyboardOn(page);
+    await page.keyboard.down('KeyZ');
+    await sounds();
+    await pictures.getByRole('option', { name: 'Flute' }).click();
+    await page.keyboard.up('KeyZ');
+    await expect(pictures).toBeVisible();
+    // A press on the name puts them away, and the card goes back to where it stood.
+    await synth.getByRole('button', { name: /^synth plays Flute/ }).click();
+    await expect(pictures).toHaveCount(0);
+    await still(page, 'synth');
+    expect((await synth.boundingBox())!.width).toBeCloseTo(before.width, 0);
 });
 
 test('drums that are typed are hit on their card, each drum with a sound', async ({ page }) => {

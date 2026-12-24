@@ -32,7 +32,7 @@ export interface KeybindingAction {
     category: string;      // For grouping in UI
     defaultBinding: KeyCombo;
     /** Surface where the shortcut is active. Global shortcuts overlap every scope. */
-    scope: Exclude<KeymapScope, 'text' | 'modal'>;
+    scope: Exclude<KeymapScope, 'text'>;
     surface?: KeymapSurface;
     /**
      * Mutually-exclusive editing mode inside a surface. Two actions on the same

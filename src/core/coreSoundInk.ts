@@ -11,7 +11,7 @@
  */
 
 import { Ear, type Take } from '../song/soundInk';
-import { useInk } from '../song/ink';
+import { tempoSungTo, useInk } from '../song/ink';
 import { playsTrack } from '../song/beginSong';
 import { DEFAULT_PPQ as PPQ } from '../song/time';
 import { tempoNow, useArrangementStore } from '../store/arrangementStore';
@@ -153,7 +153,9 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
         if (!take.over) begins(node, hearing, take);
         else if (hearing.phrase?.take === take) {
             hearing.ended = take.at + take.frames;
-            useInk.getState().turned(hearing.phrase.id);
+            const { phrases, turned } = useInk.getState();
+            const phrase = phrases.find((one) => one.id === hearing.phrase!.id);
+            turned(hearing.phrase.id, phrase && { bpm: tempoSungTo(phrase) });
             delete hearing.phrase;
         }
     };

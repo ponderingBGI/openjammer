@@ -143,12 +143,20 @@ over the paper, until a word is typed.
 - **The inside is in there.** A card you can go inside has a window with its inside in it, small,
   each card where it stands inside. Going in is one straight zoom into that window; coming out is
   the same way back, and ends at the card you went into.
-- **Three hands on one door:** press the window, press `E` (on the chosen card, or
-  with none chosen on the one under the pointer), or pinch into the card. Out again with
-  `Escape`, the path in the top bar, or a pinch the other way.
-- **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
-  MIDI device can be read and turned at full size (`cardRoom.ts`), and a built-in
-  instrument, whose inside nobody can change, shows its dials.
+- **Many hands on one door:** a double click on the card, its window, `E` (on the chosen card, or
+  with none chosen on the one under the pointer), the ring, or a pinch into the card. Out again with
+  `Q`, `Escape`, the path in the top bar, or a pinch the other way (`goInside.ts`).
+- **Nothing in there?** Then the card itself is the room: it opens and spreads out sideways until it
+  fills the canvas, its picture on the left and every dial beside it, and the song stays in sight
+  below. `Q`, a double click or a press on the paper folds it up again, open or closed as it was, and
+  the canvas goes back to where it stood (`cardRoom.ts`). `.is-room` in `NodeShell.css` lays out any
+  card made of a face and a fold; a kind does nothing for it. A MIDI device keeps its own drawing and
+  only comes close.
+- **Another instrument is chosen in there, by its picture.** A press on the name brings the card close,
+  and small pictures of all it could be take the place of the dials (`CoreVoicePicker.tsx`). One that is
+  pressed says how it sounds with a short note (`src/core/tryOut.ts`), which is not kept in the timeline;
+  while the song plays or a key is held, that is what it is heard by. The pictures stay until the name
+  is pressed again, with `Escape`, or with the way out.
 - **It never makes you wait.** The level you go to is live at once: only the one you leave is a
   still picture (`[data-ghost]`, `inert`). Turning round half way takes the speed along. A pinch
   holds the way in the hand, and let go early it falls back.
@@ -230,7 +238,11 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
-- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". Of two
+- In a set, a track and a part of the song answer too: "only drums" (and no other), "drums off", "drums on", "unmute
+  everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
+  name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).
+- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". "Record looper",
+  "stop looper", "play looper" and "clear looper" are its own buttons, "stop recording" ends its take too (`src/core/takePress.ts`). Of two
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf with what can play on one, and the track comes with what is taken
@@ -444,7 +456,8 @@ track that plays only it, and the keyboard goes to the instrument that came in l
 stay. One `Ctrl+Z` brings all of it back.
 
 **What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
-an instrument takes the keyboard and goes to the speaker beside what is there. A sequencer plays
+an instrument takes the keyboard and goes to the speaker beside what is there, or into the looper that
+loops an instrument already, so that what is played next is laid over the loop. A sequencer plays
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
 and the instrument, and a recorder listens beside the speaker
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are

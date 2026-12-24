@@ -51,7 +51,6 @@ export function resolveKeydown(event: KeyboardEvent): boolean {
     if (isEditableTarget(event.target) || isNativeCopy) return false;
 
     const allSets = getBindingSets();
-    const modalSets = allSets.filter((set) => set.scope === 'modal');
 
     if (event.key === 'Tab' && tabIsTheBrowsers(event.target)) return false;
 
@@ -78,21 +77,15 @@ export function resolveKeydown(event: KeyboardEvent): boolean {
         return true;
     }
 
-    if (runs(event, event, allSets, modalSets)) return true;
+    if (runs(event, event, allSets)) return true;
     // Shift and a letter that mean nothing together are the letter alone. While a keyboard is on,
     // its letters are notes (`core/coreKeys.ts`), and this is how each shortcut is still at hand.
     if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !/^\p{L}$/u.test(event.key)) return false;
-    return runs(event, { key: event.key, code: event.code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }, allSets, modalSets);
+    return runs(event, { key: event.key, code: event.code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }, allSets);
 }
 
 /** Run the innermost binding for what was pressed. */
-function runs(event: KeyboardEvent, pressed: Pressed, allSets: readonly BindingSet[], modalSets: readonly BindingSet[]): boolean {
-    // Only the top-most modal participates. An unhandled modal key never falls
-    // through to a surface/global action.
-    if (modalSets.length > 0) {
-        return runSets(event, pressed, modalSets.slice(-1));
-    }
-
+function runs(event: KeyboardEvent, pressed: Pressed, allSets: readonly BindingSet[]): boolean {
     // Resolution is inside-out: the focused binding set, each enclosing DOM
     // surface, the active app surface when it is not already in that path,
     // then global. An unhandled child shortcut therefore never walls off its

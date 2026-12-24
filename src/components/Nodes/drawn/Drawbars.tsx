@@ -126,13 +126,13 @@ export function Drawbars({ node, kind }: { node: GraphNode; kind: string }) {
         event.stopPropagation();
         setNear(on);
         if (on === 'speaker') return pressSpeaker();
+        if (holdDial(node.id, BARS[on]!.port, event.currentTarget)) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
         setChosen(on);
         const cap = yOf(outs[on]!);
         const onCap = Math.abs(cap - at[1]) <= CAP / 2 + 3;
         hold.current = { pointer: event.pointerId, bar: on, end: onCap ? cap : at[1], at, across: false };
         setInHand(true);
-        holdDial(node.id, BARS[on]!.port);
         if (onCap || bars[on]!.driven) return;
         // Pressed beside its end, the bar comes to the hand.
         springs[on]!.to(outAt(at[1]) * NOTCH, { response: 0.12, damping: 0.8 });

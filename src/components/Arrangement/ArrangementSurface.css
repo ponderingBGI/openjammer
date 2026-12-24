@@ -553,8 +553,10 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track__controls > * { pointer-events: auto; opacity: 0; transition: opacity var(--motion-fast); }
 .arrangement-track__controls > :is([aria-pressed="true"], .is-on),
 .arrangement-track__header:is(:hover, :focus-within, .is-turned) .arrangement-track__controls > *,
+[data-learning] .arrangement-track__controls > *,
 .arrangement-track.is-selected .arrangement-track__controls > * { opacity: 1; }
 .arrangement-track__header:is(:hover, :focus-within, .is-turned) .arrangement-track__title,
+[data-learning] .arrangement-track__title,
 .arrangement-track.is-selected .arrangement-track__title,
 .arrangement-track__header:has(.arrangement-track__controls > :is([aria-pressed="true"], .is-on)) .arrangement-track__title { transform: translateY(-13px); }
 .arrangement-track__header.is-blank .arrangement-track__title { transform: none; }

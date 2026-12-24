@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import type { Arrangement } from '../src/song/types';
 import { loudness } from './journeys/coreSupport';
 
 /** Singing into the page: Chromium's test microphone plays a file, a voice of two seconds every ten. */
@@ -64,6 +65,49 @@ test('what is sung stands in the timeline, and one press keeps it there', async 
     await expect(ink).toHaveCount(1);
 });
 
+test('what is sung to the song stays on its beats when the song gets another tempo', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('openjammer-input', 'off'));
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    await page.mouse.click(1000, 120);
+    expect((await edit(page, ['node mic audio.in'])).ok).toBe(true);
+    await page.locator('[data-canvas-node-root="mic"]').getByRole('button', { name: /^Listen with/ }).click();
+    expect((await edit(page, ['track riff -> synth', 'notes riff 1 x8 C3 E3 G3 E3'])).ok).toBe(true);
+    const ink = page.getByTestId('ink');
+    await page.keyboard.press('Space');
+    await expect(ink).toBeVisible({ timeout: 15_000 });
+    const song = () => page.evaluate(() => (window as unknown as { __openjammerE2E: { snapshot(): Arrangement } }).__openjammerE2E.snapshot());
+    // Its two seconds are over a while before the voice comes again.
+    await page.waitForTimeout(3500);
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Enter');
+    const takes = (arr: Arrangement) => arr.tracks.flatMap((track) => track.clips.filter((clip) => arr.sources![clip.sourceId]!.kind === 'audio').map((clip) => ({ track: track.id, clip })));
+    await expect.poll(async () => takes(await song()).length).toBe(1);
+    const sung = await song();
+    const [take] = takes(sung);
+    expect(sung.sources![take!.clip.sourceId]).toMatchObject({ kind: 'audio', naturalBpm: 120 });
+
+    /** How loud the take is in the song, from its start on, at this tempo. */
+    const heard = async (bpm: number) => {
+        await expect.poll(async () => (await song()).tempoBpm).toBe(bpm);
+        return page.evaluate(async ([node, beat]) => {
+            const { session } = (window as unknown as { __ojCore: { session: { transport(words: string, node?: string): Promise<unknown>; tap(ref: string, since?: number): Promise<{ frame: number; samples: Float32Array } | string> } } }).__ojCore;
+            await session.transport(`seek ${beat}`);
+            await session.transport('play');
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            const from = await session.tap(`${node}.audio`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const tapped = typeof from === 'string' ? from : await session.tap(`${node}.audio`, from.frame);
+            await session.transport('stop');
+            return typeof tapped === 'string' ? tapped : Math.max(...tapped.samples.map(Math.abs));
+        }, [take!.track, take!.clip.startTick / 960] as const);
+    };
+    expect(await heard(120)).toBeGreaterThan(0.1);
+    expect((await edit(page, ['tempo 90'])).ok).toBe(true);
+    expect(await heard(90)).toBeGreaterThan(0.1);
+    expect(takes(await song())).toEqual([take]);
+});
+
 test('what was sung is still there after a reload, and is kept from there', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('openjammer-input', 'off'));
     await page.goto('/?core=web');
@@ -114,7 +158,13 @@ test('record on a looper opens its microphone, and the loop is heard without the
     const state = (is: string) => expect(page.locator('[data-looper-state]')).toHaveAttribute('data-looper-state', is, { timeout: 15_000 });
     await state('2');
     let sung = 0;
-    await expect.poll(async () => { sung = Math.max(sung, await loudness(page)); return page.locator('[data-looper-state]').getAttribute('data-looper-state'); }, { timeout: 15_000 }).not.toBe('2');
+    await expect.poll(async () => {
+        const level = await loudness(page);
+        const now = await page.locator('[data-looper-state]').getAttribute('data-looper-state');
+        // Listened to into the first round of the loop, it is the loop that is heard.
+        if (now === '2') sung = Math.max(sung, level);
+        return now;
+    }, { timeout: 15_000 }).not.toBe('2');
     expect(sung).toBeLessThan(0.001);
     await expect.poll(() => loudness(page), { timeout: 12_000 }).toBeGreaterThan(0.005);
 });

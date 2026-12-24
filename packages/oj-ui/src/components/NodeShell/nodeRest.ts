@@ -7,6 +7,8 @@ import { createContext, useContext } from 'react';
  */
 export interface NodeRest {
     open: boolean;
+    /** It was gone into: it spreads out sideways. */
+    room?: boolean;
     /** Whether this socket waits until the card is opened. */
     tucked?: (portId: string) => boolean;
     /** The socket where the cable of several wires that this one is part of goes into the card. */
