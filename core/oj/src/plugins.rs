@@ -2145,8 +2145,9 @@ pub enum Edited {
     /// A person took hold of a control, by the parameter's port (or its
     /// index, when it has no port).
     Begin(Param),
-    /// A parameter has a new value.
-    Value(Param, f64),
+    /// A parameter has a new value. Where the patch never sent it one, with
+    /// the one it had before, from the plugin's state, when that is known.
+    Value(Param, f64, Option<f64>),
     /// The person let go.
     End(Param),
     /// The editor's window is open, as asked for.
@@ -2157,9 +2158,11 @@ pub enum Edited {
     Closed,
     /// The plugin took the sound it was asked to load, or did not, and why.
     Sound(Result<(), String>),
-    /// The plugin said its state changed, beyond its parameters: a preset, a
-    /// sample.
-    State,
+    /// The plugin said its state changed: a preset, a sample.
+    State {
+        /// It may only be the value a parameter was just given.
+        follows: bool,
+    },
     /// It said so soon after it was given a state ([`GIVEN`]): a person may
     /// have picked another, or it speaks late of the one it was given.
     Perhaps,
@@ -2255,6 +2258,11 @@ struct Node {
     /// The patch let go of a value, so that the default went over what the
     /// state says: the state is to be kept again.
     owes: bool,
+    /// It loaded a sound since it was given a state: what it says is of that.
+    sounded: bool,
+    /// When a parameter was last given another value, by the patch or by a
+    /// hand in the plugin's window.
+    moved: Option<Instant>,
     events: Vec<WireEvent>,
     scratch: Vec<f32>,
     /// Blocks run, and blocks that were late.
@@ -2596,6 +2604,8 @@ impl Hosts {
                     let_go: [0; 16],
                     made: Made::default(),
                     owes: false,
+                    sounded: false,
+                    moved: None,
                     loose: vec![true; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
                     scratch: vec![0.0; self.max_block],
@@ -2769,6 +2779,7 @@ impl Hosts {
         n.own = None;
         n.given = None;
         n.owes = false;
+        n.sounded = false;
         n.loose.fill(true);
         n.held.fill(None);
         n.editor = false;
@@ -2863,7 +2874,7 @@ impl Hosts {
 
     /// The plugin file and instance of a node that is running, or opening:
     /// its host does what it is asked once it is open.
-    fn running(&self, node: &str) -> Result<(PathBuf, u32), String> {
+    pub(crate) fn running(&self, node: &str) -> Result<(PathBuf, u32), String> {
         let n = self
             .nodes
             .get(node)
@@ -2924,23 +2935,29 @@ impl Hosts {
                         None => (Param::Index(index), None),
                     })
                 };
+                if matches!(words[0], "param" | "gesture") {
+                    n.moved = Some(Instant::now());
+                }
                 let what = match words.as_slice() {
-                    ["param", _, index, value] => {
+                    ["param", _, index, value, was @ ..] => {
                         let (Some((param, port)), Ok(value)) = (param(index), value.parse::<f64>())
                         else {
                             continue;
                         };
-                        match (port, &param) {
+                        let new = value as f32;
+                        let sent = match (port, &param) {
                             (Some(k), _) => {
-                                n.held[k] = Some((value as f32, Instant::now()));
-                                n.sent[k] = value as f32;
+                                n.held[k] = Some((new, Instant::now()));
+                                Some(std::mem::replace(&mut n.sent[k], new))
                             }
-                            (None, Param::Index(i)) => {
-                                n.more_sent.insert(*i, value as f32);
-                            }
-                            _ => {}
-                        }
-                        Edited::Value(param, value)
+                            (None, Param::Index(i)) => n.more_sent.insert(*i, new),
+                            _ => None,
+                        };
+                        let was = match sent.is_some_and(|sent| !sent.is_nan()) {
+                            true => None,
+                            false => was.first().and_then(|was| was.parse().ok()),
+                        };
+                        Edited::Value(param, value, was)
                     }
                     ["gesture", _, "begin", index] => match param(index) {
                         Some((param, _)) => Edited::Begin(param),
@@ -2961,7 +2978,10 @@ impl Hosts {
                         n.editor = false;
                         Edited::Closed
                     }
-                    ["sound", _, "loaded"] => Edited::Sound(Ok(())),
+                    ["sound", _, "loaded"] => {
+                        n.sounded = true;
+                        Edited::Sound(Ok(()))
+                    }
                     ["sound", _, "failed", why] => Edited::Sound(Err(why.to_string())),
                     // Written beside the engine's thread, which waits for no
                     // disk while it plays.
@@ -2976,12 +2996,16 @@ impl Hosts {
                         });
                         continue;
                     }
-                    ["changed", _] => match n.given.map(|given| given.elapsed()) {
-                        // It is still taking it, or has just taken it.
-                        Some(ago) if n.since.is_some() || ago < TOLD => continue,
-                        Some(ago) if ago < GIVEN => Edited::Perhaps,
-                        _ => Edited::State,
-                    },
+                    ["changed", _] => {
+                        match n.given.filter(|_| !n.sounded).map(|given| given.elapsed()) {
+                            // It is still taking it, or has just taken it.
+                            Some(ago) if n.since.is_some() || ago < TOLD => continue,
+                            Some(ago) if ago < GIVEN => Edited::Perhaps,
+                            _ => Edited::State {
+                                follows: n.moved.is_some_and(|moved| moved.elapsed() < TOLD),
+                            },
+                        }
+                    }
                     // What the plugin has now, which is news only where the
                     // patch has the last word on it with another value: a
                     // parameter it reaches by none of its inputs is in the
@@ -2992,6 +3016,11 @@ impl Hosts {
                             continue;
                         };
                         let now = value as f32;
+                        // Of the state it is taking, or has just taken: some
+                        // take the values of one on their own time.
+                        let told = !n.sounded
+                            && (n.since.is_some() || n.given.is_some_and(|g| g.elapsed() < TOLD));
+                        let news = *new == "new" && !told;
                         let sent = match (port, &param) {
                             (Some(k), _) => Some(&mut n.sent[k]),
                             (None, Param::Index(i)) => n.more_sent.get_mut(i),
@@ -3000,14 +3029,14 @@ impl Hosts {
                         match sent {
                             // Never sent: the state had the last word on it,
                             // and still has unless the value is a new one.
-                            Some(sent) if sent.is_nan() && *new != "new" => continue,
+                            Some(sent) if sent.is_nan() && !news => continue,
                             Some(sent) if sent.to_bits() != now.to_bits() => *sent = now,
                             _ => continue,
                         }
                         if let Some(k) = port {
                             n.held[k] = Some((now, Instant::now()));
                         }
-                        Edited::Value(param, value)
+                        Edited::Value(param, value, None)
                     }
                     _ => continue,
                 };
@@ -3046,6 +3075,7 @@ impl Hosts {
         n.loose.fill(true);
         n.more_sent.clear();
         n.given = Some(Instant::now());
+        n.sounded = false;
         n.gives += 1;
         let mut said = format!("state-set\t{instance}\t{}\n", bytes.len()).into_bytes();
         said.extend_from_slice(bytes);
@@ -3057,6 +3087,19 @@ impl Hosts {
         }
         let answer = self.host(node)?.ask(&said);
         self.gave(node, answer)
+    }
+
+    /// The patch gives a node's plugin the state it names once more: the
+    /// plugin has changed since, and the patch does not say so yet.
+    pub fn give_again(&mut self, node: &str) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.state = None;
+            n.own = None;
+            n.sounded = false;
+            // At once: a state it was asked for before is not kept.
+            n.given = Some(Instant::now());
+            n.gives += 1;
+        }
     }
 
     /// A node's host answered whether its plugin took the state.
@@ -3660,6 +3703,10 @@ impl Hosts {
                 // Read only when it changes, which an edit does.
                 let (wanted, unknown) = read_more(&n.plugin, given);
                 n.wanted = wanted;
+                // What it says no more is the plugin's own from now on.
+                let wanted = &n.wanted;
+                n.more_sent
+                    .retain(|index, _| wanted.iter().any(|(i, _)| i == index));
                 n.more = Some(given.clone());
                 if !unknown.is_empty() {
                     self.notes.push(format!(
@@ -3675,6 +3722,9 @@ impl Hosts {
                     n.more_sent.insert(*index, *value);
                 }
             }
+        }
+        if !n.changes.is_empty() {
+            n.moved = Some(Instant::now());
         }
         let let_go: u32 = n.let_go.iter().map(|keys| keys.count_ones()).sum();
         let notes = n.ports.notes.map_or(0, |at| io.events(&step.ins[at]).len());

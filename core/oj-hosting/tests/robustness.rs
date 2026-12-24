@@ -138,7 +138,7 @@ fn scan_crash_isolated_with_reason_then_benched_and_pardonable() {
     std::fs::copy(source, &crash).unwrap();
     let store = source.parent().unwrap().join("quarantine.tsv");
     let helper = env!("CARGO_BIN_EXE_oj-hosting-scan-helper");
-    // SAFETY: nothing else in this process reads the environment now.
+    // SAFETY: whatever else runs here reads the environment through std, which locks it.
     unsafe { std::env::set_var("OJHOST_SCAN_HELPER", helper) };
     let mut quarantine = Blacklist::load(&store);
     let found = oj_hosting::scan_with(
@@ -147,7 +147,7 @@ fn scan_crash_isolated_with_reason_then_benched_and_pardonable() {
         None,
     )
     .expect("scanner parent survives child abort");
-    // SAFETY: nothing else in this process reads the environment now.
+    // SAFETY: whatever else runs here reads the environment through std, which locks it.
     unsafe { std::env::remove_var("OJHOST_SCAN_HELPER") };
     assert!(found.iter().any(|d| d.name == "probe-gain"));
     let path = crash.to_string_lossy();
@@ -155,7 +155,7 @@ fn scan_crash_isolated_with_reason_then_benched_and_pardonable() {
     assert_eq!(first.crash_count, 1);
     assert!(!first.reason.is_empty());
     quarantine.allow_rescan(&path).unwrap();
-    // SAFETY: nothing else in this process reads the environment now.
+    // SAFETY: whatever else runs here reads the environment through std, which locks it.
     unsafe { std::env::set_var("OJHOST_SCAN_HELPER", helper) };
     let _ = oj_hosting::scan_with(
         &[source.parent().unwrap().to_owned()],
@@ -163,7 +163,7 @@ fn scan_crash_isolated_with_reason_then_benched_and_pardonable() {
         None,
     )
     .unwrap();
-    // SAFETY: nothing else in this process reads the environment now.
+    // SAFETY: whatever else runs here reads the environment through std, which locks it.
     unsafe { std::env::remove_var("OJHOST_SCAN_HELPER") };
     assert!(quarantine
         .entries()

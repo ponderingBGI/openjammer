@@ -50,6 +50,17 @@ describe('the first song, and what no song holds', () => {
         expect(useArrangementStore.getState().arrangement).toBeNull();
     });
 
+    it('refuses a fade of the wrong shape and says the right one', () => {
+        const step = (fade: object) => editSong(binding, { verbs: [
+            { kind: 'addSource', source: { id: 's', kind: 'midi', name: 'Bass', notes: [], lengthTick: 3840 } },
+            { kind: 'addTrack', index: 0, track: { id: 't1', name: 'Bass', clips: [{ id: 'c', sourceId: 's', startTick: 0, lengthTick: 3840 }] } },
+            { kind: 'setClipFade', clipId: 'c', edge: 'out', fade },
+        ] } as never);
+        expect(step({ durationTick: 960 })).toMatchObject({ ok: false, summary: expect.stringContaining('{lengthTick}') });
+        expect(step({ lengthTick: 960 }).ok).toBe(true);
+        expect(readSong().summary).toContain('loop off');
+    });
+
     it('takes an automation lane and its points, and writes them into the song as an automation node', () => {
         
         const lane = { id: 'l1', ref: 't1:output:gain', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: -12 }, { tick: 960, value: 0 }] };

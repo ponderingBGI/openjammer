@@ -329,8 +329,19 @@ struct Main<'a> {
     host: HostMainThreadHandle<'a>,
     /// Never borrowed while the host is called, which may call back.
     editor: RefCell<Option<Editor>>,
+    late: std::cell::Cell<Option<f64>>,
 }
-impl<'a> PluginMainThread<'a, Shared> for Main<'a> {}
+impl<'a> PluginMainThread<'a, Shared> for Main<'a> {
+    /// The value a state gave late.
+    fn on_main_thread(&self) {
+        if let Some(value) = self.late.take() {
+            self.shared.set(1, value);
+            if let Some(params) = self.host.get_extension::<HostParams>() {
+                params.rescan(&self.host, ParamRescanFlags::VALUES);
+            }
+        }
+    }
+}
 
 struct Voice<'a> {
     shared: &'a Shared,
@@ -834,6 +845,11 @@ impl PluginStateImpl for Main<'_> {
                     let v: f64 = value.parse().map_err(|_| PluginError::Message("value"))?;
                     shared.set(1, v);
                 }
+                // Taken once this is over, as some do, and said then.
+                "late" => {
+                    self.late.set(value.parse().ok());
+                    self.host.shared().request_callback();
+                }
                 "other" if shared.which == Which::Many => {
                     let v: f64 = value.parse().map_err(|_| PluginError::Message("other"))?;
                     shared.set(150, v);
@@ -1315,6 +1331,7 @@ impl PluginFactoryImpl for TestFactory {
                     shared,
                     host,
                     editor: RefCell::new(None),
+                    late: std::cell::Cell::default(),
                 })
             },
         ))

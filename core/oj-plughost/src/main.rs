@@ -803,7 +803,12 @@ fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>
                 ParamGesture::Adjust { id, value } => {
                     let Some(at) = index(id) else { continue };
                     if value.is_finite() {
-                        said.push_str(&format!("param\t{n}\t{at}\t{value}\n"));
+                        said.push_str(&format!("param\t{n}\t{at}\t{value}"));
+                        let was = instance.main.moved(id, value);
+                        if let Some(was) = was.filter(|was| was.is_finite()) {
+                            said.push_str(&format!("\t{was}"));
+                        }
+                        said.push('\n');
                     }
                 }
             }

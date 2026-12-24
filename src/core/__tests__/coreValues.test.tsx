@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CoreOutputs } from '../../components/Nodes/CoreOutputs';
 import { readout } from '../readout';
 import { useCoreRuntime } from '../coreRuntime';
-import { CoreValueHub, FRAME_LATE_MS, HAND_RESTS_MS, WATCH_RETRIES, WATCH_RETRY_MS } from '../coreValues';
+import { CoreValueHub, HAND_RESTS_MS, WATCH_RETRIES, WATCH_RETRY_MS } from '../coreValues';
 import type { KindPort } from '../protocol';
 
 class FakeSession {
@@ -42,12 +42,11 @@ function frames() {
     return { schedule: (flush: () => void) => void due.push(flush), run: () => { for (const flush of due.splice(0)) flush(); }, pending: () => due.length };
 }
 
-const hubOf = (session: FakeSession, schedule?: (flush: () => void) => void) =>
+const hubOf = (session: FakeSession, schedule: (flush: () => void) => void) =>
     new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], schedule);
 
 afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
     cleanup();
     useCoreRuntime.setState({ hub: null });
 });
@@ -67,20 +66,22 @@ describe('CoreValueHub', () => {
         expect(hub.stats).toMatchObject({ lines: 51, flushes: 1, delivered: 1 });
     });
 
-    it('delivers in a window that is hidden too, which draws no frame', () => {
-        vi.useFakeTimers();
-        vi.stubGlobal('requestAnimationFrame', () => 1);
-        vi.stubGlobal('cancelAnimationFrame', () => {});
+    it('says every value to what heeds an output at once, in a window that draws no frame too', () => {
         const session = new FakeSession();
-        const hub = hubOf(session);
-        const seen: Array<string | undefined> = [];
-        hub.subscribe('keys.f1', (value) => seen.push(value));
-        session.say('keys.f1', '0.2');
-        vi.advanceTimersByTime(FRAME_LATE_MS);
-        session.say('keys.f1', '0.4');
-        session.say('keys.f1', '0.6');
-        vi.advanceTimersByTime(FRAME_LATE_MS);
-        expect(seen).toEqual(['0.2', '0.6']);
+        const clock = frames();
+        const hub = hubOf(session, clock.schedule);
+        const heeded: Array<string | undefined> = [];
+        const drawn: Array<string | undefined> = [];
+        const off = hub.heed('keys.f1', (value) => heeded.push(value));
+        hub.subscribe('keys.f1', (value) => drawn.push(value));
+        for (const value of ['0.2', '0.4', '0.6']) session.say('keys.f1', value);
+        expect(heeded).toEqual(['0.2', '0.4', '0.6']);
+        expect(drawn).toEqual([]);
+        off();
+        session.say('keys.f1', '0.8');
+        clock.run();
+        expect(heeded).toHaveLength(3);
+        expect(drawn).toEqual(['0.8']);
     });
 
     it('keeps where a hand has an output while older words of the engine come in, until the hand rests', () => {

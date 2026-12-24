@@ -60,7 +60,7 @@ fn a_routed_node_costs_the_engines_thread_no_memory_from_its_first_block() {
     // The whole of what the engine does with a side device: its blocks are
     // written as the main device's clock would ask, here at the main rate,
     // and between them it hears the device's thread.
-    // SAFETY: no other thread was started yet.
+    // SAFETY: no sound card was opened yet, and the other test here leaves the environment alone.
     unsafe { std::env::set_var(oj::sound::TEST_DEVICES, "1") };
     let main = oj::sound::Format::new(48_000, 2, oj::sound::LATENCY_MS);
     let mut sides = Sides::new(48_000);

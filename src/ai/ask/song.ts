@@ -117,7 +117,7 @@ export function readSong(): Found {
     const clipboard = useClipboardStore.getState().summary();
     const ticksPerBar = timebase(arr).ticksPerBar;
     const record = useArrangementStore.getState();
-    const recordingState = `Recording: ${record.isRecording ? 'RECORDING' : 'stopped'}; armed [${record.armedTrackIds.join(', ') || 'none'}]; click ${record.clickEnabled ? 'on' : 'off'}; count-in ${record.countInBars} bar(s); punch ${record.punchEnabled ? 'on' : 'off'}.`;
+    const recordingState = `Recording: ${record.isRecording ? 'RECORDING' : 'stopped'}; armed [${record.armedTrackIds.join(', ') || 'none'}]; click ${record.clickEnabled ? 'on' : 'off'}; loop ${record.loopEnabled ? 'on' : 'off, so the song goes past its end'}; count-in ${record.countInBars} bar(s); punch ${record.punchEnabled ? 'on' : 'off'}.`;
     return {
         ok: true,
         summary: `${describeArrangement(arr)}\n${recordingState}`,

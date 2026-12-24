@@ -10,6 +10,9 @@
  * and to `useSyncExternalStore` readers alike. An output is watched while
  * something listens to it, and unwatched once nothing has for a frame.
  *
+ * What goes into the song must not wait for a picture: a window that is hidden
+ * draws none. {@link CoreValueHub.heed} hears every value as the engine says it.
+ *
  * A watch the engine refuses while something still listens is asked again a
  * few times, a moment later each time ({@link WATCH_RETRY_MS}): an output of a
  * node just made is in the patch before it runs (a page's engine runs it from
@@ -26,7 +29,7 @@
 import type { CoreSession } from './CoreSession';
 import { formatNumber } from './protocol';
 
-/** Schedules one call, before the next paint. Defaults to `requestAnimationFrame`, and to a clock where no frame comes. */
+/** Schedules one call, before the next paint. Defaults to `requestAnimationFrame`. */
 type FrameScheduler = (flush: () => void) => void;
 
 /** What the hub has done, for the cost to be measured. */
@@ -45,25 +48,9 @@ interface CoreValueStats {
 
 type Listener = (value: string | undefined) => void;
 
-/**
- * How long a frame is waited for. A window that is hidden draws none, and one that is busy few,
- * but what a hand on a device does goes into the song all the same.
- */
-export const FRAME_LATE_MS = 100;
-
 const defaultScheduler: FrameScheduler = (flush) => {
-    if (typeof requestAnimationFrame !== 'function') {
-        setTimeout(flush, 16);
-        return;
-    }
-    const frame = requestAnimationFrame(() => {
-        clearTimeout(late);
-        flush();
-    });
-    const late = setTimeout(() => {
-        cancelAnimationFrame(frame);
-        flush();
-    }, FRAME_LATE_MS);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => flush());
+    else setTimeout(flush, 16);
 };
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -78,6 +65,8 @@ export const HAND_RESTS_MS = 300;
 
 export class CoreValueHub {
     private readonly listeners = new Map<string, Set<Listener>>();
+    /** Those of the listeners that hear a value as it is said, not with the next frame. */
+    private readonly atOnce = new Set<Listener>();
     private readonly changed = new Set<string>();
     private readonly leaving = new Set<string>();
     private scheduled = false;
@@ -95,9 +84,10 @@ export class CoreValueHub {
     constructor(session: Pick<CoreSession, 'on' | 'watch' | 'unwatch' | 'values'>, schedule: FrameScheduler = defaultScheduler) {
         this.session = session;
         this.schedule = schedule;
-        this.off = session.on('value', (ref) => {
+        this.off = session.on('value', (ref, value) => {
             this.stats.lines++;
             if (!this.listeners.has(ref) || this.inHand.has(ref)) return;
+            for (const listener of this.listeners.get(ref)!) if (this.atOnce.has(listener)) this.tell(listener, value);
             this.changed.add(ref);
             this.wake();
         });
@@ -143,11 +133,26 @@ export class CoreValueHub {
         };
     }
 
+    /**
+     * Listen to an output as the engine says it, without waiting for a frame: for what goes into
+     * the song, never for what is drawn. Its listener may hear a value again with the next frame.
+     */
+    heed(ref: string, listener: Listener): () => void {
+        const own: Listener = (value) => listener(value);
+        this.atOnce.add(own);
+        const off = this.subscribe(ref, own);
+        return () => {
+            this.atOnce.delete(own);
+            off();
+        };
+    }
+
     /** Stop listening to the session. */
     detach(): void {
         this.detached = true;
         this.off();
         this.listeners.clear();
+        this.atOnce.clear();
         this.changed.clear();
         for (const timer of this.retries.values()) clearTimeout(timer);
         this.retries.clear();
@@ -209,13 +214,15 @@ export class CoreValueHub {
 
     private deliver(ref: string): void {
         const value = this.get(ref);
-        for (const listener of this.listeners.get(ref) ?? []) {
-            this.stats.delivered++;
-            try {
-                listener(value);
-            } catch (error) {
-                console.error('[CoreValueHub] listener failed', error);
-            }
+        for (const listener of this.listeners.get(ref) ?? []) this.tell(listener, value);
+    }
+
+    private tell(listener: Listener, value: string | undefined): void {
+        this.stats.delivered++;
+        try {
+            listener(value);
+        } catch (error) {
+            console.error('[CoreValueHub] listener failed', error);
         }
     }
 }
