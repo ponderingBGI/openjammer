@@ -409,7 +409,8 @@ off the shelf; what was said of its sounds is there again when it comes back.
   kept. A file over 256 MiB, the most a project keeps of one, has none.
 - **A sound of the project is kept in a folder** by letting it go on that folder: with the name it has on the
   shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
-- **A card that takes a sound opens this shelf** ("Library…" on a sampler) and has no list of its own. Its slot shows
+- **A card that takes a sound opens this shelf** ("Library…" on a sampler, or a press on its empty pad while nothing was
+  heard that it could take) and has no list of its own. Its slot shows
   that it waits (`waits` in `core/coreLibraryPanel.ts`), and the chosen row has an arrow into it; `Enter` and a double
   click do the same. A shelf that was opened for the card closes again.
 

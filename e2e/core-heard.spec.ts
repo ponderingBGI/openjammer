@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { tone } from './helpers/shelf';
 import { loudness, showCanvas } from './journeys/coreSupport';
 
 /**
@@ -75,6 +76,32 @@ test('the last phrase goes onto an empty pad with one press, and the pad plays i
     await expect.poll(() => loudness(page), { intervals: [30] }).toBeGreaterThan(0.005);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+z');
+});
+
+test('an empty pad with nothing to take opens the library, and a sound chosen there goes on it', async ({ page }) => {
+    await page.goto('/');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    expect(await edit(page, 'node pads audio.sampler', 'unwire out.audio', 'wire pads.audio -> out.audio', 'layout node pads place x=420 y=420')).toBe('ok');
+    await showCanvas(page);
+    await still(page, 'pads');
+    const empty = card(page, 'pads').locator('[data-empty-pad]');
+    const shelf = page.locator('[data-core-library]');
+    // Nothing was heard yet. A double click opens it too, and so does a slow press: silence is not kept.
+    await empty.dblclick();
+    await expect(shelf).toBeVisible();
+    await expect(empty).toHaveClass(/is-drop-target/);
+    await page.keyboard.press('Escape');
+    await expect(shelf).toHaveCount(0);
+    await empty.click({ delay: 600 });
+    await expect(shelf).toBeVisible();
+    expect((await sets(page, 'pads')).zone1).toBeUndefined();
+
+    await page.locator('[data-core-library-files]').setInputFiles({ name: 'Clap.wav', mimeType: 'audio/wav', buffer: tone(300, 0.3) });
+    await shelf.getByRole('option', { name: /Clap/ }).dblclick();
+    await expect.poll(async () => (await sets(page, 'pads')).zone1).toMatch(/^blob:[0-9a-f]{64}:Clap\.wav$/);
+    await expect(shelf).toHaveCount(0);
+    await card(page, 'pads').locator('[data-pad="1"]').click();
+    await expect.poll(() => loudness(page), { intervals: [30] }).toBeGreaterThan(0.005);
 });
 
 test('two bars of a beat stand on the canvas as a loop of exactly two bars', async ({ page }) => {
