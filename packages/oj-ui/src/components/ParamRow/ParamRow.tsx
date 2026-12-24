@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, type HTMLAttributes, type ReactNode } from 'react';
 import { Slider } from '../Slider/Slider';
+import { SwingLine, type Swing } from '../Swing/Swing';
 import { Hint } from '../Hint/Hint';
 import type { HintEntry } from '../Hint/hintStore';
 import './ParamRow.css';
@@ -23,9 +24,11 @@ export interface ParamRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onC
     hint?: HintEntry;
     /** Its socket, before its name (`Jack`). */
     socket?: ReactNode;
+    /** Something moves it by itself around `value`: how far is drawn under the slider, and pulled there. */
+    swing?: Swing;
 }
 
-export function ParamRow({ label, value, valueText, min, max, step, readOnly, driven, pinned, onChange, onGestureStart, onGestureEnd, onLabelClick, control, hint, socket, className, ...rest }: ParamRowProps) {
+export function ParamRow({ label, value, valueText, min, max, step, readOnly, driven, pinned, onChange, onGestureStart, onGestureEnd, onLabelClick, control, hint, socket, swing, className, ...rest }: ParamRowProps) {
     const gestureOpenRef = useRef(false);
     const startGesture = useCallback(() => {
         if (gestureOpenRef.current) return;
@@ -51,5 +54,6 @@ export function ParamRow({ label, value, valueText, min, max, step, readOnly, dr
             <span className={`oj-param-row__value${driven ? ' is-driven' : ''}`}>{valueText}</span>
         </div>
         {!readOnly && (control ?? <Slider disabled={driven} aria-label={label} aria-valuetext={valueText} min={min} max={max} step={step ?? 1} value={value} onChange={onChange ?? (() => {})} onPointerDown={startGesture} onPointerUp={closeGesture} onPointerCancel={closeGesture} onBlur={closeGesture} onMouseDown={(event) => event.stopPropagation()} />)}
+        {!readOnly && !control && swing && <SwingLine swing={swing} label={label} norm={(at) => Math.min(1, Math.max(0, (at - min) / (max - min || 1)))} />}
     </div>;
 }

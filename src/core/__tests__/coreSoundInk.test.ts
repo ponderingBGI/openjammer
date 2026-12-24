@@ -19,12 +19,12 @@ const LATE = AHEAD + 0.01 * RATE;
 const line = (state: string, position: number, frame: number, more = 'loop=off') => `beat ${state} position=${position} bar=1 beat=1 bpm=120 meter=4/4 ${more} count=0 map=none frame=${frame}`;
 
 /** An engine whose microphone hears `sound`, and whose transport says `said` when it gets there. */
-function engine(sound: Float32Array, said: Array<[number, string]> = []) {
+function engine(sound: Float32Array, said: Array<[number, string]> = [], cables: string[] = []) {
     let heard: ((node: string, rest: string) => void) | undefined;
     let at = 0;
     const session = {
         status: 'live',
-        patch: docFromLines(['node beat ctl.transport', 'node mic audio.in']),
+        patch: docFromLines(['node beat ctl.transport', 'node mic audio.in', ...cables]),
         time: async () => ({ heard: at, made: at + AHEAD, rate: RATE }),
         tap: async (_ref: string, since?: number) => {
             if (since === undefined) return { frame: 0, rate: RATE, channels: 1, samples: new Float32Array() };
@@ -82,6 +82,21 @@ describe('what a microphone hears', () => {
         expect(phrase).toMatchObject({ node: 'mic', along: false, startTick: 0, take: { over: true } });
         expect(seconds(phrase!.take)).toBe(1.9);
         expect(phraseWindow(phrase!, undefined, 3840)).toMatchObject({ from: 0, to: Math.round(phrase!.take!.seconds * 1920) });
+    });
+
+    it('is no ink while the microphone only feeds a tuner', async () => {
+        const inks = async (...cables: string[]) => {
+            useInk.getState().clear();
+            const { session, done } = engine(sing(4, [1, 2]), [], ['node tuner audio.tuner', 'node out audio.out', ...cables]);
+            detach = attachSoundInk(session, 0);
+            // Nothing asks the microphone when it is only measured.
+            await Promise.race([done(), new Promise((resolve) => setTimeout(resolve, 300))]);
+            detach();
+            return useInk.getState().phrases.length;
+        };
+        expect(await inks('wire mic.audio -> tuner.audio')).toBe(0);
+        expect(await inks('wire mic.audio -> tuner.audio', 'wire mic.audio -> out.audio')).toBe(1);
+        expect(await inks()).toBe(1);
     });
 
     it('is on the beat it was sung on while the song plays', async () => {

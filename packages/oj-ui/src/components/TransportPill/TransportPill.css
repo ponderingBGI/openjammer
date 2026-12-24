@@ -25,6 +25,9 @@
     font-family: var(--font-sans);
     color: var(--text-primary);
     user-select: none;
+    /* What it grows by hangs over to the right, so that nothing in it moves. */
+    margin-right: calc(-1 * var(--oj-transport-room, 0px));
+    transition: margin-right var(--motion-unfold);
 }
 
 /* Words need more room than a round button before the pill's round end. */
@@ -204,17 +207,13 @@
     color: var(--text-muted);
 }
 
-.oj-transport__position-input,
-.oj-transport__tempo-input {
+.oj-transport__position-input {
     width: 7ch;
     padding: 2px 6px;
     font-size: var(--text-sm);
     text-align: center;
 }
 
-.oj-transport__tempo-input {
-    width: 6ch;
-}
 
 /* ── Tempo scrubber ──────────────────────────────────────────────────────── */
 
@@ -239,6 +238,97 @@
 .oj-transport__tempo:focus-visible {
     outline: none;
     box-shadow: var(--focus-ring);
+}
+
+/* Typed where it stands: the ground says that it takes the keys. */
+.oj-transport__tempo.is-editing {
+    background: var(--bg-tertiary);
+}
+
+.oj-transport__tempo-input.oj-input,
+.oj-transport__tempo-input.oj-input:focus {
+    height: auto;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-primary);
+    font: inherit;
+    text-align: center;
+}
+
+/* In time with something outside: the number is shared, and says so by its ground. */
+.oj-transport__tempo.is-in-time {
+    background: var(--bg-tertiary);
+    color: var(--accent-ink);
+}
+
+/* Another's number: there is nothing to drag. */
+.oj-transport__tempo.is-led { cursor: pointer; }
+
+.oj-transport__tempo-zone {
+    display: inline-flex;
+    align-items: center;
+}
+
+.oj-transport__in-time {
+    width: var(--oj-transport-room, 0px);
+    overflow: hidden;
+    transition: width var(--motion-unfold);
+}
+
+.oj-transport__in-time-row {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px 0 3px 6px;
+}
+
+.oj-transport__in-time-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-secondary);
+    font: 500 var(--text-sm)/1.4 var(--font-sans);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+
+.oj-transport__in-time-name:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+.oj-transport__in-time-name.is-on {
+    background: var(--bg-tertiary);
+    color: var(--accent-ink);
+}
+
+/* Chosen, and not there yet: it lights when it comes. */
+.oj-transport__in-time-name.is-waiting { color: var(--text-secondary); }
+
+.oj-transport__in-time-name > span {
+    max-width: 16ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.oj-transport__in-time-name:focus-visible {
+    outline: none;
+    box-shadow: inset var(--focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .oj-transport,
+    .oj-transport__in-time {
+        transition: none;
+    }
 }
 
 .oj-transport__tempo.is-disabled {

@@ -936,10 +936,14 @@ fn a_kind_made_of_a_patch_is_checked_like_any_other() {
             "kind bad\nout a value <- turn.audio",
             "is a value of number and turn.audio is a stream of audio",
         ),
+        (
+            "kind bad\nout a value as=offset <- look.level",
+            "says as=offset and look.level gives a value",
+        ),
     ] {
         let kinds = with_patches(&[(
             manifest,
-            "node turn gain\nnode second gain\nwire turn.audio -> second.audio",
+            "node turn gain\nnode second gain\nnode look meter\nwire turn.audio -> second.audio",
         )]);
         let said = problems("node x bad", &kinds);
         assert!(said.contains(expected), "{manifest:?} gave: {said}");

@@ -43,9 +43,16 @@ impl State {
     }
 }
 
+/// Where step `index` of the song begins, in beats: every second one is late
+/// by up to half a step.
+fn edge(index: i32, beats: f32, swing: f32) -> f32 {
+    (index as f32 + (index & 1) as f32 * swing * 0.5) * beats
+}
+
 pub fn process(state: &mut State, p: &Ports) {
     let beats = p.value(IN_BEATS);
     let runs = beats > 0.0 && p.value(IN_PLAYING) >= 0.5;
+    let swing = p.value(IN_SWING);
     let start = p.value(IN_POSITION);
     let per_frame = p.value(IN_BPM) / 60.0 / p.sample_rate;
     if !runs && state.place > 0 {
@@ -60,13 +67,16 @@ pub fn process(state: &mut State, p: &Ports) {
         if state.place == 0 || beats != state.beats || jump > 0.01 || jump < -0.01 {
             // The song began or went elsewhere: the step it is in sounds at
             // once, unless most of it has gone by already.
-            let step = (start / beats + 0.001) as i32;
+            let mut step = (start / beats + 0.001) as i32;
+            if step > 0 && start + 0.001 * beats < edge(step, beats, swing) {
+                step -= 1;
+            }
             let length = p.value(IN_LENGTH) as i32;
             // A loop that ends on a step's edge has begun this step already.
             let same = state.fresh && step % length == (state.place - 1) % length;
             state.place = step + 1;
             if !same {
-                if start - step as f32 * beats < beats * 0.25 {
+                if start - edge(step, beats, swing) < beats * 0.25 {
                     state.play(p, 0, step as u32);
                 } else {
                     state.hush(p, 0);
@@ -83,7 +93,7 @@ pub fn process(state: &mut State, p: &Ports) {
         while triggers.next_if(|event| event.frame as usize <= frame).is_some() {
             state.play(p, frame, state.next);
         }
-        if runs && start + frame as f32 * per_frame >= state.place as f32 * beats {
+        if runs && start + frame as f32 * per_frame >= edge(state.place, beats, swing) {
             state.play(p, frame, state.place as u32);
             state.place += 1;
             state.fresh = true;

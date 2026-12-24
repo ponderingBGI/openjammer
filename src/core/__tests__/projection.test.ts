@@ -369,8 +369,8 @@ describe('intents become ops', () => {
 
     it('connects into an input, replacing its wire', () => {
         const m = model(WOBBLE);
-        expect(connectLines(m, 'lfo.value', 'lp.cutoff')).toEqual(['unwire lp.cutoff', 'wire lfo.value -> lp.cutoff']);
-        expect(connectLines(m, 'lfo.value', 'osc.freq')).toEqual(['wire lfo.value -> osc.freq']);
+        expect(connectLines(m, 'lfo.value', 'lp.cutoff')).toEqual(['node lfo-sway ctl.sway rest=0.5 depth=0.3', 'wire lfo.value -> lfo-sway.by', 'unwire lp.cutoff', 'wire lfo-sway.move -> lp.cutoff']);
+        expect(connectLines(m, 'sweep.value', 'osc.freq')).toEqual(['wire sweep.value -> osc.freq']);
     });
 
     it('deletes nodes with their places, and only the wires that are not going anyway', () => {
@@ -513,6 +513,12 @@ describe('intents become ops', () => {
         const cut = m.kinds.get('audio.lowpass')!.in.find((port) => port.name === 'cutoff')!;
         const kinds = new Map(m.kinds).set('clap.hall', { id: 'clap.hall', in: Array.from({ length: 40 }, (_, n) => ({ ...cut, name: `p${n}` })), out: [], plugin: { format: 'clap' } } as unknown as Kind);
         expect(restingSize({ ...m, kinds }, 'clap.hall').width).toBe(500);
+    });
+
+    it('keeps the room a card with more numbers than fit one row really takes', () => {
+        const names = Array.from({ length: 20 }, (_, i) => `n${i}`);
+        const kinds = new Map(KINDS).set('audio.many', { ...KINDS.get('audio.gain')!, id: 'audio.many', in: names.map((name) => ({ name, flow: 'value' as const, type: 'number', range: [0, 1] as [number, number] })) } as Kind);
+        expect(restingSize({ ...model([]), kinds }, 'audio.many').height).toBeGreaterThan(700);
     });
 
     it('keeps room for the dials under a picture, in height and not in width', () => {

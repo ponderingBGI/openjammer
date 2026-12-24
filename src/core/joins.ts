@@ -10,7 +10,9 @@
  * key: how high it is, or which white key where the number chooses
  * (`note.number`). A button is pressed by notes, one for each that begins
  * (`note.trigger`), and by a number that rises past a half, such as a pedal
- * (`ctl.trigger`).
+ * (`ctl.trigger`). What moves by itself, a slow wave or how loud a sound is,
+ * moves a dial around where the hand has it (`ctl.sway`), or around where the
+ * cable has it that turns the dial: a knob of a device, a fader.
  *
  * That node is no card: the canvas and the assistant's text show the cables
  * themselves, and pulling one out leaves the rest as it was, with no node
@@ -18,6 +20,7 @@
  * one place is such a joint, whoever made it.
  */
 
+import { swayed } from './sway';
 import { parseOp, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from './protocol';
 
 /** What adds two of a kind of signal up: by the flow and type of the input they go into. */
@@ -63,17 +66,69 @@ const TURNS: Readonly<Record<string, { kind: string; into: string; out: string; 
     'event note > event trigger': { kind: 'note.trigger', into: 'notes', out: 'press', sets: () => '' },
     'value number > event trigger': { kind: 'ctl.trigger', into: 'value', out: 'press', sets: () => '' },
 };
+/** What puts movement on a dial. */
+export const SWAY_KIND = 'ctl.sway';
+/** How much of a dial's way the movement takes until a hand says otherwise: a wave swings a little, and a sound, seldom at its loudest, pushes further. */
+const [SWING, PUSH] = [0.3, 0.5];
+/** The outputs that move by themselves from 0 to 1, each with what it is at rest: a wave swings to both sides of the dial, an envelope pushes it. */
+const MOVES: ReadonlyMap<string, number> = new Map([['ctl.lfo.value', 0.5], ['ctl.cycle.value', 0.5], ['audio.envelope.level', 0]]);
+
+/** Whether an input is an amount between two ends, which can be moved around where it is. */
+const isDial = (port: KindPort | undefined): port is KindPort & { min: number; max: number } =>
+    port?.flow === 'value' && port.type === 'number' && port.min !== undefined && port.max !== undefined && !port.choices && !chooses(port);
+
+/** The movement a dial that holds `held` gets from what is `rest` when still. What pushes goes to the side that has the room. */
+function swayLine(port: KindPort & { min: number; max: number }, held: string | undefined, rest: number, loud: boolean): string {
+    const own = Number(held ?? port.default ?? port.min);
+    const depth = loud ? PUSH : SWING;
+    const room = rest > 0 || swayed(port, own, depth) < port.max || own <= port.min;
+    return `${SWAY_KIND} rest=${rest} depth=${room ? depth : -depth}`;
+}
+
+/** What `from` is at rest where it moves by itself, else nothing. A wave told where to go, by a number or a cable, says so in the dial's own numbers. */
+function restOf(patch: CoreDoc, from: string): number | undefined {
+    const [id, output] = splitRef(from);
+    const node = patch.nodes.get(id);
+    return node && !['low', 'high'].some((end) => node.sets.has(end) || patch.wires.has(`${id}.${end}`)) ? MOVES.get(`${node.kind}.${output}`) : undefined;
+}
+
 /** Whether an output of one sort is turned into what an input of another needs. */
 export const turns = (from: KindPort, to: KindPort): boolean => `${from.flow} ${from.type} > ${to.flow} ${to.type}` in TURNS;
 /** The inputs of each kind of joint that cables go into. */
 const ENDS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
     ...Object.values(JOINTS).map(({ kind }) => [kind, ['a', 'b']] as const),
     ...Object.values(TURNS).map(({ kind, into }) => [kind, [into]] as const),
+    [SWAY_KIND, ['by']],
 ]);
 export const JOINT_KINDS: ReadonlySet<string> = new Set(ENDS.keys());
+/** The input of a movement for what turns the dial it is on, which need not be there: a hand does without. */
+const HOLD = 'at';
 
-/** The inputs of the joint `id` that cables go into. */
+/** The inputs of a node `id` that all have cables where it is a joint. */
 const endsOf = (patch: CoreDoc, id: string): string[] => (ENDS.get(patch.nodes.get(id)?.kind ?? '') ?? []).map((end) => `${id}.${end}`);
+const isSway = (patch: CoreDoc, id: string): boolean => patch.nodes.get(id)?.kind === SWAY_KIND;
+/** All the inputs of the joint `id` that cables go into. */
+const allEndsOf = (patch: CoreDoc, id: string): string[] => [...endsOf(patch, id), ...(isSway(patch, id) ? [`${id}.${HOLD}`] : [])];
+
+/** The one dial that the movement `id` is on. */
+function dialMovedBy(patch: CoreDoc, id: string): string | undefined {
+    if (!isSway(patch, id)) return undefined;
+    const dials = [...patch.wires].filter(([, from]) => splitRef(from)[0] === id);
+    return dials.length === 1 ? dials[0]![0] : undefined;
+}
+
+/** Where a cable goes that turns the dial `to`: into the dial, or into what moves it. */
+export function holdOf(patch: CoreDoc, to: string): string {
+    const from = patch.wires.get(to);
+    const id = from && splitRef(from)[0];
+    return id && dialMovedBy(patch, id) ? `${id}.${HOLD}` : to;
+}
+
+/** The dial that a cable into `to` turns: {@link holdOf} the other way round. */
+export function dialOf(patch: CoreDoc, to: string): string {
+    const [id, port] = splitRef(to);
+    return (port === HOLD && dialMovedBy(patch, id)) || to;
+}
 
 /** The joints of a patch, each with the input it leads to. */
 export function jointsOf(patch: CoreDoc): Map<string, string> {
@@ -114,7 +169,7 @@ export function wiresInto(patch: CoreDoc, to: string, joints: ReadonlyMap<string
         if (!joints.has(id)) wires.push({ to: input, from });
         else if (!seen.has(id)) {
             seen.add(id);
-            endsOf(patch, id).forEach(into);
+            allEndsOf(patch, id).forEach(into);
         }
     };
     into(to);
@@ -149,7 +204,8 @@ function feeding(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, from: string,
 
 /**
  * The lines that wire `from` into `to` beside what goes in there already, or
- * in its place where the input takes one alone (a value, a picture). A sound
+ * in its place where the input takes one alone (a value, a picture). What moves
+ * a dial and what turns it are beside each other too. A sound
  * that `from` is made of gives its place too, unless `keeps` says otherwise:
  * the effect put between a drum and the speaker, not both. `name` gives a
  * new node its id. What goes in between is whole before the cable moves over
@@ -166,12 +222,35 @@ export function wireLines(
     const there = wiresInto(patch, to);
     if (there.some((wire) => wire.from === from)) return [];
     const [source, target] = [portOf(patch, kinds, from, 'out'), portOf(patch, kinds, to, 'in')];
+    const hold = holdOf(patch, to);
+    // What stretches a wave onto a range takes it as it is.
+    if (isDial(target) && kinds.has(SWAY_KIND) && patch.nodes.get(splitRef(to)[0])?.kind !== 'ctl.scale') {
+        const loud = source?.flow === 'stream' && source.type === 'audio' && kinds.has('audio.level');
+        const rest = loud ? 0 : restOf(patch, from);
+        if (rest !== undefined) {
+            const id = name(`${splitRef(from)[0]}-sway`);
+            const level = loud ? name(`${splitRef(from)[0]}-level`) : null;
+            // What turns the dial goes on doing so. Another movement gives its place, and so does what `from` moved it through.
+            const holds = patch.wires.get(hold);
+            const held = holds && restOf(patch, holds) === undefined && !feeding(patch, kinds, holds, 'value').has(splitRef(from)[0]) ? holds : undefined;
+            const lines = [
+                ...(level ? [`node ${level} audio.level`, `wire ${from} -> ${level}.audio`] : []),
+                `node ${id} ${swayLine(target, held ? undefined : patch.nodes.get(splitRef(to)[0])?.sets.get(splitRef(to)[1]), rest, loud)}`,
+                `wire ${level ? `${level}.level` : from} -> ${id}.by`,
+                ...(held ? [`wire ${held} -> ${id}.${HOLD}`] : []),
+                ...(there.length ? [`unwire ${to}`] : []),
+                `wire ${id}.move -> ${to}`,
+            ];
+            return [...lines, ...tidyLines(patch, lines)];
+        }
+    }
     const turn = source && target && TURNS[`${source.flow} ${source.type} > ${target.flow} ${target.type}`];
     if (turn && kinds.has(turn.kind)) {
         const [node, port] = splitRef(to);
         const id = name(`${splitRef(from)[0]}-${turn.out}`);
-        return [`node ${id} ${turn.kind}${turn.sets(target, patch.nodes.get(node)?.sets.get(port))}`, `wire ${from} -> ${id}.${turn.into}`, ...(there.length ? [`unwire ${to}`] : []), `wire ${id}.${turn.out} -> ${to}`];
+        return [`node ${id} ${turn.kind}${turn.sets(target, patch.nodes.get(node)?.sets.get(port))}`, `wire ${from} -> ${id}.${turn.into}`, ...(patch.wires.has(hold) ? [`unwire ${hold}`] : []), `wire ${id}.${turn.out} -> ${hold}`];
     }
+    if (hold !== to) return [...(patch.wires.has(hold) ? [`unwire ${hold}`] : []), `wire ${from} -> ${hold}`];
     if (!there.length) return [`wire ${from} -> ${to}`];
     const joint = jointFor(patch, kinds, to);
     if (!joint) return [`unwire ${to}`, `wire ${from} -> ${to}`];
@@ -265,7 +344,8 @@ export function leftToDo(patch: CoreDoc, lines: readonly string[]): string[] {
 /**
  * What goes with `lines`, so that no joint is left over (of the patch, or
  * `made` by the lines): one that lost a wire gives its place to the other,
- * and one that has none, or leads nowhere, goes. `keep` stays all the same.
+ * and one that has none, or leads nowhere, goes. A dial that nothing moves
+ * any more is turned by what turned it. `keep` stays all the same.
  */
 export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readonly string[] = [], keep?: string): string[] {
     const joints = [...jointsOf(patch).keys(), ...made].filter((id) => id !== keep);
@@ -287,7 +367,8 @@ export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readon
             // All are there, and more than one input hears them: it stays, as a card.
             if (left.length === ends.length && reads.length) continue;
             // The cable moves over before the joint goes: a sound that is held goes on.
-            say(...(left.length === 1 && ends.length === 2 ? reads.flatMap((to) => [`unwire ${to}`, `wire ${left[0]} -> ${to}`]) : []), `del ${id}`);
+            const stays = isSway(after, id) ? after.wires.get(`${id}.${HOLD}`) : left.length === 1 && ends.length === 2 ? left[0] : undefined;
+            say(...(stays ? reads.flatMap((to) => [`unwire ${to}`, `wire ${stays} -> ${to}`]) : []), `del ${id}`);
             again = true;
         }
     }
@@ -297,16 +378,19 @@ export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readon
 /**
  * Nodes to be put in a group, with the joints that belong inside: those that
  * add up only what is chosen, and those between something chosen and an
- * input that is chosen too.
+ * input that is chosen too. Movement stays at the dial it moves: that is
+ * where how far it goes is seen and pulled, unless all it comes from is
+ * chosen with the dial.
  */
 export function withJoints(patch: CoreDoc, chosen: Iterable<string>): string[] {
     const inside = new Set(chosen);
     const joints = jointsOf(patch);
     const added = [...joints.keys()].filter((id) => {
-        const feeds = endsOf(patch, id).flatMap((end) => wiresInto(patch, end, joints)).map(({ from }) => inside.has(splitRef(from)[0]));
+        const feeds = allEndsOf(patch, id).flatMap((end) => wiresInto(patch, end, joints)).map(({ from }) => inside.has(splitRef(from)[0]));
         let [hears] = splitRef(joints.get(id)!);
         for (const seen = new Set<string>(); joints.has(hears) && !seen.has(hears); [hears] = splitRef(joints.get(hears)!)) seen.add(hears);
-        return feeds.length > 0 && (feeds.every(Boolean) || (feeds.some(Boolean) && inside.has(hears)));
+        if (!feeds.length) return false;
+        return isSway(patch, id) ? feeds.every(Boolean) && inside.has(hears) : feeds.every(Boolean) || (feeds.some(Boolean) && inside.has(hears));
     });
     return [...new Set([...inside, ...added])];
 }

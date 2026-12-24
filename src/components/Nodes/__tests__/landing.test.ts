@@ -6,7 +6,7 @@ import { closePatch, openPatch, settled, shown } from '../../../core/__tests__/c
 import type { Kind } from '../../../core/protocol';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { beginConnectionFrom, completeConnectionAt } from '../connectionVerbs';
-import { fitting, landings } from '../landing';
+import { dialUnder, fitting, landings } from '../landing';
 
 afterEach(() => {
     useCanvasStore.getState().stopConnecting();
@@ -54,6 +54,21 @@ describe('a cable let go on a card', () => {
         expect(goes('fx', 'mode')).toEqual(['mode']);
         expect(goes('fx', 'audio')).toEqual(['resonance']);
         expect(fitting(shown('fx')).opens).toBe(true);
+    });
+
+    it('goes into the dial it is let go on, taken or not, when that speaks what it carries', async () => {
+        await hold(['node lfo ctl.lfo', 'node two ctl.lfo', 'node keys keys.in', 'node fx audio.filter', 'wire two.value -> fx.cutoff'], 'lfo', 'value');
+        const dial = document.createElement('span');
+        dial.dataset.dial = 'cutoff';
+        const knob = dial.appendChild(document.createElement('b'));
+        expect(dialUnder(shown('fx'), knob)).toBe('cutoff');
+        expect(dialUnder(shown('fx'), document.createElement('b'))).toBeUndefined();
+        // Notes go by, as over the rest of the card.
+        useCanvasStore.getState().stopConnecting();
+        beginConnectionFrom(shown('keys'), 'notes');
+        expect(dialUnder(shown('fx'), knob)).toBeUndefined();
+        useCanvasStore.getState().stopConnecting();
+        expect(dialUnder(shown('fx'), knob)).toBeUndefined();
     });
 
     it('of notes goes nowhere on an effect but on the very socket of a dial', async () => {

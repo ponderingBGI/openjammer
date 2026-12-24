@@ -29,6 +29,9 @@ const NOTES_OFF: usize = 123;
 /// own, `row1` to `row3`, after its other outputs.
 pub const ROWS: usize = 3;
 
+/// The channel drum pads send on, 10 as devices print it.
+const DRUMS: u8 = 9;
+
 /// The outputs of `midi.in` that its `map` gives a control to, in the order
 /// of its manifest: knobs, faders, pads and buttons. A map names only the
 /// controls that are used, so a device may have more than these.
@@ -218,6 +221,8 @@ struct Turned {
     stood: Option<f32>,
     /// Whether a hand moved it in this block.
     by_hand: bool,
+    /// Whether something else than its control moved it last.
+    put: bool,
 }
 
 /// How far a knob may be from what it turns and still take it at once, in
@@ -518,6 +523,9 @@ struct Held {
     /// The keys that are down on no row, by channel. `keys` holds a key
     /// while it is down here or on a row, so letting go of all reaches it.
     plain: [u128; 16],
+    /// The drum keys that are down on `pads` and not on `notes`: each comes
+    /// up where it went down, whatever was wired since.
+    pads: u128,
     /// The keys that a device put down, by its number. A key that comes up
     /// is let go here too, whoever played it.
     from: Vec<(u16, [u128; 16])>,
@@ -548,6 +556,7 @@ impl Default for Held {
             keys: [0; 16],
             rows: [[0; 16]; ROWS],
             plain: [0; 16],
+            pads: 0,
             from: Vec::new(),
             bend: 0.0,
             controls: [0.0; 128],
@@ -638,12 +647,19 @@ impl Held {
         (rows, still)
     }
 
+    /// Let a drum key go on `pads`. Gives whether it was down there.
+    fn pad_up(&mut self, c: u8, key: u8) -> bool {
+        let down = c == DRUMS && self.pads >> key & 1 == 1;
+        self.pads &= !((down as u128) << key);
+        down
+    }
+
     /// Take in a `map`: an entry that follows what it followed before, over
-    /// the same range, stays where it is, and a new one that says no start is
-    /// where its controller stands.
+    /// the same range, stays where it is, wherever it was put, and a new one
+    /// that says no start is where its controller stands.
     fn read_map(&mut self, text: &[u8]) {
         for (slot, new) in self.map.iter_mut().zip(read_map(text)) {
-            let Some(new) = new else {
+            let Some(mut new) = new else {
                 *slot = None;
                 continue;
             };
@@ -666,12 +682,19 @@ impl Held {
                 None if new.start.is_none() && new.steps.is_none() => stands,
                 _ => None,
             };
+            // A map written down a moment ago says where a hand was, not where
+            // it went since.
+            let put = was.filter(|was| was.put && range(&was.mapped) == range(&new));
+            if let Some(was) = put {
+                new.start = was.mapped.start;
+            }
             *slot = Some(Turned {
                 mapped: new,
                 place,
                 stands,
                 stood: was.and_then(|was| was.stood),
                 by_hand: was.is_some_and(|was| was.by_hand),
+                put: put.is_some(),
             });
         }
     }
@@ -703,6 +726,7 @@ impl Held {
             // What did not move keeps the very value it was given.
             if from != Some(to) {
                 slot.place = Some(to);
+                slot.put = false;
             }
         }
     }
@@ -715,6 +739,7 @@ impl Held {
             slot.mapped.start = Some(value);
             slot.place = None;
             slot.by_hand |= by_hand;
+            slot.put = true;
         }
     }
 
@@ -989,7 +1014,8 @@ impl Inbox {
     ///
     /// Inputs: `midi.in` has `device`, `channel`, `cc`, `name` and `map`;
     /// `keys.in` has `channel` and `cc`. Outputs: `notes`, `bend`, `wheel`,
-    /// `sustain` and `control`, and on `midi.in` the [`MAPPED`] outputs, on
+    /// `sustain` and `control`, and on `midi.in` the [`MAPPED`] outputs and
+    /// `pads`, which takes the notes of channel 10 from `notes` while it is wired, on
     /// `keys.in` the rows: `row1` to `row3`, the notes played on each row of
     /// the computer's keyboard (`row=`), which `notes` gives too.
     pub fn run(&mut self, node: &str, source: Source, step: &Step, io: &mut Io<'_>) {
@@ -1035,11 +1061,28 @@ impl Inbox {
             }
         }
         let notes = step.outs.first().copied();
-        // An unwired row output takes nothing: `emit` refuses it at once.
-        let mut rows = [None; ROWS];
-        if source == Source::Keys {
-            for (r, slot) in rows.iter_mut().enumerate() {
-                *slot = step.outs.get(5 + r).copied();
+        // The pads of a device are one more, behind the rows.
+        let mut rows = [None; ROWS + 1];
+        match source {
+            Source::Keys => {
+                for (r, slot) in rows.iter_mut().take(ROWS).enumerate() {
+                    *slot = step.outs.get(5 + r).copied();
+                }
+            }
+            Source::Midi => rows[ROWS] = step.outs.get(5 + MAPPED.len()).copied(),
+        }
+        // A pad that is wired to something of its own, such as the button that
+        // records, does that and plays no note.
+        let mut jobs = 0u128;
+        if source == Source::Midi {
+            let taken = held.map.iter().zip(step.taken.iter().skip(5));
+            for Turned { mapped, .. } in taken
+                .filter(|(_, t)| **t)
+                .filter_map(|(slot, _)| slot.as_ref())
+            {
+                if let (Follows::Key(key), true) = (mapped.follows, mapped.hears(DRUMS)) {
+                    jobs |= 1 << key | mapped.or.map_or(0, |key| 1 << key);
+                }
             }
         }
         let mut give = Give {
@@ -1047,6 +1090,8 @@ impl Inbox {
             room: EVENTS_PER_BLOCK,
             start: self.start,
             counts: &mut self.counts,
+            pads: source == Source::Midi && step.taken.get(5 + MAPPED.len()) == Some(&true),
+            jobs,
         };
         // `on_notes`: whether it goes on `notes` too, which hears every row.
         let mut emit = |event: Event, on_notes: bool, on_rows: u8| {
@@ -1127,6 +1172,10 @@ struct Give<'a> {
     room: usize,
     start: u64,
     counts: &'a mut Counts,
+    /// Whether `pads` leads anywhere.
+    pads: bool,
+    /// The drum keys that do something else than play.
+    jobs: u128,
 }
 
 impl Give<'_> {
@@ -1161,6 +1210,8 @@ impl Give<'_> {
                 let bit = 1u128 << key;
                 let on_row = held.rows.iter().any(|keys| keys[c as usize] & bit != 0);
                 let on_plain = held.plain[c as usize] & bit != 0;
+                // Struck again while it is down, a pad stays where it went down.
+                let was_pad = c == DRUMS && held.pads & bit != 0;
                 let again = on_row || waiting.row != 0 && on_plain;
                 held.down(from, c, key);
                 held.velocity[key as usize] = velocity;
@@ -1173,7 +1224,14 @@ impl Give<'_> {
                     }
                     None => held.plain[c as usize] |= 1 << key,
                 }
-                emit(voice(frame, 0x9, c, key, velocity), !again, rows);
+                let job = c == DRUMS && self.jobs & bit != 0;
+                let pad = match on_plain {
+                    true => was_pad,
+                    false => self.pads && c == DRUMS && !job,
+                };
+                held.pads |= (pad as u128) << key;
+                let on = voice(frame, 0x9, c, key, velocity);
+                emit(on, !again && !pad && !job, rows | (pad as u8) << ROWS);
             }
             Play::Off(c, key) => {
                 self.room -= 1;
@@ -1185,7 +1243,9 @@ impl Give<'_> {
                     held.velocity[key as usize] = 0.0;
                     held.turn(c, Follows::Key(key), 0.0);
                 }
-                emit(voice(frame, 0x8, c, key, 0.0), !still, rows);
+                let pad = held.pad_up(c, key);
+                let off = voice(frame, 0x8, c, key, 0.0);
+                emit(off, !still && !pad, rows | (pad as u8) << ROWS);
             }
             Play::Bend(c, amount) => {
                 held.bend = amount;
@@ -1206,8 +1266,9 @@ impl Give<'_> {
             // A device that went away lets go of the keys it put down; a
             // client's `off all` of every key.
             Play::Release => {
-                // The pedal of a device that went away comes up with it.
-                if from.is_some() && held.pedal == from {
+                // The pedal of a device that went away comes up with it, and
+                // with every key any pedal does.
+                if from.is_none() || held.pedal == from {
                     held.controls[SUSTAIN] = 0.0;
                     held.pedal = None;
                 }
@@ -1240,7 +1301,9 @@ impl Give<'_> {
                 held.up(c, 1 << key);
                 held.velocity[key as usize] = 0.0;
                 let (rows, _) = held.rows_up(c, key, 0);
-                emit(voice(frame, 0x8, c, key, 0.0), true, rows);
+                let pad = held.pad_up(c, key);
+                let off = voice(frame, 0x8, c, key, 0.0);
+                emit(off, !pad, rows | (pad as u8) << ROWS);
             }
         }
     }
@@ -1579,6 +1642,10 @@ mod tests {
         // What it is written to start with next time moves nothing now.
         held.read_map(b"k1=74:0..10~4.9 k2=71:0..10~3");
         assert_eq!(gives(&held, 0), 5.0);
+        // Nor where it was a moment ago, when a hand on the screen went on.
+        held.put(0, 9.0, true);
+        held.read_map(b"k1=74:0..10~5 k2=71:0..10~3");
+        assert_eq!(gives(&held, 0), 9.0);
         // Given something else to turn, it begins where that is.
         held.read_map(b"k1=74:20..20000x~440");
         assert_eq!(gives(&held, 0), 440.0);
@@ -1658,6 +1725,8 @@ mod tests {
             room: EVENTS_PER_BLOCK,
             start: 0,
             counts: &mut counts,
+            pads: false,
+            jobs: 0,
         };
         let mut said = Vec::new();
         let mut emit = |event: Event, notes: bool, rows: u8| {
@@ -1762,6 +1831,8 @@ mod tests {
                 room: 4,
                 start: 0,
                 counts: &mut counts,
+                pads: false,
+                jobs: 0,
             };
             give.give(waiting(Play::On(0, 59, 1.0), 0), &mut emit);
             give.give(waiting(Play::On(0, 60, 1.0), 1), &mut emit);
@@ -1774,6 +1845,8 @@ mod tests {
                 room: EVENTS_PER_BLOCK,
                 start: 0,
                 counts: &mut counts,
+                pads: false,
+                jobs: 0,
             };
             for waiting in carried {
                 next.give(waiting, &mut emit);

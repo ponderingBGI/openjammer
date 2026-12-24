@@ -12,6 +12,6 @@ oj-core = { path = "../oj-core" }
 oj-notes = { path = "../oj-notes" }
 # The transport the timeline plays against: its tempo map and where its
 # playhead runs in each block (`Follower`).
-oj-transport = { path = "../oj-transport" }
+oj-transport = { path = "../oj-transport", default-features = false }
 # Sines for the fades' curves that give the same bits on every machine.
 libm = "0.2.16"

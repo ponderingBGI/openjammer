@@ -10,7 +10,7 @@
  */
 
 import { cableHang, cablePath, cablePoint, type CableHang, type CableLook, type CablePoint } from '@openjammer/oj-ui';
-import { prefersReducedMotion, stepSpring } from '../../motion/spring';
+import { FIRST_STEP, prefersReducedMotion, stepSpring } from '../../motion/spring';
 import { CableSignal, type CableFeed } from './cableSignal';
 
 /** Seconds of one swing, and how soon it dies: it passes the middle about three times. */
@@ -42,6 +42,7 @@ const moving = new Set<CableMotion>();
 const hanging = new Map<CableMotion, number>();
 let frame: number | null = null;
 let last = 0;
+let longest = FIRST_STEP;
 /** How many cables have come without half a second's pause between them, and when the last one did. */
 let crowd = 0;
 let lastCame = -Infinity;
@@ -50,8 +51,9 @@ const seconds = () => performance.now() / 1000;
 
 function tick(): void {
     const now = seconds();
-    const passed = Math.min(0.064, Math.max(0, now - last));
+    const passed = Math.min(longest, Math.max(0, now - last));
     last = now;
+    longest = Infinity;
     const calm = prefersReducedMotion();
     for (const cable of [...moving]) if (!cable.step(now, passed, calm)) moving.delete(cable);
     frame = moving.size ? requestAnimationFrame(tick) : null;
@@ -150,6 +152,7 @@ export class CableMotion {
         moving.add(this);
         if (frame !== null) return;
         last = seconds();
+        longest = FIRST_STEP;
         frame = requestAnimationFrame(tick);
     }
 

@@ -1,0 +1,153 @@
+/**
+ * A project of another program let go on the timeline: a DAWproject, as
+ * Bitwig Studio, Studio One and Cubase save one (`files/readDawproject.ts`).
+ * All of it comes in as one step of undo: a track for each of its own, in the
+ * same groups, with their levels, clips, sounds and marks. A track of notes is
+ * played by the instrument its name says, and by a piano when it says none.
+ *
+ * A song with no clip yet becomes the project, from the first bar on, at its
+ * tempo. One that has some keeps its tempo, and gets the project where it was
+ * let go: the notes follow the beat there, and the sounds keep their speed.
+ */
+
+import { playsOld, reaching, written } from '../core/recorded';
+import { newTints } from '../components/Arrangement/trackTint';
+import { bringSound, gestureOver, songClock, songOpened, useArrangementStore } from '../store/arrangementStore';
+import { useHistoryStore } from '../store/historyStore';
+import { outputStageRefs } from './automation';
+import { dropNotes, isMidiFile, type NotesPlace } from './dropNotes';
+import { emptySong } from './emptySong';
+import { readDawproject, type DawNotes, type DawProject, type DawTrack } from './files/readDawproject';
+import type { ArrangementClip, AudioSource, AutomationLane } from './types';
+import type { Verb } from './verbs';
+
+/** The most a clip's gain may be in the song (+12 dB). */
+const CLIP_GAIN_MAX = 4;
+
+const isProjectFile = (file: File): boolean => /\.dawproject$/i.test(file.name);
+
+/** Whether a file is written music, not a sound: notes, or a whole project. */
+export const isMusicFile = (file: File): boolean => isMidiFile(file) || isProjectFile(file);
+
+/** What plays the notes of a track: by its name, moved by octaves when its sound does not reach them. */
+function voiceOf(track: DawTrack): string | undefined {
+    const pitches = track.clips.flatMap(({ plays }) => ('notes' in plays ? plays.notes.notes.map(({ pitch }) => pitch) : []));
+    return pitches.length ? written(reaching(playsOld(track.name), pitches)) : undefined;
+}
+
+/** The sounds of a project as sources of the song, and why some could not be. */
+async function soundsOf(project: DawProject): Promise<{ sources: Map<string, AudioSource>; problems: string[] }> {
+    const sources = new Map<string, AudioSource>();
+    const problems: string[] = [];
+    for (const [path, bytes] of project.sounds) {
+        const name = path.split('/').at(-1)!;
+        const source = await bringSound({ file: new File([bytes.slice()], name) });
+        if (typeof source === 'string') problems.push(`${name} could not go into the song: ${source}`);
+        else sources.set(path, source);
+    }
+    return { sources, problems };
+}
+
+/** Bring a project into the song at `tick`, its tracks under the track `under`, or under them all. Resolves to the clips made and, in words for the player, what did not come along. */
+async function dropProject(file: File, tick: number, under?: string): Promise<{ clipIds: string[]; problems: string[] }> {
+    const opened = songOpened();
+    let project: DawProject;
+    try {
+        project = await readDawproject(new Uint8Array(await file.arrayBuffer()), useArrangementStore.getState().arrangement?.ppq);
+        if (!project.tracks.length) throw new Error('there is nothing on its tracks');
+    } catch (error) {
+        return { clipIds: [], problems: [`${file.name} could not go into the song: ${error instanceof Error ? error.message : String(error)}`] };
+    }
+    const { sources, problems } = await soundsOf(project);
+    await gestureOver();
+    // Read for a song that is no longer open: it is not put in the one that is.
+    if (opened !== songOpened()) return { clipIds: [], problems: [] };
+
+    const store = useArrangementStore.getState();
+    const { mintId } = store;
+    if (!store.arrangement) store.setArrangement({ ...emptySong(), ...songClock(), tracks: [] }, { history: 'keep' });
+    const song = useArrangementStore.getState().arrangement!;
+    const begins = !song.tracks.some(({ clips }) => clips.length);
+    const from = begins ? 0 : Math.max(0, Math.round(tick));
+    const verbs: Verb[] = [];
+    const tempo = begins && project.tempoBpm ? Math.max(10, Math.min(999, project.tempoBpm)) : song.tempoBpm;
+    if (begins) {
+        if (project.tempoBpm) verbs.push({ kind: 'setTempo', tempoBpm: tempo });
+        if (project.timeSignature) verbs.push({ kind: 'setTimeSignature', timeSignature: project.timeSignature });
+    }
+    /** A sound lasts as long at any tempo, and so another number of beats. */
+    const paced = tempo / (project.tempoBpm ?? tempo);
+
+    const known = new Set(Object.keys(song.sources ?? {}));
+    const sourceOf = new Map<DawNotes, string>();
+    const clipOf = (track: DawTrack, { plays, startTick, lengthTick, round, into, fadeIn, fadeOut, gain, ...look }: DawTrack['clips'][number]): ArrangementClip | undefined => {
+        const id = mintId('clip');
+        const at = { ...look, id, startTick: from + startTick };
+        const level = gain === undefined ? {} : { gain: Math.min(CLIP_GAIN_MAX, gain) };
+        if ('notes' in plays) {
+            let sourceId = sourceOf.get(plays.notes);
+            if (sourceId === undefined) {
+                sourceOf.set(plays.notes, sourceId = mintId('src:midi'));
+                verbs.push({ kind: 'addSource', source: { id: sourceId, kind: 'midi', name: look.name ?? track.name, notes: plays.notes.notes.map((note) => ({ ...note, id: mintId('note') })), lengthTick: plays.notes.lengthTick } });
+            }
+            return { ...at, ...level, sourceId, lengthTick, ...(plays.start ? { sourceStart: plays.start } : {}), ...(round ? { round } : {}), ...(into ? { into } : {}) };
+        }
+        const source = sources.get(plays.sound);
+        if (!source) return undefined;
+        if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
+        known.add(source.id);
+        const long = (ticks: number) => Math.max(1, Math.round(ticks * paced));
+        const start = Math.round(plays.start * source.sampleRate);
+        return {
+            ...at, ...level, sourceId: source.id, lengthTick: long(lengthTick), ...(start ? { sourceStart: start } : {}),
+            ...(round ? { round: long(round) } : {}), ...(into ? { into: long(into) } : {}),
+            ...(fadeIn ? { fadeIn: { lengthTick: long(fadeIn) } } : {}), ...(fadeOut ? { fadeOut: { lengthTick: long(fadeOut) } } : {}),
+        };
+    };
+
+    const ids = new Map(project.tracks.map(({ id }) => [id, mintId('track')]));
+    const tints = newTints(song.tracks, project.tracks.length);
+    const below = song.tracks.findIndex((track) => (track.id ?? track.ref) === under) + 1 || song.tracks.length;
+    const clipIds: string[] = [];
+    const later: Verb[] = [];
+    project.tracks.forEach((track, at) => {
+        const id = ids.get(track.id)!;
+        const voice = voiceOf(track);
+        const into = track.into && ids.get(track.into);
+        verbs.push({
+            kind: 'addTrack', index: below + at, track: {
+                id, ref: id, name: track.name, color: track.color ?? tints[at], clips: [], ...(voice ? { voice } : {}), ...(into ? { into } : {}),
+                ...(track.gainDb ? { gainDb: track.gainDb } : {}), ...(track.pan ? { pan: track.pan } : {}), ...(track.mute ? { mute: true } : {}), ...(track.solo ? { solo: true } : {}),
+            },
+        });
+        for (const one of track.clips) {
+            const clip = clipOf(track, one);
+            if (!clip) continue;
+            clipIds.push(clip.id!);
+            later.push({ kind: 'addClip', trackId: id, clip });
+        }
+        const refs = outputStageRefs({ id, ref: id });
+        [{ line: track.level, ref: refs.gain }, { line: track.place, ref: refs.pan }].filter(({ line }) => line).forEach(({ line, ref }, index) => {
+            const lane: AutomationLane = { id: mintId('lane'), ref, param: 0, points: line!.points.map((point) => ({ ...point, tick: from + point.tick })), ...(line!.steps ? {} : { interp: 'Linear' }) };
+            later.push({ kind: 'addAutomationLane', trackId: id, index, lane });
+        });
+    });
+    later.push(...project.marks.map(({ tick: at, name }, index): Verb => ({ kind: 'addLocation', index: (song.locations?.length ?? 0) + index, location: { id: mintId('location'), kind: 'mark', name, startTick: from + at } })));
+
+    useHistoryStore.getState().begin(`Bring in ${file.name}`, 'arrangement');
+    try {
+        store.apply([...verbs, ...later]);
+    } finally {
+        useHistoryStore.getState().commit();
+    }
+    const there = new Set(useArrangementStore.getState().arrangement?.tracks.flatMap(({ clips }) => clips.map(({ id }) => id)));
+    return { clipIds: clipIds.filter((id) => there.has(id)), problems: [...problems, ...project.lost.map((why) => `${file.name}: ${why}`)] };
+}
+
+/** Bring written music into the song: MIDI files together, as {@link dropNotes} does, and each project with all it has. */
+export async function dropMusic(files: readonly File[], tick: number, place: NotesPlace): Promise<{ clipIds: string[]; problems: string[] }> {
+    const notes = files.filter((file) => !isProjectFile(file));
+    const all = notes.length ? [await dropNotes(notes, tick, place)] : [];
+    for (const file of files.filter(isProjectFile)) all.push(await dropProject(file, tick, place.under ?? (typeof place.on === 'string' ? place.on : undefined)));
+    return { clipIds: all.flatMap(({ clipIds }) => clipIds), problems: all.flatMap(({ problems }) => problems) };
+}

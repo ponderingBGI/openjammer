@@ -109,11 +109,18 @@ function put(from: string, to: string): { file: string; sha256: string } {
   return { file: to, sha256: sha256(from) };
 }
 
+/** What an instance of a kind begins with, so that a page need not make one to ask it (`ModuleSize` in `src/core/web/webEngine.ts`). */
+function sizeOf(module: string): { memory: number; state: number } {
+  const { memory, oj_state_bytes } = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(module))).exports as { memory: WebAssembly.Memory; oj_state_bytes(): number };
+  return { memory: memory.buffer.byteLength, state: oj_state_bytes() };
+}
+
 const ids = readFileSync(join(built, 'kinds.txt'), 'utf8').split('\n').filter((id) => shipped.has(id));
 const kinds = ids.map((id) => {
   const entry: Record<string, unknown> = { id, manifest: put(join(built, `${id}.oj`), `kinds/${id}.oj`) };
   if (existsSync(join(built, `${id}.patch.oj`))) entry.inside = put(join(built, `${id}.patch.oj`), `kinds/${id}.patch.oj`);
-  if (existsSync(join(built, `${id}.wasm`))) entry.module = put(join(built, `${id}.wasm`), `kinds/${id}.wasm`);
+  const module = join(built, `${id}.wasm`);
+  if (existsSync(module)) entry.module = { ...put(module, `kinds/${id}.wasm`), ...sizeOf(module) };
   return entry;
 });
 const examples = [...EXAMPLES, ...FOR_TESTS].map((name) => {

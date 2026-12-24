@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openTestPatch } from './helpers/newFromExample';
+import { assertAudiblePeak, decodeWav } from './helpers/audio';
 import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
-import { touchPage } from './journeys/coreSupport';
+import { showArrangement, touchPage } from './journeys/coreSupport';
 import { keyboardOn } from './helpers/keyboardOn';
 
 /**
@@ -534,6 +535,37 @@ test('a keyboard plugged into an empty project is heard at the first key', async
     await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
 });
 
+test('the pads of a controller play the drums, and its keys the instrument', async ({ page }) => {
+    const { plug, send } = await fakeMidi(page);
+    await page.goto('/?core=web');
+    await opened(page);
+    await page.mouse.click(5, 450);
+    await plug('Minilab3 MIDI');
+    const card = node(page, 'keys');
+    await expect(card.locator('[data-device]')).toBeVisible();
+    await expect(card.locator('[data-port-id="pads"]')).toHaveCount(0);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('drums');
+    await page.keyboard.press('Enter');
+    await expect(node(page, 'drums')).toBeVisible();
+    await expect(card.locator('[data-port-id="pads"]')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    const wires = () => page.evaluate(() => [...(window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires].map(([to, from]) => `${from} -> ${to}`));
+    await expect.poll(wires).toEqual(expect.arrayContaining(['keys.pads -> drums.notes', 'keys.notes -> synth.notes']));
+
+    // The kit is a recording, and says while it is on its way.
+    await expect(node(page, 'drums').locator('[data-sound]')).toHaveCount(0, { timeout: 30_000 });
+    // Each is written into a lane of its own.
+    await send([0x99, 36, 110], [0x89, 36, 0]);
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
+    await send([0x90, 60, 100], [0x80, 60, 0]);
+    await showArrangement(page);
+    await expect(page.getByTestId('ink')).toHaveCount(2);
+    await page.keyboard.press('Space');
+    await expect.poll(wires).toEqual(expect.arrayContaining([expect.stringMatching(/^keys\.pads -> track-\d+\.input$/), expect.stringMatching(/^keys\.notes -> track-\d+\.input$/)]));
+    await page.keyboard.press('Space');
+});
+
 test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in both of its modes', async ({ page }) => {
     const { plug, send } = await fakeMidi(page);
     await page.goto('/?core=web');
@@ -569,7 +601,8 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
     const dial = node(page, 'synth').getByRole('slider', { name: /^level/i });
     await dial.focus();
     for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
-    await expect.poll(level).toBeGreaterThan(0.52);
+    // Five presses, each a step of 0.04.
+    await expect.poll(level).toBeCloseTo(64 / 127 + 0.2, 4);
     const left = await level();
     expect(await at('Fader 1')).toBeCloseTo(64 / 127, 2);
     const map = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('keys')!.sets.get('map')!);
@@ -756,6 +789,35 @@ test('a song in a page is exported as sound in a worker of its own, and download
     expect((await asked(page, 'song')).length).toBeGreaterThan(0);
     expect(away).toEqual([]);
     expect(errors).toEqual([]);
+});
+
+test('a step sequencer is in the song that is exported, and is over with it', async ({ page }) => {
+    await page.goto('/?core=web');
+    await opened(page);
+    await quieten(page);
+    await paperSketch(page);
+    // The song is there once its last track is heard.
+    await expect.poll(async () => (await asked(page, 'patch')).some((l) => l.includes('-> t2-out.audio')), { timeout: 20_000 }).toBe(true);
+    // Only the steps reach the speakers, and they go round for as long as the transport plays.
+    expect(await page.evaluate(() => {
+        const { session } = (window as unknown as { __ojCore: { session: { edit: Session['edit']; patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> } } } }).__ojCore;
+        const { nodes, wires } = session.patch;
+        const heard = [...wires.keys()].filter((to) => nodes.get(to.split('.')[0]!)?.kind === 'audio.out');
+        return session.edit([
+            ...heard.map((to) => `unwire ${to}`),
+            'node steps note.steps beats=0.5 s1=60 s3=64 s5=67 s7=72', 'node lead audio.poly', 'node lead-out audio.out',
+            'wire steps.notes -> lead.notes', 'wire lead.audio -> lead-out.audio',
+        ]).then((answer) => answer.ok);
+    })).toBe(true);
+    const download = page.waitForEvent('download', { timeout: 60_000 });
+    await page.getByRole('button', { name: 'Export song' }).click();
+    const bytes = readFileSync(await (await download).path());
+    const wav = decodeWav(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    assertAudiblePeak(wav);
+    // The song is 64 beats at 84 BPM: what comes after is the last step ringing out, and a quarter of a second of quiet.
+    const song = (64 * 60) / 84;
+    expect(wav.durationSeconds).toBeGreaterThan(song);
+    expect(wav.durationSeconds).toBeLessThan(song + 1);
 });
 
 test('a sound the song plays is decoded in a worker of its own, and the audio thread is given it decoded', async ({ page }) => {

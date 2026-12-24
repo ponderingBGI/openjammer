@@ -1,0 +1,87 @@
+/* An organ: its drawbars, seen by the one who plays it, and its speaker from above. */
+
+.drawbars__draw {
+    display: block;
+    width: 232px;
+    height: 118px;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    --loud: 0;
+    /* As the keys of a keyboard are (`KeyTile.css`). */
+    --bar-white: color-mix(in oklab, var(--bg-node) 22%, white);
+    --bar-black: color-mix(in oklab, var(--text-primary) 18%, black);
+    --bar-brown: color-mix(in oklab, var(--accent-primary) 46%, black);
+}
+.drawbars__draw.is-near { cursor: grab; }
+.drawbars__draw.is-held { cursor: grabbing; }
+.drawbars__draw.is-at-speaker { cursor: pointer; }
+.drawbars__draw.is-at-driven { cursor: default; }
+
+.drawbars__rail { fill: color-mix(in oklab, var(--text-primary) 14%, var(--bg-node)); }
+
+/* What is out of the rail is what is heard. */
+.drawbars__stem { fill: color-mix(in oklab, var(--audio-connection) calc(24% + 62% * var(--loud)), var(--bg-node)); }
+.drawbars__notches {
+    fill: none;
+    stroke: color-mix(in oklab, var(--text-primary) 22%, transparent);
+    stroke-width: 1;
+}
+.drawbars__cap {
+    stroke: var(--border-strong);
+    stroke-width: 1;
+}
+.drawbars__bar--white .drawbars__cap { fill: var(--bar-white); }
+.drawbars__bar--black .drawbars__cap { fill: var(--bar-black); }
+.drawbars__bar--brown .drawbars__cap { fill: var(--bar-brown); }
+.drawbars__sheen { fill: color-mix(in oklab, var(--bar-black) 16%, transparent); }
+:is(.drawbars__bar--black, .drawbars__bar--brown) .drawbars__sheen { fill: color-mix(in oklab, white 30%, transparent); }
+
+.drawbars__bar { outline: none; }
+.drawbars__bar.is-near .drawbars__cap { stroke: var(--text-secondary); }
+.is-held .drawbars__bar.is-near .drawbars__cap,
+.drawbars__bar:focus-visible .drawbars__cap {
+    stroke: var(--accent-primary);
+    stroke-width: 1.5;
+}
+/* A cable has hold of it. */
+.drawbars__bar.is-driven .drawbars__cap { stroke: var(--control-connection); stroke-width: 1.5; }
+
+.drawbars__speaker { outline: none; }
+.drawbars__box {
+    fill: color-mix(in oklab, var(--text-primary) 7%, var(--bg-node));
+    stroke: var(--border-strong);
+    stroke-width: 1.2;
+}
+.drawbars__drum { fill: color-mix(in oklab, var(--text-primary) 13%, transparent); }
+.drawbars__horn {
+    fill: color-mix(in oklab, var(--audio-connection) calc(var(--loud) * 90%), var(--bg-node));
+    stroke: var(--text-secondary);
+    stroke-width: 1.2;
+    stroke-linejoin: round;
+}
+.drawbars__hub { fill: var(--text-secondary); }
+.drawbars__speaker.is-fast .drawbars__hub { fill: var(--accent-primary); }
+.is-at-speaker .drawbars__box { stroke: var(--text-secondary); }
+.drawbars__speaker.is-driven .drawbars__box { stroke: var(--control-connection); }
+.drawbars__speaker:focus-visible .drawbars__box {
+    stroke: var(--accent-primary);
+    stroke-width: 1.5;
+}
+
+.drawbars__reads {
+    fill: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    text-anchor: middle;
+    white-space: pre;
+    pointer-events: none;
+}
+
+.drawbars__sockets {
+    display: grid;
+    grid-template-columns: repeat(9, 20px) 1fr;
+    width: 232px;
+    justify-items: center;
+}
+.drawbars__sockets .oj-jack { width: var(--port-size); }

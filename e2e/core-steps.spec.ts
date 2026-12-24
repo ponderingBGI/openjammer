@@ -38,8 +38,9 @@ async function add(page: Page, word: string, id: string): Promise<void> {
     await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').first()).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(card(page, id)).toBeVisible();
-    let last = NaN;
-    await expect.poll(async () => { const { x } = (await card(page, id).boundingBox())!; const still = x === last; last = x; return still; }, { intervals: [150] }).toBe(true);
+    // The canvas goes to it, to the side or up and down.
+    let last = '';
+    await expect.poll(async () => { const { x, y } = (await card(page, id).boundingBox())!; const at = `${x} ${y}`; const still = at === last; last = at; return still; }, { intervals: [150] }).toBe(true);
 }
 
 const PATTERN = [57, -1, 64, 60, -1, 67, 64, 60];

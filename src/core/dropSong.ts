@@ -1,11 +1,12 @@
 /**
- * MIDI files let go on the canvas: they go into the song (`song/dropNotes.ts`)
- * from the bar the playhead is in, and the timeline comes up with what came in
- * chosen. Let go on the card of an instrument, one part is played by that one.
+ * MIDI files, and projects of other programs, let go on the canvas: they go
+ * into the song (`song/dropNotes.ts`, `song/dropProject.ts`) from the bar the
+ * playhead is in, and the timeline comes up with what came in chosen. Let go on
+ * the card of an instrument, one part is played by that one.
  */
 
 import { openLanes, sounding, type OpenLane } from '../song/beginSong';
-import { dropNotes } from '../song/dropNotes';
+import { dropMusic } from '../song/dropProject';
 import { emptySong } from '../song/emptySong';
 import { timebase } from '../song/time';
 import { useArrangementStore } from '../store/arrangementStore';
@@ -31,11 +32,14 @@ export async function dropInSong(files: readonly File[], card?: string): Promise
     const { arrangement, currentTick } = useArrangementStore.getState();
     const { ticksPerBar } = timebase(arrangement ?? emptySong());
     const on = laneAt(card);
-    const { clipIds, problems } = await dropNotes(files, Math.floor(currentTick() / ticksPerBar) * ticksPerBar, on ? { on } : {});
+    const { clipIds, problems } = await dropMusic(files, Math.floor(currentTick() / ticksPerBar) * ticksPerBar, on ? { on } : {});
     if (clipIds.length) {
         useUiViewStore.getState().setDockOpen(true);
         useEditingContextStore.getState().setSelection('arrangement', { clipIds });
     }
+    // What a project that did come in left behind is said beside it, on the timeline.
+    const left = problems.filter((problem) => files.some(({ name }) => problem.startsWith(`${name}: `)));
+    if (left.length) useArrangementStore.setState({ transportError: left.join(' ') });
     return problems.flatMap((problem) => {
         const file = files.find(({ name }) => problem.startsWith(`${name} `));
         return file ? [{ file, why: problem.slice(file.name.length + 1) }] : [];

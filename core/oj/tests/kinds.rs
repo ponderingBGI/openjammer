@@ -780,6 +780,91 @@ fn a_morph_glides_as_long_as_it_is_told() {
 }
 
 #[test]
+fn a_sway_moves_an_input_around_what_it_is_set_to() {
+    let scratch = Scratch::new("sway");
+    let read = |by: f32, sets: &str| {
+        let [at, ..] = scratch.probe(&format!(
+            "node by test.step at=0 low={by} high={by}\nnode sway ctl.sway {sets}\nnode m ctl.morph at=0.25 glide=0 b1=1\n\
+             node look ctl.probe\nwire by.value -> sway.by\nwire sway.move -> m.at\nwire m.v1 -> look.a\n"
+        ));
+        at
+    };
+    // Nothing moves: it is where it was set, though a cable goes in.
+    assert_eq!(read(0.0, "depth=0.5"), 0.25);
+    assert_eq!(read(0.5, "rest=0.5 depth=0.5"), 0.25);
+    // It pushes up from there, to either side of it, and the other way round.
+    assert_eq!(read(1.0, "depth=0.5"), 0.75);
+    assert_eq!(read(0.0, "rest=0.5 depth=0.5"), 0.0);
+    assert_eq!(read(0.5, "depth=-0.25"), 0.125);
+    // The input's own ends hold.
+    assert_eq!(read(1.0, "depth=1"), 1.0);
+}
+
+#[test]
+fn a_sway_moves_an_input_around_what_another_node_sets_it_to() {
+    let scratch = Scratch::new("sway-held");
+    let read = |hold: f32, by: f32| {
+        let [at, ..] = scratch.probe(&format!(
+            "node hold test.step at=0 low={hold} high={hold}\nnode by test.step at=0 low={by} high={by}\n\
+             node sway ctl.sway depth=0.5\nnode m ctl.morph at=0.25 glide=0 b1=1\nnode look ctl.probe\n\
+             wire hold.value -> sway.at\nwire by.value -> sway.by\nwire sway.move -> m.at\nwire m.v1 -> look.a\n"
+        ));
+        at
+    };
+    // What the input is set to itself, 0.25, is not in it.
+    assert_eq!(read(0.125, 0.0), 0.125);
+    assert_eq!(read(0.125, 0.5), 0.375);
+    // Its ends hold for both.
+    assert_eq!(read(3.0, 0.0), 1.0);
+    assert_eq!(read(0.75, 1.0), 1.0);
+}
+
+#[test]
+fn a_dial_of_a_kind_made_of_a_patch_is_swayed_along_its_own_way() {
+    let scratch = Scratch::new("sway-inside");
+    let kind = |id: &str, manifest: &str, patch: &str| {
+        let dir = scratch.0.join("kinds").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in [
+            ("kind.oj", manifest),
+            ("patch.oj", patch),
+            ("README.md", "A test kind.\n"),
+        ] {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+    };
+    // The inputs behind these dials have no ends.
+    kind(
+        "test.turned",
+        "kind test.turned\nin a value default=1 min=0 max=4 -> sum.a\nin x value default=1 min=0.05 max=20 -> times.a\n\
+         out a value <- sum.value\nout x value <- times.value\n",
+        "node sum ctl.add\nnode times ctl.multiply b=1\n",
+    );
+    // And this one leads to the first through a shorter dial.
+    kind(
+        "test.deeper",
+        "kind test.deeper\nin a value default=1 min=0 max=2 -> in.a\nout a value <- in.a\n",
+        "node in test.turned\n",
+    );
+    let read = |by: f32, a: f32| {
+        scratch.probe(&format!(
+            "node by test.step at=0 low={by} high={by}\nnode sway ctl.sway depth=0.5\nnode t test.turned a={a}\n\
+             node d test.deeper a={a}\nnode look ctl.probe\nwire by.value -> sway.by\nwire sway.move -> t.a\n\
+             wire sway.move -> t.x\nwire sway.move -> d.a\nwire t.a -> look.a\nwire t.x -> look.b\nwire d.a -> look.c\n"
+        ))
+    };
+    assert_eq!(read(0.0, 0.5)[..3], [0.5, 1.0, 0.5]);
+    let [straight, ratio, deeper, _] = read(1.0, 0.5);
+    // Half of the way from 0 to 4, and of the one from 0 to 2.
+    assert_eq!((straight, deeper), (2.5, 1.5));
+    // Half of the doublings from 0.05 to 20.
+    assert!((ratio - 20.0).abs() < 1e-3, "{ratio}");
+    // Not past the ends of the dial in sight.
+    let [straight, _, deeper, _] = read(1.0, 1.75);
+    assert_eq!((straight, deeper), (3.75, 2.0));
+}
+
+#[test]
 fn a_level_moves_from_low_to_high_with_how_loud_a_sound_is() {
     let scratch = Scratch::new("level");
     let patch = "node none test.dc v=0\nnode soft test.dc v=0.25\nnode loud test.dc v=1\nnode wild test.wild\n\
@@ -1288,4 +1373,72 @@ fn a_knob_of_an_isolator_turns_without_a_click() {
         late.last().unwrap()
     );
     assert!(most < 0.003, "{most}");
+}
+
+/// The frequency of a tone, by where it crosses from below to above.
+fn hertz_of(tone: &[f32]) -> f32 {
+    let ups: Vec<f32> = (1..tone.len())
+        .filter(|&i| tone[i - 1] < 0.0 && tone[i] >= 0.0)
+        .map(|i| i as f32 - tone[i] / (tone[i] - tone[i - 1]))
+        .collect();
+    48_000.0 * (ups.len() - 1) as f32 / (ups[ups.len() - 1] - ups[0])
+}
+
+#[test]
+fn a_voice_beside_the_note_is_put_on_it_without_a_click() {
+    let scratch = Scratch::new("tune");
+    // A 31 cents too high, C sharp 40 cents too low, A 45 cents too high in a high voice.
+    for (sung, knobs, meant) in [
+        (224.0, "", 220.0),
+        (270.86, "", 277.18),
+        (903.17, "", 880.0),
+        (224.0, "amount=0", 224.0),
+        (224.0, "amount=0.5", 221.99),
+        // B flat is not in A minor, and 20 cents over it B is nearer than A.
+        (235.80, "key=9 scale=2", 246.94),
+    ] {
+        let out = scratch.render(
+            &through(
+                &format!("audio.sine freq={sung}"),
+                &format!("audio.tune {knobs}"),
+            ),
+            "1",
+        );
+        let heard = hertz_of(&out[24_000..]);
+        // Two cents.
+        assert!(
+            (heard / meant - 1.0).abs() < 0.00116,
+            "{sung} {knobs}: {heard}"
+        );
+        // No step bigger than the tone's own.
+        let steepest = peak(&out) * std::f32::consts::TAU * heard / 48_000.0;
+        let step = out[4_800..]
+            .windows(2)
+            .fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+        assert!(step < 1.1 * steepest, "{sung} {knobs}: {step} {steepest}");
+    }
+}
+
+#[test]
+fn a_voice_sings_only_the_keys_that_are_held() {
+    let scratch = Scratch::new("tune-held");
+    let out = scratch.render(
+        "node one audio.sine freq=220\nnode keys test.pressed a=60 b=67\nnode fx audio.tune\nnode out audio.out\n\
+         wire one.audio -> fx.audio\nwire keys.notes -> fx.notes\nwire fx.audio -> out.audio\n",
+        "1",
+    );
+    // An A between them goes down to the G and not up to the C.
+    let heard = hertz_of(&out[24_000..]);
+    assert!((heard - 196.0).abs() < 0.3, "{heard}");
+}
+
+#[test]
+fn a_tuned_voice_is_heard_at_once_and_stays_a_number() {
+    let scratch = Scratch::new("tune-late");
+    // What has no pitch goes through as it is, a tenth of a millisecond late.
+    let out = scratch.render(&through("test.click", "audio.tune"), "0.1");
+    let at = out.iter().position(|x| x.abs() > 0.5).unwrap();
+    assert!(at <= 5, "{at}");
+    let out = scratch.render(&through("test.wild", "audio.tune"), "0.2");
+    assert!(out.iter().all(|x| x.is_finite()));
 }
