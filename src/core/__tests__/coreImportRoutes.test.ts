@@ -32,7 +32,7 @@ function binding(answer: (line: string) => string | null) {
 
 describe('the routes of an import', () => {
     it('says a route the engine refused, and leaves out one it cannot take for nothing is played', async () => {
-        const gone = '"Headphones" is not an output the engine listed: ask devices, and name one as it is listed';
+        const gone = '"Headphones" is not an output the engine listed: name one as devices lists it';
         const { asked, binding: served } = binding((line) => (line.includes('out2') ? gone : null));
         const report = await applyImport(served, made(['audio route out2 "Headphones"', 'audio route cue "Cue Box"']), READY);
         expect(asked).toEqual(['audio route out2 "Headphones"', 'audio route cue "Cue Box"']);

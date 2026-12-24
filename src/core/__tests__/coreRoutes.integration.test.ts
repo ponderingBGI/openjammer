@@ -80,16 +80,16 @@ describe.skipIf(SKIP)('a node on an output of its own, on a real engine', () => 
 
     it('routes a node to an output the engine listed, and every page hears that the audio changed', async () => {
         const [page, other] = sessions as [CoreSession, CoreSession];
-        // Named before the engine listed it: refused, and nothing changes.
-        expect(await routeOutput(page, 'click', 'null-44100')).toMatch(/not an output the engine listed/);
-        await listDevices(page);
-        expect(useCoreAudioSettings.getState().outputs.map((d) => d.name)).toEqual(expect.arrayContaining(['null-44100', 'null-plug']));
+        // One that is not there: refused, and nothing changes.
+        expect(await routeOutput(page, 'click', 'null-441')).toMatch(/not an output the engine listed/);
         let changed = 0;
         const off = other.on('audioChanged', () => { changed += 1; });
         expect(await routeOutput(page, 'click', 'null-44100')).toBeNull();
         expect(useCoreLive.getState().routes.click).toMatchObject({ device: 'null-44100' });
         await until('the other page heard it', () => changed > 0);
         off();
+        await listDevices(page);
+        expect(useCoreAudioSettings.getState().outputs.map((d) => d.name)).toEqual(expect.arrayContaining(['null-44100', 'null-plug']));
         const route = await until('the click plays on its own device', () => {
             const said = useCoreLive.getState().routes.click;
             return said?.state === 'playing' ? said : undefined;
