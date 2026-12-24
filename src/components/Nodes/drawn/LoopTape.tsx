@@ -7,7 +7,7 @@
  * (`core/looperTakes.ts`).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { Hint, IconButton, IconClose, IconMute, Input } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { useCoreRuntime } from '../../../core/coreRuntime';
@@ -20,7 +20,7 @@ import { HINTS } from '../../../hints';
 import { useScrollCapture } from '../../../hooks/useScrollCapture';
 import { everyFrame } from '../../../motion/spring';
 import { useGraphStore } from '../../../store/graphStore';
-import { useGestureBracket } from '../nodeControls';
+import { atOnce, useGestureBracket } from '../nodeControls';
 import { useSocket } from '../sockets';
 import { useDialled } from '../useDialled';
 import './LoopTape.css';
@@ -263,21 +263,4 @@ function LoopLength({ node, value, driven, set }: { node: string; value: number;
             >{value > 0 ? <>{secondsText(value)}<small>s</small></> : '∞'}</span>
         </Hint>
     </>;
-}
-
-/**
- * Done as the finger comes down, not as it lifts: a loop is closed on the beat.
- * What presses it without a pointer (a key, a screen reader) clicks.
- */
-function atOnce(run: () => void) {
-    return {
-        onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
-            if (event.button === 0) run();
-        },
-        onClick: (event: MouseEvent<HTMLButtonElement>) => {
-            if (event.detail === 0) run();
-            // The keys stay with the music.
-            else event.currentTarget.blur();
-        },
-    };
 }

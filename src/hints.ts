@@ -149,6 +149,16 @@ export const HINTS = {
     tabAbout: { hint: 'Version and diagnostics', explain: 'Version, diagnostics and the source.' },
 
     // ── Empty node cards: a glyph and two words, the sentence here ──────────
+    emptySong: { hint: 'Drop a song', explain: 'Drop a file or a library sound here, or press to choose one.' },
+    songSupply: { hint: 'Find this song', explain: 'Its file is not on this computer. Drop it here, or press to choose it.' },
+    songPlay: { hint: 'Play the song', explain: 'It comes in on the next line of the beat that plays. Where none plays, the beat starts with it.' },
+    songWaits: { hint: 'Call it off' },
+    songStop: { hint: 'Stop the song' },
+    songTempo: { hint: 'Give the set this tempo', explain: 'At once while nothing plays, over four bars while something does.' },
+    songHalf: { hint: 'Half the tempo' },
+    songDouble: { hint: 'Twice the tempo' },
+    songPlace: { hint: 'Where in the song' },
+    songLoop: { hint: 'Go round', explain: 'From the beat it is on. Press again and the song goes on.' },
     emptySampler: { hint: 'Drop a sample', explain: 'Drop a file, a clip or a library sample here.' },
 
     // ── The Picture card (generator kinds) ──────────────────────────────────
