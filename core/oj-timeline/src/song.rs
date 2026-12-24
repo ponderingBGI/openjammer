@@ -754,7 +754,9 @@ fn through(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
             .is_some_and(|n| number(n, "mute", 0.0) < 0.5 && (aside(n) || solo.lets(id)))
     };
     let layer = |clip: &Node| number(clip, "layer", 0.0);
-    let mut on: BTreeMap<&str, (&str, Vec<(f64, f64)>)> = BTreeMap::new();
+    /// The track an effect of clips is on, and the ticks it is heard in.
+    type On<'a> = (&'a str, Vec<(f64, f64)>);
+    let mut on: BTreeMap<&str, On> = BTreeMap::new();
     for (clip, track, from, to) in clips().filter(|(clip, ..)| !text(clip, "through").is_empty()) {
         let over: Vec<(f64, f64)> = clips()
             .filter(|(other, on, ..)| *on == track && layer(other) > layer(clip))
@@ -766,7 +768,7 @@ fn through(song: &Patch, solo: &Solo, ppq: f64) -> Vec<Lane> {
             spans.extend(heard.iter().flatten().filter(|(from, to)| to > from));
         }
     }
-    let lane = |(effect, (track, mut spans)): (&str, (&str, Vec<(f64, f64)>))| {
+    let lane = |(effect, (track, mut spans)): (&str, On)| {
         sort_by(&mut spans, |a, b| a.0.total_cmp(&b.0));
         let mut points: Vec<(f64, f32)> = vec![(0.0, 0.0)];
         for (from, to) in spans {
