@@ -128,14 +128,24 @@ fn apply(
 /// one whose input is wired is not heard, since the wire wins.
 pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<String> {
     let mut notes = Vec::new();
-    // A hand on a device, and what only moves an input around where it is.
+    // A hand on a device, and what only moves an input around where it is,
+    // unless that says where it is too and is no hand.
     let shares = |from: &oj_core::PortRef| {
+        let by_hand = |from: &oj_core::PortRef| {
+            let source = patch.nodes.iter().find(|n| n.id == from.node);
+            source.is_some_and(|n| oj_notes::by_hand(&n.kind, &from.port))
+        };
         let source = patch.nodes.iter().find(|n| n.id == from.node);
-        source.is_some_and(|n| {
-            let mut outs = kinds.get(&n.kind).into_iter().flat_map(|kind| &kind.outs);
-            oj_notes::by_hand(&n.kind, &from.port)
-                || outs.any(|out| out.offset && out.name == from.port)
-        })
+        let kind = source.and_then(|n| kinds.get(&n.kind));
+        by_hand(from)
+            || kind.is_some_and(|kind| {
+                let moves = |out: &oj_core::PortSpec| out.offset && out.name == from.port;
+                let mut holds = patch.wires.iter().filter(|wire| {
+                    let own = |port: &oj_core::PortSpec| port.own && port.name == wire.to.port;
+                    wire.to.node == from.node && kind.ins.iter().any(own)
+                });
+                kind.outs.iter().any(moves) && holds.all(|wire| by_hand(&wire.from))
+            })
     };
     for lane in song.nodes.iter().filter(|n| n.kind == "automation") {
         let target = lane.sets.iter().rev().find(|(port, _)| port == "target");

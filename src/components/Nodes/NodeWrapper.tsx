@@ -12,7 +12,7 @@ import { makeRoomFor } from '../Canvas/cardRoom';
 import { asideOf } from '../Canvas/stepAside';
 import { useIsAgentPending } from '../../store/askStore';
 import { beginConnectionFrom, completeConnectionAt } from './connectionVerbs';
-import { faceParamsOf, fitting, landings } from './landing';
+import { dialUnder, faceParamsOf, fitting, landings } from './landing';
 import { useNodeRefusal } from './nodeControls';
 import { useBundleDrag } from '../Canvas/bundleDrag';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
@@ -348,8 +348,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const handlePortMouseUp = land;
     const handleCardMouseUp = useCallback((e: React.MouseEvent) => {
         // A socket answered for itself.
-        if (!(e.target as Element).closest('[data-port-id]')) land(undefined, e);
-    }, [land]);
+        const on = e.target as Element;
+        if (!on.closest('[data-port-id]')) land(useCanvasStore.getState().isConnecting ? dialUnder(node, on) : undefined, e);
+    }, [land, node]);
 
     // Handle port hover for connection targeting and 'A' key selection
     const handlePortMouseEnter = useCallback((portId: string) => {

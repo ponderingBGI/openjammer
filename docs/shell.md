@@ -84,6 +84,8 @@ wave (LFO, Cycle), an envelope or any sound pulled onto a dial moves it around w
 hand or a line of the song goes on turning it. A band around the dial shows how far it swings, with a mark
 where it is now: pulled up it swings further, down less, and through nothing the other way. The picture of a
 sound moves along, and its bead stays with the hand. What does it stands on the cable and has no card.
+A cable that turns the dial, such as that of a device's knob or of the fader between two moods, stays beside
+it, whichever was there first: the dial shows where the knob has it, and the band swings around that.
 
 **A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
 any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
@@ -282,7 +284,7 @@ rule lives in `addConnection` where both the pointer and the keyboard read it.
 
 **A cable can be let go anywhere on a card.** It goes into the socket that fits what it carries, and
 that is seen before: the end of the cable jumps into it and its ring is drawn strong. A socket under
-the pointer that takes it comes first. Else it is a free one before one that is taken, then the one of
+the pointer that takes it comes first, and a dial under it that speaks what it carries. Else it is a free one before one that is taken, then the one of
 the same name, one the card shows, a dial for how much before one that chooses, and the first
 (`fitIn` in `src/core/cables.ts`). Pulled from an input, it finds the output in the same way. Notes set
 a dial only when they are let go on its very socket. Where nothing fits, the card's edge flashes and
