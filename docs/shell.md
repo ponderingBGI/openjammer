@@ -189,8 +189,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "metronome", "90 bpm", "half time", "3/4", "mute drums", "solo bass", "marker", "import",
-  "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
+  "solo bass", "marker", "import", "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again.
   It is done at once, and no AI is asked.

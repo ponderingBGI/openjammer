@@ -138,6 +138,22 @@ describe('the commands that fit', () => {
         expect(commandNamed('0/4', ctx)).toBeUndefined();
     });
 
+    it('go back to the start of the song, and turn the click on or off, by either word', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        expect(commandNamed('from the top', ctx)).toBeUndefined();
+        const { getState } = useArrangementStore;
+        getState().setArrangement(structuredClone(SONG));
+        getState().seek(1920);
+        for (const words of ['rewind', 'go to the start']) expect(commandNamed(words, ctx)?.title).toBe('Go to the start');
+        commandNamed('rewind', ctx)!.run(ctx);
+        expect(getState().playheadTick).toBe(0);
+        for (const words of ['from the top', 'start over', 'play from the start']) expect(commandNamed(words, ctx)?.title).toBe('Play from the start');
+        expect(commandNamed('metronome off', ctx)).toBeUndefined();
+        for (const words of ['metronome on', 'click off', 'metronome', 'metronome']) commandNamed(words, ctx)!.run(ctx);
+        expect(getState().clickEnabled).toBe(false);
+    });
+
     it('silence a track, or play it alone, by its name', () => {
         const tracks = () => useArrangementStore.getState().arrangement!.tracks;
         useArrangementStore.getState().setArrangement(structuredClone(SONG));

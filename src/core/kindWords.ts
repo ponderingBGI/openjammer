@@ -9,13 +9,13 @@ import { recordedOf, wordsOf } from './recorded';
 
 /** By kind, separated by commas: a word can be two. */
 const WORDS: Readonly<Record<string, string>> = {
-    'audio.in': 'sound in, mic, input, line in, vocals, singing',
+    'audio.in': 'sound in, mic, input, line in, vocals, singing, record voice, record vocals, record singing, record guitar, record an instrument',
     'audio.out': 'sound out, output, headphones, master',
     'audio.synth': 'oscillators, ladder filter, analog synth',
     'audio.organ': 'drawbars, tonewheel',
     'keys.in': 'keyboard',
     'timeline.track': 'new track',
-    'midi.in': 'midi keyboard, controller, launchpad',
+    'midi.in': 'midi keyboard, controller, launchpad, connect keyboard, plug in keyboard',
     'audio.gain': 'volume, loudness, louder, quieter, softer, turn up, turn down, fader, boost, amplifier',
     'audio.mix': 'mixer, blend sounds, sum',
     'audio.pan': 'panning, balance, left, right',
