@@ -57,7 +57,7 @@ it('knows the name of what is missing and where it is played, when the engine sa
     const song = docFromLines([`node take audio sound=blob:${hash}:sung.wav`]);
     expect(whereNamed(missing, patch, docFromLines([]))).toEqual({ hash, name: 'kick.wav', readers: ['s.sample'] });
     const sung = whereNamed(missing, docFromLines([]), song);
-    expect(sung).toEqual({ hash, name: 'sung.wav', readers: [], inSong: true });
+    expect(sung).toEqual({ hash, name: 'sung.wav', readers: [] });
     // Another recording does not take its place in the song.
     const binding = { session: { patch, song } } as unknown as CoreGraphBinding;
     expect(await relinkBlob(binding, sung, [file('other.wav')])).toMatchObject({ how: 'refused', why: expect.stringContaining('the song plays') });

@@ -916,7 +916,7 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
     await page.getByRole('menuitem', { name: 'Find Missing Samples (1)...' }).click();
     const panel = page.getByRole('region', { name: 'Missing samples' });
     await expect(panel.getByText('gone.wav')).toBeVisible();
-    await expect(panel.getByText('in the song')).toBeVisible();
+    await expect(panel.getByText('In the song')).toBeVisible();
     expect(errors).toEqual([]);
 });
 

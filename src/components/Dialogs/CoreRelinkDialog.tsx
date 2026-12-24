@@ -20,17 +20,12 @@ import { Beside } from '../Beside/Beside';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreLive } from '../../core/coreLiveStore';
 import type { MissingBlob } from '../../core/coreLive';
+import { placesOf } from '../../core/coreLibrary';
 import { SOUND_ACCEPT } from '../../core/coreSamples';
 import { PHOTO_ACCEPT } from '../../core/pictureRefs';
 import { ScrollContainer } from '../common/ScrollContainer';
 import { useCoreRelink } from './coreRelinkStore';
 import './RelinkSamplesDialog.css';
-
-/** What a missing sample was read by. */
-function readBy({ readers, inSong }: MissingBlob): string {
-    const by = [...(inSong ? ['in the song'] : []), ...(readers.length ? [`read by ${readers.join(', ')}`] : [])];
-    return by.join(', ') || 'read by nothing now';
-}
 
 export function CoreRelinkDialog() {
     const open = useCoreRelink((state) => state.open);
@@ -91,50 +86,42 @@ export function CoreRelinkDialog() {
                 {error && <Callout variant="danger" className="relink-banner">{error}</Callout>}
                 {remaining === 0 ? (
                     <Callout variant="success" className="relink-banner">
-                        {found > 0 ? 'Every sample is linked again.' : 'Every sample the patch plays is beside it.'}
+                        {found > 0 ? 'Every sample is here again.' : 'Every sample is here.'}
                     </Callout>
                 ) : (
-                    <>
-                        <Callout variant="info" className="relink-banner">
-                            {remaining} sample{remaining === 1 ? '' : 's'} the patch plays {remaining === 1 ? 'is' : 'are'} not beside it, so {remaining === 1 ? 'its node is' : 'their nodes are'} silent. Point at the folder {remaining === 1 ? 'it is' : 'they are'} in, or at {remaining === 1 ? 'the file' : 'each file'}. The same file plays at once; another file takes its place, and Ctrl+Z takes that back.
-                        </Callout>
-                        <List aria-label="Missing samples" className="relink-samples-list">
-                            {missing.map((blob) => (
-                                <ListRow
-                                    key={blob.hash}
-                                    actions={
-                                        <Button
-                                            onClick={() => {
-                                                target.current = blob;
-                                                fileRef.current?.click();
-                                            }}
-                                            loading={busy === blob.hash}
-                                            disabled={busy !== null || !binding}
-                                        >
-                                            Browse...
-                                        </Button>
-                                    }
-                                >
-                                    <span className="relink-sample-info">
-                                        <span className="relink-sample-name">{blob.name || `${blob.hash.slice(0, 12)}…`}</span>
-                                        <span className="relink-sample-path">{readBy(blob)}</span>
-                                    </span>
-                                </ListRow>
-                            ))}
-                        </List>
-                        <div className="relink-actions">
-                            <Button variant="primary" onClick={() => folderRef.current?.click()} disabled={busy !== null || !binding}>
-                                Search a folder by name
-                            </Button>
-                        </div>
-                    </>
+                    <List aria-label="Missing samples" className="relink-samples-list">
+                        {missing.map((blob) => (
+                            <ListRow
+                                key={blob.hash}
+                                actions={
+                                    <Button
+                                        onClick={() => {
+                                            target.current = blob;
+                                            fileRef.current?.click();
+                                        }}
+                                        loading={busy === blob.hash}
+                                        disabled={busy !== null || !binding}
+                                    >
+                                        Browse...
+                                    </Button>
+                                }
+                            >
+                                <span className="relink-sample-info">
+                                    <span className="relink-sample-name">{blob.name || `${blob.hash.slice(0, 12)}…`}</span>
+                                    <span className="relink-sample-path">{placesOf(blob)}</span>
+                                </span>
+                            </ListRow>
+                        ))}
+                    </List>
                 )}
             </ScrollContainer>
-            <footer className="relink-dialog-footer">
-                <Button onClick={close} disabled={busy !== null} data-autofocus="true">
-                    {remaining === 0 ? 'Done' : 'Close'}
-                </Button>
-            </footer>
+            {remaining > 0 && (
+                <footer className="relink-dialog-footer">
+                    <Button variant="primary" onClick={() => folderRef.current?.click()} disabled={busy !== null || !binding} data-autofocus="true">
+                        Search a folder
+                    </Button>
+                </footer>
+            )}
             <input
                 ref={fileRef}
                 type="file"

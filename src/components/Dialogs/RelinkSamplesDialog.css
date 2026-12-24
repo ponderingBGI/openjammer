@@ -37,6 +37,11 @@
   gap: 2px;
 }
 
+.relink-sample-path {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .relink-dialog-footer {
   display: flex;
   justify-content: flex-end;

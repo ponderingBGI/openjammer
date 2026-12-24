@@ -462,11 +462,9 @@ export function blobName(fileName: string): string {
 /** A `missing blob:<hash>[:name] (read by a.sample, b.sample)` line. */
 export interface MissingBlob extends BlobRef {
     readers: string[];
-    /** The song plays it. */
-    inSong?: boolean;
 }
 
-/** A missing blob with its name and what reads it, where the engine did not say: a page's engine says the hash alone. */
+/** A missing blob with its name and the inputs that read it, where the engine did not say: a page's engine says the hash alone. */
 export function whereNamed(missing: MissingBlob, patch: CoreDoc, song: CoreDoc): MissingBlob {
     const named = (doc: CoreDoc) =>
         [...doc.nodes].flatMap(([id, node]) => [...node.sets].flatMap(([port, value]) => {
@@ -474,12 +472,10 @@ export function whereNamed(missing: MissingBlob, patch: CoreDoc, song: CoreDoc):
             return ref?.hash === missing.hash ? [{ reader: `${id}.${port}`, name: ref.name }] : [];
         }));
     const inPatch = named(patch);
-    const inSong = named(song);
     return {
         ...missing,
-        name: missing.name || [...inPatch, ...inSong].find(({ name }) => name)?.name || '',
+        name: missing.name || [...inPatch, ...named(song)].find(({ name }) => name)?.name || '',
         readers: missing.readers.length ? missing.readers : inPatch.map(({ reader }) => reader),
-        ...(inSong.length ? { inSong: true } : {}),
     };
 }
 
