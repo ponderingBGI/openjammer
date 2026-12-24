@@ -285,7 +285,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.sine`, `audio.saw`, `audio.noise`, `audio.pluck`, `audio.poly` | make sound; `audio.noise` is white, pink or brown; `audio.pluck` plays notes, `audio.poly` holds up to eight voices while their keys are down (see [Playing live](live.md#playing-live)) |
 | `audio.sample` | plays a WAV kept as a blob, from `start` to `end` (a crop) on each trigger (see [Stored bytes](#stored-bytes-blob-constants)) |
 | `audio.sampler` | plays notes on up to eight WAV blobs spread across the keyboard: pitch from a root note, loops, an envelope, sixteen voices (the old app's Sampler) |
-| `audio.slicer` | chops a sample into pieces of the same length, one per key or pad |
+| `audio.slicer` | chops a sample into pieces, one per key or pad: at its strongest `hits`, or all of the same length |
 | `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
 | `instrument.piano`, `instrument.drums` and 26 more | recorded instruments with their sounds, ready to play: a grand piano, electric pianos, guitars, basses, strings, brass, winds, mallets and a drum kit ([where the recordings come from](../sounds/SOURCES.md)) |
 | `audio.multisample` | plays the recorded instrument it is given: strengths, turns, pedal, loops, what is heard as a key goes up ([its format](../kinds/audio.multisample/README.md)) |

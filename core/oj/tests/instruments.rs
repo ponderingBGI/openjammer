@@ -2809,6 +2809,36 @@ fn slices_played_in_time_are_the_sample_as_it_was() {
 }
 
 #[test]
+fn slices_begin_at_the_strongest_hits() {
+    let scratch = Scratch::new("hits");
+    let pcm = sine(9_600, 200.3 / 48_000.0, 0.6);
+    let file = scratch.wav("tone.wav", &Wav::mono(48_000, pcm.clone()));
+    let play = |slicer: &str, key: u32| {
+        let slicer = format!("hits=\"0.15 0.05 0.002 0.1\" {slicer}");
+        let patch = slicer_patch(&slicer, &format!("key={key}"));
+        sides(&scratch.render(&patch, &[(&file, "chop.sample")], "0.3")).0
+    };
+    let same = |heard: &[f32], from: usize, to: usize| {
+        let long = to - from;
+        assert!(apart(&heard[48..long], &pcm[from + 48..to]) < 1e-4);
+        assert_eq!(peak(&heard[long + 50..]), 0.0, "{from} to {to}");
+    };
+    // Three pieces are cut at the two strongest hits, in the order of the sample.
+    same(&play("slices=3", 36), 0, 2_400);
+    same(&play("slices=3", 37), 2_400, 7_200);
+    same(&play("slices=3", 38), 7_200, 9_600);
+    // More have one for the next, and there are no more than hits: the one at
+    // the very start is the first piece.
+    same(&play("slices=8", 38), 4_800, 7_200);
+    same(&play("slices=8", 40), 0, 2_400);
+    // Only those in the crop count.
+    same(&play("slices=8 start=0.3", 37), 4_800, 7_200);
+    // Even pieces when asked, or when no hit is in the crop.
+    same(&play("slices=2 even=1", 37), 4_800, 9_600);
+    same(&play("slices=2 start=0.8", 37), 8_640, 9_600);
+}
+
+#[test]
 fn a_slice_stops_the_one_before_it_and_stops_with_its_key_when_asked() {
     let scratch = Scratch::new("cut");
     let file = scratch.wav("flat.wav", &Wav::mono(48_000, vec![0.25; 9_600]));

@@ -15,12 +15,16 @@ import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
 import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { parseBlobRef } from '../../core/coreLive';
+import { findSong, foundSong } from '../../core/coreSongs';
+import { linesCutAtHits, SLICER } from '../../core/sampleHits';
 import type { CoreDoc, Kind, KindPort } from '../../core/protocol';
 import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
 import { lookAtNode, lookAtSound, unseen } from './listen';
 import { lookAtMix } from './mix';
+import { piecesSaid } from './pieces';
 import { placesOnCanvas } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
 import { planAll, printLevels } from './levels';
@@ -116,6 +120,17 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
     }
 }
 
+/** How long an edit waits for the hits of a sample. */
+const LOOKED_AT_MS = 8_000;
+
+/** The pieces of a slicer at the top of the patch, once its sample was looked at. */
+function sayPieces(binding: CoreGraphBinding, id: string): string {
+    const node = binding.model().patch.nodes.get(id);
+    const hash = node?.kind === SLICER ? parseBlobRef(node.sets.get('sample') ?? '')?.hash : undefined;
+    const found = hash ? foundSong(binding.session, hash) : null;
+    return node && found ? ` The pieces of ${id}, each with its key, what is strong in it and the second it begins: ${piecesSaid(found, node.sets)}.` : '';
+}
+
 const levelInSight = () => useCanvasNavigationStore.getState().currentViewNodeId;
 
 /** When the patch was last changed from here, and how long what it plays needs to follow, the meters included. */
@@ -188,7 +203,10 @@ const renameNodes = (music: readonly MusicOp[], renamed?: ReadonlyMap<string, st
 /** The lines of an edit that are about the patch. Nothing is changed when `music` could not be written after them. */
 async function editPatch(binding: CoreGraphBinding, lines: string, music: readonly MusicOp[], place: ToolPlace): Promise<ToolAnswer & { renamed?: Map<string, string> }> {
     let planned: PlannedEdit | { refused: string } | undefined;
-    const answer = await binding.applyEdit((model, claimed) => {
+    let cut: ReturnType<typeof linesCutAtHits> | undefined;
+    // Asked twice when a slicer gets a sample that nobody has looked at yet: its hits are part of the same step.
+    let looked = false;
+    const ask = () => binding.applyEdit((model, claimed) => {
         planned = planAll(model, binding.session.insides, claimed, lines, (holder) => placesOnCanvas(holder === (place.inside ?? null) ? place.at : undefined, holder));
         if ('refused' in planned) return null;
         const { renamed, after, lines: ops } = planned;
@@ -196,8 +214,17 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
         const kinds = new Map([...model.kinds, ...[...(planned.groups ?? [])].map(([id, { kind }]) => [id, kind] as const)]);
         const why = music.length ? whyNoMusic(renameNodes(music, renamed), after, kinds, place.inSong ?? chosenInSong()) : null;
         if (why) planned = { refused: why };
-        return why || !ops.length ? null : ops;
+        if (why || !ops.length) return null;
+        const { groups } = planned as PlannedEdit;
+        cut = linesCutAtHits(ops, (group, id) => (group ? groups?.get(group)?.patch : after)?.nodes.get(id), (hash) => foundSong(binding.session, hash));
+        return cut.unread.length && !looked ? null : cut.lines;
     }, place.label ?? 'Ask', { quiet: true });
+    let answer = await ask();
+    if (cut?.unread.length) {
+        await Promise.all(cut.unread.map((hash) => findSong(binding.session, hash, LOOKED_AT_MS)));
+        looked = true;
+        answer = await ask();
+    }
     if (!planned) return no(answer.reasons.join('; ') || 'the engine is not connected');
     if ('refused' in planned) return no(`Nothing was changed: ${planned.refused}`);
     if (!planned.lines.length) return { ok: true, text: 'It is so already.', touched: planned.touched };
@@ -209,7 +236,8 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
     if (planned.room && (planned.roomIn ?? null) === levelInSight()) stepBackFor(planned.room);
     const { renamed } = planned;
     const names = renamed.size ? ` Names that were taken: ${[...renamed].map(([asked, given]) => `${asked} -> ${given}`).join(', ')}.` : '';
-    return { ok: true, text: `Done.${names}${unheard(binding, planned)}${await unseen(binding, planned.touched, planned.groups)}`, touched: planned.touched, changed: true, renamed };
+    const chopped = cut?.cut.map((id) => sayPieces(binding, id)).join('') ?? '';
+    return { ok: true, text: `Done.${names}${chopped}${unheard(binding, planned)}${await unseen(binding, planned.touched, planned.groups)}`, touched: planned.touched, changed: true, renamed };
 }
 
 /** What an agent is told of how things are: the patch, and the music on the timeline in the lines that write it. */
@@ -290,7 +318,7 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
             const wait = changedAt + HEARD_AFTER_MS - performance.now();
             if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
             const answer = said(await lookAtNode(binding, of));
-            return answer.ok ? { ...answer, touched: [of] } : answer;
+            return answer.ok ? { ...answer, text: `${answer.text}${sayPieces(binding, of)}`, touched: [of] } : answer;
         }
         case 'mix':
             return said(await lookAtMix(binding, of));

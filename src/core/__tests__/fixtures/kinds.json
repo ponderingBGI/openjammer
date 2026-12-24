@@ -3035,7 +3035,7 @@
   },
   {
     "id": "audio.slicer",
-    "dir": "core/kinds/audio.slicer",
+    "dir": "/home/user/wt-music/core/kinds/audio.slicer",
     "in": [
       {
         "name": "notes",
@@ -3056,6 +3056,24 @@
         "min": 1,
         "max": 64,
         "step": 1
+      },
+      {
+        "name": "hits",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "even",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "start",
