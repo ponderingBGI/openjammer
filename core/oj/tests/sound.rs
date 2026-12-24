@@ -308,6 +308,12 @@ fn an_edit_while_playing_leaves_no_gap_in_the_sound() {
     let (channels, heard) = wav(&capture);
     assert_eq!(channels, 2);
     assert!(heard.as_chunks::<2>().0.iter().all(|[l, r]| l == r));
+    // Nor is any of them a click: the sines go 0.04 from one sample to the
+    // next at most, and a wire taken away cut them off by up to 0.5.
+    let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+    let steps = left.windows(2).map(|w| (w[1] - w[0]).abs());
+    let furthest = steps.fold(0.0, f32::max);
+    assert!(furthest < 0.08, "a step of {furthest} while editing");
     // The last tenth of a second is the edited patch: 220 and 330 Hz, and
     // none of the 440 Hz it started with.
     let late: Vec<f32> = heard[heard.len() - 9600..]
@@ -2154,14 +2160,8 @@ fn a_node_routed_to_a_device_of_its_own_leaves_the_main_output_as_it_was() {
         "1",
         &[("OJ_ROUTES", &routes)],
     );
-    // A device is named as the engine listed it, after it listed it.
-    let (ok, said) = oj(&["tell", &patch, "audio route click null-44100"]);
-    assert!(
-        !ok && said.contains("is not an output the engine listed"),
-        "{said}"
-    );
-    let (ok, said) = oj(&["tell", &patch, "devices"]);
-    assert!(ok && said.contains("output \"null-44100\" "), "{said}");
+    // A device is named as the engine lists it, and nothing else is played
+    // on. Nobody has asked for the devices yet: the engine lists them itself.
     for wrong in ["/dev/snd/pcmC0D0p", "null-441", "hw:0,0", "../routes"] {
         let (ok, said) = oj(&["tell", &patch, &format!("audio route click {wrong}")]);
         assert!(

@@ -46,6 +46,7 @@
 
 use crate::sound::{self, Feed, Format, Sink, Stats};
 use crate::BLOCK;
+use oj_core::level::Seam;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -104,6 +105,8 @@ pub struct Lane {
     fix: f64,
     /// The level the last block ended on: muting is a ramp over a block.
     level: f32,
+    /// Where the patch before an edit goes over into the one after it.
+    seam: Seam,
     /// Frames of the device left out because they did not fit, and because
     /// the engine had been held up.
     dropped: u64,
@@ -147,6 +150,7 @@ impl Lane {
             drift: 0.0,
             fix: 0.0,
             level: 1.0,
+            seam: Seam::default(),
             dropped: 0,
             skipped: 0,
             quiet_at: None,
@@ -230,6 +234,8 @@ impl Lane {
             self.history.extend_from_slice(&[left * gain, right * gain]);
         }
         self.level = to;
+        let made = self.history.len() - 2 * frames;
+        (self.seam).pass(&mut self.history[made..], 2, self.rate as f32);
         self.resample();
         let made = self.stereo.len() / 2;
         self.laid.clear();
@@ -753,6 +759,12 @@ impl Sides {
                 let _ = side.feeds.push((side.opened, feed));
             }
         }
+    }
+
+    /// The next block comes from another engine ([`sound::Sound::swapped`]).
+    pub fn swapped(&mut self) {
+        let lanes = self.sides.iter_mut().filter_map(|side| side.lane.as_mut());
+        lanes.for_each(|lane| lane.seam.changed());
     }
 
     /// Hear the side devices' threads: lines to say to every client, and
