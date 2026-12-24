@@ -33,6 +33,7 @@ import { nameCard, nameTrack } from '../Nodes/naming';
 import { isAddonOn } from '../../core/addons';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { cardsTaking, endTakes } from './cardCommands';
 import { openAsk } from './openAsk';
 import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
 
@@ -126,7 +127,10 @@ export function songCommands(): Action[] {
         command('transport.next-bar', 'Next bar', () => goToBar(barNow() + 1), { aka: ['forward', 'skip ahead', 'go forward'] }),
         command('transport.previous-bar', 'Previous bar', () => goToBar(barNow() - 1), { aka: ['back a bar', 'go back a bar'] }),
         command('transport.record', 'Record', () => recordNow(), { aka: ['start recording'], enabled: () => !song().isRecording }),
-        command('transport.record-stop', 'Stop recording', () => recordNow(), { aka: ['record'], enabled: () => song().isRecording }),
+        command('transport.record-stop', 'Stop recording', () => {
+            endTakes();
+            if (song().isRecording) recordNow();
+        }, { aka: ['record', 'end the take'], enabled: () => song().isRecording || cardsTaking().length > 0 }),
         command('transport.silence', 'Stop all sound', silence, { aka: ['panic', 'silence', 'quiet', 'shut up', 'kill', 'all notes off', 'stop everything'] }),
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();

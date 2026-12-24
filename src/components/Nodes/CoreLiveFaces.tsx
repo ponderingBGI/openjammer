@@ -44,7 +44,8 @@ import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
 import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
-import { chooseInput, openInput, openInputFor } from '../../core/coreInput';
+import { chooseInput, openInput } from '../../core/coreInput';
+import { pressCard, RECORDER_KIND } from '../../core/takePress';
 import { hearYourself } from '../../core/hearYourself';
 import { InputString } from './drawn/InputString';
 import { MuteButton } from './MuteButton';
@@ -415,12 +416,8 @@ function RecorderPanel({ node }: { node: GraphNode }) {
     const press = async () => {
         if (!session) return;
         setSaid(null);
-        const port = recording ? 'stop' : 'start';
-        const shut = recording ? null : await openInputFor(session, node.id);
-        if (shut) setSaid(shut.why);
-        if (shut?.silent) return;
-        const answer = await session.fire(`${node.id}.${port}`);
-        if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
+        const { refused, shut } = await pressCard(session, recording ? 'Stop' : 'Record', RECORDER_KIND, node.id);
+        setSaid(refused.join('; ') || (shut?.why ?? null));
     };
     return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
