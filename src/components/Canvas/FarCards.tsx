@@ -13,6 +13,7 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { cardTint, useCardLane } from '../Arrangement/cardLanes';
 import { KindToy } from '../Nodes/drawn/KindToy';
+import { paintedAt } from './farness';
 import { namesWithRoom, type FarCard } from './farNames';
 import { drawnSizes } from './levelBounds';
 import './FarCards.css';
@@ -38,6 +39,7 @@ const Tile = memo(function Tile({ node, width, height, named, pointed }: { node:
 export function FarCards({ nodes }: { nodes: ReadonlyMap<string, GraphNode> }) {
     const step = useCanvasStore((state) => Math.floor(Math.log2(state.zoom) * FINE));
     const zoom = 2 ** (step / FINE);
+    const painted = useCanvasStore((state) => paintedAt(state.zoom));
     // A card keeps its size while it is a tile, so they are measured when one comes or goes, once it is there.
     const all = [...nodes.keys()].join(' ');
     const [sizes, setSizes] = useState<ReadonlyMap<string, { width: number; height: number; asDrawn: boolean }>>(new Map());
@@ -60,11 +62,11 @@ export function FarCards({ nodes }: { nodes: ReadonlyMap<string, GraphNode> }) {
     }, []);
 
     return (
-        <div className="far-cards" style={{ '--away': 1 / zoom } as React.CSSProperties} aria-hidden="true">
+        <div className="far-cards" style={{ transform: `scale(${1 / painted})` }} aria-hidden="true"><div style={{ transform: `scale(${painted})`, '--away': 1 / zoom } as React.CSSProperties}>
             {[...nodes.values()].map((node) => {
                 const size = sizes.get(node.id);
                 return size && !size.asDrawn && <Tile key={node.id} node={node} width={size.width} height={size.height} named={named.has(node.id)} pointed={pointed === node.id} />;
             })}
-        </div>
+        </div></div>
     );
 }

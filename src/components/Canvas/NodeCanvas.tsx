@@ -20,6 +20,7 @@ import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture'
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
 import { useGlide } from './glide';
+import { liveAmong } from '../../motion/live';
 import { nameCard } from '../Nodes/naming';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
@@ -35,6 +36,7 @@ import { bundleGeometry, getHintState, Hint, type CableBundleWire } from '@openj
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
+import { CableLayer } from './CableLayer';
 import { FarCards } from './FarCards';
 import { farness, isFar } from './farness';
 import { drawnSizes } from './levelBounds';
@@ -1484,6 +1486,7 @@ export function NodeCanvas() {
      *    keeps it true for cards that appear later.
      * ===================================================================== */
     const nodesLayerRef = useRef<HTMLDivElement>(null);
+    useEffect(() => liveAmong(nodes.size), [nodes.size]);
     /** The socket that currently holds each card's tab stop, by node id. */
     const rovingPort = useRef<Map<string, string>>(new Map());
 
@@ -1512,7 +1515,11 @@ export function NodeCanvas() {
             const wanted = chosen.get(nodeId);
             const stop = ports.find((el) => el.dataset.portId === wanted) ?? ports[0];
             chosen.set(nodeId, stop.dataset.portId as string);
-            for (const el of ports) el.tabIndex = el === stop ? 0 : -1;
+            for (const el of ports) {
+                const at = el === stop ? 0 : -1;
+                // Written only when it changes: this runs whenever anything in a card does.
+                if (el.getAttribute('tabindex') !== String(at)) el.tabIndex = at;
+            }
         }
         // Cards that went away must not keep a stale preference forever.
         for (const nodeId of Array.from(chosen.keys())) {
@@ -1704,16 +1711,14 @@ export function NodeCanvas() {
                     className="node-canvas-content"
                 >
                     {/* Connections Layer */}
-                    <div className="connections-layer">
-                        <svg onMouseMove={raiseNearest}>
-                            {renderCables()}
-                            {renderTempConnection()}
-                            {renderBundleInHand()}
-                            {renderReach()}
-                            {renderParted()}
-                            {loose && <LooseCable key={`${[...loose.ids].join()} ${loose.end.x} ${loose.end.y}`} start={loose.start} end={loose.end} kind={loose.kind} onGone={() => setLoose(null)} />}
-                        </svg>
-                    </div>
+                    <CableLayer onMouseMove={raiseNearest}>
+                        {renderCables()}
+                        {renderTempConnection()}
+                        {renderBundleInHand()}
+                        {renderReach()}
+                        {renderParted()}
+                        {loose && <LooseCable key={`${[...loose.ids].join()} ${loose.end.x} ${loose.end.y}`} start={loose.start} end={loose.end} kind={loose.kind} onGone={() => setLoose(null)} />}
+                    </CableLayer>
 
                     {/* Nodes Layer */}
                     <div className="nodes-layer" ref={nodesLayerRef} onKeyDown={handlePortKeyDown} onMouseDownCapture={pressSocket}>

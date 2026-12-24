@@ -14,7 +14,9 @@ import { coreParts } from '../../../core/coreParts';
 import type { Heard } from '../../../core/heard';
 import { carryKept } from '../../../core/keptDrag';
 import { BLOB_DRAG_TYPE } from '../../../core/nodeKeys';
-import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
+import { nextLive } from '../../../motion/live';
+import { prefersReducedMotion } from '../../../motion/spring';
+import { useCanvasStore } from '../../../store/canvasStore';
 import { useSocket } from '../sockets';
 import { BARS, lastOf, spanOf, stretchAt, wave, wordsOf, type Stretch } from './strip';
 import './HeardStrip.css';
@@ -55,6 +57,8 @@ function HeardStrip({ node, heard }: { node: string; heard: Heard }) {
     useEffect(() => setNow(performance.now()), [heard, heard.to]);
     const base = heard.frameAt(now) - LAG * heard.rate;
     const span = spanOf(heard);
+    /** Nothing in it to see move. */
+    const silent = !heard.inBars && heard.peak(base - 1.05 * span, heard.to) === 0;
     const x = (frame: number) => WIDTH + ((frame - base) / span) * WIDTH;
     const stretchFrom = (at: number) => stretchAt(heard, base - (1 - at) * span);
     const chosen = near && (keeping ?? ('at' in near ? stretchFrom(near.at) : lastOf(heard, near.bars)));
@@ -63,9 +67,15 @@ function HeardStrip({ node, heard }: { node: string; heard: Heard }) {
     useEffect(() => {
         const place = () => moving.current?.setAttribute('transform', `translate(${(((base + LAG * heard.rate - heard.frameAt(performance.now())) / span) * WIDTH).toFixed(2)} 0)`);
         place();
-        // With less motion it goes on at each answer, twice a second.
-        return prefersReducedMotion() ? undefined : everyFrame(() => { place(); return false; });
-    }, [heard, base, span]);
+        // With less motion it goes on at each answer, twice a second. A silent one looks the same wherever it is.
+        if (prefersReducedMotion() || silent) return undefined;
+        let stop = nextLive(function again() {
+            place();
+            // It moves by slowly: the next time is when it is half a pixel further.
+            stop = nextLive(again, (500 * span) / (heard.rate * WIDTH * useCanvasStore.getState().zoom));
+        });
+        return () => stop();
+    }, [heard, base, span, silent]);
 
     const keep = () => {
         const binding = useCoreRuntime.getState().binding;
@@ -85,7 +95,7 @@ function HeardStrip({ node, heard }: { node: string; heard: Heard }) {
         event.stopPropagation();
     };
     const column = (COLUMN / WIDTH) * span;
-    const path = wave(heard, base - 1.05 * span, heard.to, column, x, HEIGHT);
+    const path = silent ? `M0 ${HEIGHT / 2 - 0.5}H${2 * WIDTH}V${HEIGHT / 2 + 0.5}H0Z` : wave(heard, base - 1.05 * span, heard.to, column, x, HEIGHT);
     const what = shown?.bars ? `Keep the last ${shown.bars === 1 ? 'bar' : `${shown.bars} bars`} as a loop` : 'Keep the last phrase as a loop';
     return <div
         className={`heard${shown ? ' is-near' : ''}${keeping ? ' is-keeping' : ''}`}

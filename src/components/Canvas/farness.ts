@@ -10,3 +10,12 @@ export const farness = (zoom: number): number | undefined => STEPS.filter((step)
 
 /** So far that nothing on a card could be read or pressed: it is a tile with its picture and its name (`FarCards.tsx`). */
 export const isFar = (zoom: number): boolean => zoom < STEPS[3]!;
+
+/**
+ * How large the cables and the tiles are painted at this zoom, in halves of a doubling: never
+ * smaller than they are seen. Each lie in one drawing as large as the patch, and WebKit paints
+ * what lies in a zoomed layer at its full size: seen from afar, up to a hundred times as
+ * many pixels as there are on the screen, whenever one of them moved. In steps, so that
+ * a zoom has them painted anew now and then and not with every frame.
+ */
+export const paintedAt = (zoom: number): number => 2 ** (Math.ceil(Math.log2(zoom) * 2 - 1e-6) / 2);

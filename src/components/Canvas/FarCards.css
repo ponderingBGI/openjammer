@@ -14,7 +14,8 @@
     cursor: pointer;
 }
 
-.far-cards { --px: calc(1px * var(--away)); position: absolute; inset: 0; pointer-events: none; }
+.far-cards, .far-cards > div { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
+.far-cards > div { --px: calc(1px * var(--away)); }
 
 .far-card {
     position: absolute;
