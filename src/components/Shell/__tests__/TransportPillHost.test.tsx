@@ -1,4 +1,4 @@
-import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getHintState, resetHints } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../../engine/types';
@@ -113,10 +113,7 @@ describe('TransportPillHost', () => {
             const at = performance.now();
             act(() => useInk.setState({ looked: {}, phrases: [{ id: 1, node: 'keys', on: 'synth', startTick: 0, startedAt: at - 2000, ticksPerMs: 1.92, along: false, notes: [0, 1, 2, 3].map((beat) => ({ pitch: 36, vel: 100, tick: beat * 960, durTick: 100 })) }] }));
             const button = screen.getByRole('button', { name: 'Loop' });
-            // The tempo comes from when it is pressed: right on the beat, however slow this computer is.
-            const press = createEvent.click(button);
-            Object.defineProperty(press, 'timeStamp', { value: at });
-            fireEvent(button, press);
+            fireEvent.click(button);
             const { arrangement, loopEnabled } = useArrangementStore.getState();
             expect(arrangement!.locations).toMatchObject([{ kind: 'loop', startTick: 0, endTick: 3840 }]);
             expect(arrangement!.tempoBpm).toBe(120);
