@@ -1533,6 +1533,19 @@ fn a_loop_plays_on_in_time_with_the_song_after_its_engine_was_killed() {
     let after = apart().unwrap();
     let off = (after - before + 0.75).rem_euclid(1.5) - 0.75;
     assert!(off.abs() < 0.03, "{before} before, {after} after");
+    // Stopped just before a crash, with the song standing somewhere, it
+    // stays stopped. More than five seconds on, the next would play on.
+    std::thread::sleep(Duration::from_millis(5_200));
+    say("transport pause");
+    say("fire loop.play");
+    until("it does not play alone", &|| apart().is_some());
+    std::thread::sleep(Duration::from_millis(1_100));
+    say("fire loop.stop");
+    std::thread::sleep(Duration::from_millis(200));
+    drop(serving);
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(apart(), None);
     serving.stop(&patch);
     // Opened as usual, it stands until someone plays it.
     let serving = Serving::start(&patch, &["--device", "null"]);

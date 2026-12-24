@@ -327,7 +327,10 @@ fn acts_of(step: &Step, io: &Io<'_>, out: &mut [(u32, Act); ACTS]) -> usize {
                 IN_PLAY => Act::Play,
                 IN_STOP => Act::Stop,
                 IN_SEEK => Act::Seek(carried.max(0.0)),
-                _ => Act::Resume(carried.max(0.0)),
+                _ => {
+                    let gone = (f32::from_bits(event.data[1]) as f64).max(0.0);
+                    Act::Resume((carried - gone).max(0.0), gone)
+                }
             };
             // Behind all that are on its frame or before it.
             let at = out[..count].partition_point(|(frame, _)| *frame <= event.frame);

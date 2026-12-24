@@ -455,3 +455,50 @@ fn after_a_crash_it_plays_on_where_it_would_be() {
     rig.seconds(2.0);
     assert!(!rig.waiting());
 }
+
+#[test]
+fn after_a_crash_a_song_at_another_tempo_is_where_it_would_be() {
+    let song = noise(RATE as usize * 20);
+    // 100 BPM with a transport at 128: three seconds are 6.4 of its beats,
+    // and as many of the song's. It was on beat 5 at the transport's 21.
+    let mut rig = Rig::new(128.0, "");
+    rig.ask(Command::Seek(21.0 + 6.4));
+    rig.ask(Command::Play);
+    rig.resume(5.0 * 0.6, 3.0);
+    rig.run(9_600);
+    let head = Head {
+        rate: RATE,
+        channels: 2,
+        frames: RATE as u64 * 20,
+    };
+    rig.players().begin(SONG, head);
+    for part in parts(&song, 2) {
+        rig.players().part(&SONG, part);
+    }
+    // Its beats are not known yet: it would be heard at the wrong tempo.
+    rig.run(4_800);
+    assert!(rig.waiting() && !rig.playing());
+    rig.players().end(&SONG, grid(100.0, 0.0), Vec::new());
+    rig.run(48_000);
+    let beats = 21.0 + 6.4 + rig.frame() as f64 * 128.0 / 60.0 / RATE as f64;
+    let apart = beats - rig.position() as f64 / 0.6;
+    assert!((apart - 16.0).abs() < 0.001, "{apart}");
+    // Alone and faster, by its speed.
+    let mut rig = Rig::new(120.0, "speed=1.5");
+    rig.resume(3.0, 2.0);
+    rig.run(24_000);
+    rig.song(SONG, RATE, 2, &song, grid(120.0, 0.0));
+    rig.run(24_000);
+    let want = 3.0 + 1.5 * 3.0;
+    assert!((rig.position() - want).abs() < 0.001, "{}", rig.position());
+    // Put elsewhere meanwhile, it goes on from there.
+    let mut rig = Rig::new(120.0, "");
+    rig.resume(3.0, 2.0);
+    rig.run(1_024);
+    rig.fire("seek", 11.0);
+    rig.run(1_024);
+    rig.song(SONG, RATE, 2, &song, grid(120.0, 0.0));
+    rig.run(1_024);
+    assert!(rig.playing());
+    assert!((rig.position() - 11.0).abs() < 0.1, "{}", rig.position());
+}

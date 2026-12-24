@@ -468,6 +468,7 @@ impl State {
             self.waiting = (core::mem::take(&mut self.pausing) == 0) as u32;
         }
         (self.rolling, self.beaten, self.apart, self.away) = (0, 0, 0, 1);
+        self.coming = 0;
         self.heard() != before
     }
 

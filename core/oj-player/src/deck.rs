@@ -33,8 +33,9 @@ pub(crate) enum Act {
     Stop,
     /// Go to this place, in seconds.
     Seek(f64),
-    /// Play on from this place, in seconds, as soon as it is read.
-    Resume(f64),
+    /// Play on as soon as it is read: it was at this place so many seconds
+    /// ago.
+    Resume(f64, f64),
     /// The transport begins the bar of this number.
     Bar(f64),
 }
@@ -139,6 +140,16 @@ impl Clock {
         self.bar += beats;
         self.phrase += beats;
     }
+}
+
+/// A song that is to play on once it is read.
+#[derive(Debug, Clone, Copy)]
+struct Back {
+    /// Where it was, and how long ago, in seconds.
+    place: f64,
+    gone: f64,
+    /// How long it still waits, in seconds.
+    left: f64,
 }
 
 /// How a voice follows the transport.
@@ -329,9 +340,8 @@ pub(crate) struct Deck {
     waits: bool,
     /// Where it was put while it stood, in seconds; else it stands at its cue.
     place: Option<f64>,
-    /// It is to play on: where it would be by now, and how long it still
-    /// waits for its song, in seconds.
-    back: Option<(f64, f64)>,
+    /// It is to play on, and waits for its song.
+    back: Option<Back>,
     clock: Clock,
     level: Option<f32>,
     /// The song it names cannot be played.
@@ -392,9 +402,10 @@ impl Deck {
             }
             Act::Stop => self.halt(),
             Act::Bar(number) => self.clock.bar(number),
-            Act::Resume(seconds) => {
+            Act::Resume(place, gone) => {
                 self.waits = !self.failed;
-                self.back = self.waits.then_some((seconds, COMING));
+                let left = COMING;
+                self.back = self.waits.then_some(Back { place, gone, left });
             }
             Act::Seek(seconds) => {
                 let song = self.named.and_then(|key| turn.songs.get(&key));
@@ -404,7 +415,10 @@ impl Deck {
                         (voice.follow, voice.looped) = (None, None);
                         voice.beat = i64::MIN;
                     }
-                    _ => self.place = Some(seconds),
+                    _ => match &mut self.back {
+                        Some(back) => (back.place, back.gone) = (seconds, 0.0),
+                        None => self.place = Some(seconds),
+                    },
                 }
             }
         }
@@ -476,14 +490,18 @@ impl Deck {
         place.map_or(found, |seconds| seconds * song.rate())
     }
 
+    /// Whether it is to be in time and its beats are not known yet.
+    fn unknown(&self, settings: &Settings, song: &Song) -> bool {
+        let asks = settings.bpm.is_none() || settings.first.is_none();
+        settings.follow && self.clock.on && asks && !song.whole()
+    }
+
     /// When the start that waits is due.
     fn due(&self, turn: &Turn<'_>, song: &Song, beats: &Beats) -> Due {
         let (settings, clock) = (&turn.settings, &self.clock);
-        // A song that is to be in time waits until its beats are known.
-        let asks = settings.bpm.is_none() || settings.first.is_none();
         let timed = settings.follow && clock.on;
         let from = self.from(settings, song, beats).max(0.0) as usize;
-        if !song.whole() && (timed && asks || from >= song.frames()) {
+        if self.unknown(settings, song) || !song.whole() && from >= song.frames() {
             return Due::Not;
         }
         if !clock.on {
@@ -507,14 +525,25 @@ impl Deck {
         }
     }
 
-    /// Play on where it would be by now, once the song is read that far. On
-    /// the transport's beats it is brought by [`Deck::steer`], as soon as its
-    /// own are known: it was on them, so it is nearest to where it was.
-    fn come_back(&mut self, turn: &Turn<'_>, key: Key, song: &Song) {
-        let Some((seconds, _)) = self.back else {
+    /// Play on where it would be by now, once the song is read that far. It
+    /// went on at the pace it has now, and [`Deck::steer`] brings it onto the
+    /// beat of the transport's that it is nearest to.
+    fn come_back(&mut self, turn: &Turn<'_>, key: Key, song: &Song, beats: &Beats) {
+        let Some(Back { place, gone, .. }) = self.back else {
             return;
         };
-        let (mut at, end) = (seconds * song.rate(), song.frames() as f64);
+        if self.unknown(&turn.settings, song) {
+            return;
+        }
+        let pace = match turn.settings.follow && self.clock.on && beats.long > 0.0 {
+            true => {
+                let long = beats.long / self.double(turn, beats, None);
+                self.clock.per * long * turn.rate
+            }
+            false => turn.settings.speed * song.rate(),
+        };
+        let mut at = place * song.rate() + gone * pace;
+        let end = song.frames() as f64;
         if at >= end {
             if !song.whole() {
                 return;
@@ -530,17 +559,12 @@ impl Deck {
 
     /// The song plays on without anybody hearing it, for so many frames.
     fn miss(&mut self, frames: usize, turn: &Turn<'_>) {
-        let Some((seconds, left)) = &mut self.back else {
+        let Some(back) = &mut self.back else {
             return;
         };
         let gone = frames as f64 / turn.rate;
-        *left -= gone;
-        *seconds += gone
-            * match turn.settings.follow {
-                true => 1.0,
-                false => turn.settings.speed,
-            };
-        if *left <= 0.0 {
+        (back.gone, back.left) = (back.gone + gone, back.left - gone);
+        if back.left <= 0.0 {
             self.halt();
         }
     }
@@ -778,14 +802,16 @@ impl Deck {
         while done < out.len() {
             let mut run = out.len() - done;
             if let (true, Some(key)) = (self.waits, self.named) {
-                if let (Some(song), true) = (turn.songs.get(&key), self.back.is_some()) {
-                    self.come_back(turn, key, song);
-                } else if let Some(song) = turn.songs.get(&key) {
+                if let Some(song) = turn.songs.get(&key) {
                     let beats = Deck::beats(&turn.settings, song);
-                    match self.due(turn, song, &beats) {
-                        Due::Now(late) => self.start(turn, key, song, &beats, late),
-                        Due::In(frames) => run = run.min(frames.max(1)),
-                        Due::Not => {}
+                    if self.back.is_some() {
+                        self.come_back(turn, key, song, &beats);
+                    } else {
+                        match self.due(turn, song, &beats) {
+                            Due::Now(late) => self.start(turn, key, song, &beats, late),
+                            Due::In(frames) => run = run.min(frames.max(1)),
+                            Due::Not => {}
+                        }
                     }
                 }
             }
@@ -875,7 +901,7 @@ impl Deck {
             position: 0.0,
             length: 0.0,
             bpm: 0.0,
-            resume: self.back.map_or(-1.0, |(seconds, _)| seconds),
+            resume: self.back.map_or(-1.0, |back| back.place + back.gone),
         };
         if let Some(song) = song {
             let beats = Deck::beats(settings, song);

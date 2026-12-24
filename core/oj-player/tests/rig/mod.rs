@@ -158,6 +158,16 @@ impl Rig {
         assert!(self.engine.fire(node, self.inputs[input], value));
     }
 
+    /// Tell it to play on: it was `at` seconds along, `gone` seconds ago.
+    pub fn resume(&mut self, at: f32, gone: f32) {
+        let event = oj_core::Event {
+            frame: 0,
+            data: [(at + gone).to_bits(), gone.to_bits(), 0],
+        };
+        let node = self.step(OUTS).node;
+        assert!(self.engine.give_event(node, self.inputs["resume"], event));
+    }
+
     pub fn value(&self, out: usize) -> f32 {
         self.engine.value(self.step(OUTS).outs[out]).unwrap()
     }

@@ -18,6 +18,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How often it is written while something plays.
 const EVERY: Duration = Duration::from_secs(1);
+/// How often it is looked at what plays, so that a node that was stopped is
+/// not gone on with.
+const LOOK: Duration = Duration::from_millis(50);
 /// An engine that comes this long after the last plays on. After longer
 /// nobody plays along any more, and all stands where it was.
 const PLAYS_ON: Duration = Duration::from_secs(15);
@@ -75,13 +78,16 @@ fn along(player: &Player, kinds: &Kinds) -> Vec<(String, usize, f32)> {
 pub struct LeftOff {
     /// When this engine played on, on the clock on the wall; 0 when it did not.
     went_on: u64,
+    looked: Option<Instant>,
     last: Option<Instant>,
     there: bool,
+    /// The nodes that played something when it was written last.
+    played: Vec<String>,
 }
 
 impl LeftOff {
-    /// Write where everything is, when a transport `moved` or a second went
-    /// by.
+    /// Write where everything is, when a transport `moved`, a node began or
+    /// ended to play or a second went by.
     pub fn keep(
         &mut self,
         patch: &Path,
@@ -90,19 +96,24 @@ impl LeftOff {
         journal: &mut Journal,
         moved: bool,
     ) {
-        if !moved && self.last.is_some_and(|last| last.elapsed() < EVERY) {
+        let within = |last: Option<Instant>, time| last.is_some_and(|l| l.elapsed() < time);
+        if !moved && within(self.looked, LOOK) {
             return;
         }
-        self.last = Some(Instant::now());
+        self.looked = Some(Instant::now());
+        let mut along = along(player, kinds);
+        along.retain(|(_, _, seconds)| (0.0..=MOST_ALONG).contains(seconds));
+        let played = along.iter().map(|(node, _, _)| node);
+        let moved = moved || !played.clone().eq(&self.played);
+        if !moved && within(self.last, EVERY) {
+            return;
+        }
+        self.played = played.cloned().collect();
+        self.last = self.looked;
         let mut left: Vec<(String, Was)> = (player.sandbox.transports.nodes())
             .filter_map(|(node, transport)| Some((node.clone(), Was::Transport(transport.left()?))))
             .collect();
-        let along = along(player, kinds).into_iter();
-        left.extend(
-            along
-                .filter(|(_, _, seconds)| *seconds >= 0.0)
-                .map(|(node, _, seconds)| (node, Was::Along(seconds))),
-        );
+        left.extend((along.into_iter()).map(|(node, _, seconds)| (node, Was::Along(seconds))));
         if left.is_empty() {
             return self.ended(patch, journal);
         }
@@ -198,9 +209,10 @@ pub fn go_on(patch: &Path, player: &mut Player, kinds: &Kinds) -> LeftOff {
                 asked.is_ok() && left.playing && after.is_some()
             }
             (Was::Along(seconds), Some(after)) => {
+                let after = after as f32;
                 let trigger = Event {
                     frame: 0,
-                    data: [(seconds + after as f32).to_bits(), 0, 0],
+                    data: [(seconds + after).to_bits(), after.to_bits(), 0],
                 };
                 let found = resumes.iter().find(|(id, _, _)| id == node);
                 found.is_some_and(|(_, input, _)| player.give_event(node, *input, trigger))
