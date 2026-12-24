@@ -152,13 +152,14 @@ impl Stage {
             return false;
         };
         self.player.sandbox.plugins.until = until;
+        self.player.sandbox.plugins.waited = Duration::ZERO;
         self.take_midi();
         self.block(frames);
         let sandbox = &mut self.player.sandbox;
         if let Some(sound) = &mut self.sound {
             let others = self.sides.on_main(&sandbox.buses);
             sound.push_all(&sandbox.output, sandbox.channels, frames, others);
-            sound.give();
+            sound.give(sandbox.plugins.waited);
             // The nodes routed to a device of their own, after the main
             // output, so that it has its block first.
             let muted = sound.muted();

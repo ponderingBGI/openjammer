@@ -66,9 +66,9 @@ pub(crate) trait Lines: Send {
     }
 }
 
-/// The periods a card's buffer can hold at least, so that a longer latency is
-/// a turn more in it, and the card plays on.
-const PERIODS: usize = 8;
+/// The turns a card's buffer can hold at least, so that a longer latency is a
+/// turn more in it, and the card plays on.
+const TURNS: usize = 8;
 
 type Opens = Box<dyn Fn(&Plan) -> Result<Box<dyn Lines>, String> + Send>;
 
@@ -85,7 +85,12 @@ fn sizes(rate: u32, latency_ms: f32, (least, most): (usize, usize)) -> (usize, u
         true => BLOCK / 2,
         false => BLOCK,
     };
-    let period = turn.clamp(least.max(1), most.max(1));
+    // The kernel lets no core of the computer sleep so deeply that waking it
+    // takes three quarters of a period of any open card. A core that sleeps
+    // as deeply as it can needs 0.35 ms to wake (a Ryzen 6800H), which is half
+    // a turn: so the card counts by thirds of a millisecond, whatever a turn is.
+    let period = if rate <= 48_000 { 16 } else { 32 };
+    let period = period.clamp(least.max(1), most.max(1));
     let turns = (latency / turn as f64).round() as usize;
     // Past a whole period of the card there is always a turn to spare.
     let ahead = (turns * turn).max((period + turn).next_multiple_of(turn));
@@ -226,11 +231,42 @@ struct Slow {
     /// How long it waited before this turn, and since when it makes it.
     waits: Duration,
     since: Option<Instant>,
+    /// The turn that is made now, and the one that came closest to running
+    /// the card dry, or ran it dry by the most.
+    now: Turn,
+    closest: Option<Turn>,
+}
+
+/// What one turn took, in seconds.
+#[derive(Clone, Copy, Default)]
+struct Turn {
+    /// What was left of it when the card had it; before that, what was left
+    /// when it began.
+    spare: f64,
+    woke: f64,
+    /// How long it waited for plugins, and worked itself.
+    plugins: f64,
+    own: f64,
+    /// How often it waited for its memory, and was put aside for something
+    /// else to run ([`oj_wire::held_up`]).
+    held_up: [i64; 2],
 }
 
 impl Slow {
     fn stopped(&mut self, waited: bool, making: bool) {
         self.stops[if making { 2 } else { usize::from(waited) }] += 1;
+    }
+
+    /// The turn is made, and took so long, `waited` of it for plugins.
+    fn took(&mut self, all: f64, waited: f64) {
+        let turn = &mut self.now;
+        turn.spare -= all;
+        (turn.plugins, turn.own) = (waited, all - waited);
+        let now = oj_wire::held_up();
+        turn.held_up = [0, 1].map(|n| now[n] - turn.held_up[n]);
+        if self.closest.is_none_or(|was| turn.spare < was.spare) {
+            self.closest = Some(*turn);
+        }
     }
 }
 
@@ -437,8 +473,13 @@ impl Sink for Direct {
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         let slow = &self.slow;
         let [woke, waited, made] = slow.stops;
+        let closest = slow.closest.unwrap_or_default();
+        let [spare, late, plugins, own] =
+            [closest.spare, closest.woke, closest.plugins, closest.own].map(|s| s * 1000.0);
+        let [memory, aside] = closest.held_up;
         format!(
-            " woke_ms={:.2} waited_ms={:.2} made_ms={:.2} late_by=woke:{woke},waited:{waited},made:{made}",
+            " woke_ms={:.2} waited_ms={:.2} made_ms={:.2} late_by=woke:{woke},waited:{waited},made:{made} \
+             closest=spare:{spare:.2},woke:{late:.2},plugins:{plugins:.2},own:{own:.2},memory:{memory},aside:{aside}",
             ms(slow.woke),
             ms(slow.waited),
             ms(slow.made),
@@ -486,7 +527,14 @@ impl ByHand for Direct {
                 let late = Duration::from_secs_f64((room - self.plan.turn) as f64 / rate);
                 let slow = &mut self.slow;
                 slow.waited = slow.waited.max(slow.waits);
-                slow.woke = slow.woke.max(late.saturating_sub(slow.waits));
+                let woke = late.saturating_sub(slow.waits);
+                slow.woke = slow.woke.max(woke);
+                slow.now = Turn {
+                    spare: left,
+                    woke: woke.as_secs_f64(),
+                    held_up: oj_wire::held_up(),
+                    ..Turn::default()
+                };
                 let now = Instant::now();
                 slow.since = Some(now);
                 self.rest.until = now + Duration::from_secs_f64(self.rest.waits(left));
@@ -518,7 +566,7 @@ impl ByHand for Direct {
         }
     }
 
-    fn give(&mut self) {
+    fn give(&mut self, waited: Duration) {
         let (Some(lines), Some(feed)) = (&mut self.lines, &mut self.feed) else {
             return;
         };
@@ -528,6 +576,10 @@ impl ByHand for Direct {
         let over = self.rest.until.elapsed().as_secs_f64();
         let ahead = self.plan.ahead as f64 / f64::from(self.plan.rate);
         self.rest.took(over, ahead);
+        if let Some(since) = self.slow.since {
+            let all = since.elapsed().as_secs_f64();
+            self.slow.took(all, waited.as_secs_f64());
+        }
         match given {
             Ok(()) => {
                 (self.given, self.tries) = (Instant::now(), 0);
@@ -621,7 +673,7 @@ fn usb_outputs(said: &str) -> Option<u16> {
 /// one lays the samples out as the card wants them and changes nothing else.
 #[cfg(all(feature = "cpal", target_os = "linux"))]
 pub(crate) mod alsa_card {
-    use super::{sizes, Direct, Fault, Lines, Plan, PERIODS};
+    use super::{sizes, Direct, Fault, Lines, Plan, TURNS};
     use crate::sound::{Bell, Sink};
     use alsa::pcm::{Access, Format, Frames, HwParams, PCM};
     use alsa::poll::{pollfd, Descriptors, Flags};
@@ -802,7 +854,7 @@ pub(crate) mod alsa_card {
             period,
             turn,
             ahead,
-            buffer: ahead.max(PERIODS * period),
+            buffer: ahead.max(TURNS * turn),
         };
         let id = id.to_string();
         let opens = Box::new(move |plan: &Plan| {
@@ -1333,7 +1385,7 @@ mod tests {
             period,
             turn,
             ahead,
-            buffer: ahead.max(PERIODS * period),
+            buffer: ahead.max(TURNS * turn),
         };
         let given = clock.clone();
         let opens = Box::new(move |plan: &Plan| {
@@ -1353,7 +1405,7 @@ mod tests {
                 heard.samples = vec![0.0; frames];
             }
             sound.push(&heard.samples, 1, frames);
-            sound.give();
+            sound.give(Duration::ZERO);
             turns += 1;
         }
         turns

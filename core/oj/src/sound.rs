@@ -446,8 +446,9 @@ pub trait ByHand {
     fn ready(&mut self) -> Option<Instant>;
     /// The turn it heard.
     fn take(&mut self, block: &mut crate::input::Block);
-    /// Play the turn that is on the ring.
-    fn give(&mut self);
+    /// Play the turn that is on the ring, `waited` of which went by waiting
+    /// for plugins.
+    fn give(&mut self, waited: Duration);
     /// How long the thread waited for its turn at the engine before this
     /// one: a request was being answered.
     fn waited(&mut self, waited: Duration);
@@ -1175,7 +1176,7 @@ impl Sound {
                 match card.ready() {
                     Some(_) => {
                         card.take(&mut crate::input::Block::default());
-                        card.give();
+                        card.give(Duration::ZERO);
                     }
                     None => std::thread::sleep(Duration::from_micros(100)),
                 }
@@ -1313,11 +1314,12 @@ impl Sound {
         card.map(|card| card.take(block)).is_some()
     }
 
-    /// Play the turn just put on the ring, on a card with no callback.
-    pub fn give(&mut self) {
+    /// Play the turn just put on the ring, on a card with no callback. It
+    /// `waited` so long for plugins.
+    pub fn give(&mut self, waited: Duration) {
         if self.by_hand && !self.waiting() {
             if let Some(card) = self.sink.by_hand() {
-                card.give();
+                card.give(waited);
             }
         }
     }
