@@ -39,6 +39,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.filter': { extraHeight: 160, width: 258 },
     'audio.compressor': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.duck': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.master': { extraHeight: PICTURE_HEIGHT, width: 258 },
 };
 
 /** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */
@@ -178,6 +179,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
     'audio.gain': new Set(['glide']),
+    'audio.master': new Set(['compare']),
     'audio.filter': new Set(['mode']),
     'audio.looper': new Set(['wet', 'dry']),
     'note.steps': new Set(['step', 'velocity', 'beats', 'swing']),
@@ -203,6 +205,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'note.steps': new Set(['length']),
     'audio.compressor': new Set(['threshold', 'ratio', 'attack', 'release']),
     'audio.duck': new Set(['depth', 'release', 'level']),
+    'audio.master': new Set(['gain', 'ceiling']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
 };
 

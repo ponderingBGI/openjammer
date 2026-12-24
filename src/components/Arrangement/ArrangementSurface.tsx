@@ -14,6 +14,8 @@ import { GridLayer } from './GridLayer';
 import { useSoundDrop } from './useSoundDrop';
 import { SoundGhosts } from './SoundGhosts';
 import { TrackLaneView } from './TrackLaneView';
+import { MasterButton, MasterLane } from './MasterLane';
+import { useMaster } from './useMaster';
 import { PlayheadLayer } from './PlayheadLayer';
 import { useTimelineView } from './useTimelineView';
 import { useTimelineRing } from './useTimelineRing';
@@ -127,6 +129,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const dragActive = useEditingContextStore((state) => state.dragActive);
     const activeClipDragIds = useEditingContextStore((state) => state.activeClipDragIds);
     const snapIndicatorTick = useEditingContextStore((state) => state.snapIndicatorTick);
+    const master = useMaster();
     const tb = timebase(arrangement);
     const lengthTicks = arrangementLengthTicks(arrangement);
     const sections = (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch');
@@ -457,6 +460,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         onZoom={zoomBy} onFit={fitAll} onUnrolled={onUnrolled} onOpening={setOpening}
                         corner={<>
                             <HandMarks />
+                            {hasClips && <MasterButton />}
                             {hasClips && <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}><IconDownload size={15} /></button></Hint>}
                         </>}
                     />
@@ -495,6 +499,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                     <DragGhostLayer bounds={{ left: headerWidth, top: ruler, right: headerWidth + field, bottom: ruler + fieldHeight }} />
                 </div>
             </div>
+            {master !== undefined && <MasterLane master={master} pxPerTick={viewport.pxPerTick} scrollLeft={view.left} scrollRef={scrollRef} width={field} headerWidth={headerWidth} ppq={tb.ppq} />}
             {song && <SongStrip
                 arrangement={arrangement} lengthTicks={lengthTicks} field={field} left={headerWidth} view={viewport} goTo={glideTo} showNow={showNow}
                 shown={hasClips && (viewport.leftTick > 0.5 || (lengthTicks - viewport.leftTick) * viewport.pxPerTick > field + 1)}

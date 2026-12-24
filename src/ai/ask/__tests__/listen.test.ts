@@ -59,6 +59,21 @@ describe('whether the letters of the computer play', () => {
     });
 });
 
+describe('what a node says', () => {
+    it('is each number it gives, and a looper is not called sounding for what it hears', async () => {
+        const looped = docFromLines(['node loop audio.looper', 'node out audio.out', 'wire loop.audio -> out.audio']);
+        const says: Record<string, string> = { state: '5', layers: '2', level: '0.4' };
+        const values = new Map([...Object.entries(says).map(([name, value]) => [`loop.${name}`, value] as const), ['out.peak_left', '0'], ['out.peak_right', '0']]);
+        const at = {
+            model: () => ({ kinds, patch: looped, layout: docFromLines([]) }),
+            session: { patch: looped, insides: new Map(), watched: new Set(values.keys()), values, request: async () => ({ ok: false, lines: [], reasons: ['no such output'] }) },
+        } as unknown as CoreGraphBinding;
+        const { summary, data } = await lookAtNode(at, 'loop');
+        expect((data as { reads: unknown }).reads).toEqual(says);
+        expect(summary).toContain('silent');
+    });
+});
+
 describe('whether a picture is seen', () => {
     const screen = docFromLines(['node fill picture.fill', 'node screen picture.out', 'node bare picture.out', 'wire fill.picture -> screen.picture']);
     const answering = (answer: { ok: boolean; lines: Array<{ head: string; rest: string }>; reasons: string[] }) =>

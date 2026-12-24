@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { newFromExample } from './helpers/newFromExample';
 import { loudness, settleField, showArrangement } from './journeys/coreSupport';
 
 /**
@@ -8,7 +9,7 @@ import { loudness, settleField, showArrangement } from './journeys/coreSupport';
  */
 
 interface Track { id: string; name?: string; into?: string; gainDb?: number; clips: unknown[] }
-type Bridge = { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean }>; snapshot(): { tracks: Track[] }; graphSnapshot(): { connections: { sourceNodeId: string; targetNodeId: string }[] } } };
+type Bridge = { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean; text: string }>; snapshot(): { tracks: Track[] }; graphSnapshot(): { connections: { sourceNodeId: string; targetNodeId: string }[] } } };
 /** The cables of sound the canvas shows, each from card to card and none inside one: the keyboard goes along with the lane that is chosen. */
 const cables = (page: Page) => page.evaluate(() => (window as unknown as Bridge).__openjammerE2E.graphSnapshot().connections.map(({ sourceNodeId, targetNodeId }) => `${sourceNodeId} > ${targetNodeId}`).filter((cable) => !cable.startsWith('keys ') && !cable.includes('/')).sort());
 
@@ -167,4 +168,25 @@ test('an effect added to a group is on all in it, before its level, and stays wi
     await page.waitForTimeout(500);
     expect(await cables(page)).toEqual(wet);
     expect(await loudness(page)).toBeGreaterThan(0.005);
+});
+
+test('tracks with effects of their own sound as before in a group, and undo gives the same cables', async ({ page }) => {
+    await newFromExample(page, 'Lofi');
+    await expect(page.locator('[data-canvas-node-root="breath"]')).toBeVisible({ timeout: 30_000 });
+    await expect(heads(page)).toHaveCount(3);
+    const wires = () => page.evaluate(() => (window as unknown as Bridge).__openjammerE2E.agentTool('look', { what: 'patch' }).then(({ text }) => text.split('\n').filter((line) => / -> (warm|room|out)\./.test(line)).sort()));
+    const before = await wires();
+    expect(before).toHaveLength(6);
+    await lanesStill(page);
+    await head(page, 'Piano').click({ position: { x: 90, y: 14 } });
+    await head(page, 'Bass').click({ position: { x: 90, y: 14 }, modifiers: ['Shift'] });
+    await page.keyboard.press('ControlOrMeta+g');
+    await expect(heads(page)).toHaveCount(4);
+    // The piano alone goes through its filter and its room.
+    await page.waitForTimeout(300);
+    expect(await wires()).toEqual(before);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(heads(page)).toHaveCount(3);
+    await page.waitForTimeout(300);
+    expect(await wires()).toEqual(before);
 });
