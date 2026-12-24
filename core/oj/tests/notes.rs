@@ -901,6 +901,16 @@ fn pads_play_the_drums_while_the_keys_play_the_synth() {
     assert!(!patch.falls_silent(), "a key is");
     patch.put(keys.clone(), Play::Release);
     assert!(patch.falls_silent());
+    // A pad struck again while it is down stays on what it plays, whatever was
+    // wired since: neither holds a note that nothing ends.
+    patch.edit(&one);
+    patch.put(keys.clone(), Play::On(9, 38, 1.0));
+    patch.run(1);
+    patch.edit(&split);
+    patch.put(keys.clone(), Play::On(9, 38, 1.0));
+    patch.run(1);
+    patch.put(keys.clone(), Play::Off(9, 38));
+    assert!(patch.falls_silent(), "no note hangs on the synth");
     // The kit goes with a pad down: the next one plays the synth again.
     patch.put(keys.clone(), Play::On(9, 38, 1.0));
     patch.run(1);

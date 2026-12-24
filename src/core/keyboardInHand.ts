@@ -82,7 +82,7 @@ export function handLines(model: CoreModel, player: string, instrument: string, 
     const { on, ends } = notesReach(wiresOut(model.patch), head);
     const left = new Set([head, ...on, ...ends]);
     if (!mine.length || left.has(instrument)) return [];
-    const gone = [...model.patch.wires].flatMap(([to, from]) => (splitRef(from)[0] === player && left.has(splitRef(to)[0]) ? [`unwire ${to}`] : []));
+    const gone = [...model.patch.wires].flatMap(([to, from]) => (splitRef(from)[0] === player && splitRef(from)[1] !== PADS && left.has(splitRef(to)[0]) ? [`unwire ${to}`] : []));
     // The keys go on from the drums; the pads stay on them.
     const drums = PLAYED_BY_HAND.has(kindOf(model, only([...ends]) ?? head)?.id ?? '') && freePads(model, player);
     const stay = drums ? [...model.patch.wires].flatMap(([to, from]) => (from === `${player}.notes` && left.has(splitRef(to)[0]) ? [`wire ${player}.${PADS} -> ${to}`] : [])) : [];

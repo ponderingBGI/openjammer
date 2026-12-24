@@ -274,7 +274,10 @@ describe('a drum kit beside a controller with pads', () => {
 
 describe('a pad with a job of its own', () => {
     it('is one whose output is wired, in either bank', () => {
-        const patch = docFromLines(['node m midi.in map="p1=n36|44@10 p2=n37@10"', 'node on ctl.scale', 'wire m.p1 -> on.value']);
-        expect([36, 44, 37, 38].map((key) => padHasJob({ patch }, 'm', key))).toEqual([true, true, false, false]);
+        const graph = {
+            nodes: new Map([['m', { data: { map: 'p1=n36|44@10 p2=n37@10' } }]]),
+            connections: new Map([['w', { sourceNodeId: 'm', sourcePortId: 'p1' }]]),
+        } as unknown as Parameters<typeof padHasJob>[0];
+        expect([36, 44, 37, 38].map((key) => padHasJob(graph, 'm', key))).toEqual([true, true, false, false]);
     });
 });

@@ -1070,6 +1070,8 @@ impl Give<'_> {
                 let bit = 1u128 << key;
                 let on_row = held.rows.iter().any(|keys| keys[c as usize] & bit != 0);
                 let on_plain = held.plain[c as usize] & bit != 0;
+                // Struck again while it is down, a pad stays where it went down.
+                let was_pad = c == DRUMS && held.pads & bit != 0;
                 let again = on_row || waiting.row != 0 && on_plain;
                 held.down(from, c, key);
                 held.velocity[key as usize] = velocity;
@@ -1082,7 +1084,10 @@ impl Give<'_> {
                     None => held.plain[c as usize] |= 1 << key,
                 }
                 let job = c == DRUMS && self.jobs & bit != 0;
-                let pad = self.pads && c == DRUMS && !job;
+                let pad = match on_plain {
+                    true => was_pad,
+                    false => self.pads && c == DRUMS && !job,
+                };
                 held.pads |= (pad as u128) << key;
                 let on = voice(frame, 0x9, c, key, velocity);
                 emit(on, !again && !pad && !job, rows | (pad as u8) << ROWS);

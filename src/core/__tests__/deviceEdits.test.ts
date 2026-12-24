@@ -77,6 +77,8 @@ describe('a device that is plugged in', () => {
         // With no keyboard there either, its keys go to the synth, not to the drums that come first.
         const loose = arrive(model([...kit, 'node synth audio.poly', 'node out audio.out', 'wire synth.audio -> out.audio']), [], pads)!;
         expect(loose.lines).toEqual(expect.arrayContaining([`wire ${loose.node}.notes -> synth.notes`, `wire ${loose.node}.pads -> kit.notes`]));
+        // One of two kits is played by steps: the other is for the pads.
+        expect(arrive(model([...START, ...kit, 'node two audio.drums', 'node steps note.steps', 'wire steps.notes -> two.notes'], PLACES), [], pads)!.lines).toContain('wire keys.pads -> kit.notes');
         // Drums that something plays stay with it, and a device with no pads leaves them alone.
         expect(arrive(model([...START, ...kit, 'node steps note.steps', 'wire steps.notes -> kit.notes'], PLACES), [], pads)!.lines.join()).not.toContain('.pads');
         expect(arrive(model([...START, ...kit], PLACES))!.lines.join()).not.toContain('.pads');
