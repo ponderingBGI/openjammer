@@ -14,6 +14,7 @@ import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLi
 import { PlayheadCap } from './PlayheadLayer';
 import { rulerHeight } from './rulerHeight';
 import { SectionsRow } from './SectionsRow';
+import { TempoLine } from './TempoLine';
 
 /** So long a hand holds still on the bars before the song opens under it. */
 export const HOLD_MS = 320;
@@ -73,6 +74,7 @@ export function RulerStack(props: RulerStackProps) {
     const placedFrom = useRef(0);
     const loopEnabled = useArrangementStore((state) => state.loopEnabled);
     const punchEnabled = useArrangementStore((state) => state.punchEnabled);
+    const tempos = useArrangementStore((state) => state.arrangement?.tempos);
     const height = rulerHeight(props.sections);
 
     const pxPerBar = props.pxPerTick * props.ticksPerBar;
@@ -269,6 +271,7 @@ export function RulerStack(props: RulerStackProps) {
                 <div className="arrangement-ruler-content" style={{ width: props.contentWidth, height, transform: `translateX(${-props.scrollLeft}px)`, clipPath: `inset(0 0 0 ${props.scrollLeft}px)` }}>
                     {props.sections.length > 0 && <SectionsRow locations={props.sections} songEnd={props.songEnd} ticksPerBar={props.ticksPerBar} pxPerTick={props.pxPerTick} tickUnder={tickUnder} tickOnGrid={locationTick} clearGuide={clearGuide} />}
                     <div className="arrangement-bars-row"><TimeRuler marks={marks} width={props.contentWidth} /></div>
+                    <TempoLine tempos={tempos} width={props.contentWidth} pxPerTick={props.pxPerTick} tickAt={locationTick} sayPlace={(tick) => `bar ${Math.floor(tick / props.ticksPerBar) + 1}`} />
                     <div className="arrangement-braces-row" onPointerDown={(event) => { if (event.target === event.currentTarget) beginRange(event, event.altKey ? 'punch' : 'loop', 'create'); }}>
                         {[props.loop, props.punch].filter((location): location is Location => Boolean(location?.endTick)).map((location) => {
                             const kind = location.kind as 'loop' | 'punch';

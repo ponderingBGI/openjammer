@@ -8,7 +8,8 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import type { Arrangement } from '../../song/types';
 import { useGraphStore } from '../../store/graphStore';
 import { afterStrip, backstage, throughCables, throughTrack } from '../backstage';
-import { clickLines, idleTransportLines, instrumentLines, soundLines, takenOutLines, trackPatchLines, untrackLines } from '../coreSong';
+import { clickLines, idleTransportLines, instrumentLines, soundCardLines, soundLines, takenOutLines, trackPatchLines, untrackLines } from '../coreSong';
+import { patchAfter } from '../joins';
 import { handedOn } from '../keyboardInHand';
 import { deleteLines, emptyOverlay, projectGraph } from '../projection';
 import { applyOp, docFromLines, parseOp, type CoreDoc, type Kind } from '../protocol';
@@ -279,6 +280,34 @@ describe('a second instrument the keys play', () => {
         expect(make([]).map((line) => line.split(' ')[1]).sort()).toEqual(['keys', 'low-end', 'out', 'synth']);
     });
 
+    it('sounds that come in the same edit stand on none of the instruments', () => {
+        const patch = docFromLines(PLAYED);
+        useGraphStore.setState({ nodes: cards(patch).nodes });
+        onTestFinished(() => useGraphStore.setState(useGraphStore.getInitialState(), true));
+        change(patch, trackPatchLines(song({ id: 'low', ref: 'low', name: 'Low end', voice: 'audio.voice' }), patch, new Set(), undefined, KINDS).lines);
+        change(patch, ['node take timeline.track', 'wire transport.beat -> take.clock']);
+        const place = (lines: readonly string[], id: string) => /x=(-?\d+) y=(-?\d+)/.exec(lines.find((line) => line.startsWith(`layout node ${id} place`))!)!.slice(1).map(Number) as [number, number];
+        const sooner = instrumentLines(patch, docFromLines([]), [{ node: 'low', name: 'Low end', voice: 'audio.voice' }], KINDS);
+        const [x, y] = place(sooner, 'low-end');
+        const after = patchAfter(patch, sooner);
+        expect(place(soundCardLines(after, docFromLines([]), [{ node: 'take' }], KINDS), 'take'), 'knowing nothing of it').toEqual([x, y]);
+        const lines = soundCardLines(after, docFromLines([]), [{ node: 'take' }], KINDS, sooner);
+        expect(place(lines, 'take')[1]).toBeGreaterThan(y + 200);
+        // What has been given its place already is not placed again.
+        expect(lines.filter((line) => line.startsWith('layout '))).toHaveLength(1);
+    });
+
+    it('stands before the master it goes into, not under it', () => {
+        const patch = docFromLines([...PLAYED.slice(0, 4), 'node master audio.master', 'wire synth.audio -> master.audio', 'wire master.audio -> out.audio']);
+        useGraphStore.setState({ nodes: cards(patch).nodes });
+        onTestFinished(() => useGraphStore.setState(useGraphStore.getInitialState(), true));
+        change(patch, trackPatchLines(song({ id: 'low', ref: 'low', name: 'Low end', voice: 'audio.voice' }), patch, new Set(), undefined, KINDS).lines);
+        const lines = instrumentLines(patch, docFromLines([]), [{ node: 'low', name: 'Low end', voice: 'audio.voice' }], KINDS);
+        const x = (id: string) => Number(/ x=(-?\d+)/.exec(lines.find((line) => line.startsWith(`layout node ${id} place`))!)![1]);
+        expect(x('low-end')).toBeLessThan(x('master'));
+        expect(x('low-end')).toBe(x('synth'));
+    });
+
     it('is heard where the one it was taken from is, and turned by what turns that', () => {
         const patch = track(docFromLines([...PLAYED.slice(0, 4), 'node filter audio.lowpass', 'node wave ctl.lfo', 'wire synth.audio -> filter.audio', 'wire filter.audio -> out.audio', 'wire wave.value -> synth.release']));
         const own = { id: 'own', ref: 'own', name: 'Synth', voice: 'audio.poly attack=0.2' };
@@ -308,7 +337,7 @@ describe('a second instrument the keys play', () => {
         expect(patch.wires.get('out.audio')).toBe('synth.audio');
     });
 
-    it('leaves the instrument of a track that a keyboard plays by now', () => {
+    it('takes the instrument of a track with it, also when it has the keyboard by now', () => {
         const nowhere = docFromLines([]);
         const patch = docFromLines(PLAYED);
         const part = { id: 'low', ref: 'low', name: 'Low end', voice: 'audio.voice family=7' };
@@ -316,6 +345,6 @@ describe('a second instrument the keys play', () => {
         change(patch, instrumentLines(patch, nowhere, [{ node: 'low', name: part.name, voice: part.voice }], KINDS).filter((line) => !line.startsWith('layout ')));
         change(patch, ['node pads midi.in', 'wire pads.notes -> low.input']);
         change(patch, takenOutLines(patch, nowhere, ['low'], ['low']));
-        expect(patch.wires.get('low-end.notes')).toBe('pads.notes');
+        expect([...patch.nodes.keys()]).toEqual([...docFromLines(PLAYED).nodes.keys(), 'pads']);
     });
 });

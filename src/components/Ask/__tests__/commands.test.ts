@@ -7,8 +7,10 @@ import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
 import { buildAppCommands, projectCommands } from '../useCommandSources';
 import { useInk } from '../../../song/ink';
+import { arrangementLengthTicks } from '../../../song/time';
 import { sectionCommands, songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
+import { useSettingsPanel } from '../../Settings/settingsOpen';
 import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
@@ -145,6 +147,36 @@ describe('the commands that fit', () => {
         expect(told.mock.calls).toEqual([[60], [240]]);
         useArrangementStore.getState().apply({ kind: 'setTempo', tempoBpm: 170 });
         expect(commandNamed('double time', ctx)).toBeUndefined();
+    });
+
+    it('change the tempo along the song, and make it one again', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        const say = (words: string) => commandNamed(words, ctx)!.run(ctx);
+        const store = () => useArrangementStore.getState();
+        const tempos = () => store().arrangement!.tempos?.map(({ tick, bpm, glide }) => [tick / 3840 + 1, bpm, ...(glide ? ['glides'] : [])]);
+        store().setArrangement({ ...structuredClone(SONG), tempoBpm: 120 });
+        const end = Math.ceil(arrangementLengthTicks(store().arrangement!) / 3840) + 1;
+        expect(commandNamed('steady tempo', ctx)).toBeUndefined();
+        say('slow down at the end');
+        const slow = [...(end > 3 ? [[1, 120]] : []), [Math.max(1, end - 2), 120, 'glides'], [end, 84]];
+        expect(tempos()).toEqual(slow);
+        // Said once more, it gets no slower.
+        say('ritardando');
+        expect(tempos()).toEqual(slow);
+        say('one tempo');
+        expect(tempos()).toBeUndefined();
+        store().undo();
+        expect(tempos()).toEqual(slow);
+        say('steady tempo');
+        // From where the song stands, and from a bar.
+        store().seek(9 * 3840 + 500);
+        say('90 bpm from here');
+        expect(tempos()).toEqual([[1, 120], [10, 90]]);
+        say('Tempo 100 from bar 5.');
+        expect(tempos()).toEqual([[1, 120], [5, 100], [10, 90]]);
+        expect(commandNamed('tempo 900 from bar 5', ctx)).toBeUndefined();
+        expect(commandNamed('drums from here', ctx)).toBeUndefined();
     });
 
     it('loop when it is said, and only the word for it ends the loop', () => {
@@ -311,6 +343,29 @@ describe('the commands that fit', () => {
         expect(places()).toEqual([0, at * 4 / 3, at * 2]);
     });
 
+    it('repeat the whole song from its next bar line, with nothing chosen, and go to where it ends', () => {
+        registerAll(songCommands());
+        expect(fitting('repeat').some(([title]) => title === 'Repeat the song')).toBe(false);
+        const { getState } = useArrangementStore;
+        const song = structuredClone(SONG);
+        // It ends a beat into its last bar: the copy waits for the next one.
+        song.tracks[0]!.clips.at(-1)!.lengthTick += song.ppq!;
+        getState().setArrangement(song);
+        const places = () => getState().arrangement!.tracks.map(({ clips }) => clips.map(({ startTick }) => startTick));
+        const end = () => Math.max(...getState().arrangement!.tracks.flatMap(({ clips }) => clips.map((clip) => clip.startTick + clip.lengthTick)));
+        const [before, endsAt, bar] = [places(), end(), song.ppq! * 4];
+        const say = (words: string) => commandNamed(words, buildPaletteCtx())!.run(buildPaletteCtx());
+        say('go to the end');
+        expect(getState().currentTick()).toBe(endsAt);
+        say('repeat');
+        const by = Math.ceil(endsAt / bar) * bar;
+        expect(places()).toEqual(before.map((track) => [...track, ...track.map((tick) => tick + by)]));
+        // The copy is chosen now, and so "repeat" is about its clips.
+        expect(fitting('repeat')).toEqual([['Duplicate clip', true]]);
+        useHistoryStore.getState().undo();
+        expect(places()).toEqual(before);
+    });
+
     it('mean the whole song where nothing is chosen, and the clip one is inside of', () => {
         registerAll(songCommands());
         const song = structuredClone(SONG);
@@ -400,6 +455,30 @@ describe('the commands that fit', () => {
         expect(first()[0]).toBe('Paste');
     });
 
+    it('are what can play on a track, where one is asked for', () => {
+        const offer = (kind: string, title: string, plays = false) => register({ id: `node.add.core.${kind}`, kind, title, group: 'Nodes', targets: ['global'], surfaces: ['palette', 'menu'], plays, run });
+        offer('keys.in', 'Add Keys');
+        offer('instrument.synth', 'Add Synth', true);
+        offer('audio.in', 'Add Microphone');
+        offer('audio.reverb', 'Add Reverb');
+        offer('instrument.organ', 'Add Organ', true);
+        const ctx = { ...buildPaletteCtx(), ownTrack: true };
+        expect(firstCommands(ctx).map(({ action }) => action.title)).toEqual(['Add Synth', 'Add Microphone', 'Add Organ']);
+        // By its name anything is found all the same.
+        expect(fittingCommands('reverb', ctx)[0]!.action.title).toBe('Add Reverb');
+    });
+
+    it('ask for a track by name on that shelf', () => {
+        registerAll(songCommands());
+        const asked = vi.fn();
+        const heard = (event: Event) => asked((event as CustomEvent).detail);
+        window.addEventListener('openjammer:ask', heard);
+        const ctx = buildPaletteCtx();
+        pickCommand(commandNamed('new track', ctx)!, ctx, 'new track');
+        window.removeEventListener('openjammer:ask', heard);
+        expect(asked).toHaveBeenCalledWith({ track: true });
+    });
+
     it('have what is on the shelf first where the words fit two', () => {
         for (const [id, title] of [['audio.recorder', 'Add Recorder'], ['audio.reverb', 'Add Reverb']] as const) register({ id: `node.add.core.${id}`, kind: id, title, group: 'Sound', targets: ['global'], run });
         expect(fitting('re').map(([title]) => title).slice(0, 2)).toEqual(['Add Reverb', 'Add Recorder']);
@@ -444,12 +523,13 @@ describe('the parts of the app, by the names people have for them', () => {
         expect(meant('keyboard')).toBe('Add Keys');
     });
 
-    it('a page of the settings opens on that page', () => {
-        const pages: unknown[] = [];
-        const heard = (event: Event) => pages.push((event as CustomEvent).detail);
-        window.addEventListener('openjammer:toggle-settings', heard);
-        for (const words of ['settings', 'audio settings', 'keyboard shortcuts', 'updates']) pick(words);
-        window.removeEventListener('openjammer:toggle-settings', heard);
-        expect(pages).toEqual(['appearance', 'audio', 'keybindings', 'updates']);
+    it('a part of the settings opens at that part', () => {
+        const parts = ['settings', 'audio settings', 'keyboard shortcuts', 'updates'].map((words) => {
+            useSettingsPanel.getState().close();
+            pick(words);
+            return useSettingsPanel.getState().asked?.part;
+        });
+        expect(parts).toEqual(['appearance', 'audio', 'keybindings', 'updates']);
+        useSettingsPanel.getState().close();
     });
 });

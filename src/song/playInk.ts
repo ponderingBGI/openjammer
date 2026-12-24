@@ -16,7 +16,8 @@ import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { beginSong, laneOf, type OpenLane } from './beginSong';
 import { songsComing } from '../core/songsAlong';
 import { EARLY_MS, keepPhrase, phraseLies, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
-import { DEFAULT_PPQ, timebase } from './time';
+import { ticksPerMsAt } from './tempoMap';
+import { timebase } from './time';
 import type { Location } from './types';
 
 /** So long before a loop ends what was played in it is kept: the engine has it when the next round begins. */
@@ -158,7 +159,7 @@ export function followSong(): () => void {
             if (tick === before.playheadTick) return;
             const now = performance.now();
             const loop = loopAt(Math.min(tick, before.playheadTick));
-            const ticksPerMs = ((state.arrangement.ppq ?? DEFAULT_PPQ) * state.arrangement.tempoBpm) / 60000;
+            const ticksPerMs = ticksPerMsAt(state.arrangement, tick);
             const isEarly = ({ along, startTick, take }: Phrase) => !take && along && loop !== undefined && startTick < loop.endTick && startTick >= loop.endTick - EARLY_MS * ticksPerMs;
             if (tick < before.playheadTick) {
                 if (loop) for (const { phrase } of shownInk(now)) if (isEarly(phrase)) useInk.getState().begins(phrase.id, loop.startTick, now - (tick - loop.startTick) / ticksPerMs);

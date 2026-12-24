@@ -207,6 +207,41 @@ const distortion: Drawing = {
     }],
 };
 
+// ── Bitcrusher ──────────────────────────────────────────────────────────────
+
+/** From 200 Hz to all of it, every octave as wide as the next. */
+const RATES = Math.log(48_000 / 200);
+const rateAt = (x: number) => 200 * Math.exp((clamp(x - EDGE, 0, DRIVEN) / DRIVEN) * RATES);
+/** One bit is just under the middle, where the steps are as high as the wave. */
+const BITS_LOW = HEIGHT - EDGE;
+const PER_BIT = (BITS_LOW - EDGE) / 15;
+const bitsAt = (y: number) => 1 + (BITS_LOW - y) / PER_BIT;
+/** How many of its samples the wave in the picture has at the lowest rate and at the highest. */
+const [FEWEST, MOST_DRAWN] = [5, 116];
+
+/** The wave stands still between two samples, each on the step that is nearest. */
+const crush: Drawing = {
+    ports: ['rate', 'bits', 'mix'],
+    pose: ({ rate, bits, mix }) => [EDGE + (Math.log(rate! / 200) / RATES) * DRIVEN, BITS_LOW - (bits! - 1) * PER_BIT, mix! * WHOLE],
+    paths: ([x = 0, y = 0, part = 0]) => {
+        const tall = MIDDLE - EDGE;
+        const step = 2 ** (1 - Math.max(1, bitsAt(y)));
+        const samples = FEWEST * (MOST_DRAWN / FEWEST) ** (clamp(x - EDGE, 0, DRIVEN) / DRIVEN);
+        const wave = (t: number) => Math.sin(t * 4 * Math.PI);
+        const line = through(steps(233).map((t): Point => {
+            const held = Math.round(wave(Math.floor(t * samples + 1e-6) / samples) / step) * step;
+            return [t * WIDTH, MIDDLE - tall * (wave(t) + (part / WHOLE) * (held - wave(t)))];
+        }));
+        return { before: through(WAVE.map(([at, sound]) => [at, MIDDLE - sound * tall])), line, body: `${line}V${MIDDLE}H0Z` };
+    },
+    beads: [{
+        at: ([x = 0, y = 0]) => [x, y],
+        x: { port: 'rate', value: rateAt },
+        y: { port: 'bits', value: bitsAt },
+        reads: ({ rate, bits }) => `${hertz(rate!)}  ${bits!.toFixed(1).replace(/\.0$/, '')} bit`,
+    }],
+};
+
 // ── Volume ──────────────────────────────────────────────────────────────────
 
 /** How high a sound stands that is made so many times as loud: the most there is, four times, fills the picture. */
@@ -362,6 +397,7 @@ export const EFFECTS: Readonly<Record<string, Drawing>> = {
     'audio.pitch': pitch,
     'audio.tune': tune,
     'audio.distortion': distortion,
+    'audio.crush': crush,
     'audio.delay': delay,
     'audio.reverb': reverb,
     ...MOVING,

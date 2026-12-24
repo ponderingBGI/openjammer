@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { skipWithoutOj } from '../src/core/__tests__/ojBinary';
+import { writeWav } from '../src/core/coreSamples';
 import { TauriWebDriver, waitForDriver } from './webdriver';
 
 /**
@@ -170,6 +172,67 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
         expect(third).toMatchObject({ state: 'running', pid: second.pid!, door: second.door! });
         await closeApp(driver, second.pid!);
         await browser.quit();
+    }, 240_000);
+
+    test('takes nothing out of the project when the engine crashes, and has its loops again', async () => {
+        const home = join(dir, 'set');
+        const patch = join(home, 'set.oj');
+        await mkdir(`${patch}.blobs`, { recursive: true });
+        /** A tone of so many seconds in the project's own sounds, and how an input names it. */
+        const sound = async (name: string, hz: number, seconds: number) => {
+            const wav = writeWav([Float32Array.from({ length: seconds * 48_000 }, (_, i) => 0.2 * Math.sin((2 * Math.PI * hz * i) / 48_000))], 48_000);
+            const hash = createHash('sha256').update(wav).digest('hex');
+            await writeFile(join(`${patch}.blobs`, hash), wav);
+            return `blob:${hash}:${name}.wav`;
+        };
+        // Layers long enough for the page to be back before a fresh engine has read them.
+        await writeFile(patch, [
+            'node time ctl.transport bpm=120 autoplay=1',
+            `node loop audio.looper layer1=${await sound('one', 220, 20)} layer3=${await sound('three', 330, 20)} waits=1`,
+            `node a audio.player song=${await sound('a', 110, 30)}`,
+            `node b audio.player song=${await sound('b', 165, 30)}`,
+            'node decks audio.decks first=2',
+            'node out audio.out',
+            'wire a.audio -> decks.in1',
+            'wire b.audio -> decks.in2',
+            'wire decks.audio -> loop.audio',
+            'wire loop.audio -> out.audio',
+            '',
+        ].join('\n'));
+        await browser.start(binary, undefined, ['--core', patch]);
+        await browser.waitFor('css selector', '[data-canvas-node-root="loop"]', 120_000);
+        /** What the page has heard from the engine behind `door`: the loop goes round with both its layers. */
+        const loops = (door: string) => until('the loop', async () => {
+            const heard = () => browser.execute<{ url: string; status: string; kept?: string; state?: string; position?: string }>(
+                'const { url, status, values } = window.__ojCore.session; const [kept, state, position] = ["kept", "state", "position"].map((port) => values.get(`loop.${port}`)); return { url, status, kept, state, position }',
+            );
+            const before = await heard();
+            if (before.url !== door || before.status !== 'live') return undefined;
+            await Bun.sleep(300);
+            const now = await heard();
+            return now.url === door && now.kept === '5' && now.state === '3' && now.position !== before.position ? true : undefined;
+        }, 30_000);
+        let engine = await browser.invoke<Status>('core_engine_status');
+        await loops(engine.door!.url);
+        const written = readFileSync(patch, 'utf8');
+        expect(written).toContain('layer1=');
+        // Twice: the second crash is one of an engine that had not run for long.
+        for (const _ of [1, 2]) {
+            await Bun.sleep(6000);
+            const last = engine.pid!;
+            process.kill(last, 'SIGKILL');
+            const crashed = Date.now();
+            engine = await until('a new engine', async () => {
+                const now = await browser.invoke<Status>('core_engine_status');
+                return now.state === 'running' && now.pid !== last ? now : undefined;
+            });
+            console.log(`a new engine after ${Date.now() - crashed} ms`);
+            await loops(engine.door!.url);
+            expect(readFileSync(patch, 'utf8')).toBe(written);
+        }
+        await closeApp(driver!, engine.pid!);
+        await browser.quit();
+        expect(readFileSync(patch, 'utf8')).toBe(written);
     }, 240_000);
 
     test('opens on the default project, made for a first run; closing the app ends its engine', async () => {

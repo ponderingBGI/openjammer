@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Modal, PanelHeader, Button, Callout, Hint, List, ListRow, StatusPill } from '@openjammer/oj-ui';
 import type { StatusPillStatus } from '@openjammer/oj-ui';
 import { gatherDiagnostics } from '../../utils/diagnostics';
+import { useSettingsPanel } from '../Settings/settingsOpen';
 import './AudioHealthPanel.css';
 import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
 import { inWebCore } from '../../core/coreSwitch';
@@ -83,7 +84,7 @@ export function AudioHealthPanel() {
     };
     const openSettings = () => {
         setOpen(false);
-        window.dispatchEvent(new CustomEvent('openjammer:toggle-settings', { detail: 'audio' }));
+        useSettingsPanel.getState().show('audio');
     };
 
     // One honest sentence before the table. It never says "all good" while the

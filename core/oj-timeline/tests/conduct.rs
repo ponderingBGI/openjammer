@@ -1266,6 +1266,28 @@ fn a_clip_that_follows_the_tempo_ends_with_its_sound_and_does_not_click() {
 }
 
 #[test]
+fn a_clip_that_follows_the_tempo_is_on_the_beat_all_through_a_glide() {
+    let click = |n: usize| match n % 24_000 {
+        at @ 0..400 => libm::sinf(at as f32 * 0.4) * (1.0 - at as f32 / 400.0),
+        _ => 0.0,
+    };
+    let clicks: Vec<f32> = (0..24_000 * 14).map(click).collect();
+    let text = "tempo 0 120; tempo 2 120 ->; tempo 10 70";
+    let mut run = following(clicks, "at=0 len=11520", settings(120.0));
+    run.settings.map = Some(Blob::from(text.as_bytes()));
+    run.play(400_000, 64);
+    let map = Map::parse(text, RATE).unwrap();
+    for n in 1..12 {
+        let due = map.frame_at(n as f64) as usize;
+        let near = &run.sound[due - 2_400..due + 2_400];
+        let at = near.iter().position(|s| s.0.abs() > 0.2);
+        let off = at.expect("a click near its beat") as i64 - 2_400;
+        // A hit may come twice where two pieces of the sound meet.
+        assert!(off.abs() < 300, "beat {n} is {off} frames off");
+    }
+}
+
+#[test]
 fn a_clip_follows_a_tempo_that_changes_and_takes_no_step() {
     let mut run = following(tone(12), "at=0 len=15360", settings(120.0));
     let map = "tempo 0 120; tempo 2 120 -> 80; tempo 6 80; tempo 8 140";

@@ -7,6 +7,7 @@
 
 import { evaluateAutomation } from './automation';
 import { partOf } from './rounds';
+import { shiftTempos, tempoAt } from './tempoMap';
 import type { Arrangement, ArrangementClip, AutomationLane, AutomationPoint, Location } from './types';
 
 /** Time that came in at `at`, or went from there on where `by` is less than none. */
@@ -83,6 +84,12 @@ export function shiftTime(arr: Arrangement, at: number, by: number, trackIds: Re
         return { ...track, clips, ...(track.automation && { automation: track.automation.map((lane) => shiftLane(lane, at, behind, by)) }) };
     });
     const next: Arrangement = { ...arr, tracks };
+    if (moveLocations && arr.tempos) {
+        const tempos = shiftTempos(arr, at, behind, by);
+        if (tempos) next.tempos = tempos;
+        else delete next.tempos;
+        next.tempoBpm = tempos?.[0]!.bpm ?? tempoAt(arr, at ? 0 : behind);
+    }
     if (moveLocations && arr.locations) {
         const goesOn = sectionAcross(arr.locations, at, behind);
         next.locations = arr.locations.flatMap((location) => (location === goesOn ? [{ ...location, startTick: at }] : shiftLocation(location, at, behind, by)));

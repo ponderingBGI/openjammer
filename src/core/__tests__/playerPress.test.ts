@@ -4,6 +4,8 @@ import type { CoreGraphBinding } from '../coreGraph';
 import { useCoreLink } from '../coreLink';
 import { useCoreTransport, type CoreTransportStatus } from '../coreTransport';
 import { pressPlayer, takeTempo } from '../playerPress';
+import { emptySong } from '../../song/emptySong';
+import { useArrangementStore } from '../../store/arrangementStore';
 
 const ok = { ok: true, lines: [], reasons: [] };
 const status: CoreTransportStatus = { node: 't', state: 'stopped', position: 0, bar: 1, beat: 1, bpm: 126, meter: [4, 4], map: false, loop: false };
@@ -31,6 +33,7 @@ describe('a song that begins the set', () => {
         useCoreLink.setState({ can: false, on: false, others: 0 });
         useCoreClock.setState({ machines: [] });
         useCoreTransport.setState({ node: null, status: null, asked: null });
+        useArrangementStore.setState({ arrangement: null });
         vi.restoreAllMocks();
     });
 
@@ -53,6 +56,16 @@ describe('a song that begins the set', () => {
         const { binding, asked } = stage();
         await pressPlayer(binding, 'p', song);
         expect(asked).toEqual(['play', 'fire p.play']);
+    });
+
+    it('leaves a song that changes its tempo its own, unless somebody asks', async () => {
+        const { binding, asked } = stage();
+        useArrangementStore.setState({ arrangement: { ...emptySong(), tempos: [{ tick: 0, bpm: 120 }, { tick: 3840, bpm: 60 }] } });
+        await pressPlayer(binding, 'p', song);
+        expect(asked).not.toContain('set t.bpm 100');
+        expect(await takeTempo(binding, 90, { byHand: true })).toBe(true);
+        const { tempoBpm, tempos } = useArrangementStore.getState().arrangement!;
+        expect([tempoBpm, tempos!.map(({ bpm }) => bpm)]).toEqual([90, [90, 45]]);
     });
 
     it('changes the shared tempo only where somebody asks for it', async () => {

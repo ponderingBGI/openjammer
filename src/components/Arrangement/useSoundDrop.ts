@@ -18,7 +18,7 @@ import { useRef, useState, type DragEvent } from 'react';
 import { isSoundFile } from '../../core/coreSamples';
 import { whenKept } from '../../core/keptDrag';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
-import { holdsSound, openLanes, soundTracks } from '../../song/beginSong';
+import { holdsSound, newTracks, openLanes } from '../../song/beginSong';
 import { hearsOthers } from '../../song/groups';
 import { dropMusic, isMusicFile } from '../../song/dropProject';
 import { timebase } from '../../song/time';
@@ -193,7 +193,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             setParting(false);
             setArrivals((all) => [...all, { ...place, id, names }]);
             const gone = () => setArrivals((all) => all.filter((arrival) => arrival.id !== id));
-            const drop = (sounds: SoundDrop[]) => void dropSounds(inSong(place.on) ? place.on! : ((called) => soundTracks(called, useArrangementStore.getState().mintId, place.under)), place.tick, sounds).then(({ clipIds, problems }) => {
+            const drop = (sounds: SoundDrop[]) => void dropSounds(inSong(place.on) ? place.on! : ((called) => newTracks(called, useArrangementStore.getState().mintId, place)), place.tick, sounds).then(({ clipIds, problems }) => {
                 gone();
                 told({ clipIds, problems });
             });

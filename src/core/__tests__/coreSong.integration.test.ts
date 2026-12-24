@@ -20,6 +20,8 @@ import { useHistoryStore } from '../../store/historyStore';
 import type { Arrangement } from '../../song/types';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
+import { setCoreTempo } from '../coreTransport';
+import { tempoAt } from '../../song/tempoMap';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { OJ, skipWithoutOj } from './ojBinary';
@@ -328,6 +330,41 @@ describe.skipIf(SKIP)('the arrangement on a served patch', () => {
         await until('a MIDI track again', () => useArrangementStore.getState().arrangement?.tracks[0]?.ref === 'track-1-voice');
     }, 60_000);
 
+    it('goes at the tempo the page shows wherever the song is, and is one step of undo', async () => {
+        const store = useArrangementStore.getState();
+        const tempos = [{ tick: 0, bpm: 120 }, { tick: 3840, bpm: 120, glide: true }, { tick: 7680, bpm: 60 }];
+        store.apply({ kind: 'setTempos', tempos });
+        await until('the map in the patch', () => patchNow().nodes.get('clock')?.sets.get('map') === '"tempo 0 120; tempo 4 120 ->; tempo 8 60"');
+        const status = async (beat: number) => {
+            store.seek(beat * 960);
+            for (let tries = 0; tries < 500; tries++) {
+                const said = (await other.transport('', 'clock')).lines[0]?.rest ?? '';
+                // A beat within a glide lies between two frames.
+                if (Math.abs(Number(/ position=(\S+)/.exec(said)?.[1]) - beat) < 0.001) return said;
+                await wait(20);
+            }
+            throw new Error(`timed out waiting for the transport at beat ${beat}`);
+        };
+        for (const beat of [2, 6, 8, 10]) {
+            const said = await status(beat);
+            const arr = useArrangementStore.getState().arrangement!;
+            expect(Number(/ bpm=(\S+)/.exec(said)![1])).toBeCloseTo(tempoAt(arr, beat * 960), 2);
+            expect(arr.tempos).toEqual(tempos);
+        }
+        // Pulled up as a whole from the pill, at its slow end.
+        await setCoreTempo(binding, 90);
+        await until('the song faster', () => patchNow().nodes.get('clock')?.sets.get('map') === '"tempo 0 180; tempo 4 180 ->; tempo 8 90"');
+        useArrangementStore.getState().undo();
+        useArrangementStore.getState().undo();
+        await until('one tempo again', () => !patchNow().nodes.get('clock')?.sets.has('map') && patchNow().nodes.get('clock')?.sets.get('bpm') === '120');
+        expect((await status(1)).includes(' bpm=120')).toBe(true);
+        expect(useArrangementStore.getState().arrangement!.tempos).toBeUndefined();
+        store.seek(0);
+        // For the restart below.
+        store.apply({ kind: 'setTempos', tempos });
+        await until('the map again', () => patchNow().nodes.get('clock')?.sets.has('map'));
+    });
+
     it('turns the click and the count-in on through the transport', async () => {
         const store = useArrangementStore.getState();
         store.setClick(true);
@@ -366,5 +403,6 @@ describe.skipIf(SKIP)('the arrangement on a served patch', () => {
         expect(arr.tracks.map((t) => [t.id, t.name, t.ref])).toEqual([['track-1', 'Bass', 'track-1-voice']]);
         expect(arr.tracks[0]!.clips[0]).toMatchObject({ id: 'clip-1', startTick: 1920, lengthTick: 1920 });
         expect((arr.sources!['src:midi:m0'] as { notes: unknown[] }).notes).toHaveLength(2);
+        expect(arr.tempos).toEqual([{ tick: 0, bpm: 120 }, { tick: 3840, bpm: 120, glide: true }, { tick: 7680, bpm: 60 }]);
     }, 90_000);
 });

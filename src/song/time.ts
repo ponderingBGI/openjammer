@@ -18,22 +18,24 @@ export interface Timebase {
     /** Ticks in one bar. */
     ticksPerBar: number;
     tempoBpm: number;
+    /** Its tempos, where they change. */
+    tempos?: Arrangement['tempos'];
 }
 
 export { PPQ as DEFAULT_PPQ };
 const DEFAULT_TIME_SIGNATURE: [number, number] = [4, 4];
 
 /** Resolve an arrangement's timebase (PPQ + time signature → ticks per beat/bar). */
-export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'tempoBpm'>): Timebase {
+export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'tempoBpm' | 'tempos'>): Timebase {
     const ppq = arr.ppq ?? PPQ;
     const [beatsPerBar, beatUnit] = arr.timeSignature ?? DEFAULT_TIME_SIGNATURE;
     // PPQ counts quarter notes; a beat of 1/beatUnit is (4/beatUnit) quarter notes.
     const ticksPerBeat = Math.round((ppq * 4) / beatUnit);
-    return { ppq, beatsPerBar, ticksPerBeat, ticksPerBar: ticksPerBeat * beatsPerBar, tempoBpm: arr.tempoBpm };
+    return { ppq, beatsPerBar, ticksPerBeat, ticksPerBar: ticksPerBeat * beatsPerBar, tempoBpm: arr.tempoBpm, ...(arr.tempos && { tempos: arr.tempos }) };
 }
 
 /** Convert a tick to seconds at the arrangement's tempo. */
-export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>, tick: number): number {
+export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm' | 'tempos'>, tick: number): number {
     return mapTickToSeconds(buildTempoMap(arr), tick);
 }
 

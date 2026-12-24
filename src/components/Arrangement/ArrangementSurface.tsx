@@ -44,6 +44,8 @@ import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
 import { DragGhostLayer, LanesToBe } from './DragGhost';
+import { NextLane } from './NextLane';
+import { askOnOpenGround } from './openGround';
 import { Seam, type Opening } from './Seam';
 import { AUTOMATION_LANE_HEIGHT } from './automationLine';
 import { TAKE_HEIGHT } from './takeLane';
@@ -338,8 +340,9 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             >
                 <div
                     className="arrangement-timeline-content"
-                    style={{ width: headerWidth + contentWidth, minHeight: ruler + lanesEnd + view.height * 0.4 }}
+                    style={{ width: headerWidth + contentWidth, minHeight: `max(100%, ${ruler + lanesEnd + view.height * 0.4}px)` }}
                     onDoubleClick={(event) => {
+                        if (askOnOpenGround(event)) return;
                         // The press took the pointer, so the event names the whole field: what is under it is asked.
                         const under = document.elementFromPoint(event.clientX, event.clientY);
                         const { timeRange } = viewport.selection;
@@ -485,6 +488,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} takesHeight={takesHeight.get(track.id ?? track.ref)} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} />)}
                         {more.map(({ lane, track }, at) => <TrackLaneView key={lane.instrument} track={track} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={waitingHeight(lane)} openHeight={openHeight} blank lane={lane} />)}
                         <LanesToBe top={lanesEnd} />
+                        {!inside && <NextLane top={lanesEnd} />}
                         <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />
                     </div>
                 </div>

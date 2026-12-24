@@ -12,6 +12,7 @@ import { chosenInSong } from '../../song/chosen';
 import { buildMenuCtx, buildPaletteCtx } from '../../store/actionContext';
 import { useAskStore } from '../../store/askStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
+import type { ActionCtx } from '../../store/commandRegistry';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { keyComboToString, matchesKeyCombo, useKeybindingsStore } from '../../store/keybindingsStore';
@@ -42,6 +43,8 @@ interface Open extends FieldPlace {
     /** The node it is about. */
     pointing?: string;
     byPebble: boolean;
+    /** What is added gets a track of its own. */
+    ownTrack?: boolean;
 }
 
 /** Room kept to the canvas's edge, and between the field and the node it is about. */
@@ -122,7 +125,7 @@ export function AskHost() {
     useEffect(drawUnknownDevices, []);
 
     /** Open the field about a place on the screen; with no place, in the middle. */
-    const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words' | 'offer'>> & { from?: Box } = {}) => {
+    const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words' | 'offer' | 'ownTrack'>> & { from?: Box } = {}) => {
         // Here by the time they have said it.
         void loadAskWork().catch(() => {});
         const canvas = canvasBox();
@@ -148,13 +151,14 @@ export function AskHost() {
             at: inside ? useCanvasStore.getState().screenToCanvas(inside) : undefined,
             pointing: node,
             byPebble: more.from !== undefined,
+            ownTrack: more.ownTrack,
         });
     }, []);
 
     /** Open it about what is chosen on the dock: just above the dock, over the place pointed at. Where the dock leaves no room there, right under what was pointed at. */
     const openOver = useCallback(
-        (point: { x: number; y: number }, words?: string) => {
-            openAt(null, { words });
+        (point: { x: number; y: number }, words?: string, ownTrack = false) => {
+            openAt(null, { words, ownTrack });
             const from = { x: point.x - 6, y: point.y - 6, width: 12, height: 12 };
             const place: FieldPlace['place'] = ({ width, height }) => {
                 const canvas = canvasBox();
@@ -162,7 +166,7 @@ export function AskHost() {
                 const above = canvas.y + canvas.height - BESIDE - height;
                 return { x, y: above >= canvas.y + EDGE ? above : Math.min(window.innerHeight - GROWS, point.y + BESIDE * 4) };
             };
-            setOpen((now) => now && { ...now, from, place, offer: false });
+            setOpen((now) => now && { ...now, from, place, offer: ownTrack && 'now' });
         },
         [openAt],
     );
@@ -223,9 +227,9 @@ export function AskHost() {
     // Other places in the app that open it (`openAsk`).
     useEffect(() => {
         const ask = (event: Event) => {
-            const { at, over, words, who } = (event as CustomEvent<OpenAsk>).detail;
-            if (over) return openOver(over, words);
-            openAt(at ? useCanvasStore.getState().canvasToScreen(at) : null, { words, start: who ? 'who' : 'words', offer: at ? 'now' : 'soon' });
+            const { at, over, track, words, who } = (event as CustomEvent<OpenAsk>).detail;
+            if (over) return openOver(over, words, track);
+            openAt(at ? useCanvasStore.getState().canvasToScreen(at) : null, { words, start: who ? 'who' : 'words', offer: at || track ? 'now' : 'soon', ownTrack: track });
         };
         window.addEventListener('openjammer:ask', ask);
         return () => window.removeEventListener('openjammer:ask', ask);
@@ -281,7 +285,8 @@ export function AskHost() {
     const agentStrand = useCallback((element: HTMLElement | null) => strandOf(AGENT, element), [strandOf]);
 
     /** What a command is run on: where the person points, or the canvas as a whole. */
-    const context = () => {
+    const context = (): ActionCtx => {
+        if (open?.ownTrack) return { ...buildPaletteCtx(), ownTrack: true };
         const node = open?.pointing ? useGraphStore.getState().nodes.get(open.pointing) : undefined;
         if (node || !open?.at) return node ? { ...buildMenuCtx({ point: open!.at!, node }), point: undefined } : buildPaletteCtx();
         return buildMenuCtx({ point: open.at });
