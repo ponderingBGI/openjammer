@@ -601,7 +601,7 @@ fn a_loop_cleared_and_brought_back_is_where_the_beat_has_got_to() {
     // A bar from the second beat on, cleared and brought back off the beat.
     let takes = [("record", "t1=0.1"), ("stop", "t1=1.1")];
     let mut cues = takes.to_vec();
-    cues.extend([("clear", "t1=1.6 t2=3.13"), ("back", "t1=1.97 t2=5.01")]);
+    cues.extend([("clear", "t1=1.6 t2=3.2"), ("back", "t1=1.97 t2=5.01")]);
     let mut p = Playing::new(&scratch, &with_transport(&cues, &[]), x.clone());
     p.until(1.9);
     assert_eq!((p.value("state"), p.value("kept")), (0.0, 0.0));
@@ -609,7 +609,7 @@ fn a_loop_cleared_and_brought_back_is_where_the_beat_has_got_to() {
     p.until(6.0);
     assert!(silent(p.heard(1.61, 1.97)), "cleared");
     same(p.heard(1.98, 2.25), &x[at(0.98)..at(1.25)], "on the beat");
-    assert!(silent(p.heard(3.14, 5.01)), "cleared again");
+    assert!(silent(p.heard(3.21, 5.01)), "cleared again");
     same(
         p.heard(5.02, 5.25),
         &x[at(1.02)..at(1.25)],
