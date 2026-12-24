@@ -35,8 +35,8 @@ async function openCache(): Promise<SoundCache | null> {
 export class ShippedSounds {
     private readonly base: string;
     private readonly hashes: ReadonlySet<string>;
-    /** Called when what is said of a sound changes; null once it is here. */
-    private readonly said: (hash: string, coming: SoundComing | null) => void;
+    /** Called when a sound {@link bring} fetches is on its way, and when it could not be fetched. */
+    private readonly said: (hash: string, coming: SoundComing) => void;
     private readonly fetcher: Fetcher;
     private readonly cache: Promise<SoundCache | null>;
     /** The downloads under way: whoever asks for the same sound shares one. */
@@ -51,7 +51,7 @@ export class ShippedSounds {
      * @param base the folder of the engine's files on this page's origin, ending in `/`
      * @param hashes the sounds its index lists
      */
-    constructor(base: string, hashes: readonly string[], said: (hash: string, coming: SoundComing | null) => void = () => {}, fetcher: Fetcher = pageFetcher(), cache: Promise<SoundCache | null> = openCache()) {
+    constructor(base: string, hashes: readonly string[], said: (hash: string, coming: SoundComing) => void = () => {}, fetcher: Fetcher = pageFetcher(), cache: Promise<SoundCache | null> = openCache()) {
         this.base = base;
         this.hashes = new Set(hashes);
         this.said = said;
@@ -121,7 +121,6 @@ export class ShippedSounds {
             }
             this.bringing.delete(hash);
             wanted.here(bytes);
-            this.said(hash, null);
         });
     }
 
