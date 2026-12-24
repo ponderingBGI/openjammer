@@ -32,7 +32,7 @@ import { mixesOf } from './faderLast';
 import { jointsOf, patchAfter, wiresInto } from './joins';
 import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
-import { effectOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
+import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
 import { connectLines, freeId, startSets, type CoreModel } from './projection';
 import { parseOp, splitRef, type Kind } from './protocol';
 
@@ -47,7 +47,7 @@ const MELODY = [57, -1, 64, 60, -1, 67, 64, 60];
 const BEAT = [36, 42, -1, 42, 38, 42, 36, 42];
 
 /** The lines that add a node of `kind` where it plays, or null when nobody can say where that is. */
-export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number> = new Map(), beside?: string): string[] | null {
+export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number | string> = new Map(), beside?: string): string[] | null {
     const id = freeId(model, kind, claimed);
     const joins = joinsOf({ ...model, patch: patchAfter(model.patch, [`node ${id} ${kind}`]) }, id, beside);
     if (!joins.length) return null;
@@ -59,9 +59,53 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
 
 /** What a new node of a kind is set to, so that it has something to play: `plays` is the kind of what it plays. */
 export function firstSets(kind: string, plays = ''): ReadonlyMap<string, number> {
+    // As long as a new looper has always been: its tape shows how far a take has got.
+    if (kind === 'audio.looper') return new Map([['length', 10]]);
     if (kind !== STEPS) return new Map();
     const pattern = PLAYED_BY_HAND.has(plays) ? BEAT : MELODY;
     return new Map([...pattern.map((key, i): [string, number] => [stepInput(i + 1), key]), ['beats', 0.25]]);
+}
+
+/**
+ * The lines by which copies are heard where the originals are, beside them:
+ * `names` has the copy of each, in a model that has both.
+ */
+export function heardToo(model: CoreModel, claimed: ReadonlySet<string>, names: ReadonlyMap<string, string>): string[] {
+    const joints = jointsOf(model.patch);
+    const lines: string[] = [];
+    let patch = model.patch;
+    for (const [node, copy] of names) {
+        for (const { name } of kindOf(model, node)?.out.filter(isSound) ?? []) {
+            const heard = afterStrip(model.patch, `${node}.${name}`);
+            const inputs = [...model.patch.wires].flatMap(([to, from]) => (from === heard ? [endOf(joints, to)] : []));
+            for (const to of new Set(inputs)) {
+                const [target] = splitRef(to);
+                if (names.has(target) || model.patch.nodes.get(target)?.kind === TRACK_KIND) continue;
+                const more = connectLines({ ...model, patch }, `${copy}.${name}`, to, claimed);
+                patch = patchAfter(patch, more);
+                lines.push(...more);
+            }
+        }
+    }
+    return lines;
+}
+
+/**
+ * The lines that copy an effect: behind the original, for beside it the same
+ * sound would only be louder. What turns the original turns the copy too. Null
+ * for what is no effect, and where the original is not heard.
+ */
+export function copyBehind(model: CoreModel, claimed: ReadonlySet<string>, node: string): string[] | null {
+    const passes = effectOf(kindOf(model, node));
+    const { kind, sets } = model.patch.nodes.get(node)!;
+    const lines = passes ? playsAtOnce(model, claimed, kind, sets, node) : null;
+    if (!lines) return null;
+    const copy = lines[0]!.split(' ')[1]!;
+    const turned = [...model.patch.wires].flatMap(([to, from]) => {
+        const [target, port] = splitRef(to);
+        return target === node && port !== passes!.in.name ? [`wire ${from} -> ${copy}.${port}`] : [];
+    });
+    return [...lines, ...turned];
 }
 
 /** The lines that join a node of the patch, which nothing is wired to yet, to what plays there; `byHand` when it is hit on its card. None when nobody can say where. */

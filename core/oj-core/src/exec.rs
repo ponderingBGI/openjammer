@@ -934,6 +934,44 @@ impl Engine {
         }
     }
 
+    /// The keys that a node put into a note cable takes over: they sound
+    /// behind its output `out`, and what holds them is wired to its `input`
+    /// now. Each is given with the node, its channel and its key, and is the
+    /// node's to let go of from then on. `takes` says which kinds do that.
+    /// Call it after [`Engine::carry`].
+    pub fn hand_over(
+        &mut self,
+        takes: impl Fn(&str) -> bool,
+        input: usize,
+        out: usize,
+    ) -> Vec<(u32, u8, u8)> {
+        let mut taken = Vec::new();
+        if self.held.kept.is_empty() {
+            return taken;
+        }
+        let wires = self.note_wires();
+        let (program, held) = (&self.program, &mut self.held);
+        held.kept.retain(|kept| {
+            let Some(&near) = wires.get(&(kept.step, kept.input)) else {
+                return true;
+            };
+            let source = &mut held.sources[near];
+            let step = &program.steps[source.step];
+            let between = source.out == out
+                && takes(&program.kinds[step.kind as usize])
+                && wires.get(&(source.step, input)) == Some(&kept.source);
+            if between {
+                source.keys[kept.channel as usize] |= 1 << kept.key;
+                let key = (step.node, kept.channel, kept.key);
+                if !taken.contains(&key) {
+                    taken.push(key);
+                }
+            }
+            !between
+        });
+        taken
+    }
+
     /// Which source of notes each input reads, by step and input.
     fn note_wires(&self) -> BTreeMap<(usize, usize), usize> {
         let lists: BTreeMap<Slot, usize> = gathered(

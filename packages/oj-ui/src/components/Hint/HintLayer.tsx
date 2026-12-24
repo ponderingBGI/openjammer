@@ -15,8 +15,10 @@ const GAP = 6;
  * never leaves the window. A control among others can send it off to one side
  * with `data-hint-side`. It does not take the pointer, so it never covers
  * what you were reaching for; Escape, a press or a scroll hides it.
+ *
+ * `keysNow` gives a shortcut as it is pressed at the moment, where that changes.
  */
-export function HintLayer() {
+export function HintLayer({ keysNow = (keys) => keys }: { keysNow?: (keys: string) => string } = {}) {
     const { target, shown, explain } = useHintState();
     const ref = useRef<HTMLDivElement>(null);
     const visible = shown && !explain && target !== null;
@@ -67,7 +69,7 @@ export function HintLayer() {
             aria-hidden="true"
         >
             <span className="oj-hint__text">{target.hint}</span>
-            {target.keys && <Kbd className="oj-hint__keys">{target.keys}</Kbd>}
+            {target.keys && <Kbd className="oj-hint__keys">{keysNow(target.keys)}</Kbd>}
         </div>,
         document.body,
     );

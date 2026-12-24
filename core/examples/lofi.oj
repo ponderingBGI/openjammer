@@ -8,7 +8,7 @@ node transport ctl.transport autoplay=0 bpm=78 loop=1 loop_to=32
 
 node keys   keys.in
 node chords timeline.track
-node piano  audio.voice family=2 release=0.35 level=0.66
+node piano  audio.voice family=2 release=0.35 level=0.47
 wire transport.beat -> chords.clock
 wire keys.notes     -> chords.input
 wire keys.bend      -> piano.bend
@@ -31,7 +31,7 @@ wire chords-gain.audio -> warm.audio
 wire warm.audio        -> room.audio
 
 node low  timeline.track
-node bass audio.voice family=7 level=0.5
+node bass audio.voice family=7 level=0.35
 wire transport.beat -> low.clock
 wire low.notes      -> bass.notes
 node low-pan  audio.pan
@@ -42,7 +42,7 @@ wire low.pan       -> low-pan.pan
 wire low.level     -> low-gain.gain
 
 node drums timeline.track
-node kit   audio.drums drive=0.1 tune=-2 level=0.68
+node kit   audio.drums drive=0.1 tune=-2 level=0.48
 wire transport.beat -> drums.clock
 wire drums.notes    -> kit.notes
 node drums-pan  audio.pan
