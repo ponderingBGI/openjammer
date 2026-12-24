@@ -118,6 +118,26 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
     return lines;
 }
 
+/**
+ * A control taken to another input: what it turned until now goes back to
+ * where it stood, and it turns `to` alone. Refused as {@link joinLines} is.
+ */
+export function takenTo(model: CoreModel, id: string, controls: readonly Control[], control: Control, to: string): string[] | { refused: string } {
+    const map = readMap(textOf(model, id, 'map'));
+    const lines: string[] = [];
+    for (const [output, { source, start }] of [...map]) {
+        if (start === null || !sameSource(source, control[2])) continue;
+        const reading = [...model.patch.wires].filter(([, from]) => from === `${id}.${output}`).map(([input]) => input);
+        for (const input of reading) lines.push(`unwire ${input}`, ...(input === to ? [] : [`set ${input} ${formatNumber(start)}`]));
+        map.delete(output);
+    }
+    if (lines.length) lines.push(`set ${id}.map ${quoteText(writeMap(map))}`);
+    const patch = cloneDoc(model.patch);
+    for (const line of lines) applyOp(patch, parseOp(line)!);
+    const joins = joinLines({ ...model, patch }, id, controls, [{ control: control[2], to }]);
+    return 'refused' in joins ? joins : [...lines, ...joins];
+}
+
 /** What a node plays: the nodes its notes go to, alone or added up with those of another, by themselves or through a track. */
 function playedFrom(model: CoreModel, id: string): string[] {
     const joints = jointsOf(model.patch);

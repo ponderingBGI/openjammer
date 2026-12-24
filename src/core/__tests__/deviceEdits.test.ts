@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
 import type { Control } from '../../midi/devices';
-import { arriveLines, controlWire, joinLines, takeDials, type Known } from '../deviceEdits';
+import { arriveLines, controlWire, joinLines, takeDials, takenTo, type Known } from '../deviceEdits';
 import { patchAfter, wiresInto } from '../joins';
 import { emptyOverlay, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
@@ -155,5 +155,20 @@ describe('controls an agent joins', () => {
     it('are refused where there is no such control or input', () => {
         expect(joinLines(model(patch), 'm', controls, [{ control: 'Knob 99', to: 'f.cutoff' }])).toEqual({ refused: 'm has no control Knob 99 to join' });
         expect(joinLines(model(patch), 'm', controls, [{ control: 'Knob 1', to: 'f.nothing' }])).toEqual({ refused: 'there is no input f.nothing' });
+    });
+});
+
+describe('a control taken to another dial', () => {
+    const patch = ['node m midi.in name="Box" map="k1=74:0.001..5x~0.005 k2=71:0..1~0.5 k3=74:0..1~0.3"', 'node synth audio.poly', 'node f audio.filter', 'wire m.k1 -> synth.attack', 'wire m.k2 -> synth.level', 'wire m.k3 -> f.resonance'];
+    it('lets go of all it turned, each where it stood, and keeps its first output', () => {
+        const after = patchAfter(model(patch).patch, takenTo(model(patch), 'm', controls, controls[0]!, 'f.cutoff') as string[]);
+        expect([...after.wires]).toEqual([['synth.level', 'm.k2'], ['f.cutoff', 'm.k1']]);
+        expect(after.nodes.get('synth')?.sets.get('attack')).toBe('0.005');
+        expect(after.nodes.get('f')?.sets.get('resonance')).toBe('0.3');
+        expect(after.nodes.get('m')?.sets.get('map')).toMatch(/^"k1=74:20\.\.20000x~\d+ k2=71~0\.5"$/);
+    });
+    it('takes the place of the control that turned the dial until now', () => {
+        const after = patchAfter(model(patch).patch, takenTo(model(patch), 'm', controls, controls[0]!, 'synth.level') as string[]);
+        expect([...after.wires]).toEqual([['synth.level', 'm.k1']]);
     });
 });

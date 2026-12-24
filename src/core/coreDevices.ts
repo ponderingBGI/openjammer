@@ -36,7 +36,7 @@ import { midiLine } from './coreLive';
 import { showPlayed } from './coreLiveStore';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
-import { arriveLines, takeDials, textOf } from './deviceEdits';
+import { arriveLines, takeDials, takenTo, textOf } from './deviceEdits';
 import { emptyOverlay, type CoreModel } from './projection';
 import { quoteText, type CoreDoc } from './protocol';
 
@@ -269,7 +269,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
 
     /** How often a control moved while one dial was held: a brush past a knob is no wish. */
     let moved = { dial: null as ReturnType<typeof heldDial>, control: -1, times: 0 };
-    /** Hold a dial on the screen and move a control: that control turns it from now on. */
+    /** Hold a dial on the screen and move a control: that control turns it from now on, and nothing else. */
     const join = (id: string, map: string, heard: Heard): void => {
         const dial = heldDial();
         const { local, holder } = splitStoreId(id);
@@ -283,8 +283,14 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const outputs = outputsOf(controls, readMap(map), control)[control]!;
         const now = level.model.patch.wires.get(`${splitStoreId(dial.node).local}.${dial.port}`);
         if (!outputs.length || outputs.some((output) => now === `${local}.${output}`)) return;
-        useDevices.setState((state) => ({ first: { ...state.first, [id]: control } }));
-        useGraphStore.getState().addConnection(id, outputs[0]!, dial.node, dial.port);
+        const to = `${splitStoreId(dial.node).local}.${dial.port}`;
+        void binding.applyEdit((model) => {
+            const lines = takenTo(model, local, controls, controls[control]!, to);
+            return 'refused' in lines ? null : lines;
+        }, 'Connect', { together: true, holder }).then(() => {
+            // What it gave on its way here was for the dial it left.
+            turned.delete(id);
+        });
     };
 
     /** Devices no one drew, with controls found since they came: like a known one's, those take the dials still free. */
