@@ -406,7 +406,10 @@ fn run(
             for (slot, buffer) in out_refs.iter_mut().zip(outs.iter_mut()) {
                 *slot = &mut buffer[..frames];
             }
-            plugin.process(&in_refs[..n_ins], &mut out_refs[..n_outs], frames);
+            // As every host does: many plugins count on it.
+            oj_wire::tiny::as_zero(|| {
+                plugin.process(&in_refs[..n_ins], &mut out_refs[..n_outs], frames)
+            });
         }
         // A filter or an echo that took one such number in gives nothing else
         // for ever: the engine starts the plugin again.
