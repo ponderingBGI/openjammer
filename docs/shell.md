@@ -196,6 +196,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "versions" or "go
   back", "rename project", "save a copy".
+- One slip of the finger still finds a name: "revreb", "distorsion".
   It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
   hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).

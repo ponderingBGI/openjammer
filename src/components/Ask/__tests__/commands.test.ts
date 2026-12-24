@@ -343,6 +343,21 @@ describe('the commands that fit', () => {
     });
 });
 
+describe('a name with one slip of the finger', () => {
+    it('still finds it, with a letter too many, too few or wrong, or two the wrong way round', () => {
+        for (const words of ['revreb', 'reverbb', 'revrb', 'reverv', 'the revreb']) expect([words, fitting(words)]).toEqual([words, [['Add Reverb', true]]]);
+        add('epiano', 'Add Electric piano');
+        expect(fitting('electric paino')).toEqual([['Add Electric piano', true]]);
+    });
+
+    it('is not seen in a short word, behind another first letter, in a sentence, or in what fits already', () => {
+        add('cello', 'Add Cello');
+        add('gain', 'Add Gain');
+        for (const words of ['hello', 'gian', 'make the revreb longer', 'rvreeb']) expect([words, fitting(words)]).toEqual([words, []]);
+        expect(fitting('recorde')).toEqual([['Add Recorder', true]]);
+    });
+});
+
 describe('the parts of the app, by the names people have for them', () => {
     const meant = (words: string) => commandNamed(words, buildPaletteCtx())?.title;
     const pick = (words: string) => pickCommand(commandNamed(words, buildPaletteCtx())!, buildPaletteCtx(), words);

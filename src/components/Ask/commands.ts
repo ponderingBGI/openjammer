@@ -71,9 +71,34 @@ function waysToSay(query: string): string[] {
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     const [asSaid, short] = waysToSay(query);
     const found = commandsFor(asSaid!, ctx);
-    if (found.length || !short) return found;
+    if (found.length) return found;
     // Of a sentence only the whole name means it: "fix it" is an ask, not the first thing that begins with "fix".
-    return commandsFor(short, ctx).map((one) => ({ ...one, named: one.named && whole(short, one.action) }));
+    const pointed = short ? commandsFor(short, ctx).map((one) => ({ ...one, named: one.named && whole(short, one.action) })) : [];
+    return pointed.length ? pointed : mistyped(short ?? asSaid!, ctx);
+}
+
+/** From how many letters on a slip is seen: shorter words are often another word. */
+const SLIP_FROM = 5;
+
+/** The words with one letter too many, too few or wrong, or two the wrong way round; the first one is right. */
+function slipped(said: string, name: string): boolean {
+    if (said === name || said[0] !== name[0] || Math.abs(said.length - name.length) > 1) return false;
+    let from = 1;
+    while (from < said.length && said[from] === name[from]) from++;
+    const rest = (words: string, skip: number) => words.slice(from + skip);
+    if (said.length !== name.length) return said.length > name.length ? rest(said, 1) === rest(name, 0) : rest(said, 0) === rest(name, 1);
+    return rest(said, 1) === rest(name, 1) || (said[from] === name[from + 1] && said[from + 1] === name[from] && rest(said, 2) === rest(name, 2));
+}
+
+/** "revreb" and "distorsion": where nothing has the name typed, what is one slip of a finger away from it. */
+function mistyped(query: string, ctx: ActionCtx): Fitting[] {
+    const said = plain(query);
+    if (said.length < SLIP_FROM) return [];
+    return queryActions(ctx, { surface: 'palette' })
+        .filter((action) => !action.disabledReason && !action.away && [bare(action.title), ...(action.aka ?? []).map(plain)].some((name) => slipped(said, name)))
+        .sort((a, b) => Number(SHELF.includes(b.id)) - Number(SHELF.includes(a.id)) || a.title.length - b.title.length)
+        .slice(0, MOST)
+        .map((action) => ({ action, named: true }));
 }
 
 /** The words are the command's name, or what it is called too. */
