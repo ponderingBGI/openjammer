@@ -225,6 +225,13 @@ impl Noted {
     fn stands(&self) -> bool {
         plugins::file_hash(&self.file).is_ok_and(|hash| oj_core::hash::hex(&hash) == self.hash)
     }
+
+    /// The folder that came with it, unless something was put in it since.
+    fn untouched(self) -> Option<PathBuf> {
+        let installed = std::fs::metadata(&self.file).and_then(|about| about.modified());
+        let then = installed.ok()?;
+        (self.with).filter(|with| written_since(with, then).is_ok_and(|written| !written))
+    }
 }
 
 /// Every plugin installed from here that is still there.
@@ -282,18 +289,14 @@ pub fn remove(file: &Path) -> Result<(), String> {
         .parent()
         .ok_or_else(|| format!("{shown} is in no folder"))?;
     let cannot = |e: std::io::Error| format!("{shown}: {e}");
-    let made = std::fs::metadata(file).and_then(|about| about.modified());
-    let made = made.map_err(cannot)?;
+    let with = one.untouched();
     // Out of its place in one step: a bundle is never there by half.
     let stage = Stage(dir.join(format!("{STAGE}{}", std::process::id())));
     std::fs::create_dir(&stage.0).map_err(cannot)?;
     std::fs::rename(file, stage.0.join("old")).map_err(cannot)?;
     note(&others)?;
-    match one.with {
-        Some(with)
-            if others.iter().all(|o| o.with.as_ref() != Some(&with))
-                && written_since(&with, made).is_ok_and(|written| !written) =>
-        {
+    match with {
+        Some(with) if others.iter().all(|o| o.with.as_ref() != Some(&with)) => {
             std::fs::remove_dir_all(&with).map_err(|e| format!("{}: {e}", with.display()))
         }
         _ => Ok(()),
@@ -311,12 +314,15 @@ pub fn install(
     with: Option<&Path>,
     came_in: &str,
 ) -> Result<Vec<String>, String> {
+    // Asked before it is replaced: what a person put in the folder since is
+    // told by the old file's date, and with the new one's it would be lost.
+    let before = (installed().into_iter())
+        .find(|one| one.file == plugin.to && one.stands())
+        .and_then(Noted::untouched);
     let kinds = put(plugin, host, replace)?;
     if plugin.there != There::Same {
-        let (old, mut all): (Vec<_>, Vec<_>) = installed()
-            .into_iter()
-            .partition(|one| one.file == plugin.to);
-        let before = old.into_iter().find_map(|one| one.with);
+        let mut all = installed();
+        all.retain(|one| one.file != plugin.to);
         let hash = plugins::file_hash(&plugin.to)?;
         all.push(Noted {
             hash: oj_core::hash::hex(&hash),

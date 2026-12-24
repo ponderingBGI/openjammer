@@ -413,6 +413,19 @@ fn only_what_was_installed_from_here_is_taken_out_and_the_last_takes_its_sounds(
         .collect();
     assert_eq!(left, ["mine.clap"]);
 
+    // Nor is it lost when the plugin is renewed after it was saved.
+    std::fs::create_dir_all(&sounds).unwrap();
+    let (ok, said) = oj(&["install", &twin, "--with", &sounds]);
+    assert!(ok, "{said}");
+    let saved = s.write("sounds/own.wav", "");
+    let newer = [std::fs::read(&twin).unwrap(), vec![0]].concat();
+    std::fs::write(&twin, newer).unwrap();
+    let (ok, said) = oj(&["install", &twin, "--replace"]);
+    assert!(ok, "{said}");
+    let (ok, said) = oj(&["remove", &s.path("own/twin.clap")]);
+    assert!(ok, "{said}");
+    assert!(Path::new(&saved).exists());
+
     // One that its maker's installer replaced since is the person's.
     let (ok, said) = oj(&["install", &twin]);
     assert!(ok, "{said}");
