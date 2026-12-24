@@ -14,6 +14,8 @@ import { registerHistoryDriver, useHistoryStore, type HistoryEntry, type LooperV
 import type { CoreSession } from './CoreSession';
 import type { CoreValueHub } from './coreValues';
 import { loopersIn } from './coreLoopers';
+import { soundReaches } from './coreMixer';
+import { useCoreRuntime } from './coreRuntime';
 import { layersIn, LoopMemory, LOOPING, type LooperNow } from './loopMemory';
 
 /** How long an undo asked for may take to be seen, in milliseconds: after that a change is somebody's own. */
@@ -68,6 +70,20 @@ const newest = (): HistoryEntry | undefined => {
 };
 
 const records = (state: number) => state === LOOPING.waiting || state === LOOPING.firstTake || state === LOOPING.layer;
+
+/** The node of the served patch that has `path` in it: itself, or the group it is in. */
+const outermost = (path: string) => path.split('/')[0]!;
+
+/**
+ * Whether what `node` sounds like now goes into a loop: a looper records, and
+ * hears it. The loop plays it from then on.
+ */
+export function goesIntoLoop({ patch, kinds }: Pick<CoreSession, 'patch' | 'kinds'>, node: string): boolean {
+    const { hub } = useCoreRuntime.getState();
+    const loopers = (hub && followed.get(hub)) ?? new Map<string, Followed>();
+    const recording = new Set([...loopers].filter(([, { state }]) => records(state)).map(([path]) => outermost(path)));
+    return recording.size > 0 && soundReaches(patch, outermost(node), recording, kinds);
+}
 
 /** Follow the loopers of a session. `stopTake` calls off what is being recorded, if that is the newest thing done. */
 export function attachLooperTakes(session: CoreSession, hub: CoreValueHub): { detach: () => void; stopTake: () => boolean } {
