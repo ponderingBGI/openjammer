@@ -296,8 +296,10 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it.
   "Louder", "turn it down a bit" and "volume up" are the level of the chosen card, else of the speaker; "everything
   louder" is always the speaker. Each time is one step, and one step of undo.
+- A complaint is taken as the wish it is (`wishOf` in `commands.ts`): "the drums are too loud" is "drums quieter", "too much
+  reverb" is "less reverb", "the piano needs more reverb" is "more reverb on piano", "it's too fast" is "slower".
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "history",
-  "versions" or "go back", "rename project", "save a copy".
+  "versions" or "go back", "rename project", "save a copy", "what can I do" for the help.
 - One slip of the finger still finds a name: "revreb", "distorsion".
   It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
