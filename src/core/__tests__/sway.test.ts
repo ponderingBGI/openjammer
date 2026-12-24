@@ -27,6 +27,15 @@ describe('movement on a dial', () => {
         expect([...connections.values()].map(({ sourceNodeId, targetPortId }) => `${sourceNodeId} ${targetPortId}`)).toContain('lfo cutoff');
     });
 
+    it('names the cable that turns the dial, where one does', () => {
+        const patch = docFromLines(['node hand ctl.scale', 'node lfo ctl.lfo', 'node s ctl.sway', 'node lp audio.filter', 'wire lfo.value -> s.by', 'wire hand.value -> s.at', 'wire s.move -> lp.cutoff']);
+        const { nodes, connections } = projectGraph({ ...model, patch }, emptyOverlay());
+        const { data } = nodes.get('lp')!;
+        expect((data as unknown as { coreDriven: unknown }).coreDriven).toEqual({ cutoff: 'hand.value' });
+        expect(swayOf(data, 'cutoff')?.node).toBe('s');
+        expect([...connections.values()].map(({ sourceNodeId, targetPortId }) => `${sourceNodeId} ${targetPortId}`).sort()).toEqual(['hand cutoff', 'lfo cutoff']);
+    });
+
     it('takes the dial along its own way, and no further than its ends', () => {
         const cutoff = { min: 20, max: 20000 };
         expect(swayed(cutoff, 200, 0.5)).toBeCloseTo(6324.555, 2);

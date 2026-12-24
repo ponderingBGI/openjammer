@@ -4554,6 +4554,13 @@
     "dir": "core/kinds/ctl.sway",
     "in": [
       {
+        "name": "at",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "own": true
+      },
+      {
         "name": "by",
         "flow": "value",
         "type": "number",
