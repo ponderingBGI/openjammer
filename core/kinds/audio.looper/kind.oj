@@ -33,6 +33,7 @@ in  layer5   value bytes
 in  layer6   value bytes
 in  layer7   value bytes
 in  layer8   value bytes
+in  resume   event trigger
 out audio    stream formats=as:audio fail=bypass
 out state    value
 out layers   value
@@ -40,3 +41,4 @@ out kept     value
 out position value
 out loop     value unit=s
 out level    value
+out resume   value unit=s

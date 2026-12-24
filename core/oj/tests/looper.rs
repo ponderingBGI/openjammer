@@ -129,7 +129,7 @@ impl Playing {
     /// The value an output of the looper holds now.
     fn value(&self, port: &str) -> f32 {
         let outs = [
-            "audio", "state", "layers", "kept", "position", "loop", "level",
+            "audio", "state", "layers", "kept", "position", "loop", "level", "resume",
         ];
         let program = self.player.engine().program();
         let step = program
@@ -1133,6 +1133,39 @@ fn layers_kept_as_files_are_there_again_when_the_patch_is_opened() {
         &x[at(0.1)..at(0.2)],
         "the first alone",
     );
+}
+
+#[test]
+fn a_loop_told_where_it_would_be_by_now_plays_on_from_there() {
+    let scratch = Scratch::new("resume");
+    let x = noise(at(0.1));
+    let file = keep(&scratch.0.join("loop.oj"), &x, 1, RATE as u32);
+    let text = patch(&format!("wet=1 dry=0 layer1={file}"), &[("stop", "t1=0.3")]);
+    let mut p = Playing::new(&scratch, &text, Vec::new());
+    let program = p.player.engine().program();
+    let step = program.steps.iter();
+    let kind = &program.kinds[step
+        .clone()
+        .find(|step| program.nodes[step.node as usize] == "loop")
+        .unwrap()
+        .kind as usize];
+    let specs = p.library.specs();
+    let input = specs[kind].ins.iter().position(|i| i.name == "resume");
+    // Twice round and 30 ms on, given before its first block, as after a
+    // crash: the layer is not read yet then.
+    let trigger = oj_core::Event {
+        frame: 0,
+        data: [0.23f32.to_bits(), 0, 0],
+    };
+    assert!(p.player.give_event("loop", input.unwrap(), trigger));
+    p.until(0.2);
+    assert_eq!(p.value("state"), 3.0);
+    assert!((p.value("resume") - 0.03).abs() < 1e-4);
+    same(p.heard(0.07, 0.17), &x, "round from its beginning");
+    // Stopped, it says so, and nothing brings it back.
+    p.until(0.5);
+    assert!(silent(p.heard(0.3, 0.5)));
+    assert_eq!((p.value("state"), p.value("resume")), (5.0, -1.0));
 }
 
 #[test]

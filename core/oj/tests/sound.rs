@@ -1477,6 +1477,70 @@ fn a_song_plays_on_in_time_after_its_engine_was_killed() {
     serving.stop(&patch);
 }
 
+#[test]
+fn a_loop_plays_on_in_time_with_the_song_after_its_engine_was_killed() {
+    use std::io::{BufRead, Write};
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("loops-on");
+    let patch = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120 autoplay=0\nnode osc audio.sine freq=220 level=0.5\nnode loop audio.looper dry=0 length=1.5\nnode out audio.out\nwire osc.audio -> loop.audio\nwire loop.audio -> out.audio\n",
+    );
+    let say = |line: &str| {
+        let (ok, said) = oj(&["tell", &patch, line, "--listen", "0.1"]);
+        assert!(ok, "{line}: {said}");
+        said
+    };
+    // How far the loop is from the song, in seconds, asked in one breath;
+    // `None` while it does not play.
+    let apart = || {
+        let (read, mut write) = oj::serve::connect(Path::new(&patch)).ok()?;
+        write
+            .write_all(b"watch loop.resume\ntransport\nbye\n")
+            .ok()?;
+        let said: Vec<String> = read.lines().map_while(Result::ok).collect();
+        let along = said
+            .iter()
+            .find_map(|line| line.strip_prefix("value loop.resume "))?;
+        let along: f64 = along.parse().ok()?;
+        let song = transport_field(&said.join("\n"), "position") / 2.0;
+        (along >= 0.0).then(|| (song - along).rem_euclid(1.5))
+    };
+    let until = |what: &str, test: &dyn Fn() -> bool| {
+        let asked = Instant::now();
+        while !test() {
+            assert!(asked.elapsed().as_secs() < 20, "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    say("transport play");
+    say("fire loop.record");
+    until("it never played", &|| apart().is_some());
+    let said = say("take loop 1");
+    let (_, more) = oj(&["tell", &patch, "take loop 1", "--listen", "1"]);
+    let said = format!("{said}{more}");
+    let blob = said
+        .split_whitespace()
+        .find(|word| word.starts_with("blob:"))
+        .expect(&said);
+    say(&format!("set loop.layer1 {blob}"));
+    std::thread::sleep(Duration::from_millis(1_200));
+    let before = apart().expect("it plays");
+    drop(serving);
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    until("it did not play on", &|| apart().is_some());
+    let after = apart().unwrap();
+    let off = (after - before + 0.75).rem_euclid(1.5) - 0.75;
+    assert!(off.abs() < 0.03, "{before} before, {after} after");
+    serving.stop(&patch);
+    // Opened as usual, it stands until someone plays it.
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(apart(), None);
+    serving.stop(&patch);
+}
+
 /// The app that started an engine crashes: the pipes the engine and its
 /// plugin hosts write to lose their reader, and nobody says `stop`.
 #[cfg(target_os = "linux")]
