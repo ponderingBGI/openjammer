@@ -16,6 +16,7 @@ mod card_watch;
 mod cards;
 pub mod comfy;
 pub mod confine;
+mod cost;
 mod cover;
 /// Only Linux gives a card to one program directly.
 #[cfg(any(test, all(feature = "cpal", target_os = "linux")))]

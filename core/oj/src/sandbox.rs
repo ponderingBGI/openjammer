@@ -841,6 +841,8 @@ pub struct Sandbox {
     inlets: HashMap<String, oj_core::level::Inlet>,
     /// The `audio.recorder` nodes and the takes they made.
     pub recorders: crate::recorder::Recorders,
+    /// What the sound costs, while somebody asks for it.
+    pub costs: Option<Box<crate::cost::Costs>>,
     /// What each `audio.out` node played last, while the patch is served.
     pub pasts: crate::pasts::Pasts,
     /// The `audio.out` node that runs first in a block among those heard
@@ -1052,6 +1054,7 @@ impl Sandbox {
             input: crate::input::Block::default(),
             inlets: HashMap::new(),
             recorders: Default::default(),
+            costs: None,
             pasts: Default::default(),
             channels: 1,
             probed: Vec::new(),
@@ -1770,17 +1773,37 @@ impl Runner for Sandbox {
             self.run(step, io);
             return false;
         }
+        let since = self.costs.is_some().then(Instant::now);
         (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let node = &self.node_ids[step.node as usize];
-        self.plugins.post(node, step, io)
+        let beside = self.plugins.post(node, step, io);
+        self.cost(step, since);
+        beside
     }
 
     fn finish(&mut self, step: &Step, io: &mut Io<'_>) {
+        let since = self.costs.is_some().then(Instant::now);
         let node = &self.node_ids[step.node as usize];
         self.plugins.collect(node, step, io);
+        self.cost(step, since);
     }
 
     fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+        let since = self.costs.is_some().then(Instant::now);
+        self.run_step(step, io);
+        self.cost(step, since);
+    }
+}
+
+impl Sandbox {
+    /// A node worked since then, when it is counted what the sound costs.
+    fn cost(&mut self, step: &Step, since: Option<Instant>) {
+        if let (Some(costs), Some(since)) = (&mut self.costs, since) {
+            costs.worked(step.node, since);
+        }
+    }
+
+    fn run_step(&mut self, step: &Step, io: &mut Io<'_>) {
         // The inputs the song's lanes move hold the lanes' values for this
         // block, or their own constants where a lane does not play.
         (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
