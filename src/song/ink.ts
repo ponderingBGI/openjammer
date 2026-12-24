@@ -108,6 +108,8 @@ export interface InkState {
     look: (on: string, by: -1 | 1) => void;
     wipe: (id: number) => void;
     setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'lies'>) => void;
+    /** Phrases of an earlier page, drawn again. */
+    bring: (phrases: readonly Omit<Phrase, 'id'>[]) => void;
     clear: () => void;
 }
 
@@ -205,6 +207,7 @@ export const useInk = create<InkState>((set) => ({
         // Taken out again, it is no longer the one looked at.
         looked: Object.fromEntries(Object.entries(state.looked).filter(([, looked]) => kept || looked !== id)),
     })),
+    bring: (phrases) => set((state) => ({ phrases: latest([...phrases.map((phrase) => ({ ...phrase, id: ++lastId })), ...state.phrases]) })),
     clear: () => set({ phrases: [], looked: {}, pedals: {} }),
 }));
 

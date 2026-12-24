@@ -5,7 +5,7 @@
 
 use super::pieces::{Sound, Then};
 use super::{Half, Stage};
-use oj_core::past::{Cut, Past, Which, PIECE, SIDES};
+use oj_core::past::{Cut, Past, Which, PIECE, SIDES, SPEAKERS};
 use oj_core::{Io, Program, Step};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
@@ -54,7 +54,8 @@ impl Keep {
 
 #[derive(Default)]
 pub(super) struct Pasts {
-    /// Nothing for a speaker the browser gave no memory for.
+    /// Nothing for a speaker past the first [`SPEAKERS`], or one the browser
+    /// gave no memory for.
     nodes: BTreeMap<Rc<str>, Option<Past>>,
     keeps: VecDeque<Keep>,
     /// A piece on its way out, in memory used again.
@@ -107,9 +108,12 @@ impl Stage {
             }
             stays
         });
+        let mut held = pasts.nodes.values().flatten().count();
         for node in nodes {
             if !matches!(pasts.nodes.get(node), Some(Some(_))) {
-                let past = Past::new(self.sample_rate);
+                let room = held < SPEAKERS;
+                let past = room.then(|| Past::new(self.sample_rate)).flatten();
+                held += usize::from(past.is_some());
                 pasts.nodes.insert(node.into(), past);
                 pasts.piece.reserve(PIECE * SIDES);
                 pasts.keeps.reserve(MOST);
@@ -203,6 +207,7 @@ impl Stage {
 #[cfg(test)]
 mod tests {
     use crate::Session;
+    use oj_core::past::SPEAKERS;
 
     /// What is kept while the sound goes on, over an edit elsewhere, is what
     /// the page heard, piece by piece.
@@ -277,6 +282,32 @@ mod tests {
         run(&mut s, 1, &mut kept, &mut heads);
         assert_eq!(heads.last().unwrap(), "out 3 2 48000 gone");
         assert!(s.say("past out", 0).ends_with("refused"));
+    }
+
+    /// A song with a speaker for each of its tracks: the first ones are held,
+    /// and one that goes makes room for another.
+    #[test]
+    fn no_more_speakers_are_held_than_there_is_room_for() {
+        let mut s = Session::new();
+        let kind = "kind audio.out\nin audio stream formats=1,2\nin volume value default=1\nin mute value default=0\nin keep event trigger\nin bars value default=0";
+        assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        let nodes: String = (0..SPEAKERS + 3)
+            .map(|i| format!("\nnode out{i} audio.out"))
+            .collect();
+        assert!(s.say(&format!("load{nodes}"), 0).ends_with("ok"));
+        assert!(s.say("run 48000", 0).ends_with("ok"));
+        let held = |s: &mut Session| -> Vec<String> {
+            let nodes = &s.stage().pasts.nodes;
+            (nodes.iter().filter(|(_, past)| past.is_some()))
+                .map(|(node, _)| node.to_string())
+                .collect()
+        };
+        let first = held(&mut s);
+        assert_eq!(first.len(), SPEAKERS);
+        assert!(s.say(&format!("del {}", first[0]), 0).ends_with("ok"));
+        let then = held(&mut s);
+        assert_eq!(then.len(), SPEAKERS);
+        assert!(first[1..].iter().all(|node| then.contains(node)));
     }
 
     /// A speaker the browser gives no memory for plays, and says why
