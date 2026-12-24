@@ -72,6 +72,7 @@
 mod next;
 
 use crate::card_watch::{Left, Losses, Watch};
+use crate::cost::Costs;
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::input::Input;
@@ -2895,6 +2896,12 @@ const EDIT_SETTLES: Duration = Duration::from_millis(500);
 /// How long a sound waits at most for what the pick before it left to be
 /// named, so that each is a step of its own.
 const LEFT_PATIENCE: Duration = Duration::from_millis(400);
+
+/// The kind of each node of `patch`, by its id.
+fn cards_of(patch: &Patch) -> HashMap<&str, &str> {
+    let nodes = patch.nodes.iter();
+    nodes.map(|n| (n.id.as_str(), n.kind.as_str())).collect()
+}
 
 impl Service {
     /// Make what the plugins' editors did into ops: one `set` for each
@@ -6329,6 +6336,7 @@ impl Service {
             READ_IN_PLACE,
         );
         self.stage.player.sandbox.plugins.drop_ahead();
+        self.fit_costs();
         if let Some(sound) = self.stage.sound.as_mut() {
             sound.swapped();
         }
@@ -6342,6 +6350,42 @@ impl Service {
         self.restock();
         self.owed = false;
         Ok(())
+    }
+
+    /// Go on counting what the sound costs with the nodes that play now.
+    fn fit_costs(&mut self) {
+        let player = &mut self.stage.player;
+        if let Some(mut costs) = player.sandbox.costs.take() {
+            costs.fit(player.engine().program(), &cards_of(&self.patch));
+            player.sandbox.costs = Some(costs);
+        }
+    }
+
+    /// `cost on`, `cost off` and `cost`: what the sound costs, from one to
+    /// the other.
+    fn cost(&mut self, ask: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        let rate = self.stage.rate;
+        let player = &mut self.stage.player;
+        match ask {
+            ["on"] => {
+                let program = player.engine().program();
+                let costs = Costs::new(program, &cards_of(&self.patch));
+                player.sandbox.costs = Some(Box::new(costs));
+                Ok(Vec::new())
+            }
+            [] | ["off"] => {
+                let costs = match ask {
+                    [] => player.sandbox.costs.clone(),
+                    _ => player.sandbox.costs.take(),
+                };
+                self.stage.leave();
+                match costs {
+                    Some(costs) => Ok(costs.lines(rate)),
+                    None => Err(vec!["nothing is counted: say 'cost on' first".to_string()]),
+                }
+            }
+            _ => Err(vec!["it is 'cost on', 'cost' or 'cost off'".to_string()]),
+        }
     }
 
     /// `hold`: a client begins an edit of several lines. Each is checked as
@@ -7950,6 +7994,7 @@ impl Service {
             },
             ["check"] => self.check(),
             ["audio"] => Ok(self.audio_lines()),
+            ["cost", ask @ ..] => self.cost(ask),
             ["devices"] => {
                 self.list_devices(client);
                 return;

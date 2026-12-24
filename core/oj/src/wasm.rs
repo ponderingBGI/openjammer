@@ -69,7 +69,7 @@ pub struct Limits {
 const GRACE: Duration = Duration::from_millis(20);
 
 /// The processor time this thread has used, where the system says it.
-fn spent() -> Option<Duration> {
+pub fn spent() -> Option<Duration> {
     #[cfg(unix)]
     {
         let now = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);

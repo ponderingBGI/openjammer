@@ -2873,6 +2873,41 @@ fn a_card_that_was_left_while_it_was_away_is_said_to_be_back_and_nothing_goes_ba
 }
 
 #[test]
+fn what_the_sound_costs_is_said_by_kind_and_goes_on_over_an_edit() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("cost");
+    let patch = scratch.write(
+        "p.oj",
+        "node saw audio.saw\nnode out audio.out\nwire saw.audio -> out.audio\n",
+    );
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    let tell = |line: &str| oj(&["tell", &patch, line]);
+    assert!(!tell("cost").0, "nothing is counted yet");
+    assert!(tell("cost on").0);
+    until_within(30, "it is counted", || {
+        tell("cost").1.contains("cost block ")
+    });
+    let said = tell("cost").1;
+    assert!(said.contains("cost of audio.saw nodes=1 "), "{said}");
+    assert!(!said.contains("audio.sine"), "{said}");
+    // An effect that is a patch is said with what is in it.
+    let edit = "node wide audio.flanger";
+    assert!(tell(edit).0);
+    assert!(tell("unwire out.audio").0);
+    assert!(tell("wire saw.audio -> wide.audio").0);
+    assert!(tell("wire wide.audio -> out.audio").0);
+    until_within(30, "the new node is counted too", || {
+        tell("cost")
+            .1
+            .contains("cost of audio.flanger/audio.chorus nodes=1 ")
+    });
+    let (ok, said) = tell("cost off");
+    assert!(ok && said.contains("cost of audio.saw nodes=1 "), "{said}");
+    assert!(!tell("cost").0, "nothing is counted any more");
+    serving.stop(&patch);
+}
+
+#[test]
 fn a_node_routed_to_the_main_device_is_never_heard_on_the_next_one() {
     let _quiet = quiet::beside();
     let scratch = Scratch::new("route-main");
