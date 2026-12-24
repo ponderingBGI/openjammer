@@ -241,6 +241,7 @@ export const HINTS = {
     songPlay: { hint: 'Play the song', explain: 'It comes in on the next line of the beat that plays. Where none plays, the beat starts with it.' },
     songWaits: { hint: 'Call it off' },
     songStop: { hint: 'Stop the song' },
+    songListen: { hint: 'Hear it in the headphones', explain: 'In time with what plays. The room does not hear it, and it still comes in from its start.' },
     songTempo: { hint: 'Give the set this tempo', explain: 'At once while nothing plays, over four bars while something does.' },
     songHalf: { hint: 'Half the tempo' },
     songDouble: { hint: 'Twice the tempo' },

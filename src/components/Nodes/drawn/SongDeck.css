@@ -70,6 +70,36 @@
     color: var(--text-primary);
 }
 .song-deck__own:disabled { cursor: default; }
+.song-deck__listen {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background var(--motion-fast), color var(--motion-fast);
+}
+.song-deck__listen svg {
+    fill: none;
+    stroke: currentcolor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.song-deck__listen:not(:disabled, [aria-pressed='true']):hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+.song-deck__listen[aria-pressed='true'] {
+    background: color-mix(in oklab, var(--audio-connection) 24%, var(--bg-tertiary));
+    color: var(--text-primary);
+}
+.song-deck__listen:disabled { cursor: default; opacity: 0.4; }
 
 
 /* ---- The wave ------------------------------------------------------------ */
@@ -244,6 +274,14 @@ path.song-deck__mark {
 
 /* It needs the room of the sockets' names: their colour says what they are. */
 .oj-node:has(.song-deck__top) .oj-port-row:first-child .oj-port-row__label { display: none; }
+/* What the headphones hear leaves by the same socket: the card stays as it is under the hand that presses their button. */
+.oj-node:has(.song-deck__top) .oj-port-row:has([data-port-id='ears']) {
+    height: 0;
+    min-height: 0;
+    margin: calc(-12px - var(--space-sm)) 0 12px;
+    opacity: 0;
+    pointer-events: none;
+}
 
 /* ---- Without a song ------------------------------------------------------ */
 .song-deck__empty {

@@ -38,12 +38,13 @@ wire deck.audio -> out.audio
 | `cue` | where it starts and where `stop` puts it, in seconds; -1 is the first downbeat, or the file's start when no beat was found |
 | `bpm`, `first` | the song's tempo and its first downbeat in seconds, in place of what was found; 0 and -1 use what was found |
 | `level` | how loud, 0 to 4. It moves smoothly. Openjammer sets it once for a song that is let go on the canvas, so that every song plays at -14 LUFS (`src/core/autoGain.ts`) |
+| `listen` | hear it in the headphones, or no more: at once and on the transport's beat, from where it stands, through the output `ears`. What `audio` plays, and when, is the same with or without it. A `seek` while the song stands still moves both. Once the song starts for the room, this ends |
 | `resume` | a trigger whose number is a place in seconds: play on from there as soon as the song is read that far, on the transport's beats again when it follows. What the reading takes is left out, and after 30 seconds it is given up. The engine asks this after a crash |
 | `clock`, `tempo`, `beats`, `bar`, `counting` | the transport, followed by themselves; wire them when the patch has more than one |
 
 ## Outputs
 
-`audio` is stereo or mono, as what it leads to takes. `playing` and `waiting` (for its line, or for the song to be read) are switches. `position` and `length` are in seconds, and `rate` is the tempo it plays at now. `beat` fires on each beat of the song and `line` on the first of each bar, on their exact frames. `resume` says where it plays, in seconds, and -1 when it does not: with it the engine has the song play on after a crash ([kinds.md](../../../docs/kinds.md)).
+`audio` is stereo or mono, as what it leads to takes. `playing` and `waiting` (for its line, or for the song to be read) are switches. `position` and `length` are in seconds, and `rate` is the tempo it plays at now. `beat` fires on each beat of the song and `line` on the first of each bar, on their exact frames. `resume` says where it plays, in seconds, and -1 when it does not: with it the engine has the song play on after a crash ([kinds.md](../../../docs/kinds.md)). `ears` is what is heard since `listen`, for an [`audio.cue`](../audio.cue/README.md), and `listening` says whether it is.
 
 ## How it sounds
 

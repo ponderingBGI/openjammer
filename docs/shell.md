@@ -621,7 +621,9 @@ later ("record my set" adds one and begins; behind a chosen card it hears that c
 (`src/core/playsAtOnce.ts`). A press on a take plays it, Space ends it, and the button beside it saves
 it as a WAV (`Nodes/TakeRow.tsx`); "play the recording" and "save the recording" mean the newest.
 "Cue" sends the chosen card to the Headphones card, taken before its fader, and once more takes it off
-(`src/core/cue.ts`). That card plays only on an output of its own and says "Silent" until it has one:
+(`src/core/cue.ts`). A song's card has a button for it once there are headphones: the song is heard
+there at once and in time, while the one for the room stands at its start, and when that comes in the
+headphones let go of it. The Headphones card plays only on an output of its own and says "Silent" until it has one:
 only an output that is called headphones is taken by itself, for any other may be the room's. The first sound on a canvas somebody emptied brings a speaker, a keyboard
 plays the instrument nothing plays yet, and the first speaker hears what is there: they join in whatever
 order they come. The card and its cables are one `Ctrl+Z`. Where two answers are

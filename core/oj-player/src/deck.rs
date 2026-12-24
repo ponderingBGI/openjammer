@@ -35,6 +35,11 @@ pub(crate) enum Act {
     Resume(f64, f64),
     /// The transport begins the bar of this number.
     Bar(f64),
+    /// Listen to it, or no more: for the deck of the headphones, which is
+    /// told as [`Act::Listened`] where the one for the room stands.
+    Listen,
+    Listened(Option<f64>),
+    Nothing,
 }
 
 /// What a deck makes its sound with.
@@ -336,6 +341,16 @@ impl Deck {
         std::mem::take(&mut self.left)
     }
 
+    /// The song that is heard.
+    pub(crate) fn plays(&self) -> Option<Key> {
+        self.voice.map(|voice| voice.key)
+    }
+
+    /// Where a hand put it while it stands, in seconds.
+    pub(crate) fn place(&self) -> Option<f64> {
+        self.place
+    }
+
     pub(crate) fn names(&self) -> Option<Key> {
         self.named
     }
@@ -367,6 +382,13 @@ impl Deck {
                 self.waits |= self.voice.is_none() && self.named.is_some() && !self.failed;
             }
             Act::Stop => self.halt(),
+            Act::Listened(place) => {
+                self.act(Act::Press, turn);
+                if self.waits {
+                    self.place = place;
+                }
+            }
+            Act::Listen | Act::Nothing => {}
             Act::Bar(number) => {
                 if turn.settings.counting && !self.clock.on {
                     // It begins to play on this frame, before its values say so.

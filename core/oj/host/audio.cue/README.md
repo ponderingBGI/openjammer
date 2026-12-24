@@ -11,8 +11,10 @@ What one person hears in their headphones and the room does not: the next song b
 ```
 node song  audio.player
 node phones audio.cue
-wire song.audio -> phones.audio
+wire song.ears -> phones.audio
 ```
+
+A song has an output for this, `ears`: a trigger on its `listen` plays it there in time with the room, and the song itself still comes in from its start.
 
 `oj tell set.oj audio route phones "Headphones"` puts it on the output of that name, as `devices` lists it.
 

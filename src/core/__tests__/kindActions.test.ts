@@ -78,7 +78,7 @@ describe('kind actions', () => {
         const ctx = buildMenuCtx({ point: { x: 120, y: 80 } });
         const offered = firstCommands(ctx).map(({ action }) => action);
         // Not one that another replaced, nor the parts every patch is made of, but for those on the shelf, nor the timeline's own tracks.
-        expect(kinds.map(({ id }) => id).filter((id) => !JOINT_KINDS.has(id) && !offered.some((action) => action.id === kindActionId(id)))).toEqual(['audio.drums', 'audio.gain', 'audio.mono', 'audio.out', 'audio.poly', 'audio.switch', 'audio.voice', 'audio.widen', 'ctl.print', 'ctl.probe', 'ctl.transport', 'ctl.vibrato', 'picture.comfyui', 'timeline.track']);
+        expect(kinds.map(({ id }) => id).filter((id) => !JOINT_KINDS.has(id) && !offered.some((action) => action.id === kindActionId(id)))).toEqual(['audio.cue', 'audio.drums', 'audio.gain', 'audio.mono', 'audio.out', 'audio.poly', 'audio.switch', 'audio.voice', 'audio.widen', 'ctl.print', 'ctl.probe', 'ctl.transport', 'ctl.vibrato', 'picture.comfyui', 'timeline.track']);
         for (const title of ['Add Print', 'Add Probe', 'Add Mono', 'Add Widen']) {
             expect(searchCommands(title.slice(4)).some((action) => action.title === title), title).toBe(true);
         }

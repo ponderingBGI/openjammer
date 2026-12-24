@@ -177,8 +177,8 @@ export const songsComing = (): Promise<void> | null => coming;
 
 export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () => void {
     let alive = true;
-    /** For each Player that plays: what ends it. */
-    const playing = new Map<string, () => void>();
+    /** For each Player that plays: what ends the part it plays, and with `goesOn` only that. */
+    const playing = new Map<string, (goesOn?: boolean) => void>();
     const watched = new Map<string, () => void>();
     let played: Played[] = [];
     let times = 0;
@@ -213,7 +213,7 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         const ref = parseBlobRef(blob ?? '');
         if (!sets || !blob || !ref || playing.has(node)) return;
         let over = false;
-        playing.set(node, () => { over = true; });
+        playing.set(node, (goesOn) => { if (!goesOn) over = true; });
         const own = await gridOf(sets, ref.hash);
         if (over || !alive) return;
         if (!own) return void playing.delete(node);
@@ -243,10 +243,6 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
             const { arrangement, isPlaying, transportPending, transportMotion, playheadTick } = useArrangementStore.getState();
             const { status } = useCoreTransport.getState();
             const rolls = arrangement && isPlaying && transportPending === null && transportMotion === 1;
-            if (!isPlaying) {
-                stops(true);
-                return settle();
-            }
             const follows = Number(session.patch.nodes.get(node)?.sets.get('follow') ?? 1) >= 0.5;
             const place = placeOf(node);
             if (!rolls || !follows || !status || !place.heard || seconds === undefined) return stops();
@@ -267,7 +263,7 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
             }
         };
         const off = hub.subscribe(`${node}.position`, hear);
-        playing.set(node, () => { off(); stops(!useArrangementStore.getState().isPlaying); });
+        playing.set(node, (goesOn) => { if (!goesOn) off(); stops(goesOn); });
     };
     const ends = (node: string) => {
         playing.get(node)?.();
@@ -337,6 +333,12 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
     const offs = [
         session.on('loaded', () => { played = []; rows = new Map(); look(); }),
         session.on('op', ({ op }) => { rows = new Map(); if (op === 'node' || op === 'del' || op === 'kind') look(); }),
+        // Told right when it stops: Play can come again before a Player has said that it stopped too.
+        useArrangementStore.subscribe(({ isPlaying }, before) => {
+            if (isPlaying || !before.isPlaying) return;
+            for (const stops of playing.values()) stops(true);
+            settle();
+        }),
         useInk.subscribe(({ phrases }, before) => { if (phrases !== before.phrases && phrases.some(({ kept }) => kept)) settle(); }),
     ];
     look();

@@ -364,7 +364,7 @@ Every effect has an input `on` (1, or 0 to take it out) that its manifest does n
 - Past an effect that is late the sound is as late, so taking it out moves nothing, and there is no gap.
 - The effect keeps running while it is off, on silence.
 - A kind that has an input `on` of its own and a host kind get none. `kind.rs` and `kind.sig` never see it. `oj kinds --json` says `"switched":true`.
-- What makes a sound out of none has it too: every kind with one stream out, called `audio`, and no stream in, an instrument, a player, a hosted instrument, a group of them. At 0 it is silent, over the same 10 ms, and it plays on unheard, so it comes back where it would have been.
+- What makes a sound out of none has it too: every kind with one stream out, called `audio`, and no stream in, an instrument, a player, a hosted instrument, a group of them. At 0 it is silent, over the same 10 ms, and it plays on unheard, so it comes back where it would have been. A second one called `ears`, for headphones, may be beside it, and is heard at 0 too.
 - A patch that neither sets nor wires it runs as if there were no such thing: the engine puts `audio.switch` and `audio.mix` around an effect, and `audio.switch` behind a sound, only when it is asked for (`oj-core/src/switch.rs`).
 
 ## The transport

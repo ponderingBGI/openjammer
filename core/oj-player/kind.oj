@@ -20,6 +20,7 @@ in  beats    value from=ctl.transport.position
 in  bar      event trigger from=ctl.transport.bar
 in  resume   event trigger
 in  counting value from=ctl.transport.counting
+in  listen   event trigger
 out audio    stream formats=2,1
 out playing  value choices=off,on
 out waiting  value choices=off,on
@@ -29,3 +30,5 @@ out rate     value unit=BPM
 out beat     event trigger
 out line     event trigger
 out resume   value unit=s
+out ears     stream formats=2,1
+out listening value choices=off,on

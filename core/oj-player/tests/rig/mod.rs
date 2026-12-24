@@ -14,7 +14,9 @@ pub const RATE: u32 = 48_000;
 pub const BLOCK: usize = 128;
 pub const SONG: Key = [1; 32];
 /// The outputs of a player, which tell its step from the transport's.
-const OUTS: usize = 9;
+const OUTS: usize = 11;
+/// Somebody at the headphones.
+const HEAR: &str = "kind test.hear\nin audio stream formats=2,1\n";
 
 struct Hosts {
     transports: Transports,
@@ -36,6 +38,7 @@ impl Runner for Hosts {
                 self.worst = self.worst.max(took);
                 self.spent += took;
             }
+            0 => {}
             _ => self.transports.run("t", step, io),
         }
     }
@@ -48,6 +51,8 @@ pub struct Rig {
     frame: u64,
     /// What sounded, left and right.
     pub heard: Vec<[f32; 2]>,
+    /// What the headphones heard.
+    pub ears: Vec<[f32; 2]>,
     /// The frames beats and first beats were given on.
     pub beats: Vec<u64>,
     pub lines: Vec<u64>,
@@ -63,15 +68,25 @@ pub fn parts(samples: &[f32], channels: usize) -> impl Iterator<Item = Arc<Vec<f
 impl Rig {
     /// A player beside a transport that stands still, with `inputs` set.
     pub fn new(bpm: f32, inputs: &str) -> Rig {
-        let texts = [oj_transport::KIND, oj_player::KIND].map(|text| parse_kind(text).unwrap());
+        Rig::with(bpm, inputs, true)
+    }
+
+    /// The same, with somebody at the headphones or not.
+    pub fn with(bpm: f32, inputs: &str, ears: bool) -> Rig {
+        let texts =
+            [oj_transport::KIND, oj_player::KIND, HEAR].map(|text| parse_kind(text).unwrap());
         let names = texts[1].ins.iter().enumerate();
         let names = names.map(|(at, port)| (port.name.clone(), at)).collect();
         let kinds: Kinds = texts
             .map(|kind| (kind.id.clone(), kind))
             .into_iter()
             .collect();
-        let text =
-            format!("node t ctl.transport bpm={bpm} autoplay=0\nnode p audio.player {inputs}");
+        let mut text = format!(
+            "node t ctl.transport bpm={bpm} autoplay=0\nnode p audio.player {inputs}\nnode e test.hear"
+        );
+        if ears {
+            text += "\nwire p.ears -> e.audio";
+        }
         let program = compile(&Patch::parse_with(&text, &kinds).unwrap(), &kinds).unwrap();
         let mut hosts = Hosts {
             transports: Transports::default(),
@@ -88,6 +103,7 @@ impl Rig {
             inputs: names,
             frame: 0,
             heard: Vec::new(),
+            ears: Vec::new(),
             beats: Vec::new(),
             lines: Vec::new(),
             block: BLOCK,
@@ -140,7 +156,7 @@ impl Rig {
     fn step(&self, outs: usize) -> &Step {
         let mut steps = self.engine.program().steps.iter();
         steps
-            .find(|step| (step.outs.len() == OUTS) == (outs == OUTS))
+            .find(|step| !step.outs.is_empty() && (step.outs.len() == OUTS) == (outs == OUTS))
             .unwrap()
     }
 
@@ -195,6 +211,10 @@ impl Rig {
         self.value(2) == 1.0
     }
 
+    pub fn listening(&self) -> bool {
+        self.value(10) == 1.0
+    }
+
     pub fn position(&self) -> f32 {
         self.value(3)
     }
@@ -229,12 +249,15 @@ impl Rig {
                 .position(|s| s.node == step.node);
             let (frame, node) = (self.frame, index.unwrap());
             let (heard, beats, lines) = (&mut self.heard, &mut self.beats, &mut self.lines);
+            let ears = &mut self.ears;
             self.engine.step(oj_core::AUDIO, node, run, |step, io| {
                 let at = heard.len();
-                heard.resize(at + run, [0.0; 2]);
-                for channel in 0..2 {
-                    let out = io.channel_out(step, 0, channel);
-                    (heard[at..].iter_mut().zip(out)).for_each(|(to, s)| to[channel] = *s);
+                for (list, out) in [(&mut *heard, 0), (ears, 9)] {
+                    list.resize(at + run, [0.0; 2]);
+                    for channel in 0..2 {
+                        let out = io.channel_out(step, out, channel);
+                        (list[at..].iter_mut().zip(out)).for_each(|(to, s)| to[channel] = *s);
+                    }
                 }
                 for (out, list) in [(6, beats), (7, lines)] {
                     let input = oj_core::Input {
