@@ -311,6 +311,29 @@ describe('the commands that fit', () => {
         expect(places()).toEqual([0, at * 4 / 3, at * 2]);
     });
 
+    it('repeat the whole song from its next bar line, with nothing chosen, and go to where it ends', () => {
+        registerAll(songCommands());
+        expect(fitting('repeat').some(([title]) => title === 'Repeat the song')).toBe(false);
+        const { getState } = useArrangementStore;
+        const song = structuredClone(SONG);
+        // It ends a beat into its last bar: the copy waits for the next one.
+        song.tracks[0]!.clips.at(-1)!.lengthTick += song.ppq!;
+        getState().setArrangement(song);
+        const places = () => getState().arrangement!.tracks.map(({ clips }) => clips.map(({ startTick }) => startTick));
+        const end = () => Math.max(...getState().arrangement!.tracks.flatMap(({ clips }) => clips.map((clip) => clip.startTick + clip.lengthTick)));
+        const [before, endsAt, bar] = [places(), end(), song.ppq! * 4];
+        const say = (words: string) => commandNamed(words, buildPaletteCtx())!.run(buildPaletteCtx());
+        say('go to the end');
+        expect(getState().currentTick()).toBe(endsAt);
+        say('repeat');
+        const by = Math.ceil(endsAt / bar) * bar;
+        expect(places()).toEqual(before.map((track) => [...track, ...track.map((tick) => tick + by)]));
+        // The copy is chosen now, and so "repeat" is about its clips.
+        expect(fitting('repeat')).toEqual([['Duplicate clip', true]]);
+        useHistoryStore.getState().undo();
+        expect(places()).toEqual(before);
+    });
+
     it('mean the whole song where nothing is chosen, and the clip one is inside of', () => {
         registerAll(songCommands());
         const song = structuredClone(SONG);
