@@ -717,6 +717,8 @@ struct Taking {
     /// Which of the node's sounds, counted from 1.
     number: usize,
     held: crate::wasm::Held,
+    /// How many beats it has, 0 when that is not known.
+    beats: f32,
     samples: Vec<f32>,
 }
 
@@ -4115,12 +4117,14 @@ impl Service {
         if self.taking.iter().any(|t| same(t) && t.held == held) {
             return Ok(Vec::new());
         }
+        let beats = self.stage.player.sandbox.beats(node, number - 1);
         self.taking.retain(|t| !same(t));
         self.stage.leave();
         self.taking.push_back(Taking {
             node: node.to_string(),
             number,
             held,
+            beats,
             samples: Vec::with_capacity(held.frames * held.channels),
         });
         Ok(Vec::new())
@@ -4146,6 +4150,7 @@ impl Service {
             node,
             number,
             held,
+            beats,
             samples,
         } = taking;
         if !same {
@@ -4161,6 +4166,7 @@ impl Service {
                 crate::background::give_way();
                 let kept = crate::wav::bytes(&samples, held.channels as u16, rate)
                     .map_err(|e| e.to_string())
+                    .map(|bytes| crate::wav::with_beats(bytes, beats, held.frames, rate))
                     .and_then(|bytes| crate::blobs::put_in(&dir, &bytes))
                     .map(|hash| (hash, held.frames as f64 / rate as f64));
                 let _ = said.send(Said::Taken(of, number, kept));

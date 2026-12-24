@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barsPath, layersIn, LoopMemory, PARTS, spanOf } from '../loopMemory';
+import { alongLoop, barsPath, layersIn, LoopMemory, PARTS, spanOf } from '../loopMemory';
 
 const at = (state: number, kept: number, position: number, seconds: number) => ({ state, kept, position, seconds });
 const part = (along: number) => Math.floor(along * PARTS);
@@ -71,5 +71,23 @@ describe('what a looper\'s rows show', () => {
     it('reads which layers there are, and how far a take of no length is drawn', () => {
         expect(layersIn(0b10000101)).toEqual([1, 3, 8]);
         expect([spanOf(3, 10), spanOf(10.2, 10), spanOf(3, 0), spanOf(9, 0), spanOf(40, 0)]).toEqual([10, 10.2, 8, 16, 64]);
+    });
+
+    it('lays a file along the loop: a click at its place, round again, and at another tempo when it says its beats', () => {
+        const drawn = (frames: number, clicks: number[], seconds: number, beats?: number, tempo?: number) => {
+            const file = { frames, rate: 1000, beats, at: (frame: number) => (clicks.some((click) => frame >= click && frame < click + 5) ? 1 : 0) };
+            const parts = alongLoop(file, seconds, (level) => level, tempo);
+            return [...parts.keys()].filter((i) => !Number.isNaN(parts[i]!));
+        };
+        // Two seconds in a loop of two, of four, and cut in one.
+        expect(drawn(2000, [0, 1000], 2)).toEqual([0, 48]);
+        expect(drawn(2000, [0, 1000], 4)).toEqual([0, 24, 48, 72]);
+        expect(drawn(2000, [0, 1500], 1)).toEqual([0]);
+        // Four beats at 120, in a loop of four and of eight beats at 90.
+        const long = (60 / 90) * 4;
+        expect(drawn(2000, [0, 1000], long, 4, 90)).toEqual([0, 48]);
+        expect(drawn(2000, [0, 1000], 2 * long, 4, 90)).toEqual([0, 24, 48, 72]);
+        // A song with no tempo has no beats for it.
+        expect(drawn(2000, [0, 1000], 4, 4)).toEqual([0, 24, 48, 72]);
     });
 });

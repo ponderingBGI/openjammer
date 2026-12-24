@@ -1922,6 +1922,11 @@ impl Sandbox {
         self.wasm.sound(node, number)
     }
 
+    /// How many beats it has (see [`crate::wasm::Wasm::beats`]).
+    pub fn beats(&mut self, node: &str, number: usize) -> f32 {
+        self.wasm.beats(node, number)
+    }
+
     /// Read on in it (see [`crate::wasm::Wasm::read_sound`]).
     pub fn read_sound(
         &mut self,

@@ -40,6 +40,8 @@ pub fn process(state: &mut State, p: &Ports) {
 
 `oj` generates the `IN_*` and `OUT_*` constants from `kind.oj` and supplies `Ports` (`oj/src/kind_prelude.rs`). `State` starts as all zero bytes and is one per node.
 
+A source that names `stretch::` also has the files that `audio.player` is stretched with, as they are: `stretch::Reader` reads a sound at another tempo in its own key, through a `Wave` the kind writes for it, and `attacks` finds the attacks that stay whole. `audio.looper` shows how. There is one such code, so a loop, a song and a clip are stretched alike.
+
 ## A kind written in kind.sig
 
 In place of `kind.rs`, a folder may hold `kind.sig`: a program in a small signal language that `oj` compiles itself, in its own process, straight to the kind's module (`oj/src/sig.rs`). It needs no Rust compiler, so it builds on any computer that has `oj`. A folder with both is refused. Its `README.md` is welcome but not needed: the desktop app writes a written kind as `kind.oj` and `kind.sig` alone. Its id starts with `made.` (`kinds/made.wobble/`), so that a kind someone wrote never takes the place of a shipped one, and it is a **written kind**: it runs only once this version of it is allowed (see [Written kinds](trust.md#written-kinds)). A `kind.rs` whose id starts with `made.` is a written kind too.

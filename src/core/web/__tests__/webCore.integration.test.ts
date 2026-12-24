@@ -386,6 +386,41 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(second.reduce((most, sample, i) => (i < 400 || i > loop.length - 400 ? most : Math.max(most, Math.abs(sample - loop[i]!))), 0)).toBeLessThan(1e-6);
     });
 
+    it('takes a loop along to another tempo, and its file says how many beats it has', async () => {
+        const patch = 'node osc audio.sine freq=220\nnode song ctl.transport map="tempo 0 120; tempo 8 90"\nnode loop audio.looper dry=0 wet=1\nnode out audio.out\nwire osc.audio -> loop.audio\nwire loop.audio -> out.audio\n';
+        const { engine, hub, session } = await start({ patch });
+        let done = 0;
+        const until = (seconds: number) => {
+            const from = done;
+            for (; done < seconds * RATE; done += 128) engine.block(128);
+            hub.tick(done - from, RATE);
+        };
+        until(0.1);
+        await session.fire('loop.record');
+        until(2.4);
+        await session.fire('loop.stop');
+        until(3);
+        await session.fire('loop.play');
+        await session.watch('loop.loop');
+        const seconds = () => Number(session.values.get('loop.loop'));
+        until(3.9);
+        await expect.poll(seconds).toBeCloseTo(2, 3);
+        until(6);
+        await expect.poll(seconds).toBeCloseTo((4 * 60) / 90, 3);
+        const whole: MadeSound[] = [];
+        const made = new MadeSounds(async (sound) => void whole.push(sound));
+        expect((await session.request('take loop 1')).ok).toBe(true);
+        for (let i = 0; i < 40; i++) {
+            engine.block(128);
+            for (let piece = engine.made(); piece; piece = engine.made()) made.take(piece);
+        }
+        await expect.poll(() => whole.length).toBe(1);
+        // As it was recorded, not as it is played now.
+        const wav = readWav(whole[0]!.bytes);
+        if (typeof wav === 'string') throw new Error(wav);
+        expect([wav.beats, Math.abs(wav.frames - 2 * RATE) < 200]).toEqual([4, true]);
+    });
+
     it('reads a kept song that does not load whole in requests of many, leaving out only the op it refuses', async () => {
         const bundle = await (staged ??= loadBundle('staged:/', 'wobble', files));
         const engine = new WebEngine(bundle.engine);

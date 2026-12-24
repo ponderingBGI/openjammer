@@ -36,8 +36,20 @@ interface Wav {
     frames: number;
     /** 1 for 16-bit whole numbers, 3 for 32-bit floats. */
     format: 1 | 3;
+    /** How many quarter notes it has, when it says so: a loop. */
+    beats?: number;
     /** The first channel's sample at a frame, -1 to 1. */
     at(frame: number): number;
+}
+
+/** The quarter notes an `acid` chunk gives a sound that lasts so long (`quarters` in `audio.looper`). */
+function beatsIn(chunk: DataView, seconds: number): number | undefined {
+    if (chunk.byteLength < 24 || chunk.getUint32(0, true) & 1) return undefined;
+    const count = chunk.getUint32(12, true);
+    // Its tempo tells parts of a beat too.
+    const near = (chunk.getFloat32(20, true) * seconds) / 60;
+    const beats = Math.round(near * 4) / 4;
+    return (Math.abs(beats - near) <= 0.02 && Math.abs(beats - count) < 1 ? beats : count) || undefined;
 }
 
 /** Read a WAV that `audio.sample` plays, or say why it does not. */
@@ -47,6 +59,7 @@ export function readWav(bytes: Uint8Array): Wav | string {
     if (bytes.length < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return 'not a WAV file';
     let at = 12;
     let fmt: { format: number; channels: number; rate: number; bits: number } | null = null;
+    let wav: Wav | null = null;
     while (at + 8 <= bytes.length) {
         const id = tag(at);
         const size = view.getUint32(at + 4, true);
@@ -57,7 +70,9 @@ export function readWav(bytes: Uint8Array): Wav | string {
             // WAVE_FORMAT_EXTENSIBLE: the real format is the first word of the sub-format.
             if (format === 0xfffe && size >= 26) format = view.getUint16(body + 24, true);
             fmt = { format, channels: view.getUint16(body + 2, true), rate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) };
-        } else if (id === 'data' && fmt) {
+        } else if (id === 'acid' && wav && body + size <= bytes.length) {
+            wav.beats = beatsIn(new DataView(bytes.buffer, bytes.byteOffset + body, size), wav.frames / wav.rate);
+        } else if (id === 'data' && fmt && !wav) {
             const { format, channels, rate, bits } = fmt;
             const usable = (format === 1 && bits === 16) || (format === 3 && bits === 32);
             if (!usable || channels < 1 || channels > 2) {
@@ -66,7 +81,7 @@ export function readWav(bytes: Uint8Array): Wav | string {
             const width = bits / 8;
             const length = Math.min(size, bytes.length - body);
             const frames = Math.floor(length / (width * channels));
-            return {
+            wav = {
                 channels,
                 rate,
                 frames,
@@ -76,7 +91,28 @@ export function readWav(bytes: Uint8Array): Wav | string {
         }
         at = body + size + (size & 1);
     }
-    return 'a WAV with no sound in it';
+    return wav ?? 'a WAV with no sound in it';
+}
+
+/** The bytes of a WAV, saying that it is a loop of `beats` quarter notes: the ones `oj` makes (`oj_render::wav::with_beats`). */
+export function withBeats(wav: Uint8Array<ArrayBuffer>, beats: number, seconds: number): Uint8Array<ArrayBuffer> {
+    if (!(beats > 0) || !(seconds > 0)) return wav;
+    const bytes = new Uint8Array(wav.length + 32);
+    bytes.set(wav);
+    const view = new DataView(bytes.buffer);
+    [...'acid'].forEach((c, i) => view.setUint8(wav.length + i, c.charCodeAt(0)));
+    view.setUint32(wav.length + 4, 24, true);
+    const at = wav.length + 8;
+    // It goes round and is stretched; its note is not known; four quarters to a bar.
+    view.setUint32(at, 4, true);
+    view.setUint16(at + 4, 60, true);
+    view.setUint16(at + 6, 0x8000, true);
+    view.setUint32(at + 12, Math.max(1, Math.round(beats)), true);
+    view.setUint16(at + 16, 4, true);
+    view.setUint16(at + 18, 4, true);
+    view.setFloat32(at + 20, (60 * beats) / seconds, true);
+    view.setUint32(4, bytes.length - 8, true);
+    return bytes;
 }
 
 /** The head of a WAV file of `length` bytes of 32-bit floats: the one `oj` writes (`oj_render::wav::bytes`). */
