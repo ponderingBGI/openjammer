@@ -137,12 +137,16 @@ jobs:
         with:
           tool: nextest@0.9.154
       # The tests `cargo test --workspace` runs. nextest runs those of all the
-      # test programs together, one per processor core, and not one program after
-      # the other. More at once is faster still, but then a kind misses the 5 ms
-      # it may take. It leaves out the examples in the documentation.
+      # test programs together, and not one program after the other. How many at
+      # once is in core/.config/nextest.toml: with more that compute, a kind
+      # misses the 5 ms it may take. It leaves out the examples in the
+      # documentation. The page's engine, which tests/web.rs asks for with the
+      # same command, is built meanwhile, or four tests stand still for it.
       - name: Test
         run: |
-          cargo nextest run --workspace --no-fail-fast
+          cargo build --release -p oj-web --target wasm32-unknown-unknown --target-dir target/web &
+          cargo nextest run --workspace --profile ci
+          wait
           cargo test --workspace --doc
       # The workspace build above unifies oj-hosting's features with
       # oj-plughost's, so it is built and tested with its CLAP backend only.
