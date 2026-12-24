@@ -31,6 +31,10 @@ vi.mock('../../../core/web/webRender', async (real) => ({
     },
 }));
 
+/** How loud the file handed over is: the browser reads it, which this one cannot. */
+const listen = vi.hoisted(() => vi.fn(async (): Promise<number | null> => null));
+vi.mock('../fileLoudness', () => ({ fileLoudness: listen }));
+
 import { renderedOf } from '../../../core/web/webRender';
 import type { Arrangement } from '../../../song/types';
 import { ExportDialog } from '../ExportDialog';
@@ -89,6 +93,27 @@ describe('Export in a page that runs its own engine', () => {
         expect(within(report).getByText('0:02.50')).toBeInTheDocument();
         expect(within(report).getByText('Test song.wav')).toBeInTheDocument();
         expect(within(screen.getByLabelText('Notes from the engine')).getByText('this page does not hold its bytes')).toBeInTheDocument();
+    });
+
+    it('says how loud the file is once it was listened through, and nothing when that is not known', async () => {
+        const done = { status: 'rendered', rendered: renderedOf('rendered seconds=2.5 main=2.000000 frames=120000 rate=48000 channels=2 bits=24 format=wav bytes=4 peak=0.5 peak_db=-6.02 clipped=0', 'x'), file: new Blob(['RIFF']), notes: [] };
+        let say: (lufs: number | null) => void = () => {};
+        listen.mockImplementation(() => new Promise((resolve) => (say = resolve)));
+        const job = await exportNow();
+        job.end(done);
+        await settle();
+        const report = () => within(screen.getByLabelText('Export statistics'));
+        expect(report().getByText('Loudness').nextSibling).toHaveTextContent('…');
+        await act(async () => say(-14.23));
+        expect(report().getByText('-14.2 LUFS')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Export song' }));
+        await vi.waitFor(() => expect(renders).toHaveLength(2));
+        renders[1]!.end(done);
+        await settle();
+        await act(async () => say(null));
+        expect(report().queryByText('Loudness')).toBeNull();
+        listen.mockImplementation(async () => null);
     });
 
     it('gives the song and each of its tracks as one zip, and a stop between two files stops', async () => {

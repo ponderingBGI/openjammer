@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Callout, Chip, Field, Hint, Input, Modal, PanelHeader, ProgressBar, SegmentedControl, StatusPill, ValueScrubber } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
 import { useModalKeymap } from '../../keymap/useKeymap';
@@ -6,6 +6,7 @@ import type { Arrangement } from '../../song/types';
 import { exportName } from './projectName';
 import { clipWarning, extensionFor, peakWarning, safeExportFilename } from './exportSpec';
 import { downloadRender, fileOf, renderAskOf, renderCurrentSong, renderSongInPage, statsOf, whyNot } from './coreSongExport';
+import { fileLoudness } from './fileLoudness';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { downloadFile } from '../../core/web/webRender';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -104,6 +105,21 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     const [progress, setProgress] = useState(0);
     const [progressText, setProgressText] = useState('');
     const [stats, setStats] = useState<ExportStats | null>(null);
+    /** How loud the song that was written is, once it has been listened through. */
+    const [loud, setLoud] = useState<{ of: ExportedFile; lufs: number | null } | null>(null);
+    // Its bytes are asked for once it is saved, so that nothing holds that up.
+    const song = status === 'done' ? rendered?.[0] : undefined;
+    useEffect(() => {
+        if (!song) return;
+        let gone = false;
+        void (async () => {
+            const session = useCoreRuntime.getState().binding?.session;
+            const file = song.made.file ?? (session && (await fileOf(session, song.made.rendered)));
+            const lufs = file instanceof Blob ? await fileLoudness(await file.arrayBuffer(), song.made.rendered) : null;
+            if (!gone) setLoud({ of: song, lufs });
+        })();
+        return () => { gone = true; };
+    }, [song]);
     useModalKeymap('export', open);
 
     const spec = useMemo<BounceSpec>(() => ({
@@ -430,6 +446,12 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                                 <span>Duration</span>
                                 <strong className="export-dialog__mono">{formatDuration(stats.frames, stats.sampleRate)}</strong>
                             </div>
+                            {(!song || loud?.of !== song || loud.lufs !== null) && (
+                                <div className="export-stats__cell">
+                                    <span>Loudness</span>
+                                    <strong className="export-dialog__mono">{song && loud?.of === song && loud.lufs !== null ? `${loud.lufs.toFixed(1)} LUFS` : '…'}</strong>
+                                </div>
+                            )}
                             <div className="export-stats__cell">
                                 <span>Peak</span>
                                 <StatusPill

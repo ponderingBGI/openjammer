@@ -845,6 +845,7 @@ test('a song in a page is exported as sound in a worker of its own, and download
     const report = dialog.getByLabel('Export statistics');
     await expect(report).toBeVisible();
     await expect(report.getByText(file.suggestedFilename())).toBeVisible();
+    await expect(report.getByText(/^-\d+\.\d LUFS$/)).toBeVisible({ timeout: 15_000 });
     // The engine that plays is still there, and nothing went anywhere.
     expect((await asked(page, 'song')).length).toBeGreaterThan(0);
     expect(away).toEqual([]);
