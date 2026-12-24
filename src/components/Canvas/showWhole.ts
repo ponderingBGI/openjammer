@@ -39,27 +39,21 @@ const into = (from: number, to: number, low: number, high: number) => (from < lo
 
 /**
  * The keys walked to a control of `canvas`: when it is off the screen, or under
- * the dock, the canvas pans to its card. The browser brings it into sight too, by
- * scrolling the canvas itself, and only to the right and down: that is set back.
+ * the dock, the canvas pans to its card. The browser itself does not: the canvas
+ * is clipped, so no focus can scroll it out from under the hand.
  */
 export function showFocused(canvas: HTMLElement, control: Element): void {
     if (!control.matches(':focus-visible')) return;
-    // The browser scrolls after this event, and before the next frame.
-    requestAnimationFrame(() => {
-        if (document.activeElement !== control) return;
-        canvas.scrollLeft = 0;
-        canvas.scrollTop = 0;
-        const box = canvas.getBoundingClientRect();
-        const covered = canvasCovered();
-        const [top, bottom] = [box.top + covered.top, box.bottom - covered.bottom];
-        const goes = (one: Element) => {
-            const { left, right, top: from, bottom: to } = one.getBoundingClientRect();
-            return { x: into(left, right, box.left, box.right), y: into(from, to, top, bottom), fits: right - left + 2 * MARGIN <= box.width && to - from + 2 * MARGIN <= bottom - top };
-        };
-        const { x, y } = goes(control);
-        if (!x && !y) return;
-        const card = control.closest('.oj-node');
-        const whole = card && goes(card);
-        useCanvasStore.getState().panBy(whole?.fits ? { x: whole.x, y: whole.y } : { x, y });
-    });
+    const box = canvas.getBoundingClientRect();
+    const covered = canvasCovered();
+    const [top, bottom] = [box.top + covered.top, box.bottom - covered.bottom];
+    const goes = (one: Element) => {
+        const { left, right, top: from, bottom: to } = one.getBoundingClientRect();
+        return { x: into(left, right, box.left, box.right), y: into(from, to, top, bottom), fits: right - left + 2 * MARGIN <= box.width && to - from + 2 * MARGIN <= bottom - top };
+    };
+    const { x, y } = goes(control);
+    if (!x && !y) return;
+    const card = control.closest('.oj-node');
+    const whole = card && goes(card);
+    useCanvasStore.getState().panBy(whole?.fits ? { x: whole.x, y: whole.y } : { x, y });
 }

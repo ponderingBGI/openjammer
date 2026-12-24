@@ -25,7 +25,7 @@ const edit = (page: Page, ...lines: string[]) => page.evaluate((lines) => (windo
 async function withLooper(page: Page, dials = ''): Promise<void> {
     await page.goto('/');
     await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
-    expect(await edit(page, 'node tone audio.sine freq=220', `node loop audio.looper dry=0 ${dials}`.trim(), 'wire tone.audio -> loop.audio', 'unwire out.audio', 'wire loop.audio -> out.audio', 'layout node loop place x=420 y=330')).toBe(true);
+    expect(await edit(page, 'node tone audio.sine freq=220', `node loop audio.looper dry=0 ${dials}`.trim(), 'wire tone.audio -> loop.audio', 'unwire out.audio', 'wire loop.audio -> out.audio', 'layout node loop place x=420 y=262')).toBe(true);
     await expect(card(page)).toBeVisible();
     await showCanvas(page);
     let last = NaN;
