@@ -130,7 +130,7 @@ export function CoreStatusHost() {
         if (level.current?.card !== card) {
             toast.dismiss(id);
             // A card played directly has the level somebody gave it. One that came in its place is said to a page that comes later, too.
-            level.current = { ...level.current, card, due: level.current !== null || !direct };
+            level.current = { card, due: level.current !== null || !direct };
         }
         const now = level.current;
         if (!now.due) return undefined;

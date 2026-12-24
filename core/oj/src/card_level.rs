@@ -120,6 +120,11 @@ impl Levels {
     pub fn starts(&mut self, on: Place, asked: Option<&str>) -> f32 {
         let level = self.of_card(&on.card);
         self.on = on;
+        // In use again, so it no longer counts for this sitting only.
+        if let Some(&level) = self.known.get(SYSTEM).filter(|_| self.on.card == SYSTEM) {
+            let ended = None;
+            self.write(SYSTEM.to_string(), Some(Entry { level, ended }));
+        }
         let asked = asked.and_then(|asked| self.known.get(card_of(asked)).copied());
         let Some(asked) = asked else {
             return level;
@@ -150,8 +155,10 @@ impl Levels {
             // The system's volume comes on top of this one.
             (false, _) => self.heard.unwrap_or(level),
             (true, Some(kept)) if !self.sounded => kept,
-            (true, Some(kept)) => kept.min(self.heard.unwrap_or(LOW)),
-            (true, None) => self.heard.unwrap_or(LOW.min(level)),
+            (true, kept) => {
+                let heard = self.heard.unwrap_or(LOW.min(level));
+                kept.map_or(heard, |kept| kept.min(heard))
+            }
         };
         level.clamp(0.0, 1.0)
     }
@@ -230,7 +237,8 @@ impl Levels {
             Some(level) => self.known.insert(card.clone(), level),
             None => self.known.remove(&card),
         };
-        if was != level && card != NULL {
+        // The system's may be written down as ended.
+        if (was != level || card == SYSTEM) && card != NULL {
             let ended = None;
             self.write(card, level.map(|level| Entry { level, ended }));
         }
@@ -377,6 +385,9 @@ mod tests {
         );
         assert_eq!(at(None, true, None), LOW, "nobody knows how loud it was");
         assert_eq!(at(None, true, Some(0.8)), LOW);
+        let mut levels = levels(system(), None, true);
+        levels.known.insert(m4().card, 0.8);
+        assert_eq!(levels.on_moving(&m4(), 0.2), 0.2, "turned down by hand");
     }
 
     #[test]
@@ -453,6 +464,27 @@ mod tests {
         other.chosen(0.5, 0.7);
         assert_eq!(other.follow(0.7, Some(0.84), true), None);
         assert_eq!(other.of_card(SYSTEM), 0.7);
+    }
+
+    #[test]
+    fn a_level_that_is_in_use_again_is_not_written_down_as_ended() {
+        let (tell, told) = channel();
+        let mut levels = levels(Place::default(), None, false);
+        levels.writer = Some((tell, std::thread::spawn(|| {})));
+        levels.known.insert(SYSTEM.into(), 0.3);
+        assert_eq!(levels.starts(system(), None), 0.3);
+        let in_use = Entry {
+            level: 0.3,
+            ended: None,
+        };
+        assert_eq!(told.try_recv(), Ok((SYSTEM.to_string(), Some(in_use))));
+        // So is one that the patch comes to later.
+        levels.moved(m4(), 0.3);
+        levels.moved(system(), 0.3);
+        assert_eq!(
+            told.try_iter().last(),
+            Some((SYSTEM.to_string(), Some(in_use)))
+        );
     }
 
     fn levels_at(from: &Levels) -> Levels {

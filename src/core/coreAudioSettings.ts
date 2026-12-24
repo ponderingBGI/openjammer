@@ -16,7 +16,7 @@
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
 import { parseAudioLine, parseInputLine, routesOf, type CoreDevice } from './coreLive';
-import { useCoreLive } from './coreLiveStore';
+import { coreLevelsSent, useCoreLive } from './coreLiveStore';
 import { tauriBridge, type DesktopBridge } from './desktopBridge';
 import { inDesktopCore } from './coreSwitch';
 
@@ -118,6 +118,8 @@ export async function changeAudio(
         }
     }
     useCoreAudioSettings.setState({ changing: what, refused: null });
+    const levels = what === 'device' ? coreLevelsSent() : null;
+    if (levels) await levels;
     const { audio, input, answer } = await session.changeAudio(what, value);
     if (!answer.ok) {
         useCoreAudioSettings.setState({

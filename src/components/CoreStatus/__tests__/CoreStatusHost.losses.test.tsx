@@ -66,10 +66,19 @@ describe('a card that goes away', () => {
         expect(screen.queryByText('M4 (USB) plays at 42%')).toBeNull();
         plays('M4 (USB)', `level=0.42 direct=yes ${lost(1, 'no', 'M4 (USB)')}`);
         await later(1100);
-        const button = screen.getByRole('button', { name: 'Full volume' });
         expect(screen.getByText('M4 (USB) plays at 42%')).toBeTruthy();
+        // Back on it before the other one was looked at is another move.
+        plays('System Default', 'level=1.00');
+        await later(1000);
+        plays('M4 (USB)', 'level=0.41 direct=yes');
+        await later(1100);
+        plays('System Default', 'level=1.00');
+        await later(1000);
+        plays('M4 (USB)', 'level=0.41 direct=yes');
+        await later(1100);
+        expect(screen.getByText('M4 (USB) plays at 41%')).toBeTruthy();
         plays('M4 (USB) 3+4', 'level=0.42 direct=yes');
-        await act(async () => button.click());
+        await act(async () => screen.getByRole('button', { name: 'Full volume' }).click());
         expect(session.level.mock.calls).toEqual([[1]]);
         expect(useCoreLive.getState().audio?.level).toBe(1);
         // The system's output finds its level by itself.

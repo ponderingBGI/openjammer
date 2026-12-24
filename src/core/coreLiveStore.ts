@@ -221,6 +221,12 @@ export async function holdCoreSound(session: CoreSession, muted: boolean): Promi
 
 /** The level that is on its way to the engine, and the engine's session. */
 let wanted: { level: number; session: CoreSession } | null = null;
+let sending: Promise<unknown> | null = null;
+
+/** What to wait for before the patch moves to another output, if anything: a level on its way was meant for this one. */
+export function coreLevelsSent(): Promise<unknown> | null {
+    return sending;
+}
 
 /** What the engine says, at the level that is on its way to it: a slider that is drawn does not jump back. */
 function atAskedLevel(audio: CoreAudio | null): CoreAudio | null {
@@ -237,8 +243,14 @@ export async function setCoreLevel(session: CoreSession, level: number): Promise
     wanted = { level, session };
     useCoreLive.setState({ audio: atAskedLevel(useCoreLive.getState().audio) });
     if (asking) return null;
+    const sent = sendLevels();
+    sending = sent.catch(() => undefined);
+    return sent;
+}
+
+async function sendLevels(): Promise<CoreAnswer | null> {
     try {
-        for (;;) {
+        while (wanted) {
             const now: { level: number; session: CoreSession } = wanted;
             const { audio, answer } = await now.session.level(now.level);
             if (wanted !== now) continue;
@@ -246,7 +258,9 @@ export async function setCoreLevel(session: CoreSession, level: number): Promise
             if (audio) useCoreLive.setState({ audio });
             return answer;
         }
+        return null;
     } finally {
         wanted = null;
+        sending = null;
     }
 }

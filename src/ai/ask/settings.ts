@@ -65,8 +65,12 @@ export async function changeSettings(binding: CoreGraphBinding, patch: AskSettin
         else refused.push(`${key}: ${useCoreAudioSettings.getState().refused ?? 'the engine refused it'}`);
     };
     if (device !== undefined && device !== audio?.device) await move('device', device, 'outputDevice');
-    if (patch.outputLevel !== undefined) {
-        const answer = Number.isFinite(patch.outputLevel) ? await session.level(patch.outputLevel) : null;
+    const level = patch.outputLevel;
+    if (level !== undefined && refused.length > 0) {
+        // Meant for that output: the one that plays on may be far louder at it.
+        refused.push('outputLevel: the output did not change');
+    } else if (level !== undefined) {
+        const answer = level >= 0 && level <= 1 ? await session.level(level) : null;
         if (answer?.audio) {
             useCoreLive.setState({ audio: answer.audio });
             applied.push('outputLevel');

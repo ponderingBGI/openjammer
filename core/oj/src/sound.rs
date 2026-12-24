@@ -1342,10 +1342,17 @@ impl Sound {
         self.volume = volume.clamp(0.0, 1.0);
     }
 
-    /// Play this loud from the first block of a device that has had none.
+    /// Play this loud from the first block of a device that has had none. A
+    /// glide up to this same level goes on there.
     pub fn begin_at(&mut self, volume: f32) {
+        let was = self.volume;
         self.set_volume(volume);
-        self.gain = crate::card_level::linear(self.volume);
+        let gain = crate::card_level::linear(self.volume);
+        self.gain = if self.volume == was {
+            self.gain.min(gain)
+        } else {
+            gain
+        };
         self.level = self.level.min(self.gain);
     }
 
@@ -2742,6 +2749,22 @@ mod tests {
             started: started.clone(),
         };
         (Sound::new(Box::new(sink)), started)
+    }
+
+    #[test]
+    fn a_glide_up_goes_on_where_the_card_opens_again() {
+        let (mut sound, _) = flaky(0, 0);
+        sound.begin_at(0.2);
+        assert_eq!(sound.gain, crate::card_level::linear(0.2));
+        sound.set_volume(1.0);
+        sound.push(&[0.0; 128], 2, 64);
+        let glides = sound.gain;
+        assert!(glides < 0.1, "it is on its way: {glides}");
+        sound.begin_at(1.0);
+        assert_eq!(sound.gain, glides);
+        // Turned down on its way, it begins there.
+        sound.begin_at(0.1);
+        assert_eq!(sound.gain, crate::card_level::linear(0.1));
     }
 
     #[cfg(target_os = "linux")]
