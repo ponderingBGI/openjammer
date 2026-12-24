@@ -14,7 +14,7 @@ import { openInputFor, type Unheard } from '../../../core/coreInput';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { soundLetGo } from '../../../core/coreSamples';
-import { LOOPER_LAYERS, LOOPER_STATES, looperLayer, looperMute } from '../../../core/liveFaces';
+import { LOOPER_LAYERS, LOOPER_STATES, looperLayer, looperMute } from '../../../core/kindPorts';
 import { loadLayer } from '../../../core/looperFiles';
 import { barsPath, layersIn, LoopMemory, LOOPING, PARTS, spanOf } from '../../../core/loopMemory';
 import { looperNow, looperSeen } from '../../../core/looperTakes';

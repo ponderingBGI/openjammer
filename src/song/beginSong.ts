@@ -8,7 +8,7 @@ import { newTints, toldApart } from '../components/Arrangement/trackTint';
 import { emptySong } from './emptySong';
 import { playedOn, useInk } from './ink';
 import type { Arrangement, ArrangementTrack } from './types';
-import { PADS } from '../core/drumPads';
+import { PADS } from '../core/kindPorts';
 import type { Verb } from './verbs';
 
 const PLAYED = new Set(['keys.in', 'midi.in']);

@@ -34,7 +34,7 @@ import type { CoreSession } from './CoreSession';
 import type { CoreValueHub } from './coreValues';
 import { soundReaches } from './coreMixer';
 import { useCoreRuntime } from './coreRuntime';
-import { LOOPER_LAYERS, looperLayer } from './liveFaces';
+import { LOOPER_LAYERS, looperLayer } from './kindPorts';
 import { alongLoop, layersIn, LoopMemory, LOOPING, type LooperNow } from './loopMemory';
 
 /** How long an undo asked for may take to be seen, in milliseconds: after that a change is somebody's own. */

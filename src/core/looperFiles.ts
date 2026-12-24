@@ -9,7 +9,7 @@ import { addToLibrary, constantOf, itemIdOf } from './coreLibrary';
 import { parseBlobRef } from './coreLive';
 import type { SoundLetGo } from './coreSamples';
 import { onceKept } from './keptDrag';
-import { looperLayer } from './liveFaces';
+import { looperLayer } from './kindPorts';
 import { freeLayer, layerFiles, playWhenLoaded } from './looperTakes';
 import { asSample } from './playerSongs';
 import { useLibraryStore } from '../store/libraryStore';
