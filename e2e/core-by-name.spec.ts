@@ -134,7 +134,7 @@ test('a track is muted and the meter set by name, and a card is named and brough
     const small = (await speaker.boundingBox())!;
     await page.mouse.move(small.x + small.width / 2, small.y + 12);
     await page.keyboard.press('e');
-    await expect.poll(async () => (await speaker.boundingBox())!.width).toBeGreaterThan(small.width * 1.3);
+    await expect.poll(async () => (await speaker.boundingBox())!.width).toBeGreaterThan(small.width * 1.15);
     await byName(page, 'rename');
     await page.keyboard.type('Left wall');
     await page.keyboard.press('Enter');

@@ -64,6 +64,14 @@ describe('MadeSounds', () => {
         await settled();
         expect(whole.map((sound) => [sound.node, sound.bytes.length])).toEqual([['b', 52], ['a', 52]]);
     });
+
+    it('knows of a stretch a speaker played where it ended, and whether a press asked for it', async () => {
+        const { whole, made, settled } = joiner();
+        made.take(piece('out 1 2 48000 end 2-bars 96000', [1, 1]));
+        made.take(piece('out 2 2 48000 end phrase 97000 0', [1, 1]));
+        await settled();
+        expect(whole.map(({ past }) => past)).toEqual([{ name: '2-bars', number: 1, until: 96_000 }, { name: 'phrase', number: 2, until: 97_000, keep: 0 }]);
+    });
 });
 
 describe('a sound the patch made, in the project', () => {

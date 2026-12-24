@@ -250,6 +250,8 @@ test.describe('on the computer’s own engine', () => {
             await page.goto('about:blank');
             await page.goto(`/?core=1&engine=${url.replace(/^ws:\/\//, '')}#${word}`);
             await expect(card(page)).toBeVisible({ timeout: 30_000 });
+            // The timeline comes a moment after the canvas, and only then can it be put away.
+            await expect(page.locator('[data-surface-root="arrangement"]')).toBeAttached();
             await showCanvas(page);
         };
         await open();

@@ -1,5 +1,6 @@
 /**
- * File System Access API: permission to use a file's handle.
+ * File System Access API: what TypeScript does not know of it, and permission
+ * to use a handle.
  */
 
 // ============================================================================
@@ -7,6 +8,15 @@
 // ============================================================================
 
 declare global {
+  interface Window {
+    showDirectoryPicker?: (options?: { mode?: 'read' | 'readwrite'; startIn?: 'music' }) => Promise<FileSystemDirectoryHandle>;
+  }
+  interface FileSystemDirectoryHandle {
+    values(): AsyncIterableIterator<FileSystemHandle>;
+  }
+  interface DataTransferItem {
+    getAsFileSystemHandle?: () => Promise<FileSystemHandle | null>;
+  }
   interface FileSystemHandle {
     queryPermission?: (descriptor?: { mode?: 'read' | 'readwrite' }) => Promise<PermissionState>;
     requestPermission?: (descriptor?: { mode?: 'read' | 'readwrite' }) => Promise<PermissionState>;

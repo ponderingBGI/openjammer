@@ -562,7 +562,8 @@ describe('clip gain, fades and sound files on the core', () => {
             },
         } as unknown as Parameters<typeof bringSound>[0];
         const source = await bringSound(session, { blob: `blob:${HEX}:snare-2.wav` });
-        expect(asked).toEqual([`song sound ${HEX}`]);
+        // It is looked at first: a song that is kept as its file was made goes in as a WAV.
+        expect(asked).toEqual([`fetch ${HEX} kept`, `song sound ${HEX}`]);
         expect(source).toMatchObject({ id: `src:audio:${HEX}`, name: 'snare-2', frames: 48000, blob: `blob:${HEX}:snare-2.wav` });
         expect(await bringSound(session, { blob: `blob:${'0'.repeat(64)}:x.wav` })).toBe('no blob is kept beside the patch');
         expect(await bringSound(session, { blob: '/etc/passwd' })).toBe('not a sound of the library');

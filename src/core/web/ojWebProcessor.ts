@@ -20,7 +20,7 @@
  *   { type: 'restore', ask, patch, layout, song, own }    go back to a version, as an edit
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
- *   { type: 'kept', node, hash, seconds, held? }    the project keeps the sound `node` made, or the one of its sounds that was asked for
+ *   { type: 'kept', node, hash, seconds, past?, held? }    the project keeps the sound `node` made, or the one of its sounds that was asked for
  *   { type: 'decoded', hash, sound | why }    a sound the song plays, decoded off this thread
  *   { type: 'song', hash, news }    what was read of a song a player plays (`webWaves.ts`): a part a block goes to the engine
  *   { type: 'waved', line }    a line for every client: a song was looked at
@@ -49,6 +49,7 @@ import type { Addon } from '../protocol';
 import { bootProject, type ProjectStart } from './webBoot';
 import { WebHub, lackingOf, servePort, snapshotOf } from './webDoor';
 import type { BlobAnswer } from './webBlobs';
+import type { MadeSound } from './webMade';
 import type { InputDevice, InputNow } from './webInputs';
 import { PictureLink } from './pictureLink';
 import { BLOCK, GuardedEngine, WebEngine, modulesFor, type DecodedSound, type SongNews, type WebKind } from './webEngine';
@@ -90,7 +91,7 @@ type Message =
     | { type: 'pictures'; port?: MessagePort; why?: string }
     | { type: 'videos'; names: string[] }
     | { type: 'input'; now: InputNow | null; devices: InputDevice[] }
-    | { type: 'kept'; node: string; hash: string; seconds: number; held?: number }
+    | { type: 'kept'; node: string; hash: string; seconds: number; past?: MadeSound['past']; held?: number }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
     | { type: 'song'; hash: string; news: SongNews }
     | { type: 'waved'; line: string }
@@ -169,7 +170,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         } else if (data.type === 'give') {
             const said = this.pictures?.give(data.hash, data.bytes) ?? 'refused';
             if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
-        } else if (data.type === 'kept') this.hub?.made(data.node, data.hash, data.seconds, data.held);
+        } else if (data.type === 'kept') this.hub?.made(data);
         else if (data.type === 'decoded') {
             if (data.sound) this.engine?.giveSound(data.hash, data.sound);
             else this.engine?.unplayable(data.hash, data.why ?? 'it could not be decoded');

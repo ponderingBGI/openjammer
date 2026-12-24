@@ -3,13 +3,18 @@ import { coreParts } from './coreParts';
 import { toggleCoreSound } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
 
-/** Play or stop: what the play button does, and Space wherever the hands are. */
+/** Play or stop: what the play button does. */
 export function toggleTransport(): void {
     const session = useCoreRuntime.getState().binding?.session ?? null;
     const transport = coreParts()?.transport;
     // Its code comes with the core's lazy chunk; until then there is only the sound.
     if (transport) transport.toggleCoreTransport(session);
     else toggleCoreSound(session);
+}
+
+/** Space, wherever the hands are: it stops a sound of the shelf that is heard by itself, and else is the play button. */
+export function pressSpace(): void {
+    if (!coreParts()?.transport.hush()) toggleTransport();
 }
 
 /** Stop the song, the loops and every note that hangs, at once: "panic", and Ctrl+. wherever the hands are. */

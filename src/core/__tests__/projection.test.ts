@@ -167,10 +167,10 @@ describe('the face table', () => {
     });
 
     it('calls a node what somebody named it, and by its kind, or what it plays, when the name says no more', () => {
-        const nodes = ['bass audio.voice', 'bell-2 audio.voice', 'voice2 audio.voice', 'poly audio.voice', 'lp audio.lowpass', 'gen_ref picture.file', 'track-1-voice audio.voice', 'slow-wobble ctl.lfo', 'out audio.out'];
+        const nodes = ['bass audio.voice', 'bell-2 audio.voice', 'voice2 audio.voice', 'poly audio.voice', 'lp audio.lowpass', 'gen_ref picture.file', 'track-1-voice audio.voice', 'slow-wobble ctl.lfo', 'out audio.out', `player audio.player song=blob:${'a'.repeat(64)}:Long_Way_Home.wav`, 'player2 audio.player'];
         const { nodes: cards } = projectGraph(model(nodes.map((node) => `node ${node}`)), emptyOverlay());
         expect(Object.fromEntries([...cards].map(([id, card]) => [id, card.name]))).toEqual({
-            bass: 'Bass', 'bell-2': 'Bell 2', voice2: 'Synth keys', poly: 'Synth keys', lp: 'Lowpass', gen_ref: 'Photo', 'track-1-voice': 'Synth keys', 'slow-wobble': 'Slow wobble', out: undefined,
+            bass: 'Bass', 'bell-2': 'Bell 2', voice2: 'Synth keys', poly: 'Synth keys', lp: 'Lowpass', gen_ref: 'Photo', 'track-1-voice': 'Synth keys', 'slow-wobble': 'Slow wobble', out: undefined, player: 'Long Way Home', player2: 'Player',
         });
         const zed: Kind = { id: 'clap.zed', dir: null, in: [], out: [], plugin: { format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument: true, installed: true } };
         const hosted = projectGraph({ ...model(['node bass clap.zed']), kinds: new Map([[zed.id, zed]]) }, emptyOverlay());
@@ -249,7 +249,7 @@ describe('projecting a patch onto the graph store', () => {
         const out = slice.nodes.get('out')!;
         expect(out.type).toBe('speaker');
         expect(out.pluginId).toBeUndefined();
-        expect(out.ports.filter((p) => p.direction === 'input').map((p) => p.id)).toEqual(['audio', 'volume', 'mute']);
+        expect(out.ports.filter((p) => p.direction === 'input').map((p) => p.id)).toEqual(['audio', 'volume', 'mute', 'keep', 'bars']);
         expect(out.ports[0]).toEqual({ id: 'audio', name: 'Audio', type: 'audio', direction: 'input' });
         // The speaker's volume and mute are the audio.out inputs.
         expect(out.data).toMatchObject({ volume: 1, isMuted: false });

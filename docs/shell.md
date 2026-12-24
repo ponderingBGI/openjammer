@@ -215,21 +215,58 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 
 ## The library
 
-`src/components/Library/`, `src/core/coreLibrary.ts` (what is on it), `src/core/audition.ts` (hearing it).
+`src/components/Library/` (the shelf; `shelf.ts` is what stands on it and what narrows it),
+`src/core/coreLibrary.ts` (the project's sounds), `src/store/folderStore.ts` and `src/folders/` (the person's own
+folders), `src/core/audition.ts` (hearing a sound).
 
-A shelf of the sounds the project keeps, at the right edge between the top bar and the dock, never over the
-dock. `Ctrl+B` or View > Library opens it; `Escape`, its × or the same key closes it.
+A shelf of the sounds the project keeps and of those in the person's own folders, as one list, at the right edge
+between the top bar and the dock, never over the dock. `Ctrl+B` or View > Library opens it; `Escape`, its × or the
+same key closes it.
 
 - **It is picked by ear.** A press on a sound plays it, a second one stops it, `Up` and `Down` walk along and
-  play each. The page plays it by itself, as loud as the speaker is set: the patch, its undo and what plays
-  are not touched. `Space` stays the song's Play, and the letters stay notes.
-- **`Enter` or a drag puts it to use**: a card of its own, wired to be heard, or into the sample, the sampler,
-  the pad or the track it is let go on. The drum kit makes its own sounds and takes none.
-- **A name and its tags are one field.** Double click or `F2`, and type `Kick #drums`. Tags are chips over the
-  list once there are any.
-- **`Delete` takes a sound off the shelf**, not out of the project; undo brings it back. One that is in use
-  says where and stays.
-- **Files, a folder or a zip let go anywhere on it are kept**, and `+` chooses files.
+  play each. A press along the wave of a long one starts there. The page plays it by itself, as loud as the
+  speaker is set: the patch, its undo and what plays are not touched. `Space` stays the song's Play, and the
+  letters stay notes.
+- **`Enter`, a double press or a drag puts it to use**: a card of its own, wired to be heard, or into the sample,
+  the sampler, the pad or the track it is let go on. The drum kit makes its own sounds and takes none. A folder's
+  sound goes the way of a file let go there (`droppedFiles.ts`), and only then is it copied into the project: a set
+  does not depend on a disk that was unplugged. It still stands on the shelf once. A song keeps its file as it was made
+  and goes on a player; where only a sample is played, a WAV of it is kept beside it.
+- **Several are chosen** with `Ctrl` or `Shift` and a press, `Shift` with the arrows, or `Ctrl+A`, and are used,
+  dragged and tagged together.
+- **What is said of the chosen sounds stands under the list, in one field**: `Kick #drums` for one, the tags for
+  several. `F2` goes there.
+- **What makes the list shorter stands over it**: the folders, and the tags that fit what is shown, most used
+  first. Each press narrows it further, the same press widens it. The field finds names, artists, tags and folders;
+  `120-126` finds those tempos. The bookmark in it keeps a search, which then stands before the tags.
+- **What a speaker just played is taken off its card's strip** (`src/core/keepHeard.ts`): a press puts the last bars on
+  the canvas as a loop, a drag puts them on the shelf, a folder or a pad. `Alt+1`, `2`, `4` and `8` keep bars, `Alt+P`
+  the last phrase on the next empty pad; so does a trigger wired into the speaker's `keep`, from a pad or a pedal.
+  Played by hand, a loop comes in on the next bar at once. While something plays by itself it would sound twice, so it
+  stands ready, and its button brings it in.
+- **`Delete` takes a sound of the project off the shelf**, not out of the project; undo brings it back. One that is
+  in use says where and stays. A file in a folder is never deleted.
+- **Files or a zip let go anywhere on it are kept** in the project, and `+` chooses files.
+
+### The person's own folders
+
+The folder button adds one, and so does a folder let go on the shelf. Its files are listed, not copied. The names of
+the folders in it are tags by themselves (lower case, and no numbers alone). Pressed, a folder shows a − that takes it
+off the shelf; what was said of its sounds is there again when it comes back.
+
+- **One interface, three ways to read** (`folders/folderSource.ts`): a kept handle in Chrome and Edge, the desktop
+  app's own commands (`src-tauri/src/folders.rs`), and the files a person hands over in Firefox and Safari.
+- **It is listed at once in the next visit**, from IndexedDB, also while its disk is away, and looked through again in
+  the background: when the shelf opens, and when the window comes back after a minute. Where the browser asks again,
+  the first press on a sound does that and then plays it. Firefox and Safari keep no folder: it is chosen once more.
+- **Name and tags belong to the folder and the path.** A file that was moved within its folder keeps them when one file
+  alone has its name and size.
+- **Length, tempo, title and artist** come from the head of the file (`core/soundFiles.ts`: WAV, AIFF, MP3, FLAC, Ogg
+  and MP4), read in small parts after the list is there.
+- **A wave is drawn once** (`folders/waves.ts`), one at a time and only for a row that rests in sight or is heard, and
+  kept. A file over 256 MiB, the most a project keeps of one, has none.
+- **A sound of the project is kept in a folder** by letting it go on that folder: with the name it has on the
+  shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
 
 ## The top corners
 
