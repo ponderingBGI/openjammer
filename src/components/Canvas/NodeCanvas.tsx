@@ -8,6 +8,7 @@ import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore, getNodeDimensions, type NodeBounds } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
+import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
@@ -160,6 +161,9 @@ export function NodeCanvas() {
     const followDock = useFollowsDock<HTMLButtonElement>();
     const setCanvasRect = useCanvasStore((s) => s.setCanvasRect);
     const canvasRect = useCanvasStore((s) => s.canvasRect);
+    // Whether the project has been read: until then no cards does not mean that there are none.
+    const [read, setRead] = useState(false);
+    useEffect(() => { void liveBinding().then(() => setRead(true)); }, []);
 
     const refreshCanvasRect = useCallback(() => {
         const element = canvasRef.current;
@@ -1777,7 +1781,7 @@ export function NodeCanvas() {
             </div>
 
             {/* Nothing here yet: the one thing to do, in the middle of what the dock leaves free. */}
-            {nodes.size === 0 && !isConnecting && (
+            {read && nodes.size === 0 && !isConnecting && (
                 <Hint {...HINTS.addNode}>
                     <button
                         ref={followDock}
