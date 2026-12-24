@@ -12,6 +12,7 @@ mod awake;
 mod backup;
 mod chatgpt;
 mod core_engine;
+mod folder_watch;
 mod folders;
 mod fs;
 mod logging;
@@ -148,6 +149,7 @@ pub fn run() {
 
             let core = core_engine::setup(app, &launch);
             app.manage(core);
+            app.manage(folder_watch::Watched::default());
             #[cfg(target_os = "linux")]
             quit_when_asked(app.handle().clone());
             // The audio-safe update gate: the updater stages into it, and the
@@ -190,6 +192,8 @@ pub fn run() {
             folders::folder_list,
             folders::folder_read,
             folders::folder_add,
+            folders::folder_watch,
+            folders::folder_hear,
             chatgpt::chatgpt_sign_in,
             chatgpt::chatgpt_stop,
             chatgpt::chatgpt_token,
