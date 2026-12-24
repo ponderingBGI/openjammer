@@ -43,6 +43,8 @@ const SAYS = ['front', 'coming', 'waiting', 'progress'] as const;
 const RESTS = 150;
 /** A node just made runs a moment after it is in the patch, in milliseconds. */
 const [ASK_AGAIN, ASKED] = [40, 60];
+/** How long a Decks may take to say that a row was called, in milliseconds. */
+const SAID = 1000;
 /** How long a song may take to be read, in milliseconds. */
 const READS = 6000;
 
@@ -62,6 +64,15 @@ interface Brought {
     played: boolean;
 }
 const brought = new WeakMap<CoreSession, Map<string, Brought[]>>();
+
+/** The row each Decks was last asked for, and when: it says so itself only a moment later. */
+const asked = new WeakMap<CoreSession, Map<string, { row: number; time: number }>>();
+
+/** Ask a Decks for a row. */
+function call(session: CoreSession, decks: string, how: 'cut' | 'go', row: number): Promise<CoreAnswer> {
+    asked.set(session, new Map(asked.get(session)).set(decks, { row, time: performance.now() }));
+    return session.fire(`${decks}.${how}`, row);
+}
 
 /** Whether an undo took this step back; none once it is no longer in the history. */
 const isUndone = (entry: HistoryEntry): boolean | null => {
@@ -110,14 +121,24 @@ async function runLoop(session: CoreSession, loop: string): Promise<void> {
     await session.fire(`${loop}.play`);
 }
 
-/** Where the transport is, at a moment both sides agree on which beat is the nearest. */
+/**
+ * Where the transport is, at a moment both sides agree on which beat is the
+ * nearest, for what is fired right then. On a page that is busy the answer
+ * comes late and the transport is further by then, so it has to stay the
+ * nearest for as long again. Else it is waited for the next one, with most of
+ * a beat to spare.
+ */
 async function surelyNow(session: CoreSession): Promise<CoreTransportStatus | null> {
-    let now = await transportNow(session);
-    if (now && Math.abs((now.position % 1) - 0.5) < SURELY) {
-        await wait((2 * SURELY * 60_000) / now.bpm);
-        now = await transportNow(session);
-    }
-    return now;
+    const sent = performance.now();
+    const now = await transportNow(session);
+    if (!now) return null;
+    const answered = performance.now();
+    const beat = 60_000 / now.bpm;
+    // Since the nearest beat became another one, and until it does again.
+    const since = (now.position + 0.5) % 1;
+    if (since > SURELY && 1 - since > SURELY + (answered - sent) / beat) return now;
+    await wait((since > SURELY ? 1 + SURELY - since : SURELY - since) * beat);
+    return { ...now, position: now.position + (performance.now() - answered) / beat };
 }
 
 /** Whether what is called goes on already, unheard under the loop that was kept from it: it is back on the next bar. */
@@ -176,11 +197,11 @@ export async function bringIn(binding: CoreGraphBinding, player: string, bars: n
     if (stands) {
         const status = await transportNow(session);
         if (kept && status) void session.fire(`${player}.seek`, placeAt(session, player, phraseBegins(status.position, status.meter[0]), status.meter[0]));
-        return alone(() => void session.fire(`${decks}.cut`, row));
+        return alone(() => void call(session, decks, 'cut', row));
     }
     if (kept) await runLoop(session, player);
     // Together, so that both are for the same line.
-    const [went, played] = await Promise.all([session.fire(`${decks}.${cut ? 'cut' : 'go'}`, row), kept ? null : session.fire(`${player}.play`)]);
+    const [went, played] = await Promise.all([call(session, decks, cut ? 'cut' : 'go', row), kept ? null : session.fire(`${player}.play`)]);
     return went.ok && played ? played : went;
 }
 
@@ -193,7 +214,7 @@ export async function callRow(binding: CoreGraphBinding, decks: string, row: num
     if (player && !more.length && rowOf(session.patch, player)?.row === row
         && (row !== front || (await askNow(session, `${player}.playing`)) <= 0)) return bringIn(binding, player);
     const cut = row !== front && goesOn(binding.model(), { decks, row }, front, await soundingNow(session));
-    return session.fire(`${decks}.${cut ? 'cut' : 'go'}`, row);
+    return call(session, decks, cut ? 'cut' : 'go', row);
 }
 
 /** Press the button of a song's card: on a row of a Decks it brings that row in, or calls it off, and in front it stops the song. */
@@ -351,6 +372,13 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             const [place, now] = await Promise.all([askNow(session, `${player}.position`), transportNow(session)]);
             const { front, coming, waiting } = this.said!;
             if (this.ended || [front, coming, waiting, this.back?.to].includes(row)) return;
+            const last = asked.get(session)?.get(this.id);
+            if (last?.row === row && performance.now() - last.time < SAID) {
+                // Called, and not said yet. A stop now would be heard after its play. Should it not come, it is looked at again.
+                this.involved.add(row);
+                this.settle();
+                return;
+            }
             this.rested.set(player, { place, beat: now?.position ?? 0, time: performance.now() });
             void session.fire(`${player}.stop`);
         }
