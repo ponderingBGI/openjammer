@@ -73,9 +73,9 @@ const ENDS_ON: f64 = 0.01;
 /// How much longer than it takes a card is waited for to play that.
 const SPARE: Duration = Duration::from_millis(50);
 
-/// The turns a card's buffer can hold at least, so that a longer latency is a
-/// turn more in it, and the card plays on.
-const TURNS: usize = 8;
+/// The frames a card's buffer holds where it can, so that a longer latency is a
+/// turn more in it, and the card plays on: up to 20 ms at 48 kHz.
+const HOLDS: usize = 1024;
 
 type Opens = Box<dyn Fn(&Plan) -> Result<Box<dyn Lines>, String> + Send>;
 
@@ -102,6 +102,25 @@ fn sizes(rate: u32, latency_ms: f32, (least, most): (usize, usize)) -> (usize, u
     // Past a whole period of the card there is always a turn to spare.
     let ahead = (turns * turn).max((period + turn).next_multiple_of(turn));
     (turn, period, ahead)
+}
+
+/// The same for a card whose buffer has at most so many periods, and that
+/// buffer. One that takes few of them, as those built into a computer do
+/// (32), counts by longer ones for a long latency, where it has time.
+fn fits(
+    rate: u32,
+    latency_ms: f32,
+    (least, most): (usize, usize),
+    periods: usize,
+) -> (usize, usize, usize, usize) {
+    let (turn, mut period, mut ahead) = sizes(rate, latency_ms, (least, most));
+    let periods = periods.max(2);
+    while period < most && period.saturating_mul(periods) < ahead {
+        let longer = (period * 2).min(most);
+        (_, period, ahead) = sizes(rate, latency_ms, (longer, most));
+    }
+    let holds = period.saturating_mul(periods).min(HOLDS);
+    (turn, period, ahead, ahead.max(holds - holds % turn))
 }
 
 /// Keeps what a card hears when it is not sound. A MOTU M4 whose sample rate
@@ -334,6 +353,9 @@ impl Pace {
     /// How far the clocks of a card and a computer may be apart: a slow card
     /// is followed that fast.
     const APART: f64 = 0.000_2;
+    /// A card takes its first frames at once as it starts, and waits then:
+    /// for so many seconds it is taken at its word.
+    const STARTS: f64 = 0.02;
 
     fn new(rate: u32, given: usize) -> Pace {
         Pace {
@@ -351,7 +373,10 @@ impl Pace {
         let now = now.duration_since(self.began).as_secs_f64();
         let taken = self.given.saturating_sub(left) as f64 / self.rate;
         let slower = (now - self.looked) * Pace::APART;
-        self.first = (self.first + slower).min(now - taken);
+        self.first = match now < Pace::STARTS {
+            true => now - taken,
+            false => (self.first + slower).min(now - taken),
+        };
         self.looked = now;
         (self.first + self.given as f64 / self.rate - now).max(0.0)
     }
@@ -377,6 +402,8 @@ pub(crate) struct Direct {
     /// comes after it: the one goes over into the other.
     was: Vec<f32>,
     gone_over: usize,
+    /// That, while it is still being skipped.
+    skipped: Vec<f32>,
     /// When sound was last given to the card, and how often it was started
     /// since.
     given: Instant,
@@ -405,6 +432,7 @@ impl Direct {
             skip: 0,
             was: Vec::with_capacity(plan.buffer * heard),
             gone_over: 0,
+            skipped: Vec::with_capacity(plan.buffer * heard),
             name: name_of_pair(card, first),
             first,
             input,
@@ -435,6 +463,7 @@ impl Direct {
         self.pace = Pace::new(self.plan.rate, self.plan.ahead);
         self.skip = 0;
         self.went_over();
+        self.skipped.clear();
         self.sane.again();
         self.given = Instant::now();
         started
@@ -509,16 +538,44 @@ impl Direct {
         }
     }
 
+    /// Read past what is heard for a longer latency than it has now.
+    fn skip_heard(&mut self) {
+        while self.skip > 0 {
+            let Some(lines) = &mut self.lines else { return };
+            let is_there = lines.waiting().is_ok_and(|n| n >= self.plan.turn);
+            if !is_there || lines.read(&mut self.heard).is_err() {
+                return;
+            }
+            self.skip = self.skip.saturating_sub(self.plan.turn);
+            // There is always room: no more is skipped than a buffer holds.
+            let mut skipped = std::mem::take(&mut self.skipped);
+            let at = skipped.len();
+            if at + self.heard.len() <= skipped.capacity() {
+                skipped.extend(self.heard.iter().map(|s| part(*s)));
+                self.sane.pass(&mut skipped[at..]);
+                // As it would have been heard: it may still go over from
+                // the latency before.
+                self.go_over(&mut skipped[at..]);
+            }
+            self.skipped = skipped;
+        }
+        if !self.skipped.is_empty() {
+            self.went_over();
+            std::mem::swap(&mut self.was, &mut self.skipped);
+        }
+    }
+
     /// Lay what the card heard just before a shorter latency under what it
     /// hears since, less and less of it.
-    fn go_over(&mut self, turn: &mut [f32], channels: usize) {
+    fn go_over(&mut self, turn: &mut [f32]) {
+        let channels = self.plan.hears.unwrap_or(1).max(1);
         if self.sane.silent > 0 {
             self.went_over();
         }
-        let all = self.was.len() / channels.max(1);
-        let was = self.was[self.gone_over..].chunks(channels.max(1));
-        let first = self.gone_over / channels.max(1);
-        for (n, (now, was)) in turn.chunks_mut(channels.max(1)).zip(was).enumerate() {
+        let all = self.was.len() / channels;
+        let was = self.was[self.gone_over..].chunks(channels);
+        let first = self.gone_over / channels;
+        for (n, (now, was)) in turn.chunks_mut(channels).zip(was).enumerate() {
             let share = (all - first - n) as f32 / (all + 1) as f32;
             for (now, was) in now.iter_mut().zip(was) {
                 *now += (was - *now) * share;
@@ -633,19 +690,8 @@ impl ByHand for Direct {
         if self.gone {
             return None;
         }
+        self.skip_heard();
         let lines = self.lines.as_mut()?;
-        while self.skip > 0 && lines.waiting().is_ok_and(|heard| heard >= self.plan.turn) {
-            if lines.read(&mut self.heard).is_err() {
-                break;
-            }
-            self.skip = self.skip.saturating_sub(self.plan.turn);
-            // There is always room: no more is skipped than a buffer holds.
-            let at = self.was.len();
-            if at + self.heard.len() <= self.was.capacity() {
-                self.was.extend(self.heard.iter().map(|s| part(*s)));
-                self.sane.pass(&mut self.was[at..]);
-            }
-        }
         let heard = match self.plan.hears {
             Some(_) => lines.waiting(),
             None => Ok(self.plan.turn),
@@ -699,7 +745,7 @@ impl ByHand for Direct {
             Ok(()) => {
                 block.samples.extend(self.heard.iter().map(|s| part(*s)));
                 self.sane.pass(&mut block.samples);
-                self.go_over(&mut block.samples, channels);
+                self.go_over(&mut block.samples);
             }
             Err(fault) => {
                 block.samples.resize(self.plan.turn * channels, 0.0);
@@ -765,6 +811,8 @@ impl ByHand for Direct {
             // only the rest is missing.
             held = lines.room().and_then(|room| {
                 let more = room.min(ahead - was);
+                // Whole turns, as those it still skips are.
+                let more = more - more % turn;
                 self.skip = self.skip.saturating_sub(ahead - was - more);
                 let more = &mut self.out[..more * self.plan.channels];
                 feed.fill(more, whole);
@@ -832,7 +880,7 @@ fn usb_outputs(said: &str) -> Option<u16> {
 /// one lays the samples out as the card wants them and changes nothing else.
 #[cfg(all(feature = "cpal", target_os = "linux"))]
 pub(crate) mod alsa_card {
-    use super::{sizes, Direct, Fault, Lines, Plan, TURNS};
+    use super::{fits, Direct, Fault, Lines, Plan};
     use crate::sound::{Bell, Sink};
     use alsa::pcm::{Access, Format, Frames, HwParams, PCM};
     use alsa::poll::{pollfd, Descriptors, Flags};
@@ -865,6 +913,8 @@ pub(crate) mod alsa_card {
     struct Can {
         channels: (usize, usize),
         periods: (usize, usize),
+        /// The most periods its buffer has.
+        most: usize,
     }
 
     enum Not {
@@ -935,7 +985,12 @@ pub(crate) mod alsa_card {
             usize::try_from(hw.get_period_size_min()?).unwrap_or(1),
             usize::try_from(hw.get_period_size_max()?).unwrap_or(usize::MAX),
         );
-        Ok(Can { channels, periods })
+        let most = hw.set_periods_max(4096, ValueOr::Nearest)? as usize;
+        Ok(Can {
+            channels,
+            periods,
+            most,
+        })
     }
 
     /// What a side can be opened with at a rate: whole numbers of 32 bits,
@@ -993,8 +1048,10 @@ pub(crate) mod alsa_card {
             }
         }
         let (rate, plays) = found?;
+        let mut most = plays.most;
         let input = input.and_then(|name| {
             let can = can(id, Direction::Capture, rate).ok()?;
+            most = most.min(can.most);
             Some((name, channels(&can).min(crate::input::MOST_CHANNELS)))
         });
         if first + 2 > plays.channels.1.max(2) {
@@ -1005,7 +1062,7 @@ pub(crate) mod alsa_card {
                 first + 2
             )));
         }
-        let (turn, period, ahead) = sizes(rate, latency_ms, plays.periods);
+        let (turn, period, ahead, buffer) = fits(rate, latency_ms, plays.periods, most);
         let plan = Plan {
             rate,
             channels: channels(&plays).max(first + 2),
@@ -1013,7 +1070,7 @@ pub(crate) mod alsa_card {
             period,
             turn,
             ahead,
-            buffer: ahead.max(TURNS * turn),
+            buffer,
         };
         let id = id.to_string();
         let opens = Box::new(move |plan: &Plan| {
@@ -1461,6 +1518,21 @@ mod tests {
     }
 
     #[test]
+    fn what_a_card_takes_at_once_as_it_starts_says_nothing_of_its_pace() {
+        let mut pace = Pace::new(48_000, 64);
+        let began = pace.began;
+        // Half a turn at once.
+        pace.lasts(began + Duration::from_micros(10), 48);
+        let mut left = 0.0;
+        for turn in 1..60 {
+            let now = began + Duration::from_secs_f64(f64::from(32 * turn) / 48_000.0);
+            left = pace.lasts(now, 32);
+            pace.given += 32;
+        }
+        assert!((left - 32.0 / 48_000.0).abs() < 2e-5, "{left}");
+    }
+
+    #[test]
     fn a_card_runs_dry_when_it_does_and_not_when_it_seems_to() {
         // A turn of 32 frames at a time, 64 ahead. The card takes 16 frames at
         // once, its clock is faster or slower, and it is looked at late.
@@ -1578,7 +1650,7 @@ mod tests {
 
     fn card(latency_ms: f32) -> (Sound, Arc<Mutex<Clock>>, usize) {
         let clock = Arc::new(Mutex::new(Clock::default()));
-        let (turn, period, ahead) = sizes(48_000, latency_ms, (16, 1024));
+        let (turn, period, ahead, buffer) = fits(48_000, latency_ms, (16, 1024), 1024);
         let plan = Plan {
             rate: 48_000,
             channels: 1,
@@ -1586,7 +1658,7 @@ mod tests {
             period,
             turn,
             ahead,
-            buffer: ahead.max(TURNS * turn),
+            buffer,
         };
         let given = clock.clone();
         let opens = Box::new(move |plan: &Plan| {
@@ -1687,8 +1759,17 @@ mod tests {
             assert_eq!((sound.format().ahead, later(&mut sound)), (frames, frames));
         }
         assert_eq!(clock.lock().unwrap().starts, 1);
+        // All the steps the app takes, without a stop.
+        assert!(sound.hold(10.0) && sound.hold(20.0));
+        assert_eq!(sound.format().ahead, 960);
+        assert!(sound.hold(1.34));
+        for _ in 0..70 {
+            clock.lock().unwrap().pass(&[0.0; 32]);
+            through(&mut sound);
+        }
+        assert_eq!(later(&mut sound), 64);
         // More than its buffer holds: it has to be opened anew.
-        assert!(!sound.hold(10.0));
+        assert!(!sound.hold(40.0));
         assert_eq!(sound.format().ahead, 64);
         // Longer again before what it had is played: only the rest is added,
         // and it is as near as if it had been so all along.
@@ -1698,6 +1779,25 @@ mod tests {
         assert!(sound.hold(5.0));
         assert_eq!(clock.lock().unwrap().buffer.len(), 256);
         assert_eq!(later(&mut sound), 256);
+        // And also when that is in the middle of a turn.
+        assert!(sound.hold(1.34));
+        clock.lock().unwrap().pass(&[0.0; 17]);
+        through(&mut sound);
+        assert!(sound.hold(5.0));
+        through(&mut sound);
+        clock.lock().unwrap().pass(&[0.0; 15]);
+        through(&mut sound);
+        assert_eq!(later(&mut sound), 256);
+        assert!(sound.hold(1.34));
+        // While it goes over a click is softer.
+        for _ in 0..12 {
+            clock.lock().unwrap().pass(&[0.0; 32]);
+            through(&mut sound);
+        }
+        assert_eq!(later(&mut sound), 64);
+        clock.lock().unwrap().pass(&[0.0; 32]);
+        assert!(sound.wants().is_some(), "it has all its time for a turn");
+        assert_eq!(clock.lock().unwrap().buffer.len(), 32);
         assert_eq!(clock.lock().unwrap().starts, 1);
         // What it missed as it became longer was asked for.
         assert_eq!(sound.counts()[1..], [0, 0, 0]);
@@ -1744,6 +1844,48 @@ mod tests {
             let off = |(a, b): (&f32, &f32)| (a - b).abs() > 1e-6;
             assert!(!played[20 * 32..].iter().zip(&heard).any(off), "{turns}");
         }
+    }
+
+    #[test]
+    fn two_shorter_latencies_in_a_row_go_over_too() {
+        for turns in 1..12 {
+            let (mut sound, clock, _) = card(1.34);
+            sound.hear(true).unwrap();
+            through(&mut sound);
+            sound.start().unwrap();
+            let mut at = 0;
+            for (latency, turns) in [(5.0, 25), (3.4, turns), (1.34, 30)] {
+                assert!(sound.hold(latency));
+                for _ in 0..turns {
+                    clock.lock().unwrap().pass(&tone(at, 32));
+                    through(&mut sound);
+                    at += 32;
+                }
+            }
+            let played = &clock.lock().unwrap().played[20 * 32..];
+            assert!(jumps(played) < 2.0 * MOVES, "{turns}: {}", jumps(played));
+        }
+    }
+
+    #[test]
+    fn a_card_that_takes_few_periods_is_opened_at_every_latency() {
+        for rate in [44_100, 48_000, 96_000, 192_000] {
+            for latency in [1.3, 2.0, 3.0, 5.0, 10.0, 20.0, 40.0, 80.0, 500.0] {
+                for (periods, most) in [((16, 1 << 20), 32), ((16, 1 << 20), 1024), ((1, 4096), 2)]
+                {
+                    let (turn, period, ahead, buffer) = fits(rate, latency, periods, most);
+                    if ahead <= periods.1 * most {
+                        assert!(buffer <= period * most, "{rate} {latency} {most}");
+                    }
+                    assert!(ahead <= buffer && ahead > period && turn >= 32);
+                }
+            }
+        }
+        // It counts by thirds of a millisecond where time is short, on one
+        // built into a computer as well.
+        assert_eq!(fits(48_000, 1.34, (16, 1 << 20), 32), (32, 16, 64, 512));
+        assert_eq!(fits(48_000, 1.34, (6, 1 << 20), 1024), (32, 16, 64, 1024));
+        assert_eq!(fits(48_000, 40.0, (16, 1 << 20), 32), (64, 64, 1920, 1920));
     }
 
     #[test]

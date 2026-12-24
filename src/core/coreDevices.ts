@@ -229,22 +229,23 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     /** Those a hand moved a moment ago, each listened to: a knob takes its dial along from where that is, so only the engine knows what it gives. */
     const moving = new Map<string, { off: () => void; at: number }>();
     let resting: ReturnType<typeof setTimeout> | null = null;
+    const writePlaces = (id: string, values: ReadonlyMap<string, number>) => {
+        const { holder, local } = splitStoreId(id);
+        void binding.applyEdit((model) => {
+            const map = readMap(textOf(model, local, 'map'));
+            for (const [output, value] of values) {
+                const entry = map.get(output);
+                if (entry && entry.start !== null) map.set(output, { ...entry, start: value });
+            }
+            const written = writeMap(map);
+            return written && written !== textOf(model, local, 'map') ? [`set ${local}.map ${quoteText(written)}`] : null;
+        }, 'Turn', { record: false, holder });
+    };
     const writeTurned = () => {
         resting = null;
         for (const { off } of moving.values()) off();
         moving.clear();
-        for (const [id, values] of turned) {
-            const { holder, local } = splitStoreId(id);
-            void binding.applyEdit((model) => {
-                const map = readMap(textOf(model, local, 'map'));
-                for (const [output, value] of values) {
-                    const entry = map.get(output);
-                    if (entry && entry.start !== null) map.set(output, { ...entry, start: value });
-                }
-                const written = writeMap(map);
-                return written && written !== textOf(model, local, 'map') ? [`set ${local}.map ${quoteText(written)}`] : null;
-            }, 'Turn', { record: false, holder });
-        }
+        for (const [id, values] of turned) writePlaces(id, values);
         turned.clear();
     };
     const rests = () => {
@@ -283,7 +284,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     };
 
     /** How often a control moved while one dial was held: a brush past a knob is no wish. */
-    let moved = { dial: null as ReturnType<typeof heldDial>, control: -1, times: 0 };
+    let moved = { dial: null as ReturnType<typeof heldDial>, control: -1, times: 0, left: new Map<string, number>() };
     /** Hold a dial on the screen and move a control: that control turns it from now on, and nothing else. */
     const join = (id: string, map: string, heard: Heard): void => {
         const dial = heldDial();
@@ -298,7 +299,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         // A pad that hits a switch means it at once.
         const hit = (type === 'pad' || type === 'button') && input !== undefined && flips(input);
         if (heard.what === 'note' ? !hit || heard.raw === 0 : hit && !pressed(heard)) return;
-        moved = moved.dial === dial && moved.control === control ? { ...moved, times: moved.times + 1 } : { dial, control, times: 1 };
+        moved = moved.dial === dial && moved.control === control ? { ...moved, times: moved.times + 1 } : { dial, control, times: 1, left: new Map(turned.get(id)) };
         if (moved.times !== (hit ? 1 : 3)) return;
         const outputs = outputsOf(controls, readMap(map), control)[control]!;
         const now = level.model.patch.wires.get(holdOf(level.model.patch, `${splitStoreId(dial.node).local}.${dial.port}`));
@@ -319,6 +320,8 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             return;
         }
         const to = `${splitStoreId(dial.node).local}.${dial.port}`;
+        // Where it was left before the dial was held is where that goes back to, by undo too.
+        writePlaces(id, moved.left);
         let taken = false;
         void binding.applyEdit((model) => {
             const lines = takenTo(model, local, controls, controls[control]!, to);

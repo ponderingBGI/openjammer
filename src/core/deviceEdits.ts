@@ -13,7 +13,7 @@ import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
 import { padLines } from './drumPads';
 import { flips } from './flips';
-import { dialOf, holdOf, jointsOf, patchAfter } from './joins';
+import { dialOf, holdOf, jointsOf, patchAfter, tidyLines } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
 import { DRAWBARS, folded, panelDraws, pictured } from './liveFaces';
 import { playedByHand } from './playedByHand';
@@ -162,14 +162,20 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
  */
 export function takenTo(model: CoreModel, id: string, controls: readonly Control[], control: Control, to: string): string[] | { refused: string } {
     const map = readMap(textOf(model, id, 'map'));
+    const joints = jointsOf(model.patch);
     const lines: string[] = [];
     for (const [output, { source, start }] of [...map]) {
         if (!sameSource(source, control[2])) continue;
         const reading = [...model.patch.wires].filter(([, from]) => from === `${id}.${output}`).map(([input]) => input);
-        for (const input of reading) lines.push(`unwire ${input}`, ...(dialOf(model.patch, input) === to || start === null ? [] : [`set ${dialOf(model.patch, input)} ${formatNumber(start)}`]));
+        for (const input of reading) {
+            const dial = dialOf(model.patch, input);
+            // What adds it to something else, or presses with it, holds no value of its own.
+            const holds = dial !== to && start !== null && !joints.has(splitRef(dial)[0]);
+            lines.push(`unwire ${input}`, ...(holds ? [`set ${dial} ${formatNumber(start)}`] : []));
+        }
         map.delete(output);
     }
-    if (lines.length) lines.push(`set ${id}.map ${quoteText(writeMap(map))}`);
+    if (lines.length) lines.push(...tidyLines(model.patch, lines), `set ${id}.map ${quoteText(writeMap(map))}`);
     const patch = cloneDoc(model.patch);
     for (const line of lines) applyOp(patch, parseOp(line)!);
     const joins = joinLines({ ...model, patch }, id, controls, [{ control: control[2], to }]);

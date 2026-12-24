@@ -225,6 +225,13 @@ describe('a control taken to another dial', () => {
         expect(after.nodes.get('f')?.sets.get('resonance')).toBe('0.3');
         expect(after.nodes.get('m')?.sets.get('map')).toMatch(/^"k1=74:20\.\.20000x~\d+ k2=71~0\.5"$/);
     });
+    it('takes out what stood between it and a button it pressed', () => {
+        const pressing = [...patch.filter((line) => !line.includes('m.k3 ->')), 'node p audio.player', 'node t ctl.trigger', 'wire m.k3 -> t.value', 'wire t.trigger -> p.play'];
+        const lines = takenTo(model(pressing), 'm', controls, controls[0]!, 'f.cutoff') as string[];
+        expect(lines).toContain('del t');
+        expect(lines.some((line) => line.startsWith('set t.'))).toBe(false);
+        expect(patchAfter(model(pressing).patch, lines).nodes.has('t')).toBe(false);
+    });
     it('lets go of an input that it turned with no place kept for it', () => {
         const old = patch.map((line) => line.replace(/k1=74\S*/, 'k1=74'));
         expect(old).not.toEqual(patch);
