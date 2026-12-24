@@ -74,6 +74,7 @@ export type Verb =
     | { kind: 'bounceClips'; trackId: string; fromTick: number; toTick: number; newSource: Source; newClip: ArrangementClip }
     | { kind: 'setTempo'; tempoBpm: number }
     | { kind: 'setTimeSignature'; timeSignature: [number, number] }
+    | { kind: 'setKey'; key?: string }
     | { kind: 'addAutomationLane'; trackId: string; index: number; lane: AutomationLane }
     | { kind: 'removeAutomationLane'; laneId: string }
     | { kind: 'setAutomationPoint'; laneId: string; point: AutomationPoint }
@@ -625,6 +626,8 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
         }
         case 'setTempo':
             return { next: { ...arr, tempoBpm: verb.tempoBpm }, inverse: { kind: 'setTempo', tempoBpm: arr.tempoBpm } };
+        case 'setKey':
+            return { next: withOptional(arr, 'key', verb.key), inverse: { kind: 'setKey', key: arr.key } };
         case 'setTimeSignature': {
             const previous = arr.timeSignature ?? [4, 4];
             return { next: { ...arr, timeSignature: verb.timeSignature }, inverse: { kind: 'setTimeSignature', timeSignature: previous } };
