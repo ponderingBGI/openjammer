@@ -33,7 +33,7 @@ test('@journey @collab J7 Collab on the core — two people each play the patch 
         expect(await hasNode(b.page, 'shared')).toBe(false);
         // Each knows who it is.
         for (const page of [a.page, b.page]) {
-            await page.getByRole('button', { name: /^Share/ }).click();
+            await page.getByRole('button', { name: /^Share\b/ }).click();
             await expect(page.getByRole('dialog', { name: 'Share' })).toContainText('you');
         }
     } finally {
@@ -48,11 +48,11 @@ test('@journey @collab J7 Collab on the core — an edit converges between two l
     try {
         await Promise.all([activateCore(a.page), activateCore(b.page)]);
         // The flow a served engine offers in Share ▸ Another computer: invite, answer, link.
-        await a.page.getByRole('button', { name: /^Share/ }).click();
+        await a.page.getByRole('button', { name: /^Share\b/ }).click();
         const shareA = a.page.getByRole('region', { name: 'Another computer' });
         await shareA.getByRole('button', { name: 'Invite' }).click();
         const invitation = await shareA.getByRole('textbox', { name: '1 · Send' }).inputValue();
-        await b.page.getByRole('button', { name: /^Share/ }).click();
+        await b.page.getByRole('button', { name: /^Share\b/ }).click();
         const shareB = b.page.getByRole('region', { name: 'Another computer' });
         await shareB.getByRole('button', { name: 'Join' }).click();
         await shareB.getByPlaceholder('oj-invite-1…').fill(invitation);

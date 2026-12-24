@@ -64,8 +64,9 @@
 //! | `transport [<node>] [play\|continue\|pause\|stop\|seek <beat>\|...]` | a transport's status as `transport <node> <status>` lines, or the command taken; a change of tempo, meter, loop or count-in is `edit <op>` lines for the page to make as edits |
 //! | `news` | `transport <node> <status>` for each transport that changed, and `problem <reason>` |
 //! | `time` | `time <made> <made> <rate>`: the frames made and the sample rate |
-//! | `sound <hash>` with a sound file's bytes as its body | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"`, and the samples decoded at [`oj_bytes`]: a page decodes off its audio thread |
+//! | `sound <hash>` with a sound file's bytes as its body | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"`, and at [`oj_bytes`] the samples decoded, then the `u32` frames its attacks begin on: a page decodes off its audio thread |
 //! | `sound <hash> <rate> <channels> <size> <offset>` with `f32` samples as its body | the song plays them: the bytes from `offset` on of `size` in all, in order, so that a page that sounds gives a long one between its blocks; what came is played before the rest is here; `missing` and `told` say `missing sound:<hash>` for those it lacks |
+//! | `sound <hash> attacks` with `u32` frames as its body | all of its samples are here, and its strong attacks begin on these: from now on it follows the song's tempo |
 //! | `sound <hash> unplayable` with why as its body | said once as a problem, and not asked for again |
 //! | `sound <hash> absent` with why as its body | the page does not hold its bytes: said once as a problem, and `missing` goes on naming it |
 //! | `wave <hash>` with a song's file as its body | `wave <hash> <rate> <channels> <frames>`: it is read from now on, in a worker's engine |
@@ -261,11 +262,12 @@ impl Session {
                 self.stage.unplayable(hash, why.trim(), *how == "absent");
                 Vec::new()
             }),
+            [hex, "attacks"] => self.attacks(hex, bytes),
             [hex, rate, channels, size, offset] => {
                 self.decoded(hex, [rate, channels, size, offset], bytes)
             }
             _ => Err(vec![
-                "expected: sound <hash> [<rate> <channels> <size> <offset>|unplayable|absent] with the bytes as its body"
+                "expected: sound <hash> [<rate> <channels> <size> <offset>|attacks|unplayable|absent] with the bytes as its body"
                     .to_string(),
             ]),
         };
@@ -290,9 +292,9 @@ impl Session {
     }
 
     /// `sound <hash>` with a sound file's bytes: what the song says of it,
-    /// and its samples decoded at [`oj_bytes`], for each frame one `f32`
-    /// per channel, at most two channels. A page decodes here, off its
-    /// audio thread, in a module of its own.
+    /// and at [`oj_bytes`] its samples decoded, for each frame one `f32` per
+    /// channel, at most two channels, then the frames its attacks begin on.
+    /// A page decodes here, off its audio thread, in a module of its own.
     fn decode(&mut self, hex: &str, bytes: &[u8]) -> Answer {
         let hash = self.parse_hash(hex)?;
         if oj_core::hash::of(bytes) != hash {
@@ -301,7 +303,9 @@ impl Session {
         let sound = oj_timeline::host::decode(bytes)
             .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
         let kept = oj_timeline::host::kept_of(hash, "", &sound);
-        self.bytes = sound.samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let samples = sound.samples.iter().flat_map(|s| s.to_le_bytes());
+        let attacks = sound.attacks.iter().flat_map(|a| a.to_le_bytes());
+        self.bytes = samples.chain(attacks).collect();
         Ok(vec![format!(
             "sound {hex} frames={} rate={} channels={} peaks={}",
             kept.frames,
@@ -345,6 +349,21 @@ impl Session {
         Ok(found.lines(&hash))
     }
 
+    /// `sound <hash> attacks` once all of its samples are here: the frames its
+    /// strong attacks begin on, so that it can follow the song's tempo.
+    fn attacks(&mut self, hex: &str, bytes: &[u8]) -> Answer {
+        let hash = self.parse_hash(hex)?;
+        let (words, rest) = bytes.as_chunks::<4>();
+        if !rest.is_empty() {
+            return Err(vec!["the attacks are not whole numbers of u32".to_string()]);
+        }
+        let attacks = words.iter().map(|b| u32::from_le_bytes(*b)).collect();
+        self.stage
+            .end_sound(&hash, attacks)
+            .map_err(|why| vec![format!("sound {hex}: {why}")])?;
+        Ok(Vec::new())
+    }
+
     /// `sound <hash> <rate> <channels> <size> <offset>` with a piece of the
     /// samples a page decoded: the song plays them from the next block on.
     fn decoded(&mut self, hex: &str, numbers: [&str; 4], bytes: &[u8]) -> Answer {
@@ -352,7 +371,7 @@ impl Session {
         let [rate, channels, size, offset] = numbers.map(|n| n.parse::<u32>().unwrap_or(u32::MAX));
         if !(1..u32::MAX).contains(&rate) || !(1..=2).contains(&channels) {
             return Err(vec![
-                "a sound has a rate above 0 and 1 or 2 channels".to_string()
+                "a sound has a rate above 0, 1 or 2 channels and its frames".to_string(),
             ]);
         }
         let whole = |bytes: usize| bytes.is_multiple_of(4 * channels as usize);
@@ -3276,6 +3295,11 @@ mod tests {
         assert!(give(&mut s, 600..700, 0.1).ends_with("refused"));
         assert_eq!(give(&mut s, 0..500, 0.75), "ok");
         assert_eq!(give(&mut s, 400..1000, 0.5), "ok");
+        // The frames its attacks begin on come last, as whole numbers.
+        assert!(s.sound(&[&hex, "attacks"], &[1, 2, 3]).ends_with("refused"));
+        assert_eq!(s.sound(&[&hex, "attacks"], &7u32.to_le_bytes()), "ok");
+        let other = "cd".repeat(32);
+        assert!(s.sound(&[&other, "attacks"], &[]).ends_with("refused"));
         assert_eq!(s.say("run 48000", 0), "ok");
         assert_eq!(s.say("transport clock play", 0), "ok");
         let mut heard = Vec::new();

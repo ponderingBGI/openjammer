@@ -57,7 +57,7 @@ describe('BC-30 draw notes', () => {
 });
 
 describe('BC-31 note move and copy', () => {
-    it('clamps a shared pitch/tick delta and extends the clip in the same batch', () => {
+    it('clamps a shared pitch/tick delta, and what was cut off stays cut off', () => {
         const arr = arrangement([
             { id: 'lo', tick: 10, durTick: 100, pitch: 1 },
             { id: 'hi', tick: 900, durTick: 200, pitch: 120 },
@@ -65,7 +65,13 @@ describe('BC-31 note move and copy', () => {
         const operation = moveNotes(arr, ['lo', 'hi'], -50, 20);
         const next = applyVerbs(arr, operation.verbs).next;
         expect(notesOf(next).map(({ tick, pitch }) => ({ tick, pitch }))).toEqual([{ tick: 0, pitch: 8 }, { tick: 890, pitch: 127 }]);
-        expect(next.tracks[0]!.clips[0]!.lengthTick).toBe(1090);
+        expect(next.tracks[0]!.clips[0]!.lengthTick).toBe(arr.tracks[0]!.clips[0]!.lengthTick);
+    });
+
+    it('takes the end of the clip along to the end of the bar in the same batch', () => {
+        const arr = arrangement([{ id: 'in', tick: 700, durTick: 200, pitch: 60 }]);
+        const next = applyVerbs(arr, moveNotes(arr, ['in'], 100).verbs).next;
+        expect(next.tracks[0]!.clips[0]!.lengthTick).toBe(3740); // It begins at tick 100.
     });
 
     it('copies with fresh ids and leaves originals untouched', () => {

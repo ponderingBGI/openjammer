@@ -38,7 +38,7 @@ impl Reading {
     }
 
     /// The next part, none after the last.
-    pub fn part(&mut self) -> Result<Option<Arc<[f32]>>, String> {
+    pub fn part(&mut self) -> Result<Option<Arc<Vec<f32>>>, String> {
         let whole = PART * self.head.channels;
         while self.more && self.held.len() < whole {
             self.more = self.reader.read(&mut self.held)?;
@@ -48,7 +48,7 @@ impl Reading {
             return Ok(None);
         }
         self.finder.push(part);
-        let made = Arc::from(part);
+        let made = Arc::new(part.to_vec());
         self.held.drain(..part.len());
         Ok(Some(made))
     }

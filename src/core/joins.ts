@@ -12,7 +12,9 @@
  * (`note.trigger`), and by a number that rises past a half, such as a pedal
  * (`ctl.trigger`). What moves by itself, a slow wave or how loud a sound is,
  * moves a dial around where the hand has it (`ctl.sway`), or around where the
- * cable has it that turns the dial: a knob of a device, a fader.
+ * cable has it that turns the dial: a knob of a device, a fader. And a cable
+ * that takes only a part of a sound along, into an effect several tracks share,
+ * has what says how much on it (`audio.send`, see `sends.ts`).
  *
  * That node is no card: the canvas and the assistant's text show the cables
  * themselves, and pulling one out leaves the rest as it was, with no node
@@ -66,6 +68,8 @@ const TURNS: Readonly<Record<string, { kind: string; into: string; out: string; 
     'event note > event trigger': { kind: 'note.trigger', into: 'notes', out: 'press', sets: () => '' },
     'value number > event trigger': { kind: 'ctl.trigger', into: 'value', out: 'press', sets: () => '' },
 };
+/** What lets a part of a sound through. */
+export const SEND_KIND = 'audio.send';
 /** What puts movement on a dial. */
 export const SWAY_KIND = 'ctl.sway';
 /** How much of a dial's way the movement takes until a hand says otherwise: a wave swings a little, and a sound, seldom at its loudest, pushes further. */
@@ -99,6 +103,7 @@ const ENDS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly st
     ...Object.values(JOINTS).map(({ kind }) => [kind, ['a', 'b']] as const),
     ...Object.values(TURNS).map(({ kind, into }) => [kind, [into]] as const),
     [SWAY_KIND, ['by']],
+    [SEND_KIND, ['audio']],
 ]);
 export const JOINT_KINDS: ReadonlySet<string> = new Set(ENDS.keys());
 /** The input of a movement for what turns the dial it is on, which need not be there: a hand does without. */
@@ -142,6 +147,22 @@ export function jointsOf(patch: CoreDoc): Map<string, string> {
     }
     for (const id of leads.keys()) if (more.has(id) || !endsOf(patch, id).every((end) => patch.wires.has(end))) leads.delete(id);
     return leads;
+}
+
+/** The inputs that hear the output `from`, but for those that take only a part of it along: where all of it goes. */
+export const hears = (patch: CoreDoc, from: string): string[] =>
+    [...patch.wires].flatMap(([to, by]) => (by === from && patch.nodes.get(splitRef(to)[0])?.kind !== SEND_KIND ? [to] : []));
+
+/** The input a sound gets to, past what adds it to others or lets a part of it through. */
+export function socketOf(patch: CoreDoc, to: string, joints: ReadonlyMap<string, string> = jointsOf(patch)): string {
+    let socket = to;
+    for (const seen = new Set<string>(); ;) {
+        const [node] = splitRef(socket);
+        const next = joints.get(node);
+        if (next === undefined || seen.has(node)) return socket;
+        seen.add(node);
+        socket = next;
+    }
 }
 
 /** The port `ref` names, on one side of its kind. */
@@ -361,8 +382,8 @@ export function leftToDo(patch: CoreDoc, lines: readonly string[]): string[] {
         const wire = /^wire (\S+) -> (\S+)$/.exec(line);
         const from = wire?.[1];
         const to = wire?.[2] ?? /^unwire (\S+)$/.exec(line)?.[1];
-        if (to === undefined || fresh(from)) return true;
-        if (wires.get(to) === from && (from === undefined || !fresh(to))) return false;
+        if (to === undefined) return true;
+        if (!fresh(from) && wires.get(to) === from && (from === undefined || !fresh(to))) return false;
         if (from === undefined) wires.delete(to);
         else wires.set(to, from);
         return true;

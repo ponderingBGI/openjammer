@@ -247,7 +247,8 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
         await page.mouse.move(whole.x + whole.width * 0.5, whole.y + 10, { steps: 6 });
         await page.mouse.up();
         const [marked, line] = [first.locator('.arrangement-marked'), first.locator('.arrangement-marked__level')];
-        const gains = async () => (await askEngine(page, 'song')).filter((one) => / clip /.test(one)).map((one) => Number(/\bgain=([\d.]+)/.exec(one)?.[1] ?? 1)).filter((gain) => gain !== 1);
+        // What the clips' lines say other than 0 dB.
+        const gains = async () => (await askEngine(page, 'song')).flatMap((one) => [...(/ clip .*gain_points="([^"]*)"/.exec(one)?.[1] ?? '').matchAll(/:([\d.]+)/g)]).map(([, gain]) => Number(gain)).filter((gain) => gain !== 1);
 
         // Pulled down, only the part is quieter; Escape takes a pull back and leaves it marked.
         const at = (await line.boundingBox())!;
@@ -256,10 +257,12 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
         await page.mouse.down();
         await page.mouse.move(x, at.y + at.height / 2 + 12, { steps: 5 });
         await page.mouse.up();
-        await expect(clips).toHaveCount(3);
-        await expect.poll(async () => (await gains()).length).toBe(1);
-        const [quiet] = await gains();
+        // The clip stays in one piece, and its line goes down where the part begins and up where it ends.
+        await expect(clips).toHaveCount(1);
+        await expect.poll(async () => (await gains()).length).toBe(2);
+        const [quiet, still] = await gains();
         expect(quiet).toBeLessThan(0.8);
+        expect(still).toBe(quiet);
         const lower = (await line.boundingBox())!;
         await page.mouse.move(x, lower.y + lower.height / 2);
         await page.mouse.down();
@@ -267,7 +270,7 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
         await page.keyboard.press('Escape');
         await page.mouse.up();
         await expect(marked).toHaveCount(1);
-        await expect.poll(gains).toEqual([quiet]);
+        await expect.poll(gains).toEqual([quiet, still]);
         await page.mouse.dblclick(x, lower.y + lower.height / 2);
         await expect.poll(gains).toEqual([]);
         await page.keyboard.press('Control+z');

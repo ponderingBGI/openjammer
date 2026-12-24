@@ -1,0 +1,11 @@
+kind audio.master
+latency 64
+in  audio    stream formats=1,2
+in  against  stream formats=1,2
+in  gain     value default=0 min=-24 max=24 unit=dB
+in  ceiling  value default=-1 min=-12 max=0 unit=dB
+in  compare  value default=0 min=0 max=1 choices=off,on
+out audio    stream formats=as:audio fail=bypass
+out loudness value fail=zero
+out down     value fail=zero
+out peak     value fail=zero

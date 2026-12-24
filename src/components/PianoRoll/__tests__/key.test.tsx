@@ -69,27 +69,54 @@ describe('the key', () => {
 });
 
 describe('a chord', () => {
-    it('grows on every chosen note with C, and goes again, each one step', () => {
+    it('goes on every chosen note with C, and round with each press, each one step', () => {
         choose('c', 'g');
         press('c');
         expect([pitchesAt(0), pitchesAt(3840)]).toEqual([[48, 51, 55], [55, 58, 62]]);
         expect(notes().find((note) => note.pitch === 58)).toMatchObject({ durTick: 960, vel: 96 });
         press('c');
+        expect(pitchesAt(0)).toEqual([51, 55, 60]);
+        press('c');
+        expect([pitchesAt(0), chosen().noteIds.length]).toEqual([[55, 60, 63], 6]);
+        press('c');
+        expect(pitchesAt(0)).toEqual([48, 51, 55, 58]);
         press('c');
         expect(pitchesAt(0)).toEqual([48, 51, 55, 58, 62]);
-        expect(undoSteps()).toBe(3);
+        expect(undoSteps()).toBe(5);
         press('c');
-        expect([pitchesAt(0), pitchesAt(3840), chosen().noteIds]).toEqual([[48], [55], ['c', 'g']]);
+        expect([pitchesAt(0), pitchesAt(3840), chosen().noteIds.length]).toEqual([[48], [55], 2]);
+    });
+});
+
+describe('a chord in the hand', () => {
+    it('is put down again by a press, from the key under it, as a chord of the song and as long', () => {
+        act(() => useEditingContextStore.setState({ drawLength: 960 }));
+        choose('g');
+        press('c');
+        expect(pitchesAt(3840)).toEqual([55, 58, 62]);
+        click(field(), place(5760 + 20, 53));
+        // F minor in C minor, not the G minor moved down.
+        expect(pitchesAt(5760)).toEqual([53, 56, 60]);
+        expect(chosen().noteIds).toHaveLength(3);
+        expect(undoSteps()).toBe(2);
+        // And on it goes, until one lets go of it.
+        click(field(), place(6720 + 20, 51));
+        expect(pitchesAt(6720)).toEqual([51, 55, 58]);
+        press('Escape');
+        click(field(), place(960 + 20, 60));
+        expect(pitchesAt(960)).toEqual([60]);
     });
 
-    it('turns over with Shift and C, and comes round', () => {
-        choose('c');
-        press('c');
-        press('C', { shiftKey: true });
-        expect(pitchesAt(0)).toEqual([51, 55, 60]);
-        press('C', { shiftKey: true });
-        press('C', { shiftKey: true });
-        expect(pitchesAt(0)).toEqual([48, 51, 55]);
+    it('is not what several notes are that begin one after the other: a press only lets go of them', () => {
+        choose('c', 'g');
+        click(field(), place(5760, 53));
+        expect([chosen().noteIds, notes().length]).toEqual([[], 3]);
+    });
+
+    it('begins on a beat when it is as long as a bar, wherever in the first cells the hand is', () => {
+        act(() => useEditingContextStore.setState({ drawLength: 3840 }));
+        click(field(), place(3840 + 200, 60));
+        expect(pitchesAt(3840)).toEqual([55, 60]);
     });
 });
 

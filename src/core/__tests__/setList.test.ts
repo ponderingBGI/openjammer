@@ -3,7 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { useCoreRuntime } from '../coreRuntime';
-import { nextPhrase } from '../songGrid';
+import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
+import type { Arrangement } from '../../song/types';
 import { addSong, attachSetList, goToSong, moveSong, removeSong, songBeside, useSetList } from '../setList';
 
 const song = (id: string) => ({ id: `/${id}.oj`, name: id });
@@ -53,14 +54,6 @@ describe('the song beside', () => {
     });
 });
 
-it('a song waits for the next line of eight bars, and not for one that is there already', () => {
-    expect(nextPhrase(0, 4)).toBe(32);
-    expect(nextPhrase(31, 4)).toBe(32);
-    expect(nextPhrase(31.8, 4)).toBe(64);
-    expect(nextPhrase(32, 4)).toBe(64);
-    expect(nextPhrase(5, 3)).toBe(24);
-});
-
 it('a song whose folder is a link is known by the path the engine gives it', () => {
     const linked = { ...b, path: '/really/b.oj' };
     expect(songBeside([a, linked, c], '/really/b.oj', null, 1)).toBe(c);
@@ -77,7 +70,8 @@ describe('the engine and the set', () => {
         const asked: Array<{ line: string; ok: () => Promise<void> }> = [];
         const session = {
             status: 'live',
-            patch: { nodes: new Map(transport ? [['t', { kind: 'ctl.transport' }]] : []) },
+            patch: { nodes: new Map(transport ? [['t', { kind: 'ctl.transport' }]] : []), wires: new Map() },
+            insides: new Map(),
             on: (event: string, tell: (rest: string) => void) => { heard.set(event, tell); return () => heard.delete(event); },
             transport: async () => ({ ok: true, lines: [{ head: 'transport', rest: transport }], reasons: [], gone: false }),
             request: (line: string) => new Promise((done) => {
@@ -135,5 +129,31 @@ describe('the engine and the set', () => {
         expect(useSetList.getState().last).toBeNull();
         plays(b.id);
         expect(useSetList.getState().last).toBe(b.id);
+    });
+
+    it('waits for the end of the part it is in, not for a line that is there already, and calls off a jump to another part', async () => {
+        const stays: (number | null)[] = [];
+        setSongTransportDriver({ play() {}, pause() {}, seek() {}, loop() {}, lacks: () => '', goOn: (_, to) => stays.push(to) });
+        useArrangementStore.getState().setArrangement({
+            title: 'Live', tempoBpm: 120, timeSignature: [4, 4], ppq: 960, tracks: [], graph: { nodes: [], edges: [] },
+            locations: [{ id: 'verse', name: 'Verse', kind: 'section', startTick: 0 }, { id: 'chorus', name: 'Chorus', kind: 'section', startTick: 48 * 960, endTick: 112 * 960 }],
+        } as unknown as Arrangement);
+        try {
+            for (const [position, line] of [[5, 32], [31.8, 48], [40, 48], [47.8, 80]] as const) {
+                useSetList.setState({ songs: [a, b], pressed: null, ready: null, waits: null });
+                useArrangementStore.setState({ comesNext: { toTick: 0, atTick: 48 * 960 } });
+                const now = engine(`t playing position=${position} bar=2 beat=1 meter=4/4 bpm=120`);
+                now.says('ready "/b.oj"');
+                await now.asked[0]!.ok();
+                goToSong(b);
+                await settled();
+                expect(now.lines()[1]).toBe(`next go "/b.oj" play at ${line}`);
+                now.stop();
+            }
+            expect(stays).toEqual([null, null, null, null]);
+        } finally {
+            setSongTransportDriver(null);
+            useArrangementStore.setState({ arrangement: null, comesNext: null });
+        }
     });
 });

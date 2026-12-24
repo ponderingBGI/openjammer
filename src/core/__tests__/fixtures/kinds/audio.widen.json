@@ -9,6 +9,18 @@
       "formats": [
         "1"
       ]
+    },
+    {
+      "name": "on",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
     }
   ],
   "out": [
@@ -27,6 +39,7 @@
     "1",
     "2"
   ],
+  "switched": true,
   "shipped": true,
   "addon": "core"
 }

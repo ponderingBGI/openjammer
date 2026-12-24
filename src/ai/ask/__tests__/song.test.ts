@@ -50,15 +50,6 @@ describe('the first song, and what no song holds', () => {
         expect(useArrangementStore.getState().arrangement).toBeNull();
     });
 
-    it('refuses what the core\'s song cannot hold (a clip envelope), inside a compound too, before anything changes', () => {
-        const envelope = editSong(binding, { verbs: [{ kind: 'addTrack', index: 0, track: { name: 'A', clips: [] } }, { kind: 'compound', verbs: [{ kind: 'setClipEnvelope', clipId: 'c', envelope: [] }] }] } as never);
-        expect(envelope).toMatchObject({ ok: false });
-        expect(envelope.summary).toContain('setClipEnvelope');
-        expect(envelope.summary).toContain('nothing was applied');
-        expect(useArrangementStore.getState().arrangement).toBeNull();
-        expect(useHistoryStore.getState().entries).toHaveLength(1);
-    });
-
     it('takes an automation lane and its points, and writes them into the song as an automation node', () => {
         
         const lane = { id: 'l1', ref: 't1:output:gain', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: -12 }, { tick: 960, value: 0 }] };

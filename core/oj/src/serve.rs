@@ -3738,7 +3738,7 @@ impl Service {
         }
         let Some((first, rest)) = words.split_first() else {
             return Err(vec![
-                "expected: render <seconds>|song [tail=<seconds>|auto] [rate=<hz>] [bits=16|24|32f] [format=wav|flac] [name=<file name>]".to_string(),
+                "expected: render <seconds>|song [tail=<seconds>|auto] [rate=<hz>] [bits=16|24|32f] [format=wav|flac] [only=<track>] [name=<file name>]".to_string(),
             ]);
         };
         let mut settings = Settings::new(self.stage.rate);

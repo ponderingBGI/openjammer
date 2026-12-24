@@ -20,7 +20,7 @@ describe('kind actions', () => {
     it('groups by the id prefix, in a fixed order, sorted by name within a group', () => {
         const actions = kindActions(kinds, () => {});
         // What stands on a cable is no card to pick, nor a track, which the timeline makes, and one that another replaced, or an instrument that ships, only runs where a patch has it.
-        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.drums', 'audio.level', 'audio.mix', 'audio.poly', 'audio.voice', 'ctl.sway', 'ctl.trigger', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui', 'timeline.track'].map(kindActionId));
+        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.drums', 'audio.level', 'audio.mix', 'audio.poly', 'audio.send', 'audio.voice', 'ctl.sway', 'ctl.trigger', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui', 'timeline.track'].map(kindActionId));
         const groups = [...new Set(actions.map((a) => a.group))];
         // Families the table does not know come last, their prefix title-cased.
         expect(groups).toEqual(['Sound', 'Instruments', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Caption', 'Dataset', 'Lora']);
@@ -63,7 +63,7 @@ describe('kind actions', () => {
         const ctx = buildMenuCtx({ point: { x: 120, y: 80 } });
         const offered = firstCommands(ctx).map(({ action }) => action);
         // Not one that another replaced, nor the parts every patch is made of, but for those on the shelf, nor the timeline's own tracks.
-        expect(kinds.map(({ id }) => id).filter((id) => !JOINT_KINDS.has(id) && !offered.some((action) => action.id === kindActionId(id)))).toEqual(['audio.drums', 'audio.gain', 'audio.mono', 'audio.out', 'audio.poly', 'audio.voice', 'audio.widen', 'ctl.print', 'ctl.probe', 'ctl.transport', 'picture.comfyui', 'timeline.track']);
+        expect(kinds.map(({ id }) => id).filter((id) => !JOINT_KINDS.has(id) && !offered.some((action) => action.id === kindActionId(id)))).toEqual(['audio.drums', 'audio.gain', 'audio.mono', 'audio.out', 'audio.poly', 'audio.switch', 'audio.voice', 'audio.widen', 'ctl.print', 'ctl.probe', 'ctl.transport', 'picture.comfyui', 'timeline.track']);
         for (const title of ['Add Print', 'Add Probe', 'Add Mono', 'Add Widen']) {
             expect(searchCommands(title.slice(4)).some((action) => action.title === title), title).toBe(true);
         }

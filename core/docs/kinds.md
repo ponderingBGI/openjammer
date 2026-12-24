@@ -306,16 +306,19 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room |
 | `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
+| `audio.send` | lets a part of a sound go somewhere else too: how much of a track goes into a reverb that several share ([The song](timeline.md)) |
 | `audio.chorus`, `audio.flanger`, `audio.phaser` | one sound made into several, a jet, a swirl; the flanger is a kind made of a patch, around a chorus |
 | `audio.tremolo` | louder and softer, smooth or chopped, both sides together or from side to side |
 | `audio.compressor`, `audio.duck` | evens a sound out; makes one sound step back while another is heard, as a pad under a kick |
 | `audio.tuner` | the key a sound is nearest to and how many cents off, to tune a string or a voice by |
+| `audio.switch` | sends a sound one way or the other without a click; the engine puts one before an effect that is taken out ([below](#taking-an-effect-out)) |
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
 | `audio.decks` | up to eight sounds, one in front; `go` brings another in on the transport's next phrase, over so many bars: it rises without its lows, the basses change hands half way, the old one falls away (`kinds/audio.decks/README.md`, `examples/decks.oj`) |
 | `audio.isolator` | a DJ mixer's three knobs, low, mid and high, each from gone to twice as loud |
 | `audio.tune` | puts a voice in tune while it is sung, a few milliseconds late: natural, or hard from key to key |
 | `audio.vocoder` | a synth that speaks what is said into it, the robot voice |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
+| `audio.master` | the last thing a song goes through: turns all of it up without letting it past a ceiling, says how loud it is in LUFS, and plays a finished song beside it, as loud, to compare with |
 | `audio.envelope`, `audio.level`, `audio.sweep` | follow a level as a value; a number between two ends by how loud a sound is, as an ear hears it; a filter swept by an LFO (a kind made of a patch) |
 | `ctl.lfo`, `ctl.cycle`, `ctl.pulse`, `note.steps`, `note.range`, `note.arp`, `note.chord`, `note.sing`, `note.mix` | a slow wave, a wave of so many beats in time with the song (from the patch's `ctl.transport` with no wire), a steady beat of triggers, a step sequence of notes in time with the song or by triggers, the notes between two keys (a split keyboard), a held chord played one key after the other in time with the song, a chord of the song's key for each key, the notes of a melody that is hummed, the notes of two sources together |
 | `ctl.transport` | the patch's clock of beats: play, pause, stop, seek, tempo with glides, meter, loop, count-in and tempo maps; beats and bars as triggers on their exact frames (a host kind; see [The transport](#the-transport)) |
@@ -344,6 +347,16 @@ out audio  stream formats=as:audio   # gives what it was given
 | `clap.<plugin id>`, `vst3.<maker>.<name>`, `au.<maker>.<name>` | the plugins found on this computer by `oj plugins scan` (see [Plugins](plugins.md)) |
 
 `oj kinds` lists them with their ports. `examples/space.oj` uses the effects and the maths together.
+
+## Taking an effect out
+
+Every effect has an input `on` (1, or 0 to take it out) that its manifest does not have: every kind with one `audio` output that says `fail=bypass`, a hosted plugin too, and every kind made of a patch with one sound in and one out, which goes as a whole. It is a value like any other, so `set verb.on 0`, a wire, a pad or a line in the song can turn it.
+
+- The sound goes past the effect while it is off, over 10 ms, and what still rings in it rings out.
+- Past an effect that is late the sound is as late, so taking it out moves nothing, and there is no gap.
+- The effect keeps running while it is off, on silence.
+- A kind that has an input `on` of its own, a host kind and a kind made of a patch get none. `kind.rs` and `kind.sig` never see it. `oj kinds --json` says `"switched":true`.
+- A patch that neither sets nor wires it runs as if there were no such thing: the engine puts `audio.switch` and `audio.mix` around an effect only when it is asked for (`oj-core/src/switch.rs`).
 
 ## The transport
 

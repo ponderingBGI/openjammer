@@ -14,11 +14,14 @@
  * socket language, no faceplate left behind. A node type that renders a port the
  * canvas cannot find is a node you cannot plug anything into.
  */
-import { render, cleanup } from '@testing-library/react';
+import { act, render, cleanup } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NodeWrapper } from '../NodeWrapper';
 import { closePatch, GROUP, openPatch, shown, showPatch } from '../../../core/__tests__/corePatch';
 import { FACE_TABLE } from '../../../core/faces';
+import { SWITCH } from '../../../core/passes';
+import { useCanvasStore } from '../../../store/canvasStore';
+import { beginConnectionFrom } from '../connectionVerbs';
 
 const KINDS = [...new Set(FACE_TABLE.map((face) => face.kind))];
 const idOf = (kind: string) => kind.replace('.', '-');
@@ -31,7 +34,7 @@ const NO_SOCKET = new Set(['audio-out.mute', 'audio-out.bars', 'audio-out.peak_l
 async function renderCard(id: string) {
     // With the engine attached, as a dial's socket comes from what the engine says of the kind. The fake one has no groups.
     if (GROUPS.includes(id)) showPatch(['node group group.1'], [GROUP]);
-    else await openPatch(KINDS.map((kind) => `node ${idOf(kind)} ${kind}`));
+    else await openPatch(['node hand ctl.lfo', ...KINDS.map((kind) => `node ${idOf(kind)} ${kind}`)]);
     const node = shown(id);
     const { container } = render(<NodeWrapper node={node} />);
     const marker = (portId: string) => container.querySelector(`[data-node-id="${CSS.escape(id)}"][data-port-id="${CSS.escape(portId)}"]`);
@@ -39,6 +42,7 @@ async function renderCard(id: string) {
 }
 
 afterEach(() => {
+    useCanvasStore.getState().stopConnecting();
     cleanup();
     closePatch();
 });
@@ -53,6 +57,8 @@ describe('port DOM contract', () => {
                 expect(marker(port.id), `${id}: "${port.id}" has a socket now: take it off the list`).toBeNull();
                 continue;
             }
+            // An effect's switch has its button; its socket is there for a cable in the hand.
+            if (port.id === SWITCH) act(() => void beginConnectionFrom(shown('hand'), 'value'));
             const found = marker(port.id);
             expect(found, `${id}: no DOM marker for port "${port.id}"`).not.toBeNull();
             expect(found!.getAttribute('data-port-type'), `${id}: port "${port.id}" is missing data-port-type`).toBe(port.type);
