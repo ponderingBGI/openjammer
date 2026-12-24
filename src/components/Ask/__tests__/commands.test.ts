@@ -69,6 +69,29 @@ describe('the commands that fit', () => {
         expect(fitting('reverence')).toEqual([['Add Reverence', true]]);
     });
 
+    it('are found by several words together, in any order and spelling', () => {
+        add('dexed', 'Add Dexed', { keywords: ['Digital Suburban', 'fm', 'synth'] });
+        add('crush', 'Add Crusher', { keywords: ['lo-fi', 'pipe-organ'] });
+        for (const words of ['fm synth', 'synth fm', 'dexed fm', 'FM  Syn']) expect(fitting(words), words).toEqual([['Add Dexed', false]]);
+        for (const words of ['lofi', 'lo fi', 'Lo-Fi', 'organ']) expect(fitting(words), words).toEqual([['Add Crusher', false]]);
+        // Every word has to be one of its own: a sentence is still an ask.
+        for (const words of ['a warm fm synth', 'fm drums']) expect(fitting(words), words).toEqual([]);
+    });
+
+    it('that would be fetched first begin with the best for what is said', () => {
+        const away = (name: string, keywords: string[], goodFor?: Record<string, number>) => register({ id: name, title: `Add ${name}`, group: 'Somebody', targets: ['global'], run, away: true, keywords, goodFor });
+        away('Tape Toy', ['tape']);
+        away('Echo Box', ['tape echo', 'eq'], { 'tape echo': 0 });
+        away('Old Reel', ['tape'], { tape: 10 });
+        away('Late Reel', ['tape'], { tape: 11 });
+        expect(fitting('tape').map(([title]) => title)).toEqual(['Add Old Reel', 'Add Late Reel', 'Add Echo Box']);
+        expect(fitting('tape e').map(([title]) => title)).toEqual(['Add Echo Box']);
+        // Its whole name still means it, and two letters are enough where they are the word.
+        expect(fitting('tape toy')).toEqual([['Add Tape Toy', true]]);
+        expect(fitting('eq')).toEqual([['Add Echo Box', false]]);
+        expect(fitting('ta')).toEqual([]);
+    });
+
     it('are the other projects and the examples too, by name', () => {
         const open = vi.fn();
         registerAll(projectCommands([{ id: '1', name: 'Late Train', open }], [{ id: 'loop-station', name: 'Loop station', open: run }]));

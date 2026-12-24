@@ -59,6 +59,30 @@ function calledSo(said: string, { aka = [] }: Action): 0 | 1 | 2 {
     return others.includes(name) ? 2 : 1;
 }
 
+const together = (words: string) => plain(words).replaceAll(' ', '');
+
+/**
+ * What it is, in the words people have for it: one of them begins so, however
+ * it is spelt ("lofi"), or each word that is said begins one of its own ("fm synth").
+ */
+function isSuch(said: string, { title, keywords = [] }: Action): boolean {
+    const words = plain(said);
+    if (keywords.some((word) => plain(word).startsWith(words))) return true;
+    // Fewer letters begin too many words to mean one.
+    if (words.length < 3) return false;
+    const all = [bare(title), ...keywords.map(plain)];
+    if (all.some((word) => together(word).startsWith(together(said)))) return true;
+    const own = all.flatMap((word) => word.split(' '));
+    return words.split(' ').every((word) => own.some((one) => one.startsWith(word)));
+}
+
+/** Its place among the best for what is said, the lowest first, a whole word before the beginning of one; none when it is not one of them. */
+function placeFor(said: string, { goodFor = {} }: Action): number | undefined {
+    const words = Object.keys(goodFor).filter((word) => together(word).startsWith(together(said)));
+    const whole = words.filter((word) => together(word) === together(said));
+    return words.length ? Math.min(...(whole.length ? whole.map((word) => goodFor[word]!) : words.map((word) => 1e4 + goodFor[word]!))) : undefined;
+}
+
 /** "mute the drums", "delete this", "quantize selected notes": the words that only point. */
 const POINTING = new Set(['the', 'my', 'this', 'that', 'these', 'those', 'it', 'selected', 'chosen', 'please']);
 
@@ -87,15 +111,16 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
     const time = timeSaid(said);
     if (time) return [{ action: time, named: true }];
     const all = queryActions(ctx, { surface: 'palette' })
-        .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM) && (names(said, action.title) || calledSo(said, action) || (action.keywords ?? []).some((word) => plain(word).startsWith(plain(said)))))
+        .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM || (action.keywords ?? []).includes(plain(said))) && (names(said, action.title) || calledSo(said, action) || isSuch(said, action)))
         .map((action) => {
             const key = action.frecencyKey ?? action.id;
             const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
             const named = names(said, action.title);
             const called = calledSo(said, action);
             const adds = action.kind !== undefined;
-            // What is not here comes after what is, and only its whole name means it.
-            if (action.away) return { action, named: named === 2, worth: (named === 2 ? 5.5e5 : named * 1e3 - 1e6) + fits };
+            // What is not here comes after what is, the best for it first, and only its whole name means it.
+            const place = placeFor(said, action);
+            if (action.away) return { action, named: named === 2, worth: named === 2 ? 5.5e5 + fits : place !== undefined ? -5e5 - place : named * 1e3 - 1e6 + fits };
             // A name beats another name for it, that a habit, a habit what can be added, what is on the shelf or plays first, and that what the app does.
             // Of a family of plugins the one that plays is meant, then the one with the plainest name.
             return { action, named: named > 0 || called > 0, worth: named * 1e6 + called * 3e5 + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) || action.plays ? 2e4 : 0) + fits + learned.scoreFor(key, ctx) - bare(action.title).length / 100 };
