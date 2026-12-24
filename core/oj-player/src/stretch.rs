@@ -312,7 +312,7 @@ impl Plan {
 
 /// The most a splice may cost when it can still wait.
 const OVER: f64 = 2.0;
-/// The cost of one over an attack: more than any that comes late.
+/// The cost of one over an attack: more than one that comes up to 50 ms late.
 const TOUCHED: f64 = 8.0;
 
 /// What places in a song are compared with: made once, for every player.
