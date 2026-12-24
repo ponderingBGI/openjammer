@@ -64,6 +64,15 @@ describe('taking something from another moment', () => {
         expect(brought(emptyState(), then, { song: ['t'] })).toHaveLength(SONG.length);
     });
 
+    it('sees a sound that plays at another tempo, and leaves a track its place in the list', () => {
+        const then = made('song node t track name="Bass" order=1', 'song node a audio bpm=120', 'song node c clip track="t" source="a" at=0 len=960');
+        const now = made('song node t track name="Low" order=4', 'song node a audio', 'song node c clip track="t" source="a" at=0 len=960');
+        expect([...standings(now, then).song]).toEqual([['t', 'other'], ['c', 'other']]);
+        expect(brought(now, then, { song: ['c'] })).toEqual(['song set a.bpm 120']);
+        expect(brought(now, then, { song: ['t'] })).toContain('song set t.name "Bass"');
+        expect(brought(now, then, { song: ['t'] }).join()).not.toContain('order');
+    });
+
     it('gives a clip the notes it had, without those written since', () => {
         const then = made(...SONG);
         const now = made(...SONG, 'song set n1.key 72', 'song del n2', 'song node n3 note of="m" at=960 len=480 key=64');

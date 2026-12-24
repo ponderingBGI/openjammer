@@ -1,10 +1,11 @@
 /**
  * The steps as the page shows them: whose they are, whether their line is
- * out, and which one is looked at. A leaf with no imports but the store, so
+ * out, and which one is looked at. A leaf with no imports but the stores, so
  * the top bar has it before the engine's side is loaded.
  */
 
 import { create } from 'zustand';
+import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import type { StepKeeper } from './keeper';
 
 interface StepsView {
@@ -24,13 +25,27 @@ interface StepsView {
     choose: (id: number | null) => void;
 }
 
+/** The line lies over the canvas: whoever asks for it from Studio or another page over it goes back there. False when they were there. */
+function uncover(): boolean {
+    const { surface, setSurface } = useUiViewStore.getState();
+    if (!coversCanvas(surface)) return false;
+    setSurface('canvas');
+    return true;
+}
+
 export const useSteps = create<StepsView>((set, get) => ({
     keeper: null,
     turn: 0,
     open: false,
     chosen: null,
-    toggle: () => set(({ open }) => ({ open: !open, chosen: null })),
-    show: () => set({ open: true }),
+    toggle: () => {
+        const uncovered = uncover();
+        set(({ open }) => ({ open: uncovered || !open, chosen: null }));
+    },
+    show: () => {
+        uncover();
+        set({ open: true });
+    },
     close: () => set({ open: false, chosen: null }),
     stepOut: () => {
         const { open, chosen } = get();

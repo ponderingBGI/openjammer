@@ -307,6 +307,66 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         other.close();
     }, 60_000);
 
+    it('gives a new card no name of one that was deleted or undone, so that both can be there', async () => {
+        const add = async () => {
+            const id = (await binding.addKind('audio.chorus'))!;
+            await keeper().idle();
+            return id;
+        };
+        const first = await add();
+        await edit(`del ${first}`);
+        const second = await add();
+        await history('undo');
+        const third = await add();
+        expect(new Set([first, second, third]).size).toBe(3);
+        for (const step of [lastOf((one) => one.lines.includes(`del ${first}`)), lastOf((one) => one.off && one.lines.some((line) => line.startsWith(`node ${second} `)))]) {
+            expect(await keeper().turn(step, step.off)).toBe(true);
+        }
+        expect([first, second, third].map((id) => page.patch.nodes.has(id))).toEqual([true, true, true]);
+        await exact();
+    }, 40_000);
+
+    it('goes back by the way it came, however quickly it was sent about', async () => {
+        const places = [];
+        for (const freq of [501, 502, 503]) {
+            await edit(`set osc.freq ${freq}`);
+            await keeper().idle();
+            places.push(lastOf((step) => !step.quiet).id);
+        }
+        const [one, two] = places as [number, number, number];
+        const step = keeper().recipe.step(one)!;
+        expect(await Promise.all([keeper().go(two), keeper().go(one), keeper().edit(step, ['set osc.freq 601']), keeper().edit(step, ['set osc.freq 701'])])).toEqual([true, true, true, true]);
+        expect(value('osc.freq')).toBe('701');
+        await history('undo');
+        expect([value('osc.freq'), ...step.lines]).toEqual(['601', 'set osc.freq 601']);
+        await history('undo', 2);
+        expect([value('osc.freq'), keeper().recipe.at]).toEqual(['502', two]);
+        await history('undo');
+        expect([value('osc.freq'), keeper().recipe.at]).toEqual(['503', null]);
+        await exact();
+    }, 40_000);
+
+    it('does not undo what somebody else changed inside a group since the project was opened', async () => {
+        const inside = () => page.insides.get('group.1')?.patch.nodes.get('lp')?.sets.get('cutoff');
+        await edit('inside group.1 set lp.cutoff 88');
+        await edit('inside group.1 set lp.cutoff 89');
+        await keeper().idle();
+        await leave();
+        await serve();
+        const other = new CoreSession({ ...page.door(), socket: (at) => new NodeSocket(at), reconnect: false });
+        await other.connect();
+        expect(await other.edit(['inside group.1 set lp.cutoff 55'])).toMatchObject({ ok: true });
+        await wait(300);
+        await history('undo');
+        await other.readInside('group.1');
+        expect(other.insides.get('group.1')?.patch.nodes.get('lp')?.sets.get('cutoff')).toBe('55');
+        await other.edit(['inside group.1 set lp.cutoff 89']);
+        await wait(300);
+        await history('undo');
+        await until('the inside undone', () => inside() === '88');
+        other.close();
+    }, 60_000);
+
     it('opens a project whose steps are broken, or cannot be read at all, as it is', async () => {
         await exact();
         const holds = () => JSON.stringify([...page.patch.nodes].map(([id, { kind, sets }]) => [id, kind, [...sets]]));

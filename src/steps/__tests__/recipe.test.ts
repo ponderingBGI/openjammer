@@ -116,6 +116,13 @@ describe('the steps of a project', () => {
         expect(readNotes(lines.slice(0, -1)).notes).toEqual([notes[0]!]);
     });
 
+    it('never end in a part of another one whose beginning is lost', () => {
+        const long = (id: number): Note => ({ k: 'step', id, t: id, says: '', lines: [`set a.x "${'x'.repeat(40_000)}"`, `set a.y "${`${id}`.repeat(40_000)}"`] });
+        const [first, second] = [writeNotes([long(1)], 1), writeNotes([long(2)], 3)];
+        expect([first.length, second.length]).toEqual([2, 2]);
+        expect(readNotes([first[0]!, second[0]!.slice(0, 900), second[1]!]).notes).toEqual([]);
+    });
+
     it('stand where they stood when what was written last is there a second time', () => {
         const lines = writeNotes([{ k: 'base', t: 0, lines: BASE }, { k: 'step', id: 1, t: 1, says: '', lines: ['set osc.freq 1'] }, { k: 'step', id: 2, t: 2, says: '', lines: ['set osc.freq 2'] }], 1);
         const last = writeNotes([{ k: 'at', id: 1 }, { k: 'step', id: 3, t: 3, says: '', lines: ['set osc.freq 3'], after: 1 }], 4);
@@ -134,12 +141,14 @@ describe('the steps of a project', () => {
         expect(value(steps.now(), 'osc', 'freq')).toBe('2');
     });
 
-    it('that wait say which names they give, at every level', () => {
+    it('say which names they ever gave, at every level, whatever became of them', () => {
         const steps = recipe(['node a audio.gain'], ['node b audio.gain', 'song node c.split clip'], ['node box group.1', 'inside group.1 node d audio.gain', 'layout node b place x=1 y=1']);
-        expect(steps.names().size).toBe(0);
+        steps.add({ k: 'step', id: 4, t: 4, says: '', lines: ['del osc'] });
+        steps.add({ k: 'off', ids: [1] });
         steps.add({ k: 'at', id: 1 });
-        expect([...steps.names()]).toEqual(expect.arrayContaining(['b', 'c.split', 'box', 'group.1', 'd']));
-        expect(steps.names().has('a')).toBe(false);
+        expect([...steps.names]).toEqual(expect.arrayContaining(['osc', 'a', 'b', 'c.split', 'box', 'group.1', 'd']));
+        steps.clear();
+        expect(steps.names.size).toBe(0);
     });
 
     it('say what the project holds while undo goes back through them', () => {
@@ -166,6 +175,14 @@ describe('the steps of a project', () => {
         for (let n = 1; n <= 20_000; n++) steps.add({ k: 'step', id: n, t: n, says: '', lines: [`set osc.freq ${n}`] });
         for (const n of [20_000, 1, 777, 19_999]) expect(value(steps.after(n), 'osc', 'freq')).toBe(`${n}`);
         expect((steps as unknown as { kept: Map<number, State> }).kept.size).toBeLessThanOrEqual(16);
+    });
+
+    it('are there from any moment on while the line grows', () => {
+        const steps = recipe();
+        for (let n = 1; n <= 5000; n++) {
+            steps.add({ k: 'step', id: n, t: n, says: '', lines: [`set osc.freq ${n}`] });
+            if (n % 500 === 24 || n % 1024 < 2) for (const at of [64, 65, 128, 192, n]) if (at <= n) expect(value(steps.after(at), 'osc', 'freq')).toBe(`${at}`);
+        }
     });
 });
 
@@ -227,5 +244,13 @@ describe('the versions kept before there were steps', () => {
         expect(steps.startName).toBe('First');
         expect(steps.after(1).insides.get('group.1')?.patch.nodes.has('a')).toBe(true);
         expect(stepsFromVersions('nonsense')).toEqual([]);
+    });
+
+    it('keep every name, also of two that are alike, past one that cannot be read', () => {
+        const version = (time: number, name?: string) => ({ time, summary: 'Edited', ...(name ? { name } : {}), patch: 'node a audio.sine\n', layout: '' });
+        const steps = new Recipe();
+        for (const note of readNotes(stepsFromVersions(JSON.stringify({ v: 1, versions: [version(1), null, 7, version(2, 'Before'), version(3), version(4, 'After')] }))).notes) steps.add(note);
+        expect(steps.steps.map(({ name, t }) => [name, t])).toEqual([['Before', 2], ['After', 4]]);
+        expect(steps.startName).toBeUndefined();
     });
 });

@@ -62,7 +62,7 @@ export class StepKeeper {
     private readonly touched = { patch: false, layout: false, song: new Set<string>(), wholeSong: false, insides: new Set<string>(), byOthers: false };
     /** The ports of each group, kept current line by line: the kinds are read again only a moment later. */
     private readonly ports = new Map<string, Map<string, string>>();
-    private readonly moves = new WeakMap<HistoryEntry, Moves>();
+    private moves = new WeakMap<HistoryEntry, Moves>();
     /** Work on the steps, one after another. */
     private chain: Promise<void>;
     private open: (() => void) | null = null;
@@ -72,6 +72,8 @@ export class StepKeeper {
     private lookAgain: ReturnType<typeof setTimeout> | null = null;
     /** An edit of this keeper's own under way: its entry of the history is not a new step. */
     private acting: { label: string; moves: Moves } | null = null;
+    /** The engine did not take all of the last one: what differs since is shown among the steps. */
+    private missed = false;
     private loaded = false;
     /** Whether the project is read whole: an engine that begins, or a song whose file was changed, holds less for a moment than there is. */
     private whole = false;
@@ -128,8 +130,9 @@ export class StepKeeper {
         if (this.checkTimer) clearTimeout(this.checkTimer);
         if (this.lookAgain) clearTimeout(this.lookAgain);
         this.log.stop();
+        if (useSteps.getState().keeper !== this) return;
         keepFree(new Set());
-        if (useSteps.getState().keeper === this) useSteps.setState({ keeper: null });
+        useSteps.setState({ keeper: null });
     }
 
     get session() {
@@ -219,7 +222,8 @@ export class StepKeeper {
             // Steps with nothing they began from lead nowhere.
             if (!this.recipe.begun) this.recipe.clear();
             this.first.unshift({ k: 'base', t: Date.now(), lines: linesOf(opened) });
-            this.free();
+            // A new card takes no name an earlier step gave.
+            keepFree(this.recipe.names);
             // A project nobody changed yet has nothing beside it.
             if (this.recipe.begun) {
                 const lines = differs(withLoose(this.recipe.now(), opened), { ...opened, insides: new Map() });
@@ -267,8 +271,8 @@ export class StepKeeper {
             // A hand still at it: what it does is a step of its own once it lets go.
             if (!this.whole || this.queued || this.acting || useHistoryStore.getState().open || this.binding.busy() || songEditsWait()) this.changed(false);
             else void this.run(async () => this.rest());
-            // The page that writes them down has this one a moment later.
-            if (!this.mine && useSteps.getState().open) this.lookAgain = setTimeout(() => void this.readAgain(), 2 * CALM);
+            // The page that writes them down has this one a moment later. Its names are not to be taken here either.
+            if (this.started && !this.mine) this.lookAgain = setTimeout(() => void this.readAgain(), 2 * CALM);
         }, CALM);
     }
 
@@ -299,7 +303,6 @@ export class StepKeeper {
             this.diff();
             for (const entry of undone) this.move(entry, 'undo', 'redo');
             for (const entry of redone) this.move(entry, 'redo', 'undo');
-            this.free();
             this.check();
         });
     }
@@ -356,7 +359,8 @@ export class StepKeeper {
         if (!this.whole || !this.recipe.begun) return;
         const now = this.docs();
         const lines = differs(withLoose(this.recipe.now(), now), now);
-        if (lines.length) this.step(inWords(lines), lines, true);
+        if (lines.length) this.step(inWords(lines), lines, !this.missed);
+        this.missed = false;
     }
 
     /** The engine is another one, or the page that wrote the steps down went: this one does from now on, if nobody else came first. */
@@ -371,7 +375,8 @@ export class StepKeeper {
             if (!notes || notes === 'gone') return;
             this.recipe.clear();
             for (const note of notes) this.recipe.add(note);
-            this.free();
+            // Steps by the same numbers may be other ones now.
+            this.moves = new WeakMap();
             useSteps.setState((view) => ({ turn: view.turn + 1 }));
             if (this.mine) this.check();
         });
@@ -398,20 +403,26 @@ export class StepKeeper {
 
     // ---- going back, and changing what was done ------------------------------------
 
-    /** While later steps wait, a new card takes none of the names they give. */
-    private free(): void {
-        keepFree(this.recipe.names());
-    }
-
-    /** Write something down about the steps, and make the project what they lead to then. False when it cannot be now. */
-    private act(label: string, redo: Note[], undo: Note[]): Promise<boolean> {
+    /**
+     * Write something down about the steps, and make the project what they
+     * lead to then. What that is, and the way back from it, is worked out once
+     * everything asked before is done; null when there is nothing to do. False
+     * when it cannot be now.
+     */
+    private act(what: () => ({ label: string } & Moves) | null): Promise<boolean> {
         return this.run(async () => {
-            if (!this.mine || useArrangementStore.getState().isRecording) return false;
+            const barred = () => !this.mine || useArrangementStore.getState().isRecording;
+            if (barred()) return false;
             await this.settle();
+            // A recording may have begun meanwhile.
+            if (barred()) return false;
             // What the steps do not know of yet would go with what they lead to.
             this.catchUp();
             const { recipe } = this;
             if (!this.whole || !recipe.begun) return false;
+            const asked = what();
+            if (!asked) return true;
+            const { label, redo, undo } = asked;
             for (const note of redo) recipe.add(note);
             const back = () => { for (const note of undo) recipe.add(note); };
             const is = this.docs();
@@ -424,14 +435,17 @@ export class StepKeeper {
                     return false;
                 }
                 // What the engine does not take whole it takes line by line: as much of it as there can be.
-                if (!said.ok) await this.binding.applyEach(lines, label);
+                if (!said.ok) {
+                    const refused = await this.binding.applyEach(lines, label);
+                    this.missed = refused.length > 0;
+                    for (const { line, why } of refused) console.warn(`[steps] ${label}: ${line}: ${why}`);
+                }
                 await songEditsSent();
             } finally {
                 this.acting = null;
             }
             for (const note of redo) this.log.add(note);
             this.diff();
-            this.free();
             useSteps.setState((view) => ({ turn: view.turn + 1 }));
             this.check();
             return true;
@@ -440,22 +454,29 @@ export class StepKeeper {
 
     /** Go to a step (0: before the first): the project is as it was then, and the later ones wait. With null they all apply again. */
     go(id: number | null): Promise<boolean> {
-        const was = this.recipe.at;
-        const to = id !== null && this.recipe.place(id) === this.recipe.steps.length - 1 ? null : id;
-        if (to === was) return Promise.resolve(true);
-        return this.act(to === null ? 'Back to now' : `Go back to ${this.recipe.step(to)?.says ?? 'the start'}`, [{ k: 'at', id: to }], [{ k: 'at', id: was }]);
+        return this.act(() => {
+            const { recipe } = this;
+            const was = recipe.at;
+            const to = id !== null && recipe.place(id) === recipe.steps.length - 1 ? null : id;
+            if (to === was) return null;
+            return { label: to === null ? 'Back to now' : `Go back to ${recipe.step(to)?.says ?? 'the start'}`, redo: [{ k: 'at', id: to }], undo: [{ k: 'at', id: was }] };
+        });
     }
 
     /** Turn a step off, as if it had never been done, or on again. */
     turn(step: Step, on: boolean): Promise<boolean> {
         const ids = [step.id];
-        return this.act(`${on ? 'Put back' : 'Take out'} ${step.says}`, [{ k: on ? 'on' : 'off', ids }], [{ k: on ? 'off' : 'on', ids }]);
+        return this.act(() => (this.recipe.step(step.id)?.off !== on ? null
+            : { label: `${on ? 'Put back' : 'Take out'} ${step.says}`, redo: [{ k: on ? 'on' : 'off', ids }], undo: [{ k: on ? 'off' : 'on', ids }] }));
     }
 
     /** Change what a step did. */
     edit(step: Step, lines: string[]): Promise<boolean> {
         const { id } = step;
-        return this.act(`Change ${step.says}`, [{ k: 'edit', id, lines }], [{ k: 'edit', id, lines: step.lines }]);
+        return this.act(() => {
+            const was = this.recipe.step(id)?.lines;
+            return was ? { label: `Change ${step.says}`, redo: [{ k: 'edit', id, lines }], undo: [{ k: 'edit', id, lines: was }] } : null;
+        });
     }
 
     /** Take something from the moment after step `id` into the project as it is: a step like any other. False when nothing came. */

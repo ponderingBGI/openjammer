@@ -304,8 +304,12 @@ export class ProjectSaving {
 }
 
 /** Puts whole lines at the end of a file of the project, its log or its steps, in order, with no gap. */
+/** How long after a write that failed it is tried again by itself, in milliseconds. */
+const AGAIN = 5000;
+
 export class ProjectWriter {
     private pending = '';
+    private again: ReturnType<typeof setTimeout> | null = null;
     private writing: Promise<void> | null = null;
     private readonly storage: Pick<ProjectStorage, 'append'>;
     private readonly id: string;
@@ -346,6 +350,8 @@ export class ProjectWriter {
     }
 
     private async write(): Promise<void> {
+        if (this.again) clearTimeout(this.again);
+        this.again = null;
         try {
             while (this.pending) {
                 this.said('saving');
@@ -355,8 +361,9 @@ export class ProjectWriter {
             }
             this.said('saved');
         } catch (error) {
-            // The lines stay, in order, and go with the next edit's.
+            // The lines stay, in order, and go with the next edit's, or by themselves a little later.
             this.said('unsaved', reason(error));
+            this.again = setTimeout(() => this.add(''), AGAIN);
         } finally {
             this.writing = null;
         }

@@ -20,6 +20,7 @@ import { attachCoreGraph, type CoreGraphBinding } from '../../../core/coreGraph'
 import { CoreSession } from '../../../core/CoreSession';
 import { songEditsSent } from '../../../core/coreSongQueue';
 import { attachCoreTransport, useCoreTransport } from '../../../core/coreTransport';
+import { keepFree } from '../../../core/keptFree';
 import { docFromLines } from '../../../core/protocol';
 import { NodeSocket } from '../../../core/__tests__/nodeSocket';
 import { OJ } from '../../../core/__tests__/ojBinary';
@@ -104,6 +105,8 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     beforeEach(() => {
         _forgetWritesForTests();
         history().clear();
+        // Each test has the plain names, as if no other had used them before it.
+        keepFree(new Set());
     });
 
     afterAll(async () => {

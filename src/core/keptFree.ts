@@ -1,16 +1,19 @@
 /**
- * Names that nothing new takes: while a project stands at an earlier step,
- * the steps that wait make nodes and clips of these names when they apply
- * again (`src/steps`), and two of one name would become one.
+ * Names that nothing new takes: a step of the project made a node or a clip
+ * of that name once (`src/steps`), and it may come back, when the step is
+ * put back or what deleted it is taken out. Two of one name would become one.
  */
 
-import { arrangementId } from './coreSongNotes';
+import { songId } from './coreSongNotes';
 
 let kept: ReadonlySet<string> = new Set();
 
-/** Keep these names free, as the engine writes them, and none that were kept before. */
+const AS_WRITTEN: ReadonlyMap<string, string> = new Map();
+
+/** Keep these names free, as the engine writes them, also those the set gets later, and none that were kept before. */
 export function keepFree(names: ReadonlySet<string>): void {
-    kept = new Set([...names, ...[...names].map(arrangementId)]);
+    kept = names;
 }
 
-export const isKeptFree = (name: string): boolean => kept.has(name);
+/** Whether a name is kept, as the engine writes it or as the arrangement does. */
+export const isKeptFree = (name: string): boolean => kept.has(name) || kept.has(songId(name, AS_WRITTEN));

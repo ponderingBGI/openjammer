@@ -178,7 +178,7 @@ export function StepsLine() {
                                 onPointerLeave={() => look(null)}
                                 onClick={() => choose(chosen === one.id ? null : one.id)}
                             >
-                                {one.words && <span className={one.words.name ? 'oj-steps__words is-name' : 'oj-steps__words'}>{one.words.text}</span>}
+                                {one.words && <span className={one.words.name ? 'oj-steps__words is-name' : 'oj-steps__words'} style={{ maxWidth: Math.ceil(one.words.width) + 6 }}>{one.words.text}</span>}
                                 {!step ? <FlagGlyph /> : one.about.kind !== 'move' ? <StepGlyph kind={one.about.kind} /> : !small && <StepGlyph kind="song" />}
                             </button>
                         );

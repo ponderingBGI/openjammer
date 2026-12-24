@@ -68,6 +68,9 @@ export function standings(now: State, then: State): { cards: Map<string, Standin
         const same = () => {
             if (!alike(node, is!, PLACE_IN_LIST)) return false;
             const [had, has] = [notes(then, children), new Map(notes(now, childrenNow))];
+            // What it plays: its tempo and the like are the source's.
+            const [plays, playsNow] = [then, now].map((state) => (source === undefined ? undefined : state.song.nodes.get(unquoteText(source))));
+            if (plays && !(playsNow && alike(plays, playsNow))) return false;
             return had.length === has.size && had.every(([child, one]) => has.has(child) && alike(one, has.get(child)!));
         };
         song.set(id, !is ? 'gone' : same() ? 'same' : 'other');
@@ -112,7 +115,9 @@ export function bring(now: State, then: State, wanted: Wanted, kinds: ReadonlyMa
         const node = then.song.nodes.get(id)!;
         // Notes written since go: the clip is what it was.
         if (node.kind === 'midi') for (const child of childrenNow.get(id) ?? []) if (now.song.nodes.get(child)!.kind !== 'clip' && !then.song.nodes.has(child)) target.song.nodes.delete(child);
-        target.song.nodes.set(id, node);
+        // A track that is still there keeps its place in the list.
+        const order = node.kind === 'track' ? now.song.nodes.get(id)?.sets.get('order') : undefined;
+        target.song.nodes.set(id, order === undefined ? node : { ...node, sets: new Map([...node.sets, ['order', order]]) });
         // A track plays through a node of the patch by its name.
         if (node.kind === 'track' && then.patch.nodes.get(id)?.kind === TRACK_KIND && !now.patch.nodes.has(id)) cards.add(id);
     }

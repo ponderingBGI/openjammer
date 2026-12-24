@@ -9,8 +9,10 @@ const TICK = 10;
 const GAP = 4;
 /** After a rest of this long, in milliseconds, the line says when it goes on. */
 const REST = 10 * 60_000;
-/** About how wide a letter of the words above the line is. */
+/** About how wide a letter of the words above the line is, and one of a script with wide letters. What is wider still is cut there. */
 const LETTER = 7.4;
+const WIDE = 14;
+const wide = (text: string) => [...text].reduce((sum, letter) => sum + (letter > '\u1100' ? WIDE : LETTER), 0);
 
 export interface Spot {
     /** 0: what the project began as. */
@@ -20,7 +22,7 @@ export interface Spot {
     x: number;
     width: number;
     /** What stands above it: the name of the moment, or when it was. */
-    words?: { text: string; name: boolean };
+    words?: { text: string; name: boolean; width: number };
 }
 
 const known = new WeakMap<readonly string[], About>();
@@ -44,21 +46,24 @@ export function when(t: number, now = Date.now()): string {
 
 /** The steps a person sees, left to right. */
 export function spotsOf(steps: readonly Step[], startName?: string, now = Date.now()): { spots: Spot[]; width: number } {
-    const spots: Spot[] = [{ id: 0, step: null, about: START, x: 0, width: TILE, ...(startName ? { words: { text: startName, name: true } } : {}) }];
-    let [x, last, free] = [TILE + GAP, 0, startName ? startName.length * LETTER + GAP * 2 : 0];
+    const spots: Spot[] = [{ id: 0, step: null, about: START, x: 0, width: TILE, ...(startName ? { words: { text: startName, name: true, width: wide(startName) } } : {}) }];
+    let [x, last, free] = [TILE + GAP, 0, startName ? wide(startName) + GAP * 2 : 0];
     for (const step of steps) {
         if (step.quiet) continue;
         const is = about(step);
         const small = is.kind === 'move' && !step.name;
         let words: Spot['words'];
-        if (step.name) words = { text: step.name, name: true };
+        if (step.name) words = { text: step.name, name: true, width: wide(step.name) };
         // Put in further back, a step may be later than the next: only what goes on in time is said.
-        else if (step.t - last > REST) words = { text: when(step.t, now), name: false };
+        else if (step.t - last > REST) {
+            const text = when(step.t, now);
+            words = { text, name: false, width: wide(text) };
+        }
         last = Math.max(last, step.t);
         if (words) {
             if (spots.length > 1) x += GAP * 3;
             x = Math.max(x, free);
-            free = x + words.text.length * LETTER + GAP * 2;
+            free = x + words.width + GAP * 2;
         }
         const width = small ? TICK : TILE;
         spots.push({ id: step.id, step, about: is, x, width, ...(words ? { words } : {}) });

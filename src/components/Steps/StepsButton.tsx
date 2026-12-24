@@ -9,6 +9,7 @@ import { Hint, IconButton } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { registerAll } from '../../store/commandRegistry';
 import { useSteps } from '../../steps/view';
+import { coversCanvas, useUiViewStore } from '../../store/uiViewStore';
 import './StepsButton.css';
 
 const ClockGlyph = () => (
@@ -23,7 +24,8 @@ const byName = (id: string, title: string, aka: string[], run: () => void) => ({
 export function StepsButton() {
     const there = useSteps((s) => s.keeper !== null);
     const some = useSteps((s) => s.turn >= 0 && s.keeper !== null && s.keeper.recipe.steps.some((step) => !step.quiet));
-    const open = useSteps((s) => s.open);
+    const covered = useUiViewStore((s) => coversCanvas(s.surface));
+    const open = useSteps((s) => s.open) && !covered;
     const { toggle, show } = useSteps.getState();
     useEffect(() => (there ? registerAll([byName('show', 'History', ['versions', 'steps', 'earlier version', 'go back', 'go back in time', 'restore', 'backup', 'what did I delete'], show)]) : undefined), [there, show]);
     if (!there) return null;

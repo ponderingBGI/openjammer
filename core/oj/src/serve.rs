@@ -5245,6 +5245,8 @@ impl Service {
     /// `steps pen` does alone; `steps add <json>` writes one down, for the
     /// client with the pen.
     fn steps(&mut self, client: u64, ask: &[&str], line: &str) -> Result<Vec<String>, Vec<String>> {
+        // A file is read or written here: the sound does not wait for it.
+        self.stage.leave();
         let from = match ask {
             ["add", ..] if self.pen != Some(client) => {
                 return Err(vec!["another page writes the steps down".to_string()]);

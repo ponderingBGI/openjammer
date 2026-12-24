@@ -24,7 +24,9 @@ function readVersions(text: string): Version[] {
         const kept = JSON.parse(text) as { versions?: unknown };
         const list = Array.isArray(kept) ? kept : kept.versions;
         if (!Array.isArray(list)) return [];
-        return (list as Array<Record<string, unknown>>).flatMap((one) => {
+        return (list as unknown[]).flatMap((kept) => {
+            if (typeof kept !== 'object' || kept === null) return [];
+            const one = kept as Record<string, unknown>;
             const word = (key: string) => (typeof one[key] === 'string' ? (one[key] as string) : '');
             if (typeof one.time !== 'number' || typeof one.patch !== 'string') return [];
             return [{ time: one.time, summary: word('summary') || 'Edited', ...(word('name') ? { name: word('name') } : {}), patch: one.patch, layout: word('layout'), song: word('song'), own: word('own') }];
@@ -64,8 +66,9 @@ export function stepsFromVersions(text: string): string[] {
         const known = was?.insides;
         for (const [kind, inside] of state.insides) if (!known?.has(kind)) notes.push({ k: 'kind', kind, lines: insideLines(kind, inside) });
         const lines: string[] = was ? differs(was, state) : [];
-        if (lines.length) notes.push({ k: 'step', id: ++id, t: version.time, says: version.summary, lines });
-        if (version.name && (id || !was)) notes.push({ k: 'name', id, name: version.name });
+        // One that is as the one before it stays if it has a name: a person made it so.
+        if (lines.length || (was && version.name)) notes.push({ k: 'step', id: ++id, t: version.time, says: version.summary, lines });
+        if (version.name) notes.push({ k: 'name', id, name: version.name });
         // A group a version does not know stays among the kinds.
         const insides: State['insides'] = new Map([...(known ?? []), ...state.insides]);
         was = { ...state, insides };

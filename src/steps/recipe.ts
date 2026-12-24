@@ -52,6 +52,12 @@ export class Recipe {
     base: State = emptyState();
     /** A name the person gave what the project began as. */
     startName: string | undefined;
+    /**
+     * Every name a step ever made something of, at any level, and what the
+     * project began with: of a node, and of a group's kind. A new one takes
+     * none of them, for what had it can come back.
+     */
+    readonly names = new Set<string>();
     private readonly kept = new Map<number, State>();
     private readonly places = new Map<number, number>();
 
@@ -60,6 +66,7 @@ export class Recipe {
         this.steps.length = 0;
         this.places.clear();
         this.kept.clear();
+        this.names.clear();
         Object.assign(this, { at: null, begun: false, base: emptyState(), startName: undefined });
     }
 
@@ -81,6 +88,7 @@ export class Recipe {
                 break;
             case 'step': {
                 if (this.places.has(note.id)) break;
+                this.name(note.lines);
                 const step: Step = { id: note.id, t: note.t, says: note.says, lines: note.lines, quiet: note.quiet === true, off: false };
                 const place = note.after === undefined ? this.steps.length : note.after === 0 ? 0 : this.place(note.after) + 1;
                 this.steps.splice(place, 0, step);
@@ -97,6 +105,7 @@ export class Recipe {
                 if (note.id === null || note.id === 0 || this.places.has(note.id)) this.at = note.id;
                 break;
             case 'edit':
+                this.name(note.lines);
                 this.change(note.id, (step) => { step.lines = note.lines; });
                 break;
             case 'name':
@@ -109,7 +118,15 @@ export class Recipe {
         }
     }
 
+    private name(lines: readonly string[]): void {
+        for (const line of lines) {
+            const [, id, kind] = /^node (\S+) (\S+)/.exec(levelOf(line).op) ?? [];
+            if (id && kind) this.names.add(id).add(kind);
+        }
+    }
+
     private inBase(lines: readonly string[]): void {
+        this.name(lines);
         for (const line of lines) safely(this.base, line);
     }
 
@@ -144,11 +161,11 @@ export class Recipe {
 
     /** The project after the first `count` steps, as the steps leave it. */
     private raw(count: number): State {
-        let from = 0;
-        for (const n of this.kept.keys()) if (n <= count && n > from) from = n;
         let every = EVERY;
         while (this.steps.length > every * KEPT) every *= 2;
         for (const n of [...this.kept.keys()]) if (n % every) this.kept.delete(n);
+        let from = 0;
+        for (const n of this.kept.keys()) if (n <= count && n > from) from = n;
         const state = fork(from ? this.kept.get(from)! : this.base);
         for (let n = from; n < count; n++) {
             const step = this.steps[n]!;
@@ -204,21 +221,6 @@ export class Recipe {
         const about = inputOf(line);
         if (!about) return undefined;
         return this.steps.slice(this.place(id) + 1).find((step) => !step.off && step.lines.some((later) => inputOf(later) === about && !levelOf(later).op.startsWith('move ')));
-    }
-
-    /**
-     * Every name that a step makes which waits while the project stands
-     * further back: of a node, at any level, and of a group's kind. A new one
-     * made meanwhile takes none of them.
-     */
-    names(): Set<string> {
-        const names = new Set<string>();
-        if (this.at === null) return names;
-        for (const { lines } of this.steps.slice(this.place(this.at) + 1)) for (const line of lines) {
-            const [, id, kind] = /^node (\S+) (\S+)/.exec(levelOf(line).op) ?? [];
-            if (id && kind) names.add(id).add(kind);
-        }
-        return names;
     }
 }
 
@@ -288,6 +290,16 @@ export function writeNotes(notes: readonly Note[], n: number): string[] {
     });
 }
 
+/** The number a line of the file has, or null for one cut short or without. */
+export function numberIn(line: string): number | null {
+    try {
+        const n = (JSON.parse(line) as { n?: unknown } | null)?.n;
+        return Number.isInteger(n) ? (n as number) : null;
+    } catch {
+        return null;
+    }
+}
+
 type Read = Record<string, unknown>;
 const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every((text) => typeof text === 'string');
 
@@ -316,8 +328,8 @@ export function readNotes(lines: readonly string[]): { notes: Note[]; next: numb
     const notes: Note[] = [];
     const seen = new Set<string>();
     let next = 1;
-    /** One that has not all its parts yet. */
-    let open: { note: Note & { lines: string[] }; of: number; part: number } | null = null;
+    /** One that has not all its parts yet; `from`: the number of its first line, which its parts are counted from. */
+    let open: { note: Note & { lines: string[] }; of: number; part: number; from: unknown } | null = null;
     for (const line of lines) {
         if (seen.has(line)) continue;
         let note: Read;
@@ -331,12 +343,13 @@ export function readNotes(lines: readonly string[]): { notes: Note[]; next: numb
         const { n, of, ...said } = note;
         if (Number.isInteger(n)) next = Math.max(next, (n as number) + 1);
         if (said.k !== 'more') {
-            open = Number.isInteger(of) && (of as number) > 1 ? { note: said as unknown as Note & { lines: string[] }, of: of as number, part: 1 } : null;
+            open = Number.isInteger(of) && (of as number) > 1 ? { note: said as unknown as Note & { lines: string[] }, of: of as number, part: 1, from: n } : null;
             if (!open) notes.push(said as unknown as Note);
             continue;
         }
         const more = said as unknown as More;
-        if (!open || more.part !== open.part) continue;
+        // A part of another one, whose first line is lost, has another number.
+        if (!open || more.part !== open.part || (Number.isInteger(n) && Number.isInteger(open.from) && n !== (open.from as number) + more.part)) continue;
         const { lines: all } = open.note;
         const [first, ...rest] = more.lines;
         if (more.on && first !== undefined) all.push(all.pop()! + first, ...rest);

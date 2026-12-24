@@ -5,7 +5,7 @@
  * everything else left as it is.
  */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Button, Hint, Input, ParamRow } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { kindParams } from '../../core/projection';
@@ -84,12 +84,17 @@ export function MomentCard({ keeper, spot, turn, kept, here, left, onStep }: Mom
                             const ends = [cable.id, moment.cables.get(cable.id)!].map((ref) => splitRef(ref)[0]);
                             // A cable of a card that is gone comes with the card.
                             const own = free && !same && ends.every((end) => stands.cards.get(end) !== 'gone');
+                            const back = () => void keeper.bring(at, { cables: [cable.id] }, 'Bring back cable');
                             return (
                                 <g key={cable.id} className={`oj-moment__cable ${same ? 'is-same' : 'is-gone'}${own ? ' is-free' : ''}`}>
                                     <path d={cable.path} />
                                     {own && (
                                         <Hint hint="Bring back this cable">
-                                            <path className="oj-moment__reach" d={cable.path} role="button" tabIndex={0} aria-label="Bring back this cable" onClick={() => void keeper.bring(at, { cables: [cable.id] }, 'Bring back cable')} />
+                                            <path className="oj-moment__reach" d={cable.path} role="button" tabIndex={0} aria-label="Bring back this cable" onClick={back} onKeyDown={(event) => {
+                                                if (event.key !== 'Enter' && event.key !== ' ') return;
+                                                event.preventDefault();
+                                                back();
+                                            }} />
                                         </Hint>
                                     )}
                                 </g>
@@ -186,8 +191,6 @@ function Title({ keeper, step, kept }: { keeper: StepKeeper; step: Step | null; 
     );
 }
 
-interface Value { at: number; ref: string; head: string; value: number }
-
 /** The values a step set, to set otherwise: every later step stays as it is. */
 function Values({ keeper, step, turn, onStep }: { keeper: StepKeeper; step: Step; turn: number; onStep: (id: number) => void }) {
     const { recipe, session: { kinds } } = keeper;
@@ -202,56 +205,70 @@ function Values({ keeper, step, turn, onStep }: { keeper: StepKeeper; step: Step
             const kind = node && kinds.get(node.kind);
             const param = kind && kindParams(kind).find(({ name }) => name === port);
             const value = param && !param.open ? numberOf(text) : null;
-            return param && value !== null ? [{ at, ref, head, value, param }] : [];
+            return param && value !== null ? [{ at, says: `${head}set ${ref} `, value, param }] : [];
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps -- the recipe changes in place; `turn` says when
     }, [recipe, kinds, step, turn]);
-    const [held, setHeld] = useState<{ at: number; value: number } | null>(null);
-    /** The same, for a hand that lets go before it is drawn. */
-    const latest = useRef<{ at: number; value: number } | null>(null);
-    const holding = useRef(false);
-    const later = useRef<ReturnType<typeof setTimeout> | null>(null);
-    useEffect(() => () => { if (later.current) clearTimeout(later.current); }, []);
     if (!values.length || values.length > 3) return null;
-
-    const keep = ({ at, ref, head }: Value, value: number) => {
-        const lines = step.lines.map((line, n) => (n === at ? `${head}set ${ref} ${formatNumber(value)}` : line));
-        void keeper.edit(step, lines).then(() => setHeld(null));
-    };
     return (
         <div className="oj-moment__values">
-            {values.map(({ param, ...one }) => {
-                const value = held?.at === one.at ? held.value : one.value;
-                const again = recipe.saidAgain(step.id, step.lines[one.at]!);
+            {values.map(({ at, says, value, param }) => {
+                const again = recipe.saidAgain(step.id, step.lines[at]!);
                 return (
-                    <div key={one.at}>
-                        <ParamRow
-                            label={displayName(param)}
-                            value={placeOnDial(param, value)}
-                            valueText={formatParam(param, value)}
-                            min={0}
-                            max={1}
-                            step={0.001}
-                            onChange={(place) => {
-                                const turned = dialAt(param, place);
-                                const to = param.step ? Math.round(turned / param.step) * param.step : turned;
-                                setHeld(latest.current = { at: one.at, value: to });
-                                if (later.current) clearTimeout(later.current);
-                                // By key there is no letting go: it is kept once the hand rests.
-                                if (!holding.current) later.current = setTimeout(() => keep(one, to), 300);
-                            }}
-                            onGestureStart={() => { holding.current = true; }}
-                            onGestureEnd={() => {
-                                holding.current = false;
-                                if (latest.current?.at === one.at) keep(one, latest.current.value);
-                                latest.current = null;
-                            }}
-                        />
+                    <div key={`${step.id}:${at}`}>
+                        <Dial param={param} value={value} onKeep={(to) => keeper.edit(step, step.lines.map((line, n) => (n === at ? says + formatNumber(to) : line)))} />
                         {again && <Button variant="link" className="oj-moment__again" onClick={() => onStep(again.id)}>Changed again later</Button>}
                     </div>
                 );
             })}
         </div>
+    );
+}
+
+/** One of them. It is kept when the hand lets go, once a key has rested, and when the moment goes away before that. */
+function Dial({ param, value, onKeep }: { param: ReturnType<typeof kindParams>[number]; value: number; onKeep: (value: number) => Promise<unknown> }) {
+    const [held, setHeld] = useState<number | null>(null);
+    /** What was turned to and is not kept yet, for a hand that lets go before it is drawn. */
+    const latest = useRef<number | null>(null);
+    const holding = useRef(false);
+    const later = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const keeps = useRef(onKeep);
+    useLayoutEffect(() => { keeps.current = onKeep; });
+    // The same ones for as long as it is there: the row ends a gesture whose way to end it changes.
+    const keep = useCallback(() => {
+        if (later.current) clearTimeout(later.current);
+        later.current = null;
+        const to = latest.current;
+        latest.current = null;
+        if (to !== null) void keeps.current(to).then(() => setHeld((now) => (now === to ? null : now)));
+    }, []);
+    const start = useCallback(() => { holding.current = true; }, []);
+    const end = useCallback(() => {
+        holding.current = false;
+        keep();
+    }, [keep]);
+    useEffect(() => keep, [keep]);
+    const shown = held ?? value;
+    return (
+        <ParamRow
+            label={displayName(param)}
+            value={placeOnDial(param, shown)}
+            valueText={formatParam(param, shown)}
+            min={0}
+            max={1}
+            step={0.001}
+            onChange={(place) => {
+                const turned = dialAt(param, place);
+                const to = param.step ? Math.round(turned / param.step) * param.step : turned;
+                latest.current = to;
+                setHeld(to);
+                if (later.current) clearTimeout(later.current);
+                // By key there is no letting go: it is kept once the hand rests.
+                later.current = holding.current ? null : setTimeout(keep, 300);
+            }}
+            onGestureStart={start}
+            onGestureEnd={end}
+        />
     );
 }
 

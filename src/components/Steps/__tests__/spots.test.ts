@@ -17,7 +17,7 @@ describe('where the steps stand on the line', () => {
         const move = ['layout node a place x=1 y=2'];
         const { spots } = spotsOf([step(1, move), step(2, move, { name: 'Tidy' })], undefined, NOON);
         expect(spots[1]!.width).toBeLessThan(spots[2]!.width);
-        expect(spots[2]!.words).toEqual({ text: 'Tidy', name: true });
+        expect(spots[2]!.words).toMatchObject({ text: 'Tidy', name: true });
     });
 
     test('the time is said where the line goes on after a rest, and no two words cover each other', () => {

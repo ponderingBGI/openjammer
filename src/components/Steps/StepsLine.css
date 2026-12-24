@@ -64,22 +64,26 @@
 .oj-steps__step.is-off:not(.is-chosen) { translate: 0 4px; }
 .oj-steps__step.is-off.is-chosen { background: var(--text-secondary); color: var(--bg-canvas); }
 .oj-steps__step.is-small.is-off { opacity: 0.4; }
-/* Not about the chosen card, or done after where the project stands. */
-.oj-steps__step.is-aside, .oj-steps__step.is-waiting { opacity: 0.38; }
-.oj-steps__step.is-aside:hover, .oj-steps__step.is-waiting:hover, .oj-steps__step.is-chosen { opacity: 1; }
+/* Not about the chosen card, or done after where the project stands. The words above stay to be read. */
+.oj-steps__step:is(.is-aside, .is-waiting):not(:hover, .is-chosen) { border-color: var(--border-subtle); background-color: var(--bg-secondary); }
+.oj-steps__step:is(.is-aside, .is-waiting):not(:hover, .is-chosen) svg { opacity: 0.38; }
+.oj-steps__step.is-small:is(.is-aside, .is-waiting):not(:hover, .is-chosen) { background-image: linear-gradient(var(--border-subtle), var(--border-subtle)); }
+.oj-steps__step:is(.is-aside, .is-waiting) .is-name { color: var(--text-secondary); }
 
 .oj-steps__words {
     position: absolute;
     left: 0;
-    bottom: calc(100% + 3px);
-    font: 500 var(--text-xs)/1 var(--font-mono);
+    bottom: calc(100% + 1px);
+    overflow: hidden;
+    font: 500 var(--text-xs)/1.3 var(--font-mono);
     font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text-secondary);
     pointer-events: none;
 }
-.oj-steps__words.is-name { font: 600 var(--text-sm)/1 var(--font-sans); color: var(--text-primary); }
-.oj-steps__step.is-small .oj-steps__words { bottom: calc(100% + 11px); }
+.oj-steps__words.is-name { font: 600 var(--text-sm)/1.3 var(--font-sans); color: var(--text-primary); }
+.oj-steps__step.is-small .oj-steps__words { bottom: calc(100% + 9px); }
 
 /* Where the project stands. */
 .oj-steps__mark {
@@ -167,7 +171,7 @@
 .oj-moment__canvas svg { position: absolute; inset: 0; }
 .oj-moment__cable path { fill: none; stroke: var(--border-strong); stroke-width: 1; }
 .oj-moment__cable.is-gone path { stroke: var(--text-primary); stroke-width: 1.75; }
-.oj-moment__cable .oj-moment__reach { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; outline: none; }
+.oj-moment__cable path.oj-moment__reach { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; outline: none; }
 .oj-moment__cable.is-free:hover path:first-child, .oj-moment__cable.is-free:focus-within path:first-child { stroke-width: 3; }
 
 .oj-moment__card, .oj-moment__clip, .oj-moment__head {

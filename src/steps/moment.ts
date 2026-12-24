@@ -23,6 +23,9 @@ export interface Moment {
 }
 
 const number = (node: CoreNode, port: string) => Number(node.sets.get(port) ?? 0) || 0;
+/** A clip that does not say how long it is: the engine plays so many ticks of it. */
+const UNSAID = 3840;
+const endOf = (clip: CoreNode) => number(clip, 'at') + (clip.sets.has('len') ? number(clip, 'len') : UNSAID);
 const text = (node: CoreNode | undefined, port: string) => {
     const value = node?.sets.get(port);
     return value === undefined ? '' : unquoteText(value);
@@ -42,7 +45,7 @@ export function momentOf(state: State, kinds: ReadonlyMap<string, Kind>, size: {
     const nodes = [...graph.nodes.values()];
     const { nodes: song } = state.song;
     const clips = [...song].filter(([, node]) => node.kind === 'clip');
-    const end = Math.max(1, ...clips.map(([, clip]) => number(clip, 'at') + number(clip, 'len')));
+    const end = Math.max(1, ...clips.map(([, clip]) => endOf(clip)));
     const tracks = [...song].filter(([, node]) => node.kind === 'track')
         .sort(([, a], [, b]) => number(a, 'order') - number(b, 'order'))
         .map(([id, track]): MomentTrack => ({
@@ -52,7 +55,7 @@ export function momentOf(state: State, kinds: ReadonlyMap<string, Kind>, size: {
                 id: clip,
                 name: text(node, 'name') || text(song.get(text(node, 'source')), 'name') || 'Clip',
                 from: number(node, 'at') / end,
-                to: (number(node, 'at') + number(node, 'len')) / end,
+                to: endOf(node) / end,
             })),
         }));
     const cables = [...graph.connections.values()];

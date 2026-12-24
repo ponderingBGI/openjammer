@@ -219,9 +219,9 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
         if (op.op !== 'node') continue;
         if (names.has(op.id)) return { refused: `two nodes of the edit are named ${op.id}` };
         if (!model.kinds.has(op.kind)) return { refused: `there is no kind ${op.kind}${nearest(op.kind, model.kinds)}` };
-        const free = !model.patch.nodes.has(op.id) && !model.layout.nodes.has(op.id) && !taken.has(op.id);
-        // An id is in use until the engine took its `del`, so a node put in another's place gets a name of its own too.
-        const id = free ? op.id : freeName(model, op.id, taken);
+        // An id is in use until the engine took its `del`, and what was deleted can come back:
+        // a node put in another's place gets a name of its own too.
+        const id = freeName(model, op.id, taken);
         taken.add(id);
         names.set(op.id, id);
     }

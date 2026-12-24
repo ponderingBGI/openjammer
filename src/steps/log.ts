@@ -10,7 +10,7 @@
  */
 
 import type { CoreSession } from '../core/CoreSession';
-import { readNotes, writeNotes, type Note } from './recipe';
+import { numberIn, readNotes, writeNotes, type Note } from './recipe';
 
 /** How long after a line the engine could not write it is asked again, in milliseconds. */
 const AGAIN = 5000;
@@ -23,18 +23,33 @@ export class StepLog {
     private next = 1;
     /** Whether this page writes the steps down, or another one does. */
     pen = false;
+    /** The way to the engine was cut since: another page may have had the pen meanwhile, and nothing is written before that is known. */
+    private unsure = false;
     private readonly session: CoreSession;
+    private readonly off: () => void;
 
     constructor(session: CoreSession) {
         this.session = session;
+        this.off = session.on('status', (status) => { if (status !== 'live') this.unsure = true; });
     }
 
     stop(): void {
+        this.off();
         if (this.later) clearTimeout(this.later);
     }
 
     /** Every note of the project, first to last, and the pen if it is free. Null when the engine keeps none, `gone` when it went meanwhile. */
     async read(): Promise<Note[] | null | 'gone'> {
+        const lines = await this.lines();
+        if (!Array.isArray(lines)) return lines;
+        const { notes, next } = readNotes(lines);
+        // With nothing of its own on the way, it goes on where the file ends.
+        this.next = this.waiting.length ? Math.max(this.next, next) : next;
+        this.unsure = false;
+        return notes;
+    }
+
+    private async lines(): Promise<string[] | null | 'gone'> {
         const lines: string[] = [];
         for (let from: string | null = '0'; from !== null;) {
             const answer = await this.session.request(`steps ${from}`);
@@ -47,24 +62,42 @@ export class StepLog {
                 if (head === 'steps-pen') this.pen = rest === 'yes';
             }
         }
-        const { notes, next } = readNotes(lines);
-        this.next = Math.max(this.next, next);
-        return notes;
+        return lines;
     }
 
     /**
      * Ask for the pen: the engine is another one now, or the page that had it
      * went. What waits is written then if it was this page's all along; else
-     * the other page's steps say it already.
+     * the other page's steps say it already, and all are read again.
      */
     async take(): Promise<'kept' | 'new' | 'no'> {
         const had = this.pen;
         const answer = await this.session.request('steps pen');
         if (answer.gone) return had ? 'kept' : 'no';
         this.pen = answer.lines.some(({ head, rest }) => head === 'steps-pen' && rest === 'yes');
-        if (!had || !this.pen) this.waiting.length = 0;
+        let kept = had && this.pen;
+        if (kept && this.unsure) {
+            const lines = await this.lines();
+            // It went again: asked once it is back.
+            if (lines === 'gone') return 'kept';
+            kept = lines === null || this.wentOn(lines);
+        }
+        this.unsure = false;
+        if (!kept) this.waiting.length = 0;
         void this.write();
-        return !this.pen ? 'no' : had ? 'kept' : 'new';
+        return !this.pen ? 'no' : kept ? 'kept' : 'new';
+    }
+
+    /** Whether the file ends with what this page wrote last: nobody else wrote since, and it is the same file. */
+    private wentOn(lines: readonly string[]): boolean {
+        const first = this.next - this.waiting.length;
+        const numbers = new Map(lines.flatMap((line) => {
+            const n = numberIn(line);
+            return n === null ? [] : [[n, line] as const];
+        }));
+        if (first > 1 && !numbers.has(first - 1)) return false;
+        // One of its own may be there though its answer was lost.
+        return [...numbers].every(([n, line]) => n < first || this.waiting[n - first] === line);
     }
 
     add(note: Note): void {
@@ -87,7 +120,7 @@ export class StepLog {
     private async writeAll(): Promise<void> {
         if (this.later) clearTimeout(this.later);
         this.later = null;
-        while (this.pen && this.waiting.length) {
+        while (this.pen && !this.unsure && this.waiting.length) {
             const line = this.waiting[0]!;
             const answer = await this.session.request(`steps add ${line}`);
             // Asked again once the engine is back.
