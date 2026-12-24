@@ -110,9 +110,11 @@ describe('TransportPillHost', () => {
             render(<TransportPillHost />);
             expect(screen.queryByRole('button', { name: 'Loop' })).toBeNull();
             useGraphStore.setState({ nodes: new Map([['synth', { id: 'synth', type: 'core-kind', category: 'instruments', position: { x: 0, y: 0 }, data: { name: 'Synth' }, ports: [], parentId: null, childIds: [] } as unknown as GraphNode]]) });
-            const at = performance.now();
-            act(() => useInk.setState({ looked: {}, phrases: [{ id: 1, node: 'keys', on: 'synth', startTick: 0, startedAt: at - 2000, ticksPerMs: 1.92, along: false, notes: [0, 1, 2, 3].map((beat) => ({ pitch: 36, vel: 100, tick: beat * 960, durTick: 100 })) }] }));
+            const played = () => act(() => useInk.setState({ looked: {}, phrases: [{ id: 1, node: 'keys', on: 'synth', startTick: 0, startedAt: performance.now() - 2000, ticksPerMs: 1.92, along: false, notes: [0, 1, 2, 3].map((beat) => ({ pitch: 36, vel: 100, tick: beat * 960, durTick: 100 })) }] }));
+            played();
             const button = screen.getByRole('button', { name: 'Loop' });
+            // It began two seconds before the press, however long the button took to be drawn.
+            played();
             fireEvent.click(button);
             const { arrangement, loopEnabled } = useArrangementStore.getState();
             expect(arrangement!.locations).toMatchObject([{ kind: 'loop', startTick: 0, endTick: 3840 }]);

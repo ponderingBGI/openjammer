@@ -2,8 +2,8 @@
  * The deploy of the page and its core (`.github/workflows/deploy-web.yml`):
  * a run of `main` by hand and one after CI wait in the same queue, and a
  * production run for a commit that is no longer main's head deploys nothing.
- * canari goes up at most every half hour (`scripts/ci/web-due.sh`), and a
- * refusal at the day's limit is no failure. The steps are run as written, with
+ * canari goes up at once, and after 50 times in a day at most every half hour
+ * (`scripts/ci/web-due.sh`); a refusal at the day's limit is no failure. The steps are run as written, with
  * a `gh` and a Vercel CLI that answer what the test says.
  */
 
@@ -65,13 +65,16 @@ function standIn(name: string, script: string) {
     chmodSync(file, 0o755);
 }
 
-/** What `web-due.sh` says when CI passed on `new` and this was deployed so many minutes ago; `there` is where `new` stands to it. */
-function due(deployed?: { minutesAgo: number; there: 'ahead' | 'identical' | 'behind' }): string {
+/** What `web-due.sh` says when CI passed on `new` and this was deployed so many minutes ago, as the last of so many that day; `there` is where `new` stands to it. */
+function due(deployed?: { minutesAgo: number; there: 'ahead' | 'identical' | 'behind'; today?: number }): string {
     dir = mkdtempSync(join(tmpdir(), 'deploy-web-'));
-    const made = deployed && new Date(Date.now() - deployed.minutesAgo * 60_000).toISOString().replace(/\.\d+Z$/, 'Z');
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d+Z$/, 'Z');
+    const list = deployed
+        ? Array.from({ length: 50 }, (_, i) => ({ sha: i ? `old${i}` : 'last', created_at: minutesAgo(i < (deployed.today ?? 50) ? deployed.minutesAgo + i : 1500 + i) }))
+        : [];
     standIn('gh', `case "$2" in
 */runs*) said='{"workflow_runs":[{"head_sha":"new"}]}';;
-*/deployments*) said='${JSON.stringify(deployed ? [{ sha: 'last', created_at: made }] : [])}';;
+*/deployments*) said='${JSON.stringify(list)}';;
 */compare/last...new) said='{"status":"${deployed?.there}"}';;
 esac
 jq -r "$4" <<< "$said"`);
@@ -97,10 +100,11 @@ function deploy(vercel: string, canari: boolean): { passed: boolean; output: str
 }
 
 describe('deploy-web', () => {
-    it('puts canari up at most every half hour, and never goes back', () => {
+    it('puts canari up at once, after 50 times in a day at most every half hour, and never goes back', () => {
         expect(due()).toBe('due');
         expect(due({ minutesAgo: 31, there: 'ahead' })).toBe('due');
         expect(due({ minutesAgo: 12, there: 'ahead' })).toBe('wait');
+        expect(due({ minutesAgo: 12, there: 'ahead', today: 49 })).toBe('due');
         expect(due({ minutesAgo: 90, there: 'identical' })).toBe('wait');
         expect(due({ minutesAgo: 90, there: 'behind' })).toBe('wait');
     });

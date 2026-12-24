@@ -17,7 +17,7 @@ import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
 import { turnUp } from '../Arrangement/laneLevel';
 import { nameCard } from '../Nodes/naming';
-import { duplicateNotes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand } from '../PianoRoll/actions';
+import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand } from '../PianoRoll/actions';
 
 const song = () => useArrangementStore.getState();
 /** Something to loop: a song, or what was just played. */
@@ -39,13 +39,19 @@ export function songCommands(): Action[] {
         command('edit.redo', 'Redo', () => useGraphStore.getState().redo()),
         command('transport.play', 'Play', toggleTransport, { aka: ['start'], enabled: () => !song().isPlaying }),
         command('transport.stop', 'Stop', toggleTransport, { aka: ['pause'], enabled: () => song().isPlaying }),
+        command('transport.from-start', 'Play from the start', () => {
+            song().returnToStart();
+            if (!song().isPlaying) toggleTransport();
+        }, { aka: ['from the top', 'play from the top', 'from the beginning', 'start over', 'start again'], enabled: () => song().arrangement !== null }),
+        command('transport.to-start', 'Go to the start', () => song().returnToStart(), { aka: ['rewind', 'go to start', 'back to the start', 'back to the top'], enabled: () => song().arrangement !== null }),
         command('transport.record', 'Record', recordNow, { aka: ['start recording'], enabled: () => !song().isRecording }),
         command('transport.record-stop', 'Stop recording', recordNow, { aka: ['record'], enabled: () => song().isRecording }),
         command('transport.silence', 'Stop all sound', silence, { aka: ['panic', 'silence', 'quiet', 'shut up', 'kill', 'all notes off', 'stop everything'] }),
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
-            song().setClick(!song().clickEnabled);
-        }, { aka: ['click track'] }),
+            song().setClick(true);
+        }, { aka: ['click track', 'metronome on', 'click on'], enabled: () => !song().clickEnabled }),
+        command('transport.metronome-off', 'Metronome off', () => song().setClick(false), { aka: ['metronome', 'click off', 'click track', 'no click'], enabled: () => song().clickEnabled }),
         command('transport.loop', 'Loop', () => {
             const now = performance.now();
             loopFromSelection(now, now);
@@ -78,6 +84,7 @@ export function songCommands(): Action[] {
         ]),
         command('song.quantize', 'Quantize', quantizeClips, { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && notesToQuantize().length > 0 }),
         command('song.swing', 'Swing notes', swingTunes, { aka: ['swing', 'shuffle', 'groove'], enabled: () => notesChosen() || notesToQuantize().length > 0 }),
+        command('song.humanize', 'Humanize', loosenTunes, { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: () => notesChosen() || notesToQuantize().length > 0 }),
         ...([
             ['Semitone up', 1, ['half step up', 'key up', 'transpose up']],
             ['Semitone down', -1, ['half step down', 'key down', 'transpose down']],

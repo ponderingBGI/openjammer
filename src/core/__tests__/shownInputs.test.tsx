@@ -100,7 +100,7 @@ describe('the rule', () => {
         expect(inputShown('audio.looper', 'press')).toBe(true);
         expect(inputShown('audio.looper', 'mute3')).toBe(false);
         expect(inputShown('audio.lowpass', 'cutoff')).toBe(true);
-        expect(hiddenInputCount('audio.looper')).toBe(28);
+        expect(hiddenInputCount('audio.looper')).toBe(30);
         expect(hiddenInputCount('audio.lowpass')).toBe(0);
     });
 
