@@ -333,6 +333,40 @@ fn distortion_bounds_the_level_and_is_clean_at_drive_zero() {
 }
 
 #[test]
+fn a_crusher_stands_still_between_samples_and_on_its_steps() {
+    let scratch = Scratch::new("crush");
+    let out = scratch.render(
+        &through(
+            "audio.sine freq=440 level=0.9",
+            "audio.crush rate=6000 bits=3",
+        ),
+        "0.2",
+    );
+    // At 48 kHz each of 6000 samples a second stands for eight.
+    for held in out.as_chunks::<8>().0 {
+        assert!(held.iter().all(|s| *s == held[0]), "{held:?}");
+        assert_eq!(held[0] * 4.0, (held[0] * 4.0).round());
+    }
+    assert!((peak(&out) - 1.0).abs() < 1e-6, "{}", peak(&out));
+    // All of its samples on the finest steps, or none of it, is the sound.
+    let dry = scratch.render(
+        "node src audio.sine freq=440 level=0.5\nnode out audio.out\nwire src.audio -> out.audio\n",
+        "0.2",
+    );
+    for (fx, most) in [
+        ("audio.crush rate=48000 bits=16", 1.6e-5),
+        ("audio.crush rate=200 bits=1 mix=0", 1e-7),
+    ] {
+        let out = scratch.render(&through("audio.sine freq=440 level=0.5", fx), "0.2");
+        let apart = dry
+            .iter()
+            .zip(&out)
+            .fold(0.0f32, |most, (a, b)| most.max((a - b).abs()));
+        assert!(apart <= most, "{fx}: {apart}");
+    }
+}
+
+#[test]
 fn a_reverb_tail_is_stereo_bounded_and_dies_away() {
     let scratch = Scratch::new("reverb");
     for (size, damping) in [("0.5", "0.5"), ("1", "0")] {
@@ -472,6 +506,7 @@ fn an_effect_is_as_loud_as_the_sound_and_wide_where_it_moves() {
         ("audio.phaser", true),
         ("audio.tremolo", false),
         ("audio.tremolo depth=1 shape=1 spread=1", true),
+        ("audio.crush", false),
         ("audio.compressor", false),
         ("audio.eq", false),
         ("audio.pitch", false),
@@ -484,7 +519,7 @@ fn an_effect_is_as_loud_as_the_sound_and_wide_where_it_moves() {
         let change = decibels(dry, rms(&out));
         assert!(change.abs() < 2.0, "{fx} changes it by {change} dB");
         // What gives as many sides as it got has one here.
-        if !["audio.compressor", "audio.eq", "audio.pitch"]
+        if !["audio.compressor", "audio.crush", "audio.eq", "audio.pitch"]
             .iter()
             .any(|one| fx.starts_with(one))
         {
@@ -687,6 +722,8 @@ fn every_effect_gives_finite_sound_whatever_it_is_given() {
         "audio.eq low=-18 low_freq=20 mid=-18 mid_freq=15000 mid_q=0.2 high=-18 high_freq=16000",
         "audio.pitch shift=24 fine=100 mix=1",
         "audio.pitch shift=-24 fine=-100 mix=0.5",
+        "audio.crush rate=200 bits=1",
+        "audio.crush rate=48000 bits=16 mix=0.5",
         "audio.distortion drive=1 level=2",
         "audio.distortion drive=0 level=2",
         "audio.reverb size=1 damping=0 mix=0.5",

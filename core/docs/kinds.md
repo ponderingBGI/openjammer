@@ -304,6 +304,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.eq` | an equalizer of three bands, low, middle and high, each with its place |
 | `audio.pitch` | the sound higher or lower as it is played: an octave under a guitar, or two voices out of one |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room |
+| `audio.crush` | a bitcrusher: fewer samples a second, on coarser steps |
 | `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
 | `audio.chorus`, `audio.flanger`, `audio.phaser` | one sound made into several, a jet, a swirl; the flanger is a kind made of a patch, around a chorus |
