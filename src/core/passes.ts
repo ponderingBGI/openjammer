@@ -16,7 +16,7 @@ export const isNotes = (port: KindPort) => port.flow === 'event' && port.type ==
 export const only = <T>(items: readonly T[]): T | undefined => (items.length === 1 ? items[0] : undefined);
 
 /** The patch and the kinds of its nodes. */
-type Wired = Pick<CoreModel, 'patch' | 'kinds'>;
+export type Wired = Pick<CoreModel, 'patch' | 'kinds'>;
 
 export const kindOf = ({ patch, kinds }: Wired, node: string): Kind | undefined => kinds.get(patch.nodes.get(node)?.kind ?? '');
 

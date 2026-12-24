@@ -95,7 +95,12 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
         : { db: gainDb, at: mixes ? placeOfDb(gainDb) : 0, most: TRACK_GAIN_MAX_DB, rest: 0, says: `${name} level`, hint: HINTS.laneLevel, set: (db: number) => setLevel(trackId, db) };
 
     const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
-        if (blank) return;
+        if (blank) {
+            // It has no track yet: its card is all there is to choose, and shows here.
+            useEditingContextStore.getState().setSelection('arrangement', { trackIds: [] });
+            if (useGraphStore.getState().nodes.has(track.ref)) useGraphStore.getState().selectNode(track.ref);
+            return;
+        }
         // One of several that are chosen: they stay so while the hand is on them, to go along.
         const among = !event.ctrlKey && !event.metaKey && !event.shiftKey && useEditingContextStore.getState().viewports.arrangement.selection.trackIds.includes(trackId);
         // A pull that says how much goes to the chosen effect leaves that one chosen: a press is known by its end.

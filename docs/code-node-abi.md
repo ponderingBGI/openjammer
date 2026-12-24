@@ -10,6 +10,9 @@ The module imports nothing. One that imports anything is refused.
 | `oj_state_bytes() -> i32` | how many bytes of state one node needs; the state starts as zeros |
 | `oj_process(state: i32, table: i32, frames: i32, sample_rate: f32)` | one run of one node |
 | `oj_kept(state: i32)` | optional: called with a state that is kept after an edit rebuilt the kind |
+| `oj_sound(state: i32, number: i32) -> i32` | optional, from a kind with a `pub fn sound(state: &State, number: usize) -> Option<Sound>`: the address of six numbers that say where a sound the node holds lies, or 0 when it holds none of that number (from 0) |
+
+The six numbers are the address of the samples (32-bit floats, side by side for each frame), the frames, the channels, the first frame that holds sound, how many frames from there on do (round the end), and a mark that is another once the node changed the sound.
 
 `state` and `table` are addresses in `memory`. The table is a row of 32-bit numbers: the address of each port, inputs first; then where the texts and pictures made in this run may start; then the channel count of each port. The Rust side of this is `Ports` in `core/oj/src/kind_prelude.rs`.
 

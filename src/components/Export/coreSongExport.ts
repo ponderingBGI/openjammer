@@ -12,6 +12,7 @@ import { fetchRender, renderSong, type RenderAsk, type Rendered, type RenderFoll
 import { songEditsSent } from '../../core/coreSongQueue';
 import { downloadFile, renderInPage, type PageOutcome } from '../../core/web/webRender';
 import { extensionFor } from './exportSpec';
+import { fileLoudness } from './fileLoudness';
 import type { BounceSpec, ExportStats } from './types';
 
 /** The request for a song exported with these settings. */
@@ -110,8 +111,9 @@ export function whyNot(outcome: Exclude<RenderOutcome, { status: 'rendered' }>):
  * The agent's `export_song`: the same request as the dialog. With an engine on
  * this computer the file is left in the patch's folder of stored bytes (the
  * engine writes nowhere else). A page that runs its own engine (`inPage`) hands
- * it to the person as a download, as the dialog does. Resolves to the report
- * and the engine's notes, or throws why not.
+ * it to the person as a download, as the dialog does. Resolves to the report,
+ * how loud the song is in LUFS (`null` when that is not known) and the engine's
+ * notes, or throws why not.
  */
 export async function exportForAgentOnCore(
     line: ExportLine,
@@ -119,15 +121,18 @@ export async function exportForAgentOnCore(
     name: string,
     follow: RenderFollow = {},
     inPage = false,
-): Promise<ExportStats & { constant: string; notes: string[] }> {
+): Promise<ExportStats & { lufs: number | null; constant: string; notes: string[] }> {
     const ask = renderAskOf(spec, name);
     if (inPage) {
         const outcome = await renderSongInPage(line, ask, ask.name!, follow, () => {});
         if (outcome.status !== 'rendered') throw new Error(whyNot(outcome));
         downloadFile(outcome.file, ask.name!);
-        return { ...statsOf(outcome.rendered, ask.name!), constant: outcome.rendered.constant, notes: outcome.notes };
+        const lufs = await fileLoudness(await outcome.file.arrayBuffer(), outcome.rendered);
+        return { ...statsOf(outcome.rendered, ask.name!), lufs, constant: outcome.rendered.constant, notes: outcome.notes };
     }
     const outcome = await renderCurrentSong(line, ask, follow);
     if (outcome.status !== 'rendered') throw new Error(whyNot(outcome));
-    return { ...statsOf(outcome.rendered, outcome.rendered.path), constant: outcome.rendered.constant, notes: outcome.notes };
+    const bytes = await fetchRender(line.session, outcome.rendered);
+    const lufs = typeof bytes === 'string' ? null : await fileLoudness(bytes.slice().buffer, outcome.rendered);
+    return { ...statsOf(outcome.rendered, outcome.rendered.path), lufs, constant: outcome.rendered.constant, notes: outcome.notes };
 }

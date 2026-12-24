@@ -1,0 +1,134 @@
+{
+  "id": "audio.voice",
+  "dir": "core/kinds/audio.voice",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note"
+    },
+    {
+      "name": "family",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 15,
+      "choices": [
+        "synth_keys",
+        "piano",
+        "electric_piano",
+        "organ",
+        "mallet",
+        "bell",
+        "pluck",
+        "bass",
+        "strings",
+        "brass",
+        "reed",
+        "flute",
+        "lead",
+        "pad",
+        "percussion",
+        "world"
+      ]
+    },
+    {
+      "name": "transpose",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -48,
+      "max": 48,
+      "unit": "semitones",
+      "step": 1
+    },
+    {
+      "name": "attack",
+      "flow": "value",
+      "type": "number",
+      "default": 0.005,
+      "min": 0,
+      "max": 10,
+      "unit": "s"
+    },
+    {
+      "name": "decay",
+      "flow": "value",
+      "type": "number",
+      "default": 0.08,
+      "min": 0,
+      "max": 10,
+      "unit": "s"
+    },
+    {
+      "name": "sustain",
+      "flow": "value",
+      "type": "number",
+      "default": 0.7,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "release",
+      "flow": "value",
+      "type": "number",
+      "default": 0.12,
+      "min": 0,
+      "max": 10,
+      "unit": "s"
+    },
+    {
+      "name": "pedal",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "bend",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -1,
+      "max": 1
+    },
+    {
+      "name": "range",
+      "flow": "value",
+      "type": "number",
+      "default": 2,
+      "min": 0,
+      "max": 24,
+      "unit": "semitones",
+      "step": 1
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 0.8,
+      "min": 0,
+      "max": 4,
+      "unit": "x"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "instruments"
+}

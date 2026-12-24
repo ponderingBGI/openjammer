@@ -1,7 +1,7 @@
 /** The patch as an agent reads it, and what its lines ask the engine for. */
 
 import { describe, expect, it } from 'vitest';
-import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../core/__tests__/fixtures/kinds';
 import workflows from '../../../core/__tests__/fixtures/comfyKinds.json';
 import { docFromLines, type CoreDoc, type Kind } from '../../../core/protocol';
 import type { CoreModel } from '../../../core/projection';
@@ -150,6 +150,12 @@ describe('an edit an agent writes', () => {
         expect(ops(made)).toEqual(['unwire lp.audio', 'kind lp ctl.lfo', 'kind lp audio.lowpass', 'wire osc.audio -> lp.audio']);
         // What no later line is about is left to the engine.
         expect(ops(planned('kind lp audio.filter', { patch }))).toEqual(['kind lp audio.filter']);
+        // What moved a dial that the new kind does not have goes with it.
+        const swayed = [...PATCH, 'node by ctl.lfo', 'node s ctl.sway', 'wire by.value -> s.by', 'wire s.move -> osc.freq'];
+        expect(ops(planned('kind osc audio.drums', { patch: swayed }))).toEqual(['kind osc audio.drums', 'del s']);
+        // Written out by hand, it is one movement and not one on another.
+        const byHand = ['node s ctl.sway depth=0.4', 'wire by.value -> s.by', 'wire s.move -> osc.freq'];
+        expect(ops(planned(byHand.join('\n'), { patch: [...PATCH, 'node by ctl.lfo'] }))).toEqual(byHand);
     });
 
     it('names a node by the words a person says, which it then reads back', () => {

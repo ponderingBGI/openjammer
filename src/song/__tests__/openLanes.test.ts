@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyOverlay, projectGraph } from '../../core/projection';
 import { docFromLines, emptyDoc, type Kind } from '../../core/protocol';
-import shipped from '../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../core/__tests__/fixtures/kinds';
 import { instruments, laneWithoutTrack, openLanes, playerOf } from '../beginSong';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));

@@ -21,6 +21,7 @@ import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
 import { lookAtNode, lookAtSound, unseen } from './listen';
+import { lookAtMix } from './mix';
 import { placesOnCanvas } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
 import { planAll, printLevels } from './levels';
@@ -292,10 +293,12 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
             const answer = said(await lookAtNode(binding, of));
             return answer.ok ? { ...answer, touched: [of] } : answer;
         }
+        case 'mix':
+            return said(await lookAtMix(binding, of));
         case 'sound':
             return said(await lookAtSound(binding));
         default:
-            return no('look: what is patch, kinds, node or sound.');
+            return no('look: what is patch, kinds, node, mix or sound.');
     }
 }
 

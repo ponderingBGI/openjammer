@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import type { Control } from '../../midi/devices';
 import { arriveLines, controlWire, joinLines, takeDials, type Known } from '../deviceEdits';
 import { patchAfter, wiresInto } from '../joins';
@@ -129,6 +129,10 @@ describe('a device that is plugged in', () => {
         // A knob does for the fader it does not have; with nothing left, a dial stays where it is.
         expect(swap({ ...FACE, controls: [controls[0]!, controls[1]!, ['knob', '3', '75']] }).lines).toContain('set m.map "k1=74:0.001..5x~0.01 k2=71:0.001..10x~0.3 f1=75~0.6"');
         expect(swap({ ...FACE, controls: [controls[0]!] }).lines.slice(1, 6)).toEqual(['unwire synth.release', 'set synth.release 0.3', 'unwire synth.level', 'set synth.level 0.6', 'set m.map "k1=74:0.001..5x~0.01"']);
+        // Also where a wave moves it around there: it is the dial that is set, not what moves it.
+        patch.splice(patch.indexOf('wire m.k2 -> synth.release'), 1, 'node lfo ctl.lfo', 'node s ctl.sway', 'wire lfo.value -> s.by', 'wire m.k2 -> s.at', 'wire s.move -> synth.release');
+        expect(swap({ ...FACE, controls: [controls[0]!] }).lines.slice(1, 3)).toEqual(['unwire s.at', 'set synth.release 0.3']);
+        patch.splice(patch.indexOf('node lfo ctl.lfo'), 5, 'wire m.k2 -> synth.release');
         // One that is only another device beside a free instrument leaves the place alone.
         expect(arriveLines(model([...patch, 'node lead audio.poly']), emptyOverlay(), 'Box MIDI', FACE, new Set(), new Set(), new Map([['m', { face: null, gone: true }]]))!.node).not.toBe('m');
         expect(swap(FACE, new Map()).node).not.toBe('m');

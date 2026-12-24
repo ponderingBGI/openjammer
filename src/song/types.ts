@@ -112,6 +112,8 @@ export interface ArrangementTrack {
     also?: string[];
     /** The instrument, or the effect it shares, to make with a track being made, as the patch writes one (`instrument.bass`), named after the track. It goes and comes back with the track. */
     voice?: string;
+    /** The track a track being made was taken from: it is heard where that one is, behind the same effects, and what turns its instrument turns this one's too. */
+    beside?: string;
     /** Optional authored identity tint; timeline headers fall back to the paper palette. */
     color?: string;
     /** Position-sorted; ties retain their existing order. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, pieceOf, recordedKey, recordedPieceOf, under } from '../kit';
+import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, letterAt, pieceOf, recordedKey, recordedPieceOf, under } from '../kit';
 
 const named = (name: string) => KIT.findIndex((one) => one.name === name);
 const run = (motion: KitMotion, seconds: number) => {
@@ -37,6 +37,15 @@ describe('a drum kit seen from above', () => {
         // Out of that range each octave is a kit of its own.
         expect([60, 62, 63, 66, 70, 24, 71].map(name)).toEqual(['Kick', 'Snare', 'Clap', 'Hi-hat', 'Shaker', 'Kick', 'Crash']);
         for (let key = 0; key < 128; key++) expect(pieceOf(key).piece, `key ${key}`).toBeGreaterThanOrEqual(0);
+    });
+});
+
+it('a letter stands on what it strikes, whole on the card, and none on another', () => {
+    const at = [36, 38, 42, 46, 39, 41, 45, 48, 49, 51].map((key) => ({ key, ...letterAt(key) }));
+    at.forEach(({ key, x, y }, i) => {
+        expect(Math.min(x, y, KIT_WIDTH - x, KIT_HEIGHT - y), `${key}`).toBeGreaterThan(8);
+        for (const other of at.slice(i + 1)) expect(Math.max(Math.abs(x - other.x), Math.abs(y - other.y)), `${key} and ${other.key}`).toBeGreaterThan(14);
+        if (key !== 39) expect(under(x, y)!.piece, `${key}`).toBe(pieceOf(key).piece);
     });
 });
 

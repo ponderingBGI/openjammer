@@ -1,0 +1,326 @@
+{
+  "id": "audio.synth",
+  "dir": "core/kinds/audio.synth",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note"
+    },
+    {
+      "name": "pedal",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "bend",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -1,
+      "max": 1
+    },
+    {
+      "name": "range",
+      "flow": "value",
+      "type": "number",
+      "default": 2,
+      "min": 0,
+      "max": 24,
+      "unit": "semitones"
+    },
+    {
+      "name": "transpose",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -48,
+      "max": 48,
+      "unit": "semitones"
+    },
+    {
+      "name": "touch",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2
+    },
+    {
+      "name": "wave",
+      "flow": "value",
+      "type": "number",
+      "default": 2,
+      "min": 0,
+      "max": 3
+    },
+    {
+      "name": "width",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0.05,
+      "max": 0.95
+    },
+    {
+      "name": "unison",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 1,
+      "max": 7,
+      "step": 1
+    },
+    {
+      "name": "detune",
+      "flow": "value",
+      "type": "number",
+      "default": 12,
+      "min": 0,
+      "max": 100,
+      "unit": "cents"
+    },
+    {
+      "name": "spread",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "first",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "second",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "interval",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -24,
+      "max": 24,
+      "unit": "semitones"
+    },
+    {
+      "name": "sub",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "noise",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "cutoff",
+      "flow": "value",
+      "type": "number",
+      "default": 2000,
+      "min": 20,
+      "max": 20000,
+      "unit": "Hz"
+    },
+    {
+      "name": "resonance",
+      "flow": "value",
+      "type": "number",
+      "default": 0.1,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "tone",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -1,
+      "max": 1
+    },
+    {
+      "name": "follow",
+      "flow": "value",
+      "type": "number",
+      "default": 0.4,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "drive",
+      "flow": "value",
+      "type": "number",
+      "default": 0.3,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "sweep",
+      "flow": "value",
+      "type": "number",
+      "default": 1.5,
+      "min": -8,
+      "max": 8,
+      "unit": "octaves"
+    },
+    {
+      "name": "filter_attack",
+      "flow": "value",
+      "type": "number",
+      "default": 0.002,
+      "min": 0.001,
+      "max": 10,
+      "unit": "s"
+    },
+    {
+      "name": "filter_decay",
+      "flow": "value",
+      "type": "number",
+      "default": 0.6,
+      "min": 0.001,
+      "max": 20,
+      "unit": "s"
+    },
+    {
+      "name": "filter_sustain",
+      "flow": "value",
+      "type": "number",
+      "default": 0.3,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "attack",
+      "flow": "value",
+      "type": "number",
+      "default": 0.003,
+      "min": 0.001,
+      "max": 10,
+      "unit": "s"
+    },
+    {
+      "name": "decay",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0.001,
+      "max": 20,
+      "unit": "s"
+    },
+    {
+      "name": "sustain",
+      "flow": "value",
+      "type": "number",
+      "default": 0.7,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "release",
+      "flow": "value",
+      "type": "number",
+      "default": 0.3,
+      "min": 0.005,
+      "max": 20,
+      "unit": "s"
+    },
+    {
+      "name": "vibrato",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 100,
+      "unit": "cents"
+    },
+    {
+      "name": "wobble",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 4,
+      "unit": "octaves"
+    },
+    {
+      "name": "rate",
+      "flow": "value",
+      "type": "number",
+      "default": 5,
+      "min": 0.01,
+      "max": 20,
+      "unit": "Hz"
+    },
+    {
+      "name": "onset",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 5,
+      "unit": "s"
+    },
+    {
+      "name": "glide",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 5,
+      "unit": "s"
+    },
+    {
+      "name": "mono",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 0.3,
+      "min": 0,
+      "max": 4,
+      "unit": "x"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "instruments"
+}

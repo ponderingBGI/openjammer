@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ArrangementTrack } from '../song/types';
 import type { EditingSurfaceId as SurfaceId } from './uiViewStore';
 
 export type GridUnit = 'none' | 'adaptive' | 'bar' | 'beat' | '1/2' | '1/3' | '1/4' | '1/5' | '1/6' | '1/7' | '1/8' | '1/10' | '1/12' | '1/14' | '1/16' | '1/20' | '1/24' | '1/28' | '1/32' | '1/8t';
@@ -45,6 +46,8 @@ interface ClipDragPreview {
     clipId: string;
     sourceTrackId: string;
     hoveredTrackId: string;
+    /** The tracks to be made under them all, while the hand is there. */
+    below: readonly ArrangementTrack[];
     x: number;
     y: number;
     width: number;
@@ -77,7 +80,7 @@ interface SurfaceViewport {
 }
 
 const DEFAULT_PX_PER_TICK = 38.75 / (960 * 4);
-const CHOSEN = ['clipIds', 'noteIds', 'trackIds', 'sectionIds', 'automationPointIds'] as const;
+export const CHOSEN = ['clipIds', 'noteIds', 'trackIds', 'sectionIds', 'automationPointIds'] as const;
 
 export const emptySelection = (): ObjectSelection => ({ clipIds: [], noteIds: [], trackIds: [], sectionIds: [], automationPointIds: [], timeRange: null });
 const makeViewport = (): SurfaceViewport => ({

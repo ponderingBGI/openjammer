@@ -178,6 +178,30 @@ describe.skipIf(skip)('a render in a page', () => {
         expect(news.at(-1)).toMatchObject({ type: 'failed', why: expect.stringContaining("no track 'piano'") });
     }, 60_000);
 
+    it('plays a song in a player on the beat, byte for byte the file oj render writes', async () => {
+        // Two seconds of a click every half second, at a rate of its own.
+        const samples = new Float32Array(44100 * 2);
+        for (let i = 0; i < samples.length; i++) {
+            const at = i % 22050;
+            samples[i] = 0.6 * Math.exp(-at / 400) * Math.sin(at * 0.3);
+        }
+        const wav = writeWav([samples], 44100);
+        const hash = sha(wav);
+        const patch = `node t ctl.transport bpm=126\nnode deck audio.player song=blob:${hash}:loop.wav repeat=1\nnode go ctl.pulse rate=0.1\nnode out audio.out\nwire go.tick -> deck.play\nwire deck.audio -> out.audio\n`;
+        const made = await page({ patch, song: '', blobs: { [hash]: wav }, request: 'render 3 rate=48000 bits=24 format=wav' });
+        const end = made.news.at(-1)!;
+        expect(end.type, JSON.stringify(end)).toBe('rendered');
+        if (end.type !== 'rendered') return;
+        expect(end.notes).toEqual([]);
+        expect(Number(/ peak=([\d.]+)/.exec(end.line)?.[1])).toBeGreaterThan(0.3);
+        const dir = mkdtempSync(join(scratch, 'player-'));
+        writeFileSync(join(dir, 'p.oj'), patch);
+        mkdirSync(join(dir, 'p.oj.blobs'));
+        writeFileSync(join(dir, 'p.oj.blobs', hash), wav);
+        execFileSync(OJ!, ['render', join(dir, 'p.oj'), '--seconds', '3', '--rate', '48000', '--bits', '24', '--out', join(dir, 'out')], { env: engineEnv({ OJ_BLOBS: '' }), stdio: 'pipe' });
+        expect(sha(made.file)).toBe(sha(new Uint8Array(readFileSync(join(dir, 'out')))));
+    });
+
     it('renders seconds of a patch with no song', async () => {
         const made = await page({ patch: 'node tone audio.sine freq=440 level=0.2\nnode out audio.out\nwire tone.audio -> out.audio\n', song: '', blobs: {}, request: 'render 0.5 rate=48000 bits=16' });
         const end = made.news[made.news.length - 1]!;

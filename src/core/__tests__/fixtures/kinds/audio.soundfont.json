@@ -1,0 +1,99 @@
+{
+  "id": "audio.soundfont",
+  "dir": "core/kinds/audio.soundfont",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note"
+    },
+    {
+      "name": "font",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    },
+    {
+      "name": "bank",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 128,
+      "step": 1
+    },
+    {
+      "name": "preset",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 127,
+      "step": 1
+    },
+    {
+      "name": "pedal",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "bend",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -1,
+      "max": 1
+    },
+    {
+      "name": "range",
+      "flow": "value",
+      "type": "number",
+      "default": 2,
+      "min": 0,
+      "max": 24,
+      "unit": "semitones",
+      "step": 1
+    },
+    {
+      "name": "transpose",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -48,
+      "max": 48,
+      "unit": "semitones",
+      "step": 1
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 4,
+      "unit": "x"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2",
+        "1"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "memory": 1024,
+  "shipped": true,
+  "addon": "soundfonts"
+}

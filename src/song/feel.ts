@@ -1,0 +1,24 @@
+/** How notes lie around the beat: what makes straight ones swing, and even ones sound played. */
+
+/**
+ * Where a place in the song comes to lie when every second step of `step`
+ * ticks is late: `share` is how much of two steps the first takes, 0.5 for
+ * straight and 0.667 for a shuffle. What lies between is stretched along, so
+ * a note still ends where the next begins.
+ */
+export function swung(tick: number, step: number, share: number): number {
+    const pair = Math.floor(tick / (step * 2)) * step * 2;
+    const at = (tick - pair) / step;
+    return pair + Math.round(2 * step * (at < 1 ? at * share : share + (at - 1) * (1 - share)));
+}
+
+/** A number from -1 to 1 for the `nth` thing about a note, small ones more often: the same each time for the same note. */
+export function wander(tick: number, pitch: number, nth: number): number {
+    let mixed = Math.imul(Math.round(tick) + 1, 0x9e3779b1) ^ Math.imul(pitch + 1 + nth * 131, 0x85ebca6b);
+    const next = () => {
+        mixed = Math.imul(mixed ^ (mixed >>> 15), 0x2c1b3c6d);
+        mixed = Math.imul(mixed ^ (mixed >>> 12), 0x297a2d39);
+        return ((mixed ^ (mixed >>> 15)) >>> 0) / 2 ** 32;
+    };
+    return next() - next();
+}

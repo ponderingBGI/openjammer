@@ -1,0 +1,53 @@
+{
+  "id": "audio.switch",
+  "dir": "core/kinds/audio.switch",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "on",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "zero"
+    },
+    {
+      "name": "past",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "core"
+}

@@ -11,7 +11,7 @@ import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage
 import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
 import { padLines } from './drumPads';
-import { holdOf, jointsOf, patchAfter } from './joins';
+import { dialOf, holdOf, jointsOf, patchAfter } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
 import { DRAWBARS, folded, panelDraws, pictured } from './liveFaces';
 import { isSwitch } from './passes';
@@ -256,7 +256,7 @@ function swapLines(model: CoreModel, id: string, was: readonly Control[], has: r
         for (const [to, from] of model.patch.wires) {
             if (from !== `${id}.${output}`) continue;
             lines.push(`unwire ${to}`);
-            if (entry.start !== null) lines.push(`set ${to} ${formatNumber(entry.start)}`);
+            if (entry.start !== null) lines.push(`set ${dialOf(model.patch, to)} ${formatNumber(entry.start)}`);
         }
     }
     return [...lines, `set ${id}.map ${quoteText(writeMap(next))}`];

@@ -328,7 +328,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     background: var(--timeline-chrome-bg);
     cursor: grab;
 }
-.arrangement-track__header.is-blank { cursor: default; }
+.arrangement-track__header.is-blank { cursor: pointer; }
 
 /*
  * The track's colour reaches as far as the track is loud, and its edge has a

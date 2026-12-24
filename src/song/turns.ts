@@ -305,7 +305,7 @@ export interface Move {
 export const useMove = create<{ move: Move | null }>(() => ({ move: null }));
 
 /** The turning that goes on, before it is known to be a move. */
-let turning: { id: number; node: string; since: number; last: number; dials: Map<string, { trackId: string; param: AddressableParam; before: number; value: number; trace: Trace }> } | null = null;
+let turning: { id: number; node: string; since: number; last: number; dials: Map<string, { before: unknown; value: number; trace: Trace }> } | null = null;
 let moves = 0;
 let waits: ReturnType<typeof setTimeout> | undefined;
 
@@ -319,13 +319,20 @@ function dialOf(arrangement: Arrangement, ref: string): { trackId: string; param
 }
 
 function tellMove(held: boolean): void {
-    if (!turning) return;
+    const { arrangement } = useArrangementStore.getState();
+    if (!turning || !arrangement) return;
     // The one that went furthest first: its line is the one that is shown.
-    const dials = [...turning.dials].map(([ref, { trackId, param, before, trace }]) => {
-        const points = goesInSteps(param) ? stepped(trace.points()) : fewer(trace.points(), param);
-        return { ref, trackId, param, before, points, way: reach(points, param) };
+    const dials = [...turning.dials].flatMap(([ref, { before, trace }]) => {
+        // Asked now and not as the hand came: right after Play a new track is not in the patch yet.
+        const dial = dialOf(arrangement, ref);
+        if (!dial) return [];
+        const { param } = dial;
+        const way = trace.points().map(({ tick, value }) => ({ tick, value: Math.min(param.max, Math.max(param.min, value)) }));
+        const points = goesInSteps(param) ? stepped(way) : fewer(way, param);
+        return [{ ref, ...dial, before: typeof before === 'number' ? before : param.default, points, way: reach(points, param) }];
     }).filter(({ way }) => way > STILL).sort((a, b) => b.way - a.way);
     if (!dials.length) return;
+    clearTimeout(waits);
     const ticks = dials.flatMap(({ points }) => points.map(({ tick }) => tick));
     useMove.setState({ move: { id: turning.id, node: turning.node, dials, span: [Math.min(...ticks), Math.max(...ticks)], held } });
 }
@@ -364,19 +371,15 @@ function turned(dials: readonly Turn[]): void {
     for (const { ref, value, before } of dials) {
         let dial = turning?.dials.get(ref);
         if (!dial) {
-            const found = dialOf(arrangement, ref);
-            if (!found) continue;
-            dial = { ...found, before: typeof before === 'number' ? before : found.param.default, value, trace: new Trace(ticksPerMs(arrangement)) };
-            dial.trace.add(tick, dial.before);
+            dial = { before, value, trace: new Trace(ticksPerMs(arrangement)) };
             turning ??= { id: ++moves, node: ref.slice(0, ref.lastIndexOf('.')), since: performance.now(), last: 0, dials: new Map() };
             turning.dials.set(ref, dial);
         }
-        dial.value = Math.min(dial.param.max, Math.max(dial.param.min, value));
-        dial.trace.add(tick, dial.value);
+        dial.value = value;
+        dial.trace.add(tick, value);
     }
     if (!turning) return;
     turning.last = performance.now();
-    clearTimeout(waits);
     if (turning.last - turning.since >= PLAYED_MS) tellMove(true);
     holds();
 }
@@ -422,7 +425,7 @@ function restMove(): void {
     if (turning.last - turning.since >= PLAYED_MS) {
         tellMove(false);
         const { id } = turning;
-        if (!looked) waits = setTimeout(() => dropMove(id), WAITS_MS);
+        if (!looked && useMove.getState().move?.id === id) waits = setTimeout(() => dropMove(id), WAITS_MS);
     }
     turning = null;
 }

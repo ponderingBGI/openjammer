@@ -5,10 +5,12 @@
  * `audio.string`: the keys sounding, and which instrument it is), `audio.sample`
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
- * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
- * and `audio.looper` (`drawn/LoopTape.tsx`). A plugin kind has none: its editor,
+ * `video.in` and `video.out` (the live picture, and where from or as what),
+ * `audio.looper` (`drawn/LoopTape.tsx`) and `audio.player` (`drawn/SongDeck.tsx`). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
+ *
+ * A newer kind has its panel in a file of its own, `faces/<kind>.tsx`.
  *
  * They sit above the generic face's dials. A
  * `keys.in` shows the number that switches it on (2 to 9, `keysModes.ts`). Notes go out as `note` requests (`coreKeys`), not
@@ -30,7 +32,6 @@ import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pr
 import { capOf, useKeyCaps } from '../../core/keyCaps';
 import { sentShare, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
 import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
@@ -54,14 +55,14 @@ import { playedBy, playedName } from './playedBy';
 import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
-import { LyricsPanel } from './CoreLyrics';
-import { TunerPanel } from './CoreTuner';
+import { FACES } from './faces';
 import { Drawbars } from './drawn/Drawbars';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopTape } from './drawn/LoopTape';
 import { SampleSlices } from './drawn/SampleSlices';
 import { pieces } from './drawn/slices';
 import { MorphFader } from './drawn/MorphFader';
+import { SongDeck } from './drawn/SongDeck';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -212,6 +213,8 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     const access = useDevices((state) => state.access);
     const number = useCoreKeys((state) => state.modes.get(node.id));
     const rows = useCoreKeys((state) => state.rows.get(node.id)) ?? '';
+    /** The letters stand on the drums it hits. */
+    const onDrums = useCoreKeys((state) => state.drums.has(node.id));
     const device = useDeviceFace(node);
     const nudged = useNudge();
     const keyboard = kind === 'keys.in';
@@ -219,7 +222,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     const ask = (access === 'unasked' || access === 'refused') && <Button variant="secondary" onClick={() => void openWebMidi()} {...HINTS.allowMidi}>MIDI</Button>;
     const none = access === 'none' && <StatusPill status="idle" hint={HINTS.noMidi.hint} data-testid="core-midi-pill">No MIDI</StatusPill>;
     // Said, not shown: the letters on the keys show it.
-    const state = live ? `The keys of the computer play it, octave ${octave}` : '';
+    const state = live ? `The keys of the computer play it${onDrums ? '' : `, octave ${octave}`}` : '';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         {keyboard && <div className="core-play__bar">
             <Button
@@ -236,7 +239,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
         </div>}
         {keyboard && <NodeFold><div className="core-play__bar"><RowChoice node={node.id} rows={rows} /></div></NodeFold>}
         {!keyboard && (ask || none) && <div className="core-play__bar">{ask || none}</div>}
-        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} rows={rows} /> : <Piano node={node.id} live={live} />}
+        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} rows={rows} /> : <Piano node={node.id} live={live && !onDrums} />}
     </div>;
 }
 
@@ -392,12 +395,6 @@ function RecorderPanel({ node }: { node: GraphNode }) {
             if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
         });
     };
-    // A take is made by an engine, which keeps it beside the patch: a page records nothing.
-    if (inWebCore()) {
-        return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder">
-            <StatusPill status="idle" hint={HINTS.pageNoRecord}>No takes</StatusPill>
-        </div>;
-    }
     return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     }}>
@@ -583,6 +580,8 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
 export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: { kind: string; node: GraphNode; plugin?: boolean; socket?: Socket; /** The output sockets a card draws on its picture's edge. */ sockets?: ReactNode }) {
     // A plugin node has no panel above its dials: what it needs is part of its face (`CorePluginFace`).
     if (plugin) return null;
+    const Face = FACES[kind];
+    if (Face) return <Face kind={kind} node={node} socket={socket} sockets={sockets} />;
     switch (kind) {
         case 'keys.in':
         case 'midi.in':
@@ -608,16 +607,14 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <SamplePanel node={node} kind={kind} />;
         case 'audio.in':
             return <InputPanel node={node} />;
-        case 'audio.tuner':
-            return <TunerPanel node={node} />;
         case 'audio.recorder':
             return <RecorderPanel node={node} />;
         case 'audio.looper':
             return <LoopTape node={node} />;
+        case 'audio.player':
+            return <SongDeck node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
-        case 'text.lyrics':
-            return <LyricsPanel node={node} />;
         case 'video.in':
             return <VideoInPanel node={node} sockets={sockets} />;
         case 'video.out':

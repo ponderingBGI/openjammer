@@ -9,7 +9,7 @@ import { MultiplierNode } from '../../components/Nodes/MultiplierNode';
 import { drivenFacePaths } from '../faces';
 import { emptyOverlay, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const model: CoreModel = {

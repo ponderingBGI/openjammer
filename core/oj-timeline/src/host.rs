@@ -465,34 +465,31 @@ fn give_sound<const N: usize>(
     }
 }
 
-/// What the song says of a recorded sound: its bytes, a WAV file named by
+/// What the song says of a recorded sound: its bytes, a sound file named by
 /// `hash`, read for their length, rate, channels and picture.
 pub fn kept(hash: [u8; 32], file_name: &str, bytes: &[u8]) -> Result<Kept, String> {
-    let sound = crate::wav::parse(bytes)?;
-    let channels = sound.channels.max(1);
-    Ok(Kept {
-        hash,
-        file_name: file_name.to_string(),
-        frames: (sound.samples.len() / channels) as u64,
-        rate: sound.rate,
-        channels: channels as u16,
-        peaks: peaks(&sound.samples, channels),
-    })
+    Ok(kept_of(hash, file_name, &decode(bytes)?))
 }
 
-/// A sound a song plays, decoded from its bytes for the conductor.
+/// [`kept`] of a sound decoded already.
+pub fn kept_of(hash: [u8; 32], file_name: &str, sound: &Sound) -> Kept {
+    Kept {
+        hash,
+        file_name: file_name.to_string(),
+        frames: (sound.samples.len() / sound.channels) as u64,
+        rate: sound.rate as u32,
+        channels: sound.channels as u16,
+        peaks: peaks(&sound.samples, sound.channels),
+    }
+}
+
+/// A sound a song plays, decoded from its bytes for the conductor: of more
+/// than two channels the first two are played.
 pub fn decode(bytes: &[u8]) -> Result<Sound, String> {
-    let sound = crate::wav::parse(bytes)?;
+    let sound = oj_sound::decode(bytes, 2)?;
     Ok(Sound {
-        channels: sound.channels.clamp(1, 2),
-        samples: match sound.channels {
-            1 | 2 => sound.samples.into(),
-            // More than two channels: the first two are played.
-            n => (sound.samples.chunks(n))
-                .flat_map(|frame| [frame[0], frame[1]])
-                .collect::<Vec<f32>>()
-                .into(),
-        },
+        channels: sound.channels,
+        samples: sound.samples.into(),
         rate: sound.rate as f32,
     })
 }

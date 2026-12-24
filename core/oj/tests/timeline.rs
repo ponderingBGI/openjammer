@@ -629,6 +629,11 @@ fn the_playhead_goes_along_with_the_song_a_held_edit_moves() {
     let back = at(&mut client);
     assert!((0.0..50.0).contains(&back), "{back}");
     assert!(!client.ask("transport t along into 8 8").1);
+    assert!(client.ask("transport t seek 210").1);
+    assert!(client.ask("transport t seek into 0 100 late").1);
+    std::thread::sleep(Duration::from_millis(100));
+    let round = at(&mut client);
+    assert!((10.0..50.0).contains(&round), "{round}");
     client.ask("stop");
     served.join().unwrap();
 }
@@ -1897,7 +1902,10 @@ fn a_client_brings_a_sound_kept_beside_the_patch_into_the_song() {
     let (lines, ok) = one.ask(&format!("song sound {}", "0".repeat(64)));
     assert!(!ok && lines.join("").contains("no blob"), "{lines:?}");
     let (lines, ok) = one.ask(&format!("song sound {not_sound}"));
-    assert!(!ok && lines.join("").contains("not a WAV"), "{lines:?}");
+    assert!(
+        !ok && lines.join("").contains("not a sound file"),
+        "{lines:?}"
+    );
     let (_, ok) = one.ask("song sound ../p.oj");
     assert!(!ok);
     // Brought in as an audio node and a clip of it, with its gain and

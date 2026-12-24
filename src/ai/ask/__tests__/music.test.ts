@@ -300,6 +300,34 @@ describe('chosen on the timeline', () => {
         expect(notesOf(change('chosen snap 1/2', all, loose)).map(([tick]) => tick)).toEqual([0, 960]);
     });
 
+    it('straight notes swing, each ending where the next begins', () => {
+        const straight = write('track lead -> piano\nnotes lead 1 C4:0.5 D4 E4 F4 G4:0.25 A4 B4 C5').song;
+        const swing = (line: string) => notesOf(change(line, { noteIds: [] }, straight)).map(([tick, long]) => [tick, long]);
+        expect(swing('bars 1 1 swing 60')).toEqual([[0, 576], [576, 384], [960, 576], [1536, 384], [1920, 288], [2208, 288], [2496, 192], [2688, 192]]);
+        expect(swing('bars 1 1 lead swing 75% 1/4').slice(4)).toEqual([[1920, 360], [2280, 120], [2400, 360], [2760, 120]]);
+        // Another swing for what swings already.
+        const swung = change('bars 1 1 swing 62', { noteIds: [] }, straight);
+        expect(notesOf(change('bars 1 1 snap 1/2 swing 55', { noteIds: [] }, swung)).slice(0, 4)).toEqual(notesOf(change('bars 1 1 swing 55', { noteIds: [] }, straight)).slice(0, 4));
+        for (const line of ['chosen swing', 'chosen swing 50', 'chosen swing 90', 'chosen swing 60 0', 'chosen loose', 'chosen loose 0', 'chosen loose 200']) expect(typeof parseMusic(line), line).toBe('string');
+    });
+
+    it('a loose hand plays near the beat, not all as hard, and no key into itself', () => {
+        const even = write('track lead -> piano\nnotes lead 1 x4 C4:0.5 C4 E4 C4').song;
+        const played = notesOf(change('bars 1 4 loose 10', { noteIds: [] }, even));
+        // 10 ms at 120 beats a minute are 19 ticks.
+        const off = played.map(([tick], at) => Number(tick) - at * 480);
+        expect(Math.max(...off.map(Math.abs))).toBeLessThanOrEqual(19);
+        expect(new Set(off).size).toBeGreaterThan(6);
+        expect(off[0]).toBeGreaterThanOrEqual(0);
+        expect(new Set(played.map(([, , , hard]) => hard)).size).toBeGreaterThan(4);
+        for (const [at, [tick, long, key]] of played.entries()) {
+            const again = played.slice(at + 1).find(([, , other]) => other === key);
+            if (again) expect(Number(tick) + Number(long)).toBeLessThanOrEqual(Number(again[0]));
+        }
+        // The same words give the same notes.
+        expect(notesOf(change('bars 1 4 loose 10', { noteIds: [] }, even))).toEqual(played);
+    });
+
     it('is told in words, and refused when there is nothing to do it to', () => {
         expect(printChosen(song, { clipIds: [lead!.id!] }, kindOf)).toBe('lead, bars 1 to 2: the clip');
         expect(printChosen(song, riff, kindOf)).toBe('notes lead 1 C4:0.5 E4 G4!80 C5:2.5');

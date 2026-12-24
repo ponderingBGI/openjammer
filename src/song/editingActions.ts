@@ -3,6 +3,7 @@ import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipb
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { removeTracks } from './groups';
+import { closeLoop } from './loopInk';
 import { addSection, deleteRange, deleteTime, duplicateClips, insertTime, moveTime, pasteCutBuffer, songTracks, splitAt, splitRange } from './ops';
 import { sectionSpans } from './sections';
 import { keepHeard, stepTake, takeHeard, takesIn } from './takes';
@@ -203,10 +204,12 @@ export function takeTimeOut(): boolean {
 }
 
 /**
- * L: loop what is chosen, a stretch of time or clips, and with nothing chosen the
- * whole song. Said again for the same stretch it turns the loop off, and on.
+ * L, pressed at `at`: loop what was just played (`loopInk.ts`), else what is chosen, a
+ * stretch of time or clips, and with nothing chosen the whole song. Said again for the
+ * same stretch it turns the loop off, and on.
  */
-export function loopFromSelection(): boolean {
+export function loopFromSelection(at?: number): boolean {
+    if (closeLoop(at)) return true;
     const store = useArrangementStore.getState();
     const { arrangement } = store;
     if (!arrangement) return false;

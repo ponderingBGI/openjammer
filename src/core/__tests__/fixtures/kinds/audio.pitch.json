@@ -1,0 +1,70 @@
+{
+  "id": "audio.pitch",
+  "dir": "core/kinds/audio.pitch",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "shift",
+      "flow": "value",
+      "type": "number",
+      "default": 12,
+      "min": -24,
+      "max": 24,
+      "unit": "semitones",
+      "step": 1
+    },
+    {
+      "name": "fine",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -100,
+      "max": 100,
+      "unit": "cents"
+    },
+    {
+      "name": "mix",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "on",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "bypass"
+    }
+  ],
+  "switched": true,
+  "shipped": true,
+  "addon": "effects"
+}

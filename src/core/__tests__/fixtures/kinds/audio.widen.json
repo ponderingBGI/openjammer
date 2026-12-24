@@ -1,0 +1,45 @@
+{
+  "id": "audio.widen",
+  "dir": "core/kinds/audio.widen",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    },
+    {
+      "name": "on",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ],
+      "fail": "bypass"
+    }
+  ],
+  "converts": [
+    "audio",
+    "1",
+    "2"
+  ],
+  "switched": true,
+  "shipped": true,
+  "addon": "core"
+}

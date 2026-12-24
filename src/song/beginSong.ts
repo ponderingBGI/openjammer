@@ -4,8 +4,9 @@ import { CORE_KIND_KEY } from '../core/nodeKeys';
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import type { GraphNode } from '../engine/types';
-import { newTints } from '../components/Arrangement/trackTint';
+import { newTints, toldApart } from '../components/Arrangement/trackTint';
 import { emptySong } from './emptySong';
+import { playedOn, useInk } from './ink';
 import type { Arrangement, ArrangementTrack } from './types';
 import { PADS } from '../core/drumPads';
 import type { Verb } from './verbs';
@@ -91,8 +92,19 @@ export function instruments(graph: Graph = useGraphStore.getState()): string[] {
         && !node.ports.some((port) => port.direction === 'input' && port.type === 'audio')).map((node) => node.id);
 }
 
-/** The song there is, or a new one whose first track is the lane played (`lane`), or the first one there is. */
-export function beginSong(lane: OpenLane | undefined = openLanes()[0]): Arrangement {
+/**
+ * The first lane of the empty timeline, and of the song that begins there: of
+ * what was played first, or, before anything was, of what the keys play, or of
+ * the first instrument there is. So no lane moves when the keys go on to
+ * another instrument.
+ */
+export function firstLane(played: readonly string[] = playedOn(useInk.getState()), graph: Graph = useGraphStore.getState(), all: readonly string[] = instruments(graph)): OpenLane | undefined {
+    if (played[0] !== undefined) return laneWithoutTrack(played[0], graph);
+    return openLanes(graph)[0] ?? (all[0] === undefined ? undefined : laneWithoutTrack(all[0], graph));
+}
+
+/** The song there is, or a new one whose first track is `lane`. */
+export function beginSong(lane: OpenLane | undefined = firstLane()): Arrangement {
     const { arrangement } = useArrangementStore.getState();
     return arrangement?.tracks.length ? arrangement : begin(emptySong(lane?.name, lane?.instrument, lane?.also).tracks);
 }
@@ -153,10 +165,10 @@ export function playsTrack(keys: string, trackId: string, pads = false): boolean
  */
 export function laneTrack(on: string | OpenLane | undefined, mintId: (prefix: string) => string): { song: Arrangement; trackId: string; verbs: Verb[] } {
     const began = !useArrangementStore.getState().arrangement?.tracks.length;
-    const { song, verbs } = songFor(openLanes()[0] ?? (typeof on === 'object' ? on : undefined), mintId);
+    const { song, verbs } = songFor(firstLane() ?? (typeof on === 'object' ? on : undefined), mintId);
     if (on === undefined || (began && (typeof on === 'string' || song.tracks[0]!.ref === on.instrument))) return { song, trackId: song.tracks[0]!.id!, verbs };
     if (typeof on === 'string') return { song, trackId: on, verbs: [] };
-    const track: ArrangementTrack = { id: mintId('track'), name: on.name, ref: on.instrument, ...(on.also.length ? { also: on.also } : {}), clips: [] };
+    const track = toldApart({ id: mintId('track'), name: on.name, ref: on.instrument, ...(on.also.length ? { also: on.also } : {}), clips: [] }, song.tracks);
     return { song: { ...song, tracks: [...song.tracks, track] }, trackId: track.id!, verbs: [...verbs, { kind: 'addTrack', index: song.tracks.length, track }] };
 }
 
@@ -168,7 +180,7 @@ export function holdsSound(song: Pick<Arrangement, 'sources'>, track: Arrangemen
 
 /** A new track for each of the sounds `names`, called that, under the track `under`, or under them all. */
 export function soundTracks(names: readonly string[], mintId: (prefix: string) => string, under?: string): { trackIds: string[]; verbs: Verb[] } {
-    const [lane] = openLanes();
+    const lane = firstLane();
     const began = !useArrangementStore.getState().arrangement?.tracks.length;
     // With nothing to play on the canvas, the song begins with the sound's track and no empty one above it.
     const { song: { tracks }, verbs } = began && !lane ? { song: begin([]), verbs: [] } : songFor(lane, mintId);

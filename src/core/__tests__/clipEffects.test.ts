@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Arrangement } from '../../song/types';
 import { effectOnClips, namesTaken, sameClipsAs } from '../clipEffects';
 import { docFromLines, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const track = (id: string, into: string) => [

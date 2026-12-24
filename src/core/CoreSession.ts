@@ -12,7 +12,7 @@
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi here|opened|closed`, `heard`, `missing`, `recorded` (a
  *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`,
- *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library),
+ *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library), `waved` (a song was looked at),
  *   `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
  *   (an edit of the patch inside a kind) and `kinds changed <kind>`; `here` and
@@ -174,10 +174,14 @@ export interface CoreSessionEvents {
     heard: (device: string, bytes: number[]) => void;
     /** The patch names a blob whose bytes are not here (`missing blob:<hash>...`). */
     missing: (rest: string) => void;
+    /** A song asked for with `wave <hash>` was looked at: ask again for its beat and its drawing. */
+    waved: (hash: string) => void;
     /** A recorder kept a take beside the patch: `recorded <node> blob:<hash>:<name>.wav <seconds>`. */
     recorded: (node: string, constant: string, seconds: number) => void;
     /** The timeline started or stopped recording: `record on [punch=<from>-<to>]` or `record off`. */
     record: (on: boolean, punch: [from: number, to: number] | null) => void;
+    /** A sound a node holds, asked for with `take <node> <number>`, is kept: `taken <node> <number> blob:<hash>:<name>.wav <seconds>`. */
+    taken: (node: string, number: number, constant: string, seconds: number) => void;
     /** A pass the timeline recorded went into the song, after its `song` ops: `took <track> <clip> <source>`. */
     took: (track: string, clip: string, source: string) => void;
     /** A plugin node stopped (its host crashed or hung): `stopped <node> "<why>"`. */
@@ -340,6 +344,8 @@ const ANSWER_HEADS = new Set([
     'you',
     // `workflow add` answers `workflow <kind>`.
     'workflow',
+    // `wave <hash>` answers what was found in a song, and a `bands` line for each piece of its drawing.
+    'wave', 'bands',
     // `song sound <hash>` answers what the song says of a sound kept beside the patch.
     'sound',
     // `render` answers with the render's number, `render cancel` with the one it stops.
@@ -408,6 +414,7 @@ export class CoreSession {
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
+        waved: new Set(), taken: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
@@ -820,9 +827,16 @@ export class CoreSession {
                 this.emit('missing', rest);
                 return;
             }
+            case 'waved':
+                return this.emit('waved', rest);
             case 'recorded': {
                 const [node, constant, seconds] = rest.split(' ');
                 if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0);
+                return;
+            }
+            case 'taken': {
+                const [node, number, constant, seconds] = rest.split(' ');
+                if (node && constant?.startsWith('blob:')) this.emit('taken', node, Number(number), constant, Number(seconds) || 0);
                 return;
             }
             case 'record': {

@@ -17,8 +17,8 @@ import { CoreValueHub } from '../coreValues';
 import { heldLoopers, loopersIn, readAllInsides, toggleLoopers, unreadInsides } from '../coreLoopers';
 import { attachLooperTakes, goesIntoLoop } from '../looperTakes';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
-import { docFromLines, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 // Two groups, one inside the other, each holding a looper.
@@ -39,21 +39,26 @@ let say: (ref: string, value: string) => void = () => {};
 const updateNodeData = vi.fn();
 const fire = vi.fn(async (ref: string, _value?: number) => ({ ok: !ref.startsWith('broken.'), lines: [], reasons: ref.startsWith('broken.') ? ['no such node'] : [] }));
 
+const request = vi.fn(async (_line: string) => ({ ok: true, lines: [], reasons: [] }));
+let emit: (event: string, ...said: unknown[]) => void = () => {};
+
 function attach(model: CoreModel) {
     values = new Map();
-    const listeners = new Set<(ref: string, value: string) => void>();
+    const listeners = new Map<string, Set<(...said: unknown[]) => void>>();
+    emit = (event, ...said) => { for (const listener of listeners.get(event) ?? []) listener(...said); };
     say = (ref, value) => {
         values.set(ref, value);
-        for (const listener of listeners) listener(ref, value);
+        emit('value', ref, value);
     };
     const session = {
         values,
         patch: model.patch,
         kinds: KINDS,
-        on: (event: string, listener: (ref: string, value: string) => void) => {
-            if (event === 'value') listeners.add(listener);
-            return () => listeners.delete(listener);
+        on: (event: string, listener: (...said: unknown[]) => void) => {
+            listeners.set(event, (listeners.get(event) ?? new Set()).add(listener));
+            return () => listeners.get(event)!.delete(listener);
         },
+        request,
         watch: async () => ({ ok: true, lines: [], reasons: [] }),
         unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
         fire,
@@ -87,6 +92,7 @@ afterEach(() => {
     cleanup();
     updateNodeData.mockReset();
     fire.mockClear();
+    request.mockClear();
     frames.length = 0;
     useCoreRuntime.setState({ hub: null, binding: null, status: 'idle' });
 });
@@ -211,7 +217,7 @@ describe('what is played while a looper records', () => {
             'node keys keys.in', 'node synth audio.poly', 'node room audio.reverb', 'node loop audio.looper', 'node drums audio.drums', 'node mic audio.in',
             'wire keys.notes -> synth.notes', 'wire synth.audio -> room.audio', 'node both audio.mix', 'wire room.audio -> both.a', 'wire mic.audio -> both.b', 'wire both.audio -> loop.audio',
         ]));
-        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!);
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async () => ({ ok: true, lines: [], undo: [], reasons: [] }));
         tell({ 'loop.kept': '0' });
         const heard = () => ['keys', 'synth', 'drums', 'mic'].filter((node) => goesIntoLoop(session, node));
         for (const [state, nodes] of [['0', []], ['1', ['synth', 'mic']], ['2', ['synth', 'mic']], ['3', []], ['4', ['synth', 'mic']], ['5', []]] as const) {
@@ -223,7 +229,7 @@ describe('what is played while a looper records', () => {
     it('is heard by a looper inside a group too', async () => {
         const session = attach(modelOf(['node synth audio.poly', 'node other audio.poly', 'node box group.1', 'wire synth.audio -> box.audio']));
         await readAllInsides(session as never);
-        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!);
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async () => ({ ok: true, lines: [], undo: [], reasons: [] }));
         tell({ 'box/deeper/deepest.kept': '0', 'box/deeper/deepest.state': '2' });
         expect(goesIntoLoop(session, 'synth')).toBe(true);
         expect(goesIntoLoop(session, 'other')).toBe(false);
@@ -231,11 +237,26 @@ describe('what is played while a looper records', () => {
 });
 
 describe('the takes of a looper in the history', () => {
-    const model = modelOf(['node loop audio.looper']);
     let takes: ReturnType<typeof attachLooperTakes> | null = null;
-    const follow = () => {
+    /** What the engine takes, from anyone. */
+    let op: (line: string) => void = () => {};
+    const edits: string[] = [];
+    const start = (model: CoreModel) => {
         const session = attach(model);
-        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!);
+        op = (line) => act(() => {
+            const parsed = parseOp(line)!;
+            applyOp(session.patch, parsed);
+            emit('op', parsed, line);
+        });
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async (build) => {
+            const lines = build(model, new Set()) ?? [];
+            edits.push(...lines);
+            lines.forEach(op);
+            return { ok: true, lines, undo: [], reasons: [] };
+        });
+    };
+    const follow = () => {
+        start(modelOf(['node loop audio.looper']));
         tell({ 'loop.state': '0', 'loop.kept': '0', 'loop.loop': '0', 'loop.position': '0', 'loop.level': '0' });
     };
     const steps = () => useHistoryStore.getState().entries.length;
@@ -246,6 +267,7 @@ describe('the takes of a looper in the history', () => {
     afterEach(() => {
         takes?.detach();
         takes = null;
+        edits.length = 0;
     });
 
     it('makes a step of each layer: undo takes it away, redo brings it back, and neither makes another', () => {
@@ -303,10 +325,64 @@ describe('the takes of a looper in the history', () => {
     });
 
     it('makes no step of the layers that were there before', () => {
-        const session = attach(model);
-        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!);
+        start(modelOf(['node loop audio.looper']));
         tell({ 'loop.state': '3', 'loop.kept': '3' });
         expect(steps()).toBe(0);
+    });
+
+    const file = (n: number) => `blob:${String(n).repeat(64)}:loop-${n}.wav`;
+    const taken = (n: number, constant = file(n)) => act(() => emit('taken', 'loop', n, constant, 2));
+
+    it('keeps each layer as a file its input names, with no step of its own, and lets go of it with the layer', () => {
+        follow();
+        tell({ 'loop.state': '3', 'loop.kept': '1' });
+        tell({ 'loop.position': '0.5' });
+        expect(request.mock.calls).toEqual([['take loop 1']]);
+        taken(1);
+        expect(edits.splice(0)).toEqual([`set loop.layer1 ${file(1)}`]);
+        expect(steps()).toBe(1);
+        // Undo takes the layer away, and its file with it; redo brings both back.
+        undo();
+        tell({ 'loop.kept': '0' });
+        expect(edits.splice(0)).toEqual(['unset loop.layer1']);
+        redo();
+        tell({ 'loop.kept': '1' });
+        expect(request.mock.calls).toEqual([['take loop 1'], ['take loop 1']]);
+        taken(1);
+        expect(edits.splice(0)).toEqual([`set loop.layer1 ${file(1)}`]);
+        expect(steps()).toBe(1);
+        // One that went before its file came is not named.
+        tell({ 'loop.kept': '0' });
+        edits.length = 0;
+        taken(1);
+        expect(edits).toEqual([]);
+    });
+
+    it('makes no step of a layer that comes from a file, and leaves the file named while it is read', () => {
+        start(modelOf([`node loop audio.looper layer1=${file(1)}`]));
+        tell({ 'loop.state': '5', 'loop.kept': '0' });
+        expect(edits).toEqual([]);
+        tell({ 'loop.kept': '1', 'loop.loop': '2' });
+        // One let go on it, another in its place, and the undo of it.
+        op(`set loop.layer2 ${file(2)}`);
+        tell({ 'loop.kept': '3' });
+        op(`set loop.layer2 ${file(3)}`);
+        tell({ 'loop.kept': '1' });
+        tell({ 'loop.kept': '3' });
+        op('unset loop.layer2');
+        tell({ 'loop.kept': '1' });
+        expect([edits, steps(), request.mock.calls.filter(([line]) => line.startsWith('take'))]).toEqual([[], 0, []]);
+        // What is taken away by hand is a step.
+        tell({ 'loop.kept': '0' });
+        expect([edits.splice(0), steps()]).toEqual([['unset loop.layer1'], 1]);
+    });
+
+    it('names no files in a group that is used twice: both would get them', async () => {
+        const session = attach(modelOf(['node a group.2', 'node b group.2', 'node loop audio.looper']));
+        await session.readInside('group.2');
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async () => ({ ok: true, lines: [], undo: [], reasons: [] }));
+        tell({ 'a/deepest.kept': '1', 'loop.kept': '1' });
+        expect(request.mock.calls).toEqual([['take loop 1']]);
     });
 });
 

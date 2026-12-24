@@ -6,7 +6,7 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import kinds from '../../../core/__tests__/fixtures/kinds.json';
+import kinds from '../../../core/__tests__/fixtures/kinds';
 import { FakeEngine } from '../../../core/__tests__/fakeEngine';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../../../core/coreGraph';
 import { trackPatchLines } from '../../../core/coreSong';

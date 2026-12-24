@@ -27,7 +27,7 @@ import {
     type PeerMessage,
 } from '../coreRemoteRelay';
 import { docFromLines, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const HASH = 'e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c';
 const STAMP = '1764753600000.0@anna';

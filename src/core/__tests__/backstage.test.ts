@@ -11,7 +11,7 @@ import { clickLines, idleTransportLines, instrumentLines, soundLines, takenOutLi
 import { handedOn } from '../keyboardInHand';
 import { deleteLines, emptyOverlay, projectGraph } from '../projection';
 import { applyOp, docFromLines, parseOp, type CoreDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 
@@ -246,6 +246,18 @@ describe('a second instrument the keys play', () => {
         const after = docFromLines(PLAYED);
         expect([...patch.nodes.keys()].sort()).toEqual([...after.nodes.keys()].sort());
         expect([...patch.wires].sort()).toEqual([...after.wires].sort());
+    });
+
+    it('is heard where the one it was taken from is, and turned by what turns that', () => {
+        const patch = track(docFromLines([...PLAYED.slice(0, 4), 'node filter audio.lowpass', 'node wave ctl.lfo', 'wire synth.audio -> filter.audio', 'wire filter.audio -> out.audio', 'wire wave.value -> synth.release']));
+        const own = { id: 'own', ref: 'own', name: 'Synth', voice: 'audio.poly attack=0.2' };
+        change(patch, trackPatchLines(song(own), patch, new Set(), undefined, KINDS).lines);
+        change(patch, instrumentLines(patch, docFromLines([]), [{ node: 'own', name: own.name, voice: own.voice, beside: 'synth' }], KINDS).filter((line) => !line.startsWith('layout ')));
+        expect(patch.nodes.get('synth-2')?.sets.get('attack')).toBe('0.2');
+        expect(patch.wires.get('synth-2.release')).toBe('wave.value');
+        const cables = [...cards(patch).connections.values()].map((wire) => `${wire.sourceNodeId} -> ${wire.targetNodeId}`);
+        expect(cables.filter((cable) => cable.endsWith('-> filter')).sort()).toEqual(['synth -> filter', 'synth-2 -> filter']);
+        expect(cables.filter((cable) => cable.endsWith('-> out'))).toEqual(['filter -> out']);
     });
 
     it('goes with the instrument whose card is taken off, and the keyboard goes on to the one that stays', () => {

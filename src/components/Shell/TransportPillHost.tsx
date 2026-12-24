@@ -31,6 +31,8 @@ import { useUiViewStore } from '../../store/uiViewStore';
 import { tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { loopFromSelection } from '../../song/editingActions';
+import { useInk } from '../../song/ink';
+import { closeLoop } from '../../song/loopInk';
 import { punchRecordState } from '../../song/recording';
 import { writeText } from '../../utils/writeText';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
@@ -244,14 +246,25 @@ export function TransportPillHost() {
     // A place typed here is put there by hand, so it is the song's: Stop returns to it.
     const position = (coreClock && songPosition ? { ...coreClock.position, onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
     const looped = arrangement?.locations?.some((location) => location.kind === 'loop' && location.endTick !== undefined);
-    // There is something to go round.
-    const loops = looped || arrangement?.tracks.some((track) => track.clips.length > 0);
+    // There is something to go round: in the song, or played just now.
+    const played = useInk((state) => state.phrases.some((phrase) => !phrase.kept && !phrase.wiped && !phrase.looped));
+    const loops = looped || played || arrangement?.tracks.some((track) => track.clips.length > 0);
+    // The beat ends where the finger goes down, not where it comes up again.
+    const pressedAt = useRef(-Infinity);
+    const toggleLoop = () => {
+        const now = performance.now();
+        const at = now - pressedAt.current < 500 ? pressedAt.current : now;
+        if (closeLoop(at)) return;
+        if (looped) useArrangementStore.getState().setLoopEnabled(!loopEnabled);
+        else loopFromSelection(at);
+    };
 
     return (
         <div
             className="oj-transport-host"
             ref={attach}
             data-transport-fault={faultReason ? 'true' : undefined}
+            onPointerDownCapture={(event) => { pressedAt.current = event.timeStamp; }}
             onClick={releaseChromeFocus}
         >
             <TransportPill
@@ -271,7 +284,7 @@ export function TransportPillHost() {
                 position={position}
                 positionRef={positionRef}
                 tempo={tempo && { ...tempo, openRef: openTempo }}
-                loop={loops ? { on: loopEnabled, onToggle: () => { if (looped) useArrangementStore.getState().setLoopEnabled(!loopEnabled); else loopFromSelection(); } } : undefined}
+                loop={loops ? { on: loopEnabled, onToggle: toggleLoop } : undefined}
                 metronome={
                     arrangement
                         ? {

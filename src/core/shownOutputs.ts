@@ -1,5 +1,6 @@
 /** Which outputs of a kind its card lists as sockets, and when. */
 
+import { fromCards } from './cards';
 import { isMappedOutput } from '../midi/controls';
 import { ROW_OUTPUTS } from './keysModes';
 import { MORPH_OUTPUTS } from './liveFaces';
@@ -13,6 +14,7 @@ import { PADS } from './drumPads';
  * its card stays as short as it was until a row is wired.
  */
 export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
+    ...fromCards((card) => card.outputsWhenWired),
     'keys.in': ROW_OUTPUTS,
     // They play what the keys play until they have drums of their own.
     'midi.in': [PADS],

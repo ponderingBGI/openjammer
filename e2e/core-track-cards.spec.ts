@@ -235,6 +235,62 @@ test('the parts of a MIDI file come with their instruments, are heard, and go an
     await expect.poll(async () => Number(await tempo())).toBeCloseTo(90, 1);
 });
 
+test('let go below them all a clip gets a track of its own, heard as before, and Alt leaves it there too', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await bootCore(page, { project: 'example' });
+    await dropSounds(page, ['Drums.wav']);
+    await expect(card(page, 'Drums')).toBeVisible();
+    await expect(lanes(page)).toHaveCount(2);
+    await keyboardOn(page);
+    await page.keyboard.press('z', { delay: 300 });
+    await page.keyboard.press('Enter');
+    const clips = page.locator('.arrangement-clip');
+    await expect(clips).toHaveCount(2);
+    // Behind an effect, as the one it comes from.
+    const cable = (lines: string[]) => page.evaluate((lines) => (window as unknown as Core).__ojCore.session.edit(lines), lines);
+    expect(await cable(['node dark audio.lowpass'])).toMatchObject({ ok: true });
+    const synth = (await cabled(page)).find((line) => line.endsWith('-> mix.a') || line.endsWith('-> out.audio'))!;
+    const [from, to] = synth.split(' -> ');
+    expect(await cable([`unwire ${to}`, `wire ${from} -> dark.audio`, `wire dark.audio -> ${to}`])).toMatchObject({ ok: true });
+    const before = await cabledAtRest(page);
+
+    const pull = async (clip: Locator, copy: boolean) => {
+        const box = (await clip.boundingBox())!;
+        const below = (await page.locator('.arrangement-lanes').boundingBox())!;
+        if (copy) await page.keyboard.down('Alt');
+        // Under its gain line.
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height, { steps: 4 });
+        await page.mouse.move(box.x + box.width / 2, below.y + below.height + 30, { steps: 6 });
+        await expect(page.locator('.arrangement-lane-to-be')).toHaveCount(1);
+        await page.mouse.up();
+        if (copy) await page.keyboard.up('Alt');
+        await expect(page.locator('.arrangement-lane-to-be')).toHaveCount(0);
+    };
+    const song = () => page.evaluate(() => (window as unknown as { __openjammerE2E: { snapshot(): { tracks: Array<{ name: string; color?: string; clips: unknown[] }> } } }).__openjammerE2E.snapshot().tracks.map(({ name, color, clips }) => ({ name, color, clips: clips.length })));
+
+    await pull(clips.nth(1), false);
+    await expect(lanes(page)).toHaveCount(3);
+    expect((await song()).map(({ name, clips }) => [name, clips])).toContainEqual(['Drums', 0]);
+    expect((await song()).at(-1)).toMatchObject({ name: 'Drums', clips: 1 });
+    await expect(card(page, 'Drums')).toHaveCount(1);
+    await page.keyboard.press('Control+z');
+    await expect(lanes(page)).toHaveCount(2);
+    expect(await cabledAtRest(page)).toEqual(before);
+
+    await pull(clips.nth(0), true);
+    await expect(lanes(page)).toHaveCount(3);
+    await expect(page.locator('.arrangement-clip.is-selected')).toHaveCount(1);
+    const colours = (await song()).map(({ color }) => color);
+    expect(new Set(colours).size).toBe(3);
+    const after = await cabledAtRest(page);
+    const mixed = after.find((line) => line.endsWith('-> dark.audio'))!.split('.')[0];
+    expect(after.filter((line) => line.includes(`-> ${mixed}.`))).toHaveLength(2);
+    await page.keyboard.press('Space');
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+});
+
 test('a card and its lane wear one colour, and choosing one shows the other', async ({ page }) => {
     await bootCore(page, { project: 'example' });
     await dropMidi(page);

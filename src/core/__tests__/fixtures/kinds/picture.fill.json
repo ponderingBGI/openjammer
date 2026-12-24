@@ -1,0 +1,70 @@
+{
+  "id": "picture.fill",
+  "dir": "core/kinds/picture.fill",
+  "in": [
+    {
+      "name": "colour",
+      "flow": "value",
+      "type": "colour",
+      "default": [
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "to",
+      "flow": "value",
+      "type": "colour",
+      "default": [
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "width",
+      "flow": "value",
+      "type": "number",
+      "default": 64,
+      "min": 1,
+      "max": 4096,
+      "unit": "px",
+      "step": 1
+    },
+    {
+      "name": "height",
+      "flow": "value",
+      "type": "number",
+      "default": 64,
+      "min": 1,
+      "max": 4096,
+      "unit": "px",
+      "step": 1
+    },
+    {
+      "name": "blend",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "picture",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ],
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "pictures"
+}

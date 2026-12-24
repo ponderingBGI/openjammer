@@ -1,0 +1,134 @@
+{
+  "id": "instrument.pipe-organ",
+  "dir": "core/kinds/instrument.pipe-organ",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note",
+      "inside": [
+        "player.notes"
+      ]
+    },
+    {
+      "name": "pedal",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "inside": [
+        "player.pedal"
+      ]
+    },
+    {
+      "name": "bend",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -1,
+      "max": 1,
+      "inside": [
+        "player.bend"
+      ]
+    },
+    {
+      "name": "transpose",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -48,
+      "max": 48,
+      "unit": "semitones",
+      "inside": [
+        "player.transpose"
+      ]
+    },
+    {
+      "name": "touch",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "inside": [
+        "player.touch"
+      ]
+    },
+    {
+      "name": "tone",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -1,
+      "max": 1,
+      "inside": [
+        "player.tone"
+      ]
+    },
+    {
+      "name": "attack",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 10,
+      "unit": "s",
+      "inside": [
+        "player.attack"
+      ]
+    },
+    {
+      "name": "release",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0.05,
+      "max": 20,
+      "unit": "x",
+      "inside": [
+        "player.release"
+      ]
+    },
+    {
+      "name": "room",
+      "flow": "value",
+      "type": "number",
+      "default": 0.25,
+      "min": 0,
+      "max": 1,
+      "inside": [
+        "space.mix"
+      ]
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 4,
+      "unit": "x",
+      "inside": [
+        "player.level"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "inside": [
+        "space.audio"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "patch": true,
+  "shipped": true,
+  "addon": "instruments"
+}

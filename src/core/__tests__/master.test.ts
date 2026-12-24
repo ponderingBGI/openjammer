@@ -10,7 +10,7 @@ import { closedLines } from '../passes';
 import { joinLines, playsAtOnce } from '../playsAtOnce';
 import { deleteLines } from '../projection';
 import { docFromLines, emptyDoc, type CoreDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const kinds = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
 const START = docFromLines(['node keys keys.in', 'node voice audio.voice', 'node out audio.out', 'wire keys.notes -> voice.notes', 'wire voice.audio -> out.audio']);

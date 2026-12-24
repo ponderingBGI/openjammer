@@ -8,7 +8,7 @@ import { patchAfter } from '../joins';
 import { docFromLines, emptyDoc, type CoreDoc, type Kind } from '../protocol';
 import { canSend, sendLines, sendsOf } from '../sends';
 import { goesTo, groupLines } from '../trackGroups';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const kinds = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
 const free = (base: string, patch: CoreDoc) => {
