@@ -79,6 +79,8 @@ export const MUSIC_LINES = [
     'automate <node>.<input> off',
     'set <track>.gain <dB>',
     'set <track>.pan <-1 to 1>',
+    'set <track>.mute <0 or 1>',
+    'set <track>.solo <0 or 1>',
     'click on',
     'click off',
     'keys on [<keyboard>]',
@@ -122,6 +124,7 @@ export type MusicOp =
     | { op: 'keys'; on: boolean; node?: string }
     | { op: 'automate'; node: string; port: string; steps: boolean; points: Placed[] }
     | { op: 'level'; track: string; port: 'gain' | 'pan'; value: number }
+    | { op: 'heard'; track: string; port: 'mute' | 'solo'; on: boolean }
     | { op: 'share'; name: string; kind?: string; sets: [input: string, value: string][]; of: { track: string; amount: number }[] }
     | { op: 'del'; track: string }
     | { op: 'name'; track: string; name: string }
@@ -152,6 +155,11 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             const [, track, port] = LEVEL.exec(id!)!;
             const [said, more] = withoutRemark(line).trim().split(/\s+/).slice(2);
             const value = word === 'unset' ? 0 : Number(said ?? NaN);
+            if (port === 'mute' || port === 'solo') {
+                if (more !== undefined || (value !== 0 && value !== 1)) return { refused: `line ${i + 1}, ${line.trim()}: it is 1 or 0: set beat.${port} 1` };
+                ops.push({ op: 'heard', track: track!, port, on: value === 1 });
+                continue;
+            }
             if (more !== undefined || !Number.isFinite(value)) return { refused: `line ${i + 1}, ${line.trim()}: it is one number, ${port === 'gain' ? 'in dB: set beat.gain -6' : '-1 left to 1 right: set beat.pan -0.3'}` };
             ops.push({ op: 'level', track: track!, port: port as 'gain' | 'pan', value });
         } else if (word === 'name') {
@@ -183,12 +191,12 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
         return points.length && gone.has(node!) ? [{ op: 'automate', node: node!, port: port!, steps: false, points: [] }] : [];
     });
     // What moves over time needs its track, which may be made further down.
-    const turn = ({ op }: MusicOp) => (op === 'automate' || op === 'level' ? 2 : op === 'share' ? 1 : 0);
+    const turn = ({ op }: MusicOp) => (op === 'automate' || op === 'level' || op === 'heard' ? 2 : op === 'share' ? 1 : 0);
     return { ops: [...ops.sort((a, b) => turn(a) - turn(b)), ...still, ...names], rest: rest.join('\n') };
 }
 
-/** A track's own loudness or side. */
-const LEVEL = /^([^\s.]+)\.(gain|pan)$/;
+/** A track's own loudness or side, and whether it is heard. */
+const LEVEL = /^([^\s.]+)\.(gain|pan|mute|solo)$/;
 
 const SEMITONES: Record<string, number> = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
 
@@ -649,6 +657,12 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 put(port === 'gain' ? { kind: 'setTrackGain', trackId: nameOf(track), gainDb: value } : { kind: 'setTrackPan', trackId: nameOf(track), pan: value });
                 break;
             }
+            case 'heard': {
+                const track = find(op.track);
+                if (!track) return lacks(op.track);
+                put(op.port === 'mute' ? { kind: 'setTrackMute', trackId: nameOf(track), mute: op.on } : { kind: 'setTrackSolo', trackId: nameOf(track), solo: op.on });
+                break;
+            }
             case 'chosen': {
                 let { chosen } = players;
                 if (op.bars) {
@@ -869,7 +883,9 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
             lines.push(`${amounts ? `share ${name} <- ${amounts}` : `# ${name} is an effect the tracks share, and nothing goes there yet`}${there.map(({ node, by, from }) => (by ? ` # ${by} turns ${from}, at ${node}.amount` : '')).join('')}`);
             continue;
         }
-        lines.push(`track ${id} -> ${track.ref}${track.name && track.name.toLowerCase() !== id.toLowerCase() ? ` # ${track.name}` : ''}${track.mute ? ' # muted' : ''}`);
+        lines.push(`track ${id} -> ${track.ref}${track.name && track.name.toLowerCase() !== id.toLowerCase() ? ` # ${track.name}` : ''}`);
+        if (track.mute) lines.push(`set ${id}.mute 1`);
+        if (track.solo) lines.push(`set ${id}.solo 1`);
         if (track.gainDb) lines.push(`set ${id}.gain ${short(track.gainDb)}`);
         if (track.pan) lines.push(`set ${id}.pan ${short(track.pan)}`);
         const drums = DRUM_KINDS.has(kindOf(track.ref) ?? '');

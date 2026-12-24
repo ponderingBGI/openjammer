@@ -262,6 +262,10 @@ describe('music lines', () => {
         expect(song.tracks[0]).toMatchObject({ gainDb: -6, pan: -0.35 });
         expect(print(song)).toEqual(['tempo 120', 'track beat -> drums', 'set beat.gain -6', 'set beat.pan -0.35']);
         expect(write('unset beat.gain', song).song.tracks[0]!.gainDb).toBeUndefined();
+        const { song: quiet } = write('set beat.mute 1\nset beat.solo 1', song);
+        expect(print(quiet)).toEqual(['tempo 120', 'track beat -> drums', 'set beat.mute 1', 'set beat.solo 1', 'set beat.gain -6', 'set beat.pan -0.35']);
+        expect(print(write('set beat.mute 0\nunset beat.solo', quiet).song)).toEqual(print(song));
+        expect(plan('set beat.mute off', song)).toEqual({ refused: expect.stringContaining('it is 1 or 0') });
         expect(plan('set beat.gain 20', song)).toEqual({ refused: expect.stringContaining('-60 to 12 dB') });
         expect(plan('set beat.pan left', song)).toEqual({ refused: expect.stringContaining('it is one number') });
         const moved = write('automate beat.gain 1=-60 3=0', song).song;
