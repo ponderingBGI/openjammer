@@ -113,7 +113,10 @@ fn a_list_that_is_cut_off_ends_without_a_word() {
     let mut said = String::new();
     let mut err = child.stderr.take().unwrap();
     err.read_to_string(&mut said).unwrap();
-    assert_eq!((child.wait().unwrap().code(), said.as_str()), (Some(141), ""));
+    assert_eq!(
+        (child.wait().unwrap().code(), said.as_str()),
+        (Some(141), "")
+    );
 }
 
 #[test]
