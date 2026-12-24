@@ -76,6 +76,11 @@ to the other. Sliding the fader ends the listening, so that on stage a turned di
 dial; the plus at an end goes there and listens again. A dial that joined is still the hand's: it goes
 where it is put, and the end the fader is nearer to gives way. Its cable is pulled out like any other.
 
+**A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
+any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
+song ([timeline.md](timeline.md#automation-on-the-core)). One hook says where a dial stands and who
+turns it (`useDialled.ts`): a cable, the song, or the hand.
+
 **A control is what it is.** What is on or off is a switch, what chooses shows its choices, what counts
 goes by ones, and only an amount between two ends is a dial ([node-standards.md](node-standards.md)).
 A switch that was flipped leaves the computer's keys to the instrument.

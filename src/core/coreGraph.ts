@@ -32,6 +32,7 @@ import { useAudioStore } from '../store/audioStore';
 import { useArrangementStore } from '../store/arrangementStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
+import { dialTurned } from '../song/turns';
 import { cardsAt, placeInSight, placesOnCanvas } from '../utils/canvasInSight';
 import { roomOnCable } from '../utils/roomOnCable';
 import { stepBackFor, stepBackForCards } from '../utils/stepBack';
@@ -1356,6 +1357,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 schedule();
             }
             if (!asked.lines.length) return;
+            // One that joins a fader goes there, and is not the song's to keep.
+            if (!ear) dialTurned(nodeId, fields, store.getState().nodes.get(nodeId)?.data ?? {});
             const sets = showSets(key, asked.lines, local);
             const swap = asked.lines.some((line) => line.startsWith('kind '));
             // Made again when its turn comes, against the patch without what this

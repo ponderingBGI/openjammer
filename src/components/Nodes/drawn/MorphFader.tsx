@@ -45,7 +45,7 @@ const yOf = (high: number) => HEIGHT - EDGE - high * (HEIGHT - 2 * EDGE);
 export function MorphFader({ node }: { node: GraphNode }) {
     const data = node.data as Record<string, unknown>;
     const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
-    const at = useDialled(node.id, from.at, Number(data.at ?? 0));
+    const at = useDialled(node.id, 'at', from.at, Number(data.at ?? 0));
     const now = Number(useCoreValue(`${node.id}.now`) ?? at.value);
     const socket = useSocket('at');
     const lines = useJoined(node);

@@ -4,12 +4,11 @@
  * down throws away, left makes it still.
  */
 
-import { IconAutomation, IconBin, IconDuplicate, IconMute, IconRecord, IconSpeaker } from '@openjammer/oj-ui';
+import { IconAutomation, IconBin, IconClose, IconDuplicate, IconMute, IconRecord, IconSpeaker, IconSteps } from '@openjammer/oj-ui';
 import { doubleTracks } from '../../core/coreSong';
 import { songId } from '../../core/coreSongNotes';
 import { inWebCore } from '../../core/coreSwitch';
 import { HINTS } from '../../hints';
-import { outputStageRefs } from '../../song/automation';
 import { chosenTracks, deleteSelection } from '../../song/editingActions';
 import { trackRecordKind } from '../../song/recording';
 import { trackIsBound } from '../../song/trackBinding';
@@ -18,6 +17,7 @@ import { keysOf } from '../../store/keybindingsStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import type { RingTool } from '../Ring/ToolRing';
 import { wouldBe } from '../Ring/wouldBe';
+import { showLine } from './automationLine';
 
 /** Show the line a track's level follows, a new one when it has none, or put it away again. */
 export function toggleAutomation(trackId: string): void {
@@ -28,9 +28,7 @@ export function toggleAutomation(trackId: string): void {
     if (track.automation?.some((lane) => lane.id === view.automationLaneByTrack[trackId])) return view.showAutomationLane(trackId, null);
     const existing = track.automation?.[0]?.id;
     if (existing) return view.showAutomationLane(trackId, existing);
-    const laneId = store.mintId('lane');
-    store.apply({ kind: 'addAutomationLane', trackId, index: 0, lane: { id: laneId, ref: outputStageRefs(track).gain, param: 0, points: [] } });
-    view.showAutomationLane(trackId, laneId);
+    showLine(track, undefined);
 }
 
 export function laneTools(): RingTool[] {
@@ -55,4 +53,19 @@ export function laneTools(): RingTool[] {
         bound && only && { id: 'automation', way: 315, icon: <IconAutomation />, hint: HINTS.laneAutomation, run: () => toggleAutomation(ids[0]!) },
     ];
     return tools.flatMap((tool) => (tool ? { ...tool, show: () => wouldBe(tool.id, lanes()) } : []));
+}
+
+/** What a hand can do to the line below a track, in the same ways: down throws it away, left makes it still. */
+export function lineTools(laneId: string): RingTool[] {
+    const { arrangement, apply } = useArrangementStore.getState();
+    const track = arrangement?.tracks.find((item) => item.automation?.some((lane) => lane.id === laneId));
+    const lane = track?.automation?.find((item) => item.id === laneId);
+    if (!track || !lane) return [];
+    const [off, smooth] = [lane.state === 'Off', lane.interp === 'Linear'];
+    return [
+        { id: 'interp', way: 90, icon: smooth ? <IconSteps /> : <IconAutomation />, hint: smooth ? HINTS.lineSteps : HINTS.lineSmooth, run: () => apply({ kind: 'setAutomationLaneInterp', laneId, interp: smooth ? 'Discrete' : 'Linear' }) },
+        { id: 'remove', way: 180, icon: <IconBin />, hint: HINTS.cardRemove, run: () => apply({ kind: 'removeAutomationLane', laneId }) },
+        { id: 'mute', way: 270, icon: off ? <IconSpeaker /> : <IconMute />, hint: off ? HINTS.lineOn : HINTS.lineOff, run: () => apply({ kind: 'setAutomationLaneState', laneId, state: off ? 'Play' : 'Off' }) },
+        { id: 'automation', way: 315, icon: <IconClose />, hint: HINTS.linePutAway, run: () => useTrackLaneViewStore.getState().showAutomationLane(track.id ?? track.ref, null) },
+    ];
 }

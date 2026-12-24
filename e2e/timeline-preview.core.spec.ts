@@ -58,12 +58,11 @@ test.describe('Timeline live preview on the core', () => {
         await expect(page.locator('.arrangement-track')).toHaveCount(3);
         await expect(page.locator('.arrangement-clip')).toHaveCount(3);
 
-        // A Linear ramp on a new automation lane, of a track that has none yet: it is the song's, in the engine.
+        // A ramp on a new automation lane, of a track that has none yet: it is the song's, in the engine.
         const bare = (await snapshot(page) as Arrangement).tracks.find((track) => !(track.automation ?? []).length)!;
         await laneTool(page, laneHead(page, bare.name), 'Automation');
         const automation = page.locator('.arrangement-automation__field').first();
         await expect(automation).toBeVisible();
-        await page.getByRole('tab', { name: 'Linear' }).first().click();
         const pointsBefore = await automation.locator('.arrangement-automation__point').count();
         await automation.dblclick({ position: { x: 24, y: 72 } });
         await automation.dblclick({ position: { x: 160, y: 20 } });
@@ -149,7 +148,7 @@ test.describe('Timeline live preview on the core', () => {
         await expect(field).toBeVisible();
         const points = field.locator('.arrangement-automation__point');
         await expect(points.first()).toBeVisible();
-        await expect(field.locator('.arrangement-automation__curve path')).toHaveAttribute('d', /^M /);
+        await expect(field.locator('.arrangement-automation__curve path').first()).toHaveAttribute('d', /^M /);
         // It is heard: the lift moves the cutoff of a filter on the chords' own strip.
         await expect(page.locator('.arrangement-automation__status')).toHaveCount(0);
         await expect.poll(async () => (await askEngine(page, 'song')).some((l) => / automation\b.*target="\S+-filter\.cutoff"/.test(l)), { timeout: 10_000 }).toBe(true);
