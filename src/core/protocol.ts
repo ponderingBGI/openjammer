@@ -417,6 +417,24 @@ export function printConst(value: CoreConst): string {
     }
 }
 
+/** Whether two constants are the same, however their numbers are written. */
+export function sameConst(a: string | undefined, b: string | undefined): boolean {
+    if (a === b) return true;
+    if (a === undefined || b === undefined) return false;
+    let x: CoreConst;
+    let y: CoreConst;
+    try {
+        x = parseConst(a);
+        y = parseConst(b);
+    } catch {
+        return false;
+    }
+    if (x.type === 'number' && y.type === 'number') return Math.fround(x.value) === Math.fround(y.value);
+    if (x.type === 'colour' && y.type === 'colour') return x.value.every((c, i) => Math.fround(c) === Math.fround(y.value[i]!));
+    if (x.type === 'text' && y.type === 'text') return x.value === y.value;
+    return false;
+}
+
 /** Parse one op. Empty lines and comments give `null`; anything else that is not an op throws. */
 export function parseOp(line: string): CoreOp | null {
     const hash = line.trimStart().startsWith('#');

@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { changedSince, noteTaken, type GuardModel } from '../coreUndoGuard';
+import { changedSince, expects, noteTaken, type GuardModel } from '../coreUndoGuard';
 import { docFromLines, type CoreDoc } from '../protocol';
 
 /** A document whose nodes count how often all of them are gone through. */
@@ -43,6 +43,21 @@ function model(patch: CoreDoc, song?: CoreDoc): GuardModel {
 }
 
 describe('noting what an edit leaves', () => {
+    it('says whether a step still expects what an input held', () => {
+        const patch = docFromLines(['node synth plugin state=blob:one']);
+        const value = new Map<string, string>();
+        noteTaken(model(patch), value, 'set synth.state blob:one', []);
+        const whole = new Map<string, string>();
+        noteTaken(model(patch), whole, 'node synth plugin state=blob:one', []);
+        for (const noted of [value, whole]) {
+            expect(expects(noted, 'set synth.state blob:three', 'blob:one')).toBe(true);
+            expect(expects(noted, 'set synth.state blob:three', 'blob:two')).toBe(false);
+            expect(expects(noted, 'set synth.state blob:three', undefined)).toBe(false);
+            // It says nothing of another node.
+            expect(expects(noted, 'set drums.state blob:three', 'blob:two')).toBe(true);
+        }
+    });
+
     it('noting each of many song nodes does not go through the whole song for each', () => {
         const count = 200;
         const lines: string[] = [];

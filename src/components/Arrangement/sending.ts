@@ -8,6 +8,7 @@
 import { create } from 'zustand';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { songId } from '../../core/coreSongNotes';
+import { isKeptFree } from '../../core/keptFree';
 import { canSend, sendLines, useSends } from '../../core/sends';
 import { dbFromGain, gainFromDb, TRACK_GAIN_MIN_DB } from '../../song/automation';
 import { chosenTracks } from '../../song/editingActions';
@@ -106,7 +107,7 @@ async function ask(): Promise<void> {
         wanted = null;
         await binding.applyEdit((model, claimed) => sendLines(model, track, to, amount, (base, patch) => {
             let id = base;
-            for (let n = 2; patch.nodes.has(id) || claimed.has(id); n++) id = `${base}-${n}`;
+            for (let n = 2; patch.nodes.has(id) || claimed.has(id) || isKeptFree(id); n++) id = `${base}-${n}`;
             return id;
         }, stays), 'Send', { inGesture: true });
     }

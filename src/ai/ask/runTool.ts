@@ -265,7 +265,9 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
     const { renamed } = planned;
     const names = renamed.size ? ` Names that were taken: ${[...renamed].map(([asked, given]) => `${asked} -> ${given}`).join(', ')}.` : '';
     const chopped = cut?.cut.map((id) => sayPieces(binding, id)).join('') ?? '';
-    return { ok: true, text: `Done.${names}${chopped}${unheard(binding, planned)}${await unseen(binding, planned.touched, planned.groups)}`, touched: planned.touched, changed: true, renamed };
+    // The dry voice beside its echo: an agent that means both has to say so.
+    const through = planned.gaveWay.map(({ from, to }) => ` ${from} no longer goes straight to ${to}, only through what you put there. To hear it as it is too: wire ${from} -> ${to}.`).join('');
+    return { ok: true, text: `Done.${names}${through}${chopped}${unheard(binding, planned)}${await unseen(binding, planned.touched, planned.groups)}`, touched: planned.touched, changed: true, renamed };
 }
 
 /** What an agent is told of how things are: the patch, and the music on the timeline in the lines that write it. */

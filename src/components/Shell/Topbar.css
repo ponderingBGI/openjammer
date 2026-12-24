@@ -18,7 +18,8 @@
     gap: var(--space-md);
     padding: 0 var(--space-md);
     background: linear-gradient(to bottom, color-mix(in srgb, var(--bg-canvas) 88%, transparent), transparent);
-    z-index: var(--z-panel);
+    /* Its menus open over the line of steps. */
+    z-index: calc(var(--z-panel) + 2);
     font-family: var(--font-sans);
     pointer-events: none;
 }

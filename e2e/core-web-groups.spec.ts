@@ -154,14 +154,15 @@ test('Ctrl+G makes the chosen cards one, and Ctrl+Shift+G its cards again', asyn
     await expect(node(page, 'group')).toHaveCount(0);
     for (const id of WOBBLE) await expect(node(page, id)).toBeVisible();
     // What comes is in the hand, by undo and redo too: the same keys go on with it.
+    // It is another group than the one before, which can still come back.
     await page.keyboard.press('Control+g');
-    await expect(node(page, 'group')).toBeVisible();
+    await expect(node(page, 'group2')).toBeVisible();
     await page.keyboard.press('Control+z');
     await expect(node(page, 'osc')).toBeVisible();
     await page.keyboard.press('Control+Shift+z');
-    await expect(node(page, 'group')).toBeVisible();
+    await expect(node(page, 'group2')).toBeVisible();
     await page.keyboard.press('Control+Shift+g');
-    await expect(node(page, 'group')).toHaveCount(0);
+    await expect(node(page, 'group2')).toHaveCount(0);
     await page.keyboard.press('Delete');
     for (const id of ['osc', 'lp']) await expect(node(page, id)).toHaveCount(0);
     await page.keyboard.press('Control+z');

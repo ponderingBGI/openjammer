@@ -494,6 +494,21 @@ describe('the commands that fit', () => {
         expect(places()).toEqual(before);
     });
 
+    it('repeat a song with its odd bar, its tempos and what it moves', () => {
+        registerAll(songCommands());
+        const { getState } = useArrangementStore;
+        const bar = SONG.ppq! * 4;
+        const track = { ...SONG.tracks[0]!, clips: [{ ...SONG.tracks[0]!.clips[0]!, startTick: 0, lengthTick: bar }, { ...SONG.tracks[0]!.clips[0]!, id: 'odd', startTick: bar, lengthTick: bar / 2 }] };
+        getState().setArrangement({ ...structuredClone(SONG), tracks: [track], meters: [{ tick: 0, beats: 4, unit: 4 }, { tick: bar, beats: 2, unit: 4 }], tempos: [{ tick: 0, bpm: 120 }, { tick: bar, bpm: 90 }] });
+        commandNamed('repeat', buildPaletteCtx())!.run(buildPaletteCtx());
+        const now = getState().arrangement!;
+        expect(now.tracks[0]!.clips.map(({ startTick }) => startTick / bar)).toEqual([0, 1, 1.5, 2.5]);
+        expect(now.meters!.map(({ tick, beats }) => [tick / bar, beats])).toEqual([[0, 4], [1, 2], [1.5, 4], [2.5, 2]]);
+        expect(now.tempos!.filter(({ tick }) => tick === bar * 1.5).at(-1)).toMatchObject({ bpm: 120 });
+        useHistoryStore.getState().undo();
+        expect(getState().arrangement!.meters).toHaveLength(2);
+    });
+
     it('mean the whole song where nothing is chosen, and the clip one is inside of', () => {
         registerAll(songCommands());
         const song = structuredClone(SONG);

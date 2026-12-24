@@ -2,8 +2,11 @@ import { act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closePatch, showPatch } from '../../core/__tests__/corePatch';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { useGraphStore } from '../../store/graphStore';
 import { emptySong } from '../emptySong';
+import { useInk } from '../ink';
 import { recordNow } from '../recordNow';
+import { Take } from '../soundInk';
 
 describe('recordNow', () => {
     const record = vi.fn(async () => undefined);
@@ -59,6 +62,30 @@ describe('recordNow', () => {
             expect(taken()).toEqual([['kit'], ['piano', 'kit']]);
             recordNow();
             expect(taken()[0]).toEqual(['piano', 'kit']);
+        });
+
+        it('takes the microphone where nothing is played by hand, with no empty track beside it', () => {
+            act(() => showPatch(['node mic audio.in', 'node other audio.in', 'node out audio.out']));
+            recordNow();
+            expect(taken()).toEqual([['mic'], ['mic']]);
+        });
+
+        it('takes a microphone that was chosen or sung into last with what the hands play, and else leaves it out', () => {
+            act(() => showPatch([...PATCH, 'node mic audio.in', 'wire keys.notes -> piano.notes']));
+            recordNow();
+            expect(taken()).toEqual([['piano'], ['piano']]);
+            useGraphStore.setState({ selectedNodeIds: new Set(['mic']) });
+            recordNow();
+            expect(taken()).toEqual([['piano', 'mic'], ['piano', 'mic']]);
+            useGraphStore.setState({ selectedNodeIds: new Set() });
+            recordNow();
+            expect(taken()[0]).toEqual(['piano']);
+            useInk.getState().sound('mic', new Take(48_000, 1, 0, 0), 0, { tick: 0, rolling: false, ticksPerMs: 2 });
+            recordNow();
+            expect(taken()[0]).toEqual(['piano', 'mic']);
+            useInk.getState().clear();
+            recordNow('mic');
+            expect(taken()[0]).toEqual(['mic']);
         });
 
         it('leaves alone what a hand armed, whatever is played', () => {

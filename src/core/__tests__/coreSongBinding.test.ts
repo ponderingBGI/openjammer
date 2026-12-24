@@ -18,7 +18,7 @@ import { trackParamsRevision } from '../../song/automation';
 import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { backstage } from '../backstage';
 import { toggleCoreTransport } from '../coreTransport';
-import { attachCoreSong, songBeingRead, songFromArrangement } from '../coreSong';
+import { attachCoreSong, songFromArrangement } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
 import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitOps, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds';
@@ -459,24 +459,6 @@ describe('the arrangement following a core session', () => {
         session.patchOp('wire bass_1.notes -> three.notes');
         await flush();
         expect(useArrangementStore.getState().arrangement?.tracks.map((t) => [t.id, t.ref])).toEqual([['bass_1~2', 'three']]);
-    });
-
-    it('says the song read on open is a read, and a song started by hand is not', async () => {
-        const seen: boolean[] = [];
-        const stop = useArrangementStore.subscribe((state, before) => {
-            if (!before.arrangement && state.arrangement) seen.push(songBeingRead());
-        });
-        const session = new HeldSession();
-        attach(session);
-        session.giveSong(SONG);
-        await flush();
-        expect(useArrangementStore.getState().arrangement).not.toBeNull();
-        useArrangementStore.getState().setArrangement(null);
-        // A starter: a song made here, where there was none.
-        useArrangementStore.getState().setArrangement(normalizeArrangement({ name: 'New', tempoBpm: 120, ppq: 960, graph: { nodes: [], connections: [] }, tracks: [{ id: 'n', ref: 'n', clips: [] }] }));
-        stop();
-        expect(seen).toEqual([true, false]);
-        expect(songBeingRead()).toBe(false);
     });
 
     describe('what is written before the song is read', () => {

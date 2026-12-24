@@ -11,7 +11,7 @@
  * - events the engine says to every client at any time: `op`, `layout`,
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi here|opened|closed`, `heard`, `missing`, `recorded` (a
- *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`,
+ *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`, `step`, `named`,
  *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library), `waved` (a song was looked at),
  *   `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
@@ -156,11 +156,13 @@ export interface CoreSessionEvents {
     /** No {@link CoreSession.edit} is under way any more. */
     settled: () => void;
     /** An op on the song beside the patch, from anyone (ourselves included). */
-    song: (op: CoreOp, line: string) => void;
+    song: (op: CoreOp, line: string, echo: boolean) => void;
     /** The song file was changed by something else and taken over (`song reloaded`): read it again. */
     songReloaded: () => void;
     /** The song was read ({@link CoreSession.loadSong}). */
     songRead: () => void;
+    /** The client that wrote the project's steps down is gone (`steps free`): `steps pen` asks to do it from now on. */
+    stepsFree: () => void;
     value: (ref: string, value: string) => void;
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
@@ -213,6 +215,14 @@ export interface CoreSessionEvents {
     editor: (node: string, open: boolean) => void;
     /** A person changed a plugin in its editor: the op that undoes the whole gesture. */
     edited: (node: string, undo: string) => void;
+    /**
+     * The next `count` `edited` lines of this node are one step of the person here, whose window it was done in:
+     * `more` of the step before, when that is the newest. `owes`: the state it left is named soon ({@link CoreSessionEvents.named}).
+     * `bare`: the inputs the patch gave nothing before.
+     */
+    step: (node: string, count: number, how: { more: boolean; owes: boolean; bare: string[] }) => void;
+    /** The state of a node's plugin was named in the patch by itself, or did not have to be. */
+    named: (node: string) => void;
     /**
      * A plugin kind's ports changed (`exposed`, `hidden`, `learned`). The
      * kinds are read again by the session itself, so faces get the new port.
@@ -378,6 +388,8 @@ const OPEN = 1;
 /** Answer lines: what belongs to the request being answered, never an event. */
 const ANSWER_HEADS = new Set([
     'addon', 'always',
+    // `steps` answers a `steps-line` for each, where the next ones begin, and whether this client writes them down.
+    'steps-line', 'steps-next', 'steps-pen',
     'undo', 'undos', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob',
     // `audio` answers a second line for the sound input; `plugins`, `params` and `learn` their own.
     'input', 'plugin', 'latency', 'param', 'learning', 'scanning',
@@ -457,11 +469,11 @@ export class CoreSession {
     private closedByUs = false;
     private everLive = false;
     private readonly listeners: Listeners = {
-        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
+        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), stepsFree: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), next: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
-        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
+        note: new Set(), editor: new Set(), edited: new Set(), step: new Set(), named: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
         waved: new Set(), taken: new Set(),
         scanned: new Set(), soundsRead: new Set(), sounded: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), insideRead: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
@@ -776,7 +788,7 @@ export class CoreSession {
                 const op = safeOp(rest);
                 if (!op) return;
                 applyOp(this.song, op);
-                this.emit('song', op, rest);
+                this.emit('song', op, rest, this.isEcho(`song ${rest}`));
                 return;
             }
             case 'value': {
@@ -789,6 +801,9 @@ export class CoreSession {
             case 'stamped':
                 this.attachToSync(said);
                 this.emit('stamped', rest);
+                return;
+            case 'steps':
+                if (rest === 'free') this.emit('stepsFree');
                 return;
             case 'failed':
                 this.emit('failed', rest);
@@ -923,6 +938,15 @@ export class CoreSession {
                 if (node) this.emit('editor', node, state === 'open');
                 return;
             }
+            case 'step': {
+                const [node, count, ...how] = rest.split(' ');
+                const bare = how.find((word) => word.startsWith('bare='))?.slice(5).split(',') ?? [];
+                if (node && Number(count) > 0) this.emit('step', node, Number(count), { more: how.includes('more'), owes: how.includes('owes'), bare });
+                return;
+            }
+            case 'named':
+                if (rest) this.emit('named', rest);
+                return;
             case 'edited': {
                 const gap = rest.indexOf(' ');
                 if (gap > 0) this.emit('edited', rest.slice(0, gap), rest.slice(gap + 1));
@@ -1255,14 +1279,16 @@ export class CoreSession {
                 end = from;
             }
         });
-        void answer.then(() => {
-            for (const line of asked) {
-                const left = (this.editing.get(line) ?? 1) - 1;
-                if (left > 0) this.editing.set(line, left);
-                else this.editing.delete(line);
-            }
-        });
+        void answer.then(() => this.answered(asked));
         return answer;
+    }
+
+    private answered(asked: readonly string[]): void {
+        for (const line of asked) {
+            const left = (this.editing.get(line) ?? 1) - 1;
+            if (left > 0) this.editing.set(line, left);
+            else this.editing.delete(line);
+        }
     }
 
     /**
@@ -1280,12 +1306,15 @@ export class CoreSession {
         if (!ops.length) return { ok: true, undo: [], reasons: [] };
         if (ops.some((op) => !isOpLine(op))) return { ok: false, undo: [], reasons: [`not an op: ${ops.find((op) => !isOpLine(op))}`] };
         const undoOf = (answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => `song ${l.rest}`);
+        const asked = ops.map((op) => `song ${op.trim()}`);
+        for (const line of asked) this.editing.set(line, (this.editing.get(line) ?? 0) + 1);
         const answer = await this.ask(songOpsRequest(ops), (heard) => {
             if (!heard.ok || !taken) return;
             const undo = undoOf(heard);
             const each = undo.length === ops.length;
             ops.forEach((op, at) => taken(`song ${op}`, each ? [undo[ops.length - 1 - at]!] : []));
         });
+        this.answered(asked);
         if (answer.gone && !answer.unsent) return { ok: false, undo: [], reasons: ['the connection to the engine went away while the song ops were being asked for'], gone: true, unknown: true, took: [] };
         if (!answer.ok) return { ok: false, undo: [], reasons: answer.reasons.length ? answer.reasons : ['the engine refused the song ops'], gone: answer.gone };
         return { ok: true, undo: undoOf(answer), reasons: [] };

@@ -138,6 +138,13 @@ pub trait MainSide {
     fn values(&self) -> Vec<(u32, f64, bool)> {
         Vec::new()
     }
+
+    /// A parameter was moved in the plugin, to `value`: the value it had when
+    /// the values were last looked at, or it was last moved, where the backend
+    /// knows it.
+    fn moved(&self, _id: u32, _value: f64) -> Option<f64> {
+        None
+    }
 }
 
 /// The main side of a backend that has nothing for the main thread to do.

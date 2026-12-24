@@ -13,6 +13,9 @@ import { attachSoundInk, SongClock } from '../coreSoundInk';
 import { timebase } from '../../song/time';
 import { docFromLines } from '../protocol';
 
+const inPage = vi.hoisted(() => vi.fn(() => false));
+vi.mock('../coreSwitch', async (actual) => ({ ...(await actual<typeof import('../coreSwitch')>()), inWebCore: inPage }));
+
 const RATE = 48000;
 /** The engine is this far ahead of the ear, and the voice this late on its way in. */
 const AHEAD = 1920;
@@ -55,6 +58,9 @@ beforeEach(() => {
 afterEach(() => {
     detach();
     setSongTransportDriver(null);
+    useArrangementStore.setState({ isRecording: false, punchEnabled: false, armedTrackIds: [], recordStartTick: null });
+    useGraphStore.setState({ connections: new Map() });
+    inPage.mockReturnValue(false);
     useCoreLive.setState({ input: null });
 });
 const seconds = (take: { seconds: number } | undefined) => Math.round((take?.seconds ?? 0) * 10) / 10;
@@ -143,6 +149,47 @@ describe('what a microphone hears', () => {
         const phrases = useInk.getState().phrases.filter(({ wiped }) => !wiped);
         expect(phrases.map(({ along, startTick }) => [along, startTick])).toEqual([[false, 0], [true, 0]]);
         expect(useInk.getState().phrases).toHaveLength(3);
+    });
+
+    it('puts a voice that comes in before the first beat where it was sung, with what came before in its lead', async () => {
+        // It breathes in 0.2 s before the song begins at two seconds, and says so 50 ms after.
+        const begins = 2 * RATE;
+        useArrangementStore.setState({ isRecording: true });
+        const { session, done } = engine(sing(6, [(begins + LATE) / RATE - 0.2, 5]), [[0, line('counting', 0, 0)], [begins + 2400, line('playing', 0, begins)]]);
+        detach = attachSoundInk(session, 0);
+        await done();
+        const [phrase, ...more] = useInk.getState().phrases.filter(({ wiped }) => !wiped);
+        expect(more).toEqual([]);
+        expect(phrase).toMatchObject({ along: true, startTick: 0 });
+        const { at, lead } = phrase!.take!;
+        expect(Math.abs(at + lead - (begins + LATE))).toBeLessThan(3);
+    });
+
+    it('is cut where a punched take begins and ends', async () => {
+        const song = useArrangementStore.getState().arrangement!;
+        useArrangementStore.getState().setArrangement({ ...song, locations: [{ id: 'p', name: 'Punch', kind: 'punch', startTick: 3 * 960, endTick: 6 * 960 }] });
+        useArrangementStore.setState({ isRecording: true, punchEnabled: true });
+        const { session, done } = engine(sing(7, [0.6, 6]), [[0, line('playing', 0, 0)]]);
+        detach = attachSoundInk(session, 0);
+        await done();
+        const { phrases } = useInk.getState();
+        expect(phrases.map(({ startTick }) => startTick)).toEqual([expect.any(Number), 3 * 960, 6 * 960]);
+        expect(phrases[1]!.take!.seconds).toBeCloseTo(1.5, 3);
+    });
+
+    it('is a whole take in a page, from the first beat to the stop, however quiet it is', async () => {
+        inPage.mockReturnValue(true);
+        const from = Math.round(2 * RATE + AHEAD + 0.01 * RATE);
+        useGraphStore.setState({ connections: new Map([['w', { id: 'w', sourceNodeId: 'mic', sourcePortId: 'audio', targetNodeId: 'out', targetPortId: 'audio', type: 'audio', track: 'voice' }]]) as never });
+        useArrangementStore.setState({ isRecording: true, armedTrackIds: ['voice'], recordStartTick: 0 });
+        const { session, done } = engine(sing(7, [4, 4.03]), [[0, line('counting', 0, 0)], [2 * RATE + 2400, line('playing', 0, 2 * RATE)], [6 * RATE, line('stopped', 0, 6 * RATE)]]);
+        detach = attachSoundInk(session, 0);
+        await done();
+        const [phrase, ...more] = useInk.getState().phrases;
+        expect(more).toEqual([]);
+        expect(phrase).toMatchObject({ along: true, startTick: 0, take: { over: true } });
+        expect(Math.abs(phrase!.take!.at + phrase!.take!.lead - from)).toBeLessThan(3);
+        expect(phrase!.take!.seconds).toBeCloseTo(4, 0);
     });
 
     it('begins again with each pass of a loop, without a gap', async () => {

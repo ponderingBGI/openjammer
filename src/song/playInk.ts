@@ -7,6 +7,9 @@
  * Only while the timeline is open. What nobody sees is not put into the song:
  * on a stage, with the canvas alone, a loop stays as it is under any solo,
  * until L says that it belongs there (`loopInk.ts`).
+ * A take of a microphone in a page is ink too, for its engine writes no files:
+ * what was sung while the track was recorded is kept as the take ends, in sight
+ * or not.
  * And not what a looper recorded, which is heard from there: a press still
  * puts it into the song.
  */
@@ -14,6 +17,7 @@
 import { songOpening, useArrangementStore, type BeatGoingOn } from '../store/arrangementStore';
 import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { beginSong, laneOf, type OpenLane } from './beginSong';
+import { inWebCore } from '../core/coreSwitch';
 import { songsComing } from '../core/songsAlong';
 import { EARLY_MS, keepPhrase, phraseLies, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
 import { ticksPerMsAt } from './tempoMap';
@@ -144,8 +148,26 @@ export function followSong(): () => void {
     };
     // What a microphone still hears is kept once it is over, which a loop's end makes it.
     const isOver = ({ take }: Phrase) => !take || take.over;
+    /** The take a page records: since when, into which tracks, and between which ticks when it is punched in. */
+    let recorded = { since: Infinity, into: [] as string[], from: 0, to: Infinity };
+    /** What the ear has not ended yet as its take does: kept once it is over, a moment later. */
+    const ringing = new Set<number>();
+    const endTake = () => {
+        for (const phrase of useInk.getState().phrases) {
+            const on = laneOf(phrase.on);
+            if (!phrase.take || !phrase.along || phrase.kept || phrase.startedAt < recorded.since || typeof on !== 'string' || !recorded.into.includes(on)) continue;
+            if (phrase.startTick < recorded.from || phrase.startTick >= recorded.to) continue;
+            if (phrase.take.over) void keepPhrase(phrase, on, { choose: false });
+            else ringing.add(phrase.id);
+        }
+    };
     const offs = [
         useArrangementStore.subscribe((state, before) => {
+            if (inWebCore() && state.isRecording !== before.isRecording) {
+                const punch = state.punchEnabled ? state.arrangement?.locations?.find(({ kind }) => kind === 'punch') : undefined;
+                if (state.isRecording) recorded = { since: performance.now(), into: state.armedTrackIds, from: punch?.startTick ?? 0, to: punch?.endTick ?? Infinity };
+                else endTake();
+            }
             if (state.transportPending !== before.transportPending && !state.isRecording) {
                 if (state.transportPending === 'play') asked.at = performance.now();
                 else if (before.transportPending === 'play' && state.isPlaying) begun(state.playheadTick, state.playOriginTick);
@@ -172,6 +194,7 @@ export function followSong(): () => void {
         }),
         useInk.subscribe(({ phrases }, before) => {
             const { isPlaying, isRecording, transportMotion, currentTick } = useArrangementStore.getState();
+            if (ringing.size && phrases !== before.phrases) for (const phrase of phrases) if (phrase.take?.over && ringing.delete(phrase.id)) void keepPhrase(phrase, laneOf(phrase.on), { choose: false });
             if (phrases === before.phrases || !isPlaying || isRecording || transportMotion !== 1) return;
             // Told that it is over, and not that keeping it failed, which would be tried for ever.
             const ended = phrases.filter((phrase) => phrase.take?.over && !phrase.kept && !phrase.keeping && before.phrases.some((was) => was !== phrase && was.id === phrase.id && !was.keeping));

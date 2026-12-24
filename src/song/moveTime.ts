@@ -7,6 +7,7 @@
  */
 
 import { evaluateAutomation } from './automation';
+import { isKeptFree } from '../core/keptFree';
 import { partOf } from './rounds';
 import { sectionSpans } from './sections';
 import { freshClipIds, markShift, type Piece } from './shiftTime';
@@ -129,7 +130,7 @@ function locationsIn(arr: Arrangement, locations: readonly Location[], pieces: r
         const { id, kind, startTick, endTick } = was;
         if ((kind !== 'section' && kind !== 'mark') || startTick < piece.from || startTick >= piece.to) continue;
         let copy = `${id}.copy`;
-        for (let n = 2; ids.has(copy); n++) copy = `${id}.copy#${n}`;
+        for (let n = 2; ids.has(copy) || isKeptFree(copy); n++) copy = `${id}.copy#${n}`;
         ids.add(copy);
         const shift = piece.at - piece.from;
         all.push({ was, now: { ...was, id: copy, startTick: startTick + shift, ...(endTick !== undefined && { endTick: Math.min(endTick, piece.to) + shift }) } });

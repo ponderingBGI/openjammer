@@ -11,7 +11,7 @@ import { wordsForKind } from '../../core/kindWords';
 import { goesOnAWire } from '../../core/kindActions';
 import { isInstrument } from '../../core/keyboardInHand';
 import { playInstrument } from '../../core/names';
-import { CORE_KIND_KEY } from '../../core/nodeKeys';
+import { AUDIO_IN_KIND, CORE_KIND_KEY } from '../../core/nodeKeys';
 import { kindLabel } from '../../core/projection';
 import { recordedOf } from '../../core/recorded';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -76,7 +76,7 @@ const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute'
     Open: { said: 'open|show|go to|look at|find|zoom to|zoom in on', run: (node) => { graph().selectNodes([node.id]); goInside(node); } },
     // Before Record: "start looper" plays the loop where there is one.
     Play: { said: 'play|start|resume', run: pressed('Play'), can: can('Play') },
-    // Chosen, an instrument has the keyboard: what is played now is what is recorded.
+    // Chosen, it has the keyboard: what is played now is what is recorded. A microphone is sung into.
     Record: {
         said: 'record on|record into|record with|record|overdub on|overdub|start',
         run: (node) => {
@@ -84,7 +84,7 @@ const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute'
             graph().selectNodes([node.id]);
             recordNow(node.id);
         },
-        can: (node) => can('Record')(node) || (!useArrangementStore.getState().isRecording && isInstrument(useCoreRuntime.getState().binding?.session.kinds.get(kindOf(node)))),
+        can: (node) => can('Record')(node) || (!useArrangementStore.getState().isRecording && (kindOf(node) === AUDIO_IN_KIND || isInstrument(useCoreRuntime.getState().binding?.session.kinds.get(kindOf(node))))),
     },
     Stop: { said: 'stop recording on|stop|end', run: pressed('Stop'), can: can('Stop') },
     Clear: { said: 'clear|empty|wipe', run: pressed('Clear'), can: can('Clear') },

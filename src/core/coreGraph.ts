@@ -57,6 +57,7 @@ import { fetchPlugin, knownFor, morePluginActions, offeredPlugins, useMorePlugin
 import { bringOwn, ownPluginActions, ownPlugins, pluginFiles, type PluginFile } from './ownPlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachPluginSounds } from './pluginSounds';
+import { attachPluginEdits } from './pluginEdits';
 import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
@@ -81,6 +82,7 @@ import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachAutoGain } from './autoGain';
 import { attachSongsAlong } from './songsAlong';
+import { attachSteps } from '../steps/keeper';
 import { attachDecks } from './decksRun';
 import { attachKeyboardInHand, handedOn, isInstrument } from './keyboardInHand';
 import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
@@ -128,7 +130,7 @@ import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, holdOf, leftToDo, patchAfter, swingsOn, tidyLines, withJoints } from './joins';
 import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
-import { changedSince, describeThing, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
+import { changedSince, describeThing, expects, keepOnly, noteAfter, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel, type Held } from './coreUndoGuard';
 import {
     dropLeadLines,
     freeGroupKind,
@@ -231,6 +233,8 @@ interface Item {
     takenCount?: number;
     /** A refusal is said to who asked, and not shown to the person (`applyEdit`). */
     quiet?: boolean;
+    /** Asked for as it was built: nothing is tidied. */
+    exact?: boolean;
     /** Why `build` made nothing because the level it was asked at is gone: the edit is refused with it, not an empty success. */
     nowhere?: () => string | undefined;
 }
@@ -252,6 +256,16 @@ export interface CoreNotice {
     level: 'refused' | 'conflict' | 'failed' | 'problem' | 'print' | 'stopped' | 'note';
     text: string;
     node?: string;
+}
+
+/** A step a person made in a plugin's own window. */
+export interface PluginStep {
+    lines: string[];
+    undo: string[];
+    /** The inputs the patch gave nothing before: taking the step back gives them what the plugin had, and no step before it stops at that. */
+    bare: string[];
+    /** The state it left the plugin in is not in the patch yet. */
+    owes: boolean;
 }
 
 export interface CoreGraphBinding {
@@ -287,8 +301,22 @@ export interface CoreGraphBinding {
      * or with none part of the steps before it, which do not stop at it.
      */
     changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string): void;
+    /** What a person did in a plugin's own window, as a step: part of `onto` while that is the newest. */
+    recordPluginStep(step: PluginStep, onto?: HistoryEntry): HistoryEntry;
+    /**
+     * The engine put what a plugin holds into the patch (`line`): no step
+     * stops at that, and `step`, the plugin's last, can be done again once it
+     * was taken back. `was`, where it is known, is what the patch named
+     * before: a step that expects something else met another client's change,
+     * and still stops at that.
+     */
+    pluginStateNamed(line: string, was: { value: string | undefined } | undefined, step?: HistoryEntry): void;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
+    /** Whether an edit waits for its answer, or a gesture is under way. */
+    busy(): boolean;
+    /** A step of undo from when the project was last open, whose lines are `lines`: its undo stops, as any, where somebody changed what it left (`after`; the project's own steps lead to `now`). */
+    expectAgain(entry: HistoryEntry, lines: readonly string[], after: Held, now: Held): void;
     /**
      * Set one input to a constant as written (`blob:<hash>:kick.wav`), or with
      * `null` return it to the kind's default (`unset`), as one step of undo.
@@ -361,12 +389,13 @@ export interface CoreGraphBinding {
      * is an unrecorded edit the app makes by itself (the keyboard's cable
      * following the hand): the steps before it are undone as if it were theirs.
      * A refusal of a `quiet` one is the caller's to say: an agent tries again.
+     * An `exact` one is asked for as `build` writes it, with nothing tidied: it makes the patch what it once was.
      * One `inGesture` is part of what the hand does now (`beginGesture`), and one step of undo with it.
      */
     applyEdit(
         build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
         label: string,
-        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void; aside?: boolean; quiet?: boolean; inGesture?: boolean },
+        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void; aside?: boolean; quiet?: boolean; inGesture?: boolean; exact?: boolean },
     ): Promise<CoreEditResult & { lines: string[]; noted?: Map<string, string> }>;
     /**
      * Call the node `nodeId` (a store id) by `name`, or by none what it is
@@ -763,6 +792,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }),
         attachCorePlugins(session),
         attachPluginSounds(session),
+        attachPluginEdits(session, {
+            recordPluginStep: (...step) => binding.recordPluginStep(...step),
+            pluginStateNamed: (...named) => binding.pluginStateNamed(...named),
+        }),
         attachCoreWritten(session),
         attachCoreTransport(session),
         ...(inDesktopCore() ? [attachSetList(session)] : []),
@@ -861,11 +894,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** What a step expects of the patch without the song's own nodes, from the moment the song first came between (`underSong.ts`). */
     const beforeSong = new WeakMap<Map<string, string>, Map<string, string>>();
     /** A line the app asked for by itself, answered: no step of undo stops at it. */
-    const passOver = (line: string, undo: readonly string[], ofSong = false) => {
-        const { entries } = useHistoryStore.getState();
+    const passOver = (line: string, undo: readonly string[], ofSong = false, entries: readonly HistoryEntry[] = useHistoryStore.getState().entries, meets: (noted: ReadonlyMap<string, string>) => boolean = () => true) => {
         const steps = new Set(entries.flatMap((entry) => coreVerbs([...entry.verbs, ...entry.inverse])).map((verb) => expected.get(verb)));
         for (const noted of steps) {
-            if (!noted) continue;
+            if (!noted || !meets(noted)) continue;
             const before = beforeSong.get(noted);
             if (ofSong && !before) beforeSong.set(noted, new Map(noted));
             else if (!ofSong && before) notePassed(guardModel(), before, line, undo);
@@ -882,6 +914,24 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const noted = (item.noted ??= new Map(item.record && item.batch ? item.batch.noted : item.prior?.noted ?? []));
         noteTaken(guardModel(), noted, line, undo);
         if (unsettled(noted)) waitingToSettle.add(noted);
+    };
+
+    /** What is known of the steps made in plugins' own windows. */
+    const pluginSteps = new WeakMap<HistoryEntry, { bare: Set<string>; owes: boolean }>();
+    const linesOf = (verbs: readonly EditVerb[] = []): string[] => coreVerbs(verbs).flatMap((verb) => verb.lines);
+    /**
+     * The steps that meet the input `line` sets as it is now: back to the last
+     * one that gives it another value when it is taken back, and on to the
+     * first that does when it is done again. Those beyond find what they left.
+     */
+    const stepsOn = (line: string): HistoryEntry[] => {
+        const { entries, cursor } = useHistoryStore.getState();
+        const [, input] = line.split(' ', 2);
+        const upTo = (steps: HistoryEntry[], side: 'verbs' | 'inverse') => {
+            const at = steps.findIndex((entry) => linesOf(entry[side]).some((other) => other.split(' ', 2)[1] === input));
+            return at < 0 ? steps : steps.slice(0, at + 1);
+        };
+        return [...upTo(entries.slice(0, cursor).reverse(), 'inverse'), ...upTo(entries.slice(cursor), 'verbs')];
     };
 
     const recordEntry = (doLines: string[], undoLines: string[], label: string, noted?: Map<string, string>) => {
@@ -919,7 +969,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 let asked: string[] = [];
                 const result = await session.inTurn(async (): Promise<CoreEditResult> => {
                     if (detached) return { ok: true, undo: [], reasons: [] };
-                    asked = item.each || item.history ? item.build() : tidied(item.build());
+                    asked = item.each || item.history || item.exact ? item.build() : tidied(item.build());
                     item.lines = asked;
                     if (item.each) return editEach(item, asked, item.each);
                     if (asked.length) return session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together, ahead: linesAhead(asked) });
@@ -1214,6 +1264,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const { entry, move } = step;
         if (result.ok) {
             expect(move === 'undo' ? entry.verbs : entry.inverse, noted ?? new Map());
+            const plugin = move === 'undo' && pluginSteps.get(entry);
+            if (plugin) {
+                const { entries, cursor } = useHistoryStore.getState();
+                const at = entries.indexOf(entry);
+                for (const line of linesOf(entry.inverse)) if (plugin.bare.has(line.split(' ', 2)[1]!)) passOver(line, [], false, entries.slice(0, Math.max(at, 0)));
+                // Nobody has what it left: done again it would be half of it.
+                if (plugin.owes && at >= 0 && cursor === at) useHistoryStore.setState({ entries: entries.slice(0, at) });
+            }
             if (step.done) {
                 // Taken back for good: it is no step to redo.
                 const history = useHistoryStore.getState();
@@ -1833,6 +1891,22 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (label) recordEntry([...lines], [...undo], label);
             else for (const line of lines) passOver(line, undo);
         },
+        recordPluginStep({ lines, undo, bare, owes }, onto) {
+            const into = onto && useHistoryStore.getState().takeOut(onto) ? onto : undefined;
+            const had = into && pluginSteps.get(into);
+            recordEntry(lastPerInput([...linesOf(into?.verbs), ...lines]), lastPerInput([...undo, ...linesOf(into?.inverse)]), 'Change the plugin');
+            const { entries, cursor } = useHistoryStore.getState();
+            const entry = entries[cursor - 1]!;
+            // What the step it goes into gave first is not bare for being given again.
+            const given = new Set(linesOf(into?.inverse).map((line) => line.split(' ', 2)[1]!));
+            pluginSteps.set(entry, { bare: new Set([...(had?.bare ?? []), ...bare.filter((ref) => !given.has(ref))]), owes: owes || !!had?.owes });
+            return entry;
+        },
+        pluginStateNamed(line, was, step) {
+            passOver(line, [], false, stepsOn(line), (noted) => !was || expects(noted, line, was.value));
+            const plugin = step && pluginSteps.get(step);
+            if (plugin) plugin.owes = false;
+        },
         async insertKind(kind, wire, position, sets = new Map(), called = kind) {
             // A wire at the level it is on: `g/lp.audio` is the wire into lp.audio inside g.
             const lead = parseLeadConnection(wire);
@@ -1883,6 +1957,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             await this.idle();
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
+        expectAgain(entry, lines, after, now) {
+            expect(entry.inverse, noteAfter(guardModel(), touchedBy(lines), after, now));
+        },
+        busy: () => running || queue.length > 0 || batch !== null,
         idle() {
             return new Promise((resolve) => {
                 idleWaiters.push(resolve);
@@ -2043,7 +2121,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                             return [];
                         }
                         const lines = build(level.model, reservedOf(levelOf(level))) ?? [];
-                        return lines.length ? scopedLines(level.kind, keepPlaces(level, lines)) : [];
+                        return lines.length ? scopedLines(level.kind, options?.exact ? lines : keepPlaces(level, lines)) : [];
                     },
                     record: options?.record !== false && !options?.aside,
                     aside: options?.aside,
@@ -2054,6 +2132,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     noting: options?.record === false,
                     landed: options?.landed,
                     quiet: options?.quiet,
+                    exact: options?.exact,
                     nowhere: () => nowhere,
                     answered: (result, lines, noted) => resolve({ ...result, lines, ...(options?.record === false && noted ? { noted } : {}) }),
                 });
@@ -2113,7 +2192,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
     };
     useCoreRuntime.setState({ binding, hub, status: session.status, detail: undefined });
-    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding), attachSongsAlong(session, hub));
+    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding), attachSongsAlong(session, hub), attachSteps(binding));
     return binding;
 }
 

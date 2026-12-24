@@ -283,6 +283,28 @@ export function noteHolds(model: GuardModel, things: Iterable<string>): Map<stri
     return noted;
 }
 
+/** The documents a moment of the project holds. */
+export type Held = Pick<GuardModel, 'patch' | 'layout' | 'insides'> & { song: CoreDoc };
+
+/**
+ * What each thing held `after` a step of before the project was opened. Where
+ * that is what the project's steps lead to `now`, it is noted as the engine
+ * holds it, however its numbers are written there. The inside of a kind that
+ * is not read yet is noted as the steps have it, and read before the undo is
+ * checked. Nothing is noted of the ports of a kind.
+ */
+export function noteAfter(model: GuardModel, things: Iterable<string>, after: Held, now: Held): Map<string, string> {
+    const noted = new Map<string, string>();
+    const [was, is] = [after, now].map((held) => ({ ...model, ...held }));
+    for (const thing of things) {
+        const [scope, doc] = thing.split(SEP);
+        if (doc === 'kind') continue;
+        const then = holds(was!, thing);
+        noted.set(thing, then === holds(is!, thing) && !(scope && !model.insides.has(scope)) ? holds(model, thing) : then);
+    }
+    return noted;
+}
+
 /**
  * One line of this page's taken by the engine, noted into what its step
  * expects, the moment the answer is heard (the patch then holds that line,
@@ -368,6 +390,19 @@ export function notePassed(model: GuardModel, noted: Map<string, string>, line: 
     const expected = new Set(noted.keys());
     noteTaken(model, noted, line, undo);
     for (const thing of noted.keys()) if (!expected.has(thing)) noted.delete(thing);
+}
+
+/** Whether a step expects the input `line` sets to hold `was`, as the patch writes it. */
+export function expects(noted: ReadonlyMap<string, string>, line: string, was: string | undefined): boolean {
+    const input = line.split(' ', 2)[1]!;
+    const held = was === undefined ? undefined : heldIn(input.slice(nodeOf(input).length + 1), was);
+    for (const [thing, then] of noted) {
+        const [scope, doc, what, name] = thing.split(SEP) as [string, string, string, string?];
+        if (scope || doc !== 'patch') continue;
+        if (what === 'set' && name === input && (then.slice(then.indexOf('|') + 1) || undefined) !== held) return false;
+        if (what === 'node' && name === nodeOf(input) && readParts(then).get(`s:${input}`) !== held) return false;
+    }
+    return true;
 }
 
 /** Whether anything noted waits for the kinds or an inside to be read. */
