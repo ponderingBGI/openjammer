@@ -3,11 +3,11 @@
  * is opened again: after a reload, another project, or the app closed. The
  * phrase each lane shows is kept in this browser, one entry per project, a
  * moment after the hands rest and as the page goes.
- *
- * Notes only: what a microphone heard is too large for that place.
+ * What a microphone heard goes elsewhere, being large (`soundLeft.ts`).
  */
 
 import { PHRASE_GAP_MS, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
+import { followSounds } from './soundLeft';
 
 const KEY_PREFIX = 'openjammer:ink:';
 /** Hands rest for this long, and it is written. */
@@ -41,7 +41,7 @@ function write(key: string): void {
         if (left.length) localStorage.setItem(KEY_PREFIX + key, JSON.stringify(left));
         else localStorage.removeItem(KEY_PREFIX + key);
     } catch {
-        // No room, or no storage for this page: it is gone with the page, as a sound is.
+        // No room, or no storage for this page: it is gone with the page.
     }
 }
 
@@ -65,6 +65,7 @@ export function followLeft(key: string): () => void {
             return { ...phrase, startedAt: now - ticks / phrase.ticksPerMs - PHRASE_GAP_MS };
         }));
     }
+    const sounds = followSounds(key);
     let waits: ReturnType<typeof setTimeout> | undefined;
     // A second tab on the project, where nothing is played, leaves the first one's alone.
     const settle = () => {
@@ -72,6 +73,7 @@ export function followLeft(key: string): () => void {
         clearTimeout(waits);
         waits = undefined;
         write(key);
+        sounds.settle();
     };
     const unfollow = useInk.subscribe((state, before) => {
         if (state.phrases === before.phrases && state.looked === before.looked) return;
@@ -83,5 +85,6 @@ export function followLeft(key: string): () => void {
         unfollow();
         window.removeEventListener('pagehide', settle);
         settle();
+        sounds.leave();
     };
 }
