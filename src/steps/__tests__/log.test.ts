@@ -80,6 +80,10 @@ describe('the pen after the way to the engine was cut', () => {
         one.back();
         one.file.push(...writeNotes([{ ...step(2), says: 'theirs' } as Note], 2));
         expect(await one.log.take()).toBe('new');
+        // Nothing of before is written after steps this page has not read.
+        one.log.add(step(2));
+        await one.log.written();
+        expect(one.file).toHaveLength(2);
         await one.log.read();
         one.log.add(step(3));
         await one.log.written();

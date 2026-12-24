@@ -48,7 +48,7 @@
     background: var(--bg-node);
     color: var(--text-primary);
     cursor: pointer;
-    transition: opacity var(--motion-fast), translate var(--motion-spring), background var(--motion-fast);
+    transition: opacity var(--motion-fast), translate var(--motion-unfold), background var(--motion-fast);
 }
 .oj-steps__step:hover { translate: 0 -2px; background: var(--bg-tertiary); }
 .oj-steps__step:focus-visible { outline: none; box-shadow: var(--focus-ring); }
@@ -184,7 +184,7 @@
     border-radius: 4px;
     background: var(--bg-node);
     color: var(--text-muted);
-    transition: background var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast), transform var(--motion-spring);
+    transition: background var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast), transform var(--motion-unfold);
 }
 .oj-moment__card span {
     max-width: calc(100% - 6px);

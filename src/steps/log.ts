@@ -43,8 +43,9 @@ export class StepLog {
         const lines = await this.lines();
         if (!Array.isArray(lines)) return lines;
         const { notes, next } = readNotes(lines);
-        // With nothing of its own on the way, it goes on where the file ends.
-        this.next = this.waiting.length ? Math.max(this.next, next) : next;
+        // What the steps are now is what the file says: a line on its way was about the ones before.
+        this.waiting.length = 0;
+        this.next = next;
         this.unsure = false;
         return notes;
     }
@@ -82,8 +83,8 @@ export class StepLog {
             if (lines === 'gone') return 'kept';
             kept = lines === null || this.wentOn(lines);
         }
-        this.unsure = false;
-        if (!kept) this.waiting.length = 0;
+        // Another one's steps are read before anything is written after them.
+        this.unsure = !kept;
         void this.write();
         return !this.pen ? 'no' : kept ? 'kept' : 'new';
     }

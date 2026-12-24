@@ -195,6 +195,9 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         await edit('group group.1 box lp verb');
         await until('the inside', () => page.insides.has('group.1'));
         await edit('inside group.1 set lp.cutoff 77');
+        await keeper().idle();
+        // Also the first change in there, right after it was read.
+        expect(lastOf((one) => !one.quiet).lines).toEqual(['inside group.1 set lp.cutoff 77']);
         await exact();
         const made = lastOf((one) => one.lines.some((line) => line.startsWith('node box ')));
         const { steps } = keeper().recipe;
@@ -307,6 +310,28 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         other.close();
     }, 60_000);
 
+    it('keeps apart what somebody else changed a moment before, and leaves it when the step after it is taken out', async () => {
+        const other = new CoreSession({ ...page.door(), socket: (at) => new NodeSocket(at), reconnect: false });
+        await other.connect();
+        await edit('node low audio.lowpass cutoff=610');
+        await keeper().idle();
+        const [was, asked] = [says().length, other.edit(['set osc.freq 612'])];
+        await until('the other change', () => value('osc.freq') === '612');
+        await edit('set low.cutoff 620', 'set out.volume 0.5');
+        await asked;
+        await keeper().idle();
+        expect(says()).toHaveLength(was + 2);
+        const mine = lastOf((step) => !step.quiet);
+        expect(mine.lines).toEqual(['set out.volume 0.5', 'set low.cutoff 620']);
+        // Two values of one step, changed at once: neither takes the other back.
+        expect(await Promise.all([keeper().edit(mine, 0, 'set out.volume 0.6'), keeper().edit(mine, 1, 'set low.cutoff 621')])).toEqual([true, true]);
+        expect([value('low.cutoff'), value('out.volume')]).toEqual(['621', '0.6']);
+        expect(await keeper().turn(mine, false)).toBe(true);
+        expect([value('osc.freq'), value('low.cutoff')]).toEqual(['612', '610']);
+        await exact();
+        other.close();
+    }, 40_000);
+
     it('gives a new card no name of one that was deleted or undone, so that both can be there', async () => {
         const add = async () => {
             const id = (await binding.addKind('audio.chorus'))!;
@@ -335,7 +360,7 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         }
         const [one, two] = places as [number, number, number];
         const step = keeper().recipe.step(one)!;
-        expect(await Promise.all([keeper().go(two), keeper().go(one), keeper().edit(step, ['set osc.freq 601']), keeper().edit(step, ['set osc.freq 701'])])).toEqual([true, true, true, true]);
+        expect(await Promise.all([keeper().go(two), keeper().go(one), keeper().edit(step, 0, 'set osc.freq 601'), keeper().edit(step, 0, 'set osc.freq 701')])).toEqual([true, true, true, true]);
         expect(value('osc.freq')).toBe('701');
         await history('undo');
         expect([value('osc.freq'), ...step.lines]).toEqual(['601', 'set osc.freq 601']);

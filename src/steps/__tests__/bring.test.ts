@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { seenCables } from '../../core/backstage';
 import type { Kind } from '../../core/protocol';
 import { aboutOf, songWords } from '../about';
 import { bring, standings } from '../bring';
@@ -34,6 +35,27 @@ describe('taking something from another moment', () => {
         expect(brought(now, then, { cards: ['osc'] })).toEqual(['set osc.freq 220']);
         expect(standings(now, then).cables.get('lp.audio')).toBe('gone');
         expect(brought(now, then, { cables: ['lp.audio'] })).toEqual(['wire osc.audio -> lp.audio']);
+    });
+
+    it('brings a cable back beside the sound that plays there by now, also when what added the two up is gone', () => {
+        const kind = (id: string, into: string[], out: string) => [id, { id, dir: null, in: into.map((name) => ({ name, flow: 'stream', type: 'audio' })), out: [{ name: out, flow: 'stream', type: 'audio' }] } as unknown as Kind] as const;
+        const kinds = new Map([kind('audio.saw', [], 'audio'), kind('audio.mix', ['a', 'b'], 'audio'), kind('audio.out', ['audio'], 'none')]);
+        const cards = ['node one audio.saw', 'node two audio.saw', 'node out audio.out'];
+        const both = ['node out-mix audio.mix', 'wire one.audio -> out-mix.a', 'wire two.audio -> out-mix.b', 'wire out-mix.audio -> out.audio'];
+        const then = made(...cards, ...both);
+        const now = made(...cards, 'wire one.audio -> out.audio');
+        const with2 = bring(now, then, { cables: ['out-mix.b'] }, kinds);
+        const heard = [...seenCables(with2.patch).values()].filter(({ to }) => to === 'out.audio').map(({ from }) => from);
+        expect(heard).toEqual(expect.arrayContaining(['one.audio', 'two.audio']));
+        expect(differs(now, bring(now, then, { cables: ['out-mix.a'] }, kinds), true)).toEqual([]);
+    });
+
+    it('sets one half of a clip that was cut back, and leaves the other half', () => {
+        const cut = ['song node t track name="Voice"', 'song node s source sample="x" bpm=100', 'song node a clip track="t" source="s" at=0 len=960', 'song node b clip track="t" source="s" at=960 len=960'];
+        const then = made(...cut);
+        const now = made(...cut, 'song set a.at 4000', 'song set b.at 8000');
+        expect(brought(now, then, { song: ['a'] })).toEqual(['song set a.at 0']);
+        expect(brought(now, then, { song: ['t'] })).toEqual(['song set a.at 0', 'song set b.at 960']);
     });
 
     it('brings a card whose neighbours went too, with the cables that still have two ends', () => {
