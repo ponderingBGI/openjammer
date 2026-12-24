@@ -261,6 +261,11 @@ test('the button of a song on a row brings the row in, both cards say so, and a 
     await press();
     await expect(deck).toHaveAttribute('data-player-state', 'ready');
     await expect(row).toHaveAttribute('data-deck-state', 'front');
+    // Its row begins it too, though it is in front already.
+    await row.locator('.deck-rows__press').click();
+    await expect(deck).toHaveAttribute('data-player-state', 'playing');
+    await press();
+    await expect(deck).toHaveAttribute('data-player-state', 'ready');
 
     await editsSaved(page);
     await page.reload();
