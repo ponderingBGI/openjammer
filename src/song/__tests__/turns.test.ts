@@ -285,6 +285,23 @@ describe('a knob of a device', () => {
         }
     });
 
+    it('that turns on over the end of a loop is there at the beginning of the round after it', () => {
+        store().apply({ kind: 'addLocation', index: 0, location: { id: 'loop', kind: 'loop', name: 'Loop', startTick: 2000, endTick: 4000 } });
+        useArrangementStore.setState({ loopOn: true });
+        // Down for a round, and the next message comes 30 ms into the one after it.
+        for (let i = 1; i <= 98; i++) {
+            knobTurned(`${box}.k1`, ['f.q2'], 1 - i / 100, 1 - (i - 1) / 100);
+            passes(10);
+        }
+        tick = 2060;
+        knobTurned(`${box}.k1`, ['f.q2'], 0.01, 0.02);
+        const { points } = useMove.getState().move!.dials[0]!;
+        expect(evaluateAutomation(points, 2000, 'Linear')).toBeCloseTo(0.02);
+        expect(evaluateAutomation(points, 2059, 'Linear')).toBeLessThan(0.021);
+        // The round before is there still, where this one has not been.
+        expect(evaluateAutomation(points, 3000, 'Linear')).toBeCloseTo(0.5, 1);
+    });
+
     it('is taken while the hand still turns, and the hand goes on over the line', () => {
         sweep('k1', [CUTOFF], 5000);
         expect(useMove.getState().move).toMatchObject({ held: true });

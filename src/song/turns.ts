@@ -42,9 +42,9 @@ const WAITS_MS = 9000;
 
 const ticksPerMs = (arrangement: Arrangement) => ((arrangement.ppq ?? DEFAULT_PPQ) * arrangement.tempoBpm) / 60_000;
 
-const loopEnd = () => {
+const loop = () => {
     const { arrangement, loopOn } = useArrangementStore.getState();
-    return loopOn ? arrangement?.locations?.find((location) => location.kind === 'loop')?.endTick : undefined;
+    return loopOn ? arrangement?.locations?.find((location) => location.kind === 'loop') : undefined;
 };
 
 // ---- what a hand did ----------------------------------------------------------
@@ -64,10 +64,15 @@ class Trace {
         const last = pass?.at(-1);
         // The playhead that is drawn goes back a hair now and then; a loop goes back further.
         if (!pass || !last || at < last.tick - 100 * this.perMs) {
-            const end = loopEnd();
-            // The hand was there to the end of the round.
-            if (last && end !== undefined && end > last.tick && end - last.tick <= 2 * EVERY_MS * this.perMs) pass!.push({ tick: end - 1, value: last.value });
-            this.passes.push([{ tick: at, value }]);
+            const { startTick = 0, endTick = 0 } = loop() ?? {};
+            const near = (from: number, to: number) => to > from && to - from <= 2 * EVERY_MS * this.perMs;
+            const next: AutomationPoint[] = [{ tick: at, value }];
+            // The hand was there to the end of the round, and at the beginning of the next.
+            if (pass && last && near(last.tick, endTick)) {
+                pass.push({ tick: endTick - 1, value: last.value });
+                if (near(startTick, at)) next.unshift({ tick: startTick, value: last.value });
+            }
+            this.passes.push(next);
         } else if (at <= last.tick) last.value = value;
         else {
             if (at - last.tick > REST_MS * this.perMs && value !== last.value) pass.push({ tick: at - 1, value: last.value });
