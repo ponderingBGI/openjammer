@@ -101,7 +101,7 @@ test('cards lie on layers of their own in WebKit, which draws them all anew at e
 test('two cards brought together are joined when let go, as one step of undo', async ({ page }) => {
     await open(page);
     const before = await wires(page);
-    for (const input of ['synth.notes', 'synth.bend', 'synth.pedal']) await ask(page, `unwire ${input}`);
+    for (const input of ['synth.notes', 'synth.bend', 'synth.wheel', 'synth.pedal']) await ask(page, `unwire ${input}`);
     await expect.poll(() => wires(page)).toEqual(['synth.audio -> out.audio']);
 
     const place = () => card(page, 'keys').evaluate((node) => (node as HTMLElement).style.transform);

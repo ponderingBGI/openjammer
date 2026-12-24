@@ -97,21 +97,21 @@ export const keybindingActions: KeybindingAction[] = [
         category: 'View',
         // Alt is cancellable by Chromium; Ctrl/Cmd +/-/0 are reserved browser zoom.
         defaultBinding: { key: '=', alt: true },
-        scope: 'surface', surface: 'canvas',
+        scope: 'global',
     },
     {
         id: 'view.zoomOut',
         label: 'Zoom Out',
         category: 'View',
         defaultBinding: { key: '-', alt: true },
-        scope: 'surface', surface: 'canvas',
+        scope: 'global',
     },
     {
         id: 'view.resetView',
         label: 'Show Everything',
         category: 'View',
         defaultBinding: { key: '0', alt: true },
-        scope: 'surface', surface: 'canvas',
+        scope: 'global',
     },
     {
         id: 'view.ghostMode',

@@ -876,6 +876,21 @@ fn one_finger_plays_a_chord_of_the_key() {
     assert_eq!(play(61, 72, "")[0], [60, 64, 67]);
     assert_eq!(play(62, 72, "key=2 size=1")[0], [62, 66, 69, 73]);
     assert_eq!(play(60, 72, "size=2")[0], [60, 64, 67, 71, 74]);
+    // Strummed, one note after another, each chord at its own time.
+    assert_eq!(
+        play(60, 72, "strum=0.03"),
+        [
+            vec![60, 64],
+            vec![60, 64, 67, 72, 76],
+            vec![72, 76, 79],
+            vec![]
+        ]
+    );
+    // Let go before the hand is through, the rest is not played.
+    assert_eq!(
+        play(60, 72, "strum=0.12"),
+        [vec![60], vec![60, 64, 72], vec![72, 76], vec![]]
+    );
 }
 
 #[test]

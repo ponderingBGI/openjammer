@@ -1,5 +1,7 @@
 # One tenor saxophone with vibrato, in a room.
 node player audio.multisample sound=blob:bf6a4fc439745fe433ef9a3d6bceb81bc220fb8f29219f613490e31912fba631:sax
 node space  audio.reverb size=0.55 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio

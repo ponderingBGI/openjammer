@@ -359,6 +359,53 @@ const SONG: [(&str, &str, &str); 7] = [
     ("song_unit", "unit", "default=4 min=1 max=64"),
 ];
 
+/// What the hands on a keyboard do beside its keys, for a plugin that is
+/// played: the port, what it takes, and the MIDI message that says it.
+const HANDS: [(&str, &str, Hand); 3] = [
+    ("pedal", "default=0 min=0 max=1", Hand::Controller(64)),
+    ("bend", "default=0 min=-1 max=1", Hand::Bend),
+    ("wheel", "default=0 min=0 max=1", Hand::Controller(1)),
+];
+
+/// A message of a MIDI channel that is no note.
+#[derive(Debug, Clone, Copy)]
+enum Hand {
+    Controller(u8),
+    Bend,
+}
+
+impl Hand {
+    /// The two data bytes that say `value`, the second one eight bits up.
+    fn says(self, value: f32) -> u16 {
+        let value = if value.is_finite() { value } else { 0.0 };
+        match self {
+            Hand::Controller(number) => {
+                (value.clamp(0.0, 1.0) * 127.0).round() as u16 * 256 + u16::from(number)
+            }
+            Hand::Bend => {
+                // The middle is 8192 of 16383: up has one step less than down.
+                let steps = if value < 0.0 { 8192.0 } else { 8191.0 };
+                let bend = (8192.0 + value.clamp(-1.0, 1.0) * steps).round() as u16;
+                (bend & 0x7f) | (bend >> 7) << 8
+            }
+        }
+    }
+
+    /// The status byte of its message on a channel.
+    fn status(self, channel: u32) -> u32 {
+        channel
+            | match self {
+                Hand::Controller(_) => 0xb0,
+                Hand::Bend => 0xe0,
+            }
+    }
+}
+
+/// What a plugin nobody touched yet has heard of [`HANDS`]: all at rest.
+fn at_rest() -> [u16; HANDS.len()] {
+    HANDS.map(|(.., hand)| hand.says(0.0))
+}
+
 /// CLAP flags of parameters that are not ports: hidden and read only. The
 /// host gives a VST3's or an AU's parameters the same bits.
 const HIDDEN: u32 = 1 << 2;
@@ -489,6 +536,12 @@ fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
     let mut taken: HashSet<String> = ["audio", "notes", "state", "ramp", "more"]
         .into_iter()
         .chain(SONG.map(|(port, ..)| port))
+        .chain(
+            HANDS
+                .map(|(port, ..)| port)
+                .into_iter()
+                .filter(|_| plugin.notes),
+        )
         .map(String::from)
         .collect();
     // The number each name was last given: those below it are taken, and a
@@ -509,6 +562,11 @@ fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
         text.push_str(&format!(
             "in  {port} value {says} from=ctl.transport.{output}\n"
         ));
+    }
+    if plugin.notes {
+        for (port, says, _) in HANDS {
+            text.push_str(&format!("in  {port} value {says}\n"));
+        }
     }
     let mut name_of = |index: u32, name: &str| {
         let mut port = port_name(name);
@@ -1000,7 +1058,7 @@ pub fn files(dirs: &[PathBuf], host: &Path) -> Vec<(String, PathBuf)> {
 
 /// How plugins are read. A part of every stamp: count it up when a probe
 /// finds more or other things in the same file, and all are read once more.
-const PROBE: u64 = 6;
+const PROBE: u64 = 7;
 
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time
@@ -2235,6 +2293,8 @@ struct Ports {
     /// Those of [`SONG`]. A kind made before all of them were there has only
     /// the first until it is read anew.
     song: [Option<usize>; SONG.len()],
+    /// Those of [`HANDS`], in the same way.
+    hands: [Option<usize>; HANDS.len()],
     /// The first parameter; they follow in the plugin's order.
     params: usize,
     /// Where the notes it makes come out, among the step's outputs.
@@ -2254,6 +2314,11 @@ struct Node {
     waiting: bool,
     /// The value each parameter was last given, so that only a change is sent.
     sent: Vec<f32>,
+    /// The channels it was played on, a bit for each: the pedal and the wheels
+    /// go to all of them.
+    channels: u16,
+    /// What it last heard of [`HANDS`], by channel.
+    hands: [[u16; HANDS.len()]; 16],
     /// The parameters with a port whose value is the plugin's own, as it
     /// opened or from the state it was given: the patch says nothing of them.
     /// Once the patch gave one a value, letting go of it gives the default.
@@ -2528,6 +2593,7 @@ impl Hosts {
                 // A kind from before some of these can have a parameter of
                 // that name, among the parameters.
                 song: SONG.map(|(port, ..)| at(port).filter(|i| *i < params)),
+                hands: HANDS.map(|(port, ..)| at(port).filter(|i| *i < params && plugin.notes)),
                 params,
                 made: (spec.outs.iter())
                     .position(|p| p.name == "notes")
@@ -2618,6 +2684,8 @@ impl Hosts {
                     seq: 0,
                     waiting: false,
                     sent: vec![f32::NAN; plugin.params.len()],
+                    channels: 0,
+                    hands: [at_rest(); 16],
                     state: None,
                     own: None,
                     given: None,
@@ -2798,6 +2866,8 @@ impl Hosts {
         n.seq = 0;
         n.waiting = false;
         n.sent.fill(f32::NAN);
+        n.channels = 0;
+        n.hands = [at_rest(); 16];
         n.state = None;
         n.own = None;
         n.given = None;
@@ -3795,6 +3865,33 @@ impl Hosts {
             }
         }
         if let Some(at) = n.ports.notes {
+            for event in io.events(&step.ins[at]) {
+                if let Some((_, _, channel)) = key_of(event) {
+                    n.channels |= 1 << channel;
+                }
+            }
+            // Before the keys of the block, so that a key pressed on the
+            // pedal is held by it.
+            for (h, (.., hand)) in HANDS.into_iter().enumerate() {
+                let Some(input) = n.ports.hands[h].and_then(|at| step.ins.get(at)) else {
+                    continue;
+                };
+                let says = hand.says(io.value(input));
+                for channel in 0..16 {
+                    let heard = &mut n.hands[channel as usize][h];
+                    let played = n.channels >> channel & 1 == 1;
+                    if played && *heard != says && n.events.len() < oj_wire::MAX_EVENTS {
+                        *heard = says;
+                        n.events.push(WireEvent {
+                            frame: 0,
+                            kind: wire::MIDI,
+                            a: hand.status(channel),
+                            b: says.into(),
+                            value: 0.0,
+                        });
+                    }
+                }
+            }
             for event in io.events(&step.ins[at]) {
                 let Some((on, key, channel)) = key_of(event) else {
                     continue;

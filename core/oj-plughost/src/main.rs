@@ -371,6 +371,11 @@ fn run(
                 }
                 kind::NOTE_ON => note(true),
                 kind::NOTE_OFF => note(false),
+                kind::MIDI if e.a & !0x7f == 0x80 && e.b & !0x7f7f == 0 => HostedEvent::Midi {
+                    at_frame,
+                    port: 0,
+                    data: [e.a as u8, e.b as u8, (e.b >> 8) as u8],
+                },
                 _ => continue,
             };
             plugin.queue_event(event);

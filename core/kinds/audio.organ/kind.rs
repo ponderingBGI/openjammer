@@ -164,7 +164,7 @@ fn wheel(place: i32, contact: usize) -> usize {
 pub fn process(state: &mut State, p: &Ports) {
     let rate = p.sample_rate;
     let events = p.events(IN_NOTES);
-    let (rotor, rotary) = (p.value(IN_ROTOR), p.value(IN_ROTARY));
+    let (rotor, rotary) = (p.value(IN_ROTOR).clamp(0.0, 1.0), p.value(IN_ROTARY));
     let drawbars = drawbars(p);
     if !state.ready {
         state.ready = true;
@@ -484,7 +484,7 @@ fn chunk(state: &mut State, p: &Ports, left: &mut [f32], right: &mut [f32]) {
     let was = state.rotary;
     state.rotary += (p.value(IN_ROTARY) - state.rotary) * knob;
     let amount = (was, state.rotary);
-    let rotor = p.value(IN_ROTOR);
+    let rotor = p.value(IN_ROTOR).clamp(0.0, 1.0);
     let at = state.at as usize;
     for i in 0..n {
         state.horn.ring[(at + i) % RING] = high[i];

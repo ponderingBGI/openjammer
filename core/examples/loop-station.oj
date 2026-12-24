@@ -12,6 +12,7 @@ node room  audio.reverb size=0.6 mix=0.2
 node loop  audio.looper
 wire keys.notes   -> piano.notes
 wire keys.bend    -> piano.bend
+wire keys.wheel   -> piano.wheel
 wire keys.sustain -> piano.pedal
 wire piano.audio  -> room.audio
 wire room.audio   -> loop.audio

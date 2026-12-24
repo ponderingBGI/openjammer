@@ -22,13 +22,13 @@ import { barEnd, barStart, barToTick, meterAt, tickToBarBeat, timebase } from '.
 import type { Arrangement } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
-import { useCanvasStore } from '../../store/canvasStore';
 import type { Action } from '../../store/commandRegistry';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
+import { zoomBy } from '../Canvas/zoomBy';
 import { panOf, sayPan, setPan, turnUp } from '../Arrangement/laneLevel';
 import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
@@ -42,7 +42,8 @@ import { INTERVALS, type Mode } from '../../music/scale';
 import { findKey, keyName, MODE_NAMES, type Key } from '../../music/key';
 import { endMidiLearn, midiLearn } from './midiLearn';
 import { openAsk } from './openAsk';
-import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, reverseTunes, songKey, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
+import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, reverseTunes, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
+import { songKey } from '../PianoRoll/songKey';
 
 const song = () => useArrangementStore.getState();
 /** Something to loop: a song, or what was just played. */
@@ -102,11 +103,6 @@ const timelineOpen = () => useUiViewStore.getState().dockOpen;
 const deselect = () => {
     useGraphStore.getState().clearSelection();
     useEditingContextStore.getState().clearSelection('arrangement');
-};
-/** A step nearer or further away, about the middle of the canvas. */
-const zoomBy = (times: number) => {
-    const { zoom, zoomTo, canvasRect } = useCanvasStore.getState();
-    zoomTo(zoom * times, { x: canvasRect.width / 2, y: canvasRect.height / 2 });
 };
 
 /** The song fades out, and the lines that make it are shown: there it is made longer or shorter. */
@@ -183,7 +179,7 @@ export function songCommands(): Action[] {
         command('speaker.volume', 'Master volume', openSpeaker, { aka: ['main volume', 'overall volume', 'output volume', 'volume'], enabled: () => speakerIs(true) || speakerIs(false) }),
         command('speaker.mute-all', 'Mute everything', () => muteSpeakers(true), { aka: ['mute all', 'mute the song', 'mute master', 'mute speakers', 'mute output'], enabled: () => speakerIs(false) }),
         command('song.stay', 'Stay here', () => { if (!staying()) stayHere(); }, {
-            aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part'],
+            aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part', 'one more time', 'once more', 'again'],
             enabled: hasSections,
         }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'a bit slower', 'a bit faster', 'slower tempo', 'faster tempo', 'tempo up', 'tempo down', 'slow down', 'speed up', 'play slower', 'play faster'] }),

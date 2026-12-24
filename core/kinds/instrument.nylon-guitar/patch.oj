@@ -1,5 +1,7 @@
 # A Spanish guitar with nylon strings, in a room.
 node player audio.multisample sound=blob:47eae286d1ba79bf28582006825516f9687b47d33cc296ce032717235e16cc55:nylon
 node space  audio.reverb size=0.45 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio

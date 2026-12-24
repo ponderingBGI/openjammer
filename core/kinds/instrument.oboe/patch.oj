@@ -1,5 +1,7 @@
 # One oboe with vibrato, in a room.
 node player audio.multisample sound=blob:a4e2dd4eb6372ad3d03c767e3328bcd0290f42c02eee5efd3c41e2d87a837cd4:oboe
 node space  audio.reverb size=0.7 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio

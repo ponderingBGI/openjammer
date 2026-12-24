@@ -256,6 +256,48 @@ fn wav(bytes: &[u8]) -> (u16, u16, u16, Vec<f32>) {
 const WIDE: &str = include_str!("../../examples/wide.oj");
 
 #[test]
+fn a_render_is_taken_while_the_song_is_being_saved() {
+    let _shared = quiet::beside();
+    let scratch = Scratch::new("saving");
+    let patch = scratch.write("saved.oj", WIDE);
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    // A program that is never done with its save: the thread that looks at
+    // files holds the song's text while it reads it again and again.
+    let song = oj::timeline::file(Path::new(&patch));
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for n in 0.. {
+                if done.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                std::fs::write(&song, format!("node song song name=\"{n}\"\n")).unwrap();
+                std::thread::sleep(Duration::from_millis(3));
+            }
+        });
+        let asked: Vec<_> = (0..40)
+            .map(|_| {
+                let answer = client.ask("render 0.01 name=mix");
+                if answer.0 {
+                    client.until_said("rendered ", "the render");
+                }
+                std::thread::sleep(Duration::from_millis(20));
+                answer
+            })
+            .collect();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused: Vec<_> = asked.iter().filter(|(ok, _)| !ok).collect();
+        assert!(
+            refused.is_empty(),
+            "{} of 40: {:?}",
+            refused.len(),
+            refused[0]
+        );
+    });
+}
+
+#[test]
 fn a_requested_render_is_the_file_oj_render_writes_in_each_format() {
     let _shared = quiet::beside();
     let scratch = Scratch::new("formats");

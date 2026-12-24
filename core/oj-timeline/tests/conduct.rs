@@ -1488,6 +1488,40 @@ fn every_hit_of_a_beat_at_another_tempo_is_heard_once_and_on_its_time() {
 }
 
 #[test]
+fn a_hat_between_kicks_that_still_ring_keeps_its_time_at_another_tempo() {
+    // At 120 BPM a kick on each beat, and a hat exactly between them.
+    let kick = |t: f32| 0.8 * libm::expf(-6.0 * t) * libm::sinf(345.6 * t);
+    let hat = |t: f32| 0.4 * libm::expf(-40.0 * t) * libm::sinf(5_529.0 * t);
+    let beat: Vec<f32> = (0..24_000 * 16)
+        .map(|n| {
+            let low = kick((n % 24_000) as f32 / RATE as f32);
+            match (n + 12_000) % 24_000 {
+                at if n >= 12_000 => low + hat(at as f32 / RATE as f32),
+                _ => low,
+            }
+        })
+        .collect();
+    let alone: Vec<f32> = (0..1_000).map(|n| hat(n as f32 / RATE as f32)).collect();
+    for bpm in [60.0, 90.0, 105.0, 135.0, 180.0] {
+        let mut run = following(beat.clone(), "at=0 len=7680", settings(bpm));
+        let step = 60.0 / bpm as f64 * RATE;
+        run.play((step * 7.0) as u64, 64);
+        for n in 0..6 {
+            let due = ((n as f64 + 0.5) * step) as usize;
+            // Where what is heard is most like the hat.
+            let like = |at: &usize| -> f32 {
+                let heard = run.sound[*at..*at + alone.len()].iter();
+                heard.zip(&alone).map(|(h, s)| h.0 * s).sum()
+            };
+            let at = (due - 1_200..due + 1_200).max_by(|a, b| like(a).total_cmp(&like(b)));
+            let off = at.unwrap() as f64 - due as f64;
+            println!("{bpm}: hat {n} is {:.2} ms off", off / RATE * 1000.0);
+            assert!(off.abs() < 48.0, "{bpm}: hat {n} is {off} frames off");
+        }
+    }
+}
+
+#[test]
 fn a_clip_that_follows_the_tempo_waits_for_all_of_a_sound_that_comes_in_pieces() {
     let whole = tone(10);
     let mut run = following(Vec::new(), "at=0 len=7680", settings(90.0));

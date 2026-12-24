@@ -78,7 +78,7 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * keyboard does to a recorded instrument, and its transposing, are for a cable.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
-    ...forRecorded(new Set(['pedal', 'bend', 'transpose'])),
+    ...forRecorded(new Set(['pedal', 'bend', 'wheel', 'transpose'])),
     ...portsFromCards((card) => card.panelInputs),
 };
 
