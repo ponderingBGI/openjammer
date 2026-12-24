@@ -801,6 +801,25 @@ fn a_sway_moves_an_input_around_what_it_is_set_to() {
 }
 
 #[test]
+fn a_sway_moves_an_input_around_what_another_node_sets_it_to() {
+    let scratch = Scratch::new("sway-held");
+    let read = |hold: f32, by: f32| {
+        let [at, ..] = scratch.probe(&format!(
+            "node hold test.step at=0 low={hold} high={hold}\nnode by test.step at=0 low={by} high={by}\n\
+             node sway ctl.sway depth=0.5\nnode m ctl.morph at=0.25 glide=0 b1=1\nnode look ctl.probe\n\
+             wire hold.value -> sway.at\nwire by.value -> sway.by\nwire sway.move -> m.at\nwire m.v1 -> look.a\n"
+        ));
+        at
+    };
+    // What the input is set to itself, 0.25, is not in it.
+    assert_eq!(read(0.125, 0.0), 0.125);
+    assert_eq!(read(0.125, 0.5), 0.375);
+    // Its ends hold for both.
+    assert_eq!(read(3.0, 0.0), 1.0);
+    assert_eq!(read(0.75, 1.0), 1.0);
+}
+
+#[test]
 fn a_dial_of_a_kind_made_of_a_patch_is_swayed_along_its_own_way() {
     let scratch = Scratch::new("sway-inside");
     let kind = |id: &str, manifest: &str, patch: &str| {

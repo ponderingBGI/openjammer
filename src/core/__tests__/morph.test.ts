@@ -131,6 +131,26 @@ describe('a fader between two moods', () => {
         expect([...firstSets('ctl.morph')]).toEqual([['at', 1]]);
     });
 
+    it('takes a dial that a wave swings as well, and the wave goes on around it', async () => {
+        const waved = ['node sway ctl.sway rest=0.5', 'wire wobble.value -> sway.by', 'wire sway.move -> lp.cutoff'];
+        const patch = await openPatch([...PATCH, ...waved]);
+        listenWith({ node: 'mood', end: 'b' });
+        await turn('lp', { cutoff: 4000 });
+        listenWith(null);
+        const wires = new Map([['sway.by', 'wobble.value'], ['lp.cutoff', 'sway.move'], ['sway.at', 'mood.v1']]);
+        expect(patch.session.patch.wires).toEqual(wires);
+        expect(sets(patch, 'mood')).toMatchObject({ a1: '400', b1: '4000' });
+        // The hand still has it, through the fader.
+        await turn('lp', { cutoff: 5000 });
+        expect(sets(patch, 'mood')).toMatchObject({ a1: '400', b1: '5000' });
+        expect(sets(patch, 'lp')).toEqual({ cutoff: '400' });
+        expect(joinedTo(patch.binding.model(), 'mood').map(({ to }) => to)).toEqual(['lp.cutoff']);
+        // Pulled again from the fader, it is there already.
+        store().addConnection('mood', 'v2', 'lp', 'cutoff');
+        await settled();
+        expect(patch.session.patch.wires).toEqual(wires);
+    });
+
     it('is drawn with each dial as high as it is turned at either end', async () => {
         const { binding } = await openPatch(['node mood ctl.morph a1=20 b1=20000 log=1 a2=0.25 b2=1', 'node lp audio.filter', 'node verb audio.reverb', 'wire mood.v1 -> lp.cutoff', 'wire mood.v2 -> verb.mix']);
         const [cutoff, mix] = joinedTo(binding.model(), 'mood');
