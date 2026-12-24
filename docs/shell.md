@@ -127,7 +127,8 @@ over the paper, until a word is typed.
   with none chosen on the one under the pointer), or pinch into the card. Out again with
   `Escape`, the path in the top bar, or a pinch the other way.
 - **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
-  MIDI device can be read and turned at full size (`cardRoom.ts`).
+  MIDI device can be read and turned at full size (`cardRoom.ts`), and a built-in
+  instrument, whose inside nobody can change, shows its dials.
 - **It never makes you wait.** The level you go to is live at once: only the one you leave is a
   still picture (`[data-ghost]`, `inert`). Turning round half way takes the speed along. A pinch
   holds the way in the hand, and let go early it falls back.
