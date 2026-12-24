@@ -827,6 +827,13 @@ the keyboard mean what shows that it is chosen.
 
 ### Track headers, lanes and time
 
+**The place under the last lane** is bare until a hand comes there. Then the next lane shows with a plus at
+its front (`NextLane.tsx`). The plus, a double click or the right button anywhere below the lanes, and
+"new track" open the shelf with what can play on a track. What is taken from it comes as one step of undo:
+its card, its cables, and its lane, which is chosen, so the keyboard plays it. The lane the empty timeline
+showed stays above it (`addTrack` in `src/song/beginSong.ts`). An instrument that came with its track goes
+with it. A microphone's card is a step of its own.
+
 Track names edit inline (Enter/changed blur commits, Escape restores), tracks
 reorder with `moveTrack`, the header colour input emits `setTrackColor`, lane height clamps
 to 28–480 px (Alt applies the drag to every lane; double-click restores the default 72 px),
@@ -849,7 +856,7 @@ player types `+`) does not match `=` and does nothing.
 starts below zero, so `O` with the playhead at 1.1 no longer emits an invalid location verb.
 Two documented deviations from the interaction spec: spec §4.2 assigns `M` to the mixer, which is
 gone, and the code binds `M` to the metronome; and spec §4.3 assigns `K` to Velocity while both surfaces bind `K` to the knife.
-Catalogue-backed actions are rebindable in Settings; the newer binding-set-local actions
+Catalogue-backed actions are rebindable in the settings; the newer binding-set-local actions
 use their documented defaults but are not yet listed in Settings. Follow-playhead defaults on in page
 mode: crossing the rightmost 15% jumps to one-sixth from the left. Manual scroll, zoom, or
 field interaction disarms it; play from stopped or F re-arms it. Reduced motion never stops

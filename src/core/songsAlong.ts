@@ -12,7 +12,7 @@
  * Player still plays a song is not put there, or it would be heard twice.
  */
 
-import { soundTracks } from '../song/beginSong';
+import { newTracks } from '../song/beginSong';
 import { useInk } from '../song/ink';
 import { DEFAULT_PPQ } from '../song/time';
 import type { Arrangement, ArrangementTrack } from '../song/types';
@@ -204,7 +204,7 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         if (track?.clips.some((clip) => clip.startTick < end && start < clip.startTick + clip.lengthTick)) return;
         const next = Math.min(...track?.clips.map((clip) => clip.startTick).filter((tick) => tick >= end) ?? []);
         const name = songName(ref.name);
-        const { problems } = await dropSounds(track ? track.id ?? track.ref : (names) => soundTracks(names, mintId), start, [{ blob, name, from: at, ticks: (goesOn ? next : end) - start, gain }]);
+        const { problems } = await dropSounds(track ? track.id ?? track.ref : (names) => newTracks(names, mintId), start, [{ blob, name, from: at, ticks: (goesOn ? next : end) - start, gain }]);
         if (problems.length) useArrangementStore.setState({ transportError: problems.join('; ') });
     };
 

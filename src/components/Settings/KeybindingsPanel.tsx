@@ -1,25 +1,23 @@
 /**
- * Settings -> Keybindings — every shortcut OpenJammer registers, in one list.
+ * Settings, shortcuts: the computer's keyboard, drawn, with a field under it.
  *
- * The catalogue in `keybindingsStore` is the source of truth: the timeline
- * rebuild registers ~100 arrangement and piano-roll actions, and all of them
- * appear here, grouped, searchable, filterable by surface, rebindable and
- * conflict-checked. Nothing about a shortcut is invisible.
+ * Point at a key and the field says what it does; press it and its shortcuts stand
+ * below, each with a keycap that can be given to other keys. The field finds
+ * any of them by what it does, and one with no key at all. Without either there
+ * is only the keyboard. The catalogue in `keybindingsStore` is the source of
+ * truth, so nothing about a shortcut is invisible.
  *
- * Two rules this surface holds to:
+ * Two rules this holds to:
  *   • No native dialog. `confirm()` steals focus from a live instrument and
- *     cannot be styled or dismissed with Escape the way the rest of the app is,
- *     so "reset everything" is an in-panel danger Callout with real Buttons, and
- *     a conflict is a danger Callout INSIDE the row it belongs to.
+ *     cannot be dismissed with Escape the way the rest of the app is, so
+ *     "reset everything" is a Callout with real Buttons here, and a conflict
+ *     is one inside the row it belongs to.
  *   • The keycap is the control. Clicking it starts capture; the same box then
  *     shows what you are holding, and Escape cancels.
  *
- * Both of those only hold if FOCUS follows them. A confirm nobody is focused on
- * announces into nothing; a capture box nobody is focused on leaves the player
- * with no focus ring and `<body>` holding the keyboard for the whole gesture.
- * So the confirms go through {@link useConfirmFocus}, and the capture box is a
- * `tabIndex={-1}` target that takes focus on mount and hands it back to its own
- * keycap when the gesture ends.
+ * Both of those only hold if focus follows them. So the confirms go through
+ * {@link useConfirmFocus}, and the capture box is a `tabIndex={-1}` target that
+ * takes focus on mount and hands it back to its own keycap when the gesture ends.
  */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -31,8 +29,10 @@ import {
     type KeybindingAction,
 } from '../../store/keybindingsStore';
 import { KeybindingsErrorBoundary } from './KeybindingsErrorBoundary';
+import { KeyboardPicture } from './KeyboardPicture';
+import { isOn, isPicked, NONE_HELD, type Picked } from './keyboardKeys';
 import { useConfirmFocus } from '../Shell/confirmFocus';
-import { Button, Callout, Chip, IconButton, Input, Kbd, List, ListRow, SegmentedControl } from '@openjammer/oj-ui';
+import { Button, Callout, IconButton, Input, Kbd, List, ListRow } from '@openjammer/oj-ui';
 import './KeybindingsPanel.css';
 
 interface EditingState {
@@ -46,29 +46,15 @@ interface ConflictState {
     conflicts: KeybindingAction[];
 }
 
-type SurfaceFilter = 'all' | 'global' | 'canvas' | 'arrangement' | 'pianoroll';
+/** Where a shortcut is at hand, in the order the places are listed. */
+const PLACES = [
+    { place: 'global', label: 'Everywhere' },
+    { place: 'canvas', label: 'Canvas' },
+    { place: 'arrangement', label: 'Timeline' },
+    { place: 'pianoroll', label: 'Inside a clip' },
+] as const;
 
-const SURFACE_FILTERS: { value: SurfaceFilter; label: string }[] = [
-    { value: 'all', label: 'All' },
-    { value: 'global', label: 'Global' },
-    { value: 'canvas', label: 'Canvas' },
-    { value: 'arrangement', label: 'Arrangement' },
-    { value: 'pianoroll', label: 'Inside a clip' },
-];
-
-/** Where an action lives, as the one word shown on its group chip. */
-function surfaceOf(action: KeybindingAction): SurfaceFilter {
-    if (action.scope === 'global') return 'global';
-    return (action.surface ?? 'canvas') as SurfaceFilter;
-}
-
-const SURFACE_LABEL: Record<SurfaceFilter, string> = {
-    all: 'All',
-    global: 'Everywhere',
-    canvas: 'Canvas',
-    arrangement: 'Arrangement',
-    pianoroll: 'Inside a clip',
-};
+const placeOf = (action: KeybindingAction) => (action.scope === 'global' ? 'global' : action.surface ?? 'canvas');
 
 /** A revert glyph — a counter-clockwise arrow, drawn rather than typed. */
 function RevertGlyph() {
@@ -93,7 +79,9 @@ export function KeybindingsPanel() {
     const [editing, setEditing] = useState<EditingState | null>(null);
     const [conflict, setConflict] = useState<ConflictState | null>(null);
     const [query, setQuery] = useState('');
-    const [surface, setSurface] = useState<SurfaceFilter>('all');
+    const [picked, setPicked] = useState<Picked | null>(null);
+    /** What the key under the pointer does: said where the field asks what to look for. */
+    const [pointed, setPointed] = useState<string | null>(null);
     const [confirmingResetAll, setConfirmingResetAll] = useState(false);
 
     const customCount = Object.keys(customBindings).length;
@@ -115,34 +103,23 @@ export function KeybindingsPanel() {
         ) ?? null;
     }, []);
 
-    // Category groups, in catalogue order, after the search + surface filters.
+    // What was looked for by name, or else what is on the key that was picked.
     const groups = useMemo(() => {
         const needle = query.trim().toLowerCase();
-        const ordered: { category: string; surfaces: SurfaceFilter[]; actions: KeybindingAction[] }[] = [];
-        const index = new Map<string, number>();
+        const shown = keybindingActions.filter((action) => {
+            // `customBindings` is what `getBinding` reads: a new one is another list.
+            const binding = customBindings[action.id] ?? getBinding(action.id);
+            if (!needle) return picked !== null && isOn(binding, picked.key, picked.held);
+            return `${action.label} ${action.category} ${binding ? keyComboToString(binding) : ''}`.toLowerCase().includes(needle);
+        });
+        return PLACES.map(({ place, label }) => ({ label, actions: shown.filter((action) => placeOf(action) === place) })).filter(({ actions }) => actions.length > 0);
+    }, [getBinding, customBindings, query, picked]);
 
-        for (const action of keybindingActions) {
-            if (surface !== 'all' && surfaceOf(action) !== surface) continue;
-            if (needle) {
-                const binding = getBinding(action.id);
-                const haystack = `${action.label} ${action.category} ${binding ? keyComboToString(binding) : ''}`.toLowerCase();
-                if (!haystack.includes(needle)) continue;
-            }
-            let at = index.get(action.category);
-            if (at === undefined) {
-                at = ordered.length;
-                index.set(action.category, at);
-                ordered.push({ category: action.category, surfaces: [], actions: [] });
-            }
-            const group = ordered[at]!;
-            group.actions.push(action);
-            const where = surfaceOf(action);
-            if (!group.surfaces.includes(where)) group.surfaces.push(where);
-        }
-        return ordered;
-    }, [getBinding, query, surface]);
-
-    const visibleCount = groups.reduce((total, group) => total + group.actions.length, 0);
+    /** A shortcut that went to other keys is still the one being looked at: the picture goes along. */
+    const follow = useCallback((combo: KeyCombo | undefined) => {
+        if (!combo) return;
+        setPicked((now) => now && { key: combo.key === '?' ? '/' : combo.key.toLowerCase(), held: { ...NONE_HELD, ctrl: Boolean(combo.ctrl || combo.meta), alt: Boolean(combo.alt), shift: Boolean(combo.shift) } });
+    }, []);
 
     // Handle key capture when editing
     useEffect(() => {
@@ -202,6 +179,7 @@ export function KeybindingsPanel() {
                 } else {
                     // No conflicts, save directly
                     setBinding(actionId, pendingCombo);
+                    follow(pendingCombo);
                     setEditing(null);
                 }
             }
@@ -214,7 +192,7 @@ export function KeybindingsPanel() {
             document.removeEventListener('keydown', handleKeyDown, true);
             document.removeEventListener('keyup', handleKeyUp, true);
         };
-    }, [editing, setBinding, getConflictingActions]);
+    }, [editing, setBinding, getConflictingActions, follow]);
 
     // Handle conflict resolution
     const handleConfirmConflict = useCallback(() => {
@@ -223,8 +201,9 @@ export function KeybindingsPanel() {
         // Clear conflicting bindings and set the new one
         clearConflictingBindings(conflict.actionId, conflict.combo);
         setBinding(conflict.actionId, conflict.combo);
+        follow(conflict.combo);
         setConflict(null);
-    }, [conflict, clearConflictingBindings, setBinding]);
+    }, [conflict, clearConflictingBindings, setBinding, follow]);
 
     const handleCancelConflict = useCallback(() => {
         setConflict(null);
@@ -237,7 +216,8 @@ export function KeybindingsPanel() {
 
     const handleReset = useCallback((actionId: string) => {
         resetBinding(actionId);
-    }, [resetBinding]);
+        follow(getBinding(actionId));
+    }, [resetBinding, follow, getBinding]);
 
     /*
      * The capture box holds the keyboard for the length of the gesture.
@@ -267,7 +247,7 @@ export function KeybindingsPanel() {
     /*
      * The two `role="alertdialog"` confirms. Focus lands on the SAFE action, and
      * comes back on close: to the keycap for a conflict, and to the reset-all
-     * trigger — or, once "Reset all" has disabled that trigger, to the search
+     * trigger — or, once there is nothing left to reset, to the search
      * field, because focus must stay in the panel and never fall to `<body>`.
      */
     // The conflict is already null by the time the close runs, so the row it
@@ -278,53 +258,40 @@ export function KeybindingsPanel() {
     }, [conflictId]);
 
     useConfirmFocus(Boolean(conflictId), conflictCancelRef, () => keycapFor(conflictFrom.current));
-    useConfirmFocus(confirmingResetAll, resetAllCancelRef, () => {
-        const trigger = resetAllTriggerRef.current;
-        return trigger && !trigger.disabled ? trigger : searchRef.current;
-    });
+    useConfirmFocus(confirmingResetAll, resetAllCancelRef, () => resetAllTriggerRef.current ?? searchRef.current);
 
     return (
         <div className="keybindings-panel" ref={panelRef}>
+            <KeyboardPicture
+                picked={query.trim() ? null : picked}
+                onPoint={setPointed}
+                onPick={(key, held) => {
+                    setQuery('');
+                    setPicked((now) => (isPicked(now, key, held) ? null : { key, held }));
+                }}
+            />
+
             <div className="keybindings-toolbar">
                 <Input
                     ref={searchRef}
                     type="search"
                     className="keybindings-search"
                     aria-label="Search shortcuts"
-                    placeholder="Search actions or keys…"
+                    placeholder={pointed ?? 'Find a shortcut'}
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                 />
-                <SegmentedControl
-                    aria-label="Shortcut surface"
-                    className="keybindings-surface"
-                    value={surface}
-                    options={SURFACE_FILTERS}
-                    onChange={setSurface}
-                />
-            </div>
-
-            <div className="keybindings-meta">
-                <p className="keybindings-description">
-                    Click a shortcut to change it, then press the keys. Escape cancels.
-                </p>
-                <div className="keybindings-meta__right">
-                    <Chip title="Shortcuts shown by the current filter">{visibleCount} shown</Chip>
-                    {customCount > 0 && (
-                        <Chip tone="warning" title="Shortcuts you have changed from their defaults">
-                            {customCount} customised
-                        </Chip>
-                    )}
+                {customCount > 0 && (
                     <Button
                         ref={resetAllTriggerRef}
-                        variant="danger"
+                        variant="ghost"
                         className="keybindings-reset-all"
+                        hint="All shortcuts as they came"
                         onClick={() => setConfirmingResetAll(true)}
-                        disabled={customCount === 0}
                     >
-                        Reset All to Defaults
+                        Reset shortcuts
                     </Button>
-                </div>
+                )}
             </div>
 
             {/* In-UI confirm. A native confirm() would steal focus from a live
@@ -337,10 +304,8 @@ export function KeybindingsPanel() {
                     role="alertdialog"
                     aria-label="Reset every shortcut"
                     /*
-                     * HA-23 / U14: Escape cancels THIS confirm and stops there.
-                     * Without the handler it fell through to the Settings modal
-                     * underneath, so answering "no" to a question closed the
-                     * whole panel — the shape `AppMenuBar` has always had right.
+                     * Escape cancels this confirm and stops there: answering
+                     * "no" to a question does not close the settings around it.
                      */
                     onKeyDown={(event) => {
                         if (event.key !== 'Escape') return;
@@ -374,24 +339,12 @@ export function KeybindingsPanel() {
                 </Callout>
             )}
 
-            {groups.length === 0 && (
-                <Callout variant="info" title="No shortcut matches that">
-                    Try fewer letters, or switch the surface filter back to All.
-                </Callout>
-            )}
+            {groups.length === 0 && query.trim() !== '' && <p className="keybindings-none" role="status">Nothing by that name</p>}
 
             {groups.map((group) => (
-                <section key={group.category} className="keybindings-category">
-                    <header className="keybindings-category-head">
-                        <h4 className="keybindings-category-title">{group.category}</h4>
-                        {group.surfaces.map((where) => (
-                            <Chip key={where} className="keybindings-surface-chip">
-                                {SURFACE_LABEL[where]}
-                            </Chip>
-                        ))}
-                    </header>
-
-                    <List role="group" aria-label={group.category} className="keybindings-list">
+                <section key={group.label} className="keybindings-category">
+                    <h4 className="keybindings-category-title">{group.label}</h4>
+                    <List role="group" aria-label={group.label} className="keybindings-list">
                         {group.actions.map((action) => {
                             const currentBinding = getBinding(action.id);
                             const isEditing = editing?.actionId === action.id;
@@ -404,6 +357,16 @@ export function KeybindingsPanel() {
                                         className={`keybindings-row${isEditing ? ' is-capturing' : ''}`}
                                         actions={
                                             <>
+                                                {/* Before the keycap: it comes and goes, and the caps stay in line. */}
+                                                {isCustomized && !isEditing && (
+                                                    <IconButton
+                                                        label={`Reset ${action.label} to its default`}
+                                                        title="Reset to default"
+                                                        className="keybindings-reset"
+                                                        icon={<RevertGlyph />}
+                                                        onClick={() => handleReset(action.id)}
+                                                    />
+                                                )}
                                                 {isEditing ? (
                                                     <span
                                                         ref={captureRef}
@@ -433,18 +396,6 @@ export function KeybindingsPanel() {
                                                         )}
                                                     </Button>
                                                 )}
-
-                                                <span className="keybindings-revert-slot">
-                                                    {isCustomized && !isEditing && (
-                                                        <IconButton
-                                                            label={`Reset ${action.label} to its default`}
-                                                            title="Reset to default"
-                                                            className="keybindings-reset"
-                                                            icon={<RevertGlyph />}
-                                                            onClick={() => handleReset(action.id)}
-                                                        />
-                                                    )}
-                                                </span>
                                             </>
                                         }
                                     >

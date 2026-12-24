@@ -36,6 +36,7 @@ import {
     Toggle,
 } from '@openjammer/oj-ui';
 import type { StatusPillStatus } from '@openjammer/oj-ui';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore, type LatencyClassification } from '../../store/audioStore';
 import { inWebCore } from '../../core/coreSwitch';
 import { classifyLatency } from '../../core/latency';
@@ -122,6 +123,7 @@ export function CoreAudioSettings() {
     const setLowLatencyUserSet = useAudioStore((s) => s.setLowLatencyUserSet);
     const velocity = useAudioStore((s) => s.defaultVelocity);
     const setVelocity = useAudioStore((s) => s.setDefaultVelocity);
+    const playingSong = useArrangementStore((s) => s.isPlaying);
     const lowLatencyGuide = useLowLatencyGuide();
     const [outputOpen, setOutputOpen] = useState(false);
     const [inputOpen, setInputOpen] = useState(false);
@@ -347,21 +349,9 @@ export function CoreAudioSettings() {
                 </Callout>
             )}
 
-            <section className="oj-set-section">
-                <h3 className="oj-set-section__title">Devices</h3>
-
-                <div className="oj-set-row">
-                    <div className="oj-set-row__text">
-                        <RowLabel words={HINTS.setOutput}>Output</RowLabel>
-                        {/* Kept on screen: switching interrupts the sound. */}
-                        <span className="oj-set-row__desc">
-                            {changing === 'device'
-                                ? 'Switching… the sound pauses for a moment.'
-                                : audio
-                                    ? 'Switching pauses the sound for a moment.'
-                                    : 'The engine was started without a sound card.'}
-                        </span>
-                    </div>
+            <section className="oj-set-section" aria-label="Devices">
+                <div className="oj-set-row oj-aud-pick">
+                    <RowLabel words={HINTS.setOutput}>Output</RowLabel>
                     <div className="oj-set-row__control">
                         <DeviceSelect
                             className="oj-aud-device"
@@ -375,14 +365,11 @@ export function CoreAudioSettings() {
                         />
                     </div>
                 </div>
+                {/* Said on screen only while it matters: with the song playing, everyone hears the pause. */}
+                {(changing === 'device' || (playingSong && audio)) && <p className="oj-set-note">Switching pauses the sound for a moment.</p>}
 
-                <div className="oj-set-row">
-                    <div className="oj-set-row__text">
-                        <RowLabel words={HINTS.setInput}>Input</RowLabel>
-                        <span className="oj-set-row__desc">
-                            {changing === 'input' ? 'Switching…' : 'Use headphones to avoid feedback.'}
-                        </span>
-                    </div>
+                <div className="oj-set-row oj-aud-pick">
+                    <RowLabel words={HINTS.setInput}>Input</RowLabel>
                     <div className="oj-set-row__control">
                         <DeviceSelect
                             className="oj-aud-device"
@@ -398,12 +385,10 @@ export function CoreAudioSettings() {
                 </div>
             </section>
 
-            <section className="oj-set-section">
-                <h3 className="oj-set-section__title">Latency</h3>
-
+            <section className="oj-set-section" aria-label="Latency">
                 <Toggle
                     label="Low latency"
-                    description={`Runs the engine ${LOW_LATENCY_MS} ms ahead of the card. Until you choose, it is on, and goes longer by itself when the sound drops out.`}
+                    hint={{ hint: 'Low latency', explain: `Runs the engine ${LOW_LATENCY_MS} ms ahead of the card. Until you choose, it is on, and goes longer by itself when the sound drops out.` }}
                     checked={pending?.lowLatency ?? false}
                     disabled={!audio}
                     onChange={(checked) => {
@@ -435,17 +420,16 @@ export function CoreAudioSettings() {
                 <summary>Advanced</summary>
                 <div className="oj-aud-advanced-body">
                     <div className="oj-set-row">
-                        <div className="oj-set-row__text">
-                            <span className="oj-set-row__label">
-                                Sample rate
-                                {pending && ownRate === pending.rate && <Chip>Device rate</Chip>}
-                            </span>
-                            <span className="oj-set-row__desc">
-                                {audio
+                        <RowLabel
+                            words={{
+                                hint: pending && ownRate === pending.rate ? 'The rate of the card' : 'Sample rate',
+                                explain: audio
                                     ? `The patch runs at ${formatRate(audio.rate)}, the card's rate: nothing is resampled. A change waits while a take records or the transport plays.`
-                                    : 'Set by the sound card the engine plays on.'}
-                            </span>
-                        </div>
+                                    : 'Set by the sound card the engine plays on.',
+                            }}
+                        >
+                            Sample rate
+                        </RowLabel>
                         <div className="oj-set-row__control">
                             {rateOptions.length <= 4 ? (
                                 <SegmentedControl

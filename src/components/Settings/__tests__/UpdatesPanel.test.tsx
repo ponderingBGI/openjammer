@@ -70,12 +70,9 @@ describe('UpdatesPanel', () => {
         expect(screen.getByRole('tab', { name: 'Stable' })).toHaveAttribute('aria-selected', 'true');
         expect(screen.getByRole('tab', { name: 'Canari' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /Download Stable/i })).toBeInTheDocument();
-        // The hero carries the headline; the sentence that explains the tier sits
-        // on the row it belongs to, so neither one has to be both.
-        expect(screen.getByText('Updates apply on reload')).toBeInTheDocument();
-        expect(
-            screen.getByText(/browser version updates on reload; desktop channels are manual downloads/i),
-        ).toBeInTheDocument();
+        // A page is always the newest one: it says its version and nothing to do.
+        expect(screen.queryByRole('switch')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
     });
 
     it('keeps channel and manual download controls visible on unsupported native installs', () => {
@@ -96,7 +93,9 @@ describe('UpdatesPanel', () => {
         expect(screen.getByRole('tablist', { name: /release channel/i })).toBeInTheDocument();
         expect(screen.getByRole('tab', { name: 'Canari' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /Download Stable/i })).toBeInTheDocument();
-        expect(screen.getAllByText(/Manual \.dmg updates/i).length).toBeGreaterThan(0);
+        // Why it does not update by itself is what the version says when asked.
+        expect(screen.getByText(/Manual \.dmg updates/i)).toBeInTheDocument();
+        expect(screen.queryByRole('switch')).toBeNull();
     });
 
     /*

@@ -10,6 +10,7 @@ import { useInk } from '../../../song/ink';
 import { arrangementLengthTicks } from '../../../song/time';
 import { sectionCommands, songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
+import { useSettingsPanel } from '../../Settings/settingsOpen';
 import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
@@ -454,6 +455,30 @@ describe('the commands that fit', () => {
         expect(first()[0]).toBe('Paste');
     });
 
+    it('are what can play on a track, where one is asked for', () => {
+        const offer = (kind: string, title: string, plays = false) => register({ id: `node.add.core.${kind}`, kind, title, group: 'Nodes', targets: ['global'], surfaces: ['palette', 'menu'], plays, run });
+        offer('keys.in', 'Add Keys');
+        offer('instrument.synth', 'Add Synth', true);
+        offer('audio.in', 'Add Microphone');
+        offer('audio.reverb', 'Add Reverb');
+        offer('instrument.organ', 'Add Organ', true);
+        const ctx = { ...buildPaletteCtx(), ownTrack: true };
+        expect(firstCommands(ctx).map(({ action }) => action.title)).toEqual(['Add Synth', 'Add Microphone', 'Add Organ']);
+        // By its name anything is found all the same.
+        expect(fittingCommands('reverb', ctx)[0]!.action.title).toBe('Add Reverb');
+    });
+
+    it('ask for a track by name on that shelf', () => {
+        registerAll(songCommands());
+        const asked = vi.fn();
+        const heard = (event: Event) => asked((event as CustomEvent).detail);
+        window.addEventListener('openjammer:ask', heard);
+        const ctx = buildPaletteCtx();
+        pickCommand(commandNamed('new track', ctx)!, ctx, 'new track');
+        window.removeEventListener('openjammer:ask', heard);
+        expect(asked).toHaveBeenCalledWith({ track: true });
+    });
+
     it('have what is on the shelf first where the words fit two', () => {
         for (const [id, title] of [['audio.recorder', 'Add Recorder'], ['audio.reverb', 'Add Reverb']] as const) register({ id: `node.add.core.${id}`, kind: id, title, group: 'Sound', targets: ['global'], run });
         expect(fitting('re').map(([title]) => title).slice(0, 2)).toEqual(['Add Reverb', 'Add Recorder']);
@@ -498,12 +523,13 @@ describe('the parts of the app, by the names people have for them', () => {
         expect(meant('keyboard')).toBe('Add Keys');
     });
 
-    it('a page of the settings opens on that page', () => {
-        const pages: unknown[] = [];
-        const heard = (event: Event) => pages.push((event as CustomEvent).detail);
-        window.addEventListener('openjammer:toggle-settings', heard);
-        for (const words of ['settings', 'audio settings', 'keyboard shortcuts', 'updates']) pick(words);
-        window.removeEventListener('openjammer:toggle-settings', heard);
-        expect(pages).toEqual(['appearance', 'audio', 'keybindings', 'updates']);
+    it('a part of the settings opens at that part', () => {
+        const parts = ['settings', 'audio settings', 'keyboard shortcuts', 'updates'].map((words) => {
+            useSettingsPanel.getState().close();
+            pick(words);
+            return useSettingsPanel.getState().asked?.part;
+        });
+        expect(parts).toEqual(['appearance', 'audio', 'keybindings', 'updates']);
+        useSettingsPanel.getState().close();
     });
 });

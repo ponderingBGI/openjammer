@@ -81,11 +81,12 @@ import { goesOnAWire, kindActions } from './kindActions';
 import { attachAutoGain } from './autoGain';
 import { attachSongsAlong } from './songsAlong';
 import { attachDecks } from './decksRun';
-import { attachKeyboardInHand, handedOn } from './keyboardInHand';
+import { attachKeyboardInHand, handedOn, isInstrument } from './keyboardInHand';
 import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
 import { listenWith, useListening } from './morphStore';
 import { faderLines } from './faderLast';
 import { songId } from './coreSongNotes';
+import { addTrack } from '../song/beginSong';
 import { chosenClipIds, chosenLane } from '../song/chosen';
 import { effectOnClips, namesTaken, sameClipsAs, type OnClips } from './clipEffects';
 import { closedLines, effectOf } from './passes';
@@ -104,19 +105,20 @@ import {
     genericDefinition,
     hasPlace,
     keepUnchanged,
+    kindTitle,
     moveLines,
     nodeSize,
     numberOf,
     restingSize,
-    takeCopy,
     swapLines,
+    takeCopy,
     typeSwapLines,
     type CoreClip,
     type CoreModel,
     type CoreOverlay,
     type Refusal,
 } from './projection';
-import { recordedOf, type Choice } from './recorded';
+import { recordedOf, written, type Choice } from './recorded';
 import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, holdOf, leftToDo, patchAfter, swingsOn, tidyLines, withJoints } from './joins';
@@ -676,8 +678,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const own = recordedOf(kind)?.sets;
         const sets = own && new Map(Object.entries(own));
         const holder = viewed();
+        const spec = session.kinds.get(kind);
+        if (ctx?.ownTrack && spec && isInstrument(spec)) {
+            bring(kind);
+            addTrack({ name: kindTitle(spec), voice: written({ kind, sets: own ?? Object.fromEntries(firstSets(kind) ?? []) }) });
+            return null;
+        }
         inputFor(kind, session);
-        const wire = chosenWire(kind);
+        const wire = ctx?.ownTrack ? null : chosenWire(kind);
         if (wire) {
             const into = store.getState().connections.get(wire)?.targetNodeId ?? '';
             const on = await binding.insertKind(kind, wire);
@@ -695,6 +703,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (!joined && id && size && place && viewed() === holder) stepBackFor({ ...place, ...size });
         if (!id || detached) return null;
         store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+        if (ctx?.ownTrack && kind === 'audio.in') addTrack({ card: id });
         // A new fader stands at its right end (`firstSets`) and takes the next dials that are turned.
         if (kind === MORPH_KIND) listenWith({ node: id, end: 'b' });
         return id;
