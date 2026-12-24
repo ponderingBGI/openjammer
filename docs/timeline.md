@@ -286,6 +286,8 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 the lane of the microphone, an `audio.in`.
 
 - A microphone that only feeds what measures it (a tuner, a level) is not taken down.
+- Two microphones that hear the same `channel` hear one voice: it goes to the one chosen last, by its
+  card or its lane, so a second voice gets a lane of its own and the first is not doubled.
 - The page asks the engine for every sample the microphone hears (`tap`), and learns how loud the
   room is. What stands out from it is a phrase, from just before its first sound to three seconds
   of quiet, whose silence is cut off again.

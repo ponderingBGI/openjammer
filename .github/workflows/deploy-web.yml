@@ -25,9 +25,10 @@ name: Deploy web
 # or by hand (preview, unless `production` is ticked on main).
 #
 # canari is merged into more often than Vercel's free plan has deployments (100
-# in 24 hours), so its site goes up at most every half hour, always with the
-# newest commit whose CI passed (scripts/ci/web-due.sh). The schedule brings up
-# what waited for the half hour, and tries again after a refusal.
+# in 24 hours), so after 50 of them its site goes up at most every half hour,
+# always with the newest commit whose CI passed (scripts/ci/web-due.sh). The
+# schedule brings up what waited, and tries again after a refusal; GitHub runs
+# it late or not at all on a busy day, so the next merge does the same.
 
 on:
   workflow_run:

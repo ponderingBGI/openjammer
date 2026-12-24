@@ -448,8 +448,8 @@ impl Service {
         if self.stage.sides.in_use() {
             self.follow_main();
         }
-        let transports = &self.stage.player.sandbox.transports;
-        (self.left_off).keep(&self.path, transports, &mut self.journal, true);
+        let (player, kinds) = (&self.stage.player, &self.running);
+        (self.left_off).keep(&self.path, player, kinds, &mut self.journal, true);
         self.tell_all("audio changed");
     }
 }

@@ -1893,8 +1893,8 @@ fn serve_one(
         sound::start_as_tests_ask();
         // After an engine that ended without a word the song goes on where it
         // would be now, from the first block on.
-        let transports = &mut service.stage.player.sandbox.transports;
-        service.left_off = crate::left_off::go_on(path, transports);
+        let player = &mut service.stage.player;
+        service.left_off = crate::left_off::go_on(path, player, &service.running);
         // The ring is filled before the device starts, so that it starts with
         // sound and not with an underrun.
         service.stage.fill();
@@ -4050,16 +4050,21 @@ impl Service {
             let mut lines = transports.news(due);
             let problems = std::mem::take(&mut transports.problems);
             let moved = !lines.is_empty();
-            // Where the song that is heard is, and no other.
-            if !self.stage.waits {
-                let transports = &self.stage.player.sandbox.transports;
-                (self.left_off).keep(&self.path, transports, &mut self.journal, moved);
-            }
             lines.extend(problems.iter().map(|p| format!("problem {p}")));
             for line in lines {
                 self.tell_all(&line);
             }
             let stage = &self.stage;
+            // Where the song that is heard is, and no other.
+            if !stage.waits {
+                self.left_off.keep(
+                    &self.path,
+                    &stage.player,
+                    &self.running,
+                    &mut self.journal,
+                    moved,
+                );
+            }
             if self.kept_by.done(|| stage.now()) {
                 self.stop = true;
             }
