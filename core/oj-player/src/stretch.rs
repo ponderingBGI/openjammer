@@ -298,7 +298,9 @@ impl Plan {
         };
         let off = off / song.rate() * 1000.0;
         match self.timed {
-            true => 0.12 * (off - 1000.0 * FINE).max(0.0) + 0.001 * off,
+            // A few ms are heard far more than one: a hat between two kicks
+            // is not moved to where a low tone goes on smoothly.
+            true => 0.12 * (off - 1000.0 * FINE).max(0.0) + 0.001 * off + 0.08 * off * off,
             false => 0.01 * off,
         }
     }
