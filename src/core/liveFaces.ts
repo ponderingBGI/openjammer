@@ -156,7 +156,7 @@ export function panelDraws(kind: string, port: string): boolean {
  */
 const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     ...portsFromCards((card) => card.panelOutputs),
-    'audio.looper': new Set(['state', 'layers', 'kept', 'position', 'loop', 'level', 'resume']),
+    'audio.looper': new Set(['state', 'layers', 'kept', 'old', 'position', 'loop', 'level', 'resume']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'note.steps': new Set(['at']),
