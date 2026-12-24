@@ -58,6 +58,8 @@ export function MomentCard({ keeper, spot, turn, kept, here, left, onStep }: Mom
     }, [recipe, kinds, at, size, turn]);
 
     const free = kept && keeper.mine && !recording;
+    /** Whether something the step was about is not there today. */
+    const gone = [...stands.cards, ...stands.song].some(([id, stand]) => stand === 'gone' && spot.about.ids.has(id));
     const touched = (id: string) => spot.about.ids.has(id);
     const mine = (id: string, stand: Standing | undefined) => `${stand === 'same' ? 'is-same' : stand === 'gone' ? 'is-gone' : 'is-other'}${touched(id) ? ' is-touched' : ''}`;
     /** A press on something takes it into today; what is there already has nothing to take. */
@@ -142,7 +144,7 @@ export function MomentCard({ keeper, spot, turn, kept, here, left, onStep }: Mom
             {free && (
                 <div className="oj-moment__acts">
                     {!(at === spot.id ? here : recipe.at === at) && <Button variant="primary" onClick={() => void keeper.go(at)}>Go here</Button>}
-                    {step && (step.off || recipe.rests(step.id)
+                    {step && !(spot.about.kind === 'delete' && !step.off && !gone) && (step.off || recipe.rests(step.id)
                         ? step.off && <Button hint={HINTS.stepBack} onClick={() => void keeper.turn(step, true)}>Put back</Button>
                         : <Button hint={HINTS.stepOut} onClick={() => void keeper.turn(step, false)}>{spot.about.kind === 'delete' ? 'Bring it back' : 'Take out'}</Button>)}
                 </div>
