@@ -468,6 +468,15 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 (`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
 same name. Never another number, because that is somebody's dial.
 
+**An effect is shaken out of its cable, and laid on another.** Carry one and turn round three times
+with real strokes (`Canvas/shake.ts`): it comes loose, and the cable closes behind it, so what is held
+sounds on. What turns its dials stays with it. Carried over a cable, that parts and is seen to run
+through the card; let go, it is in there. The one that fits is the nearest under the card's middle: sound
+for an effect on sound, notes for a chord or an arpeggio. Only an effect with neither end in a cable goes
+into one, and one that was shaken out goes nowhere until it was carried a bit away. Where the two cards
+stand too close they make room (`roomOnCable`). The move and all of the cables are one `Ctrl+Z`
+(`Canvas/intoCable.ts`, `core/takeOut.ts`).
+
 **One keyboard plays the whole song.** Its cable goes to the instrument in hand: the one just added,
 or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). A lane that has no
 track yet stands for its card. So each part is
