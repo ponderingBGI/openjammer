@@ -205,7 +205,9 @@ fn one_bass_at_a_time() {
         );
     }
     // The new one is whole on the line.
-    let peak = new[4 * BAR..4 * BAR + 600].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    let peak = new[4 * BAR..4 * BAR + 600]
+        .iter()
+        .fold(0.0f32, |m, x| m.max(x.abs()));
     assert!(peak > 0.34, "{peak}");
 }
 

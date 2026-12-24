@@ -21,9 +21,22 @@ const ROWS = 8;
 /** Every row, from 1. */
 export const DECK_ROWS = Array.from({ length: ROWS }, (_, i) => i + 1);
 export const rowInput = (row: number) => `in${row}`;
+/** The trigger of its own that brings a row in, for a pad. */
+export const rowGo = (row: number) => `go${row}`;
 export const rowLevel = (row: number) => `level${row}`;
 /** How long a change may be, in bars. */
 export const LENGTHS = [4, 8, 16, 32] as const;
+/** As many bars as the longest change, and a little more, lie before a hand that pulls. */
+export const SHOWN = 36;
+/** With fewer the hand is back at the button. */
+const LEAST = 2;
+/** The length a hand pulls to, `along` the bars that are shown, from 0 to 1; 0 where it lets go of the idea. */
+export function lengthAt(along: number): number {
+    const bars = along * SHOWN;
+    if (bars < LEAST) return 0;
+    const off = (length: number) => Math.abs(Math.log(length / bars));
+    return LENGTHS.reduce<number>((best, length) => (off(length) < off(best) ? length : best), LENGTHS[0]);
+}
 /** What `bars` and `start` are unless set: `kind.oj`. */
 export const BARS = 16;
 const PHRASE = 3;
@@ -59,6 +72,24 @@ export function behind(patch: CoreDoc, from: string): Set<string> {
 export function playersIn(patch: CoreDoc, decks: string, row: number): string[] {
     const from = patch.wires.get(`${decks}.${rowInput(row)}`);
     return from ? [...behind(patch, from)].filter((node) => patch.nodes.get(node)?.kind === PLAYER) : [];
+}
+
+/**
+ * What a row is called by: the songs in it, else what sounds there, seen
+ * through what is done to it (an echo, a filter) and through a mix.
+ */
+export function namesRow(model: CoreModel, input: string): string[] {
+    const { patch } = model;
+    const songs = [...behind(patch, patch.wires.get(input) ?? '')].filter((node) => patch.nodes.get(node)?.kind === PLAYER);
+    if (songs.length) return songs;
+    const joints = jointsOf(patch);
+    const names = (input: string, depth: number): string[] => wiresInto(patch, input, joints).flatMap(({ from }) => {
+        const [node] = splitRef(from);
+        const into = depth > 0 ? effectOf(kindOf(model, node))?.in.name : undefined;
+        const within = into ? names(`${node}.${into}`, depth - 1) : [];
+        return within.length ? within : [node];
+    });
+    return [...new Set(names(input, patch.nodes.size))];
 }
 
 /** The row of a Decks a sound goes into, through whatever effects. */

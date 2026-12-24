@@ -35,6 +35,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 216, width: 304 },
     'audio.player': { extraHeight: 216, width: 384 },
+    'audio.decks': { extraHeight: 190, width: 384 },
     'picture.out': { extraHeight: 130, width: 224 },
     'video.in': { extraHeight: 190, width: 256 },
     'video.out': { extraHeight: 150, width: 256 },
@@ -73,6 +74,7 @@ const SOCKETS_ONLY: Readonly<Record<string, ReadonlySet<string>>> = {
     'ctl.cycle': new Set(['position', 'bpm']),
     'note.arp': new Set(['position', 'bpm']),
     'audio.player': new Set(['clock', 'tempo', 'beats', 'bar']),
+    'audio.decks': new Set(['clock', 'tempo', 'beats', 'bar']),
     'ctl.transport': new Set(['play', 'pause', 'stop', 'seek', 'ramp', 'unit', 'loop_from', 'loop_to', 'autoplay', 'map']),
 };
 
@@ -105,6 +107,9 @@ const STEP_INPUTS = Array.from({ length: 8 }, (_, i) => stepInput(i + 1));
 /** What a `note.steps` keeps time by: it follows the song with no wire, so there is no dial. */
 export const STEPS_CLOCK = ['playing', 'position', 'bpm'] as const;
 
+/** What each of the eight rows of an `audio.decks` has: its sound, what brings it in, and what stays of it. */
+const DECK_PORTS = ['in', 'go', 'level'].map((name) => Array.from({ length: 8 }, (_, i) => `${name}${i + 1}`));
+
 /** The inputs of a sampler's eight zones: each a sample and its root. */
 const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
 
@@ -113,6 +118,7 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
     'note.steps': STEP_INPUTS,
     'audio.looper': ['length'],
+    'audio.decks': DECK_PORTS.slice(0, 2).flat(),
     'text.lyrics': ['lyrics'],
     'video.in': ['from', 'live'],
     'video.out': ['picture', 'name'],
@@ -124,7 +130,7 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * family by name, a sampler's zones, roots, gain and
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a microphone's mute by its button, a looper's pedals, mutes and length by its tape, a
- * player's song, places, beats and loop by its wave, a sample's crop by the handles on its waveform, a device's map by the cables
+ * player's song, places, beats and loop by its wave, the rows of a Decks by their strips, a sample's crop by the handles on its waveform, a device's map by the cables
  * from its controls, a sequencer's steps by their columns.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -134,6 +140,7 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))]),
     'audio.player': new Set(['song', 'press', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first']),
+    'audio.decks': new Set([...DECK_PORTS.flat(), 'go', 'bars', 'first']),
     'audio.in': new Set(['mute']),
     'audio.sample': new Set(['sample', 'start', 'end']),
     'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),
@@ -159,6 +166,7 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
     'audio.looper': new Set(['state', 'layers', 'kept', 'position', 'loop', 'level']),
     'audio.player': new Set(['playing', 'waiting', 'position', 'length', 'rate']),
+    'audio.decks': new Set(['front', 'coming', 'progress', 'waiting']),
     'audio.in': new Set(['peak']),
     'audio.tuner': new Set(['key', 'cents']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
@@ -200,6 +208,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.filter': new Set(['mode']),
     'audio.looper': new Set(['wet', 'dry']),
     'audio.player': new Set(['speed', 'follow', 'keylock', 'start', 'repeat', 'level']),
+    'audio.decks': new Set(['start']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),
     'note.steps': new Set(['step', 'velocity', 'beats']),

@@ -16,6 +16,8 @@ export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
     'audio.looper': ['state', 'layers', 'kept', 'position', 'loop', 'level'],
     // The wave shows them.
     'audio.player': ['playing', 'waiting', 'position', 'length', 'rate', 'beat', 'line'],
+    // The strips show them.
+    'audio.decks': ['front', 'coming', 'progress', 'waiting', 'arrived'],
 };
 
 /** Whether an output of a kind shows on the card with no wire on it and none being dragged. How far a job is (`job`) does not. */
