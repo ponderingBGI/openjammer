@@ -64,7 +64,7 @@ export const songLines = (id: string, sets: ReadonlyMap<string, string>, constan
 export async function asSample(session: CoreSession, constant: string): Promise<string> {
     const ref = parseBlobRef(constant);
     const bytes = ref && await keptBytes(session, ref.hash);
-    if (!bytes?.length || typeof readWav(bytes) !== 'string') return constant;
+    if (!ref || !bytes?.length || typeof readWav(bytes) !== 'string') return constant;
     const made = await asWav(bytes, ref.name);
     if (typeof made === 'string') throw new Error(made);
     const hash = await sha256Hex(made.bytes);
