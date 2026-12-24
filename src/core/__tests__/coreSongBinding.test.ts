@@ -1010,6 +1010,21 @@ describe('recording on a core session', () => {
         expect(session.transports.map((t) => t.words)).not.toContain('play');
     });
 
+    it('records with a transport that was only just made: it is asked again until it runs', async () => {
+        const session = armed();
+        session.patch = docFromLines(['node t timeline.track arm=1']);
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ["'transport' is neither a request nor a node of the kind ctl.transport"] });
+        await vi.waitFor(() => expect(session.transports).toHaveLength(2));
+        session.transports[1]!.answer(OK);
+        await vi.waitFor(() => expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'seek 0', 'play']));
+        expect(useArrangementStore.getState().recordError).toBeNull();
+    });
+
     it('ends a recording whose seek the transport refused, and says so', async () => {
         const session = armed();
         await opened(session);

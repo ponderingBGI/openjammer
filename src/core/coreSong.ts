@@ -1697,8 +1697,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     };
 
     /** Tell a transport that was just made: it is in the patch a block or two before it runs, and until then it refuses what it is told. */
-    const tellNew = async (words: string, node: string, cancelled: () => boolean): Promise<void> => {
-        for (const until = performance.now() + STARTS_MS; !(await session.transport(words, node)).ok && !cancelled() && performance.now() < until;) await new Promise((resolve) => { setTimeout(resolve, 5); });
+    const tellNew = async (words: string, node: string, cancelled: () => boolean): Promise<CoreAnswer> => {
+        for (const until = performance.now() + STARTS_MS; ;) {
+            const answer = await session.transport(words, node);
+            if (answer.ok || cancelled() || performance.now() > until) return answer;
+            await new Promise((resolve) => { setTimeout(resolve, 5); });
+        }
     };
 
     /** A transport made here started at the tempo and meter of `arr`. */
@@ -2222,7 +2226,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             return toSing ? songEditsSent().then(open) : open();
         },
         record: (arr, tick, punch) => {
-            if (!transportNode()) makeTransport(arr);
+            const fresh = !transportNode();
+            if (fresh) makeTransport(arr);
             const ppq = arr.ppq ?? PPQ;
             const range = punch && punch.endTick > punch.startTick ? ` punch=${formatNumber(punch.startTick / ppq)}-${formatNumber(punch.endTick / ppq)}` : '';
             // A pause (a Stop, another document opened) or a detach before it
@@ -2259,7 +2264,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                     if (!cancelled()) useArrangementStore.setState({ isRecording: false, isPlaying: false, transportPending: null, recordError: `Recording could not start: ${why.reasons.join('; ') || 'the transport refused'}` });
                 };
                 if (!cancelled()) {
-                    const seek = await session.transport(`seek ${formatNumber(tick / ppq)}`, node);
+                    const to = `seek ${formatNumber(tick / ppq)}`;
+                    const seek = await (fresh ? tellNew(to, node, cancelled) : session.transport(to, node));
                     if (!seek.ok) {
                         refused(seek);
                         await session.request('record off');
