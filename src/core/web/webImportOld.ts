@@ -277,7 +277,7 @@ export async function importOldSong(storage: ProjectStorage, kinds: ReadonlyMap<
     // Its start says it is the old song's (`broughtProject`): the project is never listed without that.
     const meta = await storage.create(old.name, async (id) => {
         for (const blob of made.blobs) await storage.writeBlob(id, blob.hash, blob.bytes);
-        await storage.writeNote(id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), summary: 'Imported', ...(made.song.length ? { song: text(made.song) } : {}), ...(made.groups.length ? { groups: made.groups } : {}), oldSong: true }));
+        await storage.writeNote(id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), ...(made.song.length ? { song: text(made.song) } : {}), ...(made.groups.length ? { groups: made.groups } : {}), oldSong: true }));
     });
     // What did not come is said once the project opens (`importReportFor`), as the import of a file says it.
     if (reportHasGaps(made.report)) {

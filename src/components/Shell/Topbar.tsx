@@ -4,9 +4,9 @@
  *
  * Left is the project: the name of the app, which steps back to all the songs,
  * and the way out of a node when inside one. Right is one
- * glyph, which opens the same way into the project, its versions, sharing and
- * help. What can be taken back shows once there is something, and so does
- * anything that is wrong. What is fine says nothing.
+ * glyph, which opens the same way into the project, sharing and help. What can
+ * be taken back shows once there is something, with the line of every step
+ * beside it (`components/Steps`), and so does anything that is wrong. What is fine says nothing.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -15,6 +15,7 @@ import { SetList } from './SetList';
 import { Breadcrumbs } from '../Toolbar/Breadcrumbs';
 import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
 import { WebProjectBar } from '../CoreStatus/WebProjectBar';
+import { BackToNow, StepsButton } from '../Steps/StepsButton';
 import { releaseChromeFocus } from './chromeFocus';
 import { CollabControl } from '../Collab/CollabControl';
 import { useSettingsPanel } from '../Settings/settingsOpen';
@@ -135,7 +136,9 @@ export function Topbar() {
                     icon="?"
                     onClick={() => window.dispatchEvent(new CustomEvent('openjammer:toggle-help'))}
                 />
+                <BackToNow />
                 <span className="oj-topbar__history">
+                    <StepsButton />
                     <IconButton
                         label={undoLabel}
                         hint={{ ...HINTS.undo, hint: undoLabel }}

@@ -10,6 +10,11 @@
 declare global {
   interface Window {
     showDirectoryPicker?: (options?: { mode?: 'read' | 'readwrite'; startIn?: 'music' }) => Promise<FileSystemDirectoryHandle>;
+    /** Chrome and Edge: tells what changes in a folder. */
+    FileSystemObserver?: new (changed: (records: ReadonlyArray<{ relativePathComponents: readonly string[]; relativePathMovedFrom?: readonly string[] | null }>) => void) => {
+      observe(handle: FileSystemHandle, options?: { recursive?: boolean }): Promise<void>;
+      disconnect(): void;
+    };
   }
   interface FileSystemDirectoryHandle {
     values(): AsyncIterableIterator<FileSystemHandle>;

@@ -8,6 +8,7 @@
 import { evaluateAutomation } from './automation';
 import { partOf } from './rounds';
 import { shiftMeters, shiftTempos, tempoAt } from './tempoMap';
+import { isKeptFree } from '../core/keptFree';
 import type { Arrangement, ArrangementClip, AutomationLane, AutomationPoint, Location } from './types';
 
 /** Time that came in at `at`, or went from there on where `by` is less than none. */
@@ -58,7 +59,7 @@ export function freshClipIds(arr: Arrangement): (id: string | undefined) => stri
     const clipIds = new Set(arr.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
     return (id) => {
         let next = `${id}.split`;
-        for (let n = 2; clipIds.has(next); n++) next = `${id}.split#${n}`;
+        for (let n = 2; clipIds.has(next) || isKeptFree(next); n++) next = `${id}.split#${n}`;
         clipIds.add(next);
         return next;
     };
