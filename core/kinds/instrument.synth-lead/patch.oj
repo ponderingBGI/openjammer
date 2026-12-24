@@ -1,0 +1,13 @@
+# A singing synth lead, in a room.
+node player audio.synth mono=1 glide=0.07 wave=2.25 unison=3 detune=11 spread=0.5 second=0.35 interval=-12 cutoff=2100 resonance=0.3 follow=0.5 drive=0.5 sweep=1.4 filter_decay=0.7 filter_sustain=0.55 decay=1.5 sustain=0.85 vibrato=13 rate=5.4 onset=0.7 level=0.16
+node late   ctl.add b=0.004
+node tail   ctl.multiply b=0.18
+node echo   audio.delay time=0.32 feedback=0.32 mix=0.14
+node space  audio.reverb size=0.6 damping=0.5
+node loud   audio.gain glide=0.02
+
+wire late.value   -> player.attack
+wire tail.value   -> player.release
+wire player.audio -> echo.audio
+wire echo.audio   -> space.audio
+wire space.audio  -> loud.audio

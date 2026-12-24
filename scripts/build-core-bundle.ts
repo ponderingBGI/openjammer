@@ -12,6 +12,7 @@
  *   core-bundle/share/kinds/<kind>/...                            resources: core/kinds
  *   core-bundle/share/addons/<id>/addon.oj                       resources: core/addons
  *   core-bundle/share/prebuilt/{index,<kind>.wasm}                resources: core/prebuilt
+ *   core-bundle/share/sounds/<hash>                               resources: core/sounds
  *   core-bundle/share/licenses/...                                resources: core/licenses
  *
  * `src-tauri/tauri.core.conf.json` adds the three programs as sidecars (Tauri puts
@@ -50,6 +51,7 @@ import { basename, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hostingOutDir, readJuceRecord, stageLicenses, type JuceRecord } from './core-bundle-licenses.ts';
 import { HEADLESS_TARGET, headlessArchive, headlessFolder, packHeadless, runsHere } from './core-bundle-headless.ts';
+import { shippedSounds } from './shipped-sounds.ts';
 
 const root = resolve(import.meta.dir, '..');
 const core = join(root, 'core');
@@ -124,6 +126,14 @@ function hostTriple(): string {
   return host;
 }
 
+// Asked before anything is built: a sound that is wrong is said at once.
+let sounds: string[] = [];
+try {
+  sounds = shippedSounds(core);
+} catch (error) {
+  fail((error as Error).message);
+}
+
 const host = hostTriple();
 const triple = target ?? host;
 const exe = triple.includes('windows') ? '.exe' : '';
@@ -184,6 +194,11 @@ cpSync(join(core, 'kinds'), join(share, 'kinds'), {
 });
 
 cpSync(join(core, 'addons'), join(share, 'addons'), { recursive: true });
+
+// The sounds its instruments name, with the list of where each came from.
+mkdirSync(join(share, 'sounds'));
+const listed = existsSync(join(core, 'sounds', 'SOURCES.md')) ? ['SOURCES.md'] : [];
+for (const name of [...sounds, ...listed]) copyFileSync(join(core, 'sounds', name), join(share, 'sounds', name));
 
 // The kinds built ahead of time, by an `oj` that runs here: the one just built
 // (a static musl `oj` runs on any Linux of its processor), or one built for

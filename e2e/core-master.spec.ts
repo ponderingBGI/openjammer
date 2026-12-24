@@ -5,7 +5,8 @@ import { loudness, showArrangement } from './journeys/coreSupport';
 /** The master: put in from the timeline, pulled by its line, and heard on the page's own engine. */
 
 type Bridge = { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean }>; graphSnapshot(): { connections: { sourceNodeId: string; targetNodeId: string }[] } } };
-const cables = (page: Page) => page.evaluate(() => (window as unknown as Bridge).__openjammerE2E.graphSnapshot().connections.map(({ sourceNodeId, targetNodeId }) => `${sourceNodeId} > ${targetNodeId}`).filter((cable) => !cable.startsWith('keys ')).sort());
+/** The cables of the canvas from card to card, none inside one. */
+const cables = (page: Page) => page.evaluate(() => (window as unknown as Bridge).__openjammerE2E.graphSnapshot().connections.map(({ sourceNodeId, targetNodeId }) => `${sourceNodeId} > ${targetNodeId}`).filter((cable) => !cable.startsWith('keys ') && !cable.includes('/')).sort());
 const button = (page: Page) => page.locator('.arrangement-corner').getByRole('button', { name: 'Master' });
 const gain = (page: Page) => page.getByRole('slider', { name: 'Master gain' });
 /** Take the line by its middle and pull it so many pixels down. */

@@ -1,0 +1,5 @@
+# The strings of an orchestra, plucked, in a room.
+node player audio.multisample sound=blob:ced60cc3c7fbd501e4001b3024f0b6d5165b10cf11d0acc27c8aa333b5f02bbd:pizzicato
+node space  audio.reverb size=0.75 damping=0.55
+
+wire player.audio -> space.audio

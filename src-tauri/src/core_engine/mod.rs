@@ -442,6 +442,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
         env_oj: std::env::var_os("OPENJAMMER_OJ").map(PathBuf::from),
         env_oj_home: std::env::var_os("OJ_HOME").map(PathBuf::from),
         env_prebuilt: std::env::var_os("OJ_PREBUILT").map(PathBuf::from),
+        env_sounds: std::env::var_os("OJ_SOUNDS").map(PathBuf::from),
         // Tauri puts sidecars beside the app's own program on every system.
         exe_dir: std::env::current_exe()
             .ok()
@@ -653,6 +654,9 @@ fn spec(
     }
     if let Some(prebuilt) = &files.prebuilt {
         env.push(("OJ_PREBUILT".into(), prebuilt.clone().into_os_string()));
+    }
+    if let Some(sounds) = &files.sounds {
+        env.push(("OJ_SOUNDS".into(), sounds.clone().into_os_string()));
     }
     // Only the compiler the app installed; without one the engine finds the
     // `rustc` on its path, as before.
@@ -1432,6 +1436,7 @@ mod tests {
             video: Some(PathBuf::from("/app/bin/openjammer-oj-video")),
             oj_home: Some(PathBuf::from("/app/core")),
             prebuilt: Some(PathBuf::from("/app/core/prebuilt")),
+            sounds: Some(PathBuf::from("/app/core/sounds")),
         };
         let remembered = Some(PathBuf::from("/config/core-audio.json"));
         let played = spec(
@@ -1460,6 +1465,10 @@ mod tests {
                     OsString::from("OJ_PREBUILT"),
                     OsString::from("/app/core/prebuilt")
                 ),
+                (
+                    OsString::from("OJ_SOUNDS"),
+                    OsString::from("/app/core/sounds")
+                ),
             ]
         );
         let null = spec(
@@ -1479,6 +1488,7 @@ mod tests {
             video: None,
             oj_home: None,
             prebuilt: None,
+            sounds: None,
             ..files
         };
         assert!(spec(
@@ -1886,6 +1896,7 @@ mod tests {
                 video: None,
                 oj_home: None,
                 prebuilt: None,
+                sounds: None,
             }),
             unavailable: None,
             found: true,
@@ -1980,6 +1991,7 @@ mod tests {
                 video: None,
                 oj_home: None,
                 prebuilt: None,
+                sounds: None,
             }),
             unavailable: None,
             found: true,

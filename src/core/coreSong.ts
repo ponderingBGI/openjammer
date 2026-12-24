@@ -13,7 +13,7 @@
  *
  * The engine conducts: each track of the song is played by the patch's
  * `timeline.track` node with the track's id, wired to an instrument. A track
- * added here gets that node, a voice (`audio.poly`) and an output of its own,
+ * added here gets that node, a voice (`instrument.synth`) and an output of its own,
  * once; what it plays is then chosen on the canvas. Play, stop, seek and loop
  * go to the patch's transport (`SongTransportDriver`), whose status moves
  * the playhead.
@@ -87,7 +87,7 @@ export const begunTracks = new Set<string>();
 export { TRACK_KIND };
 
 /** The voice and the output a track added on the core gets. */
-const TRACK_VOICE_KIND = 'audio.poly';
+const TRACK_VOICE_KIND = 'instrument.synth';
 const TRACK_OUT_KIND = 'audio.out';
 /** The filter a lane of a track's own strip may ask for (see `trackPatchLines`). */
 const STRIP_FILTER_KIND = 'audio.filter';
@@ -664,7 +664,7 @@ export function whyNoTrack(patch: CoreDoc, ref: string, kinds: ReadonlyMap<strin
     const node = patch.nodes.get(ref);
     if (!node) return `there is no node ${ref} for a track to play`;
     if (playedInstrument(patch, ref, kinds)) return null;
-    return patch.wires.has(`${ref}.notes`) ? `${ref} is played by a track already` : `${ref} takes no notes: a track plays an instrument, such as audio.voice or audio.drums`;
+    return patch.wires.has(`${ref}.notes`) ? `${ref} is played by a track already` : `${ref} takes no notes: a track plays an instrument, such as instrument.piano or instrument.drums`;
 }
 
 /** The op that adds a transport, held until played, at the song's tempo and meter. */
@@ -1906,7 +1906,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     setSongTransportDriver(driver);
     const levelsOff = attachCoreMixerLevels(session);
     // What a lane can move is the patch's: the inputs a track's sound reaches.
-    setTrackParamSource((_arr, track) => coreTrackParams(session.patch, session.kinds, track, followedNames()));
+    setTrackParamSource((_arr, track) => coreTrackParams(session.patch, session.kinds, track, followedNames(), session.insides));
 
     let positionOff: (() => void) | null = null;
     const followPosition = () => {
@@ -1950,6 +1950,11 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             void read();
         }),
         session.on('songReloaded', () => void read()),
+        // A port of a group came or went, or what it leads to inside: the dials its card has are what a lane can move.
+        session.on('kinds', () => trackParamsChanged()),
+        session.on('inside', (_kind, line) => {
+            if (!/^(set|unset|layout) /.test(line)) trackParamsChanged();
+        }),
         session.on('took', (track, clip, source) => {
             tookWaiting.push({ track, clip, source, made: soundsMade.has(source) || !source.startsWith('src_3aaudio_3a') });
             soundsMade.clear();

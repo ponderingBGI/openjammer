@@ -1,0 +1,5 @@
+# Two analogue drum machines, on the keys of General MIDI, in a room.
+node kit   audio.drummachine
+node space audio.reverb size=0.35 damping=0.55
+
+wire kit.audio -> space.audio

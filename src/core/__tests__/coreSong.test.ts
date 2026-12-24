@@ -228,7 +228,7 @@ describe('the song on the core', () => {
             'node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4',
             'node bass_5f1 timeline.track',
             'wire transport.beat -> bass_5f1.clock',
-            'node bass_5f1-voice audio.poly',
+            'node bass_5f1-voice instrument.synth',
             'node bass_5f1-pan audio.pan',
             'node bass_5f1-out audio.out',
             'wire bass_5f1.notes -> bass_5f1-voice.notes',

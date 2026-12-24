@@ -1,0 +1,5 @@
+# A drum kit and hand percussion, on the keys of General MIDI, in a room.
+node player audio.multisample sound=blob:0911f7199e2511e2ccea6719e434adc7c094bce369d195391dfd2d9e05622252:drums
+node space  audio.reverb size=0.35 damping=0.55
+
+wire player.audio -> space.audio

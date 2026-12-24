@@ -308,6 +308,8 @@ export const HINTS = {
     pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },
     pageUpdate: { hint: 'Update', explain: 'A new version is ready. The page reloads, so take it at a break.' },
     pageOldSong: { hint: 'Bring in the old song', explain: 'As a new project. The old one is left as it is.' },
+    pageSoundLoading: { hint: 'Loading', explain: 'Its sound is on its way. Once here it stays, with no network too.' },
+    pageSoundFailed: { hint: 'Not loaded', explain: 'Its sound could not be fetched. The page tries again by itself.' },
     pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
     pageNoRecord: { hint: 'No sound takes in a page', explain: 'A page keeps no files, so this recorder takes nothing here. The desktop app records sound.' },
 

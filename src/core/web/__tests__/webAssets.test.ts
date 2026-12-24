@@ -40,6 +40,7 @@ function index(over: Record<string, unknown> = {}) {
         addons: { file: 'addons.json', sha256: hash(ADDONS) },
         kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.saw.oj', sha256: hash('kind audio.saw') }, module: { file: 'kinds/audio.saw.wasm', sha256: hash('saw') } }],
         examples: [{ name: 'wobble', patch: { file: 'examples/wobble.oj', sha256: hash('node out audio.out') } }],
+        sounds: [],
         ...over,
     });
 }
@@ -152,6 +153,18 @@ describe('the engine’s files', () => {
         const elsewhere = [{ ...examples[1]!, blobs: [{ file: `examples/wobble.blobs/${hash(kick)}`, sha256: hash(kick) }] }];
         expect(() => readIndex(index({ examples: elsewhere }))).toThrow(/not named by its hash/);
         await expect(loadExample('base/', 'sampler', folder({ ...files, [`examples/sampler.blobs/${hash(kick)}`]: 'not the kick' }))).rejects.toThrow(/hash differs/);
+    });
+
+    it('says which sounds ship and fetches none of them', async () => {
+        const piano = hash('a grand piano');
+        const sounds = [{ file: `sounds/${piano}`, sha256: piano }];
+        const fetcher = folder({ ...FILES, 'index.json': index({ sounds }) });
+        expect((await loadBundle('base/', 'wobble', fetcher)).sounds).toEqual([piano]);
+        expect(fetcher.asked.some((url) => url.includes('sounds/'))).toBe(false);
+        for (const file of [`sounds/${hash('other')}`, 'sounds/piano.ojs', `examples/x.blobs/${piano}`]) {
+            expect(() => readIndex(index({ sounds: [{ file, sha256: piano }] }))).toThrow(/sounds|not named by its hash/);
+        }
+        expect(() => readIndex(index({ sounds: undefined }))).toThrow(/no list of sounds/);
     });
 
     it('runs only the engine of its own build when it was built with one', async () => {

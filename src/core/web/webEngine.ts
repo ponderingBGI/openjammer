@@ -104,9 +104,14 @@ export class WebEngine {
         return this.ask(encodeUtf8(text));
     }
 
-    /** Give the bytes a `blob:` constant names: `ok`, or `why ...` and `refused`. */
+    /**
+     * Give the bytes a `blob:` constant names, which whoever read them has
+     * checked against the hash (`webBlobs.ts`, `shippedSounds.ts`): the
+     * engine is not asked to again, since that takes it a tenth of a second
+     * for 16 MB, and it plays. `ok`, or `why ...` and `refused`.
+     */
     give(hash: string, bytes: Uint8Array): string {
-        return this.askWithBody(`blob ${hash}`, bytes);
+        return this.askWithBody(`blob ${hash} checked`, bytes);
     }
 
     /**
