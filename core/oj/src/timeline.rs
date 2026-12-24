@@ -382,13 +382,10 @@ fn recover_sound(
         Err(e) => return Err(format!("{}: {e}", spill.display())),
     };
     let channels = recorded.channels.max(1);
-    let whole = bytes.len() / (4 * channels as usize) * channels as usize;
-    if whole == 0 {
+    let samples = crate::wav::whole_frames(&bytes, channels);
+    if samples.is_empty() {
         return Ok(None);
     }
-    let samples: Vec<f32> = (bytes.as_chunks::<4>().0.iter().take(whole))
-        .map(|b| f32::from_le_bytes(*b))
-        .collect();
     let wav = crate::wav::bytes(&samples, channels, recorded.rate).map_err(|e| e.to_string())?;
     let hash = crate::blobs::put_in(&crate::blobs::own_dir(patch), &wav)?;
     let own = recorded.recorder.rsplit('/').next().unwrap_or_default();

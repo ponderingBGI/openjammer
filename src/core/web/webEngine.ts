@@ -331,8 +331,10 @@ export class WebEngine {
                     wasm.oj_failed(3);
                     continue;
                 }
+                // Memory that is new is zeros: a looper's 32 MiB are not filled again, which takes longer than a block lasts.
+                const old = kind.exports.memory.buffer.byteLength;
                 if (short > 0) kind.exports.memory.grow(Math.ceil(short / 65536));
-                if (what === ZERO) kind.views().bytes.fill(0, a, a + len);
+                if (what === ZERO) kind.views().bytes.fill(0, a, Math.min(a + len, old));
                 else if (kind.copier) {
                     if (what === WRITE) kind.copier.give(b, a, len);
                     else kind.copier.take(a, b, len);

@@ -396,22 +396,27 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
     let specs: Vec<_> = specs.into_iter().flatten().collect();
 
     // Order: Kahn's algorithm, lowest node index first so the result is stable.
+    // A node that works beside the engine is begun before any that waits for
+    // another such: those that can work at the same time do.
     let n = patch.nodes.len();
     let mut waiting: Vec<u32> = sources
         .iter()
         .map(|s| s.iter().flatten().count() as u32)
         .collect();
-    let mut ready: BinaryHeap<Reverse<u32>> = (0..n as u32)
+    let mut after = vec![0u32; n];
+    let mut ready: BinaryHeap<Reverse<(u32, u32)>> = (0..n as u32)
         .filter(|&i| waiting[i as usize] == 0)
-        .map(Reverse)
+        .map(|i| Reverse((0, i)))
         .collect();
     let mut order = Vec::with_capacity(n);
-    while let Some(Reverse(i)) = ready.pop() {
+    while let Some(Reverse((_, i))) = ready.pop() {
         order.push(i as usize);
+        let next = after[i as usize] + u32::from(specs[i as usize].beside);
         for &r in &readers[i as usize] {
+            after[r as usize] = after[r as usize].max(next);
             waiting[r as usize] -= 1;
             if waiting[r as usize] == 0 {
-                ready.push(Reverse(r));
+                ready.push(Reverse((after[r as usize], r)));
             }
         }
     }

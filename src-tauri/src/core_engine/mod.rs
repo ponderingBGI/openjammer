@@ -27,6 +27,7 @@ pub mod locate;
 pub mod plugin;
 pub mod process;
 pub mod rust;
+pub mod starters;
 pub mod supervisor;
 pub mod write;
 
@@ -808,6 +809,18 @@ pub fn core_open_recent(
     state.open_recent(&patch)
 }
 
+/// Make a new project, plain (`song`) or of a starter set, in
+/// `<Documents>/OpenJammer`, and serve it.
+#[tauri::command]
+pub fn core_new_starter(
+    state: tauri::State<'_, CoreState>,
+    starter: String,
+) -> Result<String, String> {
+    let projects = locate::default_project(&state.documents);
+    let projects = projects.parent().unwrap_or(&state.documents);
+    state.switch(starters::make(&starter, projects)?)
+}
+
 /// Copy the served project into a new folder inside one the person picks in
 /// the system's chooser. The answer is that folder, or `None` when the person
 /// cancelled.
@@ -1299,14 +1312,12 @@ pub async fn core_rust_remove(app: tauri::AppHandle) -> Result<rust::RustSaid, S
 pub enum ProjectChoice {
     /// A folder the person picks that holds a patch.
     Open,
-    /// A folder the person picks (or makes); its patch is made when missing.
-    New,
     /// The default project, `<Documents>/OpenJammer/Untitled`.
     Default,
 }
 
-/// Serve another project. Open and New ask the person for a folder in the
-/// system's chooser; the answer is the patch now served, or `None` when the
+/// Serve another project. Open asks the person for a folder in the system's
+/// chooser; the answer is the patch now served, or `None` when the
 /// person cancelled. The page reloads on the `core-engine` event that names
 /// the new patch.
 #[tauri::command]
@@ -1321,13 +1332,8 @@ pub async fn core_project(
         .clone();
     let folder = match choice {
         ProjectChoice::Default => Some(locate::default_project(&documents)),
-        ProjectChoice::Open | ProjectChoice::New => {
+        ProjectChoice::Open => {
             let ask = app.clone();
-            let title = if choice == ProjectChoice::New {
-                "Choose or make a folder for the new project"
-            } else {
-                "Open a project folder"
-            };
             let start = locate::default_project(&documents)
                 .parent()
                 .map(Path::to_path_buf)
@@ -1337,7 +1343,7 @@ pub async fn core_project(
                 use tauri_plugin_dialog::DialogExt;
                 ask.dialog()
                     .file()
-                    .set_title(title)
+                    .set_title("Open a project folder")
                     .set_directory(start)
                     .blocking_pick_folder()
                     .and_then(|picked| picked.into_path().ok())

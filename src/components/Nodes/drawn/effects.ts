@@ -99,6 +99,42 @@ const distortion: Drawing = {
     }],
 };
 
+// ── Volume ──────────────────────────────────────────────────────────────────
+
+/** How high a sound stands that is made so many times as loud: the most there is, four times, fills the picture. */
+const heightOfGain = (gain: number) => Math.sqrt(clamp(gain, 0, 4) / 4) * (MIDDLE - EDGE);
+const gainAt = (y: number) => 4 * (Math.max(0, MIDDLE - y) / (MIDDLE - EDGE)) ** 2;
+const decibels = (gain: number) => (gain > 0.001 ? `${(20 * Math.log10(gain)).toFixed(1).replace(/^-(?=0\.0$)/, '')} dB` : 'silent');
+/** Eight turns of a wave, as parts of its height. */
+const TURNS = steps(161).map((t) => Math.sin(t * 16 * Math.PI));
+
+const gain: Drawing = {
+    ports: ['gain', 'glide'],
+    // The longer it takes to get there, the longer the way.
+    pose: ({ gain, glide }) => [MIDDLE - heightOfGain(gain!), 70 + glide! * 110],
+    paths: ([y = 0, way = 70], sound) => {
+        const heard = sound && sound.peak > 0 ? sound : undefined;
+        // It comes in on the left as loud as it is and leaves on the right as loud as it is made.
+        const [comes, goes] = heard ? [heightOfGain(heard.peak / Math.max(0.001, gainAt(y))), heightOfGain(heard.peak)] : [heightOfGain(1), MIDDLE - y];
+        const height = (along: number) => {
+            const t = clamp((along * WIDTH - EDGE) / way, 0, 1);
+            return comes + (goes - comes) * t * t * (3 - 2 * t);
+        };
+        const parts = heard?.wave ?? TURNS;
+        const edge = (side: 1 | -1) => steps(25).map((t): Point => [t * WIDTH, MIDDLE - side * height(t)]);
+        return {
+            before: `M0 ${round(MIDDLE - heightOfGain(1))}H${WIDTH}M0 ${round(MIDDLE + heightOfGain(1))}H${WIDTH}`,
+            line: through(parts.map((part, i): Point => [(i / (parts.length - 1)) * WIDTH, MIDDLE - part * height(i / (parts.length - 1))])),
+            body: `${through([...edge(1), ...edge(-1).reverse()])}Z`,
+        };
+    },
+    beads: [{
+        at: ([y = 0]) => [RIGHT, y],
+        y: { port: 'gain', value: gainAt },
+        reads: ({ gain }) => decibels(gain!),
+    }],
+};
+
 // ── Echoes, for the delay and the reverb ────────────────────────────────────
 
 /** How high a sound this loud stands over the middle: quiet ones are seen too, as they are heard. */
@@ -183,6 +219,7 @@ const reverb: Drawing = {
 };
 
 export const EFFECTS: Readonly<Record<string, Drawing>> = {
+    'audio.gain': gain,
     'audio.filter': filter,
     'audio.distortion': distortion,
     'audio.delay': delay,

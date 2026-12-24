@@ -7,7 +7,7 @@
  *
  * Nothing a patch says chooses what is fetched: the files are the index's,
  * and each name in it must be one of the few shapes below (`oj_web.wasm`,
- * `addons.json`, `kinds/<id>.oj|.wasm|.patch.oj`, `examples/<name>.oj`, `sounds/<hash>`), resolved under the
+ * `addons.json`, `kinds/<id>.oj|.wasm|.patch.oj`, `examples/<name>.oj` with its `.layout` and `.song`, `sounds/<hash>`), resolved under the
  * one folder on the page's own origin, with redirects refused.
  */
 
@@ -26,15 +26,18 @@ interface WebIndex {
     engine: Listed;
     addons: Listed;
     kinds: Array<{ id: string; manifest: Listed; inside?: Listed; module?: Listed }>;
-    examples: Array<{ name: string; patch: Listed; blobs?: Listed[] }>;
+    /** `unlisted`: there for the tests, offered to nobody. */
+    examples: Array<{ name: string; patch: Listed; layout?: Listed; song?: Listed; blobs?: Listed[]; unlisted?: boolean }>;
     /** The sounds the shipped instruments name: fetched once a patch needs one (`shippedSounds.ts`). */
     sounds: Listed[];
 }
 
-/** An example a project can start from: its patch and the bytes it names, checked. */
-interface WebExample {
+/** An example a project can start from: its patch, where its cards are, its song and the bytes it names, checked. */
+export interface WebExample {
     name: string;
     patch: string;
+    layout: string;
+    song: string;
     blobs: Array<{ hash: string; bytes: Uint8Array }>;
 }
 
@@ -48,14 +51,14 @@ export interface WebBundle {
     example: string;
     /** The bytes the example names. */
     blobs: Array<{ hash: string; bytes: Uint8Array }>;
-    /** Every example a project can start from. */
+    /** Every example a person is offered to start a project from. */
     examples: string[];
     /** The hashes of the sounds that ship with Openjammer: none is fetched here. */
     sounds: string[];
 }
 
 /** The shapes a listed file may have: nothing outside the folder, no other kind of file. */
-const SHAPE = /^(oj_web\.wasm|addons\.json|kinds\/[a-z0-9][a-z0-9._-]*\.(oj|wasm|patch\.oj)|examples\/[a-z0-9][a-z0-9_-]*\.oj|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64}|sounds\/[0-9a-f]{64})$/;
+const SHAPE = /^(oj_web\.wasm|addons\.json|kinds\/[a-z0-9][a-z0-9._-]*\.(oj|wasm|patch\.oj)|examples\/[a-z0-9][a-z0-9_-]*\.oj(\.layout|\.song)?|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64}|sounds\/[0-9a-f]{64})$/;
 const EXAMPLE = /^[a-z0-9][a-z0-9_-]*$/;
 const HASH = /^[0-9a-f]{64}$/;
 const KIND_ID = /^[a-z0-9][a-z0-9._-]*$/;
@@ -105,6 +108,9 @@ export function readIndex(text: string): WebIndex {
     for (const example of index.examples) {
         if (typeof example.name !== 'string' || !EXAMPLE.test(example.name)) throw new Error(`the engine's index names an example badly: ${String(example.name)}`);
         if (listed(example.patch, example.name).file !== `examples/${example.name}.oj`) throw new Error(`${example.name}: its patch is not where an example's is`);
+        for (const beside of ['layout', 'song'] as const) {
+            if (example[beside] && listed(example[beside], example.name).file !== `examples/${example.name}.oj.${beside}`) throw new Error(`${example.name}: its ${beside} is not where an example's is`);
+        }
         for (const blob of example.blobs ?? []) {
             // A stored file is named by the hash of its bytes, and is where its example's are.
             if (listed(blob, example.name).file !== `examples/${example.name}.blobs/${blob.sha256}`) throw new Error(`${example.name}: a stored file is not named by its hash`);
@@ -176,11 +182,14 @@ function readAddons(text: string): Addon[] {
 async function exampleOf(base: string, fetcher: Fetcher, index: WebIndex, name: string): Promise<WebExample> {
     const chosen = index.examples.find((e) => e.name === name);
     if (!chosen) throw new Error(`the engine for this page has no example patch '${name}'`);
-    const [patch, blobs] = await Promise.all([
-        checked(base, fetcher, chosen.patch).then(decode),
+    const text = (file: Listed | undefined) => (file ? checked(base, fetcher, file).then(decode) : Promise.resolve(''));
+    const [patch, layout, song, blobs] = await Promise.all([
+        text(chosen.patch),
+        text(chosen.layout),
+        text(chosen.song),
         Promise.all((chosen.blobs ?? []).map(async (blob) => ({ hash: blob.sha256, bytes: new Uint8Array(await checked(base, fetcher, blob)) }))),
     ]);
-    return { name, patch, blobs };
+    return { name, patch, layout, song, blobs };
 }
 
 /**
@@ -207,7 +216,7 @@ export async function loadBundle(base: string, example: string, fetcher: Fetcher
             }),
         ),
     ]);
-    return { engine, addons, kinds, patch: chosen.patch, example, blobs: chosen.blobs, examples: index.examples.map((e) => e.name), sounds: index.sounds.map((sound) => sound.sha256) };
+    return { engine, addons, kinds, patch: chosen.patch, example, blobs: chosen.blobs, examples: index.examples.filter((e) => !e.unlisted).map((e) => e.name), sounds: index.sounds.map((sound) => sound.sha256) };
 }
 
 /** One example, to start a new project from: its patch and its bytes, checked like the rest. */

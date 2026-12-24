@@ -25,8 +25,8 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
     const rings = recorded ? 'release' : 'decay';
     const data = node.data as Record<string, unknown>;
     const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
-    const tune = useDialled(node.id, from.tune, Number(data.tune ?? 0)).value;
-    const decay = useDialled(node.id, from[rings], Number(data[rings] ?? 1)).value;
+    const tune = useDialled(node.id, 'tune', from.tune, Number(data.tune ?? 0)).value;
+    const decay = useDialled(node.id, rings, from[rings], Number(data[rings] ?? 1)).value;
 
     const svgRef = useRef<SVGSVGElement>(null);
     const motion = useRef(new KitMotion());

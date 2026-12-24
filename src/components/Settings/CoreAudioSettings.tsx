@@ -45,7 +45,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { formatRate, type CoreAudio } from '../../core/coreLive';
 import {
     BUFFER_MS,
-    LOW_LATENCY_MS,
+    DIRECT_LATENCY_MS, LOW_LATENCY_MS,
     bufferFor,
     changeAudio,
     listDevices,
@@ -166,7 +166,8 @@ export function CoreAudioSettings() {
     }, []);
 
     const pending = staged ?? playing;
-    const latencyFor = (s: Staged) => (s.lowLatency ? LOW_LATENCY_MS : BUFFER_MS[s.buffer]);
+    const shortest = audio?.direct ? DIRECT_LATENCY_MS : LOW_LATENCY_MS;
+    const latencyFor = (s: Staged) => (s.lowLatency ? shortest : BUFFER_MS[s.buffer]);
     const latencyChanged = Boolean(
         pending && playing && (pending.lowLatency !== playing.lowLatency || (!pending.lowLatency && pending.buffer !== playing.buffer)),
     );

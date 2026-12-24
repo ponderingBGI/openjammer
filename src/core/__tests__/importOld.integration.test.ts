@@ -179,7 +179,7 @@ describe.skipIf(SKIP)('importing into a served patch', () => {
         expect(readdirSync(`${patchFile}.blobs`)).toContain(hash);
         expect(await session.missingBlobs()).toEqual([]);
 
-        // Export Patch Folder: what the engine gives back is a project `oj check` takes, with the sample.
+        // Save a Copy: what the engine gives back is a project `oj check` takes, with the sample.
         const exported = await collectProject(session, 'exported');
         expect(exported.missing).toEqual([]);
         expect(exported.files.map((f) => f.path)).toEqual(['exported.oj', 'exported.oj.layout', `kinds/${group.kind}/kind.oj`, `kinds/${group.kind}/patch.oj`, `kinds/${group.kind}/README.md`, `kinds/${group.kind}/patch.oj.layout`, `exported.oj.blobs/${hash}`]);

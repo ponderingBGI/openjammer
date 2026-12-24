@@ -127,9 +127,10 @@ test('once here it plays with no network, after a reload and in another project'
     await expect(card(page, 'piano')).toBeVisible({ timeout: 30_000 });
     await heard(page);
 
-    await newFromExample(page, 'Sampler');
-    await expect(card(page, 'smp')).toBeVisible({ timeout: 30_000 });
-    await edit(page, ['unwire out.audio', `node piano ${instrument}`, 'wire steps.notes -> piano.notes', 'wire piano.audio -> out.audio']);
+    await newFromExample(page, 'Beat');
+    await expect(card(page, 'arp')).toBeVisible({ timeout: 30_000 });
+    await edit(page, ['unwire out.audio', `node piano ${instrument}`, 'wire arp.notes -> piano.notes', 'wire piano.audio -> out.audio']);
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.005);
     await expect(pill(page)).toHaveCount(0);
     expect(urls).toHaveLength(once);

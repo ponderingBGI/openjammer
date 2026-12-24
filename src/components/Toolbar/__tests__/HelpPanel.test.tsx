@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { Hint, HintLayer, Modal, getHintState, resetHints } from '@openjammer/oj-ui';
 import { HelpPanel } from '../HelpPanel';
 import { HINTS } from '../../../hints';
+import { resolveKeydown } from '../../../keymap/arbiter';
 
 function stage() {
     return render(
@@ -24,6 +25,15 @@ function stage() {
 }
 
 describe('explain mode', () => {
+    it('opens and closes by its key, on any keyboard', () => {
+        stage();
+        const press = () => act(() => void resolveKeydown(new KeyboardEvent('keydown', { key: '?', code: 'Minus', shiftKey: true })));
+        press();
+        expect(getHintState().explain).toBe(true);
+        press();
+        expect(getHintState().explain).toBe(false);
+    });
+
     beforeEach(() => {
         resetHints();
         localStorage.removeItem('openjammer:help-dismissed');

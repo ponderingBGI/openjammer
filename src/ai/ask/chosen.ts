@@ -2,7 +2,8 @@
  * "This" on the timeline: the clips and notes the person had chosen when they
  * asked, and one line of an edit that works on exactly those. The line says
  * what is done and not the notes, so a long take goes up an octave as fast as
- * a short riff, and nothing of how it was played is lost.
+ * a short riff, and nothing of how it was played is lost. The same line works on
+ * bars it names itself: a chorus comes again, or goes up a step.
  */
 
 import type { ChosenInSong } from '../../song/chosen';
@@ -13,6 +14,8 @@ import type { Verb } from '../../song/verbs';
 
 export interface ChosenOp {
     op: 'chosen';
+    /** These bars, of these tracks or of all, in place of what is chosen. */
+    bars?: { first: number; last: number; tracks: string[] };
     /** Taken away. */
     del?: true;
     /** Moved, or copied, to begin there: with no beat, in that bar at the place in the bar it has now. */
@@ -32,7 +35,9 @@ export interface Held {
     notes: { note: ArrangementNote; at: number }[];
 }
 
-export const CHOSEN_LINE = 'chosen [copy <bar>] [move <bar>] [del] [+<semitones>] [!<how hard>] [snap <beats>]';
+const CHANGES = '[copy <bar>] [move <bar>] [del] [+<semitones>] [!<how hard>] [snap <beats>]';
+export const CHOSEN_LINE = `chosen ${CHANGES}`;
+export const BARS_LINE = `bars <first bar> <last bar> [<track> ...] ${CHANGES}`;
 
 /** The clips of the song that hold what is chosen. A note of a loop is there once, where it is heard first; with `every`, and for a stretch of time, each time it is heard. */
 export function heldOf(song: Arrangement, chosen: ChosenInSong, every = 'range' in chosen): Held[] {
@@ -71,11 +76,12 @@ export interface PlannedChosen {
 export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, op: ChosenOp, tb: Timebase, mint: (prefix: string) => string): PlannedChosen | { refused: string } {
     if (!chosen) return { refused: 'nothing is chosen on the timeline: use the lines that name a track' };
     const held = heldOf(song, chosen);
-    if (!held.length) return { refused: 'what they had chosen on the timeline is not there any more' };
+    if (!held.length) return { refused: op.bars ? `there is nothing in bars ${op.bars.first} to ${op.bars.last} of ${op.bars.tracks.join(', ') || 'any track'}` : 'what they had chosen on the timeline is not there any more' };
     const plan: PlannedChosen = { verbs: [], written: [] };
     const { to, semitones = 0, vel, snap } = op;
     const played = semitones !== 0 || vel !== undefined || snap !== undefined;
-    const first = Math.min(...held.map(({ whole, clip, notes }) => (whole ? clip.startTick : Math.min(...notes.map(({ at }) => at)))));
+    // A stretch of time begins where it was drawn, also when its first bar is a rest.
+    const first = 'range' in chosen ? chosen.range.fromTick : Math.min(...held.map(({ whole, clip, notes }) => (whole ? clip.startTick : Math.min(...notes.map(({ at }) => at)))));
     const by = !to ? 0 : barToTick(tb, to.bar) + (to.beat === undefined ? first - barStart(tb, first) : (to.beat - 1) * tb.ticksPerBeat) - first;
     const grid = snap === undefined ? 0 : snap * tb.ticksPerBeat;
 

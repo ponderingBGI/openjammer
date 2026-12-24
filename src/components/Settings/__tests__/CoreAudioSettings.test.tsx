@@ -14,7 +14,7 @@ function live(asked: string[], audio: CoreAudio = AUDIO): void {
         devices: async () => ({ outputs: [], inputs: [] }),
         changeAudio: async (what: string, value: string | number) => {
             asked.push(`${what} ${value}`);
-            return { audio: { ...AUDIO, latencyMs: 10.7 }, input: null, answer: { ok: true, lines: [], reasons: [] } };
+            return { audio: { ...AUDIO, latencyMs: 5.3 }, input: null, answer: { ok: true, lines: [], reasons: [] } };
         },
     };
     useCoreRuntime.setState({ status: 'live', binding: { session } as never });
@@ -39,7 +39,7 @@ describe('the Audio tab on the core', () => {
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: /Apply/ }));
         });
-        expect(asked).toEqual(['latency 10']);
+        expect(asked).toEqual(['latency 5']);
         expect(useAudioStore.getState().lowLatencyUserSet).toBe(true);
     });
 
@@ -52,11 +52,11 @@ describe('the Audio tab on the core', () => {
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: /Apply/ }));
         });
-        expect(asked).toEqual(['latency 10']);
+        expect(asked).toEqual(['latency 5']);
     });
 
     it('shows the latency asked for, not the longer one the card made of it', () => {
-        live([], { ...AUDIO, device: 'Built-in Output', latencyMs: 16, askedMs: 10 });
+        live([], { ...AUDIO, device: 'Built-in Output', latencyMs: 16, askedMs: 5 });
         render(<CoreAudioSettings />);
         expect(screen.getByRole('checkbox', { name: /Low latency/ })).toBeChecked();
         expect(screen.queryByRole('button', { name: /Apply/ })).toBeNull();
@@ -71,7 +71,7 @@ describe('the Audio tab on the core', () => {
             changeAudio: async (what: string, value: string | number) => {
                 asked.push(`${what} ${value}`);
                 return what === 'latency'
-                    ? { audio: { ...audio, latencyMs: 10.7, askedMs: 10 }, input: null, answer: { ok: true, lines: [], reasons: [] } }
+                    ? { audio: { ...audio, latencyMs: 5.3, askedMs: 5 }, input: null, answer: { ok: true, lines: [], reasons: [] } }
                     : { audio: null, input: null, answer: { ok: false, gone: false, lines: [], reasons: ['audio rate waits while a transport plays'] } };
             },
         };
@@ -83,12 +83,12 @@ describe('the Audio tab on the core', () => {
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: /Apply/ }));
         });
-        expect(asked).toEqual(['latency 10', 'rate 96000']);
+        expect(asked).toEqual(['latency 5', 'rate 96000']);
         expect(screen.getByRole('tab', { name: '96 kHz' })).toHaveAttribute('aria-selected', 'true');
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: /Apply/ }));
         });
-        expect(asked).toEqual(['latency 10', 'rate 96000', 'rate 96000']);
+        expect(asked).toEqual(['latency 5', 'rate 96000', 'rate 96000']);
     });
 
     it('names the computer\'s own choice once, where that is a device by itself', async () => {

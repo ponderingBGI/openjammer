@@ -12,6 +12,7 @@ import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../../.
 import { trackPatchLines } from '../../../core/coreSong';
 import { CoreSession } from '../../../core/CoreSession';
 import { docFromLines, type CoreDoc } from '../../../core/protocol';
+import { loadLibrary, useDevices } from '../../../midi/deviceStore';
 import type { Arrangement } from '../../../song/types';
 import { useCanvasNavigationStore } from '../../../store/canvasNavigationStore';
 import { useGraphStore } from '../../../store/graphStore';
@@ -66,6 +67,7 @@ afterEach(() => {
     binding?.detach();
     binding = null;
     notices.length = 0;
+    useDevices.setState({ here: [], learned: {} });
     useCanvasNavigationStore.setState({ currentViewNodeId: null });
     useHistoryStore.getState().clear();
 });
@@ -119,6 +121,32 @@ describe('File > New Canvas', () => {
         const engine = await serve(['node clock ctl.transport', 'node loop audio.looper', 'wire clock.beat -> loop.clock']);
         await newCanvas();
         expect(engine.patch.nodes.size).toBe(0);
+    });
+
+    it('a keyboard still plugged in comes back at its next key, with a synth and a speaker, but not after an undo of that', async () => {
+        const engine = await serve(PLAYED);
+        const kindsNow = () => [...engine.patch.nodes.values()].map(({ kind }) => kind).sort();
+        const play = async () => {
+            engine.tellAll('heard "Minilab3 MIDI" 90 3c 64');
+            engine.tellAll('heard "Minilab3 MIDI" 80 3c 00');
+            await new Promise((done) => setTimeout(done, 20));
+            await binding!.idle();
+        };
+        await loadLibrary();
+        engine.tellAll('midi here 1 "Minilab3 MIDI"');
+        await play();
+        expect(kindsNow()).toEqual(['audio.out', 'audio.poly', 'midi.in']);
+        await newCanvas();
+        expect(kindsNow()).toEqual([]);
+
+        await play();
+        expect(kindsNow()).toEqual(['audio.out', 'instrument.synth', 'midi.in']);
+        expect(engine.patch.wires.size).toBeGreaterThanOrEqual(2);
+
+        useHistoryStore.getState().undo();
+        await binding!.idle();
+        await play();
+        expect(kindsNow()).toEqual([]);
     });
 
     it('on an empty canvas it does nothing, and adds no step to undo', async () => {

@@ -21,7 +21,7 @@ import { songId } from '../../core/coreSongNotes';
 import { DRUM_KITS } from '../../core/recorded';
 import type { ChosenInSong } from '../../song/chosen';
 import { NAME_LINE, withoutRemark } from './patchText';
-import { CHOSEN_LINE, heldOf, planChosen, type ChosenOp, type Held } from './chosen';
+import { BARS_LINE, CHOSEN_LINE, heldOf, planChosen, type ChosenOp, type Held } from './chosen';
 
 /** The keys of the drums, as General MIDI and `instrument.drums` have them. */
 const DRUMS: Record<string, number> = {
@@ -61,6 +61,7 @@ export const MUSIC_LINES = [
     'click off',
     'del <track>',
     CHOSEN_LINE,
+    BARS_LINE,
 ];
 
 /** One or more keys struck together, or a rest, for so many beats. */
@@ -86,7 +87,7 @@ export type MusicOp =
     | { op: 'name'; track: string; name: string }
     | ChosenOp;
 
-const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'click', 'automate', 'chosen']);
+const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'click', 'automate', 'chosen', 'bars']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
 export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
@@ -234,6 +235,14 @@ export function parseMusic(line: string): MusicOp | string {
         }
         case 'chosen':
             return chosenOf(words) ?? shape;
+        case 'bars': {
+            const [first, last] = [bar(words[0]), bar(words[1])];
+            if (!first || !last || first > last) return shape;
+            const told = words.slice(2);
+            const from = told.findIndex((word) => /^(copy|move|del|snap|[+-]\d+|!.*)$/.test(word));
+            const made = from < 0 ? null : chosenOf(told.slice(from));
+            return !made ? shape : typeof made === 'string' ? made : { ...made, bars: { first, last, tracks: told.slice(0, from) } };
+        }
         default:
             return shape;
     }
@@ -276,6 +285,8 @@ export interface Players {
     reaches: (track: ArrangementTrack, node: string) => boolean;
     /** What they have chosen on the timeline. */
     chosen?: ChosenInSong;
+    /** The kind of a node. */
+    kindOf: (node: string) => string | undefined;
 }
 
 export interface PlannedMusic {
@@ -301,7 +312,7 @@ const nameOf = (track: ArrangementTrack) => track.id ?? track.ref;
 /** The id of a new track for the word an agent has for it: the engine's name of one with `_` in it reads as another (`songId`). */
 const plain = (word: string) => word.replaceAll('_', '-');
 /** Whether an agent's word means the track. */
-const isCalled = (track: ArrangementTrack, word: string) => songId(nameOf(track)) === word || track.name === word || songId(nameOf(track)) === plain(word);
+export const isCalled = (track: ArrangementTrack, word: string) => songId(nameOf(track)) === word || track.name === word || songId(nameOf(track)) === plain(word);
 
 /** The verbs for the music of an edit, or why it cannot be done. Nothing is changed here. */
 export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: Players, mint: (prefix: string) => string): PlannedMusic | { refused: string } {
@@ -401,7 +412,16 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 break;
             }
             case 'chosen': {
-                const { chosen } = players;
+                let { chosen } = players;
+                if (op.bars) {
+                    const { first, last, tracks } = op.bars;
+                    const lost = tracks.find((word) => !find(word));
+                    if (lost) return lacks(lost);
+                    // The keys of a drum kit are its drums: a song that goes up a step keeps its beat.
+                    const pitched = (track: ArrangementTrack) => !op.semitones || !DRUM_KINDS.has(players.kindOf(track.ref) ?? '');
+                    const theirs = tracks.length ? tracks.map((word) => find(word)!) : now.tracks.filter(pitched);
+                    chosen = { range: { trackIds: theirs.map(nameOf), fromTick: barToTick(tb, first), toTick: barToTick(tb, last + 1) } };
+                }
                 if (chosen && 'range' in chosen) {
                     const { trackIds, fromTick, toTick } = chosen.range;
                     sayEach(partly(now.tracks.filter((track) => trackIds.includes(nameOf(track))).flatMap((track) => track.clips), fromTick, toTick));

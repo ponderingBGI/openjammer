@@ -11,8 +11,8 @@
 //!   notes it has played.
 //! - `org.openjammer.test.crash`, an effect that lets its sound through and
 //!   aborts its process when it reaches block number `After`.
-//! - `org.openjammer.test.slow`, an effect that lets its sound through and
-//!   sleeps `Delay` milliseconds in every block.
+//! - `org.openjammer.test.slow`, an effect that turns its sound upside down
+//!   and sleeps `Delay` milliseconds in every block.
 //! - `org.openjammer.test.delay`, an effect that plays its sound
 //!   [`DELAY`] frames late, times `Level`, and says so as its latency.
 //! - `org.openjammer.test.many`, an effect with [`MANY`] parameters, `Level 1`
@@ -516,6 +516,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                     Which::Gain | Which::Preset => value as f32,
                     Which::Many => (value * other) as f32,
                     _ if breaks => f32::NAN,
+                    Which::Slow => -1.0,
                     _ => 1.0,
                 };
                 for channel in channels.iter_mut() {

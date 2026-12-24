@@ -356,17 +356,17 @@ pub fn decode(bytes: &[u8]) -> Result<Sound, String> {
     })
 }
 
-/// The most ops one `song ops` request may hold. A client with more sends
+/// The most ops one `ops` or `song ops` request may hold. A client with more sends
 /// them in several requests, each taken all or none: so one request holds
 /// the engine (in a page, its audio thread) for a bounded time.
 pub const MOST_OPS: usize = 4096;
 
-/// The most bytes the ops of one `song ops` request may take, well inside
+/// The most bytes the ops of one such request may take, well inside
 /// the longest line an engine reads (a MiB).
 pub const MOST_BYTES: usize = 512 * 1024;
 
-/// The ops of a `song ops` request: ops of the song file, each as a line
-/// of it, separated by `;` (outside a text in quotes, where an op never has
+/// The ops of an `ops` or a `song ops` request: ops of the patch or of the
+/// song, each as a line of its file, separated by `;` (outside a text in quotes, where an op never has
 /// one). At most [`MOST_OPS`] of them in [`MOST_BYTES`] bytes, not counting
 /// the space around them; an op that cannot be read is said by its place.
 ///
@@ -378,14 +378,14 @@ pub fn parse_ops(text: &str) -> Result<Vec<Op>, Vec<String>> {
     let text = text.trim();
     if text.len() > MOST_BYTES {
         return Err(vec![format!(
-            "song ops takes at most {MOST_BYTES} bytes of ops, and these are {}: send them in several requests",
+            "one request takes at most {MOST_BYTES} bytes of ops, and these are {}: send them in several requests",
             text.len()
         )]);
     }
     let pieces = split_ops(text).map_err(|why| vec![why])?;
     if pieces.len() > MOST_OPS {
         return Err(vec![format!(
-            "song ops takes at most {MOST_OPS} ops, and these are {}: send them in several requests",
+            "one request takes at most {MOST_OPS} ops, and these are {}: send them in several requests",
             pieces.len()
         )]);
     }
@@ -400,6 +400,20 @@ pub fn parse_ops(text: &str) -> Result<Vec<Op>, Vec<String>> {
         }
     }
     Ok(ops)
+}
+
+/// How many of the `undo` lines of an edit are each op's, in the order of the
+/// ops (`undos 1 3 1`): the lines themselves are those of the last op first.
+/// Nothing for one op, whose lines they all are.
+pub fn undos_line(counts: impl ExactSizeIterator<Item = usize>) -> Option<String> {
+    (counts.len() > 1).then(|| {
+        let mut line = String::from("undos");
+        for count in counts {
+            line.push(' ');
+            line.push_str(&count.to_string());
+        }
+        line
+    })
 }
 
 /// `text` split at each `;` outside a text in quotes, each piece trimmed;
@@ -418,7 +432,7 @@ fn split_ops(text: &str) -> Result<Vec<&str>, String> {
             }
             '#' if !quoted => {
                 return Err(format!(
-                    "op {} ('{}'): song ops takes no comment, and a # outside quotes starts one (put a # that is text in quotes)",
+                    "op {} ('{}'): a request takes no comment, and a # outside quotes starts one (put a # that is text in quotes)",
                     pieces.len() + 1,
                     text[from..=i].trim()
                 ))

@@ -44,7 +44,7 @@ try {
   fail(`index.json: ${error instanceof Error ? error.message : String(error)}`);
 }
 
-const listed = [index.engine, index.addons, ...index.kinds.flatMap((k) => [k.manifest, k.inside, k.module]), ...index.examples.flatMap((e) => [e.patch, ...(e.blobs ?? [])]), ...index.sounds].filter((f) => f !== undefined);
+const listed = [index.engine, index.addons, ...index.kinds.flatMap((k) => [k.manifest, k.inside, k.module]), ...index.examples.flatMap((e) => [e.patch, e.layout, e.song, ...(e.blobs ?? [])]), ...index.sounds].filter((f) => f !== undefined);
 const named = new Set(listed.map((f) => f.file));
 
 // Every file listed is there, and its bytes are the ones listed.
@@ -84,8 +84,8 @@ try {
     if (homes !== 1) throw new Error(`the kind '${id}' is in ${homes} add-ons of addons.json`);
   }
   // Every example, with the bytes it names.
-  for (const name of bundle.examples.slice(1)) await loadExample('', name, files);
-  console.log(`[core-web] ${listed.length} files match index.json; ${bundle.kinds.length} kinds and ${bundle.examples.length} examples load as a page loads them`);
+  for (const { name } of index.examples.slice(1)) await loadExample('', name, files);
+  console.log(`[core-web] ${listed.length} files match index.json; ${bundle.kinds.length} kinds and ${index.examples.length} examples load as a page loads them`);
 } catch (error) {
   fail(`the page would not load it: ${error instanceof Error ? error.message : String(error)}`);
 }

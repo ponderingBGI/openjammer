@@ -19,7 +19,6 @@ const OLD = {
         kick: row('kick', { handleKey: 'openjammer-sample-handle-kick' }),
         crop: row('crop', { isVirtual: true, parentItemId: 'kick', cropStartFrame: 10, cropEndFrame: 20, originalDuration: 1 }),
     },
-    pinnedTags: ['drums'],
 };
 
 it('keeps the old rows and folders through a write, and finds an old sample by its row', async () => {
@@ -28,9 +27,9 @@ it('keeps the old rows and folders through a write, and finds an old sample by i
     idb.get.mockImplementation(async (key: string) => (key === 'openjammer-sample-handle-kick' ? { queryPermission: async () => 'granted', getFile: async () => file } : undefined));
     const { getItemFile, useLibraryStore } = await import('../libraryStore');
 
-    expect(useLibraryStore.getState().allTags).toEqual(['drums']);
-    useLibraryStore.getState().pinTag('loops');
-    expect(JSON.parse(localStorage.getItem(KEY)!).state).toEqual({ ...OLD, pinnedTags: ['drums', 'loops'] });
+    useLibraryStore.getState().trashItem('crop');
+    const { libraries, items } = OLD;
+    expect(JSON.parse(localStorage.getItem(KEY)!).state).toEqual({ libraries, items: { ...items, crop: { ...items.crop, tags: ['drums', 'trash'] } } });
 
     expect(await getItemFile('kick')).toBe(file);
     expect(await getItemFile('crop')).toBeNull();

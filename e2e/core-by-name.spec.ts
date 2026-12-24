@@ -106,7 +106,7 @@ test('a track is muted and the meter set by name, and a card is named and brough
     await expect.poll(() => clock(page, 'per_bar')).toBe('3');
 
     // With none chosen, E is for the card the pointer is on.
-    const speaker = page.locator('[data-canvas-node-root="out"]');
+    const speaker = page.locator('[data-canvas-node-root="out"] .oj-node').first();
     await page.keyboard.press('Escape');
     const small = (await speaker.boundingBox())!;
     await page.mouse.move(small.x + small.width / 2, small.y + 12);

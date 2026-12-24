@@ -24,6 +24,12 @@ describe('a device that is plugged in', () => {
         expect(lines.find((line) => line.startsWith('set keys.map'))).toMatch(/k1=74:0\.001\.\.5x~0\.005 .*f1=82~/);
     });
 
+    it('leaves an instrument as loud as it was made with the fader all the way up, unless it was louder', () => {
+        const map = (synth: string) => arrive(model(START.map((line) => (line.startsWith('node synth') ? synth : line)), PLACES))!.lines.find((line) => line.startsWith('set keys.map'));
+        expect(map('node synth instrument.synth')).toContain('f1=82~1');
+        expect(map('node synth instrument.synth level=2')).toContain('f1=82:0..4~2');
+    });
+
     it('is there already when a node hears it, and gives a midi.in that hears anything its name', () => {
         expect(arrive(model(['node m midi.in name="Box"']))).toBeNull();
         expect(arrive(model(['node m midi.in']))).toMatchObject({ node: 'm', lines: ['set m.name "Box MIDI"'] });

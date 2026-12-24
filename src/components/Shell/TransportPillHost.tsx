@@ -31,6 +31,7 @@ import { useUiViewStore } from '../../store/uiViewStore';
 import { tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { punchRecordState } from '../../song/recording';
+import { writeText } from '../../utils/writeText';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { parseBarBeat } from './barBeat';
@@ -108,8 +109,7 @@ export function TransportPillHost() {
         if (!arrangement) return;
         const write = () => {
             const state = useArrangementStore.getState();
-            if (!state.arrangement || !positionRef.current) return;
-            positionRef.current.textContent = readout(state.arrangement, state.currentTick());
+            if (state.arrangement) writeText(positionRef.current, readout(state.arrangement, state.currentTick()));
         };
         if (!isPlaying) {
             write();

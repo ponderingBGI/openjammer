@@ -96,8 +96,9 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
             const adds = action.kind !== undefined;
             // What is not here comes after what is, and only its whole name means it.
             if (action.away) return { action, named: named === 2, worth: (named === 2 ? 5.5e5 : named * 1e3 - 1e6) + fits };
-            // A name beats another name for it, that a habit, a habit what can be added, what is on the shelf first, and that what the app does.
-            return { action, named: named > 0 || called > 0, worth: named * 1e6 + called * 3e5 + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) ? 2e4 : 0) + fits + learned.scoreFor(key, ctx) };
+            // A name beats another name for it, that a habit, a habit what can be added, what is on the shelf or plays first, and that what the app does.
+            // Of a family of plugins the one that plays is meant, then the one with the plainest name.
+            return { action, named: named > 0 || called > 0, worth: named * 1e6 + called * 3e5 + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) || action.plays ? 2e4 : 0) + fits + learned.scoreFor(key, ctx) - bare(action.title).length / 100 };
         })
         .sort((a, b) => b.worth - a.worth);
     const shown = new Set([...all.filter(({ action }) => !action.away).slice(0, MOST), ...all.filter(({ action }) => action.away).slice(0, MOST_AWAY)]);

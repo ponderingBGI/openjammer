@@ -1,0 +1,7 @@
+node keys place x=0 y=0 key=2
+node piano place x=360 y=0
+node room place x=680 y=0
+node loop place x=1000 y=0
+node beat place x=0 y=330
+node kit place x=360 y=300
+node out place x=1340 y=300

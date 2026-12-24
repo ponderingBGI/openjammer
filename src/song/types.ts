@@ -155,6 +155,8 @@ export interface Arrangement {
     idCounter?: number;
     tempoBpm: number;
     ppq?: number;
+    /** The key it is set to, such as `C minor` (`music/key.ts`). Absent, it is found from the notes. */
+    key?: string;
     timeSignature?: [number, number];
     sampleRate?: number;
     blockSize?: number;

@@ -51,7 +51,7 @@ interface Door {
     leave(): void;
 }
 
-import { splitSongOps, type Addon } from '../protocol';
+import { splitOps, type Addon } from '../protocol';
 import { insidesText, stampsOf, type Stamped } from './webLog';
 import { ELSEWHERE, pixelsAnswer } from './webPixels';
 import type { BlobAnswer, BlobContext } from './webBlobs';
@@ -158,7 +158,7 @@ const NEWS = /^(transport|record|took|song|problem) /;
 
 const isStamp = (line: string) => line.startsWith('stamped ') || line.startsWith('layout stamped ');
 
-/** What a change of groups says to tell every client, as it is. */
+/** What a change of groups, or of several ops, says to tell every client, as it is. */
 const GROUPED = /^(op|layout|inside|kinds changed|problem) /;
 
 interface Client {
@@ -463,6 +463,8 @@ export class WebHub {
             case 'group':
             case 'ungroup':
                 return this.regroup(line);
+            case 'ops':
+                return this.edits(line);
             case 'addons':
                 if (words.length === 1) return this.addons();
                 break;
@@ -537,14 +539,16 @@ export class WebHub {
         }
         this.took(lines);
         // A node of a group brings what is inside it: its sounds may have left the engine with the last one.
-        if (line.includes('blob:') || (!layout && this.ofOwnKind(line))) this.lookForLacking();
+        if (line.includes('blob:') || (!layout && this.bringOwn([line]))) this.lookForLacking();
         return [...answer, 'ok'].join('\n');
     }
 
-    /** Whether an op brings a node of a kind of the project (a group) into the patch. */
-    private ofOwnKind(op: string): boolean {
-        const [word, , kind] = op.split(/\s+/);
-        return (word === 'node' || word === 'kind') && this.ownKinds().has(kind ?? '');
+    /** Whether ops bring a node of a kind of the project (a group) into the patch. */
+    private bringOwn(ops: readonly string[]): boolean {
+        const kinds = ops.flatMap((op) => (/^(node|kind) /.test(op) ? op.split(/\s+/, 3).slice(2) : []));
+        if (!kinds.length) return false;
+        const own = this.ownKinds();
+        return kinds.some((kind) => own.has(kind));
     }
 
     /** The kinds of the project: every other kind came with the page. */
@@ -569,6 +573,23 @@ export class WebHub {
         return [...lines.filter((l) => l.startsWith('undo ')), 'ok'].join('\n');
     }
 
+    /**
+     * `ops <op>; <op>; ...`: many ops of the patch as one edit, all or none.
+     * The engine says what to tell every client, which goes to each as one
+     * message; the answer keeps the `undo` lines and whose they are.
+     */
+    private edits(line: string): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        const ops = splitOps(line.replace(/^ops\s*/, ''));
+        if (ops.some((op) => DESTRUCTIVE.test(op))) this.options.before?.();
+        const { lines, ok } = body(this.engine.say(line));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        this.tellAll(lines.filter((l) => !isStamp(l) && GROUPED.test(l)).join('\n'));
+        this.took(lines);
+        if (line.includes('blob:') || this.bringOwn(ops)) this.lookForLacking();
+        return [...lines.filter((l) => /^undos? /.test(l)), 'ok'].join('\n');
+    }
+
     /** An op of the song: told to every client as `song <op>` and kept, as a served engine keeps it in the song file. */
     private songEdit(op: string): string {
         if (this.options.readOnly) return refusal(READ_ONLY);
@@ -591,7 +612,7 @@ export class WebHub {
         if (this.options.readOnly) return refusal(READ_ONLY);
         const { lines, ok } = body(this.engine.say(line));
         if (!ok) return [...lines, 'refused'].join('\n');
-        const ops = splitSongOps(line.replace(/^song\s+ops\s*/, ''));
+        const ops = splitOps(line.replace(/^song\s+ops\s*/, ''));
         const told = ops.map((op) => `song ${op}`).join('\n');
         for (const client of this.clients) if (client.greeted) client.send(told);
         this.options.keep?.({ patch: [], layout: [], song: ops });
@@ -617,28 +638,14 @@ export class WebHub {
     /**
      * `transport`: what a transport is doing, or a command for it. A change of
      * its tempo, meter, loop or count-in comes back as edits of the patch, made
-     * here like any other, so they are kept and undone: all of them, or
-     * none (what was taken is put back when a later one is refused).
+     * here like any other, so they are kept and undone: all of them, or none.
      */
     private transport(line: string): string {
         const { lines, ok } = body(this.engine.say(line));
         if (!ok) return [...lines, 'refused'].join('\n');
         const edits = lines.filter((l) => l.startsWith('edit ')).map((l) => l.slice('edit '.length));
         if (!edits.length) return [...lines, 'ok'].join('\n');
-        const answer: string[] = [];
-        /** What puts back the edits taken so far, last first. */
-        const back: string[] = [];
-        for (const op of edits) {
-            const { lines: said, ok: taken } = body(this.edit(op, false));
-            if (!taken) {
-                // All or none, as `oj serve` takes them: what was taken of the group is put back, kept and told as edits too.
-                for (const undo of back) this.edit(undo, false);
-                return [...said, 'refused'].join('\n');
-            }
-            back.unshift(...said.filter((l) => l.startsWith('undo ')).map((l) => l.slice('undo '.length)));
-            answer.push(...said);
-        }
-        return [...answer, 'ok'].join('\n');
+        return this.edits(`ops ${edits.join('; ')}`);
     }
 
     /** `missing`: what the patch names and the project lacks, less the sounds the page brings itself. */

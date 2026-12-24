@@ -1,0 +1,10 @@
+node hats place x=0 y=0
+node beat place x=360 y=90
+node kit place x=760 y=0
+node roots place x=0 y=280
+node arp place x=400 y=350
+node bass place x=760 y=310
+node keys place x=0 y=560 key=2
+node synth place x=360 y=600
+node echo place x=820 y=560
+node out place x=1140 y=300

@@ -95,7 +95,7 @@ describe('CoreFace', () => {
     it('gives each trigger input a button that fires it, beside a wire, and none to an input that follows the transport', async () => {
         face('loop');
         const triggers = screen.getByRole('group', { name: 'loop triggers' });
-        expect(within(triggers).getAllByRole('button').map((b) => b.textContent)).toEqual(['Press', 'Record', 'Play', 'Stop', 'Pause', 'Clear', 'Undo']);
+        expect(within(triggers).getAllByRole('button').map((b) => b.textContent)).toEqual(['Press', 'Record', 'Play', 'Stop', 'Pause', 'Clear', 'Undo', 'Drop', 'Back']);
         expect(screen.queryByRole('button', { name: 'loop: fire beat' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'loop: fire record' }));
         expect(fire).toHaveBeenCalledWith('loop.record');

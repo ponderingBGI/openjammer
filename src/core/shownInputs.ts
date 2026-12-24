@@ -1,6 +1,6 @@
 /**
  * Inputs that a node's card sets on a panel of its own, by kind (a sampler's
- * zones, a recorder's Record, a looper's ring): there a socket is only a way to
+ * zones, a recorder's Record, a looper's tape): there a socket is only a way to
  * wire one, so it shows once it is wired, and all of them while a wire is being
  * dragged (`NodeWrapper.tsx`). An input with a dial or a row has its socket there
  * (`faceInputs.ts`) and needs no rule; one the kind gains later shows.
@@ -15,7 +15,7 @@ import { RECORDED } from './recorded';
 
 const HIDDEN: Readonly<Record<string, readonly string[]>> = {
     // `press` shows: it is the one a pedal or a pad goes to.
-    'audio.looper': ['record', 'play', 'stop', 'pause', 'clear', 'undo', 'beat', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))],
+    'audio.looper': ['record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'beat', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))],
     'audio.sampler': Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat(),
     // The picker sets the family.
     'audio.voice': ['family'],
@@ -23,6 +23,7 @@ const HIDDEN: Readonly<Record<string, readonly string[]>> = {
     ...Object.fromEntries(RECORDED.map(({ kind }) => [kind, ['pedal', 'bend', 'transpose']])),
     // Record and Stop fire start and stop; the gate is there to be wired.
     'audio.recorder': ['start', 'stop', 'gate'],
+    'audio.in': ['mute'],
     // It follows the song with no wire.
     'note.steps': STEPS_CLOCK,
     // A Photo's file is dropped, pasted or chosen on its picture.

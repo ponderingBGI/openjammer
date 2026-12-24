@@ -51,7 +51,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    /* Sans prose ("Keyboard 2"), so 13px — the Kbd inside keeps its mono step. */
+    /* Sans prose, so 13px — the Kbd inside keeps its mono step. */
     font-size: var(--text-sm);
     font-weight: 500;
     color: var(--text-secondary);
