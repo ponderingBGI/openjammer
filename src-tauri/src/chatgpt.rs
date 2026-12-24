@@ -673,7 +673,7 @@ mod tests {
                             (
                                 "200 OK",
                                 format!(
-                                    r#"{{"access_token":"a1","refresh_token":"r1","id_token":"{id}","expires_in":3600,"scope":"{}"}}"#,
+                                    r#"{{"access_token":"access-1","refresh_token":"refresh-1","id_token":"{id}","expires_in":3600,"scope":"{}"}}"#,
                                     says.scope
                                 ),
                             )
@@ -792,7 +792,7 @@ mod tests {
     async fn signs_in_and_is_known_the_next_time() {
         let (openai, folder) = (OpenAi::start().await, Folder::new());
         let (came, asked) = openai.sign_in(&folder.0, "&client_id=oaiapp_1").await;
-        assert_eq!(came.unwrap().access_token, "a1");
+        assert_eq!(came.unwrap().access_token, "access-1");
         assert_eq!(asked["client_id"], NEW_CLIENT);
         assert_eq!(asked["agent_name_hint"], "Openjammer");
         assert!(asked["ext_agent_host_id"].starts_with("urn:uuid:"));
@@ -809,7 +809,7 @@ mod tests {
         assert!(!again.contains_key("agent_name_hint"));
         // No secret is in the file.
         let file = std::fs::read_to_string(folder.0.join(FILE)).unwrap();
-        assert!(!file.contains("r1") && !file.contains("a1\""));
+        assert!(!file.contains("refresh-1") && !file.contains("access-1"));
     }
 
     #[tokio::test]
@@ -893,7 +893,7 @@ mod tests {
     #[tokio::test]
     async fn renews_and_tells_a_dead_sign_in_from_trouble() {
         let openai = OpenAi::start().await;
-        let granted = renew(&openai.places, "oaiapp_1", "r1")
+        let granted = renew(&openai.places, "oaiapp_1", "refresh-1")
             .await
             .unwrap_or_else(|_| panic!("not renewed"));
         assert_eq!(
