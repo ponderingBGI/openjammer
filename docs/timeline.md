@@ -289,8 +289,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **A song comes along.** A song that a Player played while something was played to it goes into the
   song with that, on a track of its own, from the beat it came in on (`src/core/songsAlong.ts`): the
   next Play has both, from the timeline, and so has the export. Stopped with its own button it ends
-  there; stopped with the transport it lies there to its end. Only what ran at the song's own tempo,
-  and not what went through a Decks. It is a step of undo of its own.
+  there; stopped with the transport it lies there to its end. The clip follows the song's tempo,
+  whatever it was then. Through a Decks a song lies there while its row was heard, with a fade where
+  the row came or went (the change of the lows is not in it), and a loop is one clip that goes round. It is a step of undo of its own.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
 - **Press it, or press `Enter`, and it is a clip.** One step of undo.
@@ -336,7 +337,9 @@ the lane of the microphone, an `audio.in`.
 - A microphone that hears the speakers draws the song as ink. Headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
-"Recording"). Its button stands in the transport once a track is armed.
+"Recording"). Its button stands in the transport once a track is armed. With none armed by hand, a take goes where the
+hands are (`src/song/recordNow.ts`): into the track the keyboard plays now, or a new one for an instrument that has none,
+never over the part of another. "Record piano" records that instrument, with the keyboard on it.
 
 ## The whole song at its foot
 
@@ -817,7 +820,7 @@ if the hand is on it, or else for the clip or note under the hand alone. On the 
 | Way | On clips | On notes | On a lane's head |
 |---|---|---|---|
 | Up | ask about it: the field opens above the timeline, over the hand | the same | the same |
-| Right | another right behind (`Ctrl+D`) | the same | another track of the same sounds |
+| Right | another right behind (`Ctrl+D`) | the same | another track with the same clips, and an instrument of its own (`Ctrl+D`) |
 | Down | remove | the same | the same; the instrument's card stays on the canvas |
 | Left | mute, or let it be heard again | | the same |
 | Up and left | cut it where the hand is | the same | its automation, or put it away |
@@ -1024,7 +1027,7 @@ each note on the beat of its own frame, through the transport's tempo map, and m
 pass (to stop, pause, `record off`, the punch end, or a loop wrap) a `Take N`: a MIDI
 source and a clip, which arrives as `took <track> <clip> <source>` and is one step of
 undo here. A pass over earlier clips gets the next `layer`, and the highest layer is the
-one heard where it lies. While recording, an armed track does not play its own notes
+one heard where it lies. Its notes are drawn as they are played (`src/song/takenNotes.ts`). While recording, an armed track does not play its own notes
 inside the punch. Every note is also a line of a journal beside the song
 (`<patch>.song.take`), flushed to the disk off the audio thread, so a take survives the
 engine being killed: the next start makes it into the song and says so. The click is an

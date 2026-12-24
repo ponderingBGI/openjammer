@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Following, lastHeard, type Stretch } from '../songsAlong';
+import { Following, goneRound, lastHeard, type Stretch } from '../songsAlong';
 
 /** 120 BPM: two beats a second, the first downbeat half a second in. */
 const GRID = { bpm: 120, first: 0.5 };
@@ -71,5 +71,20 @@ describe('a song that is played along with the timeline', () => {
         const rounds = [0, 1, 2].map((round) => ({ node: 'deck', from: 0, to: 16, at: round * 8, goesOn: false }));
         const other = { node: 'other', from: 4, to: 8, at: 0, goesOn: false };
         expect(lastHeard([...rounds, other])).toEqual([other, rounds[2]]);
+    });
+
+    it('is one clip that goes round where a loop played, also one that came in half way', () => {
+        const heard = { bpm: 120, goesOn: false, leaves: null };
+        // Four bars from the first downbeat on, and the first time only the last of them.
+        const parts = [{ from: 8, to: 12, at: 6.5 }, { from: 12, to: 28, at: 0.5 }, { from: 28, to: 44, at: 0.5 }, { from: 44, to: 50, at: 0.5 }].map((part) => ({ ...heard, ...part }));
+        const [first, ...more] = parts;
+        const all = more.reduce((one, next) => goneRound(one, next)!, first!);
+        expect(all).toMatchObject({ from: 8, to: 50, at: 0.5, round: 16, into: 12 });
+        // It stopped in the middle of a round: what comes now is no round of it.
+        expect(goneRound(all, { ...heard, from: 50, to: 60, at: 0.5 })).toBeNull();
+        // Further on in the song, after a rest, or in another tempo it is another part.
+        expect(goneRound(parts[0]!, { ...heard, from: 12, to: 20, at: 20.5 })).toBeNull();
+        expect(goneRound(parts[1]!, { ...heard, from: 30, to: 40, at: 0.5 })).toBeNull();
+        expect(goneRound(parts[1]!, { ...parts[2]!, bpm: 60 })).toBeNull();
     });
 });

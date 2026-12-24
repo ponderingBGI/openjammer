@@ -78,6 +78,18 @@ describe('a card that drops out', () => {
         expect(drops.next(at('latency_ms=20.0 asked_ms=20.0 underruns=8'), 201_000)).toBeNull();
     });
 
+    it('goes a little longer at the second drop on a card played directly, however far apart', () => {
+        const direct = (asked: string, drops: number) => at(`latency_ms=1.3 asked_ms=${asked} underruns=${drops}`);
+        const drops = new Drops();
+        const next = (audio: CoreAudio, now: number) => drops.next({ ...audio, direct: true }, now);
+        expect(next(direct('1.3', 0), 0)).toBeNull();
+        expect(next(direct('1.3', 1), 60_000)).toBeNull();
+        expect(next(direct('1.3', 2), 300_000)).toBe(2);
+        expect(next(direct('2.0', 3), 301_000)).toBeNull();
+        expect(next(direct('2.0', 4), 400_000)).toBeNull();
+        expect(next(direct('2.0', 5), 1_100_000)).toBeNull();
+    });
+
     it('goes no longer than the engine starts with', () => {
         const drops = new Drops();
         const said = [0, 1, 2, 3].map((n) => drops.next(at(`${QUIET} underruns=${n}`), n * 6000));

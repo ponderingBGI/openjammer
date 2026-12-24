@@ -47,7 +47,6 @@
  */
 
 import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver, type SoundDrop } from '../store/arrangementStore';
-import type { Verb } from '../song/verbs';
 import { buildTempoMap, mapText, readMap, tempoAt, tickToSample, tidyMeters, tidyTempos } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, SongMeter, SongTempo, Source } from '../song/types';
 import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
@@ -79,7 +78,6 @@ import { useCoreRuntime } from './coreRuntime';
 import { EditLog, setSongQueue } from './coreSongQueue';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
-import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { asSample } from './playerSongs';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
@@ -1122,7 +1120,6 @@ function recordCardLines(session: CoreSession, node: string, on: boolean): strin
 }
 
 const trackOf = (track: ArrangementTrack) => track.id ?? track.ref;
-const songTracks = (cards: readonly string[]) => (useArrangementStore.getState().arrangement?.tracks ?? []).filter((track) => cards.includes(songId(trackOf(track))));
 
 /** The tracks that go with the instrument they play, as its card was taken off the canvas: a redo takes both out again. */
 const goWithTheirs = new Set<string>();
@@ -1153,18 +1150,6 @@ export function takeOutTracks(patch: CoreDoc, cards: readonly string[]): Set<str
     const { arrangement, apply } = useArrangementStore.getState();
     if (arrangement && tracks.length) apply(removeTracks(arrangement, tracks.map(trackOf)));
     return taken;
-}
-
-/** Another track for each track of the song that `cards` are of, with the same clips: one step of undo. */
-export function doubleTracks(cards: readonly string[]): void {
-    const { arrangement, apply, mintId } = useArrangementStore.getState();
-    const verbs = songTracks(cards).map((track, at): Verb => {
-        const id = mintId('track');
-        const clips = track.clips.map((clip) => ({ ...clip, id: mintId('clip') }));
-        const automation = track.automation?.map((lane) => ({ ...lane, id: mintId('lane') }));
-        return { kind: 'addTrack', index: arrangement!.tracks.indexOf(track) + at + 1, track: { ...track, id, ref: id, clips, ...(automation ? { automation } : {}) } };
-    });
-    if (verbs.length) apply(verbs);
 }
 
 /** The tracks of `arr` with a clip of sound that they had not in `before`. */
@@ -2272,15 +2257,9 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             const state = store.getState();
             if (!on && state.isRecording) {
                 // The transport stopped, here or elsewhere: the take is the engine's to finish.
-                store.setState({ isRecording: false, recordStartTick: null, ghostNotes: [], recordingBindings: [] });
+                store.setState({ isRecording: false, recordStartTick: null, ghostNotes: [] });
             } else if (on && !state.isRecording && state.arrangement) {
-                const tick = state.currentTick();
-                const bindings = state.armedTrackIds.map((trackId) => {
-                    const track = state.arrangement!.tracks.find((item) => (item.id ?? item.ref) === trackId);
-                    const kind = track ? trackRecordKind(state.arrangement!, track) : 'midi';
-                    return { trackId, ref: trackId, node: -1, kind, inputLabel: kind === 'audio' ? 'Audio input' : 'MIDI' };
-                });
-                store.setState({ isRecording: true, recordStartTick: tick, recordingBindings: bindings });
+                store.setState({ isRecording: true, recordStartTick: state.currentTick() });
             }
         }),
         session.on('song', (op) => {
