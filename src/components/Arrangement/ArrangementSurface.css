@@ -249,6 +249,9 @@
 }
 .arrangement-section-chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .arrangement-section-chip__label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Pulled along, the name is in the hand and its music lies where it would go. */
+.arrangement-section-chip--held { z-index: 1; border: 1.5px solid var(--timeline-selection); background: var(--bg-node); color: var(--text-primary); cursor: grabbing; pointer-events: none; }
+.arrangement-section-chip.is-landing { border-style: dashed; box-shadow: none; color: transparent; }
 input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); color: var(--text-primary); border-color: var(--accent-primary); box-shadow: var(--focus-ring); }
 
 /*

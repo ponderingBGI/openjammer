@@ -45,7 +45,7 @@ import { announce } from '../../a11y/announce';
 import { takeRows } from '../../song/takes';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
-import { copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, hearTake, loopFromSelection, makeRoom, muteSelection, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
+import { copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, hearTake, loopFromSelection, makeRoom, muteSelection, nameChosenTime, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
 import { virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
@@ -199,7 +199,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             { actionId: 'arrangement.copy', run: () => { copySelection(); return true; } },
             { actionId: 'arrangement.paste', run: () => { paste(); return true; } },
             { actionId: 'arrangement.zoomToSelection', defaultBinding: { key: 'z', shift: true }, run: () => { const context = useEditingContextStore.getState(); const range = context.viewports.arrangement.selection.timeRange; const clips = useArrangementStore.getState().arrangement?.tracks.flatMap((track) => track.clips).filter((clip) => clip.id && context.viewports.arrangement.selection.clipIds.includes(clip.id)); const from = range?.fromTick ?? (clips?.length ? Math.min(...clips.map((clip) => clip.startTick)) : null); const to = range?.toTick ?? (clips?.length ? Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)) : null); if (from !== null && to !== null && to > from) { const pxPerTick = Math.min(1, live.current.field * 0.9 / (to - from)); live.current.glideTo({ leftTick: Math.max(0, from - live.current.field * 0.05 / pxPerTick), pxPerTick }); } return true; } },
-            ...['arrangement.delete', 'arrangement.deleteBackspace'].map((actionId) => ({ actionId, run: () => { const context = useEditingContextStore.getState(); const sectionIds = context.viewports.arrangement.selection.sectionIds; if (sectionIds.length) { useArrangementStore.getState().apply(sectionIds.map((locationId) => ({ kind: 'removeLocation' as const, locationId }))); context.setSelection('arrangement', { sectionIds: [] }); } else deleteSelection(); return true; } })),
+            ...['arrangement.delete', 'arrangement.deleteBackspace'].map((actionId) => ({ actionId, run: () => { const context = useEditingContextStore.getState(); const sectionIds = context.viewports.arrangement.selection.sectionIds; if (sectionIds.length) { useArrangementStore.getState().apply(sectionIds.map((locationId) => ({ kind: 'removeLocation' as const, locationId }))); context.clearSelection('arrangement'); } else deleteSelection(); return true; } })),
             { actionId: 'arrangement.group', run: () => { groupChosen(); return true; } },
             { actionId: 'arrangement.ungroup', run: () => { ungroupChosen(); return true; } },
             { actionId: 'arrangement.duplicate', run: () => { duplicateSelection(); return true; } },
@@ -236,7 +236,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             } })),
             { actionId: 'arrangement.punch', defaultBinding: { key: 'p' }, run: () => { const store = useArrangementStore.getState(); store.setPunchEnabled(!store.punchEnabled); return true; } },
             { actionId: 'arrangement.metronome', inherit: true, fromCanvas: true, defaultBinding: { key: 'm' }, run: () => { const store = useArrangementStore.getState(); store.setClick(!store.clickEnabled); return true; } },
-            { actionId: 'arrangement.addMarker', inherit: true, defaultBinding: { key: 'm', ctrl: true }, run: () => { const store = useArrangementStore.getState(); const arr = store.arrangement; if (!arr) return false; const result = addMarker(arr, store.currentTick(), store.mintId); if (result.verbs.length) store.apply(result.verbs); return result.verbs.length > 0; } },
+            { actionId: 'arrangement.addMarker', inherit: true, defaultBinding: { key: 'm', ctrl: true }, run: () => { if (nameChosenTime()) return true; const store = useArrangementStore.getState(); const arr = store.arrangement; if (!arr) return false; const result = addMarker(arr, store.currentTick(), store.mintId); if (result.verbs.length) store.apply(result.verbs); return result.verbs.length > 0; } },
             { actionId: 'arrangement.muteClips', defaultBinding: { key: '0' }, run: () => { muteSelection(); return true; } },
             { actionId: 'arrangement.insertTime', defaultBinding: { key: 'e', ctrl: true }, run: () => makeRoom() || true },
             { actionId: 'arrangement.deleteTime', defaultBinding: { key: 'Backspace', ctrl: true, shift: true }, run: () => takeTimeOut() || true },

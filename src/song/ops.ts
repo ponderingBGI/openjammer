@@ -3,13 +3,14 @@ import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
 import { heardOf, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
 import { withTakes } from './takes';
-import { sourceDelta, timebase } from './time';
+import { sectionSpans } from './sections';
+import { arrangementLengthTicks, sourceDelta, timebase } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
 
 export interface OpResult { verbs: Verb[]; selectedClipIds?: string[]; selectedNoteIds?: string[]; skipped?: string[]; rejected?: string }
 
 export const EDIT_OPS = [
-    'createClip', 'addMarker', 'moveClips', 'trimClip', 'splitAt', 'duplicateClips', 'deleteClips', 'setGrid', 'nudge', 'deleteTime', 'insertTime',
+    'createClip', 'addMarker', 'moveClips', 'trimClip', 'splitAt', 'duplicateClips', 'deleteClips', 'setGrid', 'nudge', 'deleteTime', 'insertTime', 'moveTime', 'addSection',
     'cutSelection', 'copySelection', 'paste', 'pasteRepeat', 'selectRange', 'deleteRange', 'slipClip', 'splitRange', 'duplicateRange',
     'drawNote', 'moveNotes', 'copyNotes', 'resizeNotes', 'eraseNotes', 'splitNotes', 'setVelocity', 'transposeNotes', 'quantizeNotes',
     'setAutomationPoints', 'moveAutomationPoints', 'setAutomationRange', 'thinAutomation',
@@ -27,8 +28,11 @@ export type TimelineOp =
     | { op: 'deleteClips'; clipIds: string[]; ripple?: boolean }
     | { op: 'setGrid'; grid: string }
     | { op: 'nudge'; clipIds: string[]; amount: number; direction: -1 | 1 }
-    | { op: 'deleteTime'; fromTick: number; toTick: number; trackIds: string[] }
-    | { op: 'insertTime'; atTick: number; durationTick: number; trackIds: string[] }
+    // Without `trackIds` it is the whole song.
+    | { op: 'deleteTime'; fromTick: number; toTick: number; trackIds?: string[] }
+    | { op: 'insertTime'; atTick: number; durationTick: number; trackIds?: string[] }
+    | { op: 'moveTime'; fromTick: number; toTick: number; atTick: number; copy?: boolean; trackIds?: string[] }
+    | { op: 'addSection'; fromTick: number; toTick: number; name?: string }
     | { op: 'cutSelection' }
     | { op: 'copySelection' }
     | { op: 'paste'; atTick?: number; times?: number; toTrackIds?: string[] }
@@ -102,6 +106,22 @@ export function addMarker(arrangement: Arrangement, atTick: number, mintId: (pre
     return {
         verbs: [{ kind: 'addLocation', index: arrangement.locations?.length ?? 0, location: { id: mintId('location'), name: name?.trim() || `Marker ${markerNumber}`, kind: 'mark', startTick: Math.round(atTick) } }],
     };
+}
+
+/** A stretch of the song gets a name. What it lay in ends where it begins, and what lay in it goes. */
+export function addSection(arrangement: Arrangement, fromTick: number, toTick: number, mintId: (prefix: string) => string, name?: string): OpResult {
+    if (!(fromTick >= 0) || !(toTick > fromTick)) return { verbs: [], rejected: 'a section needs a stretch of the song' };
+    const [from, to] = [Math.round(fromTick), Math.round(toTick)];
+    const locations = arrangement.locations ?? [];
+    const verbs = sectionSpans(locations, arrangementLengthTicks(arrangement)).flatMap(({ location: { id, startTick, endTick, locked }, toTick: end }): Verb[] => {
+        if (locked || !id || end <= from || startTick >= to) return [];
+        if (startTick < from) return [{ kind: 'moveLocation', locationId: id, startTick, endTick: from }];
+        return end > to ? [{ kind: 'moveLocation', locationId: id, startTick: to, endTick }] : [{ kind: 'removeLocation', locationId: id }];
+    });
+    const gone = verbs.filter(({ kind }) => kind === 'removeLocation').length;
+    const count = locations.filter(({ kind }) => kind === 'section').length + 1;
+    const id = mintId('location');
+    return { verbs: [...verbs, { kind: 'addLocation', index: locations.length - gone, location: { id, name: name?.trim() || `Section ${count}`, kind: 'section', startTick: from, endTick: to } }] };
 }
 
 /**
@@ -441,14 +461,25 @@ export function nudge(arrangement: Arrangement, clipIds: readonly string[], amou
 /** Marks, sections and the loop belong to the whole song: they go along when all that sounds in it does. A song beside it is no part of it. */
 const wholeSong = (arrangement: Arrangement, trackIds: readonly string[]) => arrangement.tracks.every((track) => track.aside || !(track.clips.length || track.automation?.length) || trackIds.includes(track.id!));
 
-export function deleteTime(arrangement: Arrangement, fromTick: number, toTick: number, trackIds: readonly string[]): OpResult {
+/** The tracks time goes through when all of the song is meant. A finished song beside it, to compare with, stays where it is. */
+export const songTracks = (arrangement: Arrangement): string[] => arrangement.tracks.filter((track) => !track.aside).map((track) => track.id ?? track.ref);
+
+export function deleteTime(arrangement: Arrangement, fromTick: number, toTick: number, trackIds = songTracks(arrangement)): OpResult {
     if (!(toTick > fromTick)) return { verbs: [] };
     return { verbs: [{ kind: 'removeTime', atTick: fromTick, durationTick: toTick - fromTick, trackIds: [...trackIds], moveLocations: wholeSong(arrangement, trackIds) }] };
 }
 
-export function insertTime(arrangement: Arrangement, atTick: number, durationTick: number, trackIds: readonly string[]): OpResult {
+export function insertTime(arrangement: Arrangement, atTick: number, durationTick: number, trackIds = songTracks(arrangement)): OpResult {
     if (!(durationTick > 0)) return { verbs: [] };
     return { verbs: [{ kind: 'insertTime', atTick, durationTick, trackIds: [...trackIds], moveLocations: wholeSong(arrangement, trackIds) }] };
+}
+
+/** A stretch of the song goes to `atTick`, or with `copy` is put in there once more. */
+export function moveTime(arrangement: Arrangement, fromTick: number, toTick: number, atTick: number, copy = false, trackIds = songTracks(arrangement)): OpResult {
+    if (!(toTick > fromTick)) return { verbs: [] };
+    if (!copy && atTick > fromTick && atTick < toTick) return { verbs: [], rejected: 'a stretch of the song cannot go inside itself' };
+    if (!copy && (atTick === fromTick || atTick === toTick)) return { verbs: [] };
+    return { verbs: [{ kind: 'moveTime', fromTick, toTick, atTick, ...(copy && { copy }), trackIds: [...trackIds], moveLocations: wholeSong(arrangement, trackIds) }] };
 }
 
 function automaticVelocity(notes: readonly ArrangementNote[], tick: number): number {

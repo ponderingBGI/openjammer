@@ -20,6 +20,7 @@ import { applyVerbs, type Verb } from '../../song/verbs';
 import {
     copyNotes,
     addMarker,
+    addSection,
     createClip,
     deleteClips,
     deleteTime,
@@ -31,6 +32,7 @@ import {
     moveClips,
     moveAutomationPoints,
     moveNotes,
+    moveTime,
     nudge,
     quantizeNotes,
     resizeNotes,
@@ -265,6 +267,7 @@ function apply(asked: readonly Verb[], ops: readonly TimelineOp[]): Found {
             switch (operation.op) {
                 case 'createClip': result = createClip(projected, operation.trackId, operation.startTick, operation.lengthTick, store.mintId, operation.name); break;
                 case 'addMarker': result = addMarker(projected, operation.atTick, store.mintId, operation.name); break;
+                case 'addSection': result = addSection(projected, operation.fromTick, operation.toTick, store.mintId, operation.name); break;
                 case 'moveClips': result = moveClips(projected, operation.clipIds, operation.deltaTick, operation); break;
                 case 'trimClip': result = trimClip(projected, operation.clipIds, operation.edge, operation.atTick); break;
                 case 'splitAt': result = splitAt(projected, operation.clipIds, operation.atTick, store.mintId); break;
@@ -273,6 +276,7 @@ function apply(asked: readonly Verb[], ops: readonly TimelineOp[]): Found {
                 case 'nudge': result = nudge(projected, operation.clipIds, operation.amount, operation.direction); break;
                 case 'deleteTime': result = deleteTime(projected, operation.fromTick, operation.toTick, operation.trackIds); break;
                 case 'insertTime': result = insertTime(projected, operation.atTick, operation.durationTick, operation.trackIds); break;
+                case 'moveTime': result = moveTime(projected, operation.fromTick, operation.toTick, operation.atTick, operation.copy, operation.trackIds); break;
                 case 'deleteRange': result = deleteRange(projected, operation.fromTick, operation.toTick, operation.trackIds, store.mintId); break;
                 case 'slipClip': result = slipClips(projected, operation.clipIds, operation.deltaTick); break;
                 case 'splitRange': result = splitRange(projected, operation.fromTick, operation.toTick, operation.trackIds, store.mintId); break;

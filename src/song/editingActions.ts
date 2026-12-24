@@ -3,7 +3,8 @@ import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipb
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { removeTracks } from './groups';
-import { deleteRange, deleteTime, duplicateClips, insertTime, pasteCutBuffer, splitAt, splitRange } from './ops';
+import { addSection, deleteRange, deleteTime, duplicateClips, insertTime, moveTime, pasteCutBuffer, songTracks, splitAt, splitRange } from './ops';
+import { sectionSpans } from './sections';
 import { keepHeard, stepTake, takeHeard, takesIn } from './takes';
 import { buildTempoMap, sampleToTick } from './tempoMap';
 import { arrangementLengthTicks, timebase } from './time';
@@ -125,9 +126,59 @@ function chosenTime(): [from: number, to: number] | null {
 
 /** Time comes into the whole song at `at`, or goes from there on: `by` ticks, fewer than none to take out. */
 export function shiftSong(arrangement: Arrangement, at: number, by: number): Verb[] {
-    // A finished song beside it, to compare with, stays where it is.
-    const ids = arrangement.tracks.filter((track) => !track.aside).map((track) => track.id ?? track.ref);
-    return (by < 0 ? deleteTime(arrangement, at, at - by, ids) : insertTime(arrangement, at, by, ids)).verbs;
+    return (by < 0 ? deleteTime(arrangement, at, at - by) : insertTime(arrangement, at, by)).verbs;
+}
+
+/** A part of the song goes to `at`, with all that sounds in it, or with `copy` is there once more. */
+export const carryPart = (arrangement: Arrangement, { fromTick, toTick }: { fromTick: number; toTick: number }, at: number, copy: boolean): Verb[] => moveTime(arrangement, fromTick, toTick, at, copy).verbs;
+
+const sectionsNow = (arrangement: Arrangement) => sectionSpans(arrangement.locations ?? [], arrangementLengthTicks(arrangement));
+
+/** A section is chosen, and with it all that sounds in it. `toggle` takes it to those that are, or from them; `through` chooses as far as it. A mark has no stretch. */
+export function chooseSection(id: string, toggle = false, through = false): void {
+    const { arrangement } = useArrangementStore.getState();
+    if (!arrangement) return;
+    const { setSelection, viewports } = useEditingContextStore.getState();
+    const { sectionIds: before } = viewports.arrangement.selection;
+    const spans = sectionsNow(arrangement);
+    let sectionIds = toggle ? (before.includes(id) ? before.filter((item) => item !== id) : [...before, id]) : [id];
+    if (through) {
+        const ends = spans.flatMap(({ location }, index) => (location.id === id || before.includes(location.id!) ? [index] : []));
+        if (ends.length) sectionIds = spans.slice(Math.min(...ends), Math.max(...ends) + 1).map(({ location }) => location.id!);
+    }
+    const chosen = spans.filter(({ location }) => sectionIds.includes(location.id!));
+    // Those with others between them are names only: one stretch of time would take the others too.
+    const first = spans.indexOf(chosen[0]!);
+    const together = chosen.length > 0 && chosen.length === sectionIds.length && spans.indexOf(chosen.at(-1)!) - first === chosen.length - 1;
+    setSelection('arrangement', { sectionIds, timeRange: together ? { fromTick: chosen[0]!.fromTick, toTick: Math.max(...chosen.map(({ toTick }) => toTick)), trackIds: songTracks(arrangement) } : null });
+}
+
+/** The chosen stretch of time gets a name, which is written at once. `false`: none is chosen. */
+export function nameChosenTime(): boolean {
+    const store = useArrangementStore.getState();
+    const { timeRange } = useEditingContextStore.getState().viewports.arrangement.selection;
+    if (!store.arrangement || !timeRange) return false;
+    const { verbs } = addSection(store.arrangement, timeRange.fromTick, timeRange.toTick, store.mintId);
+    store.apply(verbs);
+    const added = useArrangementStore.getState().arrangement?.locations?.at(-1)?.id;
+    if (!added) return false;
+    chooseSection(added);
+    useEditingContextStore.setState({ namingLocationId: added });
+    return true;
+}
+
+/** The chosen sections once more, right behind them. `false`: none is chosen. */
+function duplicateSections(): boolean {
+    const store = useArrangementStore.getState();
+    const { sectionIds, timeRange } = useEditingContextStore.getState().viewports.arrangement.selection;
+    if (!store.arrangement || !sectionIds.length || !timeRange) return false;
+    store.apply(carryPart(store.arrangement, timeRange, timeRange.toTick, true));
+    const after = useArrangementStore.getState().arrangement!;
+    const long = timeRange.toTick - timeRange.fromTick;
+    const copies = sectionsNow(after).filter(({ fromTick }) => fromTick >= timeRange.toTick && fromTick < timeRange.toTick + long).map(({ location }) => location.id!);
+    useEditingContextStore.getState().setSelection('arrangement', { sectionIds: copies, timeRange: { ...timeRange, fromTick: timeRange.toTick, toTick: timeRange.toTick + long } });
+    useEditingContextStore.getState().beginSelectionOpHistory('arrangement');
+    return true;
 }
 
 /** Room for something new, as long as what is chosen and in front of it. With nothing chosen it is a bar where the playhead is. */
@@ -216,7 +267,7 @@ export function duplicateStep(): number {
 
 /** Another of the chosen clips, or of the stretch of time that is chosen, right behind them. */
 export function duplicateSelection(): boolean {
-    if (duplicateSelectedRange()) return true;
+    if (duplicateSections() || duplicateSelectedRange()) return true;
     const store = useArrangementStore.getState();
     const step = duplicateStep();
     if (!store.arrangement || !step) return false;

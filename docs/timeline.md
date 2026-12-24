@@ -300,6 +300,28 @@ assistant uses too:
 - What plays goes on in its place of the music (`goneTo`, the transport's `along`), and so does a
   playhead that stands. Undo leaves the song exactly as it was.
 
+## The parts of a song
+
+Choose a stretch of time and press `Ctrl+M`: it is a section, and its name is there to be written
+over. A section goes on to its own end, to the next one, or to the end of the song
+(`src/song/sections.ts`). Its name in the row above the bars (`SectionsRow.tsx`) is a hand on all
+that sounds in it:
+
+- A press chooses its stretch in every track, so `L` loops it, `Ctrl+E` makes room as long as it is
+  in front of it and `Ctrl+Shift+Backspace` takes it out of the song. `Delete` takes only the name.
+  `Shift` chooses as far as another section, `Ctrl` one more.
+- Pull it, and it goes between two others or to either end of the song, with the clips, the lines
+  and the marks in it. The rest closes up, and all of it is seen while the hand still holds on. Where
+  the song has no sections it goes to any bar. `Escape` puts it back.
+- Pull it with `Ctrl` and it leaves a copy; `Ctrl+D` puts one right behind it. The copy has the
+  same notes, as the copy of a clip does.
+
+One verb does it, `moveTime` (`src/song/moveTime.ts`). It takes the song as pieces of time in a new
+order: a clip is cut where a piece ends, a line has in each piece the values it had there and steps
+from one to the next. A section that ended where the next began is as long as it was, whatever
+stands behind it now. A loop that lay on the section goes along, one round several of them stays.
+What plays goes on in the music it was in. The assistant has `moveTime` and `addSection`.
+
 ## A loop played like a show
 
 `src/song/show.ts`, `src/song/unroll.ts`, `src/components/Arrangement/LoopRoll.tsx`.
@@ -567,7 +589,7 @@ former flat 25 px law.
 
 Empty-lane drag selects a snapped time range; Alt+drag is object marquee, Ctrl toggles
 objects in that marquee, and Shift extends. Section/marker chips write
-`selection.sectionIds`; Delete emits `removeLocation`. Double-clicking a chip's **label**
+`selection.sectionIds`, a section its time range too; Delete emits `removeLocation`. Double-clicking a chip's **label**
 opens its inline rename; double-clicking the **uncovered** sections row creates a marker;
 and **Alt+double-click anywhere on the sections row — including on top of a chip — creates
 a marker**. Alt is needed because a chip's label fills the whole chip, so on a song whose
@@ -576,10 +598,10 @@ without the modifier marker creation by hand would be unreachable there. Rename 
 plain gesture because it is far the commoner act. The two are otherwise told apart by the
 element the pointer was pressed on, because pointer capture retargets the synthesized click
 to the capturing element. The sections row carries the affordance as a tooltip —
-`Double-click to rename · Alt+double-click to add a marker` — because a modifier nothing on
+`With Ctrl it leaves a copy. Double-click to rename. Alt+double-click to add a marker.` — because a modifier nothing on
 screen mentions is a gesture only its author knows. **Ctrl+M** creates a marker at the
-playhead, and `addMarker` exposes the same operation to the command/agent path.
-Marker drag and inline rename use `moveLocation` and `setLocationName`. Draw tool B previews a ghost and creates
+playhead, or a section where a stretch of time is chosen, and `addMarker` exposes the same operation to the command/agent path.
+Marker drag and inline rename use `moveLocation` and `setLocationName`; a section's drag uses `moveTime`. Draw tool B previews a ghost and creates
 an empty MIDI source and clip as one `createClip` operation; a click/double-click creates
 one bar.
 

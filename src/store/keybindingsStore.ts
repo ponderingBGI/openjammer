@@ -215,7 +215,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'arrangement.loopOut', label: 'Set Loop Out', category: 'Arrangement Transport', defaultBinding: { key: 'o' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.punch', label: 'Toggle Punch Recording', category: 'Arrangement Transport', defaultBinding: { key: 'p' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.metronome', label: 'Toggle Metronome', category: 'Arrangement Transport', defaultBinding: { key: 'm' }, scope: 'surface', surface: 'arrangement' },
-    { id: 'arrangement.addMarker', label: 'Add Marker', category: 'Arrangement Transport', defaultBinding: { key: 'm', ctrl: true }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.addMarker', label: 'Name a Section or Add a Marker', category: 'Arrangement Transport', defaultBinding: { key: 'm', ctrl: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.markerPrevious', label: 'Previous Marker', category: 'Arrangement Transport', defaultBinding: { key: 'ArrowLeft', ctrl: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.markerNext', label: 'Next Marker', category: 'Arrangement Transport', defaultBinding: { key: 'ArrowRight', ctrl: true }, scope: 'surface', surface: 'arrangement' },
 

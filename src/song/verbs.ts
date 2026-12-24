@@ -16,7 +16,8 @@ import { descriptorForLane, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from './autom
 import type { SpecConn, SpecNode } from './spec';
 import { groupsOf } from './groups';
 import { partOf } from './rounds';
-import { markShift, shiftTime, type Shift } from './shiftTime';
+import { moveTime, type MoveTime } from './moveTime';
+import { markShift, movedIn, shiftTime, undone, type Moved } from './shiftTime';
 
 export interface NotePatch {
     tick?: number;
@@ -26,8 +27,8 @@ export interface NotePatch {
 }
 
 export type Verb =
-    /** `shift`: it takes back time that was put in or taken out, and what plays goes along. */
-    | { kind: 'compound'; verbs: Verb[]; shift?: Shift }
+    /** `shift`: it takes back time that was put in, taken out or carried elsewhere, and what plays goes along. */
+    | { kind: 'compound'; verbs: Verb[]; shift?: Moved }
     | { kind: 'addSource'; source: Source }
     | { kind: 'removeSource'; sourceId: string }
     | { kind: 'addTrack'; index: number; track: ArrangementTrack }
@@ -75,6 +76,7 @@ export type Verb =
     | { kind: 'ripple'; atTick: number; deltaTick: number; trackIds: string[]; excludeClipIds?: string[]; includeLocations: boolean; clipIds?: string[]; locationIds?: string[] }
     | { kind: 'insertTime'; atTick: number; durationTick: number; trackIds: string[]; moveLocations: boolean }
     | { kind: 'removeTime'; atTick: number; durationTick: number; trackIds: string[]; moveLocations: boolean }
+    | ({ kind: 'moveTime'; trackIds: string[]; moveLocations: boolean } & MoveTime)
     | { kind: 'stretchClip'; clipId: string; timeRatio: number; pitchRatio: number; anchor: 'start' | 'end'; newSource: Source; newClip: ArrangementClip }
     | { kind: 'bounceClips'; trackId: string; fromTick: number; toTick: number; newSource: Source; newClip: ArrangementClip }
     | { kind: 'setTempo'; tempoBpm: number }
@@ -193,15 +195,22 @@ function restoreLinesInverse(before: Arrangement, after: Arrangement): Verb[] {
         { kind: 'addAutomationLane', trackId: track.id!, index, lane },
     ])));
 }
-/** Marks, sections and the loop as they were: those that are still there go back, and those that went come back in their place. */
+/** Marks, sections and the loop as they were: those that came go, those that are still there go back, and those that went come back in their place. */
 function restoreLocationsInverse(before: Arrangement, after: Arrangement): Verb[] {
+    const were = new Set((before.locations ?? []).map(({ id }) => id));
     const left = new Map((after.locations ?? []).map((location) => [location.id, location]));
-    return (before.locations ?? []).flatMap((location, index): Verb[] => {
+    const came = [...left.keys()].filter((id) => !were.has(id)).map((locationId): Verb => ({ kind: 'removeLocation', locationId: locationId! }));
+    return [...came, ...(before.locations ?? []).flatMap((location, index): Verb[] => {
         const now = left.get(location.id);
         if (!now) return [{ kind: 'addLocation', index, location }];
         if (now === location) return [];
         return [{ kind: 'moveLocation', locationId: location.id!, startTick: location.startTick, endTick: location.endTick }];
-    });
+    })];
+}
+/** All of the song as it was before `moved` came over its times. */
+function restoreSongInverse(before: Arrangement, after: Arrangement, trackIds: string[], moved: Moved): Verb {
+    const { verbs } = restoreTracksInverse(before, after, trackIds);
+    return { kind: 'compound', verbs: [...verbs, ...restoreLinesInverse(before, after), ...restoreLocationsInverse(before, after)], shift: undone(moved) };
 }
 
 export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; inverse: Verb } {
@@ -209,7 +218,7 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
         case 'compound': {
             const result = applyVerbs(arr, verb.verbs);
             if (verb.shift) markShift(result.next, verb.shift);
-            return { next: result.next, inverse: { kind: 'compound', verbs: result.inverse } };
+            return { next: result.next, inverse: { kind: 'compound', verbs: result.inverse, ...(verb.shift && { shift: undone(verb.shift) }) } };
         }
         case 'addSource': {
             if (!verb.source.id) fail('addSource needs an id');
@@ -576,9 +585,14 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             for (const id of verb.trackIds) locateTrack(arr, id);
             const by = verb.kind === 'insertTime' ? verb.durationTick : -verb.durationTick;
             const next = shiftTime(arr, verb.atTick, by, new Set(verb.trackIds), verb.moveLocations);
-            const inverse = restoreTracksInverse(arr, next, verb.trackIds);
-            inverse.verbs.push(...restoreLinesInverse(arr, next), ...restoreLocationsInverse(arr, next));
-            return { next, inverse: { ...inverse, shift: { at: verb.atTick, by: -by } } };
+            return { next, inverse: restoreSongInverse(arr, next, verb.trackIds, { at: verb.atTick, by }) };
+        }
+        case 'moveTime': {
+            const { fromTick, toTick, atTick, copy } = verb;
+            if (!(toTick > fromTick) || fromTick < 0 || atTick < 0) fail('invalid time range');
+            for (const id of verb.trackIds) locateTrack(arr, id);
+            const next = moveTime(arr, { fromTick, toTick, atTick, copy }, new Set(verb.trackIds), verb.moveLocations);
+            return { next, inverse: next === arr ? { kind: 'compound', verbs: [] } : restoreSongInverse(arr, next, verb.trackIds, movedIn(next)!) };
         }
         case 'stretchClip': {
             if (!(verb.timeRatio > 0) || !(verb.pitchRatio > 0)) fail('stretch ratios must be positive');
