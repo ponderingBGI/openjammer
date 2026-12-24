@@ -10,7 +10,7 @@ import { InkView } from './InkView';
 import { TrackHeader } from './TrackHeader';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
-import { betweenPitches, fitPitches, KeyBed, openingPitches, PianoRoll, playsDrums, VELOCITY_HEIGHT } from '../PianoRoll';
+import { betweenPitches, fitPitches, KeyBed, openingPitches, PianoRoll, playsDrums, StripSwitch, VELOCITY_HEIGHT } from '../PianoRoll';
 import { AutomationLaneView } from './AutomationLaneView';
 import { AUTOMATION_LANE_HEIGHT } from './automationLine';
 import { RecordGhost } from './RecordGhost';
@@ -199,6 +199,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
             <TrackHeader track={track} arrangement={arrangement} laneHeight={laneHeight} blank={blank} silent={silent} folded={folded}>
                 {ups.map((up, depth) => <span key={up.id ?? up.ref} className="arrangement-track__into" style={{ left: `calc(${depth} * var(--step-in))`, background: trackTint(up) }} />)}
                 {at > 0 && <KeyBed trackRef={track.ref} pitches={pitches} top={4 + top} row={row} height={height - top - below} drums={drums} at={at} held={held} />}
+                {isInside && !drums && openSource?.kind === 'midi' && <StripSwitch height={VELOCITY_HEIGHT} at={at} />}
             </TrackHeader>
             <div className={`arrangement-lane${silent ? ' is-muted' : ''}`} style={{ height: laneHeight }} role="list" onPointerDownCapture={() => useEditingContextStore.setState({ enteredTrackId: trackId })}>
                 {group && <GroupLane arrangement={arrangement} groupId={trackId} pxPerTick={pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight} folded={folded ?? 0} />}

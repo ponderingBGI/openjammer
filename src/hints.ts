@@ -57,6 +57,7 @@ export const HINTS = {
     shownRoom: { hint: 'Hold, then pull: room in the song' },
     shownDock: { hint: 'Timeline' },
     shownCount: { hint: 'Pull it back: count in' },
+    shownKey: { hint: 'Pull it onto another key' },
 
     // ── The dock below the canvas ───────────────────────────────────────────
     dock: { hint: 'Timeline', keys: 'Tab', explain: 'Pull it up or push it down. A quick throw opens or shuts it.' },
@@ -144,6 +145,9 @@ export const HINTS = {
     notesJoin: { hint: 'Join', explain: 'The same note again and again becomes one. A tune is held from note to note.' },
     notesStretch: { hint: 'Slower or faster' },
     notesStrum: { hint: 'Strum', explain: 'Right begins with the lowest note, left with the highest.' },
+    stripVelocity: { hint: 'How hard', explain: 'Draw how hard the notes are played. Press here for bends.' },
+    stripBend: { hint: 'Bend', explain: 'Draw how far the notes are bent. Alt draws straight, double-click takes it away. Press here for vibrato.' },
+    stripVibrato: { hint: 'Vibrato', explain: 'Draw how much the notes quiver. Alt draws straight, double-click takes it away.' },
     songKey: { hint: 'The song’s key', explain: 'Found from its notes until you set it.' },
     stayInKey: { hint: 'Only notes of the key' },
     findKey: { hint: 'Find it from the notes' },
@@ -260,6 +264,7 @@ export const HINTS = {
     // Rust for nodes the assistant writes in Rust: the assistant's message while it waits, and the Settings row (`CoreRustRow.tsx`).
     rustInstalling: { hint: 'Installing Rust', explain: 'The assistant waits for it, then writes its node.' },
     setRust: { hint: 'Rust compiler', explain: 'For nodes the assistant writes in Rust. It lives in the app’s own folder.' },
+    keysReset: { hint: 'All shortcuts as they came', explain: 'Ctrl+Z here brings yours back.' },
     setRustUnfenced: { hint: 'Not fenced in', explain: 'On this computer the Rust compiler runs with your rights. Allow only nodes you trust.' },
     setRustInstall: { hint: 'Install Rust', explain: 'About 700 MB, from rust-lang.org.' },
     setRustCancel: { hint: 'Cancel', explain: 'Stops the install and removes what it fetched.' },
@@ -291,6 +296,9 @@ export const HINTS = {
     lyrics: { hint: 'The words of the song', explain: '[5] before a line is the bar it starts in, [5.3] its third beat, [0:12.5] a time. Lines without one follow on.' },
     wordsTap: { hint: 'Tap along', explain: 'Press Enter, a pad or anywhere as each line begins, and it has its time. Hold this button and hit a pad, and that pad does it from then on.' },
     wordsNext: { hint: 'Next line', explain: 'The down arrow does it too. Hold this button and hit a pad, and that pad does it from then on.' },
+    lightLook: { hint: 'How the lamps move', explain: 'Press one while the song plays, and it can stay in the song from there on.' },
+    lampsNone: { hint: 'Nothing to send', explain: 'Wire a light show or any picture into it.' },
+    lampsPage: { hint: 'In the desktop app', explain: 'A page reaches no lamps. It shows what they would do.' },
     videoName: { hint: 'Its name in other programs' },
     videoSeen: { hint: 'Another program shows it' },
     // Reference slots, above the words: each is the input socket of one reference.
@@ -360,8 +368,8 @@ export const HINTS = {
     remoteLinked: { hint: 'Linked', explain: 'Edits of the patch and its layout go both ways. Notes you play stay on your computer.' },
     remoteLost: { hint: 'Link lost', explain: 'The other page left or the connection dropped. Invite again to relink.' },
     remoteHold: {
-        hint: 'Hold unpinned kinds',
-        explain: 'Keeps the other computer from running plugin code on yours until you let that kind through.',
+        hint: 'Ask before their plugins run here',
+        explain: 'What they add with a plugin you don’t have waits until you let it through: it would run on your computer.',
     },
     remoteTravels: {
         hint: 'What travels',

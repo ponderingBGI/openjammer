@@ -35,6 +35,7 @@ mod kept_takes;
 pub mod kinds;
 pub mod layout;
 mod left_off;
+pub mod light;
 pub mod link;
 mod looked;
 pub mod make;

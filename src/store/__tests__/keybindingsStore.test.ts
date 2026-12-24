@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+    alsoOn,
     useKeybindingsStore,
     keyComboToString,
     matchesKeyCombo,
@@ -173,7 +174,7 @@ describe('keybindingsStore', () => {
             });
         });
 
-        describe('getConflictingActions', () => {
+        describe('alsoOn', () => {
             it('only conflicts across equal scopes or a global scope', () => {
                 const scoped: KeybindingAction[] = [
                     {
@@ -210,7 +211,8 @@ describe('keybindingsStore', () => {
                 ];
                 keybindingActions.push(...scoped);
                 try {
-                    const conflicts = useKeybindingsStore.getState().getConflictingActions(
+                    const conflicts = alsoOn(
+                    useKeybindingsStore.getState().customBindings,
                         'test.canvas',
                         { key: 'F9' },
                     );
@@ -223,7 +225,8 @@ describe('keybindingsStore', () => {
             });
 
             it('should return empty array when no conflicts', () => {
-                const conflicts = useKeybindingsStore.getState().getConflictingActions(
+                const conflicts = alsoOn(
+                    useKeybindingsStore.getState().customBindings,
                     'edit.delete',
                     { key: 'x', ctrl: true }
                 );
@@ -232,7 +235,8 @@ describe('keybindingsStore', () => {
 
             it('should detect conflicts with default bindings', () => {
                 // Ctrl+Z is bound to edit.undo by default
-                const conflicts = useKeybindingsStore.getState().getConflictingActions(
+                const conflicts = alsoOn(
+                    useKeybindingsStore.getState().customBindings,
                     'edit.delete', // Not edit.undo
                     { key: 'z', ctrl: true }
                 );
@@ -241,7 +245,8 @@ describe('keybindingsStore', () => {
             });
 
             it('should not include the action being set', () => {
-                const conflicts = useKeybindingsStore.getState().getConflictingActions(
+                const conflicts = alsoOn(
+                    useKeybindingsStore.getState().customBindings,
                     'edit.undo',
                     { key: 'z', ctrl: true }
                 );
@@ -253,7 +258,8 @@ describe('keybindingsStore', () => {
                 useKeybindingsStore.getState().setBinding('edit.delete', { key: 'x', ctrl: true });
 
                 // Now try to set another action to the same combo
-                const conflicts = useKeybindingsStore.getState().getConflictingActions(
+                const conflicts = alsoOn(
+                    useKeybindingsStore.getState().customBindings,
                     'edit.undo',
                     { key: 'x', ctrl: true }
                 );
@@ -261,36 +267,59 @@ describe('keybindingsStore', () => {
             });
         });
 
-        describe('clearConflictingBindings', () => {
-            it('should clear conflicting bindings using UNBOUND_KEY sentinel', () => {
-                // Set up a conflict
-                useKeybindingsStore.getState().setBinding('edit.delete', { key: 'x', ctrl: true });
+        describe('whose keys are taken', () => {
+            const { setBinding, resetBinding } = useKeybindingsStore.getState();
+            const keys = (id: string) => useKeybindingsStore.getState().getBinding(id);
+            const undo = { key: 'z', ctrl: true };
 
-                // Clear conflicts when setting another action to same combo
-                useKeybindingsStore.getState().clearConflictingBindings('edit.undo', { key: 'x', ctrl: true });
-
-                // The conflicting binding should now use UNBOUND_KEY sentinel
-                const rawBinding = useKeybindingsStore.getState().customBindings['edit.delete'];
-                expect(rawBinding?.key).toBe(UNBOUND_KEY);
-
-                // getBinding should return undefined for unbound keys
-                const binding = useKeybindingsStore.getState().getBinding('edit.delete');
-                expect(binding).toBeUndefined();
+            it('gets the ones that became free', () => {
+                setBinding('edit.delete', undo);
+                expect(keys('edit.delete')).toEqual(undo);
+                expect(keys('edit.undo')).toEqual({ key: 'Delete' });
             });
 
-            it('should do nothing when no conflicts', () => {
-                const initialBindings = { ...useKeybindingsStore.getState().customBindings };
-                useKeybindingsStore.getState().clearConflictingBindings('edit.delete', { key: 'q', alt: true });
-                expect(useKeybindingsStore.getState().customBindings).toEqual(initialBindings);
+            it('never takes a letter that is played, and gets one that is played inside a clip', () => {
+                // Tap is at hand everywhere; G is a note of step entry there.
+                setBinding('arrangement.loop', { key: 'g' });
+                setBinding('arrangement.loop', { key: 't' });
+                expect(keys('transport.tap')).toEqual({ key: 'g' });
+                expect(keys('pianoroll.step.g')).toEqual({ key: 'g' });
+                expect(keys('pianoroll.step.t')).toEqual({ key: 't' });
             });
 
-            it('should clear default bindings that conflict', () => {
-                // Try to set edit.delete to Ctrl+Z (which conflicts with edit.undo default)
-                useKeybindingsStore.getState().clearConflictingBindings('edit.delete', { key: 'z', ctrl: true });
+            it('is back on its own once the other is, and then neither is a change', () => {
+                setBinding('edit.delete', undo);
+                resetBinding('edit.delete');
+                expect(useKeybindingsStore.getState().customBindings).toEqual({});
+                setBinding('edit.delete', undo);
+                setBinding('edit.undo', undo);
+                expect(useKeybindingsStore.getState().customBindings).toEqual({});
+            });
 
-                // edit.undo should now return undefined
-                const binding = useKeybindingsStore.getState().getBinding('edit.undo');
-                expect(binding).toBeUndefined();
+            it('has none when the other had none', () => {
+                useKeybindingsStore.setState({ customBindings: { 'edit.delete': { key: UNBOUND_KEY } } });
+                setBinding('edit.delete', undo);
+                expect(keys('edit.undo')).toBeUndefined();
+            });
+
+            it('has none when those that became free are another\'s in the same place', () => {
+                const scoped: KeybindingAction[] = [
+                    { id: 'test.canvas', label: 'A', category: 'Test', scope: 'surface', surface: 'canvas', defaultBinding: { key: 'F9' } },
+                    { id: 'test.everywhere', label: 'B', category: 'Test', scope: 'global', defaultBinding: { key: 'F9' } },
+                    { id: 'test.global', label: 'C', category: 'Test', scope: 'global', defaultBinding: { key: 'F10' } },
+                ];
+                keybindingActions.push(...scoped);
+                try {
+                    setBinding('test.canvas', { key: 'F10' });
+                    expect(keys('test.global')).toBeUndefined();
+                    expect(keys('test.everywhere')).toEqual({ key: 'F9' });
+                    useKeybindingsStore.setState({ customBindings: {} });
+                    // All that a key does goes together, and then they are free.
+                    setBinding(['test.canvas', 'test.everywhere'], { key: 'F10' });
+                    expect(keys('test.global')).toEqual({ key: 'F9' });
+                } finally {
+                    keybindingActions.splice(-scoped.length);
+                }
             });
         });
     });

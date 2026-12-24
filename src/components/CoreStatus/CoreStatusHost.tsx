@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Banner, Button, Hint, Input } from '@openjammer/oj-ui';
+import { changeAudio, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { describeLosses } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -85,6 +86,36 @@ export function CoreStatusHost() {
         toast.warning(title, { id: 'core-card-lost', description: detail, duration: 6000 });
         // eslint-disable-next-line react-hooks/exhaustive-deps -- said once a change, not on every reading of its time
     }, [known, count, away]);
+
+    // The sound was moved elsewhere because this card was gone. Nothing goes back by itself, in the middle of a song.
+    const back = useCoreLive((state) => state.audio?.back);
+    useEffect(() => {
+        if (!back) return undefined;
+        let over = false;
+        const offer = (title: string, description: string) => toast(title, {
+            id: 'core-card-back',
+            description,
+            duration: Infinity,
+            action: {
+                label: `Play on ${back}`,
+                onClick: (event) => {
+                    // It stays until the card plays, or says why it does not.
+                    event.preventDefault();
+                    void goBack();
+                },
+            },
+        });
+        const goBack = async () => {
+            const moved = await changeAudio(useCoreRuntime.getState().binding?.session ?? null, 'device', back);
+            // Said with the press again: during a take it may have to wait.
+            if (!moved && !over) offer(`${back} can't play yet`, useCoreAudioSettings.getState().refused ?? 'The engine did not answer.');
+        };
+        offer(`${back} is back`, 'Going back to it pauses the sound for a moment.');
+        return () => {
+            over = true;
+            toast.dismiss('core-card-back');
+        };
+    }, [back]);
 
     const start = (safe: boolean) => {
         restartDesktopEngine(undefined, safe).catch((error: unknown) => {

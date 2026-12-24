@@ -20,6 +20,8 @@ type Line = readonly AutomationPoint[];
 const RESTED = 60;
 /** How far off the way a strip went the line drawn of it may be. */
 const NEAR = 0.004;
+/** How many pixels one quiver of a vibrato is drawn in. */
+const QUIVER = 9;
 
 /** Where a strip is at `tick` of its line; at rest when it has none. */
 export function stripAt(line: Line | undefined, tick: number): number {
@@ -35,6 +37,10 @@ export function stripAt(line: Line | undefined, tick: number): number {
     if (!a || !b) return (a ?? b)!.value;
     return a.value + (b.value - a.value) * ((tick - a.tick) / (b.tick - a.tick));
 }
+
+/** How far above its key a note bent by these lines is drawn at `tick`, in semitones: two at the most, and it quivers along `x`, in pixels, where the wheel is up. */
+export const drawnAbove = (lines: StripLines, tick: number, x: number): number =>
+    2 * stripAt(lines.bend, tick) + stripAt(lines.wheel, tick) * Math.sin(2 * Math.PI * x / QUIVER) / 2;
 
 /** The way a strip went, now that it is pushed to `value`. It stood at `was` before there was a line. */
 export function pushed(line: Line | undefined, tick: number, value: number, was = 0): Line {
@@ -110,8 +116,8 @@ export function written(source: StripLines | null, played: StripLines | undefine
 }
 
 /** The lines of a source that begins with this: only of the strips that were moved in it. */
-export const begun = (played: StripLines | undefined, stretch: Stretch): StripLines =>
-    Object.fromEntries(Object.entries(written(null, played, [stretch])).filter(([, line]) => line.length));
+export const begun = (played: StripLines | undefined, ...stretches: readonly Stretch[]): StripLines =>
+    Object.fromEntries(Object.entries(written(null, played, stretches)).filter(([, line]) => line.length));
 
 /** The lines, their ticks turned into others that come in the same order. */
 export function moved(lines: StripLines | undefined, tickOf: (tick: number) => number): StripLines | undefined {
@@ -131,4 +137,10 @@ export function roundsWritten(start: number, end: number, length: number): Stret
         found.push({ from: begins - start, to: ends - start, at: begins - round });
     }
     return found;
+}
+
+/** The lines with what they do from `start` to `end` done from the last to the first. */
+export function turnedOver(lines: StripLines, start: number, end: number): StripLines {
+    const back = Object.fromEntries(Object.entries(lines).map(([strip, line]) => [strip, line!.map(({ tick, value }) => ({ tick: start + end - tick, value })).reverse()]));
+    return written(lines, back, [{ from: start, to: end, at: start }]);
 }

@@ -61,6 +61,9 @@ Then run `bun run kinds`: it writes the kind's ports, as the engine says them, i
 5. **Errors stay on the node**, in a tinted pill. No dialog, no stolen focus.
 6. **Quiet at rest.** A node that passes sound through does not change it until it is turned.
 7. **Everything works from the keyboard.**
+- **No `:has()` over a whole card.** The browser then works out the look of the whole canvas again whenever anything on
+  it comes or goes: a tenth of a second with 150 cards. What lies in a card tells it so with `useTells`, and a rule asks
+  for that attribute (`data-off`, `data-folds`).
 
 ## Drawing
 
