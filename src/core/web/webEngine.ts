@@ -322,13 +322,12 @@ export class WebEngine {
             const mine = this.engineViews();
             const word = at >>> 2;
             const what = mine.words[word]!, k = mine.words[word + 1]!, a = mine.words[word + 2]!, b = mine.words[word + 3]!, len = mine.words[word + 4]!;
-            const loaded = this.kinds[k];
-            if (!loaded) {
+            const kind = this.kinds[k];
+            if (!kind) {
                 wasm.oj_failed(1);
                 continue;
             }
             try {
-                const kind = loaded.running();
                 if (what === CALL) {
                     kind.exports.oj_process(a, b, len, mine.floats[word + 5]!);
                     continue;
@@ -452,11 +451,23 @@ class LoadedKind {
     /** Without `size` an instance is made now, to ask it. */
     constructor(module: WebAssembly.Module, copier: WebAssembly.Module | null, engine: WebAssembly.Memory, size?: ModuleSize) {
         this.make = () => new RunningKind(module, copier, engine);
-        this.size = size ?? { memory: this.running().exports.memory.buffer.byteLength, state: this.running().exports.oj_state_bytes() };
+        this.size = size ?? { memory: this.exports.memory.buffer.byteLength, state: this.exports.oj_state_bytes() };
     }
 
-    running(): RunningKind {
+    private get running(): RunningKind {
         return (this.instance ??= this.make());
+    }
+
+    get exports(): KindExports {
+        return this.running.exports;
+    }
+
+    get copier(): Copier | null {
+        return this.running.copier;
+    }
+
+    views(): Views {
+        return this.running.views();
     }
 }
 
