@@ -2,7 +2,8 @@ import { announce } from '../../a11y/announce';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { chosenInSong } from '../../song/chosen';
 import { chosenClips, stepBehind } from '../../song/editingActions';
-import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, SWING_OF_THREE, swingGrid, transposeNotes } from '../../song/ops';
+import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes } from '../../song/ops';
+import { SHUFFLE, swingIn } from '../../song/feel';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
@@ -243,8 +244,9 @@ export function swingTunes(): void {
         const { shift } = gridOf(arrangement, clip);
         return source?.kind === 'midi' ? source.notes.flatMap(({ id, tick }) => (!chosen || chosen.has(id!) ? [tick + shift] : [])) : [];
     });
-    const startGrid = swingGrid(places, timebase(arrangement).ticksPerBeat);
-    editClips(clips, (song, noteIds, clip) => quantizeNotes(song, chosen ? [...chosen] : noteIds, { startGrid, position: gridOf(song, clip).shift, swing: SWING_OF_THREE }));
+    const { step, late } = swingIn(places, timebase(arrangement).ticksPerBeat);
+    // Asked twice, it is the same swing.
+    if (!late) editClips(clips, (song, noteIds, clip) => swingNotes(song, chosen ? [...chosen] : noteIds, { step, share: SHUFFLE, position: gridOf(song, clip).shift }));
 }
 
 /**

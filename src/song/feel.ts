@@ -12,6 +12,24 @@ export function swung(tick: number, step: number, share: number): number {
     return pair + Math.round(2 * step * (at < 1 ? at * share : share + (at - 1) * (1 - share)));
 }
 
+/** A shuffle: the first of two is twice as long as the second. */
+export const SHUFFLE = 2 / 3;
+
+/**
+ * What swings in notes at these places of the song: eighths, or sixteenths
+ * where they are played. It is what they lie closest to, `late` when that is
+ * a shuffle already.
+ */
+export function swingIn(ticks: readonly number[], ticksPerBeat: number): { step: number; late: boolean } {
+    const off = (step: number, share: number) => ticks.reduce((sum, tick) => {
+        const near = Math.round(tick / step);
+        return sum + Math.min(...[near - 1, near, near + 1].map((n) => Math.abs(swung(n * step, step, share) - tick)));
+    }, 0) / step;
+    return [ticksPerBeat / 2, ticksPerBeat / 4]
+        .flatMap((step) => [{ step, late: false, off: off(step, 0.5) }, { step, late: true, off: off(step, SHUFFLE) }])
+        .reduce((best, one) => (one.off < best.off ? one : best));
+}
+
 /** A number from -1 to 1 for the `nth` thing about a note, small ones more often: the same each time for the same note. */
 export function wander(tick: number, pitch: number, nth: number): number {
     let mixed = Math.imul(Math.round(tick) + 1, 0x9e3779b1) ^ Math.imul(pitch + 1 + nth * 131, 0x85ebca6b);

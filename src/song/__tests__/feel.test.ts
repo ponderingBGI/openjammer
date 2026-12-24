@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { swung, wander } from '../feel';
+import { swingIn, swung, wander } from '../feel';
 
 describe('how notes lie around the beat', () => {
     it('swing puts every second step late and leaves the first where it is', () => {
@@ -8,6 +8,15 @@ describe('how notes lie around the beat', () => {
         const all = Array.from({ length: 961 }, (_, tick) => swung(tick, 480, 0.75));
         expect(all.every((at, tick) => tick === 0 || at >= all[tick - 1]!)).toBe(true);
         expect(swung(700, 480, 0.5)).toBe(700);
+    });
+
+    it('finds eighths, or sixteenths where they are played, straight or a shuffle already', () => {
+        expect(swingIn([0, 480, 960, 1440], 960)).toMatchObject({ step: 480, late: false });
+        expect(swingIn([0, 640, 960, 1600], 960)).toMatchObject({ step: 480, late: true });
+        expect(swingIn([10, 470, 975, 1450], 960)).toMatchObject({ step: 480, late: false });
+        expect(swingIn([0, 240, 480, 960], 960)).toMatchObject({ step: 240, late: false });
+        expect(swingIn([0, 320, 480, 960], 960)).toMatchObject({ step: 240, late: true });
+        expect(swingIn([0, 960], 960)).toMatchObject({ late: false });
     });
 
     it('a hand wanders around the beat, mostly a little, and the same way each time', () => {
