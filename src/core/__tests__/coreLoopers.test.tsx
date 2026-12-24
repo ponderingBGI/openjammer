@@ -458,6 +458,8 @@ describe('the takes of a looper in the history', () => {
         tell({ 'loop.state': '3', 'loop.kept': '3' });
         const seen = () => [...looperSeen(useCoreRuntime.getState().hub, 'loop')!.memory.layers];
         const shapes = seen();
+        // The first along the whole loop, the second where it was recorded.
+        expect(shapes.map(([n, shape]) => [n, [...shape!.keys()].filter((part) => !Number.isNaN(shape![part])).length])).toEqual([[1, 96], [2, 20]]);
         const name = async () => {
             taken(1);
             taken(2);
