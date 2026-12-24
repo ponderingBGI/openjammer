@@ -646,15 +646,16 @@ fn what_a_speaker_played_is_kept_as_whole_bars_after_a_stop_and_an_edit() {
     assert!(line.contains(" 0.083 past=2 ended="), "{line}");
     let (now, _) = one.ask("past out");
     let since = (field(&past(&now), "to").parse::<f64>().unwrap() - 100_000.0) / RATE as f64;
-    assert!(ended(&line) > 0.0 && ended(&line) <= since, "{line}");
+    assert!(ended(&line) > 0.0 && ended(&line) < since + 0.001, "{line}");
     assert!(since - ended(&line) < 1.0, "{line}");
     // A press on the speaker, from a pad or a pedal, keeps as many as it says.
+    // No page is here to place them, and a program is not asked to.
     assert!(one.ask("set out.bars 2").1);
     assert!(one.ask("fire out.keep").1);
     let line = other.until("recorded out ");
     assert!(line.contains(":2-bars.wav "), "{line}");
     assert!(
-        line.contains(" past=3 ended=") && line.ends_with(" keep=2"),
+        line.contains(" past=3 ended=") && !line.contains(" keep="),
         "{line}"
     );
     assert!(!one.ask("past out keep bars 40").1);

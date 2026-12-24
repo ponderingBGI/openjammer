@@ -4122,8 +4122,8 @@ impl Service {
 
     /// Tell everyone of a stretch of what a speaker played that was kept:
     /// a take's line, with the number its `keep` was answered with, how long
-    /// ago it ended, and how many bars were asked for when it was a press on
-    /// the speaker's `keep`.
+    /// ago it ended, and, to the one page that places it, how many bars were
+    /// asked for when it was a press on the speaker's `keep`.
     fn say_kept(&mut self, take: &crate::recorder::Take) {
         let (until, by_hand) = self.stretches.remove(&take.count).unzip();
         let past = self.stage.player.sandbox.pasts.get(&take.node);
@@ -4136,14 +4136,33 @@ impl Service {
             ))
         });
         let ended = ended.unwrap_or_default();
-        let by_hand = by_hand.flatten();
-        let by_hand = by_hand.map_or(String::new(), |bars| format!(" keep={bars}"));
         for line in self.recorded(take) {
-            match line.starts_with("recorded ") {
-                true => self.tell_all(&format!("{line} past={}{ended}{by_hand}", take.count)),
-                false => self.tell_all(&line),
+            if !line.starts_with("recorded ") {
+                self.tell_all(&line);
+                continue;
+            }
+            let line = format!("{line} past={}{ended}", take.count);
+            let places = by_hand.flatten().zip(self.places());
+            self.tell_all_but(places.map(|(_, page)| page), &Message::one(line.clone()));
+            if let Some((bars, page)) = places {
+                self.say(page, Message::one(format!("{line} keep={bars}")));
             }
         }
+    }
+
+    /// The page that puts on the canvas what a press on a speaker's `keep`
+    /// kept, so that it lands there once: the first at the door for pages
+    /// that shows itself with `here`. A page of another computer that shows
+    /// itself through a link (`remote=yes`) has its own engine tell it.
+    fn places(&self) -> Option<u64> {
+        let shows = |c: &Client| {
+            let here = c.here.as_deref();
+            here.is_some_and(|said| !said.split(' ').any(|word| word == "remote=yes"))
+        };
+        (self.clients.iter())
+            .filter(|(_, c)| c.greeted && c.page && shows(c))
+            .map(|(client, _)| *client)
+            .min()
     }
 
     /// Keep a stretch of what a speaker played as a sound: the number it is

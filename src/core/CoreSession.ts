@@ -191,7 +191,7 @@ export interface CoreSessionEvents {
     missing: (rest: string) => void;
     /** A song asked for with `wave <hash>` was looked at: ask again for its beat and its drawing. */
     waved: (hash: string) => void;
-    /** A recorder kept a take beside the patch, or a speaker what it played (`past`, the number {@link CoreSession.keepPast} waits for; `ended`, how many seconds ago the stretch ended; `keep` when it was a press on the speaker's `keep` input, for that many bars, 0 the phrase): `recorded <node> blob:<hash>:<name>.wav <seconds> [past=<n> [ended=<seconds>] [keep=<bars>]]`. */
+    /** A recorder kept a take beside the patch, or a speaker what it played (`past`, the number {@link CoreSession.keepPast} waits for; `ended`, how many seconds ago the stretch ended; `keep` when it was a press on the speaker's `keep` input, for that many bars, 0 the phrase, and this page is the one to place it): `recorded <node> blob:<hash>:<name>.wav <seconds> [past=<n> [ended=<seconds>] [keep=<bars>]]`. */
     recorded: (node: string, constant: string, seconds: number, past?: number, ended?: number, keep?: number) => void;
     /** The timeline started or stopped recording: `record on [punch=<from>-<to>]` or `record off`. */
     record: (on: boolean, punch: [from: number, to: number] | null) => void;

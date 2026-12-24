@@ -183,9 +183,10 @@ export async function keepLast(bars: number): Promise<void> {
 }
 
 /** Say where each stretch that is kept began, and place one that a press on a speaker's `keep` input asked for, from a pad, a pedal or a key: the engine has kept it already. Returns what stops listening. */
-export const attachKeep = (session: CoreSession): (() => void) => session.on('recorded', async (node, constant, seconds, _past, ended, bars) => {
-    await sayWhere(session, constant, ended);
-    const { binding } = useCoreRuntime.getState();
-    const speaker = binding && bars !== undefined && speakerFor(binding, node);
-    if (speaker) await place(binding, speaker, { constant: namedKept(constant), seconds }, bars!);
+export const attachKeep = (session: CoreSession): (() => void) => session.on('recorded', (node, constant, seconds, _past, ended, bars) => {
+    void sayWhere(session, constant, ended).then(() => {
+        const { binding } = useCoreRuntime.getState();
+        const speaker = binding && bars !== undefined && speakerFor(binding, node);
+        return speaker ? place(binding, speaker, { constant: namedKept(constant), seconds }, bars!) : undefined;
+    });
 });
