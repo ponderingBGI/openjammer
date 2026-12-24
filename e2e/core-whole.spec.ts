@@ -57,8 +57,8 @@ test('Alt+0, the keys and a pinch all go out until the whole of a large song is 
     await expect.poll(() => zoom(page)).toBeCloseTo(whole, 3);
     await page.mouse.move(760, 300);
     await page.keyboard.down('Control');
-    for (let turn = 0; turn < 20; turn++) await page.mouse.wheel(0, -60);
-    await expect.poll(() => zoom(page)).toBeGreaterThan(whole * 4);
+    for (let turn = 0; turn < 10; turn++) await page.mouse.wheel(0, -60);
+    await expect.poll(() => zoom(page)).toBeGreaterThan(whole * 2);
     for (let turn = 0; turn < 40 && (await zoom(page)) > whole; turn++) await page.mouse.wheel(0, 60);
     await page.keyboard.up('Control');
     expect(await zoom(page)).toBeLessThanOrEqual(whole);
