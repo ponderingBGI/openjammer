@@ -140,6 +140,8 @@ export interface BeatGoingOn {
 }
 
 export interface SongTransportDriver {
+    /** The song being read for the first time: what is done to it before that is lost. Whether it was read, or `null` when it is not under way. */
+    opening?: () => Promise<boolean> | null;
     /** Play from `tick`. Throws with words for the player when it cannot. */
     play: (arr: Arrangement, tick: number, beat?: BeatGoingOn) => void;
     /** Hold the playhead where it is. */
@@ -195,6 +197,9 @@ export function setSongTransportDriver(driver: SongTransportDriver | null): void
 export function songTransportDriven(): boolean {
     return songTransport !== null;
 }
+
+/** The song that is being opened, to wait for: whether it came. */
+export const songOpening = (): Promise<boolean> | null => songTransport?.opening?.() ?? null;
 
 /** The tempo and meter of the patch's own clock, when it has one: a song that begins there keeps them. */
 export function songClock(): Pick<Arrangement, 'tempoBpm' | 'timeSignature'> | undefined {

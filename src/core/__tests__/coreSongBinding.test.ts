@@ -17,6 +17,7 @@ import type { Arrangement, MidiSource } from '../../song/types';
 import { trackParamsRevision } from '../../song/automation';
 import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { backstage } from '../backstage';
+import { toggleCoreTransport } from '../coreTransport';
 import { attachCoreSong, songBeingRead } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
 import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitOps, type CoreDoc, type Kind } from '../protocol';
@@ -549,6 +550,18 @@ describe('the arrangement following a core session', () => {
         useArrangementStore.getState().apply([{ kind: 'setTempo', tempoBpm: 95 }]);
         await flush();
         expect(session.edits.flat()).toContain('node transport ctl.transport autoplay=0 bpm=95 per_bar=4 unit=4');
+    });
+
+    it('waits for the song that is being opened before it plays: what was begun before would be lost', async () => {
+        const session = new HeldSession();
+        attach(session);
+        toggleCoreTransport(session as unknown as CoreSession);
+        await flush();
+        expect(useArrangementStore.getState()).toMatchObject({ arrangement: null, isPlaying: false });
+        session.giveSong(SONG);
+        await flush();
+        expect(useArrangementStore.getState()).toMatchObject({ isPlaying: true });
+        expect(useArrangementStore.getState().arrangement?.tracks.length).toBeGreaterThan(0);
     });
 
     it.each([

@@ -1796,8 +1796,15 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         store.setState({ isPlaying: false, playheadTick: playOriginTick, transportMotion: 0, transportPending: null, pendingSeekSample: null });
     };
 
+    let opening: Promise<boolean> | null = null;
     const read = async () => {
         if (disposed || session.status !== 'live') return;
+        if (loaded) return readSong();
+        const first = readSong().then(() => loaded && !disposed).finally(() => { if (opening === first) opening = null; });
+        opening = first;
+        await first;
+    };
+    const readSong = async () => {
         const song = await session.loadSong();
         if (disposed) return;
         if (!song) {
@@ -1822,6 +1829,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     /** Takes being ended: a jump of the playhead before one has ended would begin another pass of it, so it waits. */
     let endingTake = 0;
     const driver: SongTransportDriver = {
+        opening: () => opening,
         clock: () => status && { tempoBpm: status.bpm, timeSignature: status.meter },
         play: (arr, tick, beat) => {
             const beats = formatNumber(Math.round(tick) / (arr.ppq ?? PPQ));
