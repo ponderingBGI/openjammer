@@ -1249,7 +1249,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     let madeHere = false;
     let meterSent: string | null = null;
     let loopSent: string | null = null;
-    /** Words of the loop said here and not answered yet. */
+    /** Turns of the loop made here that the engine has not answered yet. */
     let loopInflight = 0;
     /** Whether the transport looped when it last said so, `null` before it did. */
     let loopHeard: boolean | null = null;
@@ -1428,8 +1428,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (!node) return;
         tempoSent = arr.tempoBpm;
         meterSent = (arr.timeSignature ?? [4, 4]).join('/');
-        // The loop as it is now: it may have been moved while the edit was on its way.
-        if (store.getState().loopEnabled) loopTo(store.getState().arrangement ?? arr, node);
+        if (store.getState().loopEnabled) tellLoop();
     };
 
     /** Tell the transport the tempo and meter of the song, where they are others than it said. */
@@ -1521,11 +1520,15 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);
-        if (store.getState().loopEnabled) loopTo(arr, node);
+        if (store.getState().loopEnabled) loopMoved();
     };
 
-    const loopTo = (arr: Arrangement, node: string) => {
-        const loop = (arr.locations ?? []).find((location) => location.kind === 'loop' && location.endTick !== undefined);
+    /** Tell the transport the loop as it is now. */
+    const tellLoop = () => {
+        const node = transportNode();
+        const { arrangement: arr, loopEnabled } = store.getState();
+        if (disposed || !node || !arr) return;
+        const loop = loopEnabled ? (arr.locations ?? []).find((location) => location.kind === 'loop' && location.endTick !== undefined) : undefined;
         const ppq = arr.ppq ?? PPQ;
         sayLoop(loop ? `loop ${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}` : 'loop off', node);
     };
@@ -1554,6 +1557,19 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // The next stretch or switch set here is said, whatever was said before.
         loopSent = null;
         store.setState({ loopEnabled: status.loop, loopOn: status.loop, ...(status.loop && { punchEnabled: false }) });
+    };
+
+    /** The loop changed. A transport of an edit on its way is here before the engine runs it, and would refuse to hear of it. */
+    const loopMoved = () => {
+        if (!edits.busy) {
+            tellLoop();
+            return;
+        }
+        loopInflight += 1;
+        queue = queue.then(() => {
+            loopInflight -= 1;
+            tellLoop();
+        });
     };
 
     /**
@@ -1751,15 +1767,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 else store.setState({ playheadTick: state.playOriginTick, transportPending: null, pendingSeekSample: null });
             });
         },
-        loop: (arr, on) => {
-            const node = transportNode();
-            if (!node) return;
-            if (on) loopTo(arr, node);
-            else {
-                loopSent = null;
-                sayLoop('loop off', node);
-            }
-        },
+        loop: loopMoved,
         lacks: (feature) => CORE_SONG_LACKS[feature],
         bringSound: (what) => bringSound(session, what),
         // The track's own node sounds the key on whatever it plays: the
@@ -1993,7 +2001,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         store.subscribe((state, before) => {
             if (adopting || !loaded) return;
             // A gesture's previews are not edits yet: what it commits is. A
-            // fader or a pan is heard as it moves, though: its levels are
+            // fader, a pan or a line of automation is heard as it moves, though: it is
             // sent while it moves, one request at a time, and the gesture is
             // still one step of undo.
             if (state.isGestureOpen()) {

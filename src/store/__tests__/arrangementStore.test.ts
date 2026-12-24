@@ -590,8 +590,11 @@ describe('arrangementStore — playing and recording on the core transport', () 
         store().play();
         engine({ sample: 0, tick: 0, bar: 1, beat: 1, phase: 0, motion: 1, rec: false, loop_on: true });
         expect(store().loopEnabled).toBe(true);
+        // The transport reads the switch when it is told: it has moved by then.
+        const said: boolean[] = [];
+        core.loop.mockImplementationOnce(() => said.push(store().loopEnabled));
         store().setPunchEnabled(true);
-        expect(core.loop).toHaveBeenLastCalledWith(expect.anything(), false);
+        expect(said).toEqual([false]);
         expect(store().loopEnabled).toBe(false);
         vi.advanceTimersByTime(60_000);
         expect(core.pause).not.toHaveBeenCalled();

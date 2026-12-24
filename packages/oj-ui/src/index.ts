@@ -123,6 +123,7 @@ export {
     IconUnplug,
     IconWindow,
     IconAutomation,
+    IconSteps,
     IconRecord,
     IconEraser,
     IconMagnetOff,
