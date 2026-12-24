@@ -27,8 +27,8 @@
  *   right before the instrument, behind its track: what is kept is what the hand did.
  * - A sequencer plays the instrument, beside the keyboard, with a pattern to
  *   begin with. It waits for the song, so nothing sounds before Play.
- * - A recorder listens to what goes into the speaker, or to the card that is
- *   chosen: beside it, not in between.
+ * - A recorder listens to the card that is chosen, beside it and not in
+ *   between. With none chosen it needs no cable: it hears what the speaker does.
  * - A tuner listens beside too, to the card that is chosen or to the microphone,
  *   and brings one where there is none.
  *
@@ -437,18 +437,12 @@ function noteJoins(model: CoreModel, id: string, spec: Kind, beside: string | un
     return from ? [`wire ${from} -> ${id}.${into.name}`, ...inputs.flatMap((input) => [`unwire ${input}`, `wire ${id}.${out.name} -> ${input}`])] : [];
 }
 
-/** Every sound that goes into the speaker, or the sound of the card that is chosen. */
+/** The sound of the card that is chosen. With no cable it hears what the speaker does, also what is wired there later. */
 function recorderJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
     const last = speakerOf(model);
-    const master = last && masterOf(model.patch, last);
-    // Of the whole song, what comes out of its master.
-    if (master && (beside === undefined || beside === last || beside === master)) return [`wire ${master}.audio -> ${id}.${spec.in.find(isSound)!.name}`];
-    const { from, to } = soundAt(model, beside);
-    if (!from) return [];
-    // Several that add up on the way are each heard: what adds them for the speaker is on no canvas.
-    const speaker = to.find((input) => model.patch.wires.get(input) === from);
-    const heard = speaker ? wiresInto(model.patch, speaker).map((wire) => wire.from) : [from];
-    return heard.map((sound) => `wire ${sound} -> ${id}.${spec.in.find(isSound)!.name}`);
+    if (last && (beside === undefined || beside === last || beside === masterOf(model.patch, last))) return [];
+    const { from } = soundAt(model, beside);
+    return from ? [`wire ${from} -> ${id}.${spec.in.find(isSound)!.name}`] : [];
 }
 
 /** The cable that takes the sound of a new node to the speaker, or to what is on the way there, beside what is heard there already. */

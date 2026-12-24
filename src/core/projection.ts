@@ -164,7 +164,8 @@ export function triggerInputs(kind: Kind): KindPort[] {
  * The output an input follows without a wire, as `node.port`: an input whose
  * kind says `from=<kind>.<output>`, with nothing wired or set into it, in a
  * patch with exactly one node of that kind (`core/docs/kinds.md`, "Ports"). With
- * none it is as an unwired input; with two or more it must be wired.
+ * none it is as an unwired input; with two or more it must be wired. Where the
+ * name is an input of that node, what goes into it is followed.
  */
 function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {
     if (!port.from) return undefined;

@@ -571,7 +571,8 @@ stay. One `Ctrl+Z` brings all of it back.
 an instrument takes the keyboard and goes to the speaker beside what is there, or into the looper that
 loops an instrument already, so that what is played next is laid over the loop. A sequencer plays
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
-and the instrument, and a recorder listens beside the speaker
+and the instrument, and a recorder hears all that the speaker does, with no cable, also what comes
+later ("record my set" adds one and begins; behind a chosen card it hears that card)
 (`src/core/playsAtOnce.ts`). The first sound on a canvas somebody emptied brings a speaker, a keyboard
 plays the instrument nothing plays yet, and the first speaker hears what is there: they join in whatever
 order they come. The card and its cables are one `Ctrl+Z`. Where two answers are
