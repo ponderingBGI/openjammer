@@ -5,9 +5,10 @@ import { buildMenuCtx, buildPaletteCtx } from '../../../store/actionContext';
 import { _resetForTests, register, registerAll } from '../../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
-import { projectCommands } from '../useCommandSources';
+import { buildAppCommands, projectCommands } from '../useCommandSources';
 import { songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
+import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
@@ -339,5 +340,47 @@ describe('the commands that fit', () => {
         const said = (words: string) => commandNamed(words, buildPaletteCtx())?.title;
         expect(['Undo.', 'undo', 'Add reverb!', 'Reverb'].map(said)).toEqual(['Undo', 'Undo', 'Add Reverb', 'Add Reverb']);
         expect(['Rev', 'Undo the reverb.', 'Room.', ''].map(said)).toEqual([undefined, undefined, undefined, undefined]);
+    });
+});
+
+describe('a name with one slip of the finger', () => {
+    it('still finds it, with a letter too many, too few or wrong, or two the wrong way round', () => {
+        for (const words of ['revreb', 'reverbb', 'revrb', 'reverv', 'the revreb']) expect([words, fitting(words)]).toEqual([words, [['Add Reverb', true]]]);
+        add('epiano', 'Add Electric piano');
+        expect(fitting('electric paino')).toEqual([['Add Electric piano', true]]);
+    });
+
+    it('is not seen in a short word, behind another first letter, in a sentence, or in what fits already', () => {
+        add('cello', 'Add Cello');
+        add('gain', 'Add Gain');
+        for (const words of ['hello', 'gian', 'make the revreb longer', 'rvreeb']) expect([words, fitting(words)]).toEqual([words, []]);
+        expect(fitting('recorde')).toEqual([['Add Recorder', true]]);
+    });
+});
+
+describe('the parts of the app, by the names people have for them', () => {
+    const meant = (words: string) => commandNamed(words, buildPaletteCtx())?.title;
+    const pick = (words: string) => pickCommand(commandNamed(words, buildPaletteCtx())!, buildPaletteCtx(), words);
+    beforeEach(() => { registerAll(buildAppCommands()); });
+
+    it('the library is where the sounds are', () => {
+        for (const words of ['library', 'sounds', 'samples', 'my sounds', 'browser']) expect([words, meant(words)]).toEqual([words, 'Library']);
+        useCoreLibraryPanel.setState({ open: false });
+        pick('library');
+        expect(useCoreLibraryPanel.getState().open).toBe(true);
+    });
+
+    it('a keyboard is the card to play on, not the page of its shortcuts', () => {
+        add('keys', 'Add Keys', { aka: ['keyboard'] });
+        expect(meant('keyboard')).toBe('Add Keys');
+    });
+
+    it('a page of the settings opens on that page', () => {
+        const pages: unknown[] = [];
+        const heard = (event: Event) => pages.push((event as CustomEvent).detail);
+        window.addEventListener('openjammer:toggle-settings', heard);
+        for (const words of ['settings', 'audio settings', 'keyboard shortcuts', 'updates']) pick(words);
+        window.removeEventListener('openjammer:toggle-settings', heard);
+        expect(pages).toEqual(['appearance', 'audio', 'keybindings', 'updates']);
     });
 });

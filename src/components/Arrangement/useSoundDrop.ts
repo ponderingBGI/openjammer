@@ -122,7 +122,8 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
         const context = useEditingContextStore.getState();
         const tb = timebase(arrangement);
         const tick = Math.max(0, Math.round(snapTimeline({
-            rawTick: x / pxPerTick, gridUnitTicks: gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick),
+            // Notes begin on a bar line, as their clips do, unless another grid was chosen.
+            rawTick: x / pxPerTick, gridUnitTicks: notes && context.gridUnit === 'adaptive' ? tb.ticksPerBar : gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick),
             anchorTicks: [], pxPerTick, mode: context.snapMode, invert: event.ctrlKey || event.metaKey, target: 'grid',
         }).tick));
         // The room made under a track is still that track's: the lanes hold still while the hand is in it.

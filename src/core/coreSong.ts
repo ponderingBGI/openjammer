@@ -60,12 +60,13 @@ import { goneTo } from '../song/shiftTime';
 import { isGroup, removeTracks } from '../song/groups';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
+import { unkeptMode } from './keysModes';
 import { endOf, isNotes, isSound, notesInto, notesReach, playedBy, wiresOut } from './passes';
 import { cardsAt } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
 import { showWhole } from '../components/Canvas/showWhole';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
-import { SOUND_TRACK_CARD } from './projection';
+import { chosenName, kindTitle, SOUND_TRACK_CARD } from './projection';
 import { jointsOf, patchAfter, tidyLines, wireLines } from './joins';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportState, type CoreTransportStatus } from './coreTransport';
 import { COUNTING_IN } from '../song/transportFrame';
@@ -956,7 +957,8 @@ const instrumentId = (name: string): string => name.toLowerCase().normalize('NFK
 export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: ReadonlyArray<{ node: string; name: string; voice: string; beside?: string }>, kinds: ReadonlyMap<string, Kind>): string[] {
     const taken = new Set<string>();
     const lines: string[] = [];
-    const made: string[] = [];
+    /** What is made, and what its card has to be told that it is called: it is not called like its track by itself. */
+    const made = new Map<string, string | undefined>();
     let after = patch;
     for (const { node, name, voice, beside } of tracks) {
         if (after.nodes.get(node)?.kind !== TRACK_KIND || [...after.wires.values()].includes(`${node}.notes`)) continue;
@@ -972,9 +974,9 @@ export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: Readonl
         one.push(...heardLines(patchAfter(after, one), node, `${id}.${sound}`, kinds, taken, beside && `${beside}.${sound}`));
         after = patchAfter(after, one);
         lines.push(...one);
-        made.push(id);
+        made.set(id, name && kind && (chosenName(kinds, kind, id) ?? kindTitle(kind)) !== name ? name : undefined);
     }
-    return lines.length ? [...lines, ...cardPlaces(after, layout, made, INSTRUMENT_CARD)] : [];
+    return lines.length ? [...lines, ...cardPlaces(after, layout, [...made.keys()], INSTRUMENT_CARD, made)] : [];
 }
 
 /**
@@ -1004,8 +1006,11 @@ const INSTRUMENT_CARD = { width: 302, height: 278 };
 const STACKED = 14;
 const COLUMN = 440;
 
-/** A place on the canvas for each of the cards `nodes` that has none: in line with the instrument in front of the speaker, under what is there. */
-function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], { width, height }: { width: number; height: number } = SOUND_TRACK_CARD): string[] {
+/**
+ * A place on the canvas for each of the cards `nodes` that has none: in line with the instrument in front of the speaker, under what is there.
+ * The cards that are there without a place of their own keep the one they are seen at: once one card has a place, the rest would stand elsewhere the next time.
+ */
+function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], { width, height }: { width: number; height: number } = SOUND_TRACK_CARD, called: ReadonlyMap<string, string | undefined> = new Map()): string[] {
     const cards = cardsAt(null);
     const stand: CardBox[] = [...cards.values()];
     const apart = width + BESIDE * 2;
@@ -1020,10 +1025,23 @@ function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], {
     const row = stand.filter((card) => card.y < speaker.y + speaker.height && speaker.y <= card.y + card.height);
     const y = row.length ? Math.max(...row.map((card) => card.y + card.height)) + BELOW : speaker.y;
     const at = freePlace({ x: x + width - block.width, y }, block, stand);
-    return placeless.map((node, index) => {
-        const column = Math.floor(index / inColumn);
-        return `layout node ${node} place x=${Math.round(at.x + block.width - width - apart * column)} y=${Math.round(at.y + (index % inColumn) * (height + STACKED))}`;
-    });
+    // What stands behind the canvas has none, nor do the song's own transport and tracks: they are cards only until all is wired.
+    const hidden = backstage(patch, layout);
+    const seen = placeless.length ? [...cards].filter(([id]) => {
+        const kind = patch.nodes.get(id)?.kind;
+        return kind && kind !== TRANSPORT_KIND && kind !== TRACK_KIND && !hidden.has(id) && !layout.nodes.has(id) && !nodes.includes(id);
+    }) : [];
+    return [
+        ...seen.map(([id, card]) => {
+            const mode = unkeptMode({ patch, layout }, id);
+            return `layout node ${id} place x=${Math.round(card.x)} y=${Math.round(card.y)}${mode === undefined ? '' : ` key=${mode}`}`;
+        }),
+        ...placeless.map((node, index) => {
+            const column = Math.floor(index / inColumn);
+            const name = called.get(node);
+            return `layout node ${node} place x=${Math.round(at.x + block.width - width - apart * column)} y=${Math.round(at.y + (index % inColumn) * (height + STACKED))}${name ? ` text=${quoteText(name)}` : ''}`;
+        }),
+    ];
 }
 
 /** {@link soundLines} for several tracks in one edit, each with its card on the canvas. */

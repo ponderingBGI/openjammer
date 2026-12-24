@@ -97,6 +97,9 @@
     --timeline-section-marker: #1D1C18;
     --timeline-loop-range: color-mix(in oklab, var(--accent-primary) 7%, transparent);
     --timeline-selection: oklch(0.66 0.19 40);
+    --track-blue: oklch(0.62 0.15 258);
+    --track-pink: oklch(0.67 0.18 352);
+    --track-olive: oklch(0.66 0.14 118);
     --shadow-raised: 0 1px 2px rgba(24,22,16,.05), 0 2px 6px rgba(24,22,16,.06);
     --shadow-overlay: 0 2px 6px rgba(24,22,16,.07), 0 12px 28px rgba(24,22,16,.11);
     --shadow-inset: inset 0 1px 3px rgba(0,0,0,.22);
@@ -155,6 +158,9 @@
         --timeline-section-marker: #F1EFE8;
         --timeline-loop-range: color-mix(in oklab, var(--accent-primary) 7%, transparent);
         --timeline-selection: oklch(0.72 0.19 40);
+        --track-blue: oklch(0.7 0.15 258);
+        --track-pink: oklch(0.74 0.18 352);
+        --track-olive: oklch(0.75 0.15 118);
         --shadow-raised: 0 1px 2px rgba(0,0,0,.3), 0 2px 8px rgba(0,0,0,.25);
         --shadow-overlay: 0 4px 10px rgba(0,0,0,.35), 0 14px 32px rgba(0,0,0,.4);
         --shadow-inset: inset 0 1px 3px rgba(0,0,0,.45);
@@ -213,6 +219,9 @@
     --timeline-section-marker: #F1EFE8;
     --timeline-loop-range: color-mix(in oklab, var(--accent-primary) 7%, transparent);
     --timeline-selection: oklch(0.72 0.19 40);
+    --track-blue: oklch(0.7 0.15 258);
+    --track-pink: oklch(0.74 0.18 352);
+    --track-olive: oklch(0.75 0.15 118);
     --shadow-raised: 0 1px 2px rgba(0,0,0,.3), 0 2px 8px rgba(0,0,0,.25);
     --shadow-overlay: 0 4px 10px rgba(0,0,0,.35), 0 14px 32px rgba(0,0,0,.4);
     --shadow-inset: inset 0 1px 3px rgba(0,0,0,.45);
@@ -269,6 +278,9 @@
     --timeline-section-marker: #1D1C18;
     --timeline-loop-range: color-mix(in oklab, var(--accent-primary) 7%, transparent);
     --timeline-selection: oklch(0.66 0.19 40);
+    --track-blue: oklch(0.62 0.15 258);
+    --track-pink: oklch(0.67 0.18 352);
+    --track-olive: oklch(0.66 0.14 118);
     --shadow-raised: 0 1px 2px rgba(24,22,16,.05), 0 2px 6px rgba(24,22,16,.06);
     --shadow-overlay: 0 2px 6px rgba(24,22,16,.07), 0 12px 28px rgba(24,22,16,.11);
     --shadow-inset: inset 0 1px 3px rgba(0,0,0,.22);

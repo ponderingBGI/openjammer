@@ -9,6 +9,7 @@ import { timebase } from '../../song/time';
 import { dbToGain, gainAt, gainHeight, gainToDb } from './clipShape';
 import { scrollAtEdge } from './edgeScroll';
 import { isGroup } from '../../song/groups';
+import { pointAt } from '../../song/pointed';
 import { clipEdgeZone, createRafPreview, ownPointerGesture, thresholdAxis, type GestureAxis } from './pointerGestureLifetime';
 
 interface Gesture {
@@ -218,7 +219,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
     const eraseStroke = useRef<{ pointerId: number; base: Arrangement; ids: Set<string>; cleanup: () => void } | null>(null);
 
     /** The snapped song tick under a pointer inside THIS clip's element. */
-    const tickUnderPointer = (event: React.PointerEvent, element: HTMLElement): number => {
+    const tickUnderPointer = (event: Pick<PointerEvent, 'clientX' | 'ctrlKey' | 'metaKey'>, element: HTMLElement): number => {
         const base = useArrangementStore.getState().arrangement;
         const raw = clip.startTick + (event.clientX - element.getBoundingClientRect().left) / pxPerTick;
         if (!base) return Math.round(raw);
@@ -262,6 +263,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
 
     return {
         dragging,
+        tickUnderPointer,
         onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
             if (event.button !== 0) return;
             event.stopPropagation();
@@ -343,7 +345,14 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
             useEditingContextStore.setState({ followPlayhead: false });
             const releasePointer = ownPointerGesture(event.pointerId, {
                 move: (nativeEvent) => gesture.current?.previewFrame.schedule(nativeEvent),
-                commit: () => { if (gesture.current) finish(true); },
+                commit: (nativeEvent) => {
+                    if (!gesture.current) return;
+                    // The last move may still wait for its frame.
+                    gesture.current.previewFrame.flush();
+                    const pressed = !gesture.current.active && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+                    finish(true);
+                    if (pressed) pointAt(tickUnderPointer(nativeEvent, element));
+                },
                 abort: () => { if (gesture.current) finish(false); },
             }, 'arrangement', scrollAtEdge(event, 'xy'));
             gesture.current.cleanup = releasePointer;

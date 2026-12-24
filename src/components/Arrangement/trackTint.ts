@@ -17,7 +17,13 @@ export const TRACK_TINTS = [
     'var(--audio-connection)',
     'var(--universal-connection)',
     'var(--accent-warning)',
+    'var(--track-blue)',
+    'var(--track-pink)',
+    'var(--track-olive)',
 ] as const;
+
+/** So many of them, from the first on, are a track's own by its instrument. The others are for songs of more tracks: they are given, and kept in the song. */
+const OWN = 5;
 
 /**
  * A track's tint: its own colour if it has one, otherwise a stable pick from
@@ -31,7 +37,7 @@ export function trackTint(track: ArrangementTrack): string {
     return track.color || TRACK_TINTS[ownTint(track)]!;
 }
 
-const ownTint = (track: ArrangementTrack) => [...track.ref].reduce((sum, character) => sum + character.charCodeAt(0), 0) % TRACK_TINTS.length;
+const ownTint = (track: ArrangementTrack) => [...track.ref].reduce((sum, character) => sum + character.charCodeAt(0), 0) % OWN;
 
 /** The palette as it is painted now, and how many of `tracks` wear each of its colours. None where nothing is painted. */
 function wardrobe(tracks: readonly ArrangementTrack[]): { hex: string; worn: number }[] {
