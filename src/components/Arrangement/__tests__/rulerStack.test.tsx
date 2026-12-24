@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ArrangementSurface } from '../ArrangementSurface';
 import { rulerHeight } from '../rulerHeight';
+import { HOLD_MS } from '../RulerStack';
 import { setSongTransportDriver, useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -53,6 +54,7 @@ const RULER_OFFSET_RULES = [
     '.arrangement-loop-wash',
     '.arrangement-range-selection',
 ];
+const SEAM = '.arrangement-seam';
 
 function ruleBody(css: string, selector: string): string {
     const start = css.indexOf(`\n${selector} {`) + 1;
@@ -74,6 +76,7 @@ describe('ruler height is one variable', () => {
 
     it('offsets every field overlay from that variable', () => {
         for (const selector of RULER_OFFSET_RULES) expect(ruleBody(SURFACE_CSS, selector), selector).toContain('top: var(--arrangement-ruler-height)');
+        expect(ruleBody(GESTURE_CSS, SEAM)).toContain('top: var(--arrangement-ruler-height)');
     });
 });
 
@@ -161,6 +164,7 @@ describe('one press on the bars, as the hand decides', () => {
         return { ruler, row: container.querySelector<HTMLElement>('.arrangement-bars-row')! };
     }
     const frame = () => act(() => { vi.advanceTimersByTime(20); });
+    const seekedTo = () => seek.mock.calls.map(([, tick]) => tick as number);
 
     it('along is a scrub: the playhead goes with the hand', () => {
         const { row } = bars();
@@ -202,6 +206,94 @@ describe('one press on the bars, as the hand decides', () => {
         expect(useArrangementStore.getState().playOriginTick).toBe(0);
         twice();
         expect(view().pxPerTick).toBeCloseTo(0.05, 4);
+    });
+
+    describe('held still, the song opens there', () => {
+        const tracks = () => structuredClone(useArrangementStore.getState().arrangement!.tracks);
+        const starts = () => tracks().flatMap((track) => track.clips.map((clip) => clip.startTick / 3840));
+        const seam = () => document.querySelector<HTMLElement>('.arrangement-seam');
+        /** The third bar, held for as long as it takes. */
+        const hold = (row: HTMLElement, pointerId = 56) => {
+            fireEvent.pointerDown(row, { button: 0, pointerId, clientX: 584, clientY: 120 });
+            act(() => { vi.advanceTimersByTime(HOLD_MS + 10); });
+        };
+        const pull = (bars: number, pointerId = 56) => fireEvent.pointerMove(window, { pointerId, clientX: 584 + bars * 192, clientY: 120 });
+        const letGo = (bars: number, pointerId = 56) => fireEvent.pointerUp(window, { pointerId, clientX: 584 + bars * 192, clientY: 120 });
+
+        it('pulled to the right it has room, in one step of undo', () => {
+            const { row } = bars();
+            const before = tracks();
+            const behind = starts().filter((bar) => bar >= 2);
+            hold(row);
+            expect(seam()).toHaveStyle({ width: '0px' });
+            pull(1.1);
+            pull(2.1);
+            expect(seam()).toHaveTextContent('+2 bars');
+            letGo(2.1);
+            for (const bar of behind) expect(starts()).toContain(bar + 2);
+            expect(seekedTo()).toEqual([]);
+            expect(useHistoryStore.getState().cursor).toBe(1);
+            act(() => useHistoryStore.getState().undo());
+            expect(tracks()).toEqual(before);
+            // The cut closes by itself.
+            expect(seam()).toHaveClass('is-gone');
+            // jsdom's styles know no animation, so React listens for it under its old name.
+            fireEvent(seam()!, new Event('webkitAnimationEnd', { bubbles: true }));
+            expect(seam()).toBeNull();
+        });
+
+        it('pulled to the left what is in front of it goes, and no further than the beginning', () => {
+            const { row } = bars();
+            const last = Math.max(...starts());
+            hold(row);
+            pull(-1);
+            expect(seam()).toHaveTextContent('−1 bar');
+            expect(Math.max(...starts())).toBe(last - 1);
+            pull(-6);
+            expect(seam()).toHaveTextContent('−2 bars');
+            letGo(-6);
+            expect(Math.max(...starts())).toBe(last - 2);
+        });
+
+        it('takes it back with Escape, and with the hand where it began', () => {
+            const { row } = bars();
+            const before = tracks();
+            hold(row);
+            pull(2);
+            fireEvent.keyDown(window, { key: 'Escape' });
+            expect(tracks()).toEqual(before);
+            letGo(2);
+            hold(row, 57);
+            pull(2, 57);
+            pull(0, 57);
+            letGo(0, 57);
+            expect(tracks()).toEqual(before);
+            expect(useHistoryStore.getState().cursor).toBe(0);
+        });
+
+        it('let go without a pull it was a press, and a hand that moves in time scrubs', () => {
+            const { row } = bars();
+            hold(row);
+            letGo(0);
+            expect(seekedTo()).toEqual([2 * 3840]);
+            fireEvent.pointerDown(row, { button: 0, pointerId: 58, clientX: 584, clientY: 120 });
+            pull(0.5, 58);
+            act(() => { vi.advanceTimersByTime(HOLD_MS + 10); });
+            expect(document.querySelector('.arrangement-seam:not(.is-gone)')).toBeNull();
+            letGo(1, 58);
+            expect(useHistoryStore.getState().cursor).toBe(0);
+        });
+
+        it('has the hand to itself on the strip of the loop too', () => {
+            const { ruler } = bars();
+            const loop = () => useArrangementStore.getState().arrangement!.locations?.find(({ kind }) => kind === 'loop');
+            const before = loop();
+            hold(ruler.querySelector<HTMLElement>('.arrangement-braces-row')!);
+            pull(2);
+            letGo(2);
+            expect(loop()?.endTick).toBe(before?.endTick && before.endTick > 2 * 3840 ? before.endTick + 2 * 3840 : before?.endTick);
+            expect(useHistoryStore.getState().cursor).toBe(1);
+        });
     });
 
     it('a loop drawn on its strip loops at once; a press on it turns it off and on', () => {

@@ -272,6 +272,29 @@ the lane of the microphone, an `audio.in`.
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed.
 
+## Room in the song
+
+Hold a hand still on the ruler for a third of a second and the song is cut there, through every
+track (`Seam.tsx`). Pull to the right and it opens; pull to the left and what lies in front of the
+cut folds away under what comes behind it. It goes by the grid, `Ctrl` lets it go free, `Escape`
+puts it back. Let go without a pull, it was a press on the ruler.
+
+`Ctrl+E` makes room as long as what is chosen, in front of it; with nothing chosen it is a bar at
+the playhead. `Ctrl+Shift+Backspace` takes out what is chosen, a stretch of time or as far as the
+chosen clips go. Neither asks anything.
+
+All of it is one verb each way, `insertTime` and `removeTime` (`src/song/shiftTime.ts`), which the
+assistant uses too:
+
+- A clip that is cut goes on behind the room where it was.
+- The line of a dial or a level holds its value across the room. Over a fold it steps from the
+  value of the one side to that of the other.
+- Marks, sections and the loop go along when all that sounds in the song does; locked ones stay.
+  The loop grows with room inside it. A mark in what is taken out goes with it, and a section that
+  began there begins at the fold.
+- What plays goes on in its place of the music (`goneTo`, the transport's `along`), and so does a
+  playhead that stands. Undo leaves the song exactly as it was.
+
 ## A loop played like a show
 
 `src/song/show.ts`, `src/song/unroll.ts`, `src/components/Arrangement/LoopRoll.tsx`.
@@ -299,7 +322,8 @@ it.
 - **The transport** floats in the middle above the dock's edge ([shell.md](shell.md)). Nothing of
   it is on the timeline.
 - **The ruler.** Press to put the playhead there, drag along to scrub, drag up or down to zoom
-  round the pointer, double-click for the whole song and again for where you were. The strip on
+  round the pointer, double-click for the whole song and again for where you were. Hold still
+  and the song opens there ([Room in the song](#room-in-the-song)). The strip on
   its top edge is the loop: drag across it to loop a stretch, press the loop to turn it off or
   on, drag its ends. `L` loops what is chosen, or the whole song, and again turns it off and on, and so does the loop beside Play, which is there once a song has a clip. Sections have a row above the bars once the song has one.
 - **The corner** left of the ruler has the export once there are clips. What the
@@ -595,8 +619,8 @@ loop's strip or a section is its own.
 Arrangement shortcuts include E/Q level navigation, Shift+Space, Shift+Z, Ctrl+0, +/-,
 Alt+G, Home/End, Ctrl+Left/Right marker traversal, Alt+Left/Right bar nudge, Up/Down clip
 track moves, Ctrl+Alt+arrows spatial selection (Shift extends), V/B/X/K tools,
-bracket-key grid changes, L/I/O/P/M/F/0, bare `=`/`-` zoom, Ctrl+M, Ctrl+E,
-Ctrl+Shift+Backspace, and Ctrl+A. The zoom keys are **bare `=` and `-`**, not `+`/`-`:
+bracket-key grid changes, L/I/O/P/M/F/0, bare `=`/`-` zoom, Ctrl+M, Ctrl+E for room and
+Ctrl+Shift+Backspace to take time out, and Ctrl+A. The zoom keys are **bare `=` and `-`**, not `+`/`-`:
 `matchesKeyCombo` is strict on all three modifier groups, so `Shift+=` (which is how a
 player types `+`) does not match `=` and does nothing.
 `I` and `O` clamp the loop they set: the range is always at least one grid unit long and never

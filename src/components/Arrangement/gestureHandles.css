@@ -183,6 +183,44 @@
     .arrangement-loop-roll :is(svg, path) { transition: none; }
 }
 
+/*
+ * The song open under a hand: its paper is cut, and what is left and right of
+ * the cut casts its shadow on what is below. Folded, the right side lies on
+ * the left one.
+ */
+.arrangement-ruler-viewport.is-open { cursor: ew-resize; }
+.arrangement-seam {
+    --cut: 5px;
+    --below: color-mix(in oklab, var(--timeline-bg) 93%, black);
+    --shade: color-mix(in oklab, black 22%, transparent);
+    position: absolute;
+    z-index: 7;
+    top: var(--arrangement-ruler-height);
+    box-sizing: content-box;
+    margin-left: calc(-1 * var(--cut));
+    padding-inline: var(--cut);
+    background: linear-gradient(to right, var(--shade), transparent 16px), linear-gradient(to left, var(--shade), transparent 16px), var(--below);
+    animation: seam-open .34s cubic-bezier(.34, 1.7, .64, 1);
+}
+.arrangement-seam:not(:empty) { --cut: 0px; }
+.arrangement-seam.is-fold { background: none; }
+.arrangement-seam.is-fold::before { position: absolute; inset: 0 0 0 -20px; background: linear-gradient(to left, var(--shade), transparent); content: ''; }
+.arrangement-seam.is-gone { animation: seam-close .22s ease-in forwards; }
+.arrangement-seam > span {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    padding: 0 8px;
+    border-radius: var(--radius-pill);
+    background: var(--text-primary);
+    color: var(--timeline-lane-bg);
+    font: 600 var(--text-sm)/20px var(--font-mono);
+    translate: -50% 0;
+    white-space: nowrap;
+}
+@keyframes seam-open { from { transform: scaleX(0); } }
+@keyframes seam-close { to { opacity: 0; } }
+
 .arrangement-bars-row {
     position: absolute;
     right: 0;

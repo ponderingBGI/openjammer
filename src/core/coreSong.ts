@@ -56,6 +56,7 @@ import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteTe
 import { backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
 import { goesAlong } from '../song/show';
+import { goneTo } from '../song/shiftTime';
 import { isGroup, removeTracks } from '../song/groups';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
@@ -1476,6 +1477,13 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         }
     };
 
+    /** What plays goes on where it is in the music when time was put into the song before it, or taken out. */
+    const timeCame = (arr: Arrangement): { by: number } | null => {
+        const tick = store.getState().currentTick();
+        const by = goneTo(arr, tick) - tick;
+        return by ? { by } : null;
+    };
+
     /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs. */
     const send = (arr: Arrangement, before?: Arrangement | null) => {
         // What the arrangement does not show is kept as it is, not deleted.
@@ -1484,7 +1492,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const want = keepGains(keepHidden(songFromArrangement(arr, names, songHeader(sent), hiddenNodes(sent).keys()), sent), sent);
         const lines = songOps(sent, want);
         const beats = (ticks: number) => formatNumber(ticks / (arr.ppq ?? PPQ));
-        const along = before?.tracks !== arr.tracks && isRolling(status?.state) ? goesAlong(loopIn(sent), loopIn(want)) : null;
+        const along = before?.tracks !== arr.tracks && isRolling(status?.state) ? goesAlong(loopIn(sent), loopIn(want)) ?? timeCame(arr) : null;
         const playing = transportNode();
         follow(want, names);
         if (along && playing) sayAlong(lines, 'by' in along ? beats(along.by) : `into ${beats(along.into.startTick)} ${beats(along.into.endTick)}`, playing);

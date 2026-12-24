@@ -236,6 +236,37 @@ describe('the arrangement following a core session', () => {
             expect(await ends()).toEqual(['loop 0 12']);
         });
 
+        it('lets what plays go on in its place of the music when time comes in before it or goes', async () => {
+            const session = new HeldSession();
+            session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);
+            attach(session);
+            session.giveSong(SONG);
+            await flush();
+            const store = () => useArrangementStore.getState();
+            const said = async () => {
+                await flush();
+                while (session.requests.length) {
+                    for (const { line, answer } of session.requests.splice(0)) {
+                        for (const op of line.startsWith('song ops ') ? splitOps(line.slice('song ops '.length)) : [line.slice('song '.length)]) session.tell(op);
+                        answer(OK);
+                    }
+                    await flush();
+                }
+                return session.transports.splice(0).map((t) => t.words);
+            };
+            says(session, 'off', 3);
+            await said();
+            store().apply({ kind: 'insertTime', atTick: 960, durationTick: 3840, trackIds: ['t'], moveLocations: true });
+            expect(await said()).toContain('along 4');
+            says(session, 'off', 7);
+            useHistoryStore.getState().undo();
+            expect(await said()).toContain('along -4');
+            // Behind it nothing that plays now is moved.
+            says(session, 'off', 0.5);
+            store().apply({ kind: 'insertTime', atTick: 960, durationTick: 3840, trackIds: ['t'], moveLocations: true });
+            expect((await said()).filter((words) => words.startsWith('along'))).toEqual([]);
+        });
+
         it('stays off when the song has no stretch to go round', async () => {
             const session = new HeldSession();
             attach(session);

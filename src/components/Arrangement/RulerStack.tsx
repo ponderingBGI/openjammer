@@ -4,14 +4,19 @@ import { TimeRuler, type TimeRulerMark, Hint } from '@openjammer/oj-ui';
 import type { Location } from '../../song/types';
 import { HINTS } from '../../hints';
 import { getGridLadder } from '../../song/rulerMarks';
+import { shiftSong } from '../../song/editingActions';
 import { addMarker } from '../../song/ops';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore, gridTicks, snapTimeline, type GridUnit } from '../../store/editingContextStore';
 import { scrollAtEdge } from './edgeScroll';
 import { LoopRoll } from './LoopRoll';
+import type { Opening } from './Seam';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { PlayheadCap } from './PlayheadLayer';
 import { rulerHeight } from './rulerHeight';
+
+/** So long a hand holds still on the bars before the song opens under it. */
+export const HOLD_MS = 320;
 
 interface RulerStackProps {
     fieldWidth: number;
@@ -39,6 +44,8 @@ interface RulerStackProps {
     onFit?: () => void;
     /** The loop was laid out in the song, and this is where it lies now. */
     onUnrolled?: (from: number, to: number) => void;
+    /** A hand that holds still on the bars has the song open there. */
+    onOpening?: (opening: Opening) => void;
     /** What stands left of the bars, above the track names. */
     corner?: ReactNode;
 }
@@ -46,13 +53,16 @@ interface RulerStackProps {
 /**
  * The ruler: where you are in time, and the one place that puts the playhead.
  * Press to place it, drag along to scrub, drag up or down to zoom round the
- * pointer (down is closer), double click for the whole song and back. The strip
+ * pointer (down is closer), double click for the whole song and back. Hold still
+ * and the song opens there: pull it apart for room, or together over what is
+ * in front (`Seam.tsx`). The strip
  * along its top is the loop: drag across it to loop a stretch, press the loop
  * to turn it off and on.
  */
 export function RulerStack(props: RulerStackProps) {
     const cancelScrub = useRef<(() => void) | null>(null);
-    const zooming = useRef(false);
+    /** The hand on the ruler zooms or opens: the strip of the loop under it has no say. */
+    const busy = useRef(false);
     /**
      * Pointer capture retargets the synthesized double click to the capturing
      * element, so what was pressed is remembered.
@@ -110,7 +120,7 @@ export function RulerStack(props: RulerStackProps) {
         const downX = event.clientX;
         const cleanup = ownPointerGesture(event.pointerId, {
             move(nativeEvent) {
-                if (zooming.current) return;
+                if (busy.current) return;
                 if (!active) {
                     if (Math.abs(nativeEvent.clientX - downX) < POINTER_DRAG_THRESHOLD_PX) return;
                     active = true;
@@ -138,40 +148,84 @@ export function RulerStack(props: RulerStackProps) {
         try { element.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
     };
 
-    /** One press on the bars: a place for the playhead, a scrub along, or a zoom up and down, as the hand decides. */
+    /**
+     * One press on the bars, and the hand decides: a place for the playhead, a
+     * scrub along, a zoom up and down, or, held still, the song opens there.
+     */
     const press = (event: ReactPointerEvent<HTMLElement>) => {
         if (event.button !== 0) return;
         const element = event.currentTarget;
-        const before = useArrangementStore.getState().playheadTick;
+        const store = useArrangementStore.getState();
+        const before = store.playheadTick;
         if (event.detail < 2) placedFrom.current = before;
         const seek = (native: PointerEvent) => useArrangementStore.getState().seek(locationTick(native, element));
         const down = { x: event.clientX, y: event.clientY };
         let at = down;
-        let hand: 'press' | 'scrub' | 'zoom' = 'press';
+        let hand: 'press' | 'scrub' | 'zoom' | 'open' = 'press';
         const field = element.getBoundingClientRect().left;
         cancelScrub.current?.();
-        const end = () => { cleanup(); cancelScrub.current = null; zooming.current = false; clearGuide(); element.classList.remove('is-zooming'); };
-        const abort = () => { if (hand === 'scrub') useArrangementStore.getState().seek(before); end(); };
+
+        /** Where the song is open, and what it was before. */
+        const seam = { at: 0, by: 0, song: store.arrangement, held: 0, gesture: null as number | null };
+        const under = (clientX: number) => (clientX - field + (props.scrollRef?.current?.scrollLeft ?? props.scrollLeft)) / props.pxPerTick;
+        const open = () => {
+            if (hand !== 'press' || !seam.song?.tracks.length || store.isGestureOpen()) return;
+            hand = 'open';
+            seam.at = locationTick(event.nativeEvent, element);
+            seam.held = under(down.x);
+            clearGuide();
+            busy.current = true;
+            element.classList.add('is-open');
+            props.onOpening?.({ at: seam.at, by: 0 });
+        };
+        const pull = (native: PointerEvent) => {
+            const step = props.snapOn && !(native.ctrlKey || native.metaKey) ? gridTicks(props.gridUnit, props.ticksPerBar / props.beatsPerBar, props.ticksPerBar, props.pxPerTick, true) ?? 1 : 1;
+            const by = Math.max(-seam.at, Math.round((under(native.clientX) - seam.held) / step) * step);
+            if (by === seam.by) return;
+            seam.by = by;
+            seam.gesture ??= useArrangementStore.getState().beginGesture(by < 0 ? 'Take time out' : 'Make room');
+            useArrangementStore.getState().previewGesture(by ? shiftSong(seam.song!, seam.at + Math.min(0, by), by) : []);
+            props.onOpening?.({ at: seam.at, by });
+        };
+        const letGo = (kept: boolean) => {
+            const { commitGesture, abortGesture } = useArrangementStore.getState();
+            if (seam.gesture !== null) {
+                if (kept && seam.by) commitGesture(seam.gesture);
+                else abortGesture();
+            }
+            props.onOpening?.({ at: seam.at, by: kept ? seam.by : 0, gone: true });
+        };
+
+        const held = setTimeout(open, HOLD_MS);
+        const end = () => { clearTimeout(held); cleanup(); cancelScrub.current = null; busy.current = false; clearGuide(); element.classList.remove('is-zooming', 'is-open'); };
+        const abort = () => {
+            if (hand === 'scrub') useArrangementStore.getState().seek(before);
+            if (hand === 'open') letGo(false);
+            end();
+        };
         const cleanup = ownPointerGesture(event.pointerId, {
             move(native) {
                 if (hand === 'press') {
                     const [across, along] = [Math.abs(native.clientY - down.y), Math.abs(native.clientX - down.x)];
                     if (Math.max(across, along) < POINTER_DRAG_THRESHOLD_PX) return;
+                    clearTimeout(held);
                     hand = across > along ? 'zoom' : 'scrub';
-                    zooming.current = hand === 'zoom';
-                    element.classList.toggle('is-zooming', zooming.current);
+                    busy.current = hand === 'zoom';
+                    element.classList.toggle('is-zooming', busy.current);
                 }
                 if (hand === 'scrub') seek(native);
+                else if (hand === 'open') pull(native);
                 else props.onZoom(native.clientX - field, Math.exp((native.clientY - at.y) * 0.012), native.clientX - at.x);
                 at = { x: native.clientX, y: native.clientY };
             },
             commit(native) {
-                if (hand !== 'zoom') seek(native);
-                if (hand === 'press') useEditingContextStore.setState({ followPlayhead: true });
+                if (hand === 'open') letGo(true);
+                if (hand !== 'zoom' && !seam.by) seek(native);
+                if (hand === 'press' || (hand === 'open' && !seam.by)) useEditingContextStore.setState({ followPlayhead: true });
                 end();
             },
             abort,
-        }, 'arrangement', scrollAtEdge(event, 'x', () => hand === 'scrub'));
+        }, 'arrangement', scrollAtEdge(event, 'x', () => hand === 'scrub' || hand === 'open'));
         cancelScrub.current = abort;
         try { element.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
     };
