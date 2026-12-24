@@ -19,6 +19,7 @@ import { afterStrip, backstage, seenCables, throughCables, throughTrack } from '
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { placeOfCable } from '../../core/morph';
 import { noteLabel } from '../../components/controls/noteNames';
+import { isSound } from '../../core/passes';
 import { recordedOf } from '../../core/recorded';
 import { fromCards } from '../../core/cards';
 import { restSockets, sidePort } from '../../core/restSockets';
@@ -31,6 +32,12 @@ const BLOB = /blob:([0-9a-f]{64})/g;
 /** How much of a stored file's hash an agent is shown. */
 const HASH_SHOWN = 12;
 
+/** The wires between what is shown: what mixes on the way, and what the timeline keeps backstage, is passed over. */
+function wiresAsRead(patch: CoreDoc, hidden = backstage(patch)): { from: string; to: string }[] {
+    const direct = [...patch.wires].flatMap(([to, from]) => (hidden.has(splitRef(to)[0]) || hidden.has(splitRef(from)[0]) ? [] : [{ from, to }]));
+    return [...direct, ...throughCables(patch, hidden)];
+}
+
 /**
  * The patch as the person sees it, one op a line: what the timeline keeps
  * backstage is left out, and a cable that goes through it is one wire.
@@ -38,8 +45,7 @@ const HASH_SHOWN = 12;
 export function printPatch({ patch, layout, song }: Pick<CoreModel, 'patch'> & Partial<Pick<CoreModel, 'layout' | 'song'>>): string {
     const hidden = backstage(patch, layout, song);
     const lines = [...patch.nodes].filter(([id]) => !hidden.has(id)).map(([id, node]) => [`node ${id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`), ...called(id, layout && givenName(layout, id))].join(' '));
-    for (const [to, from] of patch.wires) if (!hidden.has(splitRef(to)[0]) && !hidden.has(splitRef(from)[0])) lines.push(`wire ${from} -> ${to}`);
-    for (const { from, to } of throughCables(patch, hidden)) lines.push(`wire ${from} -> ${to}`);
+    for (const { from, to } of wiresAsRead(patch, hidden)) lines.push(`wire ${from} -> ${to}`);
     return lines.join('\n').replace(BLOB, (_, hash: string) => `blob:${hash.slice(0, HASH_SHOWN)}`);
 }
 
@@ -124,6 +130,8 @@ export interface PlannedEdit {
     renamed: Map<string, string>;
     /** The patch as it will be. */
     after: CoreDoc;
+    /** The sounds that gave their place to what they go through now, as the text has the wire. */
+    gaveWay: { from: string; to: string }[];
     /** What it leaves inside the groups it is about, by their kinds. */
     groups?: ReadonlyMap<string, { kind: Kind; patch: CoreDoc }>;
 }
@@ -314,7 +322,15 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     // A name is kept with the place.
     lines.push(...placeLines(model, after, { placed, pushed }, place, given.size > 0 || keepPlaces));
     for (const [id, name] of given) lines.push(`layout set ${id}.text ${quoteText(name)}`);
-    return { lines, added, room: around([...placed.values(), ...pushed.values()]), touched: [...touched], renamed: new Map([...names].filter(([asked, given]) => asked !== given)), after };
+    // Asked for, a wire that goes is no news.
+    const askedOff = (from: string, to: string) => ops.some((op) => (op.op === 'unwire' && named(op.to) === to && (!op.from || named(op.from) === from)) || (op.op === 'kind' && [from, to].some((ref) => splitRef(ref)[0] === (names.get(op.id) ?? op.id))));
+    const still = new Set(wiresAsRead(after).map(({ from, to }) => `${from} ${to}`));
+    const gaveWay = wiresAsRead(model.patch).filter(({ from, to }) => {
+        const [[source], [target, port]] = [splitRef(from), splitRef(to)];
+        const kind = model.kinds.get(after.nodes.get(target)?.kind ?? '');
+        return !still.has(`${from} ${to}`) && after.nodes.has(source) && kind?.in.some((one) => one.name === port && isSound(one)) && !askedOff(from, to);
+    });
+    return { lines, added, gaveWay, room: around([...placed.values(), ...pushed.values()]), touched: [...touched], renamed: new Map([...names].filter(([asked, given]) => asked !== given)), after };
 }
 
 /** The lines that put cards at places. The others get the places they are seen at written too, or the next look at the patch would lay them out anew. */
