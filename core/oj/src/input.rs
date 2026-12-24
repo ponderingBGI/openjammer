@@ -91,13 +91,28 @@ pub struct Settings {
 
 /// What the device's callback counts. Written by the callback, read by the
 /// engine.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Stats {
     /// Frames the device put on the ring.
     pub taken: AtomicU64,
     /// Frames that did not fit on the ring, because the engine did not take
     /// them in time.
     pub dropped: AtomicU64,
+    /// When the device last gave something, in nanoseconds since `epoch`; 0
+    /// before it first did.
+    called_at: AtomicU64,
+    epoch: Instant,
+}
+
+impl Default for Stats {
+    fn default() -> Stats {
+        Stats {
+            taken: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            called_at: AtomicU64::new(0),
+            epoch: Instant::now(),
+        }
+    }
 }
 
 /// The writing end of the ring, which the device's callback owns.
@@ -128,6 +143,9 @@ impl Catch {
                 .dropped
                 .fetch_add(((whole - fits) / channels) as u64, Ordering::Relaxed);
         }
+        // Reading the clock makes no memory and takes no lock.
+        let now = stats.epoch.elapsed().as_nanos() as u64;
+        stats.called_at.store(now, Ordering::Release);
     }
 }
 
@@ -750,6 +768,23 @@ impl Input {
     /// How far behind the device the patch hears it, in frames.
     pub fn behind(&self) -> f64 {
         self.smooth
+    }
+
+    /// When the device took the first frame of the block of `frames` that is
+    /// read next, as near as its period says; `None` before it gave any.
+    pub fn taken_at(&self, frames: usize) -> Option<Instant> {
+        let long = |frames: f64| Duration::from_secs_f64(frames / self.rate as f64);
+        if self.of_card {
+            // It is given as soon as its last frame was taken.
+            return Instant::now().checked_sub(long(frames as f64));
+        }
+        // What was given last was taken just then, and what is on the ring
+        // before it.
+        let called = self.stats.called_at.load(Ordering::Acquire);
+        let at = self.stats.epoch + Duration::from_nanos(called);
+        (self.primed && called > 0)
+            .then(|| at.checked_sub(long(self.held() as f64)))
+            .flatten()
     }
 
     /// The lines to say to every client: problems of the device, frames it

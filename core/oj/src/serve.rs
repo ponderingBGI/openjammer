@@ -2075,8 +2075,12 @@ fn serve_one(
     service.stage.player.sandbox.timeline.record(false, None);
     service.collect_takes();
     // A recorder recording a pass's sound hears the pass end in one more
-    // block, and its take is made with the others below.
-    if service.stage.player.sandbox.recorders.recording() > 0 {
+    // block, and what was played up to there a little later. Its take is made
+    // with the others below.
+    for _ in 0..service.stage.blocks_after() {
+        if service.stage.player.sandbox.recorders.recording() == 0 {
+            break;
+        }
         service.stage.block(crate::BLOCK);
     }
     if let Err(problem) = service.journal.sync() {
