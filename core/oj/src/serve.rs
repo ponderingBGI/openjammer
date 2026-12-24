@@ -4954,10 +4954,7 @@ impl Service {
                 _ => {}
             }
         }
-        if matches!(
-            play,
-            Play::On(..) | Play::Off(..) | Play::Control(_, 64, _) | Play::Release
-        ) {
+        if play.is_told() {
             // The row goes with the note, so another canvas lights that row.
             let row = match (row, play) {
                 (1.., Play::On(..) | Play::Off(..)) => format!(" row={row}"),

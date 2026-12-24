@@ -45,6 +45,10 @@ export interface MidiSource {
     notes: ArrangementNote[];
     /** Natural source length; deliberately not derived from the last note. */
     lengthTick: number;
+    /** How far the pitch bend was pushed as the notes were played, -1 to 1, in ticks as theirs are (`strips.ts`). */
+    bend?: readonly AutomationPoint[];
+    /** And the mod wheel, 0 to 1. */
+    wheel?: readonly AutomationPoint[];
     derivedFrom?: SourceAncestry;
 }
 

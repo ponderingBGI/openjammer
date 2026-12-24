@@ -769,9 +769,10 @@ fn the_requests_of_a_big_song_in_a_row_all_get_through() {
 const RECORDING: &str = "node t ctl.transport bpm=120 autoplay=0\n\
      node keys keys.in\n\
      node bass timeline.track arm=1\n\
-     node synth audio.poly\n\
+     node synth audio.synth\n\
      node out audio.out\n\
      wire keys.notes -> bass.input\n\
+     wire keys.bend -> synth.bend\n\
      wire bass.notes -> synth.notes\n\
      wire synth.audio -> out.audio\n";
 
@@ -841,7 +842,9 @@ fn an_armed_track_records_what_is_played_into_a_clip_on_its_beats() {
     let at = |beats: f64| frame + (beats * 24_000.0) as u64;
     for (when, words) in [
         (at(1.0), "on 60 1"),
+        (at(1.25), "bend 0.5"),
         (at(1.5) + 7, "off 60"),
+        (at(2.0), "bend 0"),
         (at(2.25), "on 64 0.5"),
         (at(3.0), "off 64"),
     ] {
@@ -897,6 +900,21 @@ fn an_armed_track_records_what_is_played_into_a_clip_on_its_beats() {
         "{song}"
     );
     assert!(song.contains("name=\"Take 1\""), "{song}");
+    // What was bent is there with them: up on a beat's quarter, to the block
+    // it was heard in, and let go again.
+    let bend = song
+        .split_once("bend=\"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    let points = oj_timeline::song::parse_points(bend).unwrap();
+    let ups = points.iter().filter(|(_, v)| *v == 0.5);
+    let (from, to) = ups.fold((f64::MAX, 0.0f64), |(a, b), (t, _)| (a.min(*t), b.max(*t)));
+    assert!((from - tick(1.25)).abs() < 12.0, "{bend}");
+    assert!((to - tick(2.0)).abs() < 12.0, "{bend}");
+    assert_eq!(points.last().unwrap().1, 0.0, "{bend}");
     // Every pass is in the song: the journal goes.
     let deadline = Instant::now() + Duration::from_secs(10);
     while journal.exists() {
@@ -1652,6 +1670,7 @@ fn a_song_never_names_a_sound_whose_bytes_are_not_there() {
         from: 0.0,
         to: 1.0,
         notes: Vec::new(),
+        strips: Default::default(),
         sound: None,
     };
     let wav = oj::wav::bytes(&[0.5; 4_800], 1, 48_000).unwrap();
@@ -1688,6 +1707,7 @@ fn a_take_whose_sound_a_blob_gc_took_away_before_it_was_named_is_kept_again_with
         from: 0.0,
         to: 1.0,
         notes: Vec::new(),
+        strips: Default::default(),
         sound: None,
     };
     let wav = oj::wav::bytes(&[0.5; 4_800], 1, 48_000).unwrap();
@@ -2430,6 +2450,65 @@ fn a_lane_of_an_input_a_devices_knob_turns_is_heard_while_the_knob_rests() {
     let (notes, sample) = render(lane);
     assert!((sample - 0.9).abs() < 1e-5, "{sample}");
     assert!(notes[0].contains("g.gain, which is wired"), "{notes:?}");
+}
+
+#[test]
+fn a_song_bends_the_instrument_its_notes_come_to_and_leaves_it_in_tune() {
+    // The notes go through a node that passes them on, into an instrument
+    // made of a patch whose strips are a keyboard's.
+    let scratch = Scratch::new("song-bends");
+    let path = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120\nnode k keys.in\nnode lead timeline.track\n\
+         node only note.range\nnode synth instrument.synth room=0\nnode out audio.out\n\
+         wire k.notes -> lead.input\nwire lead.notes -> only.notes\n\
+         wire only.notes -> synth.notes\nwire k.bend -> synth.bend\n\
+         wire k.wheel -> synth.wheel\nwire synth.audio -> out.audio\n",
+    );
+    // A second bent all the way up, two half tones, and a second as it is.
+    let patch = std::fs::read_to_string(&path).unwrap();
+    let render = |line: &str| {
+        scratch.write(
+            "p.oj.song",
+            &format!(
+                "node song song ppq=960\nnode lead track\nnode s midi {line}\n\
+                 node n note of=\"s\" at=0 len=3840 key=57\n\
+                 node c clip track=\"lead\" source=\"s\" at=0 len=3840\n"
+            ),
+        );
+        let loaded = oj::load(&path, &[]).unwrap();
+        oj::render(&loaded, 2.0, RATE).unwrap().samples
+    };
+    let (still, bent) = (render(""), render("bend=\"0:1 1919:1 1920:0\""));
+    let left = |samples: &[f32], from: usize| -> Vec<f32> {
+        samples[from * 2..(from + 24_000) * 2]
+            .iter()
+            .step_by(2)
+            .copied()
+            .collect()
+    };
+    // How alike a sound is to itself one round of a wave of `hz` later.
+    let at = |samples: &[f32], hz: f64| {
+        let later = (RATE as f64 / hz).round() as usize;
+        let pairs = samples.iter().zip(&samples[later..]);
+        let (same, all) = pairs.fold((0.0, 0.0), |(s, a), (x, y)| (s + x * y, a + x * x));
+        same / all
+    };
+    let (a, b) = (220.0, 246.94);
+    let (first, second) = (left(&bent, 12_000), left(&bent, 60_000));
+    let up = |samples: &[f32]| at(samples, b) - at(samples, a);
+    let still = left(&still, 12_000);
+    assert!(up(&still) < -0.2, "{}", up(&still));
+    assert!(up(&first) > 0.2, "{}", up(&first));
+    assert!(up(&second) < -0.2, "{}", up(&second));
+    // The same with two keyboards on it, whose strips are added up.
+    let both = "node m midi.in\nnode both ctl.add\nwire k.bend -> both.a\n\
+                wire m.bend -> both.b\nwire both.value -> synth.bend\n";
+    let two = patch.replace("wire k.bend -> synth.bend\n", both);
+    assert_ne!(two, patch);
+    scratch.write("p.oj", &two);
+    let first = left(&render("bend=\"0:1 1919:1 1920:0\""), 12_000);
+    assert!(up(&first) > 0.2, "{}", up(&first));
 }
 
 #[test]

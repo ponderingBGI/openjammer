@@ -18,7 +18,8 @@ import type { Zone } from '../../../core/coreSampler';
 import { useHeard } from '../../../core/useHeard';
 import { useStruckBy } from '../../../core/keysOnDrums';
 import { useStruck } from '../../../core/useStruck';
-import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
+import { everyLive } from '../../../motion/live';
+import { prefersReducedMotion } from '../../../motion/spring';
 import type { HeardWhat } from '../../../core/CoreSession';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { heldSounds } from '../../../utils/droppedFiles';
@@ -73,7 +74,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
     const strike = useCallback((pad: number, velocity: number) => {
         motion.current.hit(pad, velocity, seconds.current[pad] ?? 0);
         draw(svgRef.current, motion.current);
-        stop.current ??= everyFrame((passed) => {
+        stop.current ??= everyLive((passed) => {
             const moving = motion.current.step(passed);
             draw(svgRef.current, motion.current);
             if (!moving) stop.current = null;
@@ -199,7 +200,7 @@ function EmptyPad({ pad, fill: { heard, filling, press, release }, near, over }:
     const wave = useRef<SVGPathElement>(null);
     const held = filling?.until === null ? filling.since : null;
     // What is heard while it is held is drawn as it comes.
-    useEffect(() => held === null ? undefined : everyFrame(() => {
+    useEffect(() => held === null ? undefined : everyLive(() => {
         const to = heard.frameAt(performance.now());
         const seconds = (to - held) / heard.rate;
         const width = 18 + (pad.width - 18) * filled(Math.max(0, seconds));

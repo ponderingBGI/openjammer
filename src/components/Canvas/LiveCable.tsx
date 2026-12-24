@@ -3,14 +3,25 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { bundleGeometry, Cable, CableBundle, type CableBundleProps, type CableHandle, type CablePoint, type CableProps } from '@openjammer/oj-ui';
 import { Spring } from '../../motion/spring';
+import { useCanvasStore } from '../../store/canvasStore';
 import { CableMotion } from './cableMotion';
 import type { CableFeed } from './cableSignal';
 
 const NONE: readonly CableFeed[] = [];
 
-function useCableMotion(start: CablePoint, end: CablePoint, feeds: readonly CableFeed[] | null, way?: readonly CablePoint[]): RefObject<CableHandle | null> {
+/** How far beside the screen a cable still counts as in sight: it swings, and hangs below its ends. */
+const BESIDE = 80;
+
+/** Whether the canvas shows a cable between these. A canvas that moves only draws those again that come or go. */
+const useInSight = (start: CablePoint, end: CablePoint): boolean => useCanvasStore(({ pan, zoom, canvasRect: { width, height } }) => {
+    const seen = (from: number, to: number, by: number, size: number) => Math.max(from, to) * zoom + by >= -BESIDE && Math.min(from, to) * zoom + by <= size + BESIDE;
+    return seen(start.x, end.x, pan.x, width) && seen(start.y, end.y, pan.y, height);
+});
+
+function useCableMotion(start: CablePoint, end: CablePoint, feeds: readonly CableFeed[], way?: readonly CablePoint[]): RefObject<CableHandle | null> {
     const cable = useRef<CableHandle>(null);
     const motion = useRef<CableMotion | null>(null);
+    const inSight = useInSight(start, end);
     useLayoutEffect(() => {
         const made = new CableMotion((look) => cable.current?.draw(look));
         motion.current = made;
@@ -18,15 +29,15 @@ function useCableMotion(start: CablePoint, end: CablePoint, feeds: readonly Cabl
     }, []);
     // Told of every render, before it is painted: it takes a render that changed nothing for what it is.
     useLayoutEffect(() => {
-        motion.current?.follow(feeds ?? NONE);
-        motion.current?.to(start, end, feeds !== null, way);
+        motion.current?.follow(inSight ? feeds : NONE);
+        motion.current?.to(start, end, inSight, way);
     });
     return cable;
 }
 
 interface Carries {
-    /** The outputs whose signals it carries; null when it is out of sight, where it hangs still. */
-    feeds?: readonly CableFeed[] | null;
+    /** The outputs whose signals it carries. Out of sight it asks for none of them, and hangs still. */
+    feeds?: readonly CableFeed[];
 }
 
 export function LiveCable({ feeds = NONE, ...cable }: Omit<CableProps, 'ref'> & Carries) {
