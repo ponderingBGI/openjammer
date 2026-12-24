@@ -31,6 +31,7 @@ import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
 import { drawnSize } from './levelBounds';
+import { showAll } from './showWhole';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
@@ -781,7 +782,7 @@ export function NodeCanvas() {
 
             if (actionId === 'view.resetView') {
                 e.preventDefault();
-                useCanvasStore.getState().resetView();
+                showAll();
                 return;
             }
 

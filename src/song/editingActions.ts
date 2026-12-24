@@ -1,6 +1,7 @@
 import { useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
+import { removeTracks } from './groups';
 import { deleteRange, duplicateClips, pasteCutBuffer, splitAt, splitRange } from './ops';
 import { buildTempoMap, sampleToTick } from './tempoMap';
 import { arrangementLengthTicks, timebase } from './time';
@@ -31,7 +32,7 @@ function removalVerbs(): Verb[] {
         if (selection.automationPointIds.some((id) => id === `${lane.id}:${point.tick}` || id === `${lane.id}@${point.tick}` || id === `${lane.id}/${point.tick}`)) verbs.push({ kind: 'removeAutomationPoint', laneId: lane.id, tick: point.tick });
     }
     // Tracks stay chosen beside what is pasted into them: they go only when nothing else is in the hand.
-    return verbs.length ? verbs : chosenTracks().map((track) => ({ kind: 'removeTrack', trackId: track.id ?? track.ref }));
+    return verbs.length ? verbs : removeTracks(arrangement, chosenTracks().map((track) => track.id ?? track.ref));
 }
 
 export function cutSelection(): boolean {

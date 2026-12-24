@@ -2419,6 +2419,61 @@ mod tests {
     }
 
     #[test]
+    fn a_knob_has_an_input_while_it_moves_and_its_lane_goes_on_when_it_rests() {
+        let mut s = song_session();
+        let midi = include_str!("../../oj/host/midi.in/kind.oj");
+        assert_eq!(s.say(&format!("kind\n{midi}"), 0), "ok");
+        let song = "node song song ppq=960\n\
+                    node lane automation target=\"clock.bpm\" points=\"0:90\"";
+        assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
+        for edit in [
+            "node m midi.in map=\"k1=74:60..120\"",
+            "wire m.k1 -> clock.bpm",
+        ] {
+            assert!(s.say(edit, 0).ends_with("ok"), "{edit}");
+        }
+        let bpm = |s: &mut Session, blocks: usize| {
+            for _ in 0..blocks {
+                block(s);
+            }
+            let said = s.say("watch clock.bpm", 0);
+            let value = said.strip_prefix("value clock.bpm ").unwrap();
+            value.strip_suffix("\nok").unwrap().parse::<f32>().unwrap()
+        };
+        // A knob nobody touched leaves the input to the song.
+        assert_eq!(bpm(&mut s, 3), 90.0);
+        // Turned, it is what is heard, for as long as it moves and 0.6 s more.
+        let turn = |s: &mut Session, to: &str| {
+            assert_eq!(s.say(&format!("note m midi b0 4a {to}"), 0), "ok");
+        };
+        turn(&mut s, "7f");
+        assert_eq!(bpm(&mut s, 1), 120.0);
+        let blocks = |seconds: f32| (seconds * 48_000.0) as usize / BLOCK;
+        assert_eq!(bpm(&mut s, blocks(0.59)), 120.0);
+        // Then it goes back to its lane in 0.2 s, without a jump.
+        let back = bpm(&mut s, blocks(0.11));
+        assert!((100.0..110.0).contains(&back), "{back}");
+        assert_eq!(bpm(&mut s, blocks(0.11)), 90.0);
+        // The knob stays where the hand left it: only the input went back.
+        assert_eq!(s.say("watch m.k1", 0), "value m.k1 120\nok");
+        // One that trembles is not turned.
+        for to in ["7e", "7f", "7e", "7f"] {
+            turn(&mut s, to);
+            bpm(&mut s, blocks(0.5));
+        }
+        assert_eq!(bpm(&mut s, 1), 90.0);
+        // An edit does not take the input out of the hand.
+        turn(&mut s, "00");
+        assert_eq!(bpm(&mut s, 1), 60.0);
+        assert!(s.say("node other keys.in", 0).ends_with("ok"));
+        assert_eq!(bpm(&mut s, blocks(0.5)), 60.0);
+        assert_eq!(bpm(&mut s, blocks(0.4)), 90.0);
+        // Off, the lane leaves the input to the knob.
+        assert!(s.say("song set lane.state \"Off\"", 0).ends_with("ok"));
+        assert_eq!(bpm(&mut s, 2), 60.0);
+    }
+
+    #[test]
     fn a_transport_is_played_and_said_as_on_a_served_engine() {
         let mut s = song_session();
         block(&mut s);
@@ -2698,7 +2753,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_held_down_is_let_go_of_when_its_cable_moves_to_another_instrument() {
+    fn a_key_held_down_sounds_on_when_its_cable_moves_to_another_instrument() {
         let mut s = song_session();
         assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
         let wired = "node keys keys.in\nnode synth synth\nnode other synth\n\
@@ -2709,13 +2764,29 @@ mod tests {
             block(&mut s);
         }
         let moved = wired.replace("-> synth.notes", "-> other.notes");
-        assert_eq!(s.say(&format!("load\n{moved}"), 0), "ok");
+        // Moved, and the patch edited once more: the synth sounds on.
+        for edit in [moved.clone(), format!("{moved}\nnode more synth")] {
+            assert_eq!(s.say(&format!("load\n{edit}"), 0), "ok");
+            s.run(BLOCK);
+            assert!(s.stage().due("synth", 0).is_empty());
+            assert!(s.stage().due("other", 0).is_empty());
+            while s.stage().todo().is_some() {}
+        }
+        // The key comes up, and with no cable left the synth is told so.
+        assert_eq!(s.say("note keys off 60", 0), "ok");
         s.run(BLOCK);
-        let due = s.stage().due("synth", 0);
+        while s.stage().todo().is_some() {}
+        let unwired = "node keys keys.in\nnode synth synth\nnode other synth";
+        // Down again, on the other one, whose cable goes for good: it is let go of.
+        assert_eq!(s.say("note keys on 62 0.8", 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say(&format!("load\n{unwired}"), 0), "ok");
+        s.run(BLOCK);
+        assert!(s.stage().due("synth", 0).is_empty());
+        let due = s.stage().due("other", 0);
         assert_eq!(due.len(), 1, "{due:?}");
         assert_eq!((due[0].data[0] >> 20) & 0xf, 0x8, "a note off: {due:?}");
-        assert_eq!((due[0].data[0] >> 8) & 0x7f, 60, "{due:?}");
-        assert!(s.stage().due("other", 0).is_empty());
+        assert_eq!((due[0].data[0] >> 8) & 0x7f, 62, "{due:?}");
     }
 
     #[test]
