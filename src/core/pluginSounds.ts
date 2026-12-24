@@ -8,15 +8,12 @@
  * The engine lists and loads them (`core/docs/plugins.md`, "Sounds").
  */
 
+import { toast } from 'sonner';
 import { create } from 'zustand';
 import type { ActionCtx } from '../store/commandRegistry';
-import { useArrangementStore } from '../store/arrangementStore';
-import { useGraphStore } from '../store/graphStore';
-import { useHistoryStore } from '../store/historyStore';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession, PluginSound } from './CoreSession';
 import { inWebCore } from './coreSwitch';
-import { playerOf } from './names';
 
 /** One, with the words it is found by. */
 interface Listed extends PluginSound {
@@ -30,18 +27,19 @@ const split = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]
 
 /** Follow a session's plugin sounds. Returns the function that stops. */
 export function attachPluginSounds(session: CoreSession): () => void {
-    let asked = 0;
+    let reads = 0;
     const read = async () => {
-        const mine = ++asked;
+        const mine = ++reads;
         const sounds = await session.pluginSounds();
-        if (mine === asked) usePluginSounds.setState({ sounds: sounds.map((sound) => ({ ...sound, named: split(sound.name), about: split(sound.words) })) });
+        if (mine === reads) usePluginSounds.setState({ sounds: sounds.map((sound) => ({ ...sound, named: split(sound.name), about: split(sound.words) })) });
     };
     // A page hosts no plugins.
     if (inWebCore()) return () => {};
     const offs = [session.on('soundsRead', () => void read()), session.on('status', (status) => { if (status === 'live') void read(); })];
     if (session.status === 'live') void read();
     return () => {
-        asked = -1;
+        reads = -1;
+        asked.clear();
         for (const off of offs) off();
         usePluginSounds.setState({ sounds: [] });
     };
@@ -94,7 +92,7 @@ export function soundsSaid(said: string, { most, whole: only, titleOf, worth = (
                 fits = 0;
                 break;
             }
-            whole &&= here !== 1 && here !== 2;
+            whole &&= here ? here > 2 : of.some(is);
             fits += here;
         }
         if (fits && (whole || !only)) found.push({ sound, whole, fits: fits + worth(sound) - sound.name.length / 1000 });
@@ -102,92 +100,41 @@ export function soundsSaid(said: string, { most, whole: only, titleOf, worth = (
     return found.sort((a, b) => b.fits - a.fits).slice(0, most).map(({ sound, whole }) => ({ sound, whole }));
 }
 
-/** How long a plugin may take to load a sound, in milliseconds: a large one still opens. */
-const PATIENCE = 20_000;
-/** What it holds then is said within this time of its last change, unless that is nothing new. */
-const SETTLES = 4000;
+/** A sound that a node's plugin was told to load. */
+export interface AskedSound {
+    sound: Pick<PluginSound, 'name' | 'file' | 'key'>;
+    /** Its node was put there for it: it is part of what added that. */
+    adds: boolean;
+}
 
-/** The nodes that load a sound, each with what ends the wait. */
-const loading = new Map<string, () => void>();
+/** Those that plugins have not taken yet, by node, in the order they were asked for. */
+const asked = new Map<string, AskedSound[]>();
 
-/** Load a sound into a node, and keep Ctrl+Z whole: with `label` it is a step of its own, else part of what added the node. */
-async function load({ session, changedByPlugin, rename }: CoreGraphBinding, node: string, { name, file, key }: PluginSound, label?: string): Promise<void> {
-    loading.get(node)?.();
-    const was = new Map(session.patch.nodes.get(node)?.sets);
-    /** What takes back each input that changed. */
-    const undo = new Map<string, string>();
-    let end = () => {};
-    /** Resolves to whether the plugin took it. */
-    let took = (_yes: boolean) => {};
-    const taken = new Promise<boolean>((resolve) => { took = resolve; });
-    const settled = new Promise<void>((done) => {
-        let wait = setTimeout(() => end(), PATIENCE);
-        let sounded = false;
-        const still = () => {
-            if (!sounded) return;
-            clearTimeout(wait);
-            wait = setTimeout(done, SETTLES);
-        };
-        const offs = [
-            session.on('sounded', (which) => {
-                if (which !== node) return;
-                sounded = true;
-                took(true);
-                still();
-            }),
-            session.on('op', (op, line, own) => {
-                if (own || (op.op !== 'set' && op.op !== 'unset') || !op.ref.startsWith(`${node}.`)) return;
-                const port = op.ref.slice(node.length + 1);
-                const before = was.get(port);
-                const back = before === undefined ? `unset ${op.ref}` : `set ${op.ref} ${before}`;
-                // What it held before is named first where nothing was, so that it can come back: no change of the sound's.
-                const first = port === 'state' && before === undefined;
-                if (label && !first) undo.set(op.ref, back);
-                else {
-                    changedByPlugin([line], [back]);
-                    if (op.op === 'set') was.set(port, op.value);
-                }
-                if (label && !first && port === 'state') done();
-                else still();
-            }),
-        ];
-        end = () => {
-            clearTimeout(wait);
-            for (const off of offs) off();
-            took(false);
-            done();
-        };
-    });
-    loading.set(node, end);
-    if (!(await session.loadSound(node, file, key)).ok) end();
-    // The card says what it plays, unless the person has a name for it.
-    const card = useGraphStore.getState().nodes.get(node);
-    const own = card?.named && !usePluginSounds.getState().sounds.some((sound) => sound.name === card.name);
-    // So does the track that is called like the card.
-    const track = card && label ? playerOf(card) : undefined;
-    const named = (await taken) && !own ? await rename(node, name, false) : undefined;
-    if (named?.ok && !label) changedByPlugin(named.lines, named.undo);
-    await settled;
-    end();
-    if (loading.get(node) === end) loading.delete(node);
-    const now = session.patch.nodes.get(node)?.sets;
-    if (!label || !now || !(undo.size || named?.ok)) return;
-    const lines = [...undo.keys()].map((ref) => {
-        const value = now.get(ref.slice(node.length + 1));
-        return value === undefined ? `unset ${ref}` : `set ${ref} ${value}`;
-    });
-    const history = useHistoryStore.getState();
-    history.begin(label, 'graph');
-    changedByPlugin([...lines, ...(named?.ok ? named.lines : [])], [...undo.values(), ...(named?.ok ? named.undo : [])], label);
-    if (named?.ok && track) useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: track.id, name });
-    history.commit();
+/** A node's plugin took a sound (`sounded`): the one that was asked for here, if it was. */
+export function takeAsked(node: string, file: string, key: string): AskedSound | undefined {
+    const waiting = asked.get(node) ?? [];
+    const at = waiting.findIndex(({ sound }) => sound.file === file && sound.key === key);
+    if (at < 0) return undefined;
+    // They are answered in turn: those before it could not be loaded, or gave way to it.
+    asked.set(node, waiting.slice(at + 1));
+    return waiting[at];
+}
+
+/** Have a node's plugin load a sound. What takes it back, and its name on the card, come once it has it (`pluginEdits.ts`). */
+async function load({ session }: CoreGraphBinding, node: string, sound: PluginSound, adds: boolean): Promise<void> {
+    const one: AskedSound = { sound, adds };
+    asked.set(node, [...(asked.get(node) ?? []), one]);
+    const answer = await session.loadSound(node, sound.file, sound.key);
+    if (answer.ok) return;
+    asked.set(node, (asked.get(node) ?? []).filter((other) => other !== one));
+    if (!answer.gone) toast.error(answer.reasons.join('; ') || `${sound.name} was not loaded`, { id: `core-sound:${node}` });
 }
 
 /** Play a sound: in the card of its plugin that was pointed at, else in a new one. */
 export async function playSound(binding: CoreGraphBinding, sound: PluginSound, ctx?: ActionCtx): Promise<void> {
     const { session } = binding;
     const card = ctx?.node?.id;
-    if (card !== undefined && session.patch.nodes.get(card)?.kind === sound.kind) return load(binding, card, sound, sound.name);
+    if (card !== undefined && session.patch.nodes.get(card)?.kind === sound.kind) return load(binding, card, sound, false);
     const node = await binding.addWanted(sound.kind, ctx);
-    if (node) await load(binding, node, sound);
+    if (node) await load(binding, node, sound, true);
 }
