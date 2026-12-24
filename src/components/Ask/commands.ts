@@ -46,8 +46,8 @@ function names(query: string, title: string): 0 | 1 | 2 {
     const said = plain(query);
     if (!said) return 0;
     const name = bare(title);
-    // The name of an add-on does not name taking it out: only the words that say so do.
-    if (/^take out\s/i.test(title) && !plain(title).startsWith(said)) return 0;
+    // Taking an add-on out is named by "take out" and its name: not by that name alone, nor by "take".
+    if (/^take out\s/i.test(title) && !(said.startsWith('take out ') && plain(title).startsWith(said))) return 0;
     if (name === said || plain(title) === said) return 2;
     return plain(title).startsWith(said) || name.split(' ').some((word) => word.startsWith(said)) || name.startsWith(said) ? 1 : 0;
 }

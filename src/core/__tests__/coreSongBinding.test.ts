@@ -551,6 +551,29 @@ describe('the arrangement following a core session', () => {
         expect(session.edits.flat()).toContain('node transport ctl.transport autoplay=0 bpm=95 per_bar=4 unit=4');
     });
 
+    it.each([
+        ['while it stops', () => useArrangementStore.getState().stop()],
+        ['while it plays', () => {}],
+    ])('stands still, and blames nobody, when the transport goes with the last track %s', async (_when, first) => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().play();
+        session.emit('transport', 'clock', 'clock playing position=1 bar=1 beat=2 bpm=120 meter=4/4 loop=off count=0 map=none frame=0');
+        await flush();
+        expect(useArrangementStore.getState().transportPending).toBeNull();
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        first();
+        const gone = parseOp('del clock')!;
+        applyOp(session.patch, gone);
+        session.emit('op', gone, 'del clock', false);
+        expect(useArrangementStore.getState()).toMatchObject({ isPlaying: false, transportPending: null, playheadTick: 0 });
+        vi.advanceTimersByTime(2000);
+        expect(useArrangementStore.getState().transportError).toBeNull();
+    });
+
     it('does not play when stopped before the seek of a play is answered', async () => {
         const session = new HeldSession();
         attach(session);

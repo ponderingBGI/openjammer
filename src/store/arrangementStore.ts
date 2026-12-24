@@ -109,14 +109,15 @@ function transportTimeoutMessage(kind: TransportCommandKind): string {
 function armPendingTransportTimeout(generation: number, kind: TransportCommandKind): void {
     clearPendingTransportTimer();
     pendingTransportTimer = setTimeout(() => {
-        if (generation !== transportGeneration) return;
+        pendingTransportTimer = null;
+        // Settled without the engine: there is nobody left to answer.
+        if (generation !== transportGeneration || useArrangementStore.getState().transportPending === null) return;
         useArrangementStore.setState({
             transportPending: null,
             pendingSeekSample: null,
             transportAwaitedCommand: kind,
             transportError: transportTimeoutMessage(kind),
         });
-        pendingTransportTimer = null;
     }, 1500);
 }
 
