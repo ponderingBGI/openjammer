@@ -107,11 +107,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
      */
     const connections = useGraphStore((state) => state.connections);
     const played = useInk(useShallow(playedOn));
-    const names = useGraphStore(useShallow((state) => [...state.nodes.values()].map((node) => node.name)));
-    const first = useMemo(() => {
-        void names;
-        return firstLane(played, { nodes: useGraphStore.getState().nodes, connections });
-    }, [connections, played, names]);
+    const first = useMemo(() => firstLane(played, { nodes: useGraphStore.getState().nodes, connections }), [connections, played]);
     const blank = useMemo(() => emptySong(first?.name, first?.instrument), [first]);
     const arrangement = song ?? blank;
     const more = waitingLanes(arrangement.tracks, played);

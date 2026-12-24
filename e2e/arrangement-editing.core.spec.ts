@@ -139,13 +139,14 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
         await page.mouse.down();
         await page.mouse.move(right - 160, lane.y + 14, { steps: 6 });
         await page.mouse.up();
-        const [edge, scrolled] = await page.evaluate(() => {
-            const [range, scroll] = [document.querySelector('.arrangement-range-selection')!, document.querySelector('.arrangement-scroll')!];
-            return [range.getBoundingClientRect().left, scroll.getBoundingClientRect().left];
+        // Both in one look: the paper may still move a little after the hand has let go.
+        const edges = () => page.evaluate(() => {
+            const left = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().left;
+            return { range: left('.arrangement-range-selection'), line: left('.arrangement-playhead'), field: left('.arrangement-scroll') };
         });
-        const line = () => page.locator('.arrangement-playhead').evaluate((element) => element.getBoundingClientRect().left);
-        await expect.poll(async () => Math.abs((await line()) - edge!)).toBeLessThan(2);
-        expect(edge).toBeGreaterThan(scrolled!);
+        await expect.poll(async () => { const { line, range } = await edges(); return Math.abs(line - range); }).toBeLessThan(2);
+        const { range, field: from } = await edges();
+        expect(range).toBeGreaterThan(from);
     });
 
     test('copy clip and paste twice advances by the clipboard extent', async ({ page }) => {
