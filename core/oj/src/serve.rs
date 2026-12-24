@@ -659,6 +659,15 @@ enum Said {
     /// and the hash of the bytes the output held when it was asked, or why
     /// not.
     Hashed(u64, u64, Result<[u8; 32], Vec<String>>),
+    /// What came of the bytes a client sent: for which client, which fetch,
+    /// their hash, and the bytes when an input named them, or why they were
+    /// let go.
+    Kept(
+        u64,
+        u64,
+        [u8; 32],
+        Result<Option<oj_core::Blob>, Vec<String>>,
+    ),
     /// What came of a sound a client asked to keep: its node, its number,
     /// and its hash and how many seconds it lasts.
     Taken(String, usize, Result<([u8; 32], f64), String>),
@@ -861,6 +870,9 @@ enum Wait {
     /// answered once the outputs were listed (see [`Service::route`]).
     Route(u64),
     Fetch(u64),
+    /// The last piece of a large blob, answered once the bytes are checked
+    /// and written down. They are, whether or not anyone waits for it.
+    Keep(u64),
     /// A press (`make <node>`), answered once the node ran with the inputs
     /// it was pressed for.
     Make(u64),
@@ -924,6 +936,17 @@ enum Asked {
     Sound,
     /// The hash of the bytes an output held (`hash <node.port>`): which.
     Hash(String),
+    /// Nothing but whether they were kept: bytes a client sent ([`Service::take_piece`]).
+    Keep(Sent),
+}
+
+/// Bytes a client sent, to be checked against their hash and kept.
+#[derive(Clone, PartialEq, Eq)]
+struct Sent {
+    /// The folder they are kept in.
+    own: PathBuf,
+    /// Whether an input named them as they came, and is to be given them.
+    named: bool,
 }
 
 /// The bytes of the outputs that `hash` asks not answered yet hold, all
@@ -1018,6 +1041,8 @@ enum Fetched {
     File(PathBuf),
     /// In the history of results in this folder.
     Result(PathBuf),
+    /// Sent by the client, not checked yet.
+    Sent(Vec<u8>),
 }
 
 struct Client {
@@ -5221,7 +5246,7 @@ impl Service {
             let Some(mut done) = found.waiting.pop_front() else {
                 break;
             };
-            if let Wait::Fetch(id) = done.what {
+            if let Wait::Fetch(id) | Wait::Keep(id) = done.what {
                 fetched.push(id);
             }
             let answer = done.answer.take().into_iter().flatten();
@@ -5273,7 +5298,7 @@ impl Service {
                 Wait::Editor(..) => refusal(vec![format!(
                     "whether the editor opened or closed is not said here: {why}"
                 )]),
-                Wait::Live(_) | Wait::Addon(_) | Wait::Workflow(_) => vec![
+                Wait::Live(_) | Wait::Addon(_) | Wait::Workflow(_) | Wait::Keep(_) => vec![
                     format!("why whether it was written down is not said here: {why}"),
                     "refused".to_string(),
                 ],
@@ -5301,9 +5326,11 @@ impl Service {
                 .spawn(move || {
                     crate::background::give_way();
                     for fetch in from {
+                        let (client, id, hash) = (fetch.client, fetch.id, fetch.hash);
                         let said = match fetch.asked {
-                            Asked::Hash(_) => Said::Hashed(fetch.client, fetch.id, hashed(&fetch)),
-                            _ => Said::Fetched(fetch.client, fetch.id, fetched(&fetch)),
+                            Asked::Hash(_) => Said::Hashed(client, id, hashed(&fetch)),
+                            Asked::Keep(_) => Said::Kept(client, id, hash, keep_sent(fetch)),
+                            _ => Said::Fetched(client, id, fetched(&fetch)),
                         };
                         if back.send(said).is_err() {
                             return;
@@ -5319,7 +5346,8 @@ impl Service {
                     let why = vec![format!("the bytes could not be read: {e}")];
                     self.fetch_queue.done(fetch.id);
                     let id = fetch.id;
-                    self.answer_wait(fetch.client, |w| *w == Wait::Fetch(id), refusal(why));
+                    let waits = |w: &Wait| *w == Wait::Fetch(id) || *w == Wait::Keep(id);
+                    self.answer_wait(fetch.client, waits, refusal(why));
                     return;
                 }
             }
@@ -5612,6 +5640,16 @@ impl Service {
                     (Ok(_), None) => refusal(vec!["nobody waits for that hash any more".into()]),
                 };
                 if !self.answer_wait(client, |w| *w == Wait::Fetch(id), lines) {
+                    self.fetch_queue.done(id);
+                    self.give_fetches();
+                }
+            }
+            Said::Kept(client, id, hash, made) => {
+                let lines = match made {
+                    Ok(blob) => self.kept(client, hash, blob),
+                    Err(reasons) => refusal(reasons),
+                };
+                if !self.answer_wait(client, |w| *w == Wait::Keep(id), lines) {
                     self.fetch_queue.done(id);
                     self.give_fetches();
                 }
@@ -6206,6 +6244,7 @@ impl Service {
             )]);
         }
         let id = self.fetches + 1;
+        let kept = matches!(asked, Asked::Keep(_));
         // A hash holds the bytes the output has now until it is made.
         if let (Asked::Hash(port), Fetched::Read(blob)) = (&asked, &bytes) {
             if !self.fetch_queue.hash(id, port, blob.clone()) {
@@ -6219,8 +6258,13 @@ impl Service {
         let wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
         if let Some(found) = self.clients.get_mut(&client) {
             found.waiting.push_back(Waiting {
-                what: Wait::Fetch(id),
-                wanted: Some(wanted.clone()),
+                what: if kept {
+                    Wait::Keep(id)
+                } else {
+                    Wait::Fetch(id)
+                },
+                // Bytes that came are kept, also when their client has left.
+                wanted: (!kept).then(|| wanted.clone()),
                 since: Instant::now(),
                 answer: None,
                 held: Vec::new(),
@@ -6243,7 +6287,12 @@ impl Service {
     /// Take one piece of the bytes of a blob the patch names and lacks. The
     /// pieces come in order; once all are here they are checked against the
     /// hash, kept beside the patch and given to the inputs that name them.
-    fn take_piece(&mut self, client: u64, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+    /// The answer to the last piece of a large blob comes later: None.
+    fn take_piece(
+        &mut self,
+        client: u64,
+        words: &[&str],
+    ) -> Result<Option<Vec<String>>, Vec<String>> {
         use oj_core::abi::MAX_BLOB;
         let (hex, size, offset, text) = match words {
             [hex, size, offset] => (*hex, *size, *offset, ""),
@@ -6282,27 +6331,41 @@ impl Service {
         let bytes = self.arriving.entry((client, hash)).or_default();
         bytes.extend_from_slice(&piece);
         if bytes.len() < size {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
         let bytes = self.arriving.remove(&(client, hash)).unwrap_or_default();
-        if crate::hash::of(&bytes) != hash {
-            self.keeping.remove(&(client, hash));
-            return Err(vec![format!(
-                "blob {hex}: the bytes that came are not the ones its hash names, so they are let go"
-            )]);
-        }
-        if !self.lacking.contains_key(&hash) {
-            // Kept for the library: written beside the patch, not held in
-            // memory, since no input reads it.
-            self.keeping.remove(&(client, hash));
-            crate::blobs::put_in(&self.store.own, &bytes).map_err(|e| vec![e])?;
-            self.tell_all(&format!("kept {hex}"));
-            return Ok(Vec::new());
-        }
         self.keeping.remove(&(client, hash));
-        self.store.put(&bytes).map_err(|e| vec![e])?;
+        let sent = Sent {
+            own: self.store.own.clone(),
+            named: self.lacking.contains_key(&hash),
+        };
+        // A song takes half a second to check and to write down: done beside
+        // the engine, so that nothing anyone else asks waits for it.
+        if size as u64 > READ_IN_PLACE {
+            let bytes = Fetched::Sent(bytes);
+            self.wait_for_bytes(client, hex, hash, bytes, size, Asked::Keep(sent))?;
+            return Ok(None);
+        }
+        let blob = sent.keep(hash, bytes)?;
+        let mut lines = self.kept(client, hash, blob);
+        lines.pop();
+        Ok(Some(lines))
+    }
+
+    /// Bytes a client sent are beside the patch: they are given to the
+    /// inputs that name them, or are one more in the library, which everyone
+    /// else is told here and `client` with the answer returned.
+    fn kept(&mut self, client: u64, hash: [u8; 32], blob: Option<oj_core::Blob>) -> Vec<String> {
+        if !self.lacking.contains_key(&hash) {
+            let line = format!("kept {}", crate::hash::hex(&hash));
+            self.tell_all_but(Some(client), &Message::one(line.clone()));
+            return vec![line, "ok".to_string()];
+        }
+        if let Some(blob) = blob {
+            self.store.remember(hash, blob);
+        }
         self.restock();
-        Ok(Vec::new())
+        vec!["ok".to_string()]
     }
 
     /// Take over the patch file as something else wrote it.
@@ -7377,7 +7440,12 @@ impl Service {
                 "expected: workflow add <hash> [<name>], a ComfyUI workflow kept beside the patch"
                     .to_string(),
             ]),
-            ["blob", rest @ ..] => self.take_piece(client, rest),
+            // The last piece of a large one is answered once it is kept.
+            ["blob", rest @ ..] => match self.take_piece(client, rest) {
+                Ok(Some(lines)) => Ok(lines),
+                Ok(None) => return,
+                Err(why) => Err(why),
+            },
             ["sync"] => self.start_sync_in_turn().map(|()| {
                 // A layout that cannot be read does not keep the patch from
                 // being synced: its problems are said, and it is left out.
@@ -9407,6 +9475,7 @@ fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
                 .to_vec();
             &read
         }
+        Fetched::Sent(bytes) => bytes,
     };
     if blob.is_empty() {
         return Ok(vec![format!("blob {hex} 0 0")]);
@@ -9418,6 +9487,29 @@ fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
         format!("blob {hex} {} {offset} {text}", blob.len())
     });
     Ok(lines.collect())
+}
+
+impl Sent {
+    /// Check the bytes against their hash and write them down: what to give
+    /// the inputs that named them.
+    fn keep(&self, hash: [u8; 32], bytes: Vec<u8>) -> Result<Option<oj_core::Blob>, Vec<String>> {
+        if !crate::blobs::put_named(&self.own, &hash, &bytes).map_err(|e| vec![e])? {
+            return Err(vec![format!(
+                "blob {}: the bytes that came are not the ones its hash names, so they are let go",
+                crate::hash::hex(&hash)
+            )]);
+        }
+        // Bytes for the library alone are not held in memory: no input reads them.
+        Ok(self.named.then(|| oj_core::Blob::from(bytes)))
+    }
+}
+
+/// Keep the bytes a client sent, on the fetching thread.
+fn keep_sent(fetch: Fetch) -> Result<Option<oj_core::Blob>, Vec<String>> {
+    match (fetch.asked, fetch.bytes) {
+        (Asked::Keep(sent), Fetched::Sent(bytes)) => sent.keep(fetch.hash, bytes),
+        _ => Err(vec!["only bytes that were sent are kept".to_string()]),
+    }
 }
 
 /// The answer to a `song sound`, made on the fetching thread: the bytes
@@ -9443,7 +9535,9 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
             }
             &read
         }
-        Fetched::Result(_) => return Err(vec!["a result is no sound of the song".to_string()]),
+        Fetched::Result(_) | Fetched::Sent(_) => {
+            return Err(vec![format!("blob {hex} is no sound of the song")])
+        }
     };
     let kept = crate::timeline::kept(fetch.hash, "", bytes)
         .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
