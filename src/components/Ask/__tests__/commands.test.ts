@@ -7,6 +7,7 @@ import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
 import { buildAppCommands, projectCommands } from '../useCommandSources';
 import { useInk } from '../../../song/ink';
+import { arrangementLengthTicks } from '../../../song/time';
 import { sectionCommands, songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
 import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
@@ -145,6 +146,36 @@ describe('the commands that fit', () => {
         expect(told.mock.calls).toEqual([[60], [240]]);
         useArrangementStore.getState().apply({ kind: 'setTempo', tempoBpm: 170 });
         expect(commandNamed('double time', ctx)).toBeUndefined();
+    });
+
+    it('change the tempo along the song, and make it one again', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        const say = (words: string) => commandNamed(words, ctx)!.run(ctx);
+        const store = () => useArrangementStore.getState();
+        const tempos = () => store().arrangement!.tempos?.map(({ tick, bpm, glide }) => [tick / 3840 + 1, bpm, ...(glide ? ['glides'] : [])]);
+        store().setArrangement({ ...structuredClone(SONG), tempoBpm: 120 });
+        const end = Math.ceil(arrangementLengthTicks(store().arrangement!) / 3840) + 1;
+        expect(commandNamed('steady tempo', ctx)).toBeUndefined();
+        say('slow down at the end');
+        const slow = [...(end > 3 ? [[1, 120]] : []), [Math.max(1, end - 2), 120, 'glides'], [end, 84]];
+        expect(tempos()).toEqual(slow);
+        // Said once more, it gets no slower.
+        say('ritardando');
+        expect(tempos()).toEqual(slow);
+        say('one tempo');
+        expect(tempos()).toBeUndefined();
+        store().undo();
+        expect(tempos()).toEqual(slow);
+        say('steady tempo');
+        // From where the song stands, and from a bar.
+        store().seek(9 * 3840 + 500);
+        say('90 bpm from here');
+        expect(tempos()).toEqual([[1, 120], [10, 90]]);
+        say('Tempo 100 from bar 5.');
+        expect(tempos()).toEqual([[1, 120], [5, 100], [10, 90]]);
+        expect(commandNamed('tempo 900 from bar 5', ctx)).toBeUndefined();
+        expect(commandNamed('drums from here', ctx)).toBeUndefined();
     });
 
     it('loop when it is said, and only the word for it ends the loop', () => {

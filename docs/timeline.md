@@ -101,7 +101,7 @@ seen from its first bar to its last. Each part becomes a track of its own, calle
 it, with an instrument of that name made for it on the canvas: the recorded instrument nearest to the one the file asks
 for (`src/core/recorded.ts`), by the octaves that bring its notes where that has a sound, a synth
 for a lead or a pad, and the drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
-that instrument. The file's tempo and meter are taken by a song that has no clips yet; any other
+that instrument. The file's tempo, with every change of it, and its first meter are taken by a song that has no clips yet; any other
 song keeps its own. All of it is one step of undo, and the instruments made for it go and come
 back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
 in `src/core/coreSong.ts`). Each part is as loud beside the others, and as far to a side, as the file
@@ -114,10 +114,10 @@ save, is let go like a MIDI file: on the canvas or on the timeline. Its tracks c
 are in, with their names, colours, levels and pan, the lines that move those, their clips with loops,
 fades and levels, their notes, their sounds and the marks. A track of notes is played by the instrument
 its name says (`playsOld` in `src/core/recorded.ts`), and by a piano when it says none. In a song with no
-clip yet it begins at the first bar, at its own tempo and meter; in any other it goes where it was let go,
+clip yet it begins at the first bar, at its own tempo, with every change of it, and its own meter; in any other it goes where it was let go,
 the notes on that song's beat and the sounds at their own speed. All of it is one step of undo.
 What stays behind is said on the timeline: a sound that was stretched there plays at its own speed,
-a tempo that changes keeps its first value, and a sound that is not in the file is missing. Plugins,
+and a sound that is not in the file is missing. Plugins,
 sends, the clip launcher and tracks with nothing on them are left out. Pro Tools and Ableton Live
 do not write this format: bring their songs as one sound file per track and a MIDI file.
 
@@ -390,6 +390,27 @@ assistant uses too:
   began there begins at the fold.
 - What plays goes on in its place of the music (`goneTo`, the transport's `along`), and so does a
   playhead that stands. Undo leaves the song exactly as it was.
+
+## A song that changes its tempo
+
+The song keeps a list of tempos (`tempos` in `src/song/types.ts`), each held up to the next or, with
+`glide`, on its way there. A song of one tempo has no list, and is what it was before there was one.
+`src/song/tempoMap.ts` is the one place that turns beats into time by it, as the engine does. In the
+patch the list is the `map` of the song's transport, so it is saved, undone and shared like the tempo
+(`src/core/coreSong.ts`); a map somebody wrote by hand that says more than a song keeps is left alone.
+
+**One says it**: "slow down at the end" (the last two bars, to seven tenths), "90 bpm from here",
+"tempo 100 from bar 5", "one tempo all through" (`src/song/tempoChanges.ts`). The pill shows the tempo
+at the playhead, and one set there makes the whole song as much faster or slower. Room made in the
+song, or taken out, takes the tempos along.
+
+**One sees it** as a thin line behind the bar numbers (`TempoLine.tsx`), high where the song is fast. Its
+points come up with the hand on the ruler and are pulled up, down and along. One pulled level with
+those beside it is gone, and with the last of them so is the line. Where a tempo played by hand has
+hundreds of them, those there is room for show.
+
+The song's sounds keep their speed; its notes, automation and loop follow the beat. While other
+programs or a machine lead, theirs is the tempo, and the song's comes back after them.
 
 ## A loop played like a show
 

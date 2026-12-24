@@ -32,7 +32,7 @@ export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'tempo
 }
 
 /** Convert a tick to seconds at the arrangement's tempo. */
-export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>, tick: number): number {
+export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm' | 'tempos'>, tick: number): number {
     return mapTickToSeconds(buildTempoMap(arr), tick);
 }
 

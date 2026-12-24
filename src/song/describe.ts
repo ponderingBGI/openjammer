@@ -90,6 +90,7 @@ export function describeArrangement(arr: Arrangement): string {
     const bars = Math.round(arrangementLengthTicks(arr) / tb.ticksPerBar);
     const lines: string[] = [];
     lines.push(`"${arr.name}" — ${arr.tempoBpm} BPM, ${bpb}/${unit}, ${bars} bars (ppq ${tb.ppq}, ticksPerBar ${tb.ticksPerBar})`);
+    for (const { tick, bpm, glide } of arr.tempos?.slice(1) ?? []) lines.push(`  ${bpm} BPM from ${formatBarBeat(tb, tick)}${glide ? ', gliding to the next' : ''}`);
 
     const sections = (arr.locations ?? []).filter((location) => location.kind === 'section');
     if (sections.length > 0) {

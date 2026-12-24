@@ -54,9 +54,12 @@ outside reads what is chosen now at the end of `look patch`.
 ```
 track beat -> drums
 notes beat 1 x4 kick:1 snare kick snare
-tempo 96
+tempo 1=96 31=96 33=70
 loop 1 4
 ```
+
+`tempo 96` alone is one tempo for the whole song; places after it change it on the way, as above for
+one that slows down over its last two bars.
 
 A track plays the `notes` input of the instrument it names. The nodes the
 timeline works with (the track itself, its pan and level, the transport) are

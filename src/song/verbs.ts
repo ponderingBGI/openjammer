@@ -10,6 +10,7 @@ import type {
     ClipEnvelopePoint,
     ClipFade,
     Location,
+    SongTempo,
     Source,
 } from './types';
 import { descriptorForLane, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from './automation';
@@ -17,6 +18,7 @@ import type { SpecConn, SpecNode } from './spec';
 import { groupsOf } from './groups';
 import { partOf } from './rounds';
 import { markShift, shiftTime, type Shift } from './shiftTime';
+import { tidyTempos } from './tempoMap';
 
 export interface NotePatch {
     tick?: number;
@@ -77,6 +79,7 @@ export type Verb =
     | { kind: 'stretchClip'; clipId: string; timeRatio: number; pitchRatio: number; anchor: 'start' | 'end'; newSource: Source; newClip: ArrangementClip }
     | { kind: 'bounceClips'; trackId: string; fromTick: number; toTick: number; newSource: Source; newClip: ArrangementClip }
     | { kind: 'setTempo'; tempoBpm: number }
+    | { kind: 'setTempos'; tempos: SongTempo[] }
     | { kind: 'setTimeSignature'; timeSignature: [number, number] }
     | { kind: 'setKey'; key?: string }
     | { kind: 'addAutomationLane'; trackId: string; index: number; lane: AutomationLane }
@@ -573,6 +576,7 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             const next = shiftTime(arr, verb.atTick, by, new Set(verb.trackIds), verb.moveLocations);
             const inverse = restoreTracksInverse(arr, next, verb.trackIds);
             inverse.verbs.push(...restoreLinesInverse(arr, next), ...restoreLocationsInverse(arr, next));
+            if (arr.tempos && next.tempos !== arr.tempos) inverse.verbs.push({ kind: 'setTempos', tempos: arr.tempos });
             return { next, inverse: { ...inverse, shift: { at: verb.atTick, by: -by } } };
         }
         case 'stretchClip': {
@@ -593,7 +597,14 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             return { next, inverse: { kind: 'compound', verbs: [{ kind: 'removeClip', clipId: verb.newClip.id! }, { kind: 'removeSource', sourceId: verb.newSource.id }, ...originals.map((clip) => ({ kind: 'addClip', trackId: verb.trackId, clip } as Verb))] } };
         }
         case 'setTempo':
+            // A song that changes its tempo is faster or slower as a whole, and changes where it did.
+            if (arr.tempos) return applyVerb(arr, { kind: 'setTempos', tempos: arr.tempos.map((point) => ({ ...point, bpm: point.bpm * verb.tempoBpm / arr.tempoBpm })) });
             return { next: { ...arr, tempoBpm: verb.tempoBpm }, inverse: { kind: 'setTempo', tempoBpm: arr.tempoBpm } };
+        case 'setTempos': {
+            const tempos = tidyTempos(verb.tempos);
+            const tempoBpm = tempos?.[0]!.bpm ?? verb.tempos[0]?.bpm ?? arr.tempoBpm;
+            return { next: { ...withOptional(arr, 'tempos', tempos), tempoBpm }, inverse: { kind: 'setTempos', tempos: arr.tempos ?? [{ tick: 0, bpm: arr.tempoBpm }] } };
+        }
         case 'setKey':
             return { next: withOptional(arr, 'key', verb.key), inverse: { kind: 'setKey', key: arr.key } };
         case 'setTimeSignature': {
