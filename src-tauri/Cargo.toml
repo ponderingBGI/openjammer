@@ -58,12 +58,14 @@ jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_
 keyring = "4.2.0"
 tokio = { version = "1.52.3", features = ["io-util", "net", "macros", "rt", "sync", "time"] }
 uuid = { version = "1.23.3", features = ["v4"] }
-# What a fetched plugin comes in (`core_engine::fetch_plugin`): a zip, a
-# `.tar.gz` or a `.tar.xz`. The first three are in the tree through the updater.
+# What a fetched plugin comes in (`core_engine::fetch_plugin`): a zip, a tar
+# packed one of three ways, or a Debian package, which is such a tar in an `ar`.
+# The first three are in the tree through the updater.
 flate2 = "1.1.11"
 tar = { version = "0.4.47", default-features = false }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz"] }
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # Signs what the stand-in for OpenAI says in `chatgpt`'s tests.

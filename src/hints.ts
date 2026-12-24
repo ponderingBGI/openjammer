@@ -22,7 +22,7 @@ export const HINTS = {
     settings: { hint: 'Settings', explain: 'Audio devices, MIDI, keys, plugins and updates.' },
     project: { hint: 'Project', explain: 'The project this patch is saved in.' },
     set: { hint: 'Set', explain: 'The songs you play one after another. Drag them into order.' },
-    setNext: { hint: 'Next song', keys: 'PageDown', explain: 'Starts on the next line of eight bars while something plays, else at once. What you hold rings on. Press again to call it off.' },
+    setNext: { hint: 'Next song', keys: 'PageDown', explain: 'Starts where this part of the song or its next eight bars end, or at once while nothing plays. What you hold rings on. Press again to call it off.' },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 
     // ── The dock below the canvas ───────────────────────────────────────────
