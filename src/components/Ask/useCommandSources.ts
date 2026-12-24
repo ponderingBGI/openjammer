@@ -162,7 +162,10 @@ export function buildAppCommands(): Array<Command | Action> {
       id: "app.help.toggle",
       title: "Help",
       group: "App",
+      aka: ["what can i do", "what can i say", "how does this work"],
       keywords: ["help", "shortcuts", "keys", "guide"],
+      targets: ["global"],
+      surfaces: ["palette"],
       run: () =>
         window.dispatchEvent(new CustomEvent("openjammer:toggle-help")),
     },

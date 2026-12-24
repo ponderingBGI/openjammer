@@ -92,10 +92,31 @@ function placeFor(said: string, { goodFor = {} }: Action): number | undefined {
 /** "mute the drums", "delete this", "quantize selected notes": the words that only point. */
 const POINTING = new Set(['the', 'my', 'this', 'that', 'these', 'those', 'it', 'selected', 'chosen', 'please']);
 
-/** The words as they are and, where they say nothing so, without those that only point. */
+/** What helps against what is too much of. */
+const AGAINST: Readonly<Record<string, string>> = {
+    loud: 'quieter', quiet: 'louder', soft: 'louder', fast: 'slower', slow: 'faster', bright: 'darker', sharp: 'darker', harsh: 'darker',
+    dark: 'brighter', dull: 'brighter', muddy: 'brighter', dry: 'wetter', wet: 'drier', long: 'shorter', short: 'longer',
+};
+const TOO = new RegExp(`^(?:(?:it's|that's|is|are|sounds?|(.+?)(?:'s| is| are| sounds?)?) )?(?:(?:a bit|a little|way|much|far|still) )*too (${Object.keys(AGAINST).join('|')})$`);
+const TOO_MUCH = /^(?:(?:there is|there's|it has) )?(?:(?:way|far) )?(too much|too little|not enough) (.+)$/;
+const NEEDS = /^(.+?) needs? (more|less) (.+)$/;
+const WANTED = /^(?:(?:can|could|would|you|i|we|i'd|have|get|give|add|me|us|want|need|needs|like|to|let's) )+((?:(?:a bit|a little|a lot) )?(?:more|less) .+)$/;
+
+/** A complaint as the wish it is: "the drums are too loud" is "drums quieter", "not enough reverb" is "more reverb". */
+function wishOf(short: string): string | undefined {
+    const said = short.toLowerCase();
+    const [, what, how] = TOO.exec(said) ?? [];
+    if (how) return [what, AGAINST[how]].filter(Boolean).join(' ');
+    const [, much, of] = TOO_MUCH.exec(said) ?? [];
+    if (much) return `${much === 'too much' ? 'less' : 'more'} ${of}`;
+    const [, card, way, dial] = NEEDS.exec(said) ?? [];
+    return WANTED.exec(said)?.[1] ?? (card && `${way} ${dial} on ${card}`);
+}
+
+/** The words as they are and, where they say nothing so, without those that only point, and as the wish they come to. */
 function waysToSay(query: string): string[] {
-    const short = query.replaceAll(',', ' ').trim().split(/\s+/).filter((word) => !POINTING.has(word.toLowerCase())).join(' ');
-    return short && short !== query.trim() ? [query, short] : [query];
+    const short = query.replaceAll(',', ' ').replace(/[.!?…\s]+$/u, '').trim().split(/\s+/).filter((word) => !POINTING.has(word.toLowerCase())).join(' ');
+    return [...new Set([query, short || query, wishOf(short) ?? query])];
 }
 
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
@@ -111,11 +132,15 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
 }
 
 function namedCommands(query: string, ctx: ActionCtx): Fitting[] {
-    const [asSaid, short] = waysToSay(query);
+    const [asSaid, ...others] = waysToSay(query);
     const found = commandsFor(asSaid!, ctx);
     if (found.length) return found;
     // Of a sentence only the whole name means it: "fix it" is an ask, not the first thing that begins with "fix".
-    return short ? commandsFor(short, ctx).map((one) => ({ ...one, named: one.named && whole(short, one.action) })) : [];
+    for (const words of others) {
+        const fits = commandsFor(words, ctx).map((one) => ({ ...one, named: one.named && whole(words, one.action) }));
+        if (fits.length) return fits;
+    }
+    return [];
 }
 
 /** From how many letters on a slip is seen: shorter words are often another word. */

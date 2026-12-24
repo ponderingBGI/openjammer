@@ -25,6 +25,13 @@
     font-size: var(--text-sm);
 }
 
+/* Buttons of the footer, which are drawn with it (`AutoParamPanel.css`). */
+.core-plugin-face__turns { display: flex; }
+.core-plugin-face__turn { display: grid; place-items: center; padding: 0; }
+.core-plugin-face__turn svg { width: 16px; height: 16px; }
+.core-plugin-face__turn--back svg { rotate: 180deg; }
+.core-plugin-face__turn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
 .core-plugin-face__stopped .oj-callout__body,
 .core-plugin-face__stopped > div:last-child {
     display: flex;

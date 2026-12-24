@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreSession, PluginSound } from '../CoreSession';
-import { attachPluginSounds, soundsSaid, usePluginSounds } from '../pluginSounds';
+import { attachPluginSounds, soundAfter, soundsSaid, usePluginSounds } from '../pluginSounds';
 
 const sound = (kind: string, name: string, words: string): PluginSound => ({ kind, name, words, file: name, key: '' });
 const SOUNDS = [
@@ -45,6 +45,20 @@ describe('sounds said by what they are', () => {
         expect(said('surge pad', true)).toEqual(['Warm Pad', 'Warmbo', 'Warm Silicon Gel']);
         expect(said('surge')).toEqual(['Planet Surge']);
         expect(said('pa')).toEqual([]);
+    });
+
+    it('goes from one to the next in the plugin that has it, and round', async () => {
+        await here();
+        const after = (name: string, by: 1 | -1, alike?: boolean) => soundAfter('lead', 'surge', name, by, alike)?.name;
+        expect(after('Warm Pad', 1)).toBe('Warmbo');
+        expect(after('Warm Pad', -1)).toBe('Warm Silicon Gel');
+        expect(after('Deep One', 1)).toBe('Warm Silicon Gel');
+        // A card with a name of its person's begins at the first, or at the last.
+        expect([after('My lead', 1), after('My lead', -1)]).toEqual(['Warm Silicon Gel', 'Deep One']);
+        // Another pad is a pad; the only bass has no other.
+        expect(after('Warmbo', 1, true)).toBe('Warm Silicon Gel');
+        expect(after('Deep One', 1, true)).toBeUndefined();
+        expect(soundAfter('lead', 'gone', 'Warm Pad', 1)).toBeUndefined();
     });
 
     it('has none left once the engine is gone', async () => {
