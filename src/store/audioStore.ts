@@ -48,10 +48,6 @@ interface DeviceInfo {
 // ============================================================================
 
 interface AudioStore {
-    // Audio Context State
-    isAudioContextReady: boolean;
-    setAudioContextReady: (ready: boolean) => void;
-
     // Audio Configuration
     audioConfig: AudioConfig;
     setAudioConfig: (config: Partial<AudioConfig>) => void;
@@ -86,10 +82,6 @@ interface AudioStore {
 }
 
 export const useAudioStore = create<AudioStore>((set) => ({
-    // Audio Context State
-    isAudioContextReady: false,
-    setAudioContextReady: (ready) => set({ isAudioContextReady: ready }),
-
     // Audio Configuration
     audioConfig: {
         sampleRate: 48000,
