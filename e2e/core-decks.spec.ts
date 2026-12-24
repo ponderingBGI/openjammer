@@ -243,6 +243,35 @@ test('undo after the next song brings the one before back where it would be by n
     expect(await silence()).toBeLessThan(0.25);
 });
 
+test('a song called again while it is being put to rest is heard, however late the engine answers', async ({ page }) => {
+    test.setTimeout(120_000);
+    await set(page, { one: 176, two: 180 });
+    // Before a song that nobody hears is stopped, the engine is asked where it is.
+    await page.evaluate(() => {
+        const { session } = (window as unknown as { __ojCore: { session: { watch(ref: string): Promise<unknown> } } }).__ojCore;
+        const watch = session.watch.bind(session);
+        const held = ((window as unknown as { __held: string[] }).__held = [] as string[]);
+        session.watch = async (ref) => {
+            const answer = await watch(ref);
+            if (ref !== 'two.position') return answer;
+            held.push(ref);
+            await new Promise((resolve) => { setTimeout(resolve, 1000); });
+            return answer;
+        };
+    });
+    const asked = () => page.evaluate(() => (window as unknown as { __held: string[] }).__held.length);
+    await bring(page, 'two');
+    await expect.poll(() => said(page, 'decks.coming'), { timeout: 20_000 }).toBe(1);
+    // Called off, it is put to rest.
+    await node(page, 'two').locator('[data-player-press]').click();
+    await expect.poll(() => said(page, 'decks.coming')).toBe(0);
+    await expect.poll(asked).toBeGreaterThan(0);
+    await node(page, 'two').locator('[data-player-press]').click();
+    await expect.poll(() => said(page, 'decks.coming')).toBe(1);
+    await expect.poll(() => said(page, 'decks.front'), { timeout: 20_000 }).toBe(1);
+    expect(await said(page, 'two.playing')).toBe(1);
+});
+
 test('undo and redo as fast as a hand goes leave the right song playing, and none where none played', async ({ page }) => {
     test.setTimeout(150_000);
     await set(page, { one: 176, two: 180, three: 172 });
