@@ -10,6 +10,7 @@ import { songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
+import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
@@ -22,6 +23,7 @@ beforeEach(() => {
     run.mockClear();
     useArrangementStore.setState(useArrangementStore.getInitialState(), true);
     useEditingContextStore.setState(useEditingContextStore.getInitialState(), true);
+    useTrackLaneViewStore.setState(useTrackLaneViewStore.getInitialState(), true);
     add('reverb', 'Add Reverb', { keywords: ['room'] });
     add('recorder', 'Add Recorder');
     add('undo', 'Undo');
@@ -150,20 +152,70 @@ describe('the commands that fit', () => {
         expect(tracks()[1]!.mute).toBeUndefined();
     });
 
+    it('turn a track up or down, and take it away, by its name', () => {
+        const { getState } = useArrangementStore;
+        getState().setArrangement(structuredClone(SONG));
+        registerAll(trackCommands(getState().arrangement!.tracks));
+        const ctx = buildPaletteCtx();
+        // Chosen together or not, the one that is named is meant.
+        useEditingContextStore.getState().setSelection('arrangement', { trackIds: ['bass', 'drums'] });
+        for (const words of ['turn up the drums', 'drums louder', 'louder drums', 'turn down bass']) commandNamed(words, ctx)!.run(ctx);
+        expect(getState().arrangement!.tracks.map(({ gainDb }) => gainDb)).toEqual([-3, 9]);
+        commandNamed('delete track drums', ctx)!.run(ctx);
+        expect(getState().arrangement!.tracks.map(({ name }) => name)).toEqual(['Bass']);
+    });
+
     it('do to the chosen clips or notes what their tools do', () => {
         registerAll(songCommands());
         useArrangementStore.getState().setArrangement(structuredClone(SONG));
         const { setSelection } = useEditingContextStore.getState();
         const line = () => useArrangementStore.getState().arrangement!.sources!.line as { notes: Array<{ tick: number }> };
-        expect(fitting('quantize')).toEqual([]);
+        expect(fitting('quantize')).toEqual([['Quantize', true]]);
         line().notes[1]!.tick = 1930;
         // Both clips play these notes: they are moved once.
         setSelection('arrangement', { clipIds: ['line-1', 'line-2'] });
         expect(fitting('delete')).toEqual([['Remove clip', true]]);
         fittingCommands('quantize', buildPaletteCtx())[0]!.action.run(buildPaletteCtx());
         expect(line().notes.map(({ tick }) => tick)).toEqual([0, 1920, 3840]);
+        // Named with what it is done to, by any of its names.
+        for (const words of ['cut clip', 'delete clip']) expect(commandNamed(words, buildPaletteCtx())).toBeDefined();
+        // Both play the same notes here as well: they go up once.
+        const pitches = () => (line() as unknown as { notes: Array<{ pitch: number }> }).notes.map(({ pitch }) => pitch);
+        const before = pitches();
+        expect(fitting('transpose').map(([title]) => title)).toEqual(['Semitone up', 'Semitone down', 'Octave up', 'Octave down']);
+        commandNamed('octave up', buildPaletteCtx())!.run(buildPaletteCtx());
+        expect(pitches()).toEqual(before.map((pitch) => pitch + 12));
+        // Another key of a kit is another drum: it stays as it is.
+        setSelection('arrangement', { clipIds: ['beat-1'] });
+        expect(fitting('transpose')).toEqual([]);
         setSelection('arrangement', { noteIds: ['c'] });
         expect(fitting('duplicate')).toEqual([['Duplicate notes', true]]);
+        useTrackLaneViewStore.getState().enterClip('bass', 'line-1');
+        commandNamed('down an octave', buildPaletteCtx())!.run(buildPaletteCtx());
+        expect(pitches().filter((pitch, i) => pitch === before[i]!)).toHaveLength(1);
+    });
+
+    it('mean the whole song where nothing is chosen, and the clip one is inside of', () => {
+        registerAll(songCommands());
+        const song = structuredClone(SONG);
+        song.sources!.other = { ...structuredClone(song.sources!.line!), id: 'other' };
+        song.tracks[0]!.clips[1]!.sourceId = 'other';
+        const { getState } = useArrangementStore;
+        getState().setArrangement(song);
+        const firsts = () => ['line', 'other', 'beat'].map((id) => (getState().arrangement!.sources![id] as { notes: Array<{ pitch: number }> }).notes[0]!.pitch);
+        const transpose = (words: string) => commandNamed(words, buildPaletteCtx())!.run(buildPaletteCtx());
+        transpose('semitone up');
+        expect(firsts()).toEqual([49, 49, 36]);
+        useTrackLaneViewStore.getState().enterClip('bass', 'line-1');
+        transpose('octave down');
+        expect(firsts()).toEqual([37, 49, 36]);
+        useTrackLaneViewStore.getState().leaveClip();
+        // A recording has a key of its own and would stay in it.
+        const sung = structuredClone(getState().arrangement!);
+        sung.sources!.voice = { id: 'voice', kind: 'audio', name: 'Voice', assetId: 'a', frames: 960_000, sampleRate: 48_000, channels: 2 };
+        sung.tracks[1]!.clips[0]!.sourceId = 'voice';
+        getState().setArrangement(sung);
+        expect(fitting('transpose')).toEqual([]);
     });
 
     it('are meant with the words that only point at something, too, once the rest is a whole name', () => {
