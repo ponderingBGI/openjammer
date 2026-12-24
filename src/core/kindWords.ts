@@ -22,6 +22,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.mix': 'mixer, blend sounds, sum',
     'audio.pan': 'panning, balance, left, right',
     'audio.crossfade': 'crossfader, dj, fader, blend, transition',
+    'audio.decks': 'dj mixer, dj, crossfader, transition, blend, decks, mix songs, next song',
     'audio.vocoder': 'robot voice, talkbox, talking synth, daft punk',
     'audio.width': 'stereo, wide',
     'audio.delay': 'echo, dub, slapback, tape echo',
