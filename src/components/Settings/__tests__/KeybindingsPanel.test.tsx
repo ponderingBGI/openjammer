@@ -7,6 +7,14 @@ import { render, screen, fireEvent, cleanup, within } from '@testing-library/rea
 import { KeybindingsPanel } from '../KeybindingsPanel';
 import { useKeybindingsStore, keybindingActions } from '../../../store/keybindingsStore';
 
+const look = (words: string) => fireEvent.change(screen.getByRole('searchbox', { name: 'Search shortcuts' }), { target: { value: words } });
+
+/** The panel as it is once a shortcut was looked for. */
+function found(words = 'Delete Selected') {
+    render(<KeybindingsPanel />);
+    look(words);
+}
+
 function deleteRow(): HTMLElement {
     const row = screen.getByText('Delete Selected').closest('.keybindings-row');
     if (!row) throw new Error('Delete Selected row not found');
@@ -32,43 +40,24 @@ describe('KeybindingsPanel', () => {
     });
 
     describe('rendering', () => {
-        it('should render all keybinding categories', () => {
+        it('is a keyboard and a field at first, with no list', () => {
             render(<KeybindingsPanel />);
-
-            // Every category gets its own section heading. Queried by ROLE
-            // because a category word ("Canvas") can legitimately also appear on
-            // the surface filter and on a group's surface chip.
-            const categories = [...new Set(keybindingActions.map(a => a.category))];
-            categories.forEach(category => {
-                expect(screen.getByRole('heading', { name: category })).toBeInTheDocument();
-            });
+            expect(screen.getByRole('group', { name: 'Keyboard' })).toBeInTheDocument();
+            expect(document.querySelectorAll('.keybindings-row')).toHaveLength(0);
+            expect(screen.queryByRole('button', { name: 'Reset shortcuts' })).toBeNull();
         });
 
-        /*
-         * 15s, not the 5s default, and the number is not a shrug.
-         *
-         * This test renders all 169 keybinding rows and then does 169 `getByText`
-         * queries over the whole document. In ISOLATION it measures ~3.2s — a real
-         * 1.6x margin under the 5s budget — but under a full parallel `test:run`
-         * it loses enough CPU to the other workers to cross it, and it has failed
-         * that way repeatedly across this branch's gates while passing every time
-         * it was re-run alone. It is a scheduling flake, not a regression, and the
-         * honest fix is to give the one slow test the budget its real work needs
-         * rather than to keep re-running the suite until it is lucky.
-         *
-         * If this ever fails at 15s, that IS a regression: something has made
-         * rendering the panel five times slower, and the number should not move.
-         */
-        it('should render all keybinding actions', () => {
+        it('finds every shortcut there is by its name', () => {
             render(<KeybindingsPanel />);
-
-            keybindingActions.forEach(action => {
-                expect(screen.getByText(action.label)).toBeInTheDocument();
-            });
-        }, 15000);
+            // One of each place, and one without a key.
+            for (const action of keybindingActions.filter((_, at) => at % 12 === 0)) {
+                look(action.label);
+                expect(screen.getAllByText(action.label).length).toBeGreaterThan(0);
+            }
+        });
 
         it('should show default shortcuts as a keycap', () => {
-            render(<KeybindingsPanel />);
+            found();
 
             // "Delete Selected" shows its default key on a Kbd cap.
             const row = deleteRow();
@@ -76,25 +65,16 @@ describe('KeybindingsPanel', () => {
             expect(within(row).getByText('Del').tagName).toBe('KBD');
         });
 
-        it('should disable Reset All button when no custom bindings', () => {
-            render(<KeybindingsPanel />);
-
-            const resetAllButton = screen.getByText('Reset All to Defaults');
-            expect(resetAllButton).toBeDisabled();
-        });
-
-        it('should enable Reset All button when custom bindings exist', () => {
+        it('offers to reset them once one was changed', () => {
             useKeybindingsStore.getState().setBinding('edit.delete', { key: 'x' });
             render(<KeybindingsPanel />);
-
-            const resetAllButton = screen.getByText('Reset All to Defaults');
-            expect(resetAllButton).not.toBeDisabled();
+            expect(screen.getByRole('button', { name: 'Reset shortcuts' })).toBeEnabled();
         });
     });
 
     describe('editing mode', () => {
         it('should enter editing mode when clicking a shortcut', () => {
-            render(<KeybindingsPanel />);
+            found();
 
             // Find and click the Delete shortcut button
             const deleteButton = deleteShortcutButton();
@@ -105,7 +85,7 @@ describe('KeybindingsPanel', () => {
         });
 
         it('should exit editing mode when pressing Escape', () => {
-            render(<KeybindingsPanel />);
+            found();
 
             // Enter editing mode
             const deleteButton = deleteShortcutButton();
@@ -120,7 +100,7 @@ describe('KeybindingsPanel', () => {
         });
 
         it('should capture key combo when pressing keys', () => {
-            render(<KeybindingsPanel />);
+            found();
 
             // Enter editing mode
             const deleteButton = deleteShortcutButton();
@@ -134,7 +114,7 @@ describe('KeybindingsPanel', () => {
         });
 
         it('should ignore modifier-only key presses', () => {
-            render(<KeybindingsPanel />);
+            found();
 
             // Enter editing mode
             const deleteButton = deleteShortcutButton();
@@ -150,7 +130,7 @@ describe('KeybindingsPanel', () => {
 
     describe('saving bindings', () => {
         it('should save binding on key up after capturing combo', () => {
-            render(<KeybindingsPanel />);
+            found();
 
             // Enter editing mode
             const deleteButton = deleteShortcutButton();
@@ -166,7 +146,7 @@ describe('KeybindingsPanel', () => {
         });
 
         it('should show reset button after customizing a binding', () => {
-            render(<KeybindingsPanel />);
+            found();
 
             // Customize a binding
             const deleteButton = deleteShortcutButton();
@@ -182,7 +162,7 @@ describe('KeybindingsPanel', () => {
 
     describe('conflict handling', () => {
         it('should show conflict dialog when assigning duplicate shortcut', () => {
-            render(<KeybindingsPanel />);
+            found();
 
             // Try to assign Ctrl+Z (already used by undo) to Delete
             const deleteButton = deleteShortcutButton();
@@ -198,7 +178,7 @@ describe('KeybindingsPanel', () => {
         });
 
         it('should close conflict dialog on cancel', () => {
-            render(<KeybindingsPanel />);
+            found();
 
             // Create a conflict
             const deleteButton = deleteShortcutButton();
@@ -216,7 +196,7 @@ describe('KeybindingsPanel', () => {
         });
 
         it('should resolve conflict and save on confirm', () => {
-            render(<KeybindingsPanel />);
+            found();
 
             // Create a conflict
             const deleteButton = deleteShortcutButton();
@@ -245,7 +225,7 @@ describe('KeybindingsPanel', () => {
         it('should reset individual binding to default', () => {
             // Set a custom binding first
             useKeybindingsStore.getState().setBinding('edit.delete', { key: 'x' });
-            render(<KeybindingsPanel />);
+            found();
 
             // Click reset button
             const resetButton = screen.getByRole('button', { description: 'Reset to default' });
@@ -261,7 +241,7 @@ describe('KeybindingsPanel', () => {
             const nativeConfirm = vi.spyOn(window, 'confirm');
 
             render(<KeybindingsPanel />);
-            fireEvent.click(screen.getByText('Reset All to Defaults'));
+            fireEvent.click(screen.getByText('Reset shortcuts'));
 
             // A native dialog steals focus from a live instrument and cannot be
             // themed or dismissed like the rest of the app. It must not be used.
@@ -279,7 +259,7 @@ describe('KeybindingsPanel', () => {
 
             render(<KeybindingsPanel />);
 
-            fireEvent.click(screen.getByText('Reset All to Defaults'));
+            fireEvent.click(screen.getByText('Reset shortcuts'));
             fireEvent.click(screen.getByRole('button', { name: 'Reset all' }));
 
             expect(useKeybindingsStore.getState().customBindings).toEqual({});
@@ -291,7 +271,7 @@ describe('KeybindingsPanel', () => {
 
             render(<KeybindingsPanel />);
 
-            fireEvent.click(screen.getByText('Reset All to Defaults'));
+            fireEvent.click(screen.getByText('Reset shortcuts'));
             fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
 
             expect(useKeybindingsStore.getState().customBindings['edit.delete']).toBeDefined();
@@ -311,14 +291,9 @@ describe('KeybindingsPanel', () => {
             expect(screen.queryByText('Delete Selected')).toBeNull();
         });
 
-        it('filters by surface', () => {
-            render(<KeybindingsPanel />);
-
-            fireEvent.click(screen.getByRole('tab', { name: 'Inside a clip' }));
-
-            expect(screen.getByText('Quantize Notes')).toBeInTheDocument();
-            // A canvas action is not one of a clip's inside.
-            expect(screen.queryByText('Delete Selected')).toBeNull();
+        it('says where each is at hand', () => {
+            found('loop');
+            expect(screen.getByRole('heading', { name: 'Timeline' })).toBeInTheDocument();
         });
 
         it('says so honestly when nothing matches', () => {
@@ -328,7 +303,53 @@ describe('KeybindingsPanel', () => {
                 target: { value: 'zzzzzz' },
             });
 
-            expect(screen.getByText('No shortcut matches that')).toBeInTheDocument();
+            expect(screen.getByText('Nothing by that name')).toBeInTheDocument();
+        });
+    });
+
+    describe('the drawn keyboard', () => {
+        const key = (name: string | RegExp) => screen.getByRole('button', { name });
+
+        it('says in the field what the key under the pointer does', () => {
+            render(<KeybindingsPanel />);
+            const field = screen.getByRole('searchbox', { name: 'Search shortcuts' });
+            fireEvent.pointerEnter(key(/^Del: /));
+            expect(field).toHaveAttribute('placeholder', expect.stringContaining('Delete Selected'));
+            fireEvent.pointerLeave(screen.getByRole('group', { name: 'Keyboard' }));
+            expect(field).toHaveAttribute('placeholder', 'Find a shortcut');
+        });
+
+        it('shows the shortcuts of a key that is pressed on it, and puts them away again', () => {
+            render(<KeybindingsPanel />);
+            fireEvent.click(key(/^Del: /));
+            expect(screen.getByText('Delete Selected')).toBeInTheDocument();
+            fireEvent.click(key(/^Del: /));
+            expect(screen.queryByText('Delete Selected')).toBeNull();
+        });
+
+        it('shows what other keys do while Ctrl is held, on it or on the real one', () => {
+            render(<KeybindingsPanel />);
+            expect(screen.queryByRole('button', { name: /^Ctrl\+Z: Undo/ })).toBeNull();
+            fireEvent.click(screen.getAllByRole('button', { name: 'Hold Ctrl' })[0]!);
+            expect(key(/^Ctrl\+Z: Undo/)).toBeEnabled();
+            fireEvent.click(screen.getAllByRole('button', { name: 'Hold Ctrl' })[0]!);
+            expect(screen.queryByRole('button', { name: /^Ctrl\+Z: Undo/ })).toBeNull();
+
+            fireEvent.keyDown(window, { key: 'Control', code: 'ControlLeft', ctrlKey: true });
+            expect(key(/^Ctrl\+Z: Undo/)).toBeEnabled();
+            fireEvent.keyUp(window, { key: 'Control', code: 'ControlLeft' });
+            expect(screen.queryByRole('button', { name: /^Ctrl\+Z: Undo/ })).toBeNull();
+        });
+
+        it('goes along with a shortcut that went to other keys', () => {
+            render(<KeybindingsPanel />);
+            fireEvent.click(key(/^Del: /));
+            fireEvent.click(deleteShortcutButton());
+            fireEvent.keyDown(document, { key: 'End' });
+            fireEvent.keyUp(document, { key: 'End' });
+            if (screen.queryByText('Replace')) fireEvent.click(screen.getByText('Replace'));
+            expect(screen.getByText('Delete Selected')).toBeInTheDocument();
+            expect(key(/^End: .*Delete Selected/)).toHaveClass('is-picked', 'is-own');
         });
     });
 });

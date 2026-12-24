@@ -1,87 +1,42 @@
 /*
- * Settings — the panel shell AND the form vocabulary every tab is built from.
+ * Settings: the column beside the canvas (`Beside/Beside.css`), and the one row
+ * language its parts are written in. The `.oj-set-*` block below is that
+ * language: a section, a section title, a row (label and description on the
+ * left, the control on the right), a note. Everything else is an oj-ui part.
  *
- * One grammar, five tabs. Before this pass Audio, Updates, Keybindings and
- * About each invented their own row/label/description classes, so the same
- * setting looked slightly different depending on which tab you happened to be
- * on. The `.oj-set-*` block below is the single row language: a section, a
- * section title, a row (label + description on the left, the control on the
- * right), a note, and a hairline divider. Everything else is an oj-ui part.
- *
- * Physics: overlay Surface (owned by Modal), xl radius, one hairline per rule,
- * one focus ring, `--motion-fast` on colour and `--motion-spring` on transform.
- * No literal colours — every value is a semantic token.
+ * No literal colours: every value is a semantic token.
  */
 
-/* ── Shell ──────────────────────────────────────────────────────────────── */
+/* ── The column ─────────────────────────────────────────────────────────── */
 
-/* The dialog body: a fixed-height column so the sidebar and the pane scroll
-   independently and the header never leaves the top of the panel. */
-.oj-settings {
-    display: flex;
-    flex-direction: column;
-    width: min(880px, calc(100vw - 2 * var(--space-lg)));
-    height: min(640px, calc(100vh - 2 * var(--space-lg)));
-    min-height: 0;
-    overflow: hidden;
-}
+:root:has(.oj-settings) { --beside-width: 384px; }
 
-.oj-settings__body {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-}
-
-/* Sidebar — the vertical Tabs. Its own hairline separates it from the pane;
-   the tabs bring their own inset pill and RISING selection (oj-ui contract). */
-.oj-settings__sidebar {
+.oj-settings .oj-panel-header {
     flex: none;
-    width: 188px;
-    padding: var(--space-md) var(--space-sm);
-    border-right: 1px solid var(--border-subtle);
-    background: var(--bg-secondary);
-    overflow-y: auto;
+    padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
+    border-bottom: 0;
 }
+.oj-settings .oj-panel-header__title { font-size: var(--text-md); }
 
-.oj-settings__pane {
-    flex: 1;
-    min-width: 0;
+.oj-settings__parts {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    gap: var(--space-lg);
     min-height: 0;
-    padding: var(--space-lg);
+    padding: 0 var(--space-md) var(--space-md);
     overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
-/* Narrow viewports: the sidebar becomes a horizontal strip above the pane. */
-@media (max-width: 640px) {
-    .oj-settings {
-        width: calc(100vw - 2 * var(--space-md));
-    }
+/* What is asked for by name stands at the top, with the air it has everywhere. */
+.oj-settings__part { scroll-margin-top: var(--space-xs); }
 
-    .oj-settings__body {
-        flex-direction: column;
-    }
-
-    .oj-settings__sidebar {
-        width: auto;
-        border-right: none;
-        border-bottom: 1px solid var(--border-subtle);
-        padding: var(--space-sm);
-    }
-
-    .oj-settings__sidebar .oj-seg--vertical {
-        flex-flow: row wrap;
-        gap: 2px;
-    }
-
-    .oj-settings__sidebar .oj-seg--vertical .oj-seg__btn {
-        width: auto;
-        white-space: nowrap;
-        padding: 6px 12px;
-    }
-
-    .oj-settings__pane {
-        padding: var(--space-md);
-    }
+/* The light of the other theme spreads from where it was switched on (`changeTheme.ts`). */
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
 }
 
 /* ── The form vocabulary (shared by every tab) ──────────────────────────── */
@@ -133,7 +88,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    flex: 1 1 240px;
+    flex: 1 1 160px;
     min-width: 0;
 }
 
@@ -192,50 +147,31 @@
 .oj-set-themes {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-md);
-    max-width: 420px;
+    gap: var(--space-sm);
 }
 
-/* ── About ──────────────────────────────────────────────────────────────── */
+/* ── The last line ──────────────────────────────────────────────────────── */
 
-.oj-about__lede {
-    margin: 0;
-    max-width: 56ch;
-    font-size: var(--text-md);
-    line-height: 1.55;
-    color: var(--text-secondary);
-}
-
-.oj-about__links {
+.oj-about {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-sm);
-}
-
-/* A link that behaves like a quiet button: flat inset, no border, one ring. */
-.oj-about__link {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-sm);
-    padding: 9px 16px;
-    border-radius: var(--radius-md);
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
+    align-items: baseline;
+    gap: var(--space-xs) var(--space-md);
     font-family: var(--font-sans);
-    font-size: var(--text-md);
-    font-weight: 600;
+    font-size: var(--text-sm);
+}
+.oj-about a,
+.oj-about .oj-btn--link {
+    padding: 0;
+    border-radius: var(--radius-sm);
+    font-size: inherit;
+    font-weight: 500;
+    color: var(--text-secondary);
     text-decoration: none;
-    transition: background var(--motion-fast);
 }
-
-.oj-about__link:hover {
-    background: color-mix(in oklab, var(--text-primary) 8%, var(--bg-tertiary));
-}
-
-.oj-about__link:focus-visible {
-    outline: none;
-    box-shadow: var(--focus-ring);
-}
+.oj-about a:hover,
+.oj-about .oj-btn--link:hover { color: var(--text-primary); text-decoration: underline; }
+.oj-about a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* A label whose explanation is one hover away: a quiet dotted underline says so. */
 .oj-set-row__label.is-hinted {

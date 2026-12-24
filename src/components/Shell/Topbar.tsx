@@ -18,6 +18,7 @@ import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
 import { WebProjectBar } from '../CoreStatus/WebProjectBar';
 import { releaseChromeFocus } from './chromeFocus';
 import { CollabControl } from '../Collab/CollabControl';
+import { useSettingsPanel } from '../Settings/settingsOpen';
 import { useHistoryStore } from '../../store/historyStore';
 import { useGraphStore } from '../../store/graphStore';
 import { nodeName } from '../../engine/registry';
@@ -74,6 +75,7 @@ export function Topbar() {
     const undoLabel = undoEntry ? `Undo ${describeHistoryEntry(undoEntry, nameOf).name}` : 'Undo';
     const redoLabel = redoEntry ? `Redo ${describeHistoryEntry(redoEntry, nameOf).name}` : 'Redo';
     const isOnline = useOnlineStatus();
+    const settingsOpen = useSettingsPanel((state) => state.open);
     /*
      * The sentence that matters most to a performer on a stage with no Wi-Fi —
      * "everything still works" — lived only in a `title`, i.e. on hover, i.e.
@@ -144,7 +146,9 @@ export function Topbar() {
                     label="Settings"
                     hint={HINTS.settings}
                     icon={<SettingsGlyph />}
-                    onClick={() => window.dispatchEvent(new CustomEvent('openjammer:toggle-settings'))}
+                    aria-expanded={settingsOpen}
+                    className={settingsOpen ? 'oj-topbar__settings is-open' : 'oj-topbar__settings'}
+                    onClick={() => useSettingsPanel.getState().toggle()}
                 />
             </div>
         </header>

@@ -18,7 +18,7 @@ import { trackParamsRevision } from '../../song/automation';
 import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { backstage } from '../backstage';
 import { toggleCoreTransport } from '../coreTransport';
-import { attachCoreSong, songBeingRead } from '../coreSong';
+import { attachCoreSong, songBeingRead, songFromArrangement } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
 import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitOps, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds';
@@ -31,6 +31,7 @@ class HeldSession {
     status = 'live';
     kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
     patch: CoreDoc = docFromLines(['node clock ctl.transport autoplay=0']);
+    layout: CoreDoc = emptyDoc();
     song: CoreDoc = emptyDoc();
     requests: Array<{ line: string; answer: (a: CoreAnswer) => void }> = [];
     transports: Array<{ words: string; answer: (a: CoreAnswer) => void }> = [];
@@ -100,8 +101,12 @@ class HeldSession {
         return new Promise((answer) => this.transports.push({ words, answer }));
     }
 
-    /** The engine takes a patch op and tells everyone. */
+    /** The engine takes a patch op and tells everyone. Where a card stands goes to the layout. */
     patchOp(line: string): void {
+        if (line.startsWith('layout ')) {
+            applyOp(this.layout, parseOp(line.slice('layout '.length))!);
+            return;
+        }
         const parsed = parseOp(line)!;
         applyOp(this.patch, parsed);
         for (const listener of this.listeners.get('op') ?? []) listener(parsed, line);
@@ -1176,6 +1181,33 @@ describe('tracks made one after the other before the patch answers', () => {
         expect([...session.patch.wires.values()]).toContain('track-2.audio');
         expect(session.patch.wires.get('track-2-voice.notes')).toBe('track-2.notes');
         expect(made().filter((line) => line === 'node track-2-voice instrument.synth')).toHaveLength(1);
+    });
+
+    it('is heard on a track it is pulled onto, though the song showed it there while it was pulled', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']);
+        attach(session);
+        session.giveSong([]);
+        await flush();
+        const store = useArrangementStore.getState();
+        store.setArrangement({ name: 'S', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [{ id: 'track-1', name: 'Synth', ref: 'synth', clips: [] }] });
+        store.apply([
+            { kind: 'addTrack', index: 1, track: { id: 'track-2', name: 'Kick', ref: 'track-2', clips: [] } },
+            { kind: 'addSource', source: SOUND },
+            { kind: 'addClip', trackId: 'track-2', clip: { id: 'clip-3', sourceId: SOUND.id, startTick: 0, lengthTick: 960 } },
+        ]);
+        // What the engine holds of it once all is answered.
+        const kept = () => { session.song = songFromArrangement(useArrangementStore.getState().arrangement!); };
+        kept();
+        await answered(session);
+        expect([...session.patch.wires.values()]).not.toContain('track-1.audio');
+        store.beginGesture('Move');
+        store.previewGesture({ kind: 'moveClip', clipId: 'clip-3', startTick: 480 });
+        store.previewGesture({ kind: 'moveClip', clipId: 'clip-3', startTick: 0, trackId: 'track-1' });
+        store.commitGesture();
+        kept();
+        await answered(session);
+        expect([...session.patch.wires.values()]).toContain('track-1.audio');
     });
 
     it('play what each was made for, all the way: the second waits for the first and never lets go of its kit', async () => {

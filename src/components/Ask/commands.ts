@@ -189,7 +189,9 @@ export const nameOf = (action: Action): string => action.title.replace(/^Add /, 
  */
 export function firstCommands(ctx: ActionCtx): Fitting[] {
     const { scoreFor } = usePaletteLearningStore.getState();
-    const all = new Map(queryActions(ctx, { surface: 'palette' }).filter((action) => !action.disabledReason && !action.away).map((action) => [action.id, action]));
+    // Asked for a track, it is what can play on one.
+    const fits = (action: Action) => !ctx.ownTrack || action.plays || action.kind === 'audio.in';
+    const all = new Map(queryActions(ctx, { surface: 'palette' }).filter((action) => !action.disabledReason && !action.away && fits(action)).map((action) => [action.id, action]));
     const habit = (action: Action) => scoreFor(action.frecencyKey ?? action.id, ctx);
     const first = [PASTE, ...SHELF].flatMap((id) => all.get(id) ?? []);
     const more = [...all.values()].filter((action) => !first.includes(action) && (action.surfaces?.includes('menu') || (action.title.startsWith('Add ') && habit(action) > 0)));
