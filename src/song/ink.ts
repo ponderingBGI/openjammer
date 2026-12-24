@@ -388,8 +388,8 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
 export function tempoSungTo(phrase: Phrase): number {
     const { arrangement } = useArrangementStore.getState();
     if (!arrangement || !phrase.along) return 0;
-    const own = arrangement.tracks.find((track) => track.ref === phrase.on);
-    const bpm = tempoPlayedTo(phrase.startTick, phrase.startTick + endOf(phrase), own && (own.id ?? own.ref));
+    const own = laneOf(phrase.on);
+    const bpm = tempoPlayedTo(phrase.startTick, phrase.startTick + endOf(phrase), typeof own === 'string' ? own : undefined);
     const began = (phrase.ticksPerMs * 60_000) / (arrangement.ppq ?? PPQ);
     return Math.abs(began - bpm) < 0.001 ? bpm : 0;
 }
