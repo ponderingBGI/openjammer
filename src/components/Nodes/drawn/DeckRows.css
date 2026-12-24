@@ -62,11 +62,11 @@
 
 .deck-rows__name {
     position: absolute;
-    inset: 7px 16px auto;
+    inset: 6px 14px auto;
     overflow: hidden;
-    font-size: 17px;
+    font-size: var(--text-xl);
     font-weight: 600;
-    line-height: 22px;
+    line-height: 26px;
     text-overflow: ellipsis;
     white-space: nowrap;
 }

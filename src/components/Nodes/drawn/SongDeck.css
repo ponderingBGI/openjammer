@@ -132,7 +132,7 @@
 }
 .song-deck__bring span.is-chosen {
     color: var(--text-primary);
-    font-size: 26px;
+    font-size: var(--text-xl);
 }
 
 /* ---- The one button ------------------------------------------------------ */
