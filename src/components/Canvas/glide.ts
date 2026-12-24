@@ -72,7 +72,7 @@ export function useGlide(cards: Map<string, GraphNode>, held: boolean): Map<stri
     useEffect(() => {
         if (!going) return;
         return everyFrame((seconds) => {
-            setSeen((now) => ({ ...now, ways: goOn(now.ways, Math.min(0.064, seconds)) }));
+            setSeen((now) => ({ ...now, ways: goOn(now.ways, seconds) }));
             return false;
         });
     }, [going]);

@@ -17,8 +17,7 @@ export function KindToy({ kind, lively = false }: { kind: Kind | undefined; live
     useEffect(() => {
         const at = now.current;
         if (prefersReducedMotion() || (!lively && !at.alive)) return;
-        return everyFrame((seconds) => {
-            const passed = Math.min(0.064, Math.max(0, seconds));
+        return everyFrame((passed) => {
             at.time = at.alive ? at.time + passed : 0;
             at.alive += ((lively ? 1 : 0) - at.alive) * (1 - Math.exp(-passed / WAKES));
             const over = !lively && at.alive < 0.01;
