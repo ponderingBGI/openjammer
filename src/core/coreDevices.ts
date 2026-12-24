@@ -120,8 +120,10 @@ const followed = new WeakMap<CoreGraphBinding, (node: string, output: string, st
 /** Turn what a device's control turns, from the screen. The control takes it on from there, wherever it stands itself. */
 function turnControl(binding: CoreGraphBinding, node: string, output: string, { low, high, start }: Entry, value: number): void {
     const [least, most] = low < high ? [low, high] : [high, low];
-    void binding.session.note(`note ${node} put ${output} ${formatNumber(Math.min(most, Math.max(least, value)))}`);
+    const to = Math.min(most, Math.max(least, value));
+    void binding.session.note(`note ${node} put ${output} ${formatNumber(to)}`);
     followed.get(binding)?.(node, output, start);
+    binding.hub.turned(`${node}.${output}`, to);
 }
 
 /** Ports a device has arrived by since it was plugged in: taken back, it stays away. */

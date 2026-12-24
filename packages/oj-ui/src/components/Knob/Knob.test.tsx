@@ -300,6 +300,21 @@ describe('Knob quiet commit coalescing', () => {
         expect(onCommit.mock.lastCall?.[0]).toBeCloseTo(70, 9);
     });
 
+    it('keeps the wheel from what lies under it, so it stays under the pointer', () => {
+        const under = vi.fn();
+        render(<Host initial={99} />);
+        const el = dial();
+        document.body.addEventListener('wheel', under);
+        el.focus();
+        // At its end as well.
+        for (let i = 0; i < 3; i += 1) fireEvent.wheel(el, { deltaY: -1 });
+        expect(under).not.toHaveBeenCalled();
+        el.blur();
+        fireEvent.wheel(el, { deltaY: -1 });
+        expect(under).toHaveBeenCalledTimes(1);
+        document.body.removeEventListener('wheel', under);
+    });
+
     it('coalesces held ArrowUp repeat events into one commit', () => {
         vi.useFakeTimers();
         const onChange = vi.fn();
