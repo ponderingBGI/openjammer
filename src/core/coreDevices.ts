@@ -70,14 +70,17 @@ function tellTurned(binding: CoreGraphBinding, node: string, output: string, val
 }
 
 /** What follows the controls a hand moves, for each patch with devices (`attachDevices`). */
-const followed = new WeakMap<CoreGraphBinding, (node: string, output: string, start: number | null) => void>();
+const followed = new WeakMap<CoreGraphBinding, { follow: (node: string, output: string, start: number | null) => void; settle: () => void }>();
+
+/** Where the knobs a hand moves stand is in the patch before anything else is done to it: the next edit may give them to another instrument. */
+export const settleKnobs = (binding: CoreGraphBinding): void => followed.get(binding)?.settle();
 
 /** Turn what a device's control turns, from the screen. The control takes it on from there, wherever it stands itself. */
 function turnControl(binding: CoreGraphBinding, node: string, output: string, { low, high, start }: Entry, value: number): void {
     const [least, most] = low < high ? [low, high] : [high, low];
     const to = Math.min(most, Math.max(least, value));
     void binding.session.note(`note ${node} put ${output} ${formatNumber(to)}`);
-    followed.get(binding)?.(node, output, start);
+    followed.get(binding)?.follow(node, output, start);
     binding.hub.turned(`${node}.${output}`, to);
 }
 
@@ -213,6 +216,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         }, 'Turn', { record: false, holder });
     };
     const writeTurned = () => {
+        if (resting !== null) clearTimeout(resting);
         resting = null;
         for (const { off } of moving.values()) off();
         moving.clear();
@@ -244,7 +248,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             rests();
         });
     };
-    followed.set(binding, follow);
+    followed.set(binding, { follow, settle: () => { if (turned.size) writeTurned(); } });
     offs.push(() => followed.delete(binding));
     const turn = (id: string, map: string, heard: Heard) => {
         for (const [output, entry] of readMap(map)) {

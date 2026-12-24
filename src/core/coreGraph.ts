@@ -72,8 +72,8 @@ import { installCoreKeys, setKeysDrums, setKeysModes, setKeysRows, useCoreKeys }
 import { drumsUnder } from './keysOnDrums';
 import { KEYS_KIND, keptMode, keysModes, newKeysMode, rowsOf, rowsWith } from './keysModes';
 import { CoreValueHub } from './coreValues';
-import { attachDevices, controlsOf } from './coreDevices';
-import { controlWire } from './deviceEdits';
+import { attachDevices, controlsOf, settleKnobs } from './coreDevices';
+import { controlWire, mapsBack } from './deviceEdits';
 import { useDevices } from '../midi/deviceStore';
 import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
@@ -1060,6 +1060,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             item.answered?.({ ok: false, undo: [], reasons: ['the patch was let go before the edit was asked for'], gone: true }, []);
             return;
         }
+        if (item.record || item.aside || item.history) settleKnobs(binding);
         const owner = item.record ? (item.batch !== undefined ? item.batch : batch) : null;
         const last = queue[queue.length - 1];
         if (item.key && last && !last.started && last.key === item.key && last.batch === owner && last.record === item.record) {
@@ -1272,7 +1273,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     ...edit,
                     build: () => {
                         choosing = there ??= new Set(session.patch.nodes.keys());
-                        return leftToDo(session.patch, lines);
+                        return leftToDo(session.patch, mapsBack(session.patch, lines, back.length === asked.length ? back[n]!.lines : []));
                     },
                     answered: (result) => {
                         if (result.ok && back.length === asked.length) back[n]!.lines = result.undo;

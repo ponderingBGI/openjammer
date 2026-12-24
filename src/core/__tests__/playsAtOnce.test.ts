@@ -187,8 +187,8 @@ it('a plugin is what it says it is, whatever else it takes in', () => {
     expect(add('clap.surge')).toEqual(['node surge clap.surge', 'unwire voice.notes', 'wire keys.notes -> surge.notes', 'wire surge.audio -> out.audio']);
     expect(add('clap.vocoder')).toEqual(['node vocoder clap.vocoder', 'wire voice.audio -> vocoder.audio', 'wire vocoder.audio -> out.audio']);
     // A keyboard that brought a synth when it was plugged into an empty project is taken over from it whole.
-    const plugged = ['node box midi.in name="Box"', 'node synth audio.poly', 'node out audio.out', 'wire box.notes -> synth.notes', 'wire box.bend -> synth.bend', 'wire box.f1 -> synth.level', 'wire synth.audio -> out.audio'];
-    expect(add('clap.surge', plugged)).toEqual(['node surge clap.surge', 'unwire synth.notes', 'unwire synth.bend', 'unwire synth.level', 'wire box.notes -> surge.notes', 'wire surge.audio -> out.audio']);
+    const plugged = ['node box midi.in name="Box"', 'node synth audio.poly', 'node out audio.out', 'wire box.notes -> synth.notes', 'wire box.bend -> synth.bend', 'wire synth.audio -> out.audio'];
+    expect(add('clap.surge', plugged)).toEqual(['node surge clap.surge', 'unwire synth.notes', 'unwire synth.bend', 'wire box.notes -> surge.notes', 'wire surge.audio -> out.audio']);
     expect(['clap.surge', 'clap.vocoder'].map((id) => goesOnAWire(KINDS.get(id)!))).toEqual([false, true]);
 });
 

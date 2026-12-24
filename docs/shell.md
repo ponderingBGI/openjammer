@@ -434,7 +434,10 @@ same name. Never another number, because that is somebody's dial.
 or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). A lane that has no
 track yet stands for its card. So each part is
 played alone and kept in its own lane, and what was played before stays with its instrument. Undo
-passes over that move, and where it takes the instrument in hand away, the keyboard goes on to the last one that stays. A layer, a split, a cable pulled out or a second keyboard is somebody's own
+passes over that move, and where it takes the instrument in hand away, the keyboard goes on to the last one that stays.
+The knobs and faders the app gave a controller go along with its keys, to the loudness and the dials
+of the instrument in hand, and what they leave stays as the hand had it. A knob somebody gave to a
+dial by hand stays on that dial, whatever the keys play. A layer, a split, a cable pulled out or a second keyboard is somebody's own
 patch, and stays; so does the keyboard while a take is recorded.
 
 **The letters stand on what they strike.** Drums and pads need no piano. While the keys of the

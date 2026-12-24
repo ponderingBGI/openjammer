@@ -35,7 +35,7 @@ In a browser nothing sounds before the first click or key on the page: a note fr
 | The card | `src/components/Nodes/DeviceFace.tsx` |
 | The map as the engine reads it | [`midi.in`](../core/oj/host/midi.in/README.md) |
 
-The range of what a control turns is written into the `map` of its `midi.in` as the cable lands (`k1=74:20..20000x~1000`), so nothing stands between a knob and a cutoff.
+The range of what a control turns is written into the `map` of its `midi.in` as the cable lands (`k1=74:20..20000x~1000`), so nothing stands between a knob and a cutoff. A control somebody gave to a dial by hand is marked in it (`k1!`, which the engine passes over): the others go along when the keys go to another instrument (`dialsAlong` in `deviceEdits.ts`).
 
 ## Let a pad press one more button
 
