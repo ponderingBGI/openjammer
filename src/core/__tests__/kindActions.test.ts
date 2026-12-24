@@ -27,7 +27,7 @@ describe('kind actions', () => {
         expect(groups).toEqual(['Sound', 'Instruments', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Timeline']);
         expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys', 'Add MIDI in']);
         const sound = actions.filter((a) => a.group === 'Sound').map((a) => a.title);
-        expect(sound).toEqual([...sound].sort());
+        expect(sound).toEqual([...sound].sort((a, b) => a.localeCompare(b)));
         expect(actions.find((a) => a.id === kindActionId('audio.filter'))).toMatchObject({ title: 'Add Filter', surfaces: ['palette', 'menu'] });
         expect(kindGroup('synth.fm')).toBe('Synth');
     });
