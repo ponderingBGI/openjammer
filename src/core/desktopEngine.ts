@@ -21,6 +21,7 @@ import { tauriBridge, type DesktopBridge } from './desktopBridge';
 import { useCoreRuntime } from './coreRuntime';
 import { setAllowWorker, type AllowSaid } from './corePictures';
 import { useCoreRemote } from './coreRemoteStore';
+import { loadNextPage, showNextPage } from './nextPage';
 import type { CoreTarget } from './coreSwitch';
 
 /** What the app's engine process is doing (`EngineStatus` in the shell). */
@@ -225,7 +226,8 @@ const sameDoor = (a: CoreTarget, b: CoreTarget) => a.url === b.url && a.word ===
  * to every new one, and reload when the patch changes.
  */
 export async function followDesktopEngine(bridge: DesktopBridge, options: DesktopFollowOptions): Promise<DesktopFollow> {
-    const reload = options.reload ?? (() => window.location.reload());
+    showNextPage();
+    const reload = options.reload ?? loadNextPage;
     let patch: string | undefined;
     let binding: CoreGraphBinding | null = null;
     /** The newest status applied. */

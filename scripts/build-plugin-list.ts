@@ -60,6 +60,11 @@ const USELESS: ReadonlySet<string> = new Set([
     // The same versions in another build, not tried by themselves.
     '9d17a3791a009daea7a5e753c0394f0587c9c03a2ba1216a1c9e18acf47bfda8', // Live Sampler 0.0.6 with another window
     'ad7383651a2f1b867aebf44553400e40532ddb1705ba853e42158da364d98303', // Beatrec 0.2.1 as VST3
+    // Load and give no sound, played with nothing set.
+    '0fefeab85d531e4f7d71a4e8fa2080abc358ce3f7e2ce7e61c6a1c8b5c76d968', // Wavetable: its tables are found in /usr/share only
+    'dac888c983e6f0060e99bda1e0109e90751e3a04ae08bae1af965321a5d1d68a', // SmartGuitarPedal 1.5
+    'b33788ecb1d98a8e0b6ba5df1739928661606052609c61193cdb9fea904e9c33', // Mucap 0.9.0: records notes to a file
+    'e3d26fa15f960a2f7e6a9b32f4a442d590a7854d57383448e13605aebcfb5470', // Element 1.0.0: an empty host for other plugins
 ]);
 /**
  * The folder with a plugin's sounds in its Debian package's `usr/share`, which

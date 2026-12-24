@@ -56,8 +56,22 @@
       @keyframes oj-boot-late {
         to { visibility: visible; }
       }
+
+      /* The next song of a set comes with a new page (src/core/nextPage.ts): the picture of the one
+         before stays until it is drawn. Not longer than three seconds, whatever happens. */
+      @view-transition { navigation: auto; }
+      ::view-transition { pointer-events: none; }
+      ::view-transition-old(root) { animation: none; mix-blend-mode: normal; }
+      ::view-transition-new(root) { animation: oj-next-page 120ms ease-out 3s both; mix-blend-mode: normal; }
+
+      @keyframes oj-next-page {
+        from { opacity: 0; }
+      }
     </style>
     <script>
+      {let next;try{next=sessionStorage['openjammer.next-page'];delete sessionStorage['openjammer.next-page']}catch{}
+      if(next){window.__ojKeys=[];addEventListener('keydown',e=>window.__ojKeys?.push(e),true)}
+      addEventListener('pagereveal',({viewTransition:v})=>{if(v)next?window.__ojBefore=v:v.skipTransition()})}
       try{if((localStorage['openjammer-theme']??(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))==='dark'){let s=document.documentElement.style;s.setProperty('--oj-boot-ink','#F1EFE8');s.setProperty('--oj-boot-muted','#ABA89C');s.setProperty('--bg-canvas','#161510')}}catch{}
     </script>
   </head>
