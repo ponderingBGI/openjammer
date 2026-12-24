@@ -209,7 +209,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic". Of two
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
-  the shelf: a track is what something plays, and comes with it.
+  the shelf with what can play on one, and the track comes with what is taken
+  ([timeline.md](timeline.md#track-headers-lanes-and-time)).
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "versions" or "go
   back", "rename project", "save a copy".
 - One slip of the finger still finds a name: "revreb", "distorsion".
@@ -277,6 +278,22 @@ off the shelf; what was said of its sounds is there again when it comes back.
   kept. A file over 256 MiB, the most a project keeps of one, has none.
 - **A sound of the project is kept in a folder** by letting it go on that folder: with the name it has on the
   shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
+
+## Beside the canvas
+
+The library and the settings stand beside the canvas (`src/components/Beside/`), one at a time, under the top bar and
+above the dock. Nothing behind them is dimmed or blocked: the music goes on, and what is changed is seen and heard at
+once. New cards and messages keep clear of them. `Escape` closes them, and the keys go back to where they were.
+
+**The settings** (`src/components/Settings/`) are one column without tabs: two lit rooms, the latency, a keyboard, the
+version. `settingsOpen.ts` opens them, at a part when one is asked for by its name ("audio settings").
+
+- **Going dark or light spreads from the place it was pressed** (`changeTheme.ts`), at once with reduced motion.
+- **The shortcuts are the computer's keyboard, drawn** (`KeyboardPicture.tsx`). Keys that do something stand up from it.
+  Hold `Ctrl`, `Alt` or `Shift`, on it or for real, and others do. Point at one and the field under it says what it does;
+  press it and its shortcuts stand below, each with a keycap that takes other keys. The field finds the rest by name.
+- **A warning is said while it matters**: that another output pauses the sound shows on screen while the song plays, and
+  in the hint of the row always.
 
 ## The top corners
 

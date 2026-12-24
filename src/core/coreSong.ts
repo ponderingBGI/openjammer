@@ -981,14 +981,13 @@ export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: Readonl
 
 /**
  * The patch ops that take the track nodes `gone` out, those of `withTheirs`
- * with the instrument made for them, unless a keyboard plays it too, and
- * those of `withCards` with the instrument whose card went.
+ * with the instrument made for them, and those of `withCards` with the instrument whose card went.
  */
 export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly string[], withTheirs: readonly string[] = [], withCards: ReadonlySet<string> = new Set()): string[] {
     const lines = idleTransportLines(patch, layout, new Set(gone));
     let after = patch;
     for (const node of gone) {
-        const goes = withCards.has(node) || (withTheirs.includes(node) && !after.wires.has(`${node}.input`));
+        const goes = withCards.has(node) || withTheirs.includes(node);
         const reach = goes ? notesReach(wiresOut(after), node) : undefined;
         const theirs = reach ? [...reach.on, ...reach.ends] : [];
         const played = theirs.flatMap((id) => [`del ${id}`, ...(withCards.has(node) && layout.nodes.has(id) ? [`layout del ${id}`] : [])]);

@@ -25,7 +25,7 @@ import { askDesktopProjectOrSay, requestNewProject } from "../Shell/newProjectDi
 import { useExamples, useOtherProjects, type OtherProject } from "../Shell/otherProjects";
 import { useCoreLibraryPanel } from "../../core/coreLibraryPanel";
 import { inDesktopCore } from "../../core/coreSwitch";
-import type { TabId } from "../Settings/SettingsPanel";
+import { useSettingsPanel, type SettingsPart } from "../Settings/settingsOpen";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
 import { useArrangementStore } from "../../store/arrangementStore";
@@ -33,7 +33,7 @@ import { playedOn, useInk } from "../../song/ink";
 import { laneCommands, songCommands, trackCommands } from "./songCommands";
 
 /** A page of the settings, by its name. */
-const settings = (title: string, page: TabId, keywords: string[], aka: string[] = []): Action => ({
+const settings = (title: string, page: SettingsPart, keywords: string[], aka: string[] = []): Action => ({
   id: `app.settings.${page}`,
   title,
   group: "App",
@@ -41,7 +41,7 @@ const settings = (title: string, page: TabId, keywords: string[], aka: string[] 
   keywords,
   targets: ["global"],
   surfaces: ["palette"],
-  run: () => window.dispatchEvent(new CustomEvent("openjammer:toggle-settings", { detail: page })),
+  run: () => useSettingsPanel.getState().show(page),
 });
 
 /** What needs something chosen is offered only once it is. */

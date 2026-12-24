@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { Arrangement, ArrangementClip, AudioSource, MidiSource } from '../../../song/types';
 import { dropSounds, setSongTransportDriver, songTakesSounds, useArrangementStore, type SongTransportDriver } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
-import { soundTracks } from '../../../song/beginSong';
+import { newTracks } from '../../../song/beginSong';
 import { timebase } from '../../../song/time';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { ClipShapeView } from '../ClipShapeView';
@@ -309,7 +309,7 @@ describe('a sound dropped on a track', () => {
         const other: AudioSource = { ...SOUND, id: `src:audio:${'cd'.repeat(32)}`, assetId: 'cd'.repeat(32), name: 'Kick', frames: 24_000, blob: `blob:${'cd'.repeat(32)}:kick.wav` };
         setSongTransportDriver(driver(async (what) => ('blob' in what && what.blob === other.blob ? other : SOUND)));
         const { mintId } = useArrangementStore.getState();
-        const { clipIds } = await dropSounds((names) => soundTracks(names, mintId, 'track-1'), 960, [{ blob: SOUND.blob! }, { blob: other.blob! }]);
+        const { clipIds } = await dropSounds((names) => newTracks(names, mintId, { under: 'track-1' }), 960, [{ blob: SOUND.blob! }, { blob: other.blob! }]);
         const now = () => useArrangementStore.getState().arrangement!.tracks;
         expect(now().map((track) => track.name)).toEqual([ARRANGEMENT.tracks[0]!.name, 'Loop', 'Kick', ARRANGEMENT.tracks[1]!.name]);
         // Stems begin together.
@@ -329,7 +329,7 @@ describe('a sound dropped on a track', () => {
     it('begins the song with the sound where nothing else plays, on no empty track', async () => {
         setSongTransportDriver(driver(async () => SOUND));
         useArrangementStore.setState({ arrangement: null });
-        await dropSounds((names) => soundTracks(names, useArrangementStore.getState().mintId), 0, [{ blob: SOUND.blob! }, { blob: SOUND.blob! }]);
+        await dropSounds((names) => newTracks(names, useArrangementStore.getState().mintId), 0, [{ blob: SOUND.blob! }, { blob: SOUND.blob! }]);
         expect(useArrangementStore.getState().arrangement!.tracks.map((track) => [track.name, track.clips.length])).toEqual([['Loop', 1], ['Loop', 1]]);
     });
 
@@ -343,7 +343,7 @@ describe('a sound dropped on a track', () => {
     it('begins no song for a sound that cannot come in', async () => {
         setSongTransportDriver(driver(async () => 'not a WAV file'));
         useArrangementStore.setState({ arrangement: null });
-        await dropSounds((names) => soundTracks(names, useArrangementStore.getState().mintId), 0, [{ blob: SOUND.blob! }]);
+        await dropSounds((names) => newTracks(names, useArrangementStore.getState().mintId), 0, [{ blob: SOUND.blob! }]);
         expect(useArrangementStore.getState().arrangement).toBeNull();
     });
 

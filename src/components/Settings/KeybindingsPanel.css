@@ -1,62 +1,33 @@
 /*
- * Settings -> Keybindings.
- *
- * A dense but calm table: a sticky-feeling toolbar (search + surface filter), a
- * meta line, then one section per category. Rows are oj-ui ListRows, keys are
- * oj-ui Kbd caps, the conflict and the reset-everything confirm are oj-ui
- * Callouts INSIDE the flow — no native dialog, no second overlay.
- *
- * Only two things here are bespoke: the capture box (there is no oj-ui part for
- * "hold some keys and I'll read them") and the fixed-width revert slot that
- * stops rows from twitching when the revert button appears.
+ * Settings, shortcuts: the drawn keyboard (`KeyboardPicture.css`), the field
+ * under it, and the shortcuts of the key that was picked or the words written.
+ * Rows are oj-ui ListRows, keys are oj-ui Kbd caps, and both confirms are oj-ui
+ * Callouts inside the flow: no native dialog, no second overlay.
  */
 
 .keybindings-panel {
     display: flex;
     flex-direction: column;
-    gap: var(--space-lg);
+    gap: var(--space-md);
     font-family: var(--font-sans);
 }
-
-/* ── Toolbar: find a shortcut, or narrow to one surface ─────────────────── */
 
 .keybindings-toolbar {
     display: flex;
     align-items: center;
     gap: var(--space-sm);
-    flex-wrap: wrap;
 }
 
 .keybindings-search {
-    flex: 1 1 200px;
+    flex: 1 1 auto;
     min-width: 0;
+    text-overflow: ellipsis;
 }
+.keybindings-reset-all { flex: none; }
 
-.keybindings-surface {
-    flex: 0 0 auto;
-}
-
-.keybindings-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-md);
-    flex-wrap: wrap;
-    padding-bottom: var(--space-md);
-    border-bottom: 1px solid var(--border-subtle);
-}
-
-.keybindings-meta__right {
-    display: flex;
-    align-items: center;
-    gap: var(--space-sm);
-    flex-wrap: wrap;
-}
-
-.keybindings-description {
+.keybindings-none {
     margin: 0;
     font-size: var(--text-sm);
-    line-height: 1.45;
     color: var(--text-secondary);
 }
 
@@ -72,20 +43,12 @@
     flex-wrap: wrap;
 }
 
-/* ── Category sections ─────────────────────────────────────────────────── */
+/* ── Where they are at hand ─────────────────────────────────────────────────── */
 
 .keybindings-category {
     display: flex;
     flex-direction: column;
     gap: var(--space-xs);
-}
-
-.keybindings-category-head {
-    display: flex;
-    align-items: center;
-    gap: var(--space-sm);
-    flex-wrap: wrap;
-    padding-bottom: var(--space-xs);
 }
 
 .keybindings-category-title {
@@ -97,11 +60,6 @@
     letter-spacing: var(--tracking-micro);
     text-transform: uppercase;
     color: var(--text-muted);
-}
-
-.keybindings-surface-chip {
-    font-size: var(--text-sm);
-    padding: 2px 8px;
 }
 
 /* The List owns the row rhythm; it must not scroll on its own — the settings
@@ -119,7 +77,8 @@
 .keybindings-row {
     /* A row is not a target you pick — it is a label beside its key. */
     cursor: default;
-    padding: 6px var(--space-sm);
+    padding: 5px 0;
+    border-inline: 0;
 }
 
 .keybindings-row + .keybindings-row,
@@ -127,8 +86,8 @@
     box-shadow: inset 0 1px 0 0 var(--border-subtle);
 }
 
-.keybindings-row.is-capturing {
-    background: var(--bg-tertiary);
+.keybindings-row:hover {
+    background: transparent;
 }
 
 .keybindings-label {
@@ -143,9 +102,8 @@
    hit area. Fixed minimum so a one-letter key and Ctrl+Shift+Backspace do not
    move the column. */
 .keybindings-shortcut {
-    min-width: 132px;
     justify-content: flex-end;
-    padding: 4px 6px;
+    padding: 4px 0;
 }
 
 .keybindings-unbound {
@@ -160,7 +118,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 132px;
+    min-width: 96px;
     min-height: 26px;
     padding: 4px 10px;
     border: 1px solid var(--accent-primary);
@@ -170,16 +128,6 @@
     font-family: var(--font-mono);
     font-size: var(--text-xs);
     color: var(--accent-ink);
-}
-
-/* Reserve the revert column at all times so appearing/disappearing never
-   nudges the keycap sideways. */
-.keybindings-revert-slot {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    flex: none;
 }
 
 .keybindings-reset {

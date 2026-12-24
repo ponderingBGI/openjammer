@@ -308,7 +308,7 @@ describe('a second instrument the keys play', () => {
         expect(patch.wires.get('out.audio')).toBe('synth.audio');
     });
 
-    it('leaves the instrument of a track that a keyboard plays by now', () => {
+    it('takes the instrument of a track with it, also when it has the keyboard by now', () => {
         const nowhere = docFromLines([]);
         const patch = docFromLines(PLAYED);
         const part = { id: 'low', ref: 'low', name: 'Low end', voice: 'audio.voice family=7' };
@@ -316,6 +316,6 @@ describe('a second instrument the keys play', () => {
         change(patch, instrumentLines(patch, nowhere, [{ node: 'low', name: part.name, voice: part.voice }], KINDS).filter((line) => !line.startsWith('layout ')));
         change(patch, ['node pads midi.in', 'wire pads.notes -> low.input']);
         change(patch, takenOutLines(patch, nowhere, ['low'], ['low']));
-        expect(patch.wires.get('low-end.notes')).toBe('pads.notes');
+        expect([...patch.nodes.keys()]).toEqual([...docFromLines(PLAYED).nodes.keys(), 'pads']);
     });
 });

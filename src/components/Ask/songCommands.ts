@@ -89,7 +89,7 @@ export function songCommands(): Action[] {
         ...([['half', 'Half time', 0.5], ['double', 'Double time', 2]] as const).map(([id, title, by]) =>
             command(`transport.${id}-time`, title, () => tempo(bpm() * by), { enabled: () => bpm() * by >= SLOWEST && bpm() * by <= FASTEST })),
         // A track is what something plays: which is asked for next.
-        command('song.track', 'New track', () => openAsk(), { aka: ['track', 'add track', 'add a track', 'another track', 'new instrument', 'add instrument', 'add an instrument'] }),
+        command('song.track', 'New track', () => openAsk({ track: true }), { aka: ['track', 'add track', 'add a track', 'another track', 'new instrument', 'add instrument', 'add an instrument'] }),
         command('song.marker', 'Add marker', () => {
             const { arrangement, currentTick, mintId, apply } = song();
             apply(addMarker(arrangement ?? beginSong(), currentTick(), mintId).verbs);

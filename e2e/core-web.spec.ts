@@ -679,7 +679,6 @@ test('the page asks for MIDI only on a click, and then the device takes the midi
 
     // Settings, Audio: the browser's sound, nothing to choose.
     await page.getByRole('button', { name: 'Settings' }).click();
-    await page.getByRole('tab', { name: 'Audio' }).click();
     await expect(page.getByText('This browser', { exact: true }).last()).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Devices' })).toHaveCount(0);
     await expect(page.getByRole('slider', { name: 'Key velocity' })).toBeVisible();
