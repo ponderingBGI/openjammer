@@ -2,11 +2,11 @@ import { create } from 'zustand';
 
 /** The places that edit with a selection and a viewport of their own. */
 export type EditingSurfaceId = 'canvas' | 'arrangement';
-/** Every place a hand can be: the editing ones, and the two that cover the canvas: Studio, and ComfyUI's own page. */
-export type SurfaceId = EditingSurfaceId | 'studio' | 'comfyui';
+/** Every place a hand can be: the editing ones, and those that cover the canvas: Studio, ComfyUI's own page, and the words of the song. */
+export type SurfaceId = EditingSurfaceId | 'studio' | 'comfyui' | 'words';
 
 /** Whether a surface covers the canvas and its dock whole. */
-export const coversCanvas = (surface: SurfaceId): boolean => surface === 'studio' || surface === 'comfyui';
+export const coversCanvas = (surface: SurfaceId): boolean => surface === 'studio' || surface === 'comfyui' || surface === 'words';
 
 /** The dock's height when it opens, and the least one wants inside a clip, as parts of the window. */
 export const DOCK_SIZE = 0.38;
@@ -34,6 +34,8 @@ interface UiViewState {
     studioKind: string | null;
     /** The node whose workflow ComfyUI's page shows. */
     comfyNodeId: string | null;
+    /** The card whose words are open. */
+    wordsNodeId: string | null;
     /** Put the hands somewhere. The timeline opens the dock; the canvas is uncovered if the dock hid it. */
     setSurface: (surface: SurfaceId, songNodeId?: string | null) => void;
     /** The hands went there by themselves (a press, focus): nothing opens or closes. */
@@ -49,6 +51,8 @@ interface UiViewState {
     openStudio: (nodeId?: string | null) => void;
     /** Into ComfyUI, on the workflow of this node. */
     openComfy: (nodeId: string) => void;
+    /** The words of this card as large as the screen. */
+    openWords: (nodeId: string) => void;
     /** The person shows another generator in Studio (`''`: a new one), a fresh screen. */
     chooseStudioNode: (nodeId: string | null) => void;
     /** The generator Studio made by a first Make is the one it shows, on the same screen. */
@@ -67,6 +71,7 @@ export const useUiViewStore = create<UiViewState>((set) => ({
     studioPick: 0,
     studioKind: null,
     comfyNodeId: null,
+    wordsNodeId: null,
     setSurface: (surface, songNodeId) => set((state) => ({
         surface,
         songNodeId: songNodeId === undefined ? state.songNodeId : songNodeId,
@@ -91,6 +96,7 @@ export const useUiViewStore = create<UiViewState>((set) => ({
         ? { surface: 'studio' }
         : { surface: 'studio', studioNodeId: nodeId, studioPick: state.studioPick + 1, studioKind: null })),
     openComfy: (comfyNodeId) => set({ surface: 'comfyui', comfyNodeId }),
+    openWords: (wordsNodeId) => set({ surface: 'words', wordsNodeId }),
     chooseStudioNode: (studioNodeId) => set((state) => ({ studioNodeId, studioPick: state.studioPick + 1, studioKind: null })),
     settleStudioNode: (studioNodeId) => set({ studioNodeId }),
     chooseStudioKind: (studioKind) => set({ studioKind }),

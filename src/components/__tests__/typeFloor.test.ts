@@ -101,6 +101,7 @@ const NOT_TEXT: ReadonlyMap<string, string> = new Map([
     ['packages/oj-ui/src/components/OffscreenPointer/OffscreenPointer.css', '12px on an off-canvas pointer chip; listed as floor DEBT below, and its size is off the scale for the same reason'],
     ['packages/oj-ui/src/components/ValueScrubber/ValueScrubber.css', '12px inside a scrubber INPUT; same run as the debt entry below'],
     ['src/components/Nodes/looks/MiniLab3.css', 'the PRINT on the picture of a real device, as small beside its knobs as on the device; every control says its name in its hint'],
+    ['src/components/Words/Words.css', 'the WORDS OF A SONG, sung from across a stage: as large as the screen has room for, 16px at the very least'],
 ]);
 
 /**
