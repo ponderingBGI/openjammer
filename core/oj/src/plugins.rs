@@ -377,10 +377,13 @@ fn parse_probe(text: &str, file: &Path) -> Result<Vec<Probed>, String> {
                 };
                 let features_said = feature_words(features);
                 let changes_notes = features_said.iter().any(|f| f == "note-effect");
-                let instrument = *instrument == "1" && !changes_notes;
                 // Many a synthesizer has an output for notes too, which says
-                // no more than what went in: its sound is what it gives.
-                let gives_notes = num(gives)? > 0 && !(instrument && num(main_out)? > 0);
+                // no more than what went in: its sound is what it gives. One
+                // with no sound of its own is no instrument, whatever it says.
+                let makes = num(gives)? > 0;
+                let instrument =
+                    *instrument == "1" && !(makes && (changes_notes || num(main_out)? == 0));
+                let gives_notes = makes && !instrument;
                 // The sound ports of what makes notes only are there for
                 // hosts that know no such plugin.
                 let sounds = |channels: u32| match gives_notes && changes_notes {
@@ -976,7 +979,7 @@ fn candidates(
 
 /// How plugins are read. A part of every stamp: count it up when a probe
 /// finds more or other things in the same file, and all are read once more.
-const PROBE: u64 = 3;
+const PROBE: u64 = 4;
 
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time

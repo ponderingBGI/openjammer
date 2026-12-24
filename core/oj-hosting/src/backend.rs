@@ -337,6 +337,38 @@ pub enum HostedEvent {
     },
 }
 
+/// What a MIDI 1.0 message a plugin made says of notes: `None` for one about
+/// anything else. The end of every note of a channel names no key (-1).
+#[cfg(any(feature = "clap-host", feature = "juce"))]
+fn note_of_midi(at_frame: u32, [status, key, value]: [u8; 3]) -> Option<HostedEvent> {
+    let (port, note_id) = (0, -1);
+    let channel = i16::from(status & 0xf);
+    let velocity = f64::from(value & 0x7f) / 127.0;
+    let key = i16::from(key & 0x7f);
+    let off = |key| HostedEvent::NoteOff {
+        at_frame,
+        port,
+        channel,
+        key,
+        note_id,
+        velocity: 0.0,
+    };
+    match status & 0xf0 {
+        0x90 if velocity > 0.0 => Some(HostedEvent::NoteOn {
+            at_frame,
+            port,
+            channel,
+            key,
+            note_id,
+            velocity,
+        }),
+        0x80 | 0x90 => Some(off(key)),
+        // All sound off, and all notes off.
+        0xb0 if key == 120 || key == 123 => Some(off(-1)),
+        _ => None,
+    }
+}
+
 /// One plugin-originated parameter transaction event.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ParamGesture {

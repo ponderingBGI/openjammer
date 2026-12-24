@@ -1831,21 +1831,6 @@ fn note_as_midi(event: &HostedEvent) -> Option<(u32, u16, [u8; 3])> {
     ))
 }
 
-/// What a MIDI 1.0 message says of notes, as [`push_note_output`] takes it:
-/// the kind, the channel, the key (-1 is every key) and the velocity. `None`
-/// for a message about anything else.
-fn midi_as_note([status, key, value]: [u8; 3]) -> Option<(u8, i16, i16, f64)> {
-    let (channel, key) = (i16::from(status & 0xf), i16::from(key & 0x7f));
-    let velocity = f64::from(value & 0x7f) / 127.0;
-    match status & 0xf0 {
-        0x90 if value > 0 => Some((0, channel, key, velocity)),
-        0x80 | 0x90 => Some((1, channel, key, velocity)),
-        // All sound off, and all notes off.
-        0xb0 if key == 120 || key == 123 => Some((1, channel, -1, 0.0)),
-        _ => None,
-    }
-}
-
 fn capture_output_events(
     events: &EventBuffer,
     gestures: &mut Vec<ParamGesture>,
@@ -1898,9 +1883,9 @@ fn capture_output_events(
         } else if let Some(note) = event.as_event::<NoteEndEvent>() {
             push_note_output(notes, note.pckn(), event.header().time(), 3, 0.0);
         } else if let Some(midi) = event.as_event::<MidiEvent>() {
-            if let Some((kind, channel, key, velocity)) = midi_as_note(midi.data()) {
-                let pckn = clack_host::events::Pckn::from_raw(0, channel, key, -1);
-                push_note_output(notes, pckn, event.header().time(), kind, velocity);
+            let note = super::note_of_midi(event.header().time(), midi.data());
+            if notes.len() < notes.capacity() {
+                notes.extend(note);
             }
         }
     }

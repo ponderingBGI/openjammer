@@ -60,6 +60,7 @@ struct OjPluginDesc {
     format: c_int,
     is_instrument: i32,
     accepts_midi: i32,
+    makes_midi: i32,
     has_editor: i32,
     main_in: u16,
     main_out: u16,
@@ -104,6 +105,7 @@ extern "C" {
     fn ojhost_release(plugin: *mut OjPlugin);
     fn ojhost_queue_param(plugin: *mut OjPlugin, index: u32, value: c_float);
     fn ojhost_queue_midi(plugin: *mut OjPlugin, frame: i32, status: u8, data1: u8, data2: u8);
+    fn ojhost_next_midi(plugin: *mut OjPlugin, frame: *mut i32, message: *mut u8) -> i32;
     fn ojhost_song(
         plugin: *mut OjPlugin,
         known: c_int,
@@ -296,7 +298,7 @@ pub(super) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescr
             port_configs: Vec::new(),
             note_ports: PortCounts {
                 audio_in: u16::from(d.accepts_midi != 0),
-                audio_out: 0,
+                audio_out: u16::from(d.makes_midi != 0),
             },
             param_count: params.len() as u32,
             params,
@@ -728,6 +730,19 @@ impl HostedBackend for JuceBackend {
     fn set_param(&mut self, id: u16, value: f32) {
         // SAFETY: a live plugin; the C++ side bounds the index.
         unsafe { ojhost_queue_param(self.plugin, id as u32, value) };
+    }
+
+    fn drain_output_events(&mut self, into: &mut Vec<HostedEvent>) {
+        let (mut frame, mut message) = (0i32, [0u8; 3]);
+        while into.len() < into.capacity() {
+            // SAFETY: a live plugin, a frame and three bytes to write to.
+            let more =
+                unsafe { ojhost_next_midi(self.plugin, &mut frame, message.as_mut_ptr()) } != 0;
+            if !more {
+                break;
+            }
+            into.extend(super::note_of_midi(frame.max(0) as u32, message));
+        }
     }
 
     fn set_song(&mut self, song: Option<SongAt>) {

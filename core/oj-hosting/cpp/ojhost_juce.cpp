@@ -458,6 +458,9 @@ struct OjPlugin {
     std::unique_ptr<HostWindow> editor;
     AudioBuffer<float> buffer;
     MidiBuffer midi;
+    // What the plugin made in the block before, and the next of it to be asked for.
+    MidiBuffer made;
+    MidiBufferIterator next = made.cbegin();
     int maxBlock = 0;
     int preparedChannels = 0;
     double rate = 48000.0;
@@ -681,6 +684,7 @@ OjProbeResult ojhost_probe (const char* path, OjPluginFormat format, const char*
         d.format = formatOf (*t);
         d.is_instrument = (t->isInstrument || (mainChannels (*inst, true) == 0 && inst->acceptsMidi())) ? 1 : 0;
         d.accepts_midi = inst->acceptsMidi() ? 1 : 0;
+        d.makes_midi = inst->producesMidi() ? 1 : 0;
         // Not `hasEditor()`: JUCE's VST3 host answers it by making the
         // editor, which some plugins cannot do without a display (Dexed
         // crashes). Whether there is one is found when it is opened.
@@ -768,6 +772,8 @@ int32_t ojhost_prepare (OjPlugin* plugin, double sample_rate, int32_t max_block)
     plugin->buffer.setSize (plugin->preparedChannels, plugin->maxBlock, false, true, false);
     // Notes are a few bytes each; this holds far more than a block carries.
     plugin->midi.ensureSize (8192);
+    plugin->made.ensureSize (8192);
+    plugin->next = plugin->made.cbegin();
     plugin->instance->setRateAndBufferSizeDetails (sample_rate, plugin->maxBlock);
     plugin->instance->prepareToPlay (sample_rate, plugin->maxBlock);
     plugin->prepared = true;
@@ -864,14 +870,36 @@ void copyOutputs (OjPlugin* plugin, float* const* outputs, int32_t out_channels,
     }
     fullSize (plugin);
 }
+
+// After a block its MIDI is what the plugin made, where it makes any: kept
+// until the next one. The two buffers change places, so no memory is made.
+void keepMidi (OjPlugin* plugin) {
+    if (plugin->instance->producesMidi()) plugin->made.swapWith (plugin->midi);
+    else plugin->made.clear();
+    plugin->midi.clear();
+    plugin->next = plugin->made.cbegin();
+}
 } // namespace
+
+int32_t ojhost_next_midi (OjPlugin* plugin, int32_t* frame, uint8_t message[3]) {
+    if (plugin == nullptr) return 0;
+    while (plugin->next != plugin->made.cend()) {
+        const auto event = *plugin->next;
+        ++plugin->next;
+        if (event.numBytes < 1 || event.numBytes > 3) continue;
+        *frame = event.samplePosition;
+        for (int i = 0; i < 3; ++i) message[i] = i < event.numBytes ? event.data[i] : (uint8_t) 0;
+        return 1;
+    }
+    return 0;
+}
 
 void ojhost_process (OjPlugin* plugin, const float* const* inputs, int32_t in_channels,
                      float* const* outputs, int32_t out_channels, int32_t nframes) {
     if (plugin == nullptr || plugin->instance == nullptr || ! plugin->prepared) return;
     const int n = fillInputs (plugin, inputs, in_channels, nframes);
     plugin->instance->processBlock (plugin->buffer, plugin->midi);
-    plugin->midi.clear();
+    keepMidi (plugin);
     copyOutputs (plugin, outputs, out_channels, n);
 }
 
