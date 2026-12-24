@@ -1187,6 +1187,8 @@ struct Service {
     takes: oj_timeline::take::Takes,
     /// Their journal beside the song.
     journal: oj_timeline::journal::Journal,
+    /// The takes recorded by hand, kept on the disk as they record.
+    kept_takes: crate::kept_takes::Kept,
     /// A pass could not be put in the song: the journal stays, for the
     /// next open to try again.
     journal_kept: bool,
@@ -1561,6 +1563,10 @@ pub fn serve(
         eprintln!("note: {line}");
         gave_way.push(format!("problem {line}"));
     }
+    for line in crate::kept_takes::recover(path) {
+        eprintln!("note: {line}");
+        gave_way.push(line);
+    }
     // The song beside the patch, which its `timeline.track` nodes play.
     let song_file = crate::timeline::file(path);
     let song_text = crate::timeline::read_file(&song_file).map_or(String::new(), |(t, _)| t);
@@ -1734,6 +1740,7 @@ pub fn serve(
         discovering: None,
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
+        kept_takes: Default::default(),
         journal_kept: !recovered.done,
         reached: Instant::now(),
         decoder,
@@ -1900,8 +1907,11 @@ pub fn serve(
         for line in service.recorded(&take) {
             service.tell_all(&line);
         }
+        service.kept_takes.made(&take, &mut service.journal);
         service.sound_takes.made(take);
     }
+    // One still recording is kept when the patch is opened again.
+    service.keep_takes(true);
     // The sound of each pass that ended goes into the song now, after
     // what is being read already: in the order the passes were recorded.
     let patience = Instant::now() + TAKES_PATIENCE;
@@ -3757,8 +3767,10 @@ impl Service {
                 for line in lines {
                     self.tell_all(&line);
                 }
+                self.kept_takes.made(&take, &mut self.journal);
                 self.sound_takes.made(take);
             }
+            self.keep_takes(false);
             self.collect_takes();
             self.feed_sounds();
             let due = self.stage.player.sandbox.plugins.due();
@@ -3884,6 +3896,17 @@ impl Service {
             }
             self.stage.leave();
         }
+    }
+
+    /// Keep what the takes started by hand hold so far on the disk.
+    fn keep_takes(&mut self, now: bool) {
+        self.kept_takes.keep(
+            &self.path,
+            &self.stage.player.sandbox.recorders,
+            self.stage.rate,
+            &mut self.journal,
+            now,
+        );
     }
 
     /// What to say of a take a recorder made: `recorded <node> blob:<hash>:<name>.wav

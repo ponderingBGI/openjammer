@@ -11,6 +11,7 @@ import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { instrumentPlayed, playerOf, playsTrack } from '../song/beginSong';
 import { useInk, type InkPlace } from '../song/ink';
 import { followSong } from '../song/playInk';
+import { followHands } from '../song/turns';
 import { DEFAULT_PPQ as PPQ, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';
 import type { Verb } from '../song/verbs';
@@ -27,7 +28,7 @@ const EARLY = PPQ / 2;
 
 /** Where the song is at `now`, for a note that sounds then. `countedFrom` is when it began to count in. */
 export function inkPlace(now: number, countedFrom: number): InkPlace {
-    const { arrangement, isPlaying, transportPending, transportMotion, playheadTick, playOriginTick, currentTick, countInBars } = useArrangementStore.getState();
+    const { arrangement, isPlaying, isRecording, transportPending, transportMotion, playheadTick, playOriginTick, currentTick, countInBars } = useArrangementStore.getState();
     const ticksPerMs = ((arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120) * (arrangement?.ppq ?? PPQ)) / 60000;
     if (arrangement && isPlaying && transportPending !== 'play') {
         if (transportMotion !== COUNTING_IN) return { rolling: true, tick: currentTick(), ticksPerMs };
@@ -35,6 +36,8 @@ export function inkPlace(now: number, countedFrom: number): InkPlace {
         const tick = playheadTick - countInBars * timebase(arrangement).ticksPerBar + (now - countedFrom) * ticksPerMs;
         if (tick >= -EARLY) return { rolling: true, tick, ticksPerMs };
     }
+    // Play is asked for and the engine has not begun: what is struck now is played along (`playInk.ts` puts it where the song is once it has).
+    if (arrangement && isPlaying && !isRecording && transportPending === 'play') return { rolling: true, tick: playOriginTick, ticksPerMs };
     // A place just pressed on the ruler counts before the engine has said it is there.
     const tick = transportPending === 'seek' ? playOriginTick : playheadTick;
     const { inside } = useTrackLaneViewStore.getState();
@@ -151,12 +154,11 @@ export function attachCoreInk(session: CoreSession): () => void {
             if (cursor !== before.cursor && entries === before.entries) follow(entries[Math.min(cursor, before.cursor)], cursor > before.cursor);
         }),
     ];
-    const unfollow = followSong();
+    const unfollow = [followSong(), followHands()];
     if (session.status === 'live') void list();
     return () => {
         gone = true;
-        unfollow();
-        for (const off of offs) off();
+        for (const off of [...unfollow, ...offs]) off();
         useInk.getState().clear();
     };
 }

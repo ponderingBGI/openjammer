@@ -19,6 +19,7 @@
 
 import { outputStageRefs, trackOutputParams, type AddressableParam } from '../song/automation';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from '../song/types';
+import { kindParams } from './projection';
 import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind } from './protocol';
 import { songId, type SongNames } from './coreSongNotes';
 
@@ -164,7 +165,9 @@ function inputParam(node: string, kindId: string, kind: Kind | undefined, port: 
     const min = typeof spec?.min === 'number' ? spec.min : 0;
     const max = typeof spec?.max === 'number' && spec.max > min ? spec.max : min + 1;
     const fallback = typeof spec?.default === 'number' ? spec.default : min;
+    const said = kind && kindParams(kind).find((param) => param.name === port);
     const param: AddressableParam = {
+        ...said,
         ref: `${node}.${port}`,
         id: 0,
         name: port,

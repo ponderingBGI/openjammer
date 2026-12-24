@@ -218,7 +218,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
     let head = header && free(header) ? header : 'song';
     for (let n = 2; !free(head); n++) head = `song-${n}`;
     const body = [...doc.nodes];
-    doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)]])], ...body]);
+    doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)], ['key', arr.key ? quoteText(arr.key) : null]])], ...body]);
     return doc;
 }
 
@@ -403,6 +403,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         tracks: tracks.map(({ order: _order, ...track }) => track),
     };
     const all: Source[] = [...sources.values(), ...sounds.values()];
+    const key = head && text(head, 'key');
+    if (key) arr.key = key;
     if (all.length) arr.sources = Object.fromEntries(all.map((source) => [source.id, source]));
     if (locations.length) arr.locations = locations;
     return arr;
@@ -646,7 +648,7 @@ function inputLines(patch: CoreDoc, id: string, input: string, taken: Set<string
     const lines = [`wire ${from} -> ${id}.sound`];
     if (!heard.length) return [...lines, `set ${id}.monitor 0`, ...heardLines(patchAfter(patch, lines), id, `${id}.audio`, kinds, taken)];
     const mix = mixLines(patch, id, `${id}.audio`, taken);
-    return [...lines, ...heard.map((to) => `unwire ${to}`), ...mix.lines, ...heard.map((to) => `wire ${mix.after} -> ${to}`)];
+    return [...lines, ...mix.lines, ...heard.flatMap((to) => [`unwire ${to}`, `wire ${mix.after} -> ${to}`])];
 }
 
 /** Why no new track can play the node `ref`, or null when one can. */
@@ -779,13 +781,14 @@ export function untrackLines(patch: CoreDoc, id: string): string[] {
         const into = patch.wires.get(`${node}.audio`);
         return into && source(into);
     };
-    const lines = [`del ${id}`, ...[...strips].map((strip) => `del ${strip}`)];
+    const lines: string[] = [];
     for (const [to, from] of patch.wires) {
         const target = splitRef(to)[0];
         if (target === id || strips.has(target)) continue;
         const before = source(from);
-        if (before && before !== from) lines.push(`wire ${before} -> ${to}`);
+        if (before && before !== from) lines.push(`unwire ${to}`, `wire ${before} -> ${to}`);
     }
+    lines.push(`del ${id}`, ...[...strips].map((strip) => `del ${strip}`));
     return [...lines, ...tidyLines(patch, lines)];
 }
 
@@ -1422,8 +1425,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (!node) return;
         tempoSent = arr.tempoBpm;
         meterSent = (arr.timeSignature ?? [4, 4]).join('/');
-        // The loop as it is now: it may have been moved while the edit was on its way.
-        if (store.getState().loopEnabled) loopTo(store.getState().arrangement ?? arr, node);
+        if (store.getState().loopEnabled) tellLoop();
     };
 
     /** Tell the transport the tempo and meter of the song, where they are others than it said. */
@@ -1515,16 +1517,26 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);
-        if (store.getState().loopEnabled) loopTo(arr, node);
+        if (store.getState().loopEnabled) loopMoved();
     };
 
-    const loopTo = (arr: Arrangement, node: string) => {
-        const loop = (arr.locations ?? []).find((location) => location.kind === 'loop' && location.endTick !== undefined);
+    /** Tell the transport the loop as it is now. */
+    const tellLoop = () => {
+        const node = transportNode();
+        const { arrangement: arr, loopEnabled } = store.getState();
+        if (disposed || !node || !arr) return;
+        const loop = loopEnabled ? (arr.locations ?? []).find((location) => location.kind === 'loop' && location.endTick !== undefined) : undefined;
         const ppq = arr.ppq ?? PPQ;
         const words = loop ? `loop ${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}` : 'loop off';
         if (words === loopSent) return;
         loopSent = words;
         void session.transport(words, node);
+    };
+
+    /** The loop changed. A transport of an edit on its way is here before the engine runs it, and would refuse to hear of it. */
+    const loopMoved = () => {
+        if (edits.busy) queue = queue.then(tellLoop);
+        else tellLoop();
     };
 
     /**
@@ -1729,15 +1741,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 else store.setState({ playheadTick: state.playOriginTick, transportPending: null, pendingSeekSample: null });
             });
         },
-        loop: (arr, on) => {
-            const node = transportNode();
-            if (!node) return;
-            if (on) loopTo(arr, node);
-            else {
-                loopSent = 'loop off';
-                void session.transport('loop off', node);
-            }
-        },
+        loop: loopMoved,
         lacks: (feature) => CORE_SONG_LACKS[feature],
         bringSound: (what) => bringSound(session, what),
         // The track's own node sounds the key on whatever it plays: the
@@ -1971,7 +1975,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         store.subscribe((state, before) => {
             if (adopting || !loaded) return;
             // A gesture's previews are not edits yet: what it commits is. A
-            // fader or a pan is heard as it moves, though: its levels are
+            // fader, a pan or a line of automation is heard as it moves, though: it is
             // sent while it moves, one request at a time, and the gesture is
             // still one step of undo.
             if (state.isGestureOpen()) {
@@ -1992,7 +1996,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     ];
     // An export waits for what is queued: the refusals among those edits, not older ones.
     const drainQueue = () => edits.wait(queue);
-    setSongQueue(drainQueue);
+    setSongQueue(drainQueue, undefined, () => edits.busy);
     if (session.status === 'live') {
         followPosition();
         syncRecording();

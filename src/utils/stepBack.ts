@@ -73,8 +73,11 @@ export function stepBackFor(made: CardBox): void {
     let set = canvas;
     const show = (t: number) => {
         const now = useCanvasStore.getState();
-        // The person took the canvas themselves.
-        if (now.pan !== set.pan || now.zoom !== set.zoom) return false;
+        if (now.pan !== set.pan || now.zoom !== set.zoom) {
+            // A card opened on the way there: it goes on from where that ends. Else the person took the canvas themselves.
+            if (makingRoom()) stepBackFor(made);
+            return false;
+        }
         const zoom = canvas.zoom / (1 + (larger - 1) * t);
         const at = { x: view.left + (to.x - view.left) * t, y: view.top + (to.y - view.top) * t };
         now.setZoom(zoom);

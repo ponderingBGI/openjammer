@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Chip, Hint, IconButton, Kbd, setExplainMode, useHintState, useModalOpen } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
+import { keysNow } from '../../core/coreKeys';
 import { inWebCore } from '../../core/coreSwitch';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { useAudioStore } from '../../store/audioStore';
@@ -112,7 +113,7 @@ export function HelpPanel() {
             <header className="oj-help__head">
                 <h3 className="oj-help__title">{pointed ? pointed.hint : 'Explain'}</h3>
                 {pointed ? (
-                    pointed.keys && <Kbd className="oj-help__mode">{pointed.keys}</Kbd>
+                    pointed.keys && <Kbd className="oj-help__mode">{keysNow(pointed.keys)}</Kbd>
                 ) : currentMode !== 1 && (
                     <span className="oj-help__mode">
                         <Kbd>{currentMode}</Kbd>
@@ -148,7 +149,7 @@ export function HelpPanel() {
                                 <li key={row.label}>
                                     <span className="oj-help__keys">
                                         {row.keys.map((key) => (
-                                            <Kbd key={key}>{key}</Kbd>
+                                            <Kbd key={key}>{keysNow(key)}</Kbd>
                                         ))}
                                     </span>
                                     <span className="oj-help__label">{row.label}</span>

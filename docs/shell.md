@@ -6,7 +6,9 @@ way. The rules, in the order they win:
 1. **The canvas is always there.** Nothing replaces it. The timeline is an add-on docked below
    it; the canvas runs on behind the dock and slides up to stay in view.
 2. **A bare start.** A new project is a keyboard, a synth and a speaker, an empty timeline, and
-   nothing to answer first. `2` switches its keyboard on, and the letters are notes.
+   nothing to answer first. `2` switches its keyboard on, and the letters are notes: those its
+   keys show, and not `L`, which loops the song. With Shift a letter is never a note and always its
+   shortcut (`Shift+E` goes inside), and a hint shows it so while the keyboard is on.
 3. **Show, then say.** A thing teaches by moving. Words and shortcuts live in one place, the
    hover hint and the Explain mode (`src/hints.ts`), never on the chrome.
 4. **What is fine says nothing.** Status shows only when something is wrong, or when there is
@@ -20,7 +22,8 @@ way. The rules, in the order they win:
 by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The letters of
 the computer are shortcuts. They are notes only while a Keyboard card (`keys.in`) is switched on, by
 its number (`2` to `9`) or a press on that number on the card, and only in the rows chosen on it;
-`Esc` or `1` switches it off (`src/core/coreKeys.ts`). A browser starts sound on a person's first
+`Esc` or `1` switches it off (`src/core/coreKeys.ts`). With none on, a letter that is a note and no
+shortcut nudges that number on the cards. A browser starts sound on a person's first
 touch, and that number is one.
 
 **Starter sets** to begin from instead, in File ▸ New from Example and in the field, in the page and in
@@ -68,6 +71,11 @@ A tuner takes nothing out of the way: it listens beside.
 grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
+
+**A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
+any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
+song ([timeline.md](timeline.md#automation-on-the-core)). One hook says where a dial stands and who
+turns it (`useDialled.ts`): a cable, the song, or the hand.
 
 **A control is what it is.** What is on or off is a switch, what chooses shows its choices, what counts
 goes by ones, and only an amount between two ends is a dial ([node-standards.md](node-standards.md)).
@@ -168,6 +176,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
   chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen
   card to "rename". It is done at once, and no AI is asked.
+- **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
+  hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.

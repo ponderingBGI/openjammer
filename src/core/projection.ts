@@ -19,7 +19,7 @@
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
-import { VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
+import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -481,7 +481,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, 'text.lyrics': 379 };
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, 'text.lyrics': 379 };
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
 
@@ -503,7 +503,7 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
         const turned = dials.some((name) => name in wired);
         return groupCard(dials.length, Math.max([...shown.in].filter((name) => !dials.includes(name)).length, shown.out.size), turned);
     }
-    if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
+    if ((kind?.patch && !LIVE_FACES[kindId]) || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
     // Up to six dials of a card at rest stand in one row, those it keeps folded left out; a plugin's are those its face shows.
     const face = kind?.plugin && pluginFaceParams(kind, shown?.in ?? [], {});
     const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter((port) => (face ? face.has(port.name) : isDial(port) && onGenericFace(kind!, port)));
@@ -511,10 +511,22 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
     const dials = out + numbers.filter((port) => folded(kindId, port.name) && shown?.in.has(port.name)).length;
     const drawn = kind && shown ? faceInputs(kind) : new Set<string>();
     const rows = Math.max(1, [...shown?.in ?? []].filter((port) => !drawn.has(port)).length, shown?.out.size ?? 0);
+    const plain = kind && !kind.plugin && !faceForKind(kindId) && !(kindId in TALL_AT_REST) && (LIVE_FACES[kindId]?.extraHeight ?? PICTURE_HEIGHT) === PICTURE_HEIGHT ? plainAtRest(kind, dials) : undefined;
     return {
-        width: Math.max(width, WIDE_AT_REST[kindId] ?? 0, dials > 3 && dials <= KNOBS_IN_A_ROW ? 32 + 78 * dials : 0),
-        height: Math.min(height, TALL_AT_REST[kindId] ?? 240) + SOCKET_ROW * (rows - 1) + (dials && !out ? KNOB_ROW : 0) + (numbers.some((port) => shown?.in.has(port.name)) ? DIAL_SOCKET : 0),
+        width: Math.max(plain?.width ?? width, WIDE_AT_REST[kindId] ?? 0, dials > 3 && dials <= KNOBS_IN_A_ROW ? 32 + 78 * dials : 0),
+        height: (plain?.height ?? Math.min(height, TALL_AT_REST[kindId] ?? 240)) + SOCKET_ROW * (rows - 1) + (dials && !out ? KNOB_ROW : 0) + (numbers.some((port) => shown?.in.has(port.name)) ? DIAL_SOCKET : 0),
     };
+}
+
+/**
+ * A card at rest with no face of its own, as drawn: a row of sockets, the
+ * picture it may have, its dials in one row, under each other what chooses and
+ * the numbers with no ends, and what it reads.
+ */
+function plainAtRest(kind: Kind, dials: number): { width: number; height: number } {
+    const others = kind.in.filter((port) => onGenericFace(kind, port) && !isDial(port) && port.flow !== 'event' && !folded(kind.id, port.name)).length;
+    const picture = LIVE_FACES[kind.id];
+    return { width: picture?.width ?? 200, height: 93 + (picture ? PICTURE_HEIGHT - 4 : 0) + (dials ? 83 : 0) + 38 * others + outputsHeight(kind) };
 }
 
 /** What a keyboard brings along beside its notes. */
@@ -904,7 +916,7 @@ function clampToPort(kind: Kind | undefined, port: string, value: number): numbe
 const STARTS: Readonly<Record<string, ReadonlyArray<readonly [port: string, value: number]>>> = {
     'audio.distortion': [['level', 0.3]],
 };
-export const startSets = (kind: string, sets?: ReadonlyMap<string, number>): ReadonlyMap<string, number> => new Map([...(STARTS[kind] ?? []), ...(sets ?? [])]);
+export const startSets = <Value>(kind: string, sets?: ReadonlyMap<string, Value>): ReadonlyMap<string, number | Value> => new Map<string, number | Value>([...(STARTS[kind] ?? []), ...(sets ?? [])]);
 
 /**
  * Add a node of a kind where the pointer is: the node, then its place. With no

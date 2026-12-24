@@ -184,6 +184,67 @@ describe('Play', () => {
     });
 });
 
+describe('a key struck right after Play', () => {
+    beforeEach(() => store().setArrangement(songWith()));
+    const kept = () => {
+        store().stop();
+        at(0);
+        now += 5000;
+        store().seek(0);
+        playSong();
+        return notes();
+    };
+
+    it('before the engine has begun is the first beat, as long as it was held, and goes on into what follows', () => {
+        playSong();
+        now += 40;
+        on(60);
+        now += 80;
+        // It began while the key was down.
+        at(0);
+        now += 120;
+        off(60);
+        at(120 * PER_MS);
+        now += 280;
+        at(400 * PER_MS);
+        strike(64);
+        expect(useInk.getState().phrases).toHaveLength(1);
+        expect(kept()).toEqual([[60, 0, 384], [64, 768, 192]]);
+    });
+
+    it('is where the song was by then, when the engine says so late', () => {
+        playSong();
+        now += 200;
+        on(60);
+        now += 50;
+        off(60);
+        now += 50;
+        // It says where it is after 300 ms, and has been playing for 250 of them.
+        at(250 * PER_MS);
+        now += 250;
+        at(500 * PER_MS);
+        strike(64, 50);
+        expect(useInk.getState().phrases).toHaveLength(1);
+        expect(kept()).toEqual([[60, 288, 96], [64, 960, 96]]);
+    });
+
+    it('from a place the playhead does not stand at, begins there', () => {
+        store().setArrangement(songWith([bar('a', 0)]));
+        store().seek(0);
+        strike(62);
+        now += 10;
+        // No room at the playhead: Play begins behind the clip, where the phrase lies.
+        playSong();
+        const from = clips().at(-1)!.startTick;
+        expect(from).toBeGreaterThan(0);
+        now += 20;
+        on(60);
+        now += 30;
+        at(from);
+        expect(useInk.getState().phrases.at(-1)!.startTick).toBe(from);
+    });
+});
+
 describe('a loop', () => {
     const begin = (from = 0, to = BAR) => {
         store().setArrangement(songWith([], loop(from, to)));
