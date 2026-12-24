@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptySong } from '../../song/emptySong';
 import { keepPhrase, phraseWindow, useInk } from '../../song/ink';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
+import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useCoreLive } from '../coreLiveStore';
 import { readWav } from '../coreSamples';
@@ -99,6 +100,23 @@ describe('what a microphone hears', () => {
         expect(await inks()).toBe(1);
     });
 
+    it('is one take where two microphones hear one input: of the one chosen last, else of the newer one', async () => {
+        const heardBy = async (...more: string[]) => {
+            useInk.getState().clear();
+            const { session, done } = engine(sing(4, [1, 2]), [], more);
+            detach = attachSoundInk(session, 0);
+            await done();
+            detach();
+            return useInk.getState().phrases.map(({ node }) => node);
+        };
+        expect(await heardBy('node second audio.in')).toEqual(['second']);
+        expect(await heardBy('node second audio.in mute=1')).toContain('mic');
+        expect((await heardBy('node second audio.in channel=2')).sort()).toEqual(['mic', 'second']);
+        useGraphStore.setState({ selectedNodeIds: new Set(['mic']) });
+        expect(await heardBy('node second audio.in')).toEqual(['mic']);
+        useGraphStore.setState({ selectedNodeIds: new Set() });
+    });
+
     it('is on the beat it was sung on while the song plays', async () => {
         // The song begins at frame 24000; the voice comes in on beat 3 as the singer hears it.
         const from = 24_000 + 3 * 24_000 + LATE;
@@ -109,6 +127,21 @@ describe('what a microphone hears', () => {
         expect(phrase!.along).toBe(true);
         // It begins two ms before the first sound.
         expect(Math.abs(phrase!.startTick - 3 * 960)).toBeLessThan(6);
+    });
+
+    it('leaves nothing between what Play kept and what is sung on with the song', async () => {
+        const { session, done } = engine(sing(7, [1, 5]), [[0, line('stopped', 0, 0)], [120_000, line('playing', 0, 120_000)]]);
+        // Play keeps what there is, and the song begins half a second later.
+        const { tap } = session;
+        session.tap = (ref, since) => {
+            if (since === 96_000) useInk.getState().phrases[0]!.take!.stop();
+            return tap(ref, since);
+        };
+        detach = attachSoundInk(session, 0);
+        await done();
+        const phrases = useInk.getState().phrases.filter(({ wiped }) => !wiped);
+        expect(phrases.map(({ along, startTick }) => [along, startTick])).toEqual([[false, 0], [true, 0]]);
+        expect(useInk.getState().phrases).toHaveLength(3);
     });
 
     it('begins again with each pass of a loop, without a gap', async () => {

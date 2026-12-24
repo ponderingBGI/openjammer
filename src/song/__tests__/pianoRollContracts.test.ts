@@ -6,8 +6,7 @@ import {
     moveNotes,
     noteDragFloor,
     quantizeNotes,
-    SWING_OF_THREE,
-    swingGrid,
+    swingNotes,
     resizeNotes,
     setVelocity,
     transposeNotes,
@@ -210,17 +209,19 @@ describe('BC-37 Ardour-rule quantize', () => {
 
     it('counts the pairs that swing in the song, wherever a clip begins', () => {
         const arr = arrangement([{ id: 'q', tick: 0, durTick: 100, pitch: 60 }, { id: 'r', tick: 240, durTick: 100, pitch: 60 }]);
-        expect(quantizeNotes(arr, ['q', 'r'], { startGrid: 240, position: 240, swing: SWING_OF_THREE }).verbs).toEqual([
+        expect(quantizeNotes(arr, ['q', 'r'], { startGrid: 240, position: 240, swing: 100 }).verbs).toEqual([
             { kind: 'editNote', noteId: 'q', patch: { tick: 80 } },
         ]);
     });
 
-    it('swings eighths, and sixteenths where they are played, straight or swung already', () => {
-        expect(swingGrid([0, 480, 960, 1440], 960)).toBe(480);
-        expect(swingGrid([0, 640, 960, 1600], 960)).toBe(480);
-        expect(swingGrid([10, 470, 975, 1450], 960)).toBe(480);
-        expect(swingGrid([0, 240, 480, 960], 960)).toBe(240);
-        expect(swingGrid([0, 320, 480, 960], 960)).toBe(240);
+    it('swings notes by the beats of the song, and one still ends where the next begins', () => {
+        const arr = arrangement([{ id: 'q', tick: 0, durTick: 480, pitch: 60 }, { id: 'r', tick: 480, durTick: 480, pitch: 60 }]);
+        expect(swingNotes(arr, ['q', 'r'], { step: 480, share: 2 / 3, position: 960 }).verbs).toEqual([
+            { kind: 'editNote', noteId: 'q', patch: { tick: 0, durTick: 640 } },
+            { kind: 'editNote', noteId: 'r', patch: { tick: 640, durTick: 320 } },
+        ]);
+        // A clip that begins on the off-beat begins late.
+        expect(swingNotes(arr, ['q', 'r'], { step: 480, share: 2 / 3, position: 480 }).verbs).toMatchObject([{ patch: { tick: 160, durTick: 320 } }, { patch: { tick: 480, durTick: 640 } }]);
     });
 
     it('uses inclusive threshold, one end-grid for zero duration, and no verbs with both flags off', () => {
