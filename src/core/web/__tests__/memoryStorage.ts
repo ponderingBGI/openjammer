@@ -19,7 +19,16 @@ export function memory() {
         return found;
     };
     const storage: ProjectStorage = {
-        list: async () => [...metas.values()].sort((a, b) => b.opened - a.opened),
+        list: async () => [...metas.values()].filter((meta) => !meta.thrown).sort((a, b) => b.opened - a.opened),
+        thrown: async () => [...metas.values()].filter((meta) => meta.thrown).sort((a, b) => b.thrown! - a.thrown!),
+        async throwAway(id, away = true) {
+            const { thrown: _, ...meta } = metas.get(id)!;
+            metas.set(id, away ? { ...meta, thrown: ++clock } : meta);
+        },
+        async erase(id) {
+            metas.delete(id);
+            logs.delete(id);
+        },
         async create(name, fill) {
             const id = newProjectId();
             logs.set(id, '');
@@ -43,7 +52,7 @@ export function memory() {
             logs.set(id, text);
         },
         async rename(meta, name) {
-            const renamed = { ...meta, name: cleanName(name) };
+            const renamed: ProjectMeta = { ...meta, name: cleanName(name), named: true };
             metas.set(meta.id, renamed);
             return renamed;
         },

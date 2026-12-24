@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
-import { Hint, IconButton, IconDownload, IconDuplicate, IconFolder, IconPlus, Input } from '@openjammer/oj-ui';
+import { Hint, IconBin, IconButton, IconDownload, IconDuplicate, IconFolder, IconPlus, IconUndo, Input } from '@openjammer/oj-ui';
 import { inDesktopCore } from '../../core/coreSwitch';
 import { saveCopy } from '../../core/saveCopy';
 import { lookAt, type SongLook } from '../../core/sheetLook';
@@ -18,9 +18,11 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { pressSpace } from '../../core/toggleTransport';
 import { askDesktopProjectOrSay } from '../Shell/newProjectDialog';
+import { useThrownProjects } from '../Shell/otherProjects';
 import { atDesk, drawDesk, flyInto, stepBackToDesk } from './deskFlight';
 import { deskLayout, NAME } from './deskLayout';
 import { SongPicture } from './SongPicture';
+import { dropSheet, pullSheet } from './throwSheet';
 import { useSongs, type SongSheet } from './useSongs';
 import './Songs.css';
 
@@ -51,9 +53,16 @@ function useSeen(ref: RefObject<HTMLElement | null>): boolean {
     return seen;
 }
 
+/** What had the keys is gone: what lies in its place has them. */
+function useTakesOver(ref: RefObject<HTMLElement | null>): void {
+    useLayoutEffect(() => {
+        if (document.activeElement === document.body) ref.current!.focus({ preventScroll: true });
+    }, [ref]);
+}
+
 const backToSong = () => useUiViewStore.getState().setSurface('canvas');
 
-function Sheet({ song, width, height, view, go, held }: {
+function Sheet({ song, width, height, view, go, held, onGone }: {
     song: SongSheet;
     width: number;
     height: number;
@@ -61,10 +70,13 @@ function Sheet({ song, width, height, view, go, held }: {
     go: (sheet: HTMLElement, song: SongSheet) => void;
     /** It is being opened. */
     held: boolean;
+    /** It was thrown off the table. */
+    onGone?: () => Promise<boolean>;
 }) {
     const [look, setLook] = useState<SongLook | null>(null);
     const sheet = useRef<HTMLButtonElement>(null);
     const seen = useSeen(sheet);
+    useTakesOver(sheet);
     const at = song.look && ('project' in song.look ? song.look.project : song.look.example);
     useEffect(() => {
         if (!song.look || !seen) return undefined;
@@ -82,6 +94,7 @@ function Sheet({ song, width, height, view, go, held }: {
             aria-label={song.name}
             aria-current={song.id === 'now' ? 'true' : undefined}
             data-song={song.id}
+            onPointerDown={onGone && ((event) => pullSheet(event.nativeEvent, event.currentTarget, onGone))}
             onClick={(event) => go(event.currentTarget, song)}
         >
             {look && <SongPicture look={look} width={width} view={view} />}
@@ -125,6 +138,17 @@ function Name({ song }: { song: SongSheet }) {
     );
 }
 
+/** Where a song lay that was thrown away, as long as one is here: a press brings it back. */
+function Empty({ name, width, height, back }: { name: string; width: number; height: number; back: () => void }) {
+    const place = useRef<HTMLButtonElement>(null);
+    useTakesOver(place);
+    return (
+        <Hint {...HINTS.bringBack}>
+            <button ref={place} type="button" className="song-empty" style={{ width, height }} aria-label={`Bring back ${name}`} onClick={back}><IconUndo size={28} /></button>
+        </Hint>
+    );
+}
+
 /** The song itself, as a file and as a project of its own. */
 function Out() {
     const sounds = useArrangementStore((state) => state.arrangement !== null);
@@ -136,6 +160,9 @@ function Out() {
     );
 }
 
+/** What lies on the table: a sheet, or the place of one. */
+const LIES = '.song-sheet, .song-empty';
+
 /** The sheet next to `from` that way: the nearest whose middle lies there. */
 function sheetBeside(from: Element, key: string): HTMLElement | undefined {
     const middle = (sheet: Element) => {
@@ -145,7 +172,7 @@ function sheetBeside(from: Element, key: string): HTMLElement | undefined {
     const at = middle(from);
     let nearest: HTMLElement | undefined;
     let least = Infinity;
-    for (const sheet of document.querySelectorAll<HTMLElement>('.song-sheet')) {
+    for (const sheet of document.querySelectorAll<HTMLElement>(LIES)) {
         const to = middle(sheet);
         const along = key === 'ArrowLeft' ? at.x - to.x : key === 'ArrowRight' ? to.x - at.x : key === 'ArrowUp' ? at.y - to.y : to.y - at.y;
         const beside = Math.abs(key === 'ArrowLeft' || key === 'ArrowRight' ? to.y - at.y : to.x - at.x);
@@ -162,8 +189,24 @@ export default function Songs({ open, onGone }: {
     onGone: () => void;
 }) {
     const { now, others, fresh } = useSongs();
+    const thrown = useThrownProjects();
+    // The places of those thrown away in this visit, so that nothing moves up under the hand.
+    const [empties, setEmpties] = useState<{ id: string; at: number }[]>([]);
+    const all = useMemo(() => {
+        const lying: (SongSheet | { empty: ReturnType<typeof useThrownProjects>[number] })[] = [now, ...others];
+        for (const { id, at } of [...empties].sort((a, b) => a.at - b.at)) {
+            const empty = thrown.find((one) => one.id === id);
+            if (empty) lying.splice(at, 0, { empty });
+        }
+        return lying;
+    }, [now, others, thrown, empties]);
+    const throwAway = useCallback(async (song: SongSheet, at: number) => {
+        const gone = await song.throwAway!();
+        if (gone) setEmpties((were) => [...were.filter(({ id }) => id !== song.id), { id: song.id, at }]);
+        return gone;
+    }, []);
     const view = useWindow();
-    const { columns, width, height } = useMemo(() => deskLayout(1 + others.length, view), [others.length, view]);
+    const { columns, width, height } = useMemo(() => deskLayout(all.length, view), [all.length, view]);
     const world = useRef<HTMLDivElement>(null);
     const paper = useRef<HTMLDivElement>(null);
     const [going, setGoing] = useState<SongSheet | null>(null);
@@ -195,7 +238,7 @@ export default function Songs({ open, onGone }: {
             },
         });
     }, [nowSheet, openIt]);
-    useLayoutEffect(drawDesk, [columns, width, height]);
+    useLayoutEffect(drawDesk, [columns, width, height, all.length]);
 
     const first = useRef(true);
     useEffect(() => {
@@ -219,6 +262,8 @@ export default function Songs({ open, onGone }: {
         window.setTimeout(() => { if (goingTo.current === song) flyInto(sheet); }, Math.max(0, wait));
     }, [openIt]);
 
+    const lastThrown = useRef<{ bringBack: () => void }>(undefined);
+    useEffect(() => { lastThrown.current = thrown.find(({ id }) => empties.some((empty) => empty.id === id)); });
     useBindingSet(useMemo<BindingSet>(() => {
         const press = () => {
             const at = document.activeElement;
@@ -231,20 +276,29 @@ export default function Songs({ open, onGone }: {
                 { actionId: 'songs.back', defaultBinding: { key: 'Escape' }, run: () => { backToSong(); return true; } },
                 { actionId: 'canvas.enterNode', run: press },
                 { actionId: 'songs.enter', defaultBinding: { key: 'Enter' }, guard: () => !(document.activeElement instanceof HTMLButtonElement), run: press },
+                { actionId: 'edit.undo', run: () => { lastThrown.current?.bringBack(); return lastThrown.current !== undefined; } },
+                ...['edit.delete', 'canvas.deleteBackspace'].map((actionId) => ({
+                    actionId,
+                    run: () => {
+                        const at = document.activeElement;
+                        if (at instanceof HTMLElement && at.matches('.song-sheet')) at.closest('li')?.querySelector<HTMLElement>('.songs__away button')?.click();
+                        return true;
+                    },
+                })),
                 { actionId: 'canvas.transport', guard: (event) => !event.repeat, run: () => { pressSpace(); return true; } },
             ],
         };
     }, [nowSheet]));
 
     const onKeyDown = (event: ReactKeyboardEvent) => {
-        const from = event.target instanceof Element ? event.target.closest('.song-sheet') : null;
+        const from = event.target instanceof Element ? event.target.closest(LIES) : null;
         if (!from || !event.key.startsWith('Arrow') || event.ctrlKey || event.metaKey || event.altKey) return;
         event.preventDefault();
         event.stopPropagation();
         sheetBeside(from, event.key)?.focus();
     };
     /** Space plays the song, also from a sheet: it presses none. */
-    const onKeyUp = (event: ReactKeyboardEvent) => { if (event.key === ' ' && event.target instanceof Element && event.target.closest('.song-sheet')) event.preventDefault(); };
+    const onKeyUp = (event: ReactKeyboardEvent) => { if (event.key === ' ' && event.target instanceof Element && event.target.closest(LIES)) event.preventDefault(); };
     /** A pinch into a sheet opens it, as a pinch out of the song came here. */
     useEffect(() => {
         const at = world.current;
@@ -265,15 +319,27 @@ export default function Songs({ open, onGone }: {
             <div ref={paper} className="node-canvas-grid" />
             <div ref={world} className="songs__world">
                 <ul className="songs__all" style={{ gridTemplateColumns: `repeat(${columns}, ${width}px)` }} onScroll={drawDesk}>
-                    {[now, ...others].map((song) => (
+                    {all.map((song, at) => ('empty' in song ? (
+                        <li key={song.empty.id} style={{ height: height + NAME }}>
+                            <Empty name={song.empty.name} width={width} height={height} back={song.empty.bringBack} />
+                        </li>
+                    ) : (
                         <li key={song.id} style={{ height: height + NAME }}>
-                            <Sheet song={song} width={width} height={height} view={view} go={go} held={going?.id === song.id} />
+                            <Sheet song={song} width={width} height={height} view={view} go={go} held={going?.id === song.id} onGone={song.throwAway && (() => throwAway(song, at))} />
                             <span className="songs__row">
                                 <Name song={song} />
                                 {song.id === 'now' && <Out />}
+                                {song.throwAway && (
+                                    <span className="songs__out songs__away">
+                                        <IconButton label={`Throw ${song.name} away`} hint={inDesktopCore() ? HINTS.putAway : HINTS.throwAway} icon={<IconBin />} onClick={(event) => {
+                                            const sheet = event.currentTarget.closest('li')?.querySelector<HTMLElement>('.song-sheet');
+                                            if (sheet) void dropSheet(sheet, () => throwAway(song, at));
+                                        }} />
+                                    </span>
+                                )}
                             </span>
                         </li>
-                    ))}
+                    )))}
                 </ul>
                 <ul className="songs__fresh" aria-label="Begin another">
                     {fresh.map((song) => (

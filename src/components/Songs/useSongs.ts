@@ -16,6 +16,8 @@ export interface SongSheet {
     look?: LookedAt;
     /** Open it; false when it did not open, which has been said. */
     open?: () => Promise<boolean>;
+    /** Off the table; false when it stays, which has been said. */
+    throwAway?: () => Promise<boolean>;
 }
 
 /** What a page begins its first project from is what a new one is. */
@@ -28,7 +30,7 @@ export function useSongs(): { now: SongSheet; others: SongSheet[]; fresh: SongSh
     const examples = useExamples();
     return useMemo(() => ({
         now: { id: 'now', name: (inWebCore() ? kept : patchName(served ?? '').replace(/\.oj$/, '')) || 'Untitled' },
-        others: others.map(({ id, name, open }) => ({ id, name, open, look: { project: id } })),
+        others: others.map(({ id, name, open, throwAway }) => ({ id, name, open, throwAway, look: { project: id } })),
         fresh: [
             { id: 'new', name: 'New', open: requestNewProject },
             ...examples.filter(({ id }) => id !== PLAIN).map(({ id, name, open }) => ({ id: `example ${id}`, name, open, look: { example: id } })),

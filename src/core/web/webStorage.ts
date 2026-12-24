@@ -20,12 +20,22 @@ export interface ProjectMeta {
     name: string;
     created: number;
     opened: number;
+    /** The person gave it its name. */
+    named?: true;
+    /** When it was thrown away: it is kept a while longer, unlisted, to be brought back. */
+    thrown?: number;
 }
 
 /** What the page needs of its storage: OPFS, or a stand-in in tests. */
 export interface ProjectStorage {
     /** Every project, the last opened first. */
     list(): Promise<ProjectMeta[]>;
+    /** Those thrown away and not erased yet, the last thrown first. */
+    thrown(): Promise<ProjectMeta[]>;
+    /** Throw a project away, or with `false` bring it back. All of it stays. */
+    throwAway(id: string, away?: boolean): Promise<void>;
+    /** Erase a project with all it holds. */
+    erase(id: string): Promise<void>;
     /**
      * A new project. What `fill` writes into it (its blobs, its notes) is
      * there before the project is listed: until then no tab opens it half made.
@@ -99,7 +109,7 @@ function readMeta(id: string, text: string): ProjectMeta | null {
         const meta = JSON.parse(text) as Partial<ProjectMeta>;
         if (typeof meta.name !== 'string') return null;
         const time = (t: unknown) => (typeof t === 'number' && Number.isFinite(t) ? t : 0);
-        return { id, name: cleanName(meta.name), created: time(meta.created), opened: time(meta.opened) };
+        return { id, name: cleanName(meta.name), created: time(meta.created), opened: time(meta.opened), ...(meta.named === true ? { named: true } : {}), ...(time(meta.thrown) ? { thrown: time(meta.thrown) } : {}) };
     } catch {
         return null;
     }
@@ -163,24 +173,34 @@ export async function opfsStorage(): Promise<ProjectStorage> {
     const blobFolder = async (id: string, create: boolean) => (await folder(id)).getDirectoryHandle('blobs', { create });
     const putMeta = async (meta: ProjectMeta) => {
         const dir = await folder(meta.id, true);
-        await write(await dir.getFileHandle('meta.json', { create: true }), JSON.stringify({ name: meta.name, created: meta.created, opened: meta.opened }), false);
+        await write(await dir.getFileHandle('meta.json', { create: true }), JSON.stringify({ name: meta.name, created: meta.created, opened: meta.opened, named: meta.named, thrown: meta.thrown }), false);
         return meta;
     };
 
-    return {
-        async list() {
-            const found: ProjectMeta[] = [];
-            for await (const [id, handle] of (projects as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-                if (handle.kind !== 'directory' || !isProjectId(id)) continue;
-                try {
-                    const file = await (handle as FileSystemDirectoryHandle).getFileHandle('meta.json');
-                    const meta = readMeta(id, await (await file.getFile()).text());
-                    if (meta) found.push(meta);
-                } catch {
-                    // A folder without its name is not listed.
-                }
+    const metaIn = async (id: string, dir: FileSystemDirectoryHandle) => readMeta(id, await (await (await dir.getFileHandle('meta.json')).getFile()).text());
+    const all = async () => {
+        const found: ProjectMeta[] = [];
+        for await (const [id, handle] of (projects as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+            if (handle.kind !== 'directory' || !isProjectId(id)) continue;
+            try {
+                const meta = await metaIn(id, handle as FileSystemDirectoryHandle);
+                if (meta) found.push(meta);
+            } catch {
+                // A folder without its name is not listed.
             }
-            return found.sort(byOpened);
+        }
+        return found;
+    };
+
+    return {
+        list: async () => (await all()).filter((meta) => !meta.thrown).sort(byOpened),
+        thrown: async () => (await all()).filter((meta) => meta.thrown).sort((a, b) => b.thrown! - a.thrown!),
+        async throwAway(id, away = true) {
+            const meta = await metaIn(id, await folder(id));
+            if (meta) await putMeta({ ...meta, thrown: away ? Date.now() : undefined });
+        },
+        async erase(id) {
+            await projects.removeEntry(id, { recursive: true });
         },
         async create(name, fill) {
             const id = newProjectId();
@@ -212,7 +232,7 @@ export async function opfsStorage(): Promise<ProjectStorage> {
             const dir = await folder(id);
             await write(await dir.getFileHandle('log', { create: true }), text, false);
         },
-        rename: (meta, name) => putMeta({ ...meta, name: cleanName(name) }),
+        rename: (meta, name) => putMeta({ ...meta, name: cleanName(name), named: true }),
         async readVersions(id) {
             return readIfThere(await folder(id), 'versions.json');
         },

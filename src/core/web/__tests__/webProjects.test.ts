@@ -6,8 +6,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { namedBlobs } from '../webBlobs';
+import type { Version } from '../../versions';
 import { insidesText, logText, readLog, stampsOf, wholeLog } from '../webLog';
-import { ProjectSaving, ProjectWriter, byteLength, chooseProject, exampleProjectName, projectFromExample, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
+import { KEPT_THROWN_MS, ProjectSaving, ProjectWriter, byteLength, chooseProject, exampleProjectName, forgetThrown, isUntouched, projectFromExample, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
 import { cleanName, isProjectId, newProjectId, type ProjectStorage } from '../webStorage';
 import { memory } from './memoryStorage';
 
@@ -275,5 +276,44 @@ describe('the save state of a project', () => {
         saving.set('versions', 'unsaved', 'no room for versions');
         saving.set('log', 'saved');
         expect(said[said.length - 1]).toEqual(['unsaved', 'no room for versions']);
+    });
+});
+
+describe('a project that was thrown away', () => {
+    it('is not opened, also when it was the last one open', async () => {
+        const { storage } = memory();
+        const [a, b] = [await storage.create('A'), await storage.create('B')];
+        await storage.throwAway(b.id);
+        const choice = await chooseProject({ storage: async () => storage, example: { name: 'New', patch: '' }, remembered: () => b.id, remember: () => {}, lock: async () => true });
+        expect([choice.meta?.id, choice.recent]).toEqual([a.id, []]);
+    });
+
+    it('is erased a month later, not before', async () => {
+        const { storage } = memory();
+        const { id } = await storage.create('A');
+        await storage.throwAway(id);
+        const { thrown } = (await storage.thrown())[0]!;
+        await forgetThrown(storage, thrown! + KEPT_THROWN_MS);
+        expect(await storage.thrown()).toHaveLength(1);
+        await forgetThrown(storage, thrown! + KEPT_THROWN_MS + 1);
+        expect(await storage.thrown()).toEqual([]);
+    });
+});
+
+describe('a new project that was only looked at', () => {
+    const hash = 'a'.repeat(64);
+    const first: Version = { id: 'v1', time: 1, why: 'open', summary: 'New', patch: `node s audio.sample sample=blob:${hash}:kick.wav\n`, layout: '', at: 0, more: 0 };
+
+    it('is untouched as long as it is as it was made', async () => {
+        const { storage } = memory();
+        const meta = await storage.create('Beat', (id) => storage.writeBlob(id, hash, new Uint8Array(1)));
+        expect(await isUntouched(storage, meta, [first])).toBe(true);
+        expect(await isUntouched(storage, meta, [first, { ...first, id: 'v2', why: 'edit', summary: 'Moved Keys' }])).toBe(false);
+        expect(await isUntouched(storage, meta, [{ ...first, name: 'the good one' }])).toBe(false);
+        expect(await isUntouched(storage, meta, [{ ...first, summary: 'Rain' }])).toBe(false);
+        expect(await isUntouched(storage, await storage.rename(meta, 'Beat'), [first])).toBe(false);
+        // What a looper recorded is a sound of the project, in no line of it.
+        await storage.writeBlob(meta.id, 'b'.repeat(64), new Uint8Array(1));
+        expect(await isUntouched(storage, meta, [first])).toBe(false);
     });
 });

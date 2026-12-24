@@ -9,6 +9,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { projectSavers, showProject, startOnTouch } from '../webCore';
 import { useWebProject } from '../webProjectStore';
 import { ProjectWriter, spilledProject, unspillProject, type ProjectChoice, type SaveState } from '../webProjects';
+import type { Version, VersionKeeper } from '../../versions';
+import { useInk } from '../../../song/ink';
 import { memory } from './memoryStorage';
 
 async function shown(readOnly: boolean) {
@@ -144,5 +146,52 @@ describe('startOnTouch', () => {
         context.state = 'running';
         target.dispatchEvent(new Event('click'));
         expect(context.resume).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('leaving a project', () => {
+    const fresh: Version = { id: 'v1', time: 1, why: 'open', summary: 'New', patch: '', layout: '', at: 0, more: 0 };
+
+    async function left(versions: Version[], take: () => Promise<void> = async () => {}) {
+        const { storage } = memory();
+        const [meta, other] = [await storage.create('New song'), await storage.create('Other')];
+        const project: ProjectChoice = { storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [other], versions: '', logBytes: 0 };
+        const keeper = { list: () => versions, take: vi.fn(take), stop: () => {} };
+        showProject(project, null, keeper as unknown as VersionKeeper, [], []);
+        vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, replace: () => {} } as unknown as Location);
+        try {
+            await useWebProject.getState().actions!.open(other.id);
+        } finally {
+            vi.restoreAllMocks();
+        }
+        expect(keeper.take).toHaveBeenCalledOnce();
+        return (await storage.list()).map(({ name }) => name).sort();
+    }
+
+    it('takes a new one that was only looked at along', async () => {
+        expect(await left([fresh])).toEqual(['Other']);
+    });
+
+    it('keeps one with an edit in it, one that could not be looked through, and one with something played', async () => {
+        expect(await left([fresh, { ...fresh, id: 'v2' }])).toEqual(['New song', 'Other']);
+        expect(await left([fresh], () => Promise.reject(new Error('the engine is gone')))).toEqual(['New song', 'Other']);
+        useInk.setState({ phrases: [{}] as never });
+        expect(await left([fresh])).toEqual(['New song', 'Other']);
+        useInk.setState({ phrases: [] });
+    });
+});
+
+describe('throwing a project away', () => {
+    it('takes it off the list until it is brought back, or opened from the set', async () => {
+        const { storage } = memory();
+        const [meta, other] = [await storage.create('Here'), await storage.create('Other')];
+        showProject({ storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [other], versions: '', logBytes: 0 }, null, null, [], []);
+        const { throwAway, bringBack } = useWebProject.getState().actions!;
+        const names = () => [useWebProject.getState().recent, useWebProject.getState().thrown].map((list) => list.map(({ name }) => name));
+        await throwAway(other.id);
+        expect(names()).toEqual([[], ['Other']]);
+        await bringBack(other.id);
+        expect(names()).toEqual([['Other'], []]);
+        await expect(useWebProject.getState().actions!.open('nowhere')).rejects.toThrow('no longer kept here');
     });
 });

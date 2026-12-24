@@ -28,7 +28,7 @@ import { newCanvas } from "../../core/newCanvas";
 import { bringDesktopSong, pickOldProject } from "../../core/oldProjects";
 import { useDesktopOldSong } from "../../core/desktopOldSongStore";
 import { readySaveCopy, saveCopy } from "../../core/saveCopy";
-import { useExamples, useOtherProjects, type OtherProject } from "../Shell/otherProjects";
+import { useExamples, useOtherProjects, useThrownProjects, type OtherProject } from "../Shell/otherProjects";
 import { useCoreLibraryPanel } from "../../core/coreLibraryPanel";
 import { useCoreLive } from "../../core/coreLiveStore";
 import { heldLoopers, loopersIn, toggleLoopers } from "../../core/coreLoopers";
@@ -288,7 +288,7 @@ function loopersCommand(id: "pause" | "resume", title: string, keywords: string[
 }
 
 /** Going to another project, by its name. Every edit is kept by itself, so there is nothing to save. */
-export function projectCommands(others: OtherProject[], examples: OtherProject[]): Action[] {
+export function projectCommands(others: OtherProject[], examples: OtherProject[], thrown: ReturnType<typeof useThrownProjects> = []): Action[] {
   const command = (id: string, title: string, keywords: string[], run: () => void, more: Pick<Action, "aka" | "enabled"> = {}): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run, ...more });
   return [
     command("all", "Songs", ["projects", "recent", "file"], openSongs, { aka: ["all songs", "my songs", "projects", "open", "open project", "recent projects"], enabled: keepsSongs }),
@@ -298,6 +298,7 @@ export function projectCommands(others: OtherProject[], examples: OtherProject[]
     command("old-song", "Bring in your old song", ["import", "last"], () => void bringDesktopSong(), { aka: ["import old song"], enabled: () => useDesktopOldSong.getState().waiting }),
     ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "next song", "set list", "setlist", "load"], () => void open())),
     ...examples.map(({ id, name, open }) => command(`example.${id}`, `New from ${name}`, ["example", "demo", "template", "start", "new", "project"], () => void open())),
+    ...thrown.map(({ id, name, bringBack }) => command(`back.${id}`, `Bring back ${name}`, ["restore", "thrown away", "deleted", "bin", "trash", "song", "project"], bringBack)),
     ...(inDesktopCore() ? [
       command("folder", "Open Project Folder…", ["open", "project", "song", "load"], askDesktopProjectOrSay),
     ] : []),
@@ -318,7 +319,8 @@ export function useCommandSources(): void {
   }, []);
   const others = useOtherProjects();
   const examples = useExamples();
-  useEffect(() => registerAll(projectCommands(others, examples)), [others, examples]);
+  const thrown = useThrownProjects();
+  useEffect(() => registerAll(projectCommands(others, examples, thrown)), [others, examples, thrown]);
   const tracks = useArrangementStore((state) => state.arrangement?.tracks);
   // By name, so that a note more of the same lane changes nothing here.
   const played = useInk((state) => playedOn(state).join(" "));

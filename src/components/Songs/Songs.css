@@ -77,13 +77,32 @@
 .song-sheet:not([data-song="now"]):is(:hover, :focus-visible) { translate: 0 -4px; box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-overlay); }
 .song-sheet:focus-visible { box-shadow: var(--focus-ring), var(--shadow-overlay); }
 .song-sheet:active { translate: 0 0; }
+/* In the hand it comes along, and where it lay stays free. */
+.songs__all .song-sheet { touch-action: pan-y; }
+.song-sheet[popover] { z-index: 1; translate: none; transition: none; box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-overlay); cursor: grabbing; }
+.song-empty {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: color var(--motion-fast), background var(--motion-fast);
+    animation: song-comes var(--motion-unfold) both;
+}
+.song-empty:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--text-primary); }
 /* Until it comes, it is held up. */
 .song-sheet.is-held { translate: 0 -8px; box-shadow: 0 0 0 2px var(--accent-primary), var(--shadow-overlay); }
 .songs__fresh .song-sheet { border-radius: var(--radius-md); }
 .song-sheet > .oj-icon { position: absolute; inset: 0; margin: auto; }
 
+.songs__all > li { display: flex; flex-direction: column; }
 .songs__row {
     position: relative;
+    /* The name stays when its sheet is taken up. */
+    margin-top: auto;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -108,6 +127,8 @@ button.songs__name:is(:hover, :focus-visible) { background: var(--bg-hover); }
 .songs__row > .songs__name, .songs__row > .oj-hint, .songs__naming { min-width: 0; }
 /* Beside the name, which stays in the middle. */
 .songs__out { position: absolute; right: 0; display: inline-flex; }
+.songs__away { opacity: 0; transition: opacity var(--motion-fast); }
+li:is(:hover, :focus-within) > .songs__row > .songs__away { opacity: 1; }
 
 /* ---- what is on a sheet ------------------------------------------------- */
 

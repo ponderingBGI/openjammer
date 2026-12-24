@@ -32,6 +32,9 @@ export interface WebProjectActions {
     /** Open project `id` (a reload), once this one's edits are written; `commit`, asked right before the reload, may keep the page instead. */
     open(id: string, commit?: () => boolean): Promise<void>;
     rename(name: string): Promise<void>;
+    /** Throw another project away: it is gone from the songs, and erased a month later. */
+    throwAway(id: string): Promise<void>;
+    bringBack(id: string): Promise<void>;
     /** Name a version, or take its name away with an empty one. */
     nameVersion(id: string, name: string): Promise<void>;
     /** Go back to a version; the step back is a version too. */
@@ -53,6 +56,8 @@ export interface WebProjectState {
     why?: string;
     /** The other projects, the last opened first. */
     recent: Array<{ id: string; name: string }>;
+    /** Those thrown away that can be brought back, the last thrown first. */
+    thrown: Array<{ id: string; name: string }>;
     /** The versions kept, newest first. */
     versions: WebVersionRow[];
     /** What the songs' sheets and the version list do; null when there is no storage to do it in. */
@@ -70,4 +75,4 @@ export interface WebProjectState {
 /** An example's file name as a person reads it: `loop-station` is `Loop station`. */
 export const exampleTitle = (id: string): string => id.slice(0, 1).toUpperCase() + id.slice(1).replaceAll('-', ' ');
 
-export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false, examples: [], sounding: false, update: null }));
+export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], thrown: [], versions: [], actions: null, oldSong: false, examples: [], sounding: false, update: null }));

@@ -17,16 +17,18 @@ import { portSocketFactory } from './portSocket';
 import type { OpenInput, SocketFactory } from '../CoreSession';
 import type { PictureSource } from '../corePictureFeed';
 import { insidesText, type Stamped } from './webLog';
-import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, readStart, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
+import { ProjectSaving, ProjectWriter, chooseProject, forgetThrown, isUntouched, lockProject, projectFromExample, projectInUse, readStart, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { loadNextPage, showNextPage } from '../nextPage';
 import { opfsStorage, type ProjectMeta } from './webStorage';
 import { OLD_SONG_LOCK, bringOldSong, bringOldSongOnce, importOldSong, importReportFor, markImported, oldSongIn, oldSongWaiting, pageLock } from './webImportOld';
 import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useCoreRuntime } from '../coreRuntime';
+import { useSetList } from '../setList';
 import { BlobDesk, givenBlobs, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
 import { VersionKeeper, readVersions, type Snapshot, type Version } from '../versions';
 import { useHistoryStore } from '../../store/historyStore';
+import { useInk } from '../../song/ink';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { SongStart } from './webSongStart';
 import { songBeingRead } from '../coreSong';
@@ -640,23 +642,39 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
     // as when the page goes; when neither can be, this page stays, its edits waiting for the next write.
     // `commit` is asked once they are, right before the reload: false keeps this page as it is.
     const go = async (id: string, commit?: () => boolean) => {
+        // Its sheet shows the newest version: how it is left.
+        const asLeft = keeper ? await keeper.take().then(() => true, () => false) : false;
         if (writer && project.meta && !(await writer.flush()) && !spillProject(project.meta.id, writer.unwritten())) {
             throw new Error('the last edits could not be written, so this project stays open');
         }
         if (commit && !commit()) return;
+        // One that was only looked at leaves nothing behind. What was played in it and not kept yet counts, and a place in the set.
+        const wanted = useInk.getState().phrases.length > 0 || useSetList.getState().songs.some((song) => song.id === meta?.id);
+        if (storage && meta && keeper && asLeft && !wanted && (await isUntouched(storage, meta, keeper.list()).catch(() => false))) await storage.throwAway(meta.id).catch(() => undefined);
         keeper?.stop();
         rememberProject(id);
         loadNextPage();
     };
     const readOnly = () => Promise.reject(new Error('this project is open in another tab'));
+    const listed = (projects: readonly ProjectMeta[]) => projects.filter((p) => p.id !== meta?.id).map(({ id, name }) => ({ id, name }));
+    const throwAway = async (id: string, away: boolean) => {
+        if (away && (await projectInUse(id))) return readOnly();
+        await storage!.throwAway(id, away);
+        useWebProject.setState({ recent: listed(await storage!.list()), thrown: listed(await storage!.thrown()) });
+    };
     useWebProject.setState({
         name: meta?.name ?? null,
-        recent: project.recent.map((p) => ({ id: p.id, name: p.name })),
+        recent: listed(project.recent),
         versions: rows(keeper ? keeper.list() : (versions ?? [])),
         actions: storage
             ? {
                   create: async () => go((await projectFromExample(storage, await loadExample(folder(), FIRST_EXAMPLE, undefined, corePin()), newName(await storage.list()))).id),
-                  open: go,
+                  // One that was thrown away and is opened after all, from the set, is one of the songs again.
+                  open: async (id, commit) => {
+                      if ((await storage.thrown()).some((one) => one.id === id)) await storage.throwAway(id, false);
+                      else if (!(await storage.list()).some((one) => one.id === id)) throw new Error('it is no longer kept here');
+                      return go(id, commit);
+                  },
                   // A tab without the project's lock writes nothing, its name included: its meta may be stale.
                   rename: async (name) => {
                       if (project.readOnly) return readOnly();
@@ -664,6 +682,8 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
                       meta = await storage.rename(meta, name);
                       useWebProject.setState({ name: meta.name });
                   },
+                  throwAway: (id) => throwAway(id, true),
+                  bringBack: (id) => throwAway(id, false),
                   nameVersion: (id, name) => (keeper ? keeper.name(id, name) : readOnly()),
                   back: (id) => (keeper ? keeper.back(id) : readOnly()),
                   createFrom: async (name) => go((await projectFromExample(storage, await loadExample(folder(), name, undefined, corePin()))).id),
@@ -698,6 +718,11 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
         oldSong: !!storage && oldSongWaiting(),
         examples,
     });
+    if (storage) {
+        void forgetThrown(storage)
+            .then(async () => useWebProject.setState({ thrown: listed(await storage.thrown()) }))
+            .catch((error: unknown) => console.warn('[core] what was thrown away could not be read:', error));
+    }
     // Local storage is the quick half: the projects say whether one was made of the old song already, and whether it is this one.
     // Asked under the imports' lock, so a project an import (here or in another tab) is making is read once it is kept as unopened.
     if (storage && oldSongWaiting()) {
