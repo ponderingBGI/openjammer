@@ -2180,7 +2180,7 @@ layout:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried to-sample-out (speaker) as out (audio.out)
-  dropped it (library) "Library": the library is the project's samples, a panel of the page (View, Library), not a node of the patch; its tags and names stay on this computer
+  dropped it (library) "Library": the library is the project's samples, a panel of the page, not a node of the patch; its tags and names stay on this computer
   lost Library → out: the wire from Library that was not carried over
 
 ===== library, in a song
@@ -2199,7 +2199,7 @@ song:
   node c clip track="lead" source="riff" at=0 len=3840
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  dropped song:it (library) "Library": the library is the project's samples, a panel of the page (View, Library), not a node of the patch; its tags and names stay on this computer
+  dropped song:it (library) "Library": the library is the project's samples, a panel of the page, not a node of the patch; its tags and names stay on this computer
   lost song: track "Lead": the node it played (library) was not carried, see above; the track is silent until its timeline.track node's notes are wired to an instrument
   lost song: it → to-sample-out: the wire from a node that was not carried
   lost song: track "Lead": the automation lane lane0: the node it moved (library) was not carried
@@ -2305,7 +2305,7 @@ report:
 ===== song, on the canvas
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  dropped it (song) "Song": the song is the timeline beside the patch on the core, not a node of it (Tab opens it); File, Import Workflow brings an old project's song into it
+  dropped it (song) "Song": the song is the timeline beside the patch on the core, not a node of it (Tab opens it); "Import an old project" in the field brings an old project's song into it
 
 ===== song, in a song
 patch:
