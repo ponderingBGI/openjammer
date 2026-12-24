@@ -128,6 +128,7 @@ fn sound_of(kind: &str) -> PathBuf {
         .1
 }
 
+#[allow(clippy::disallowed_methods)]
 fn loudness(samples: &[[f32; 2]]) -> f32 {
     let power: f32 = samples.iter().map(|[l, r]| l * l + r * r).sum();
     10.0 * (power / (2.0 * samples.len() as f32) + 1e-20).log10()
