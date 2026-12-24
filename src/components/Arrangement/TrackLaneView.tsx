@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import type { Arrangement, ArrangementTrack } from '../../song/types';
+import type { Arrangement, ArrangementClip, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { growPitchRange, initialPitchRange, laneId, LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { heardLayer, phraseWindow, shownPhrase, useInk, type Phrase } from '../../song/ink';
@@ -25,8 +25,12 @@ import { clipName } from '../../song/clipName';
 import { cardsOfTrack } from './cardLanes';
 import { groupsOf, isGroup, membersOf } from '../../song/groups';
 import { GroupLane } from './GroupLane';
+import { TakesView } from './TakesView';
+import { isCovered, picksOf, takesIn } from '../../song/takes';
 
 const INK = 'ink';
+/** The least a clip is wide, free of others, to say which take it is. */
+const TAKE_ROOM_PX = 52;
 
 /** How the sounds of a track share its lane, with the one that is being sung over them: they make room once it reaches them. */
 function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phrase: Phrase | null, { ticksPerBar, ppq }: Timebase): ReadonlyMap<string, Share> {
@@ -54,7 +58,7 @@ function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phr
     }, [sounds, ppq, phrase, track, ticksPerBar, at]);
 }
 
-export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, soundOver = false, gap = 0, shown = 1 }: {
+export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, takesHeight = 0, index = 0, blank = false, lane, soundOver = false, gap = 0, shown = 1 }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     pxPerTick: number;
@@ -63,6 +67,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     /** What it has now, and what it has with a clip open. */
     laneHeight: number;
     openHeight: number;
+    /** Of its takes, where they lie open under it. */
+    takesHeight?: number;
     /**
      * The track's ABSOLUTE index in the arrangement — the alternating lane tint
      * has to follow the song, not the mounted slice, or the stripes would swap
@@ -113,7 +119,22 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const range = rememberedRange ? growPitchRange(rememberedRange, min, max) : initialPitchRange(min, max);
     const isDrawn = drawn.length > 0;
     useEffect(() => { if (isDrawn) rememberPitchRange(trackId, range); }, [isDrawn, rememberPitchRange, trackId, range]);
-    const clips = track.clips.filter((clip) => (dragActive && clip.id !== undefined && activeClipDragIds.includes(clip.id)) || (clip.startTick + clip.lengthTick >= visibleStartTick && clip.startTick <= visibleEndTick));
+    const layered = track.clips.some((clip) => clip.layerIndex);
+    const picks = useMemo(() => picksOf(arrangement, track), [arrangement, track]);
+    // What lies whole under other takes is not heard, and is seen where the takes lie open.
+    const clips = track.clips.filter((clip) => !(layered && isCovered(track, clip))).filter((clip) => (dragActive && clip.id !== undefined && activeClipDragIds.includes(clip.id)) || (clip.startTick + clip.lengthTick >= visibleStartTick && clip.startTick <= visibleEndTick))
+        // A take over another is drawn over it, whichever came into the song first.
+        .sort((a, b) => (a.layerIndex ?? 0) - (b.layerIndex ?? 0));
+    /** Which of the takes that lie where a clip lies it shows, from 1. */
+    const takeOf = (clip: ArrangementClip) => {
+        const end = clip.startTick + clip.lengthTick;
+        if (!layered) return undefined;
+        // Said where it can be read: not under another, and not of sounds that are heard at once.
+        const over = track.clips.filter((other) => other !== clip && !other.mute && other.startTick < end && (other.layerIndex ?? 0) >= (clip.layerIndex ?? 0));
+        if ((end - Math.max(clip.startTick, ...over.map((other) => other.startTick + other.lengthTick))) * pxPerTick < TAKE_ROOM_PX) return undefined;
+        const takes = takesIn(arrangement, track, clip.startTick, end, picks);
+        return takes.length > 1 ? { at: takes.indexOf(picks.get(clip) ?? clip) + 1, of: takes.length } : undefined;
+    };
     const sight = { left: visibleStartTick * pxPerTick, width: (visibleEndTick - visibleStartTick) * pxPerTick };
     /** Where the clips begin, in order, for where the next one is. */
     const starts = useMemo(() => track.clips.map((clip) => clip.startTick).sort((a, b) => a - b), [track.clips]);
@@ -164,7 +185,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const ghostStart = Math.max(recordStartTick ?? 0, punch?.startTick ?? 0);
     const ghostEnd = punch?.endTick ?? Number.POSITIVE_INFINITY;
     return (
-        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${cardChosen ? ' is-card-chosen' : ''}${at ? ' is-open' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}${shown < 1 ? ' is-folding' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: (laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0)) * shown, marginBottom: gap, gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint, '--open': at, '--in': ups.length } as CSSProperties}>
+        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${cardChosen ? ' is-card-chosen' : ''}${at ? ' is-open' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}${shown < 1 ? ' is-folding' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: (laneHeight + takesHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0)) * shown, marginBottom: gap, gridTemplateRows: [laneHeight, ...(takesHeight ? [takesHeight] : []), ...(visibleAutomation ? [AUTOMATION_LANE_HEIGHT] : [])].map((row) => `${row}px`).join(' '), '--track-tint': tint, '--open': at, '--in': ups.length } as CSSProperties}>
             <TrackHeader track={track} arrangement={arrangement} laneHeight={laneHeight} blank={blank} silent={silent} folded={folded}>
                 {ups.map((up, depth) => <span key={up.id ?? up.ref} className="arrangement-track__into" style={{ left: `calc(${depth} * var(--step-in))`, background: trackTint(up) }} />)}
                 {at > 0 && <KeyBed trackRef={track.ref} pitches={pitches} top={4 + top} row={row} height={height - top - below} drums={drums} at={at} held={held} />}
@@ -180,8 +201,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                 {clips.map((clip) => {
                     if (openSource && clip === openClip) return null;
                     const source = arrangement.sources?.[clip.sourceId];
-                    const takeCount = track.clips.filter((item) => item.startTick < clip.startTick + clip.lengthTick && clip.startTick < item.startTick + item.lengthTick && (item.layerIndex !== undefined || clip.layerIndex !== undefined)).length;
-                    return source && clip.id ? <ClipView key={clip.id} clip={clip} sight={sight} source={source} trackName={track.name ?? track.ref} trackId={trackId} range={pitches} above={above} below={below} beside={at > 0} pxPerTick={pxPerTick} laneHeight={laneHeight} share={shares.get(clip.id)} timebase={timebase(arrangement)} until={starts.find((tick) => tick >= clip.startTick + clip.lengthTick) ?? Infinity} selected={selectedClipIds.includes(clip.id)} faulted={faulted} takeCount={takeCount} onEnter={source.kind === 'midi' ? (atTick) => useTrackLaneViewStore.getState().enterClip(trackId, clip.id!, atTick) : at > 0 ? () => useTrackLaneViewStore.getState().leaveClip() : undefined} onSelect={(event, phase) => {
+                    return source && clip.id ? <ClipView key={clip.id} clip={clip} sight={sight} source={source} trackName={track.name ?? track.ref} trackId={trackId} range={pitches} above={above} below={below} beside={at > 0} pxPerTick={pxPerTick} laneHeight={laneHeight} share={shares.get(clip.id)} timebase={timebase(arrangement)} until={picks.has(clip) ? clip.startTick + clip.lengthTick : starts.find((tick) => tick >= clip.startTick + clip.lengthTick) ?? Infinity} selected={selectedClipIds.includes(clip.id)} faulted={faulted} take={takeOf(clip)} onEnter={source.kind === 'midi' ? (atTick) => useTrackLaneViewStore.getState().enterClip(trackId, clip.id!, atTick) : at > 0 ? () => useTrackLaneViewStore.getState().leaveClip() : undefined} onSelect={(event, phase) => {
                         event.stopPropagation();
                         const context = useEditingContextStore.getState();
                         if (phase === 'press') context.beginSelectionOp('arrangement');
@@ -206,6 +226,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                 {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} pitches={pitches} above={above} below={below} inside={at > 0} sight={sight} share={shares.get(INK)} />}
                 {isRecording && armed && binding && recordStartTick !== null && <RecordGhost node={binding.node} startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={ghostNotes} pitchRange={pitches} above={above} below={below} />}
             </div>
+            {takesHeight > 0 && <TakesView arrangement={arrangement} track={track} pxPerTick={pxPerTick} sight={sight} />}
             {visibleAutomation && <AutomationLaneView arrangement={arrangement} track={track} lane={visibleAutomation} pxPerTick={pxPerTick} />}
             {!at && <div className="arrangement-lane__resize" role="separator" aria-orientation="horizontal" aria-label={`Resize ${track.name ?? track.ref} lane`} tabIndex={0} style={{ top: laneHeight - 5 }} onDoubleClick={() => useTrackLaneViewStore.getState().setLaneHeight(trackId, LANE_HEIGHT)} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); const startY = event.clientY; const before = laneHeight; const all = event.altKey; const ids = arrangement.tracks.map((item) => item.id ?? item.ref); const cleanup = ownPointerGesture(event.pointerId, { move(move) { const next = before + move.clientY - startY; const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, next); else view.setLaneHeight(trackId, next); }, commit() { cleanup(); }, abort() { const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, before); else view.setLaneHeight(trackId, before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />}
         </div>

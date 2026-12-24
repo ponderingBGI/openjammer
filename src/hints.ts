@@ -67,6 +67,8 @@ export const HINTS = {
     cardRestart: { hint: 'Start it again' },
     clipMute: { hint: 'Mute' },
     clipUnmute: { hint: 'Let it be heard' },
+    clipTakes: { hint: 'Takes', explain: 'All of them lie open below: swipe over one to hear it there. The keys . and , go from take to take.' },
+    takesKeep: { hint: 'Keep what is heard', explain: 'The rest of the takes goes.' },
     splitHere: { hint: 'Split here' },
     laneLevel: { hint: 'Level', explain: 'Drag the head of the track sideways; Shift for fine steps, double-click here for 0 dB. All chosen tracks go along.' },
     laneGroup: { hint: 'Group', explain: 'One level and one set of effects for all of them. Or hold one track on the middle of another.' },

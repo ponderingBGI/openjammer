@@ -140,6 +140,8 @@ export {
     IconSpeaker,
     IconDownload,
     IconCompare,
+    IconFlatten,
+    IconTakes,
     IconMaster,
     IconBolt,
     IconCheck,

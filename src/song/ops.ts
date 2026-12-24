@@ -2,6 +2,7 @@ import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint, Mi
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
 import { heardOf, lengthOfRound, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
+import { withTakes } from './takes';
 import { sourceDelta } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
 
@@ -324,7 +325,7 @@ export function pasteCutBuffer(arrangement: Arrangement, buffer: CutBuffer, opti
 }
 
 export function moveClips(arrangement: Arrangement, clipIds: readonly string[], deltaTick: number, options: { toTrackId?: string; ripple?: boolean } = {}): OpResult {
-    const found = clipIds.map((id) => findClip(arrangement, id)).filter((item): item is NonNullable<typeof item> => Boolean(item));
+    const found = withTakes(arrangement, clipIds).map((id) => findClip(arrangement, id)).filter((item): item is NonNullable<typeof item> => Boolean(item));
     const movable = found.filter(({ clip }) => !clip.locked);
     if (!movable.length) return { verbs: [], skipped: [...clipIds] };
     const clampedDelta = Math.max(deltaTick, -Math.min(...movable.map(({ clip }) => clip.startTick)));
@@ -399,7 +400,7 @@ export function duplicateClips(arrangement: Arrangement, clipIds: readonly strin
     const sourceTrackIndex = arrangement.tracks.findIndex((track) => track.clips.some((item) => item.id === clipIds[0]));
     const targetTrackIndex = toTrackId ? arrangement.tracks.findIndex((track) => track.id === toTrackId) : sourceTrackIndex;
     const trackDelta = targetTrackIndex - sourceTrackIndex;
-    for (const id of clipIds) {
+    for (const id of withTakes(arrangement, clipIds)) {
         const found = findClip(arrangement, id);
         if (!found) continue;
         const clip = structuredClone(found.clip);

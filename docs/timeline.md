@@ -553,7 +553,8 @@ if the hand is on it, or else for the clip or note under the hand alone. On the 
 | Left | mute, or let it be heard again | | the same |
 | Up and left | cut it where the hand is | the same | its automation, or put it away |
 | Up and right | go inside | | |
-| Down and right | | onto the grid (`Q`), when one is off it | record into it, or no longer |
+| Down and right | of takes, keep what is heard | onto the grid (`Q`), when one is off it | record into it, or no longer |
+| Down and left | its takes, open under the lane | | |
 
 On a line of automation: right makes it go in steps or glide, down takes it out of the song, left
 silences it, and up and left puts it away.
@@ -756,8 +757,24 @@ There is no input latency compensation and no input chooser per track yet (the
 first `audio.in` is used); taking the recorder away on the canvas makes it a MIDI track
 again.
 
-The compact `×N` layer badge is not a comp editor. **Take-lane expansion and comping UI are
-still pending**; the stored layers and clip verbs are the seam that future UI will use.
+### Choosing the best take
+
+`src/song/takes.ts`, `TakesView.tsx`. Clips that lie over each other on a lane are takes: the highest
+layer is heard. **A take stays whole.** Where another than the topmost is to be heard, a part of it
+lies over them all, a *pick*: an ordinary clip that shows what the take shows there. That it is a
+pick is seen from that, not written down, so every other edit goes on working, and the engine knows
+nothing new.
+
+- **`.` and `,`** go to the next take and to the one before, for the stretch of time that is chosen, or
+  for where the chosen clips lie; it stays chosen, so the keys go on while a loop plays. Chosen
+  tracks go together: the microphones of one drum kit. Sounds that are heard at once become takes
+  this way, one heard after the other.
+- **The badge** at the end of a clip says which take of how many it is. Press it (or the ring, down and left) and
+  the takes lie open under the lane, the oldest first: swipe over one and it is heard there, press
+  one and it is heard as far as the choice under the hand reaches. What is not heard is veiled.
+- **To keep what is heard** and be rid of the rest, the ring, down and right.
+- Takes that were chosen from are moved and doubled as one, and a clip that lies whole under others is not
+  drawn on the lane.
 
 ## Export
 

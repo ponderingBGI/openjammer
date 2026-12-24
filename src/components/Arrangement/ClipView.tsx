@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { ArrangementClip, Source } from '../../song/types';
-import type { PitchRange } from '../../store/trackLaneViewStore';
+import { useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneViewStore';
 import { clipBarSpan, clipGeometry, CLIP_NAME_HEIGHT, LANE_EDGE, NAMED_LANE, partInSight, shareBox, type Part, type Share } from './geometry';
 import { ClipPicture } from './ClipPicture';
 import { useClipGesture } from './useClipGesture';
@@ -32,7 +32,7 @@ export function ClipView({
     laneHeight,
     selected,
     faulted = false,
-    takeCount = 1,
+    take,
     onSelect,
     trackId,
     onEnter,
@@ -53,7 +53,8 @@ export function ClipView({
     selected: boolean;
     /** The plugin that plays this track stopped: the clip says so. */
     faulted?: boolean;
-    takeCount?: number;
+    /** Which of how many takes it is, where there are others. */
+    take?: { at: number; of: number };
     onSelect: (event: React.PointerEvent, phase: 'press' | 'release') => void;
     trackId: string;
     /** Go inside, where the hand is; not for a sound. */
@@ -74,6 +75,7 @@ export function ClipView({
     const geometry = clipGeometry(clip.startTick, clip.lengthTick, 0, pxPerTick);
     const { top, height } = shareBox(laneHeight, share);
     const [pulling, setPulling] = useState(false);
+    const takesOpen = useTrackLaneViewStore((state) => state.takesByTrack[trackId] === true);
     const noteCount = source.kind === 'midi' ? source.notes.length : 0;
     const { startBar, endBar } = clipBarSpan(timebase, clip.startTick, clip.lengthTick);
     // A stopped plugin is said in the strip of the name.
@@ -114,13 +116,20 @@ export function ClipView({
             aria-label={`${trackName} — bars ${startBar} to ${endBar}, ${noteCount} notes${clip.mute ? ', muted' : ''}`}
         >
             {named && <span className="arrangement-clip__name">{faulted && <i className="arrangement-clip__fault" aria-hidden="true">⚠</i>}<span>{name}</span></span>}
-            {takeCount > 1 && <span className="arrangement-clip__take" aria-label={`${takeCount} stacked takes`}>×{takeCount}</span>}
             <ClipPicture clip={clip} source={source} width={geometry.width} height={height} part={partInSight(geometry, sight)} range={range} above={above} below={below} named={named} timebase={timebase} name={name ?? trackName} />
             <ClipSeams clip={clip} pxPerTick={pxPerTick} pulling={pulling} />
             {levelled && <Hint {...HINTS.clipGain} describe={false}><span className="arrangement-clip__level" onPointerMove={atHand} style={{ top: strip + (height - strip) * (1 - gainHeight(clip.gain)) }}><b>{gainLabel(clip.gain)}</b></span></Hint>}
             {!clip.locked && !beside && <><span className="arrangement-clip__edge is-left" style={{ width: zone }} /><span className="arrangement-clip__edge is-right" style={{ width: zone }} /></>}
         </button>
         {(shaped || levelled) && gesture.dragging !== 'move' && <ClipShapeView fades={shaped} levelled={levelled} clip={clip} left={geometry.left} width={geometry.width} height={height} y={top} top={strip} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} />}
+        {take && !beside && gesture.dragging !== 'move' && <Hint {...HINTS.clipTakes}>
+            <button
+                type="button" className="arrangement-clip-take" style={{ left: geometry.left + geometry.width, top: top + height }}
+                aria-label={`Take ${take.at} of ${take.of}`} aria-expanded={takesOpen}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => { useTrackLaneViewStore.getState().showTakes(trackId, !takesOpen); if (event.detail > 0) event.currentTarget.blur(); }}
+            >{take.at}/{take.of}</button>
+        </Hint>}
         {rolls && <ClipRoll clip={clip} left={geometry.left + geometry.width} y={top} height={height} until={until} pxPerTick={pxPerTick} selected={selected} name={name ?? trackName} onPull={setPulling} />}
         </>
     );

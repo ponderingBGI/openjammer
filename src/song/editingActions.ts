@@ -1,8 +1,10 @@
 import { useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
+import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { removeTracks } from './groups';
 import { deleteRange, duplicateClips, pasteCutBuffer, splitAt, splitRange } from './ops';
+import { keepHeard, stepTake, takeHeard, takesIn } from './takes';
 import { buildTempoMap, sampleToTick } from './tempoMap';
 import { arrangementLengthTicks, timebase } from './time';
 import type { ArrangementClip, ArrangementTrack } from './types';
@@ -215,4 +217,78 @@ export function muteSelection(): boolean {
     if (!clips.length) return false;
     useArrangementStore.getState().apply(clips.map((clip) => ({ kind: 'setClipMute' as const, clipId: clip.id, mute: !clip.mute })));
     return true;
+}
+
+/** The stretch of time takes are chosen for: the one that is chosen, or where the chosen clips lie. */
+function takeStretch(): { fromTick: number; toTick: number; trackIds: string[] } | null {
+    const { timeRange } = useEditingContextStore.getState().viewports.arrangement.selection;
+    if (timeRange) return timeRange;
+    const clips = chosenClips();
+    if (!clips.length) return null;
+    return {
+        fromTick: Math.min(...clips.map((clip) => clip.startTick)),
+        toTick: Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)),
+        trackIds: tracksOfChosenClips().map((track) => track.id ?? track.ref),
+    };
+}
+
+function tracksOfChosenClips(): ArrangementTrack[] {
+    const clips = new Set<ArrangementClip>(chosenClips());
+    return (useArrangementStore.getState().arrangement?.tracks ?? []).filter((track) => track.clips.some((clip) => clips.has(clip)));
+}
+
+/**
+ * Hear the next take of what is chosen, or with -1 the one before. Its stretch
+ * stays chosen, so the key goes on from take to take while a loop plays.
+ * Undefined: there is no other take.
+ */
+export function hearTake(way: 1 | -1): { take: number; of: number } | undefined {
+    const store = useArrangementStore.getState();
+    const stretch = takeStretch();
+    if (!store.arrangement || !stretch) return undefined;
+    const { fromTick, toTick, trackIds } = stretch;
+    const verbs = stepTake(store.arrangement, trackIds, fromTick, toTick, way, store.mintId);
+    if (!verbs.length) return undefined;
+    store.apply(verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { timeRange: { fromTick, toTick, trackIds: [...trackIds] } });
+    for (const track of useArrangementStore.getState().arrangement!.tracks) {
+        if (!trackIds.includes(track.id ?? track.ref)) continue;
+        const { takes, at } = takeHeard(useArrangementStore.getState().arrangement!, track, fromTick, toTick);
+        if (takes.length > 1 && at !== undefined) return { take: at + 1, of: takes.length };
+    }
+    return undefined;
+}
+
+/** The tracks of the chosen clips that have takes where those lie. */
+export function tracksWithTakes(): string[] {
+    const { arrangement } = useArrangementStore.getState();
+    if (!arrangement) return [];
+    const clips = chosenClips();
+    return tracksOfChosenClips()
+        .filter((track) => clips.some((clip) => track.clips.includes(clip) && takesIn(arrangement, track, clip.startTick, clip.startTick + clip.lengthTick).length > 1))
+        .map((track) => track.id ?? track.ref);
+}
+
+/** Of the takes the chosen clips lie among, keep what is heard, and nothing else. */
+export function keepHeardTakes(): void {
+    const { apply, mintId } = useArrangementStore.getState();
+    const trackIds = tracksWithTakes();
+    const verbs: Verb[] = [];
+    const clipIds: string[] = [];
+    const chosen = new Set<string | undefined>(chosenClips().map((clip) => clip.id));
+    for (const track of useArrangementStore.getState().arrangement?.tracks ?? []) {
+        if (!trackIds.includes(track.id ?? track.ref)) continue;
+        const done = new Set<string>();
+        for (const clip of track.clips) {
+            if (!chosen.has(clip.id) || done.has(clip.id!)) continue;
+            const kept = keepHeard(useArrangementStore.getState().arrangement!, track, clip, mintId);
+            for (const verb of kept.verbs) if (verb.kind === 'removeClip') done.add(verb.clipId);
+            verbs.push(...kept.verbs);
+            clipIds.push(...kept.clipIds);
+        }
+        useTrackLaneViewStore.getState().showTakes(track.id ?? track.ref, false);
+    }
+    if (!verbs.length) return;
+    apply(verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds });
 }

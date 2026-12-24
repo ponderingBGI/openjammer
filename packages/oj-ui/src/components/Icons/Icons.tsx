@@ -62,6 +62,27 @@ export function IconCompare(props: IconProps) {
     );
 }
 
+/** Takes: one over the other, and what is heard goes from one to the next. */
+export function IconTakes(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <polyline points="3 6 10 6 10 18 21 18" />
+            <line x1="15" y1="6" x2="21" y2="6" opacity=".45" />
+            <line x1="3" y1="18" x2="5" y2="18" opacity=".45" />
+        </Icon>
+    );
+}
+
+/** One out of several: what was chosen of them, in one line. */
+export function IconFlatten(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <line x1="3" y1="19" x2="21" y2="19" />
+            <path d="M12 4v10M8 10l4 4 4-4" />
+        </Icon>
+    );
+}
+
 /** The master: all that sounds, under one ceiling. */
 export function IconMaster(props: IconProps) {
     return (

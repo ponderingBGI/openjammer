@@ -4,9 +4,9 @@
  * throws away, left makes it still, up and to the right goes inside.
  */
 
-import { IconBin, IconDuplicate, IconInside, IconMute, IconScissors, IconSpeaker } from '@openjammer/oj-ui';
+import { IconBin, IconDuplicate, IconFlatten, IconInside, IconMute, IconScissors, IconSpeaker, IconTakes } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
-import { chosenClips, deleteSelection, duplicateSelection, duplicateStep, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { chosenClips, deleteSelection, duplicateSelection, duplicateStep, keepHeardTakes, muteSelection, splitSelectionAt, tracksWithTakes } from '../../song/editingActions';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { keysOf } from '../../store/keybindingsStore';
@@ -27,8 +27,11 @@ export function clipTools(ticks: readonly number[]): RingTool[] {
     const [only] = clips.length === 1 && arrangement.sources?.[clips[0]!.sourceId]?.kind === 'midi' ? clips : [];
     const track = only && arrangement.tracks.find((item) => item.clips.some((clip) => clip.id === only.id));
     const silent = clips.every((clip) => clip.mute);
+    const takes = tracksWithTakes();
 
     const tools: (RingTool | false | undefined)[] = [
+        takes.length > 0 && { id: 'takes', way: 225, icon: <IconTakes />, hint: HINTS.clipTakes, run: () => { const { takesByTrack, showTakes } = useTrackLaneViewStore.getState(); const open = takes.every((id) => takesByTrack[id]); takes.forEach((id) => showTakes(id, !open)); } },
+        takes.length > 0 && { id: 'keep', way: 135, icon: <IconFlatten />, hint: HINTS.takesKeep, run: keepHeardTakes },
         track && { id: 'inside', way: 45, icon: <IconInside />, hint: { hint: 'Go inside', keys: keysOf('arrangement.enter') }, run: () => useTrackLaneViewStore.getState().enterClip(track.id ?? track.ref, only.id) },
         { id: 'duplicate', way: 90, icon: <IconDuplicate />, hint: { ...HINTS.cardDuplicate, keys: keysOf('arrangement.duplicate') }, run: duplicateSelection, show: () => wouldBe('duplicate', elements(clips), () => duplicateStep() * pxPerTick) },
         { id: 'remove', way: 180, icon: <IconBin />, hint: { ...HINTS.cardRemove, keys: keysOf('arrangement.delete') }, run: deleteSelection, show: () => wouldBe('remove', elements(clips)) },
