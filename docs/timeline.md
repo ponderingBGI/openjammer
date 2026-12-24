@@ -202,7 +202,10 @@ The timeline is docked below the canvas and is there from the start. **Tab** ope
 it, or drag its edge ([shell.md](shell.md)). Before there is a song it is already the timeline
 it will be: the ruler, sixteen bars of grid, the playhead on bar 1, and a lane under the name of
 the instrument the keys play. Press in the lane for a clip a bar long, drag for a longer one, or
-just play. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
+just play; a double-click makes the clip and goes into it. **Every instrument has a lane**
+(`instruments` in `beginSong.ts`): one that no track plays yet has a low one, so a beat for a kit or
+a bass can be written without a keyboard or a cable, and its track begins with the first clip. What
+a sequencer or an arpeggiator plays has none. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
 
 On the canvas `E` goes into the one chosen node that can be entered (a Song opens the timeline)
 and `Q` comes out. A card with nothing inside, such as a MIDI device, comes close instead and fills
@@ -613,16 +616,21 @@ Double-click a clip of notes, or press `E` on it, and you go into it. Nothing op
 the timeline: the stretch of time and the height of the lane move on one spring, the clip's picture
 grows into the notes themselves, the end of the track's header becomes its keys, and the dock takes
 more room if it is low (`useClipFlight.ts`). `Q`, `Escape`, the clip's own cross or a press
-on the empty lane beside it take you out, and the view is where it was: the same stretch, the same
+on the empty lane before it take you out, and the view is where it was: the same stretch, the same
 scale, the same height, the clip chosen. All of it can be turned round at any moment.
 
 - **One axis.** The notes stand on the timeline's own ruler, grid and playhead, so there is one
   zoom, one scroll and one place for every tick. A short clip opens whole; a long one opens at a
   size a hand can take, at the place that was pressed (`clipTimeView`).
+- **It is as long as what is written in it.** The room behind its end, up to the next clip, is there
+  to write in: a note put, moved, copied or pulled there takes the end along to the end of that bar,
+  in the same step of undo (`withRoom` in `src/song/ops.ts`), and the view shows the whole clip again.
+  Its end can be pulled as from outside; a press on it gives one more bar. A loop keeps its rounds,
+  and what was cut off before stays cut off.
 - **The keys** (`KeyBed.tsx`) stand where the header ends. They sound while they are held, a pull
   up or down moves through the pitches, a pull to the side makes the rows taller or lower. A track
   with a kit has the names of its drums there instead, and its notes are hits. The clip opens on
-  the pitches it uses.
+  the pitches it uses, an empty one on those of its track, or else of its instrument: a bass is low.
 - **A note is its track's colour**, the fuller the harder it was played, with a rim that stands
   3:1 off every ground it can lie on (`contrast.test.ts`). As it sounds it is lit, flat, without
   a glow, and its key goes down, from the timeline's one shared frame.
@@ -698,7 +706,7 @@ or softer, and `Ctrl+Q` puts them on the grid; with none chosen the arrows go fr
 
 `T` arms step entry: `a w s e d f t g y h u j` are the keys from C up, `Space` and `Backspace` go a
 step on and back, `Z` and `Shift+Z` change the octave, and the tools' letters wait until it is off.
-`Escape` ends it. It stops at the end of the clip, which is not made longer in silence.
+`Escape` ends it. It goes on behind the end of the clip, which grows with it, up to the next one.
 
 The arrangement playhead, record ghost, what runs along the lanes' heads and the lit notes and
 keys all write from the shared timeline animation frame rather than independent loops.

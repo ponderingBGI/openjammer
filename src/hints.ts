@@ -50,6 +50,7 @@ export const HINTS = {
     arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
     laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
     clipRoll: { hint: 'Pull to repeat', explain: 'Pull the roll out and the clip comes again and again. A press lets one more off.' },
+    clipEnd: { hint: 'Pull to change the length', explain: 'A press makes the clip one bar longer. It also grows by itself when you put a note behind its end.' },
     leaveClip: { hint: 'Out of the clip', keys: 'Esc' },
     clipCropped: { hint: 'Cropped' },
 

@@ -72,6 +72,22 @@ export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
     return [...lanes.values()];
 }
 
+/**
+ * The instruments of the canvas, in the order they came: each has a lane, so
+ * that a beat can be written for a kit that no keyboard plays. What notes come
+ * to from a card, a sequencer or an arpeggiator, is played by that one.
+ */
+export function instruments(graph: Graph = useGraphStore.getState()): string[] {
+    const played = new Set<string>();
+    for (const wire of graph.connections.values()) {
+        if (wire.targetPortId === 'notes' && !wire.track && !PLAYED.has(String(graph.nodes.get(wire.sourceNodeId)?.data[CORE_KIND_KEY]))) played.add(wire.targetNodeId);
+    }
+    return [...graph.nodes.values()].filter((node) => !node.parentId && !played.has(node.id)
+        && node.ports.some((port) => port.id === 'notes' && port.direction === 'input')
+        && node.ports.some((port) => port.direction === 'output' && port.type === 'audio')
+        && !node.ports.some((port) => port.direction === 'input' && port.type === 'audio')).map((node) => node.id);
+}
+
 /** The song there is, or a new one whose first track is the lane played (`lane`), or the first one there is. */
 export function beginSong(lane: OpenLane | undefined = openLanes()[0]): Arrangement {
     const { arrangement } = useArrangementStore.getState();

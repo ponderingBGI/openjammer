@@ -27,7 +27,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { toggleTransport } from '../../core/toggleTransport';
 import type { Arrangement } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
-import { laneWithoutTrack, openLanes } from '../../song/beginSong';
+import { instruments, laneWithoutTrack, openLanes, type OpenLane } from '../../song/beginSong';
 import { prefersReducedMotion } from '../../motion/spring';
 import { cardsOfTrack } from './cardLanes';
 import { keepLatest, phraseLies, shownPhrase, useInk } from '../../song/ink';
@@ -62,6 +62,9 @@ function parseMusicalDuration(value: string, ticksPerBeat: number, ticksPerBar: 
 /** An empty timeline opens on this many bars, the width of the field. */
 const FIRST_BARS = 16;
 
+/** How high the lane of an instrument is that has nothing to play yet. */
+const WAITING_LANE_HEIGHT = 34;
+
 /** A clip in the bar at `tick`, or in as much of it as the clips beside it leave free. */
 function clipInBar(song: Arrangement, trackId: string, tick: number, ticksPerBar: number): void {
     const clips = song.tracks.find((track) => (track.id ?? track.ref) === trackId)?.clips ?? [];
@@ -72,6 +75,7 @@ function clipInBar(song: Arrangement, trackId: string, tick: number, ticksPerBar
     const made = createClip(song, trackId, from, to - from, store.mintId);
     store.apply(made.verbs);
     useEditingContextStore.getState().setSelection('arrangement', { clipIds: made.selectedClipIds ?? [] });
+    if (made.selectedClipIds?.[0]) useTrackLaneViewStore.getState().enterClip(trackId, made.selectedClipIds[0], tick);
 }
 
 /** Into the clip that is chosen, if there are notes in it. `false`: none is chosen, and the key is someone else's. */
@@ -112,14 +116,21 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const connections = useGraphStore((state) => state.connections);
     /** The instruments that were played, by the keys or by a hand on them, and have something to be kept. */
     const played = useInk(useShallow((state) => [...new Set(state.phrases.map((phrase) => phrase.on))].filter((on) => shownPhrase(state, on))));
+    const all = useGraphStore(useShallow(instruments));
     const first = useMemo(() => {
         const graph = { nodes: useGraphStore.getState().nodes, connections };
-        return openLanes(graph)[0] ?? (played[0] === undefined ? undefined : laneWithoutTrack(played[0], graph));
-    }, [connections, played]);
+        const other = played[0] ?? all[0];
+        return openLanes(graph)[0] ?? (other === undefined ? undefined : laneWithoutTrack(other, graph));
+    }, [connections, played, all]);
     const blank = useMemo(() => emptySong(first?.name, first?.instrument), [first]);
     const arrangement = song ?? blank;
-    /** The lanes of those of them that have no track. */
-    const more = played.flatMap((on) => (arrangement.tracks.some((track) => track.ref === on) ? [] : laneWithoutTrack(on) ?? []));
+    /** The lanes of the instruments that have no track. */
+    const more = [...new Set([...played, ...all])].flatMap((on) => {
+        if (arrangement.tracks.some((track) => track.ref === on || (!played.includes(on) && track.also?.includes(on))) || (!song && first?.also.includes(on))) return [];
+        return laneWithoutTrack(on) ?? [];
+    });
+    /** They stand low, so that those of a big patch do not push the song out of sight, until something is played on them. */
+    const waitingHeight = (lane: OpenLane) => (played.includes(lane.instrument) ? LANE_HEIGHT : WAITING_LANE_HEIGHT);
     const follow = useFollowsDock<HTMLDivElement>();
     const viewport = useEditingContextStore((state) => state.viewports.arrangement);
     const gridUnit = useEditingContextStore((state) => state.gridUnit);
@@ -317,7 +328,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
         return runs;
     }, []);
     const sounds = useSoundDrop({ arrangement, offsets, pxPerTick: viewport.pxPerTick, headerWidth, ruler });
-    const lanesEnd = sounds.topOf(trackIds.length) + more.length * LANE_HEIGHT;
+    const lanesEnd = sounds.topOf(trackIds.length) + more.reduce((height, lane) => height + waitingHeight(lane), 0);
     // Lines through time run to the bottom of the dock, past the last track.
     const lineHeight = Math.max(lanesEnd, view.top + fieldHeight);
     const hasClips = arrangement.tracks.some((track) => track.clips.length > 0);
@@ -447,7 +458,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                     </div>
                     <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(firstLane), height: lanesEnd }}>
                         {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => shown[firstLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} takesHeight={takesHeight.get(track.id ?? track.ref)} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[firstLane + offset + 1]} shown={shown[firstLane + offset]} />)}
-                        {more.map((lane, at) => <TrackLaneView key={lane.instrument} track={{ id: laneId(lane.instrument), name: lane.name, ref: lane.instrument, clips: [] }} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={LANE_HEIGHT} openHeight={openHeight} blank lane={lane} />)}
+                        {more.map((lane, at) => <TrackLaneView key={lane.instrument} track={{ id: laneId(lane.instrument), name: lane.name, ref: lane.instrument, clips: [] }} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={waitingHeight(lane)} openHeight={openHeight} blank lane={lane} />)}
                         <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />
                     </div>
                 </div>

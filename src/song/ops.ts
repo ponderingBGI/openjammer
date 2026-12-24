@@ -1,9 +1,9 @@
 import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint, MidiSource } from './types';
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
-import { heardOf, lengthOfRound, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
+import { heardOf, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
 import { withTakes } from './takes';
-import { sourceDelta } from './time';
+import { sourceDelta, timebase } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
 
 export interface OpResult { verbs: Verb[]; selectedClipIds?: string[]; selectedNoteIds?: string[]; skipped?: string[]; rejected?: string }
@@ -376,6 +376,14 @@ export function trimClip(arrangement: Arrangement, clipIds: readonly string[], e
     return { verbs, skipped };
 }
 
+/** How far a clip of notes can grow: up to the next one on its layer. A loop is as long as its rounds. */
+export function roomOf(arrangement: Arrangement, clip: ArrangementClip): number {
+    const end = clip.startTick + clip.lengthTick;
+    if (clip.round || clip.locked) return end;
+    const beside = arrangement.tracks.find((track) => track.clips.some((item) => item.id === clip.id))?.clips ?? [];
+    return Math.min(Infinity, ...beside.filter((item) => item.id !== clip.id && (item.layerIndex ?? 0) === (clip.layerIndex ?? 0) && item.startTick >= end).map((item) => item.startTick));
+}
+
 export function splitAt(arrangement: Arrangement, clipIds: readonly string[], atTick: number, mintId: (prefix: string) => string): OpResult {
     const verbs: Verb[] = [];
     const selectedClipIds: string[] = [];
@@ -589,12 +597,38 @@ function placeInLoop(arrangement: Arrangement, sourceId: string): ((tick: number
     return (tick) => start + wrap(tick - start, loop.round!);
 }
 
-/** The clips that play a source, as long as it takes to hear a note that ends there. A loop keeps its round. */
-function roomFor(arrangement: Arrangement, sourceId: string, end: number): Verb[] {
-    return clipsForSource(arrangement, sourceId).flatMap((clip): Verb[] => {
-        const needed = end - (clip.sourceStart ?? 0);
-        return !clip.round && needed > clip.lengthTick ? [{ kind: 'setClipWindow', clipId: clip.id!, lengthTick: needed }] : [];
-    });
+/**
+ * An edit of notes, and room for it: a note that was heard and now reaches
+ * behind its clip's end takes that end along, to the end of its bar. Notes
+ * that are added do so in the clip `into`. What was cut off before stays cut
+ * off, whatever else happens to it.
+ */
+export function withRoom(arrangement: Arrangement, verbs: Verb[], into?: string): Verb[] {
+    const { ticksPerBar } = timebase(arrangement);
+    const grown = new Map<string, number>();
+    const reach = (clip: ArrangementClip, note: Pick<ArrangementNote, 'tick' | 'durTick'>) => {
+        const end = clip.startTick - (clip.sourceStart ?? 0) + note.tick + note.durTick;
+        if (end > clip.startTick + clip.lengthTick) grown.set(clip.id!, Math.max(grown.get(clip.id!) ?? 0, end));
+    };
+    for (const verb of verbs) {
+        if (verb.kind === 'addNote' && into) {
+            const clip = findClip(arrangement, into)?.clip;
+            if (clip?.sourceId === verb.sourceId) reach(clip, verb.note);
+        } else if (verb.kind === 'editNote' && (verb.patch.tick !== undefined || verb.patch.durTick !== undefined)) {
+            const found = findNote(arrangement, verb.noteId);
+            if (!found) continue;
+            const { note, sourceId } = found;
+            for (const clip of clipsForSource(arrangement, sourceId)) {
+                const from = clip.sourceStart ?? 0;
+                if (note.tick + note.durTick > from && note.tick + note.durTick <= from + clip.lengthTick) reach(clip, { ...note, ...verb.patch });
+            }
+        }
+    }
+    return [...[...grown].flatMap(([clipId, end]) => {
+        const { clip } = findClip(arrangement, clipId)!;
+        const to = Math.min(roomOf(arrangement, clip), Math.ceil(end / ticksPerBar) * ticksPerBar);
+        return to > clip.startTick + clip.lengthTick ? trimClip(arrangement, [clipId], 'end', to).verbs : [];
+    }), ...verbs];
 }
 
 /** How far notes go up or down: all by as much, or each to where a rule puts it (a step of the key). */
@@ -630,11 +664,7 @@ export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], 
         const tick = note.tick + tickDelta;
         return { kind: 'editNote', noteId: note.id!, patch: { tick: places.get(sourceId)?.(tick) ?? tick, pitch: pitchOf(note.pitch) } };
     });
-    for (const sourceId of new Set(found.map((item) => item.sourceId))) {
-        const sourceNotes = found.filter((item) => item.sourceId === sourceId);
-        verbs.push(...roomFor(arrangement, sourceId, Math.max(...sourceNotes.map(({ note }) => note.tick + tickDelta + note.durTick))));
-    }
-    return { verbs: takePlace(arrangement, verbs), skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
+    return { verbs: takePlace(arrangement, withRoom(arrangement, verbs)), skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
 }
 
 export function copyNotes(
@@ -693,7 +723,7 @@ export function stretchNotes(arrangement: Arrangement, noteIds: readonly string[
     const at = (tick: number) => Math.round(from + (tick - from) * ratio);
     const placed = hand.notes.map((note) => ({ id: note.id, tick: at(note.tick), durTick: Math.max(1, at(note.tick + note.durTick) - at(note.tick)) }));
     const verbs = placed.map(({ id, tick, durTick }): Verb => ({ kind: 'editNote', noteId: id, patch: { tick, durTick } }));
-    return { verbs: takePlace(arrangement, [...verbs, ...roomFor(arrangement, hand.sourceId, Math.max(...placed.map((note) => note.tick + note.durTick)))]) };
+    return { verbs: takePlace(arrangement, withRoom(arrangement, verbs)) };
 }
 
 /** How far the notes of a chord are apart, from the first to the last: above 0 the lowest comes first, below 0 the highest. */
@@ -787,12 +817,13 @@ export function resizeNotes(
             const tick = Math.max(0, Math.min(oldEnd - 1, requested));
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { tick, durTick: oldEnd - tick } });
         } else {
-            const room = Math.max(source.lengthTick, ...arrangement.tracks.flatMap((track) => track.clips.filter((clip) => clip.sourceId === source.id).map((clip) => (clip.sourceStart ?? 0) + lengthOfRound(clip))));
+            // In a loop to the end of its round, else as far as its clip can grow.
+            const room = Math.max(source.lengthTick, ...clipsForSource(arrangement, source.id).map((clip) => (clip.sourceStart ?? 0) + (clip.round ?? roomOf(arrangement, clip) - clip.startTick)));
             const end = Math.max(note.tick + 1, Math.min(room, requested));
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { durTick: end - note.tick } });
         }
     }
-    return { verbs: takePlace(arrangement, verbs) };
+    return { verbs: takePlace(arrangement, withRoom(arrangement, verbs)) };
 }
 
 /*
