@@ -385,6 +385,21 @@ takes its place in the list by itself.
   A remaster, a radio edit or an extended mix is the same song, a remix or a live take is another. The name of its file
   counts too, where the list says it.
 
+### The artists played most
+
+The heart in the library shows whom a person really plays, and where each of them takes money themselves
+(`src/components/Artists`). Openjammer sees nothing of what is paid and takes no part of it: it opens the page.
+
+- **Counted is what is heard** (`src/artists/countPlays.ts`): a song in a Player that reaches a speaker, on a Decks while
+  its row is heard, and a song listened to in the library; not the song's own clips on the timeline. It is kept by month
+  in this browser or app (`src/artists/plays.ts`) and sent nowhere. Who made a song is what its file says, else its name.
+- **A page is never guessed** (`src/artists/places.ts`): it would send money to the wrong person. MusicBrainz is asked by
+  name and titles, once the view is open. An artist is known only when a song that was heard stands there under that name
+  and under nobody else's of the same name. Shown are Bandcamp, pages to give on, a home page and a shop on it; never a
+  record shop. Where nothing is known, + takes the page a person pastes, and theirs always comes first.
+- **An amount** that is typed is shared by the time played (`src/artists/ranking.ts`), among ten at most.
+- **What was heard elsewhere** stands apart: each list that says how often is a tag of its own.
+
 ### The person's own folders
 
 The folder button adds one, and so does a folder let go on the shelf. Its files are listed, not copied. The names of

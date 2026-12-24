@@ -389,11 +389,11 @@ mod linux {
 
     impl Drop for Watch {
         fn drop(&mut self) {
-            if let Ok(mut dump) = self.dump.lock() {
-                if let Some(mut dump) = dump.take() {
-                    let _ = dump.kill();
-                    let _ = dump.wait();
-                }
+            if let Ok(mut dump) = self.dump.lock()
+                && let Some(mut dump) = dump.take()
+            {
+                let _ = dump.kill();
+                let _ = dump.wait();
             }
         }
     }

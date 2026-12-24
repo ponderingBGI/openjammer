@@ -17,6 +17,7 @@
  *   one is `placeSound` (`dropFiles.ts`), one step of undo.
  */
 
+import { rememberSong } from '../artists/plays';
 import { nodeName } from '../engine/registry';
 import { useGraphStore } from '../store/graphStore';
 import { TRASH, useLibraryStore, type LibraryItem } from '../store/libraryStore';
@@ -242,11 +243,13 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
         // A file that cannot be read is said, and the others are still added.
         const made = await file.arrayBuffer().then(
             async (buffer) => {
-                const bytes = buffer.byteLength > BLOB_MAX ? in24Bits(new Uint8Array(buffer)) : new Uint8Array(buffer);
+                const raw = new Uint8Array(buffer);
+                const bytes = raw.length > BLOB_MAX ? in24Bits(raw) : raw;
                 if (!bytes || bytes.length > BLOB_MAX) return 'it is larger than 256 MiB';
-                if (goes === 'song' && playerReads(bytes)) return { bytes, name: blobName(file.name), seconds: 0 };
+                if (goes === 'song' && playerReads(bytes)) return { bytes, name: blobName(file.name), seconds: 0, raw };
                 const song = goes === 'shelf' ? await songOf(bytes, file.name) : null;
-                if (song) return song;
+                if (typeof song === 'string') return song;
+                if (song) return { ...song, raw };
                 const sound = await asWav(bytes, file.name);
                 return typeof sound === 'string' ? sound : { ...sound, seconds: sound.wav.frames / sound.wav.rate };
             },
@@ -262,6 +265,7 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
             results.push({ file: file.name, why: answer.reasons.join('; ') || 'the engine did not keep it' });
             continue;
         }
+        if ('raw' in made && made.raw) rememberSong(hash, made.raw, file.name);
         // The name and the length are the page's to keep: nothing in the patch names it yet.
         const id = itemIdOf(hash);
         syncCoreLibrary([{ hash, size: made.bytes.length, where: 'here', name: made.name, readers: [] }]);

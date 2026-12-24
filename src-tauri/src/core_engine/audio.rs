@@ -63,10 +63,10 @@ impl AudioChoice {
                 return Err("a device name does not start with '-'".into());
             }
         }
-        if let Some(rate) = self.rate {
-            if !(8_000..=384_000).contains(&rate) {
-                return Err(format!("a sample rate is 8000 to 384000 Hz, not {rate}"));
-            }
+        if let Some(rate) = self.rate
+            && !(8_000..=384_000).contains(&rate)
+        {
+            return Err(format!("a sample rate is 8000 to 384000 Hz, not {rate}"));
         }
         for ms in [self.latency_ms, self.found_ms].into_iter().flatten() {
             if !(1.0..=2000.0).contains(&ms) {

@@ -7,6 +7,7 @@ import { heardOf, partOf, roundsOf, tickInSource, windowOf, wrap } from './round
 import { replaceInLine } from './lines';
 import { withTakes } from './takes';
 import { sectionSpans } from './sections';
+import { bendsAlong } from './bendsAlong';
 import { begun } from './strips';
 import { throughOn } from './through';
 import { arrangementLengthTicks, barEnd, sourceDelta, timebase } from './time';
@@ -747,7 +748,8 @@ export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], 
         const tick = note.tick + tickDelta;
         return { kind: 'editNote', noteId: note.id!, patch: { tick: places.get(sourceId)?.(tick) ?? tick, pitch: pitchOf(note.pitch) } };
     });
-    return { verbs: takePlace(arrangement, withRoom(arrangement, verbs)), skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
+    const placed = takePlace(arrangement, withRoom(arrangement, verbs));
+    return { verbs: [...placed, ...bendsAlong(arrangement, noteIds, placed, { by: tickDelta })], skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
 }
 
 export function copyNotes(
@@ -772,7 +774,8 @@ export function copyNotes(
         perSourceCount.set(sourceId, (perSourceCount.get(sourceId) ?? 0) + 1);
         return { kind: 'addNote', sourceId, index, note: copy };
     });
-    return { verbs: takePlace(arrangement, verbs), selectedNoteIds, skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
+    const placed = takePlace(arrangement, verbs);
+    return { verbs: [...placed, ...bendsAlong(arrangement, noteIds, placed, { by: tickDelta, copy: true })], selectedNoteIds, skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
 }
 
 export type HeldNote = ArrangementNote & { id: string };
@@ -926,7 +929,8 @@ export function eraseNotes(arrangement: Arrangement, request: { noteIds?: readon
         return source.notes.filter((note) => note.tick < range.toTick && note.tick + note.durTick > range.fromTick && note.pitch >= (range.minPitch ?? 0) && note.pitch <= (range.maxPitch ?? 127)).map((note) => note.id!);
     });
     const existing = ids.filter((id) => findNote(arrangement, id));
-    return { verbs: existing.map((noteId) => ({ kind: 'removeNote', noteId })), skipped: ids.filter((id) => !existing.includes(id)) };
+    const verbs = existing.map((noteId): Verb => ({ kind: 'removeNote', noteId }));
+    return { verbs: [...verbs, ...bendsAlong(arrangement, existing, verbs, 'away')], skipped: ids.filter((id) => !existing.includes(id)) };
 }
 
 /**

@@ -33,22 +33,22 @@ fn made() -> u64 {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count();
-        System.alloc(layout)
+        unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         count();
-        System.alloc_zeroed(layout)
+        unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         count();
-        System.realloc(ptr, layout, new_size)
+        unsafe { System.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         count();
-        System.dealloc(ptr, layout)
+        unsafe { System.dealloc(ptr, layout) }
     }
 }
 
@@ -60,7 +60,8 @@ fn a_routed_node_costs_the_engines_thread_no_memory_from_its_first_block() {
     // The whole of what the engine does with a side device: its blocks are
     // written as the main device's clock would ask, here at the main rate,
     // and between them it hears the device's thread.
-    std::env::set_var(oj::sound::TEST_DEVICES, "1");
+    // SAFETY: no sound card was opened yet, and the other test here leaves the environment alone.
+    unsafe { std::env::set_var(oj::sound::TEST_DEVICES, "1") };
     let main = oj::sound::Format::new(48_000, 2, oj::sound::LATENCY_MS);
     let mut sides = Sides::new(48_000);
     sides.follow_main(Some("null"), 48_000, oj::sound::LATENCY_MS, main);

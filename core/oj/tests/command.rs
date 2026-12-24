@@ -4796,7 +4796,7 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
 
 /// A client of the engine that serves `patch`: a request, and whether it was
 /// taken with the lines said before that.
-fn asking(patch: &str) -> impl FnMut(&str) -> (bool, Vec<String>) {
+fn asking(patch: &str) -> impl FnMut(&str) -> (bool, Vec<String>) + use<> {
     use std::io::{BufRead, Write};
     let (read, mut write) = oj::serve::connect(Path::new(patch)).unwrap();
     let mut read = std::io::BufReader::new(read);

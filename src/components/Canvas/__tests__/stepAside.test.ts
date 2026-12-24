@@ -1,7 +1,9 @@
 /** Which way cards go, and how far, when one between them is opened. */
 
-import { describe, expect, it } from 'vitest';
-import { waysAside, waysOff, type Box } from '../stepAside';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { GraphNode } from '../../../engine/types';
+import { useGraphStore } from '../../../store/graphStore';
+import { asideOf, stepAside, waysAside, waysOff, type Box } from '../stepAside';
 
 const card = (x: number, y: number, width = 200, height = 100): Box => ({ x, y, width, height });
 const closed = card(0, 0);
@@ -65,5 +67,34 @@ describe('cards that lie on the edge of another', () => {
 
     it('stay where somebody laid them well over another', () => {
         expect(off({ under: card(0, 0), over: card(30, 20) })).toEqual({});
+    });
+});
+
+describe('a song that opens with one card on the edge of another', () => {
+    let stop = () => {};
+    afterEach(() => {
+        stop();
+        document.body.replaceChildren();
+        useGraphStore.setState({ nodes: new Map() });
+        vi.unstubAllGlobals();
+    });
+
+    it('has it aside on the page as soon as it says so', () => {
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
+        const laid = { wide: 0, next: 220 };
+        const roots = Object.keys(laid).map((id) => {
+            const root = document.createElement('div');
+            root.dataset.canvasNodeRoot = id;
+            Object.defineProperties(root, { offsetWidth: { value: 260 }, offsetHeight: { value: 100 } });
+            document.body.append(root);
+            return root;
+        });
+        useGraphStore.setState({ nodes: new Map(Object.entries(laid).map(([id, x]) => [id, { id, type: 'effect', position: { x, y: 0 }, data: {}, ports: [] } as unknown as GraphNode])) });
+        stop = stepAside(() => {});
+        // The first frame reads the cards, and none has come yet that moves them.
+        frames.shift()!(0);
+        expect(asideOf('next')).toEqual({ x: 80, y: 0 });
+        expect(roots[1]!.style.getPropertyValue('translate')).toBe('80px');
     });
 });

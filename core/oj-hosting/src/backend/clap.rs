@@ -977,12 +977,12 @@ impl MainThread {
 
     /// Run the callback the plugin asked for, if it did.
     fn callback(&self) {
-        if self.signals.callback.swap(false, Ordering::AcqRel) {
-            if let Some(instance) = self.borrow_mut().as_mut() {
-                // CLAP [main-thread]: callbacks requested from arbitrary/plugin
-                // threads are serviced only from an explicit off-RT bridge call.
-                instance.call_on_main_thread_callback();
-            }
+        if self.signals.callback.swap(false, Ordering::AcqRel)
+            && let Some(instance) = self.borrow_mut().as_mut()
+        {
+            // CLAP [main-thread]: callbacks requested from arbitrary/plugin
+            // threads are serviced only from an explicit off-RT bridge call.
+            instance.call_on_main_thread_callback();
         }
     }
 
@@ -1325,14 +1325,14 @@ impl HostedBackend for ClapBackend {
     }
 
     fn start_processing(&mut self) {
-        if self.processor.is_none() {
-            if let Some(stopped) = self.stopped.take() {
-                // CLAP [audio-thread]: type-state confines start_processing to
-                // this lifecycle boundary; it never calls a main-thread API.
-                match stopped.start_processing() {
-                    Ok(started) => self.processor = Some(started),
-                    Err(error) => self.stopped = Some(error.into_stopped_processor()),
-                }
+        if self.processor.is_none()
+            && let Some(stopped) = self.stopped.take()
+        {
+            // CLAP [audio-thread]: type-state confines start_processing to
+            // this lifecycle boundary; it never calls a main-thread API.
+            match stopped.start_processing() {
+                Ok(started) => self.processor = Some(started),
+                Err(error) => self.stopped = Some(error.into_stopped_processor()),
             }
         }
     }
@@ -1541,11 +1541,11 @@ impl HostedBackend for ClapBackend {
         };
         // A plugin that takes no CLAP note events gets its notes as MIDI 1.0,
         // on the same frames, as `note_on`/`note_off` do.
-        if !self.sends_clap_notes {
-            if let Some((at_frame, port, data)) = note_as_midi(&event) {
-                self.in_events.push(&MidiEvent::new(at_frame, port, data));
-                return;
-            }
+        if !self.sends_clap_notes
+            && let Some((at_frame, port, data)) = note_as_midi(&event)
+        {
+            self.in_events.push(&MidiEvent::new(at_frame, port, data));
+            return;
         }
         match event {
             HostedEvent::Param {
@@ -1908,25 +1908,25 @@ fn capture_output_events(
     };
     for event in events {
         if let Some(begin) = event.as_event::<ParamGestureBeginEvent>() {
-            if let Some(id) = begin.param_id() {
-                if gestures.len() < gestures.capacity() {
-                    gestures.push(ParamGesture::Begin { id: id.get() });
-                }
+            if let Some(id) = begin.param_id()
+                && gestures.len() < gestures.capacity()
+            {
+                gestures.push(ParamGesture::Begin { id: id.get() });
             }
         } else if let Some(value) = event.as_event::<ParamValueEvent>() {
-            if let Some(id) = value.param_id() {
-                if gestures.len() < gestures.capacity() {
-                    gestures.push(ParamGesture::Adjust {
-                        id: id.get(),
-                        value: value.value(),
-                    });
-                }
+            if let Some(id) = value.param_id()
+                && gestures.len() < gestures.capacity()
+            {
+                gestures.push(ParamGesture::Adjust {
+                    id: id.get(),
+                    value: value.value(),
+                });
             }
         } else if let Some(end) = event.as_event::<ParamGestureEndEvent>() {
-            if let Some(id) = end.param_id() {
-                if gestures.len() < gestures.capacity() {
-                    gestures.push(ParamGesture::End { id: id.get() });
-                }
+            if let Some(id) = end.param_id()
+                && gestures.len() < gestures.capacity()
+            {
+                gestures.push(ParamGesture::End { id: id.get() });
             }
         } else if let Some(note) = event.as_event::<NoteOnEvent>() {
             push_note_output(

@@ -36,11 +36,11 @@ const UNIFIED = '0.0.0';
 const CARGO = (v: string) =>
   [
     '[workspace]',
-    'resolver = "2"',
+    'resolver = "3"',
     'members = ["src-tauri"]',
     '',
     '[workspace.package]',
-    'edition = "2021"',
+    'edition = "2024"',
     '# comment block that must be preserved',
     '# second comment line',
     `version = "${v}"`,

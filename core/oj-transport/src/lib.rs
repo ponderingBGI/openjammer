@@ -487,14 +487,14 @@ impl Transport {
                 "the transport has {PENDING} requests waiting for its next block: ask again after it"
             ));
         }
-        if let Command::SeekBar(bar, beat) = command {
-            if self.map.beat_of(bar, beat).is_none() {
-                let m = self.map.meter_of_bar(bar);
-                return Err(format!(
-                    "bar {bar} has no beat {beat}: it is in {}/{}",
-                    m.per_bar, m.unit
-                ));
-            }
+        if let Command::SeekBar(bar, beat) = command
+            && self.map.beat_of(bar, beat).is_none()
+        {
+            let m = self.map.meter_of_bar(bar);
+            return Err(format!(
+                "bar {bar} has no beat {beat}: it is in {}/{}",
+                m.per_bar, m.unit
+            ));
         }
         self.pending.push(command);
         Ok(())
@@ -1470,10 +1470,10 @@ fn commands(lists: [&[Event]; 4], out: &mut [(usize, Command); COMMANDS]) -> (us
     loop {
         let mut first: Option<(usize, u32)> = None;
         for (i, list) in lists.iter().enumerate() {
-            if let Some(event) = list.get(at[i]) {
-                if first.is_none_or(|(_, frame)| event.frame < frame) {
-                    first = Some((i, event.frame));
-                }
+            if let Some(event) = list.get(at[i])
+                && first.is_none_or(|(_, frame)| event.frame < frame)
+            {
+                first = Some((i, event.frame));
             }
         }
         let Some((i, frame)) = first else {
@@ -1517,10 +1517,10 @@ struct IoSink<'a, 'b, 'c, 'd, 'e> {
 
 impl Sink for IoSink<'_, '_, '_, '_, '_> {
     fn trigger(&mut self, out: usize, frame: usize, value: f32) {
-        if let (OUT_BAR, (bars, many)) = (out, &mut self.bars) {
-            if let Some(bar) = bars.get_mut(*many) {
-                (*bar, *many) = (frame as u32, *many + 1);
-            }
+        if let (OUT_BAR, (bars, many)) = (out, &mut self.bars)
+            && let Some(bar) = bars.get_mut(*many)
+        {
+            (*bar, *many) = (frame as u32, *many + 1);
         }
         let slot = match out {
             OUT_BEAT => self.beat,
@@ -1539,10 +1539,10 @@ impl Sink for IoSink<'_, '_, '_, '_, '_> {
     }
 
     fn phase(&mut self, frame: usize, phase: f32) {
-        if let Some(slot) = self.phase {
-            if let Some(sample) = self.io.stream_out(slot).get_mut(frame) {
-                *sample = phase;
-            }
+        if let Some(slot) = self.phase
+            && let Some(sample) = self.io.stream_out(slot).get_mut(frame)
+        {
+            *sample = phase;
         }
     }
 
