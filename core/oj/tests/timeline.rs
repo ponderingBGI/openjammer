@@ -1973,16 +1973,10 @@ fn near(got: (f32, f32), want: (f32, f32)) {
     );
 }
 
-/// The equal-power share of each side of a mono sound in the middle.
-const MIDDLE: f32 = std::f32::consts::FRAC_1_SQRT_2;
-
 #[test]
 fn a_track_is_heard_at_its_gain_in_decibels() {
-    // As they are: a in the middle at equal power, b's two sides whole.
-    near(
-        mixed("mix-unity", "", ""),
-        (0.5 * MIDDLE + 0.25, 0.5 * MIDDLE + 0.25),
-    );
+    // As they are, in the middle: each of them whole on both sides.
+    near(mixed("mix-unity", "", ""), (0.75, 0.75));
     // -6 dB on a, +6 dB on b, as the mixer writes them.
     // 10^(-6/20) and 10^(6/20).
     let (minus6, plus6) = (0.501_187_2f32, 1.995_262_3f32);
@@ -1991,42 +1985,35 @@ fn a_track_is_heard_at_its_gain_in_decibels() {
         &format!("gain={minus6}"),
         &format!("gain={plus6}"),
     );
-    let want = 0.5 * minus6 * MIDDLE + 0.25 * plus6;
+    let want = 0.5 * minus6 + 0.25 * plus6;
     near(got, (want, want));
     // Silence at 0, and four times (+12 dB) at most.
     near(mixed("mix-zero", "gain=0", "gain=0"), (0.0, 0.0));
 }
 
 #[test]
-fn a_track_is_panned_by_the_old_apps_law() {
-    // A mono track: all on one side at either end, 0.71 of it on each in
-    // the middle. b is muted, so only a is heard.
+fn a_track_is_whole_in_the_middle_and_pan_turns_the_other_side_down() {
+    // A mono track: all on one side at either end, whole on both in the
+    // middle. b is muted, so only a is heard.
     near(mixed("pan-left", "pan=-1", "mute=1"), (0.5, 0.0));
-    near(
-        mixed("pan-middle", "pan=0", "mute=1"),
-        (0.5 * MIDDLE, 0.5 * MIDDLE),
-    );
+    near(mixed("pan-middle", "pan=0", "mute=1"), (0.5, 0.5));
     near(mixed("pan-right", "pan=1", "mute=1"), (0.0, 0.5));
-    // Half way left: the cosine and the sine of a sixteenth of a turn.
-    let (cos, sin) = (0.923_879_5, 0.382_683_4);
-    near(
-        mixed("pan-half", "pan=-0.5", "mute=1"),
-        (0.5 * cos, 0.5 * sin),
-    );
-    // A stereo track keeps both sides whole in the middle and turns the
-    // other side down as it goes: gone at either end.
+    // Half way left: the sine of a sixteenth of a turn, over the middle's.
+    let half = 0.541_196_1;
+    near(mixed("pan-half", "pan=-0.5", "mute=1"), (0.5, 0.5 * half));
+    // A stereo track goes the same way.
     near(mixed("balance-middle", "mute=1", "pan=0"), (0.25, 0.25));
     near(mixed("balance-left", "mute=1", "pan=-1"), (0.25, 0.0));
     near(mixed("balance-right", "mute=1", "pan=1"), (0.0, 0.25));
     near(
         mixed("balance-half", "mute=1", "pan=0.5"),
-        (0.25 * sin / MIDDLE, 0.25),
+        (0.25 * half, 0.25),
     );
 }
 
 #[test]
 fn mute_silences_a_track_and_solo_silences_the_others() {
-    let a = (0.5 * MIDDLE, 0.5 * MIDDLE);
+    let a = (0.5, 0.5);
     let b = (0.25, 0.25);
     near(mixed("muted", "mute=1", "mute=1"), (0.0, 0.0));
     assert_eq!(mixed("muted-exact", "mute=1", "mute=1"), (0.0, 0.0));
@@ -2352,8 +2339,8 @@ fn bused(name: &str, a: &str, b: &str) -> f32 {
 #[test]
 fn tracks_on_one_bus_keep_their_own_mix() {
     let close = |got: f32, want: f32| assert!((got - want).abs() < 1e-3, "{got} is not {want}");
-    // In the middle: a mono track at equal power, a stereo one whole.
-    let (a, b) = (0.5 * MIDDLE, 0.25);
+    // In the middle: a mono track and a stereo one, both whole.
+    let (a, b) = (0.5, 0.25);
     close(bused("bus-unity", "", ""), a + b);
     // a at -6 dB: b is as it was. b at +6 dB: a is as it was.
     let (minus6, plus6) = (0.501_187_2f32, 1.995_262_3f32);
@@ -2465,7 +2452,7 @@ fn bused_lanes(name: &str, lanes: &str) -> Vec<f32> {
 #[test]
 fn a_lane_of_a_tracks_gain_moves_its_strip_on_a_bus_and_the_strip_does_not_fight_it() {
     let close = |got: f32, want: f32| assert!((got - want).abs() < 1e-3, "{got} is not {want}");
-    let (a, b) = (0.5 * MIDDLE, 0.25);
+    let (a, b) = (0.5, 0.25);
     let minus6 = 0.501_187_2f32;
     // A lane of a's gain: -6 dB, then 0 dB from beat 1 (frame 24,000). It
     // moves the track node's `gain`, so its `level`, which the strip's
