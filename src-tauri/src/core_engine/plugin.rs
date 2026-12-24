@@ -273,8 +273,8 @@ pub fn remove(oj: &Oj<'_>, file: &str, ask: &dyn Ask, quickest: Duration) -> Res
         "This deletes it from this computer, with the sounds that came with it.".to_string(),
         "Songs that play it keep its place and its settings.".to_string(),
     ];
-    if these.len() > 1 {
-        let names: Vec<String> = these.iter().map(|one| stem(one)).collect();
+    let names: Vec<String> = these.iter().map(|one| stem(one)).collect();
+    if !one.came_in.is_empty() && names != [one.came_in.clone()] {
         lines.insert(0, format!("{}.", names.join(", ")));
     }
     let name = match one.came_in.is_empty() {
@@ -289,11 +289,13 @@ pub fn remove(oj: &Oj<'_>, file: &str, ask: &dyn Ask, quickest: Duration) -> Res
         Heard::Yes => {}
         Heard::Quick | Heard::No => return Ok(false),
     }
-    for one in these {
+    // One that has to stay keeps none of the others here.
+    let out = these.into_iter().map(|one| {
         let words = ["plugins", "remove", &one.file, "--json"];
-        oj.tell::<String>(words.map(OsStr::new), None)?;
-    }
-    Ok(true)
+        oj.tell::<String>(words.map(OsStr::new), None)
+    });
+    let refused = out.collect::<Vec<_>>().into_iter().find_map(Result::err);
+    refused.map_or(Ok(true), Err)
 }
 
 /// Install what the page sent, after one yes for all of it. The same plugin

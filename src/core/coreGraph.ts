@@ -836,7 +836,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (now.scan.result === before.scan.result) return;
             registerKinds();
             // One was installed or taken out.
-            if (app) void readOurs(app);
+            if (app) void Promise.all([pluginFiles(app), readOurs(app)]).then(([there]) => {
+                if (detached) return;
+                files = there;
+                registerKinds();
+            });
         }),
         useOursPlugins.subscribe(() => registerKinds()),
         attachCorePlugins(session),

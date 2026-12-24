@@ -434,6 +434,48 @@ fn only_what_was_installed_from_here_is_taken_out_and_the_last_takes_its_sounds(
     assert!(!ok && said.contains("changed since"), "{said}");
     assert!(own.join("twin.clap").exists());
     assert_eq!(oj(&["installed", "--json"]).1.trim(), "[]");
+    std::fs::remove_file(own.join("twin.clap")).unwrap();
+    std::fs::write(&twin, std::fs::read(&from).unwrap()).unwrap();
+
+    // The person's own needs the sounds then, whatever else came with them,
+    // also when it is replaced from here.
+    for again in [false, true] {
+        for plugin in [&from, &twin] {
+            let (ok, said) = oj(&["install", plugin, "--with", &sounds]);
+            assert!(ok, "{said}");
+        }
+        s.write("own/twin.clap", "a newer one");
+        let (ok, said) = match again {
+            false => oj(&["remove", &s.path("own/twin.clap")]),
+            true => oj(&["install", &twin, "--replace"]),
+        };
+        assert_eq!(ok, again, "{said}");
+        let (ok, said) = oj(&["remove", &s.path("own/oj-test.clap")]);
+        assert!(ok, "{said}");
+        assert!(Path::new(&sounds).exists());
+        std::fs::remove_file(own.join("twin.clap")).unwrap();
+    }
+
+    // Two at once are both in the list.
+    std::thread::scope(|all| {
+        for plugin in [&from, &twin] {
+            all.spawn(|| assert!(oj(&["install", plugin]).0));
+        }
+    });
+    let (_, listed) = oj(&["installed", "--json"]);
+    assert!(
+        listed.contains("oj-test.clap") && listed.contains("twin.clap"),
+        "{listed}"
+    );
+
+    // A line that names no full path is another place in another folder.
+    let named = s.path("own/twin.clap");
+    let hash = std::fs::read_to_string(s.0.join("installed")).unwrap();
+    let hash = hash.split('\t').next().unwrap();
+    s.write("installed", &format!("{hash}\t{named}\t\tsounds\t\n"));
+    assert_eq!(oj(&["installed", "--json"]).1.trim(), "[]");
+    let (ok, _) = oj(&["remove", &named]);
+    assert!(!ok && Path::new(&named).exists());
 }
 
 #[cfg(not(target_os = "macos"))]
