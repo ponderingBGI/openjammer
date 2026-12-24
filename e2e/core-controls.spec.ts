@@ -33,7 +33,7 @@ async function start(page: Page): Promise<void> {
 test('the pedal is a switch: flipped, a key let go rings on, and undo lets it go', async ({ page }) => {
     await start(page);
     await keyboardOn(page);
-    await say(page, 'unwire synth.sustain');
+    await say(page, 'kind synth audio.poly');
     await page.evaluate(() => {
         const w = window as unknown as Core;
         const heard = w.__ojWebCore.context.createAnalyser();

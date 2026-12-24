@@ -1,0 +1,5 @@
+# A chromatic harmonica, in a room.
+node player audio.multisample sound=blob:a6d396ebd944a5766ef5357b3f548b8a703bd0ae4f1e920de698ca99c30daeaf:harmonica
+node space  audio.reverb size=0.45 damping=0.55
+
+wire player.audio -> space.audio

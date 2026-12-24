@@ -44,12 +44,11 @@ describe('the starter rigs', () => {
     it('the jam rig the old app wrote is a playable patch', async () => {
         const made = await importOldProject(fixture('jam-pro.workflow.json'), KINDS);
         const patch = docFromLines(made.patch);
-        expect([...patch.nodes.values()].map((n) => n.kind).sort()).toEqual(['audio.delay', 'audio.out', 'audio.voice', 'audio.width', 'keys.in']);
-        expect(patch.nodes.get('epiano')?.sets.get('family')).toBe('2');
+        expect([...patch.nodes.values()].map((n) => n.kind).sort()).toEqual(['audio.delay', 'audio.out', 'audio.width', 'instrument.electric-piano', 'keys.in']);
         expect(patch.nodes.get('delay')?.sets.get('feedback')).toBe('0.34');
         expect(patch.nodes.get('width')?.sets.get('width')).toBe('1.4');
-        expect(patch.wires.get('epiano.notes')).toBe('keys.notes');
-        expect(patch.wires.get('delay.audio')).toBe('epiano.audio');
+        expect(patch.wires.get('electric-piano.notes')).toBe('keys.notes');
+        expect(patch.wires.get('delay.audio')).toBe('electric-piano.audio');
         expect(patch.wires.get('width.audio')).toBe('delay.audio');
         expect(patch.wires.get('out.audio')).toBe('width.audio');
         // The three rows of the keyboard are one wire of notes.
@@ -65,12 +64,12 @@ describe('the starter rigs', () => {
         expect(made.report.dropped).toEqual([]);
         expect(made.report.lost.some((l) => l.where === 'the song')).toBe(false);
         const patch = docFromLines(made.patch);
-        expect(patch.nodes.get('percussion')?.sets.get('family')).toBe('14');
+        expect(patch.nodes.get('drum-machine')?.kind).toBe('instrument.drum-machine');
         // Its track plays the song's own kit, on a transport at the song's tempo, through its strip.
-        expect(made.report.song).toMatchObject({ name: 'Beat rig', tracks: [{ id: 'kit', name: 'Kit', plays: 'percussion2' }], clips: 1, notes: 12, locations: 1, tempo: '96 BPM in 4/4', transportMade: true });
+        expect(made.report.song).toMatchObject({ name: 'Beat rig', tracks: [{ id: 'kit', name: 'Kit', plays: 'drum-machine2' }], clips: 1, notes: 12, locations: 1, tempo: '96 BPM in 4/4', transportMade: true });
         expect(patch.nodes.get('kit')?.kind).toBe('timeline.track');
         expect(patch.nodes.get('transport')?.sets.get('bpm')).toBe('96');
-        expect(patch.wires.get('percussion2.notes')).toBe('kit.notes');
+        expect(patch.wires.get('drum-machine2.notes')).toBe('kit.notes');
         expect(patch.wires.get('kit-out.volume')).toBe('kit.gain');
         const song = docFromLines(made.song);
         expect([...song.nodes.values()].filter((n) => n.kind === 'note')).toHaveLength(12);
@@ -93,7 +92,7 @@ describe('everything the old app had', () => {
         const made = await importOldProject(fixture(name), KINDS);
         const types = made.report.carried.map((c) => `${c.type} ${c.kind}`);
         expect(types).toEqual(expect.arrayContaining([
-            'keyboard keys.in', 'midi midi.in', 'keys audio.voice', 'strings audio.voice', 'instrument audio.string', 'sampler audio.sampler',
+            'keyboard keys.in', 'midi midi.in', 'keys instrument.piano', 'strings instrument.violin', 'instrument instrument.acoustic-guitar', 'sampler audio.sampler',
             'effect audio.filter', 'effect audio.distortion', 'multiplier audio.gain', 'multiplier audio.multiply', 'add audio.mix',
             'looper audio.looper', 'microphone audio.in', 'recorder audio.recorder', 'speaker audio.out',
         ]));
@@ -107,13 +106,12 @@ describe('everything the old app had', () => {
         const patch = docFromLines(made.patch);
         // Settings that have an input come along; what has none is said.
         expect(patch.nodes.get('midi')?.sets.get('channel')).toBe('2');
-        expect(patch.nodes.get('strings')?.sets.get('family')).toBe('8');
         expect(patch.nodes.get('filter')?.sets.get('mode')).toBe('1');
         expect(patch.nodes.get('distortion')?.sets.get('drive')).toBe('0.8');
         expect(patch.nodes.get('out')?.sets.get('volume')).toBe('0.7');
         expect(patch.nodes.get('sampler')?.sets.get('root1')).toBe('48');
         expect(patch.wires.get('multiply.b')).toBe('mic.audio');
-        expect(patch.wires.get('voice.pedal')).toBe('keys.sustain');
+        expect(patch.wires.get('piano.pedal')).toBe('keys.sustain');
         const lost = made.report.lost.map((l) => `${l.where}: ${l.what}`);
         expect(lost).toEqual(expect.arrayContaining([
             expect.stringMatching(/^gain: the factor was 9; audio.gain takes 0 to 4/),
@@ -364,7 +362,7 @@ describe('everything the old app had', () => {
      */
     it('an effect the agent wrote before plugin ids is said, never a distortion in its place', async () => {
         const made = await importOldProject(fixture('agent-effect.workflow.json'), KINDS);
-        expect(made.report.carried.map((c) => c.kind)).toEqual(['audio.voice', 'audio.out']);
+        expect(made.report.carried.map((c) => c.kind)).toEqual(['instrument.piano', 'audio.out']);
         expect(made.report.dropped).toEqual([expect.objectContaining({ type: 'effect', name: 'Tape Echo', why: expect.stringMatching(/Faust/) })]);
         expect(made.report.lost.map((l) => `${l.where}: ${l.what}`)).toEqual([
             'piano → Tape Echo: the wire to Tape Echo that was not carried over',

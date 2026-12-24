@@ -5,6 +5,7 @@ import shipped from '../../../core/__tests__/fixtures/kinds.json';
 import workflows from '../../../core/__tests__/fixtures/comfyKinds.json';
 import { docFromLines, type CoreDoc, type Kind } from '../../../core/protocol';
 import type { CoreModel } from '../../../core/projection';
+import { RECORDED } from '../../../core/recorded';
 import { planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from '../patchText';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -32,6 +33,14 @@ describe('what an agent reads', () => {
         expect(printPatch(model([...PATCH, `node pad audio.sampler sample=blob:${HASH}:kick.wav`]))).toBe(
             ['node osc audio.sine freq=220', 'node out audio.out', `node pad audio.sampler sample=blob:${HASH.slice(0, 12)}:kick.wav`, 'wire osc.audio -> out.audio'].join('\n'),
         );
+    });
+
+    it('has the recorded instruments on one line, each with the keys it sounds on', () => {
+        const lines = printKinds(KINDS).split('\n').filter((line) => line.startsWith('instrument.'));
+        expect(lines).toHaveLength(1);
+        for (const { kind } of RECORDED) expect(lines[0]).toContain(` ${kind.split('.')[1]} `);
+        expect(lines[0]).toContain('piano A0..C8');
+        expect(lines[0]).toContain('glockenspiel E3..D#6 with transpose=24');
     });
 
     it('is one line a kind, with what each port carries, and no converters', () => {

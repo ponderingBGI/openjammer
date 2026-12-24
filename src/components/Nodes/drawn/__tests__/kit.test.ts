@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, pieceOf, under } from '../kit';
+import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, pieceOf, recordedKey, recordedPieceOf, under } from '../kit';
 
 const named = (name: string) => KIT.findIndex((one) => one.name === name);
 const run = (motion: KitMotion, seconds: number) => {
@@ -37,6 +37,22 @@ describe('a drum kit seen from above', () => {
         // Out of that range each octave is a kit of its own.
         expect([60, 62, 63, 66, 70, 24, 71].map(name)).toEqual(['Kick', 'Snare', 'Clap', 'Hi-hat', 'Shaker', 'Kick', 'Crash']);
         for (let key = 0; key < 128; key++) expect(pieceOf(key).piece, `key ${key}`).toBeGreaterThanOrEqual(0);
+    });
+});
+
+describe('the recorded kit', () => {
+    it('has a sound where every drum is struck, and shows it on that drum', () => {
+        KIT.forEach((one, i) => {
+            for (const [key, edge] of [[one.middle, false], [one.edge, true]] as const) {
+                if (key === undefined) continue;
+                expect(recordedPieceOf(recordedKey(key)), one.name).toEqual({ piece: i, edge });
+            }
+        });
+    });
+
+    it('shows the hand drums it has, and nothing for a key it is silent on', () => {
+        expect(KIT[recordedPieceOf(60)!.piece]!.name).toBe('High tom');
+        expect([20, 71, 78, 90].map(recordedPieceOf)).toEqual([null, null, null, null]);
     });
 });
 

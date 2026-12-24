@@ -1,0 +1,5 @@
+# A pipe organ, its stops open, in a room.
+node player audio.multisample sound=blob:345f6c0cce82f3df11a1ae0ad768c6077b8a30180ac0c42190c815cc0f92e410:pipes
+node space  audio.reverb size=0.85 damping=0.55
+
+wire player.audio -> space.audio
