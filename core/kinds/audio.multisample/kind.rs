@@ -39,6 +39,8 @@ const SAMPLE: usize = 24;
 const IDLE: u32 = 0;
 const PLAYING: u32 = 1;
 const RELEASING: u32 = 2;
+/// A recording with more to decode.
+const GOES_ON: u32 = u32::MAX;
 /// Semitones a recording is stretched beyond the keys it is for.
 const STRETCH: u32 = 7;
 
@@ -91,6 +93,9 @@ pub struct Voice {
     /// Samples decoded and not yet played, and where in them the voice is.
     kept: [[f32; KEPT]; 2],
     have: u32,
+    /// How many of them are the recording's, once it has ended: the rest is
+    /// silence. [`GOES_ON`] before.
+    ends: u32,
     at: f64,
     step: f64,
     /// Loudness on each side, from the recording and the velocity.
@@ -470,6 +475,7 @@ fn start(
         voice.again = [START; 2];
         voice.kept = [[0.0; KEPT]; 2];
         voice.have = BEFORE as u32;
+        voice.ends = GOES_ON;
         voice.at = 0.0;
         voice.step = step;
         voice.gain = [gain * (1.0 - pan).min(1.0), gain * (1.0 + pan).min(1.0)];
@@ -548,7 +554,6 @@ fn play(
     for c in 0..channels {
         room[c][..have].copy_from_slice(&voice.kept[c][..have]);
     }
-    let mut over = false;
     while have < need {
         if voice.loop_end > 0 {
             if voice.slice == voice.loop_end {
@@ -560,12 +565,13 @@ fn play(
                 voice.looped = 1;
             }
         }
+        if voice.slice >= voice.slices {
+            voice.ends = voice.ends.min(have as u32);
+        }
         for c in 0..channels {
             let into = &mut room[c][have..have + SLICE];
             if voice.slice >= voice.slices {
                 into.fill(0.0);
-                // The last sample has been played once only zeros are left.
-                over = have <= voice.at as usize + BEFORE;
                 continue;
             }
             let at = voice.data as usize + (voice.slice as usize * channels + c) * 8;
@@ -602,11 +608,14 @@ fn play(
     let done = reach as usize;
     voice.at = reach - done as f64;
     voice.have = (have - done) as u32;
+    if voice.ends != GOES_ON {
+        voice.ends = voice.ends.saturating_sub(done as u32);
+    }
     for c in 0..channels {
         voice.kept[c][..have - done].copy_from_slice(&room[c][done..have]);
     }
     let gone = voice.level * voice.gain[0].max(voice.gain[1]) < SILENCE;
-    if over || (gone && voice.rise >= 1.0) {
+    if voice.ends == 0 || (gone && voice.rise >= 1.0) {
         voice.stage = IDLE;
     }
 }

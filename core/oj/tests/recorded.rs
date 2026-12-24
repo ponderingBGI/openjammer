@@ -290,6 +290,25 @@ fn a_crowd_of_notes_stays_whole() {
 }
 
 #[test]
+fn a_note_that_has_ended_takes_no_room_from_one_that_sounds() {
+    let scratch = Scratch::new("ended");
+    // As many as there are voices, over long before the last two: a soft one
+    // and a loud one, which are heard as if they were alone.
+    let last = [(6.0, 1.0, 60, 20), (6.1, 1.0, 72, 120)];
+    let mut notes: Vec<_> = (0..64)
+        .map(|n| (n as f32 * 0.02, 0.05, 40 + (n % 20) as u8, 110))
+        .collect();
+    notes.extend(last);
+    let kind = "instrument.marimba room=0";
+    let after = scratch.play(kind, &notes, 8.0, None);
+    let alone = scratch.play(kind, &last, 8.0, None);
+    assert!(peak(&alone[at(6.0)..]) > 0.01);
+    let off = after[at(6.0)..].iter().zip(&alone[at(6.0)..]);
+    let off = off.map(|(a, b)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs()));
+    assert!(off.fold(0.0, f32::max) < 1.0e-4);
+}
+
+#[test]
 fn a_sound_that_is_missing_cut_or_wrong_does_no_harm() {
     let scratch = Scratch::new("bad");
     let notes: Vec<_> = (0..40)
