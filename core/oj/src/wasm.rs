@@ -639,7 +639,8 @@ impl Wasm {
             io.frames as i32,
             io.sample_rate,
         );
-        if let Err(trap) = loaded.process.call(&mut self.store, call) {
+        let ran = oj_wire::tiny::as_zero(|| loaded.process.call(&mut self.store, call));
+        if let Err(trap) = ran {
             let trapped = trap.downcast_ref::<wasmtime::Trap>();
             self.overran = matches!(trapped, Some(wasmtime::Trap::Interrupt));
             let reason = match trapped {
