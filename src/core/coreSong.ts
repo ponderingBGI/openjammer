@@ -101,6 +101,8 @@ export { TRACK_KIND };
 
 /** How long a transport that was just made may take until it runs. */
 const STARTS_MS = 2000;
+/** How long after it took a seek the transport says the place it went to, on a busy machine. */
+const SAYS_WHERE_MS = 150;
 /** The voice and the output a track added on the core gets. */
 const TRACK_VOICE_KIND = 'instrument.synth';
 const TRACK_OUT_KIND = 'audio.out';
@@ -2144,6 +2146,14 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         }
     };
 
+    /** The engine took a seek to `sample` and has said another place since: someone else moved it right after, and that is where the song is. */
+    const movedOn = (sample: number | null) => {
+        const { transportPending, pendingSeekSample, isPlaying } = store.getState();
+        if (disposed || !status || transportPending !== 'seek' || pendingSeekSample !== sample || (isRolling(status.state) && !isPlaying)) return;
+        store.setState({ transportPending: null, pendingSeekSample: null });
+        if (!isRolling(status.state)) frame(status.position, status.state);
+    };
+
     /** Takes being ended: a jump of the playhead before one has ended would begin another pass of it, so it waits. */
     let endingTake = 0;
     const driver: SongTransportDriver = {
@@ -2192,7 +2202,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             const node = transportNode();
             // Whole ticks, as the song keeps them: a tick that went through
             // samples and back (a play's origin) is a hair off its own.
-            const say = (at: number, to: string) => session.transport(`seek ${formatNumber(Math.round(at) / (arr.ppq ?? PPQ))}`, to);
+            const say = async (at: number, to: string) => {
+                const { pendingSeekSample } = store.getState();
+                const { ok } = await session.transport(`seek ${formatNumber(Math.round(at) / (arr.ppq ?? PPQ))}`, to);
+                const before = status;
+                if (ok) setTimeout(() => { if (status !== before) movedOn(pendingSeekSample); }, SAYS_WHERE_MS);
+            };
             if (node && !endingTake && !edits.busy) {
                 void say(tick, node);
                 return;
