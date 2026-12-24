@@ -645,8 +645,10 @@ the note and takes a copy, `Ctrl` is free of the grid, `Shift` adds to what is c
 empty ground puts a note there**, as long and as loud as the note that was touched last, and never
 over the next one on its key; before that a faint one shows where it would go. **Held a moment, it
 stays in the hand**: it is heard and goes up and down with it until it fits, and sideways it gets
-longer or shorter. A quick pull over empty
-ground is a frame that chooses, and with several notes chosen a press only lets go of them. A double
+longer or shorter. While the grid follows the zoom, a long note begins on a broader one than one
+sees: one for a bar on a beat (`beginsOn`). A quick pull over empty
+ground is a frame that chooses, and with several notes chosen that are no chord a press only lets go
+of them. A double
 click on a note takes it away. `Ctrl` and a pull, or the pencil (`B`), draws a note as long as the
 hand goes; on a kit it paints hits along the grid, and with `Shift` it paints notes one behind the
 other on a key. The wheel goes up and down the
@@ -663,6 +665,11 @@ all that is chosen with it by as many, and a new one lands on the nearest of the
 **`C` makes a chord on every chosen note**: the key's triad, then the same turned over (its lowest
 note goes on top) twice, the seventh, the ninth, and the one note again. A chord of the player's own
 only turns over, and once round it is where it was.
+
+**With a chord in the hand, a press puts it down again** from the key under the hand, as a chord of
+the song's key (`chordFrom` in `src/music/key.ts`): the first is built, and the rest of the
+progression is a press each. All of it is seen before, faint, and heard. `Escape` lets go of it, and
+a press is one note again. Held a moment, the chord goes up and down with the hand like a note.
 
 **Several notes are taken as one.** A frame stands round them (`HandFrame.tsx`). The grip at its end
 draws them apart or together in time, on the grid; the leaning one at its lower corner strums the

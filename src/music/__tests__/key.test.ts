@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findKey, inKey, invertChord, keyName, nextChord, readKey, stepInKey, stepsBetween, toKey, type Key } from '../key';
+import { findKey, inKey, chordFrom, invertChord, keyName, nextChord, readKey, stepInKey, stepsBetween, toKey, type Key } from '../key';
 
 const C: Key = { root: 0, mode: 'major' };
 const Am: Key = { root: 9, mode: 'minor' };
@@ -68,5 +68,18 @@ describe('a chord on a note', () => {
         }
         expect(seen).toEqual([[60, 64, 67], [64, 67, 72], [67, 72, 76], [60, 64, 67]]);
         expect(invertChord([60], C).size).toBe(0);
+    });
+});
+
+describe('a chord from another note', () => {
+    const minor = { root: 9, mode: 'minor' } as const;
+    it('stays in the key by its steps, turned over or not', () => {
+        expect(chordFrom([57, 60, 64], 55, minor)).toEqual([55, 59, 62]);
+        expect(chordFrom([60, 64, 69], 59, minor)).toEqual([59, 62, 67]);
+    });
+    it('keeps its shape outside the key, without one, and at the top of the keys', () => {
+        expect(chordFrom([57, 60, 64], 56, minor)).toEqual([56, 59, 63]);
+        expect(chordFrom([57, 61, 64], 55, null)).toEqual([55, 59, 62]);
+        expect(chordFrom([57, 60, 64], 124, minor)).toEqual([124, 127]);
     });
 });

@@ -141,3 +141,17 @@ export function invertChord(pitches: readonly number[], key: Key): Map<number, n
     const whole = stacked(sorted[0]!, sorted.length, forChords(key)).join() === sorted.join() ? 12 : 0;
     return new Map(held.map((pitch, index) => [pitch, up[index]! - whole]));
 }
+
+/**
+ * A chord put down again from another lowest note: by the steps of the key when
+ * both lie in it, so that each stays a chord of the song, else note for note.
+ */
+export function chordFrom(pitches: readonly number[], lowest: number, key: Key | null): number[] {
+    const held = [...new Set(pitches)].sort((a, b) => a - b);
+    const low = held[0] ?? lowest;
+    const own = key && forChords(key);
+    const fits = own && [...held, lowest].every((pitch) => inKey(pitch, own));
+    const wide = held.map((pitch) => lowest + pitch - low);
+    if (wide.some((pitch) => pitch > 127)) return wide.filter((pitch) => pitch <= 127);
+    return fits ? held.map((pitch) => stepInKey(lowest, stepsBetween(low, pitch, own), own)) : wide;
+}
