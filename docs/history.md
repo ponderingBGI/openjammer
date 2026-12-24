@@ -39,6 +39,8 @@ All of these are ordinary edits: the sound goes on, only what differs changes, a
 - **What is done in a plugin's own window is one step**, though it comes in parts: the values as they are set, the step of
   undo a moment later, what the plugin holds then after that. A step written down for the first parts gives way to the whole
   one, and what a plugin does by itself soon after a step about its card is part of that step.
+- **A program that conducts shows once.** One that sets the tempo anew at every scene has one step for it; the later ones
+  are quiet, until a hand sets the tempo. Every moment still has the tempo it had.
 - **Undo turns a step off, redo turns it on.** After a project is opened again the last 30 can still be undone.
 - **Going back, taking out and changing** write a note down and make one edit of the difference between the project as it
   is and as the steps then make it. Neither can be done while the song records.

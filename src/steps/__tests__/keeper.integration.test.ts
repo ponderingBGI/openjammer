@@ -43,6 +43,7 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
     let binding: CoreGraphBinding;
 
     const keeper = (): StepKeeper => useSteps.getState().keeper!;
+    const shown = () => keeper().recipe.steps.filter((step) => !step.quiet);
     const says = () => keeper().recipe.steps.filter((step) => !step.quiet).map((step) => `${step.off ? '- ' : ''}${step.says}`);
     const lastOf = (is: (step: Step) => boolean) => keeper().recipe.steps.filter(is).at(-1)!;
     const named = (what: string) => lastOf((step) => step.says === what);
@@ -331,6 +332,45 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         await exact();
         other.close();
     }, 40_000);
+
+    it('shows once that another program conducts the tempo, and has the right one at every moment', async () => {
+        await edit('set transport.bpm 100');
+        await keeper().idle();
+        const other = new CoreSession({ ...page.door(), socket: (at) => new NodeSocket(at), reconnect: false });
+        await other.connect();
+        const conduct = async (bpm: number) => {
+            await other.edit([`set transport.bpm ${bpm}`]);
+            await until('the tempo', () => value('transport.bpm') === String(bpm));
+            await wait(900);
+            await keeper().idle();
+        };
+        const from = shown().length;
+        await conduct(110);
+        await conduct(111);
+        await edit('set out.volume 0.4');
+        await keeper().idle();
+        const mine = shown().at(-1)!;
+        await conduct(112);
+        await conduct(113);
+        expect(shown().slice(from).map(({ lines }) => lines)).toEqual([['set transport.bpm 110'], ['set out.volume 0.4']]);
+        expect(keeper().recipe.after(mine.id).patch.nodes.get('transport')?.sets.get('bpm')).toBe('111');
+        await exact();
+        // By hand it is a step, and so is the next one from outside.
+        await edit('set transport.bpm 90');
+        await conduct(114);
+        expect(shown().slice(from + 2).map(({ lines }) => lines)).toEqual([['set transport.bpm 90'], ['set transport.bpm 114']]);
+        other.close();
+        await leave();
+        await serve();
+        // The tempo from outside, the one by hand, the volume, and all the conducting before it.
+        const heard: unknown[] = [];
+        for (let n = 0; n < 4; n++) {
+            await history('undo');
+            heard.push([value('transport.bpm'), value('out.volume')]);
+        }
+        expect(heard).toEqual([['90', '0.4'], ['113', '0.4'], ['113', undefined], ['100', undefined]]);
+        await exact();
+    }, 60_000);
 
     it('gives a new card no name of one that was deleted or undone, so that both can be there', async () => {
         const add = async () => {
