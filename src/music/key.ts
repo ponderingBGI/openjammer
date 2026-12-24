@@ -114,18 +114,21 @@ const forChords = ({ root, mode }: Key): Key => ({ root, mode: mode === 'majorPe
 const stacked = (root: number, size: number, key: Key): number[] => Array.from({ length: size }, (_, index) => (index ? stepInKey(root, index * 2, key) : root)).filter((pitch, index, all) => !all.slice(0, index).includes(pitch));
 
 /**
- * The next chord on what is held: one note becomes the key's triad on it, that
- * a seventh, that a ninth, and that the one note again. Anything else is a
- * chord of the player's own and `null` is said of it.
+ * The next chord on what is held. One note becomes the key's triad on it, which
+ * turns over twice (`'turn'`, see {@link invertChord}), then with a seventh, with
+ * a ninth, and the one note again. A chord of the player's own only turns over.
  */
-export function nextChord(pitches: readonly number[], key: Key): number[] | null {
+export function nextChord(pitches: readonly number[], key: Key): number[] | 'turn' | null {
     const own = forChords(key);
     const held = [...new Set(pitches)].sort((a, b) => a - b);
     const [root] = held;
     if (root === undefined) return null;
     if (held.length === 1) return stacked(root, 3, own);
-    if (stacked(root, held.length, own).join() !== held.join()) return null;
-    return held.length < 3 ? null : held.length < 5 ? stacked(root, held.length + 1, own) : [root];
+    if (held.length > 3 && held.length < 6 && stacked(root, held.length, own).join() === held.join()) return held.length === 4 ? stacked(root, 5, own) : [root];
+    // Turned over twice, its root is the middle one of three.
+    const [low, middle, high] = held as [number, number, number];
+    const seventh = held.length === 3 && stacked(middle - 12, 3, own).join() === [middle - 12, high - 12, low].join();
+    return seventh ? stacked(middle - 12, 4, own) : 'turn';
 }
 
 /** The same chord with its lowest note on top; once every note was there, it is back where it began. `from` to `to`, note by note. */

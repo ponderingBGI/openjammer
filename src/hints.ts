@@ -41,6 +41,9 @@ export const HINTS = {
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
     exportSong: { hint: 'Export' },
+    master: { hint: 'Master', explain: 'One level for the whole song, and a ceiling it never gets past. Press again to go without.' },
+    masterGain: { hint: 'How loud', explain: 'Drag the line up or down; Shift for fine steps; double-click for 0 dB.' },
+    masterLoudness: { hint: 'How loud the song is', explain: 'Of what was played so far. Streaming services play songs at about −14.' },
     markTool: { hint: 'Back to the hand', keys: 'V' },
     markRipple: { hint: 'Later clips move along', keys: 'R' },
     markStep: { hint: 'Letters put notes in', keys: 'Esc' },
@@ -89,7 +92,7 @@ export const HINTS = {
     lineOn: { hint: 'Turn the dial again' },
     linePutAway: { hint: 'Put away', explain: 'The song still follows it.' },
     notesOnGrid: { hint: 'Onto the grid' },
-    notesChord: { hint: 'A chord on it', explain: 'Again for a seventh, a ninth, and the one note. Shift turns it over.' },
+    notesChord: { hint: 'A chord on it', explain: 'Again to turn it over, for a seventh, a ninth, and the one note.' },
     notesChop: { hint: 'Chop along the grid' },
     notesJoin: { hint: 'Join', explain: 'The same note again and again becomes one. A tune is held from note to note.' },
     notesStretch: { hint: 'Slower or faster' },

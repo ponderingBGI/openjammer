@@ -1485,6 +1485,14 @@ impl Stage {
         self.going.is_some()
     }
 
+    /// How many frames late the sound comes out, for the kinds in the patch
+    /// that are late.
+    pub fn latency(&self) -> u32 {
+        self.going
+            .as_ref()
+            .map_or(0, |going| going.engine.latency())
+    }
+
     /// Record from now on (inside `punch`, in beats, when one is given), or
     /// stop: the armed tracks record what is played into them while their
     /// transport plays.
