@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { bring } from './helpers/bringSong';
 import { madeSong } from './helpers/madeSong';
 import { askEngine, editsSaved, hideTimeline, loudness, touchPage } from './journeys/coreSupport';
 
@@ -59,16 +60,6 @@ async function set(page: Page, songs: Record<string, number>): Promise<void> {
     await hideTimeline(page);
     await node(page, first!).locator('[data-player-press]').click();
     await expect.poll(() => said(page, `${first}.position`)).toBeGreaterThan(1);
-}
-
-/** The button of a song, pulled along its wave to a bar or so. */
-async function bring(page: Page, id: string): Promise<void> {
-    const press = (await node(page, id).locator('[data-player-press]').boundingBox())!;
-    const wave = (await node(page, id).locator('.song-deck__ahead').boundingBox())!;
-    await page.mouse.move(press.x + press.width / 2, press.y + press.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(wave.x + (4 / 36) * wave.width, press.y + press.height / 2, { steps: 6 });
-    await page.mouse.up();
 }
 
 test('a pad brings a row in, and its song plays and stops with it, in a page that draws nothing', async ({ page }) => {

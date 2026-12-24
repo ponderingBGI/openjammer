@@ -7,9 +7,11 @@
  * with the transport lies there to its end: the set goes on. It is a step of
  * undo of its own.
  *
- * Only what ran on the beat at the song's own tempo: a clip plays its file as
- * it is. What is heard through a Decks is a mix, and stays there. While its
- * Player still plays a song is not put there, or it would be heard twice.
+ * The clip follows the tempo from the song's own, as the Player did. Through a
+ * Decks a song is there while its row is heard, and fades where the row came
+ * and went; that the lows change hands half way stays with the Decks. A loop
+ * is one clip that goes round. While its Player still plays a song is not put
+ * there, or it would be heard twice.
  */
 
 import { soundTracks } from '../song/beginSong';
@@ -22,7 +24,7 @@ import type { CoreSession } from './CoreSession';
 import { findSong } from './coreSongs';
 import { useCoreTransport } from './coreTransport';
 import type { CoreValueHub } from './coreValues';
-import { rowOf } from './decks';
+import { rowOf, tempoFor } from './decks';
 import { PLAYER } from './playsAtOnce';
 import { beatAt, songName, timeOf, type Grid } from './songGrid';
 
@@ -43,8 +45,10 @@ const SURE = 3;
 const SEAM = 1;
 /** Shorter than this, in beats, it was no song. */
 const LEAST = 1;
-/** As near as this two tempos are one: a millisecond in five minutes. */
-const SAME = 0.002;
+/** Further than this from the tempo it follows, in octaves, a song is taken at half or double: as `double` in `core/oj-player/src/deck.rs`. */
+const OCTAVE = 0.6;
+/** Closer than this, in beats, two places are one. */
+const ONE = 0.02;
 /** How long a song may take to be read, in milliseconds. */
 const READS = 120_000;
 /** The stretches that wait for something to be kept beside them. */
@@ -99,6 +103,25 @@ interface Played extends Stretch {
     node: string;
     blob: string;
     gain: number;
+    /** The beats a minute it was counted in. */
+    bpm: number;
+    /** The beat a Decks had brought it in by, and the one it began to leave on. */
+    came: number;
+    leaves: number | null;
+    /** A loop: so many beats from `at` again and again, the first time from so many on. */
+    round?: number;
+    into?: number;
+}
+
+/** `next` as the next round of `one`, where the song went back in it without a rest; null where it is something else. */
+export function goneRound<One extends Pick<Played, 'from' | 'to' | 'at' | 'goesOn' | 'bpm' | 'leaves' | 'round' | 'into'>>(one: One, next: One): One | null {
+    const near = (a: number, b: number) => Math.abs(a - b) < ONE;
+    if (one.bpm !== next.bpm || !near(one.to, next.from)) return null;
+    const back = ((one.at - next.at) * one.bpm) / 60;
+    const { round = one.to - one.from + back, into = back } = one;
+    const whole = (one.to - one.from + into) / round;
+    if (back < -ONE || (one.round && !near(back, 0)) || !near(whole, Math.round(whole)) || next.to - next.from > round + ONE) return null;
+    return { ...one, at: next.at, to: next.to, goesOn: next.goesOn, leaves: next.leaves, round, into };
 }
 
 const overlap = (a: { from: number; to: number }, b: { from: number; to: number }) => a.from < b.to && b.from < a.to;
@@ -125,6 +148,21 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
     const watched = new Map<string, () => void>();
     let played: Played[] = [];
     const read = new Set<string>();
+    /** The row of a Decks each Player is on, until the patch changes. */
+    let rows = new Map<string, ReturnType<typeof rowOf>>();
+    const rowNow = (node: string) => {
+        if (!rows.has(node)) rows.set(node, rowOf(session.patch, node));
+        return rows.get(node)!;
+    };
+    /** Whether a Player is heard, and whether its row is on its way in or out. */
+    const placeOf = (node: string) => {
+        const place = rowNow(node);
+        const [front, coming] = ['front', 'coming'].map((port) => Number((place && session.values.get(`${place.decks}.${port}`)) ?? NaN));
+        // A Decks that was just made has not said a word: what played plays on.
+        if (!place || Number.isNaN(front) || Number.isNaN(coming)) return { heard: true, comes: false, leaves: false };
+        const comes = coming === place.row;
+        return { heard: comes || front === place.row, comes, leaves: !comes && coming! > 0 };
+    };
 
     /** The song's own tempo and first downbeat: set by hand, or found. */
     const gridOf = async (sets: ReadonlyMap<string, string>, hash: string): Promise<Grid | null> => {
@@ -138,26 +176,47 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         const sets = session.patch.nodes.get(node)?.sets;
         const blob = sets?.get('song');
         const ref = parseBlobRef(blob ?? '');
-        if (!sets || !blob || !ref || playing.has(node) || rowOf(session.patch, node)) return;
+        if (!sets || !blob || !ref || playing.has(node)) return;
         let over = false;
         playing.set(node, () => { over = true; });
-        const grid = await gridOf(sets, ref.hash);
+        const own = await gridOf(sets, ref.hash);
         if (over || !alive) return;
-        if (!grid) return void playing.delete(node);
-        const following = new Following(grid, (stretch) => {
-            played = [...played, { ...stretch, node, blob, gain: Number(sets.get('level') ?? 1) }].slice(-MOST);
+        if (!own) return void playing.delete(node);
+        let came = 0;
+        let leaves: number | null = null;
+        const followed = (bpm: number) => new Following({ ...own, bpm }, (stretch) => {
+            const one: Played = { ...stretch, ...(leaves === null ? {} : { to: Math.max(leaves, Math.round(stretch.to)), goesOn: false }), node, blob, gain: Number(sets.get('level') ?? 1), bpm, came: Math.round(came), leaves };
+            const last = played.filter((before) => before.node === node && before.blob === blob).at(-1);
+            const round = last && goneRound(last, one);
+            played = [...(round ? played.filter((before) => before !== last) : played), round ?? one].slice(-MOST);
         });
+        let bpm = own.bpm;
+        let following = followed(bpm);
+        const stops = (goesOn = false) => {
+            following.end(goesOn);
+            [came, leaves] = [0, null];
+        };
         const hear = (seconds: string | undefined) => {
-            const { arrangement, isPlaying, transportPending, transportMotion, currentTick } = useArrangementStore.getState();
+            const { arrangement, isPlaying, transportPending, transportMotion, playheadTick } = useArrangementStore.getState();
             const { status } = useCoreTransport.getState();
             const rolls = arrangement && isPlaying && transportPending === null && transportMotion === 1;
             if (!isPlaying) {
-                following.end(true);
+                stops(true);
                 return settle();
             }
             const follows = Number(session.patch.nodes.get(node)?.sets.get('follow') ?? 1) >= 0.5;
-            if (!rolls || !follows || !status || status.map || Math.abs(status.bpm - grid.bpm) > SAME || seconds === undefined) return following.end();
-            following.hear(currentTick() / (arrangement.ppq ?? DEFAULT_PPQ), Number(seconds));
+            const place = placeOf(node);
+            if (!rolls || !follows || !status || !place.heard || seconds === undefined) return stops();
+            if (Math.abs(Math.log2(status.bpm / bpm)) >= OCTAVE) {
+                following.end();
+                bpm = tempoFor(own.bpm, status.bpm);
+                following = followed(bpm);
+            }
+            // As the engine said it: where the tempo glides, what is worked out from there on is off.
+            const beat = playheadTick / (arrangement.ppq ?? DEFAULT_PPQ);
+            if (place.comes) came = beat;
+            leaves = place.leaves ? leaves ?? Math.round(beat) : null;
+            following.hear(beat, Number(seconds));
             // Somebody plays to it: the song is read now, so that it is there when they keep what they played.
             if (!read.has(blob) && useInk.getState().phrases.some((phrase) => phrase.along && !phrase.kept && !phrase.wiped)) {
                 read.add(blob);
@@ -165,7 +224,7 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
             }
         };
         const off = hub.subscribe(`${node}.position`, hear);
-        playing.set(node, () => { off(); following.end(!useArrangementStore.getState().isPlaying); });
+        playing.set(node, () => { off(); stops(!useArrangementStore.getState().isPlaying); });
     };
     const ends = (node: string) => {
         playing.get(node)?.();
@@ -195,7 +254,7 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         coming = put;
         void put.finally(() => { if (coming === put) coming = null; });
     };
-    const putIn = async ({ blob, from, to, at, goesOn, gain }: Played, ppq: number) => {
+    const putIn = async ({ blob, from, to, at, goesOn, gain, bpm, came, leaves, round, into }: Played, ppq: number) => {
         const { arrangement, mintId } = useArrangementStore.getState();
         const ref = parseBlobRef(blob);
         if (!arrangement || !ref) return;
@@ -204,7 +263,12 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         if (track?.clips.some((clip) => clip.startTick < end && start < clip.startTick + clip.lengthTick)) return;
         const next = Math.min(...track?.clips.map((clip) => clip.startTick).filter((tick) => tick >= end) ?? []);
         const name = songName(ref.name);
-        const { problems } = await dropSounds(track ? track.id ?? track.ref : (names) => soundTracks(names, mintId), start, [{ blob, name, from: at, ticks: (goesOn ? next : end) - start, gain }]);
+        const sound = {
+            blob, name, from: at, ticks: (goesOn && !round ? next : end) - start, gain, bpm,
+            ...(round ? { round: round * ppq, into: (into ?? 0) * ppq } : {}),
+            fades: [(came - from) * ppq, leaves === null ? 0 : (to - leaves) * ppq] as const,
+        };
+        const { problems } = await dropSounds(track ? track.id ?? track.ref : (names) => soundTracks(names, mintId), start, [sound]);
         if (problems.length) useArrangementStore.setState({ transportError: problems.join('; ') });
     };
 
@@ -225,8 +289,8 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         }
     };
     const offs = [
-        session.on('loaded', () => { played = []; look(); }),
-        session.on('op', ({ op }) => { if (op === 'node' || op === 'del' || op === 'kind') look(); }),
+        session.on('loaded', () => { played = []; rows = new Map(); look(); }),
+        session.on('op', ({ op }) => { rows = new Map(); if (op === 'node' || op === 'del' || op === 'kind') look(); }),
         useInk.subscribe(({ phrases }, before) => { if (phrases !== before.phrases && phrases.some(({ kept }) => kept)) settle(); }),
     ];
     look();
