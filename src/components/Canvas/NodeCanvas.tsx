@@ -28,7 +28,7 @@ import { announce } from '../../a11y/announce';
 import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
 import { landings } from '../Nodes/landing';
-import { getHintState, Hint, type CableBundleWire } from '@openjammer/oj-ui';
+import { bundleGeometry, getHintState, Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
@@ -36,6 +36,7 @@ import { drawnSize } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
+import { cardsDrawn, waysAround, type CableRun, type CableWay } from './cableWays';
 import type { CableFeed } from './cableSignal';
 import { comeClose, stepBack } from './cardRoom';
 import { leanWhileCarried, tilt, useLean } from './leanIn';
@@ -129,7 +130,8 @@ export function NodeCanvas() {
         return new Map(nodeArray.map(n => [n.id, n]));
         // eslint-disable-next-line react-hooks/exhaustive-deps -- allNodes is the reactivity trigger: getNodesAtLevel reads the store via get(), so this memo must recompute when the nodes Map identity changes
     }, [currentViewNodeId, getNodesAtLevel, allNodes]);
-    const nodes = useGlide(placed, useCanvasStore((s) => s.isDragging));
+    const isDraggingCards = useCanvasStore((s) => s.isDragging);
+    const nodes = useGlide(placed, isDraggingCards);
 
     const connections = useMemo(() => {
         const connArray = getConnectionsAtLevel(currentViewNodeId);
@@ -1149,6 +1151,26 @@ export function NodeCanvas() {
     // The bundle in hand: a cable being moved, or one from a handle.
     const bundleInHand = useBundleDrag((s) => s.bundle);
 
+    // Every card where it is drawn, but for those in a hand: cables go around them (`cableWays.ts`).
+    const ways = useMemo(() => {
+        if (!contentRef.current) return new Map<string, CableWay>();
+        const cards = cardsDrawn(contentRef.current, isDraggingCards ? selectedNodeIds : null);
+        const run = (key: string, wires: readonly Connection[]): CableRun[] => {
+            const ends = wires.flatMap((wire) => {
+                const start = getPortPosition(wire.sourceNodeId, wire.sourcePortId);
+                const end = getPortPosition(wire.targetNodeId, wire.targetPortId);
+                return start && end ? [{ start, end }] : [];
+            });
+            if (!ends.length) return [];
+            const { ropeStart, ropeEnd } = bundleGeometry(ends);
+            return [{ key, start: ropeStart, end: ropeEnd, from: wires[0]!.sourceNodeId, to: wires[0]!.targetNodeId }];
+        };
+        return waysAround(cableLayout
+            ? [...cableLayout.single.flatMap((wire) => run(wire.id, [wire])), ...cableLayout.ropes.flatMap((rope) => run(rope.key, rope.wires))]
+            : [...connections.values()].flatMap((wire) => run(wire.id, [wire])), cards);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: the cards are read from the DOM
+    }, [cableLayout, connections, getPortPosition, portLayoutVersion, isDraggingCards, selectedNodeIds]);
+
     // Cables that share a socket lie side by side in it, but for the one that is out of it.
     const sharedSockets = useMemo(() => {
         const out = new Set([...(bundleInHand?.wires ?? []), ...(loose?.ids ?? []), unplugged]);
@@ -1159,11 +1181,11 @@ export function NodeCanvas() {
             return start && end ? [{ start, end }] : [];
         });
         return shareSockets([
-            ...(cableLayout?.single ?? []).map((wire) => ({ key: wire.id, wires: ends([wire]) })),
-            ...(cableLayout?.ropes ?? []).map((rope) => ({ key: rope.key, wires: ends(rope.wires) })),
+            ...(cableLayout?.single ?? []).map((wire) => ({ key: wire.id, wires: ends([wire]), past: ways.get(wire.id)?.at(-1) })),
+            ...(cableLayout?.ropes ?? []).map((rope) => ({ key: rope.key, wires: ends(rope.wires), past: ways.get(rope.key)?.at(-1) })),
         ]);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
-    }, [cableLayout, getPortPosition, portLayoutVersion, bundleInHand, loose, unplugged]);
+    }, [cableLayout, getPortPosition, portLayoutVersion, bundleInHand, loose, unplugged, ways]);
 
     const renderConnection = useCallback((conn: Connection) => {
         if (conn.id === unplugged || loose?.ids.has(conn.id)) return null;
@@ -1180,6 +1202,7 @@ export function NodeCanvas() {
                 key={conn.id}
                 start={startPos}
                 end={endPos}
+                way={ways.get(conn.id)}
                 feeds={feedsOf([conn], startPos, endPos)}
                 kind={conn.type}
                 selected={isSelected}
@@ -1189,7 +1212,7 @@ export function NodeCanvas() {
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions
-    }, [getPortPosition, feedsOf, sharedSockets, pressRope, unplugged, loose, selectedConnectionIds, selectConnection, portLayoutVersion]);
+    }, [getPortPosition, feedsOf, sharedSockets, ways, pressRope, unplugged, loose, selectedConnectionIds, selectConnection, portLayoutVersion]);
 
     /*
      * Where the wires of a rope all end in one socket, as on a card at rest,
@@ -1298,6 +1321,7 @@ export function NodeCanvas() {
                 key={rope.key}
                 ropeKey={rope.key}
                 wires={wires}
+                way={ways.get(rope.key)}
                 feeds={feedsOf(rope.wires, wires[0]!.start, wires[0]!.end)}
                 kind={rope.type}
                 selectedIds={chosen}
@@ -1307,7 +1331,7 @@ export function NodeCanvas() {
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
-    }, [getPortPosition, feedsOf, sharedSockets, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, portLayoutVersion, bundleInHand, loose]);
+    }, [getPortPosition, feedsOf, sharedSockets, ways, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, portLayoutVersion, bundleInHand, loose]);
 
     /*
      * Where cables lie over each other, the one nearest to the pointer is drawn
