@@ -1,11 +1,12 @@
 /** The set's order, and which song comes next. */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { useCoreRuntime } from '../coreRuntime';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import type { Arrangement } from '../../song/types';
-import { addSong, attachSetList, goToSong, moveSong, removeSong, songBeside, useSetList } from '../setList';
+import { useKeybindingsStore } from '../../store/keybindingsStore';
+import { addSong, attachSetList, goToSong, moveSong, removeSong, songBeside, stepSong, useSetList } from '../setList';
 
 const song = (id: string) => ({ id: `/${id}.oj`, name: id });
 const [a, b, c] = ['a', 'b', 'c'].map(song) as [ReturnType<typeof song>, ReturnType<typeof song>, ReturnType<typeof song>];
@@ -129,6 +130,43 @@ describe('the engine and the set', () => {
         expect(useSetList.getState().last).toBeNull();
         plays(b.id);
         expect(useSetList.getState().last).toBe(b.id);
+    });
+
+    it('takes a press along that comes while the next page takes the place of this one', async () => {
+        useSetList.setState({ songs: [a, b, c] });
+        const leaves = engine();
+        leaves.says('ready "/b.oj"');
+        await leaves.asked[0]!.ok();
+        goToSong(b);
+        await settled();
+        expect(leaves.lines()).toEqual(['next "/b.oj"', 'next go "/b.oj"']);
+        // It is there, and pressed once more at once: on to the one after it.
+        plays(b.id);
+        stepSong(1);
+        expect(useSetList.getState().pressed).toEqual(c);
+        expect(leaves.lines()).toHaveLength(2);
+        leaves.stop();
+        useSetList.setState({ pressed: null });
+
+        const comes = engine();
+        ({ stop } = comes);
+        expect(useSetList.getState().pressed).toEqual(c);
+        comes.says('ready "/c.oj"');
+        await comes.asked[0]!.ok();
+        await settled();
+        expect(comes.lines()).toEqual(['next "/c.oj"', 'next go "/c.oj"']);
+    });
+
+    it('hears what was pressed before it listened', () => {
+        useSetList.setState({ songs: [a, b] });
+        // The keys of the set are those of the desktop app.
+        const { getBinding } = useKeybindingsStore.getState();
+        useKeybindingsStore.setState({ getBinding: (id) => ({ key: id === 'set.next' ? 'PageDown' : 'PageUp' }) });
+        onTestFinished(() => { useKeybindingsStore.setState({ getBinding }); });
+        Object.assign(window, { __ojKeys: [new KeyboardEvent('keydown', { key: 'PageDown', code: 'PageDown' })] });
+        ({ stop } = engine());
+        expect(useSetList.getState().pressed).toEqual(b);
+        expect('__ojKeys' in window).toBe(false);
     });
 
     it('waits for the end of the part it is in, not for a line that is there already, and calls off a jump to another part', async () => {
