@@ -26,9 +26,9 @@ import { useInk } from '../song/ink';
 import { registerHistoryDriver, useHistoryStore, type HistoryEntry, type LooperVerb } from '../store/historyStore';
 import { keptBytes } from './audition';
 import type { CoreGraphBinding } from './coreGraph';
-import { splitStoreId } from './coreGroups';
+import { isGroupKind, splitStoreId } from './coreGroups';
 import { parseBlobRef } from './coreLive';
-import { looperSets, loopersIn, nodesOf } from './coreLoopers';
+import { looperSets, loopersIn, nodesOf, unreadInsides } from './coreLoopers';
 import { readWav } from './coreSamples';
 import type { CoreSession } from './CoreSession';
 import type { CoreValueHub } from './coreValues';
@@ -258,8 +258,10 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
     /** See which files the inputs name now: what changed by an edit brings its layer, or takes it away. */
     const readFiles = (node: string, one: Followed) => {
         const sets = looperSets(session, node);
+        // It is in a group that is read again after the connection was gone.
+        if (!sets) return;
         for (let n = 1; n <= LOOPER_LAYERS; n++) {
-            const now = sets?.get(looperLayer(n));
+            const now = sets.get(looperLayer(n));
             if (now === one.files.get(n)) continue;
             if (now) one.files.set(n, now);
             else one.files.delete(n);
@@ -308,24 +310,31 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
     };
     const follow = () => {
         const there = new Set(loopersIn(session));
-        for (const node of [...all.keys()]) if (!there.has(node)) unfollow(node);
+        // A group not read yet may hold more loopers, and more uses of one.
+        const whole = !unreadInsides(session).some((kind) => isGroupKind(session.kinds.get(kind)));
+        if (whole) for (const node of [...all.keys()]) if (!there.has(node)) unfollow(node);
         const uses = new Map<unknown, number>();
         for (const node of there) {
             const sets = looperSets(session, node);
             uses.set(sets, (uses.get(sets) ?? 0) + 1);
         }
         for (const node of there) {
+            const alone = uses.get(looperSets(session, node)) === 1 && (whole || !node.includes('/'));
             const known = all.get(node);
             if (known) {
-                known.alone = uses.get(looperSets(session, node)) === 1;
+                const nowAlone = alone && !known.alone;
+                known.alone = alone;
                 readFiles(node, known);
+                if (nowAlone) look(node, known);
                 continue;
             }
             const one = new Followed();
-            one.alone = uses.get(looperSets(session, node)) === 1;
+            one.alone = alone;
             all.set(node, one);
             readFiles(node, one);
             const offs = PORTS.map((port) => hub.subscribe(`${node}.${port}`, () => {
+                // Said before the connection went, and heard a frame later.
+                if (session.status !== 'live') return;
                 one.said.add(port);
                 look(node, one);
             }));
@@ -349,6 +358,7 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
             else if (op.op === 'set' || op.op === 'unset') readAll();
         }),
         session.on('inside', () => { readAll(); followSoon(); }),
+        session.on('insideRead', followSoon),
         session.on('taken', (node, n, constant) => {
             const one = all.get(node);
             if (!one?.alone || !((one.kept ?? 0) & (1 << (n - 1))) || one.byFile & (1 << (n - 1))) return;

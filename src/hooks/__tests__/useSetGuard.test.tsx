@@ -26,8 +26,22 @@ describe('a set that goes on', () => {
         expect(invoke).not.toHaveBeenCalled();
         act(() => useCoreLive.setState({ audio: audio('yes') }));
         act(() => useCoreLive.setState({ audio: audio('yes') }));
-        expect(invoke.mock.calls).toEqual([['core_playing']]);
+        expect(invoke.mock.calls).toEqual([['core_playing', { playing: true }]]);
         held?.();
         expect(warned.mock.calls[0]?.[0]).toBe('Still playing');
+    });
+
+    it('tells the app once when it is quiet, and not when the engine is only gone', () => {
+        const invoke = vi.fn(() => Promise.resolve());
+        const bridge = { invoke, listen: () => Promise.resolve(() => undefined) } as unknown as DesktopBridge;
+        renderHook(() => useSetGuard(bridge));
+        act(() => useCoreLive.setState({ audio: audio('yes') }));
+        act(() => useCoreLive.setState({ audio: null }));
+        expect(invoke).toHaveBeenCalledTimes(1);
+        act(() => useCoreLive.setState({ audio: audio('no') }));
+        act(() => useCoreLive.setState({ audio: audio('no') }));
+        // Playing again is said at once.
+        act(() => useCoreLive.setState({ audio: audio('yes') }));
+        expect(invoke.mock.calls).toEqual([true, false, true].map((playing) => ['core_playing', { playing }]));
     });
 });
