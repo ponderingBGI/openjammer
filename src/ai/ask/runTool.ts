@@ -167,7 +167,7 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
 const PLAYED = /^[ \t]*played(?:[ \t]+(loop))?[ \t]*(?:#.*)?$/gm;
 
 async function change(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
-    const music = splitMusic(lines, useArrangementStore.getState().arrangement, titleOf);
+    const music = splitMusic(lines, useArrangementStore.getState().arrangement, titleOf, binding.model().kinds);
     if ('refused' in music) return no(`Nothing was changed: ${music.refused}`);
     const { now, late, wired: taken, made } = afterTracks(music.rest, music.ops, binding);
     const wrong = firstNoOp(late);

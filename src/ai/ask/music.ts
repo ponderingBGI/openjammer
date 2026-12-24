@@ -26,6 +26,8 @@ import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
 import { KEYS_KIND } from '../../core/keysModes';
 import type { sendsOf } from '../../core/sends';
+import { isNotes, isSound } from '../../core/passes';
+import type { Kind } from '../../core/protocol';
 import { hearsOthers } from '../../song/groups';
 import { isKeptFree } from '../../core/keptFree';
 import { DRUM_KITS } from '../../core/recorded';
@@ -141,7 +143,7 @@ export type MusicOp =
 const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'bring', 'drop', 'share', 'at']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
-export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
+export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined, kinds?: ReadonlyMap<string, Kind>): { ops: MusicOp[]; rest: string } | { refused: string } {
     const ops: MusicOp[] = [];
     const rest: string[] = [];
     const lines = text.split('\n');
@@ -153,6 +155,21 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     /** Which part of the edit a line is in: what is so at once, and one for each `at`. */
     const part = () => ops.filter(({ op }) => op === 'at').length;
     const gone = new Set<string>();
+    const kindOfNew = new Map([...text.matchAll(/^\s*node (\S+) (\S+)/gm)].map(([, id, kind]) => [id!, kinds?.get(kind!)]));
+    /**
+     * Whether a line of the patch changes what sounds before any music comes to
+     * it: all that changes what is there does, and of what is new what plays by
+     * itself, what what is there goes into, and what moves a dial that is there.
+     */
+    const isHeardAtOnce = (line: string): boolean => {
+        const [op, ...about] = line.trim().split(/\s+/).filter((one) => one !== '->').map((one, i) => (i ? one.split('.')[0]! : one));
+        if (!about.some((id) => newNodes.has(id))) return true;
+        const kind = kindOfNew.get(about[0]!);
+        if (op === 'node') return kind !== undefined && playsByItself(kind);
+        if (op !== 'wire') return false;
+        const [from, to] = about;
+        return !newNodes.has(to!) ? kind !== undefined && !kind.out.some((port) => isSound(port) || isNotes(port)) : !newNodes.has(from!) && !newTracks.has(from!);
+    };
     // What `gain` and `pan` are said of: a node of that name has inputs of its own.
     const isTrack = (id: string) => !newNodes.has(id) && (isShared(id) || song?.tracks.some((track) => track.id !== undefined && songId(track.id) === id) || (titleOf(id) === undefined && (newTracks.has(id) || song?.tracks.some((track) => isCalled(track, id)))));
     for (const [i, line] of lines.entries()) {
@@ -190,9 +207,7 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             if (typeof op === 'string') return { refused: `line ${i + 1}, ${line.trim()}: ${op}` };
             ops.push(op);
         } else {
-            // Something new is not heard before the music comes to it; a change of what is there is at once.
-            const about = line.trim().split(/\s+/).slice(1).map((one) => one.split('.')[0]!);
-            if (part() && !about.some((one) => newNodes.has(one))) return { refused: `line ${i + 1}, ${line.trim()}: only music waits for its place, and this would change the patch at once: write it above the line \`at\`` };
+            if (part() && isHeardAtOnce(line)) return { refused: `line ${i + 1}, ${line.trim()}: only music waits for its place, and this would change the patch at once: write it above the line \`at\`` };
             rest.push(line);
             if (word === 'del' && !newNodes.has(id!)) gone.add(id!);
         }
@@ -214,6 +229,9 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     });
     return { ops: inTurn, rest: rest.join('\n') };
 }
+
+/** Whether something is heard as soon as it is there, or plays what it is joined to: a tone, a sequencer. */
+const playsByItself = (kind: Kind) => [isSound, isNotes].some((carries) => kind.out.some(carries)) && !kind.in.some((port) => isSound(port) || isNotes(port));
 
 /** A track's own loudness or side, and whether it is heard. */
 const LEVEL = /^([^\s.]+)\.(gain|pan|mute|solo)$/;

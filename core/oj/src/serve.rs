@@ -8891,6 +8891,8 @@ impl Service {
     /// all, last first.
     fn song_ops(&mut self, client: u64, ops: &[Op]) -> Result<Vec<String>, Vec<String>> {
         self.see_to_cue();
+        // The file is written while the sound goes on.
+        self.stage.leave();
         self.change_song(Some(client), ops)
     }
 

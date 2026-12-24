@@ -670,6 +670,12 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(song().arrangement!.tracks.find((track) => track.id === lead)?.gainDb).toBeCloseTo(-6);
         expect((await edit('at off')).ok).toBe(true);
 
+        // What would be heard before the bar is not made below the line: a tone, a sound that is there sent into something new, a dial that is there moved.
+        for (const heard of [['node fifth audio.sine freq=330'], ['node room audio.reverb', 'wire other.audio -> room.audio'], ['node sway ctl.lfo', 'wire sway.value -> other.cutoff']]) {
+            expect((await edit('at 40', ...heard)).text).toContain('above the line `at`');
+        }
+        expect(binding.model().patch.nodes.has('fifth')).toBe(false);
+
         // What is about the whole song is said before the line.
         expect((await edit('at next', 'tempo 90')).text).toContain('tempo 1=120 17=140 steps');
         expect((await edit('at Nowhere', 'bring anew-lead')).text).toContain('there is no section Nowhere');
