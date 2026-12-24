@@ -26,7 +26,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
-import { turnUp } from '../Arrangement/laneLevel';
+import { panOf, sayPan, setPan, turnUp } from '../Arrangement/laneLevel';
 import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
 import { nameCard, nameTrack } from '../Nodes/naming';
@@ -293,6 +293,23 @@ export function timeSaid(words: string): Action | undefined {
     }
     const bpm = bpmSaid(said);
     return bpm ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+}
+
+/** How far further to a side one goes at once, by how it is said. */
+const ASIDE: Readonly<Record<string, number>> = { hard: 2, 'all the way': 2, 'fully': 2, 'a little': 0.15, 'a bit': 0.15, slightly: 0.15 };
+
+/** "pan drums left", "bass a bit to the right", "guitar in the middle", and "pan left" for the tracks that are chosen. */
+export function panSaid(words: string): Action | undefined {
+    const [, pan, name, far, side] = new RegExp(`^(pan |move |put )?(?:(.+?) )??(?:(${Object.keys(ASIDE).join('|')}) )?(?:(?:to|in|on) )?(?:the )?(left|right|middle|cent(?:er|re))$`).exec(words.trim().toLowerCase()) ?? [];
+    if (!side || !(pan || name)) return undefined;
+    const tracks = name ? (song().arrangement?.tracks ?? []).filter((track) => track.name?.toLowerCase() === name).slice(0, 1) : chosenTracks();
+    const ids = tracks.map((track) => track.id ?? track.ref);
+    if (!ids.length) return undefined;
+    const way = { left: -1, right: 1 }[side] ?? 0;
+    // What is on the other side comes over to this one at once.
+    const to = Math.round(way * Math.min(1, Math.max(0, panOf(ids[0]!) * way) + (ASIDE[far ?? ''] ?? 0.3)) * 100) / 100;
+    const what = tracks.length > 1 ? `${tracks.length} tracks` : tracks[0]!.name;
+    return command('track.pan-said', `Pan ${what} ${to ? sayPan(to) : 'to the middle'}`, () => setPan(ids, to), { aka: [words] });
 }
 
 /** What a meter is called: "7/8", "in 3", "a bar of 5", which are as many beats of the kind the song has there. */

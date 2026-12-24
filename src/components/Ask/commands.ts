@@ -12,7 +12,7 @@ import { score } from '../../store/paletteScore';
 import { cardSaid, pairSaid } from './cardCommands';
 import { dialSaid } from './dialCommands';
 import { soundCommands } from './soundCommands';
-import { timeSaid } from './songCommands';
+import { panSaid, timeSaid } from './songCommands';
 
 /** How many are shown at once. */
 const MOST = 5;
@@ -145,7 +145,7 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
     if (!said) return [];
     const learned = usePaletteLearningStore.getState();
     const winner = learned.prefixWins[said.slice(0, 3).toLowerCase()];
-    const time = timeSaid(said);
+    const time = timeSaid(said) ?? panSaid(said);
     if (time) return [{ action: time, named: true }];
     const all = queryActions(ctx, { surface: 'palette' })
         .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM || (action.keywords ?? []).includes(plain(said))) && (names(said, action.title) || calledSo(said, action) || isSuch(said, action)))

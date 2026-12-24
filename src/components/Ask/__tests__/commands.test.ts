@@ -301,6 +301,25 @@ describe('the commands that fit', () => {
         expect(tracks()[1]!.mute).toBeUndefined();
     });
 
+    it('put a track to a side by its name, or the chosen ones', () => {
+        const pans = () => useArrangementStore.getState().arrangement!.tracks.map(({ pan }) => pan ?? 0);
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const ctx = buildPaletteCtx();
+        const say = (words: string) => { commandNamed(words, ctx)!.run(ctx); return pans(); };
+        expect(commandNamed('pan drums left', ctx)?.title).toBe('Pan Drums 30% left');
+        expect(say('pan the drums left')).toEqual([0, -0.3]);
+        expect(say('Drums a bit to the left.')).toEqual([0, -0.45]);
+        expect(say('put bass hard right')).toEqual([1, -0.45]);
+        expect(say('drums to the right')).toEqual([1, 0.3]);
+        expect(say('drums in the middle')).toEqual([1, 0]);
+        // Nothing is chosen, and nobody is called that.
+        for (const words of ['pan left', 'left', 'pan violin left']) expect(commandNamed(words, ctx)).toBeUndefined();
+        useEditingContextStore.getState().setSelection('arrangement', { trackIds: useArrangementStore.getState().arrangement!.tracks.map(({ id, ref }) => id ?? ref) });
+        expect(say('pan centre')).toEqual([0, 0]);
+        useArrangementStore.getState().undo();
+        expect(pans()).toEqual([1, 0]);
+    });
+
     it('go to a part of the song by its name, with its number or without', () => {
         const { getState } = useArrangementStore;
         const part = (name: string, startTick: number) => ({ id: name, name, kind: 'section' as const, startTick });
