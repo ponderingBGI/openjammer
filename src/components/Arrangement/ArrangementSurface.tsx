@@ -15,7 +15,8 @@ import { useSoundDrop } from './useSoundDrop';
 import { SoundGhosts } from './SoundGhosts';
 import { TrackLaneView } from './TrackLaneView';
 import { MasterButton, MasterLane } from './MasterLane';
-import { useMaster } from './useMaster';
+import { ShareButton } from './ShareButton';
+import { compare, useMaster } from '../../core/compare';
 import { PlayheadLayer } from './PlayheadLayer';
 import { useTimelineView } from './useTimelineView';
 import { useTimelineRing } from './useTimelineRing';
@@ -29,7 +30,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { pressSpace } from '../../core/toggleTransport';
 import type { Arrangement } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
-import { firstLane } from '../../song/beginSong';
+import { firstLane, instruments, type OpenLane } from '../../song/beginSong';
 import { prefersReducedMotion } from '../../motion/spring';
 import { cardsOfTrack, waitingLanes } from './cardLanes';
 import { chosenInSongAt } from '../../song/chosen';
@@ -45,17 +46,23 @@ import './gestureHandles.css';
 import { DragGhostLayer, LanesToBe } from './DragGhost';
 import { Seam, type Opening } from './Seam';
 import { AUTOMATION_LANE_HEIGHT } from './automationLine';
+import { TAKE_HEIGHT } from './takeLane';
+import { announce } from '../../a11y/announce';
+import { takeRows } from '../../song/takes';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
-import { chooseAll, copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, loopFromSelection, makeRoom, moveChosenDown, muteSelection, nudgeChosen, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
+import { chooseAll, copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, hearTake, loopFromSelection, makeRoom, moveChosenDown, muteSelection, nameChosenTime, nudgeChosen, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
 import { virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
-import { isGroup } from '../../song/groups';
+import { hearsOthers, isGroup } from '../../song/groups';
 import { chosenGroup, fold, groupChosen, inSight, tracksOfLanes, ungroupChosen } from './groupLanes';
 
 /** An empty timeline opens on this many bars, the width of the field. */
 const FIRST_BARS = 16;
+
+/** How high the lane of an instrument is that has nothing to play yet. */
+const WAITING_LANE_HEIGHT = 34;
 
 /** A clip in the bar at `tick`, or in as much of it as the clips beside it leave free. */
 function clipInBar(song: Arrangement, trackId: string, tick: number, ticksPerBar: number): void {
@@ -68,6 +75,7 @@ function clipInBar(song: Arrangement, trackId: string, tick: number, ticksPerBar
     store.apply(made.verbs);
     useEditingContextStore.getState().setSelection('arrangement', { clipIds: made.selectedClipIds ?? [] });
     pointAt(from);
+    if (made.selectedClipIds?.[0]) useTrackLaneViewStore.getState().enterClip(trackId, made.selectedClipIds[0], tick);
 }
 
 /** Into the clip that is chosen, if there are notes in it. `false`: none is chosen, and the key is someone else's. */
@@ -107,14 +115,18 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
      */
     const connections = useGraphStore((state) => state.connections);
     const played = useInk(useShallow(playedOn));
+    const all = useGraphStore(useShallow(instruments));
+    // A card called something else gives its lane that name at once.
     const names = useGraphStore(useShallow((state) => [...state.nodes.values()].map((node) => node.name)));
     const first = useMemo(() => {
         void names;
-        return firstLane(played, { nodes: useGraphStore.getState().nodes, connections });
-    }, [connections, played, names]);
+        return firstLane(played, { nodes: useGraphStore.getState().nodes, connections }, all);
+    }, [connections, played, all, names]);
     const blank = useMemo(() => emptySong(first?.name, first?.instrument), [first]);
     const arrangement = song ?? blank;
-    const more = waitingLanes(arrangement.tracks, played);
+    const more = waitingLanes(arrangement.tracks, played, all);
+    /** They stand low, so that those of a big patch do not push the song out of sight, until something is played on them. */
+    const waitingHeight = (lane: OpenLane) => (played.includes(lane.instrument) ? LANE_HEIGHT : WAITING_LANE_HEIGHT);
     const follow = useFollowsDock<HTMLDivElement>();
     const viewport = useEditingContextStore((state) => state.viewports.arrangement);
     const gridUnit = useEditingContextStore((state) => state.gridUnit);
@@ -123,6 +135,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const openClips = useTrackLaneViewStore((state) => state.openLanes);
     const inside = useTrackLaneViewStore((state) => state.inside);
     const automationLaneByTrack = useTrackLaneViewStore((state) => state.automationLaneByTrack);
+    const takesByTrack = useTrackLaneViewStore((state) => state.takesByTrack);
     const folds = useTrackLaneViewStore((state) => state.folds);
     const loopEnabled = useArrangementStore((state) => state.loopEnabled);
     const headerWidth = useTrackLaneViewStore((state) => state.headerWidth);
@@ -195,12 +208,14 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             { actionId: 'arrangement.copy', run: () => { copySelection(); return true; } },
             { actionId: 'arrangement.paste', run: () => { paste(); return true; } },
             { actionId: 'arrangement.zoomToSelection', defaultBinding: { key: 'z', shift: true }, run: () => { const context = useEditingContextStore.getState(); const range = context.viewports.arrangement.selection.timeRange; const clips = useArrangementStore.getState().arrangement?.tracks.flatMap((track) => track.clips).filter((clip) => clip.id && context.viewports.arrangement.selection.clipIds.includes(clip.id)); const from = range?.fromTick ?? (clips?.length ? Math.min(...clips.map((clip) => clip.startTick)) : null); const to = range?.toTick ?? (clips?.length ? Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)) : null); if (from !== null && to !== null && to > from) { const pxPerTick = Math.min(1, live.current.field * 0.9 / (to - from)); live.current.glideTo({ leftTick: Math.max(0, from - live.current.field * 0.05 / pxPerTick), pxPerTick }); } return true; } },
-            ...['arrangement.delete', 'arrangement.deleteBackspace'].map((actionId) => ({ actionId, run: () => { const context = useEditingContextStore.getState(); const sectionIds = context.viewports.arrangement.selection.sectionIds; if (sectionIds.length) { useArrangementStore.getState().apply(sectionIds.map((locationId) => ({ kind: 'removeLocation' as const, locationId }))); context.setSelection('arrangement', { sectionIds: [] }); } else deleteSelection(); return true; } })),
+            ...['arrangement.delete', 'arrangement.deleteBackspace'].map((actionId) => ({ actionId, run: () => { const context = useEditingContextStore.getState(); const sectionIds = context.viewports.arrangement.selection.sectionIds; if (sectionIds.length) { useArrangementStore.getState().apply(sectionIds.map((locationId) => ({ kind: 'removeLocation' as const, locationId }))); context.clearSelection('arrangement'); } else deleteSelection(); return true; } })),
             { actionId: 'arrangement.group', run: () => { groupChosen(); return true; } },
             { actionId: 'arrangement.ungroup', run: () => { ungroupChosen(); return true; } },
             { actionId: 'arrangement.duplicate', run: () => { duplicateSelection(); return true; } },
             ...([['arrangement.nudgeLeft', -1, 'grid'], ['arrangement.nudgeRight', 1, 'grid'], ['arrangement.nudgeLeftFine', -1, 'fine'], ['arrangement.nudgeRightFine', 1, 'fine']] as const).map(([actionId, way, step]) => ({ actionId, run: () => nudgeChosen(way, step) })),
             { actionId: 'arrangement.split', run: () => { if (!splitSelectedRange()) splitSelectionAt(editPoint()); return true; } },
+            { actionId: 'arrangement.compare', defaultBinding: { key: 'c' }, guard: (event: KeyboardEvent) => !event.repeat, run: () => { void compare(); return true; } },
+            ...([['arrangement.nextTake', 1], ['arrangement.previousTake', -1]] as const).map(([actionId, way]) => ({ actionId, guard: () => !useEditingContextStore.getState().dragActive, run: () => { const heard = hearTake(way); if (heard) announce(`Take ${heard.take} of ${heard.of}.`); return true; } })),
             { actionId: 'arrangement.toggleRipple', run: () => { const context = useEditingContextStore.getState(); context.setEditMode(context.editMode === 'ripple' ? 'slide' : 'ripple'); return true; } },
             { actionId: 'arrangement.escape', inherit: true, guard: () => !useEditingContextStore.getState().dragActive, run: () => { if (!leaveWithNothingChosen()) useEditingContextStore.getState().clearSelection('arrangement'); return true; } },
             // Of a clip that was chosen and something played, the one that came last.
@@ -230,7 +245,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             } })),
             { actionId: 'arrangement.punch', defaultBinding: { key: 'p' }, run: () => { const store = useArrangementStore.getState(); store.setPunchEnabled(!store.punchEnabled); return true; } },
             { actionId: 'arrangement.metronome', inherit: true, fromCanvas: true, defaultBinding: { key: 'm' }, run: () => { const store = useArrangementStore.getState(); store.setClick(!store.clickEnabled); return true; } },
-            { actionId: 'arrangement.addMarker', inherit: true, defaultBinding: { key: 'm', ctrl: true }, run: () => { const store = useArrangementStore.getState(); const arr = store.arrangement; if (!arr) return false; const result = addMarker(arr, store.currentTick(), store.mintId); if (result.verbs.length) store.apply(result.verbs); return result.verbs.length > 0; } },
+            { actionId: 'arrangement.addMarker', inherit: true, defaultBinding: { key: 'm', ctrl: true }, run: () => { if (nameChosenTime()) return true; const store = useArrangementStore.getState(); const arr = store.arrangement; if (!arr) return false; const result = addMarker(arr, store.currentTick(), store.mintId); if (result.verbs.length) store.apply(result.verbs); return result.verbs.length > 0; } },
             { actionId: 'arrangement.muteClips', defaultBinding: { key: '0' }, run: () => { muteSelection(); return true; } },
             { actionId: 'arrangement.insertTime', defaultBinding: { key: 'e', ctrl: true }, run: () => makeRoom() || true },
             { actionId: 'arrangement.deleteTime', defaultBinding: { key: 'Backspace', ctrl: true, shift: true }, run: () => takeTimeOut() || true },
@@ -258,14 +273,16 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
         const closed = closedHeight(trackId);
         return closed + Math.max(0, openHeight - closed) * (openClips[trackId]?.at ?? 0);
     };
-    const automationHeight = (trackId: string) => (automationLaneByTrack[trackId] ? AUTOMATION_LANE_HEIGHT : 0);
+    /** What lies open under a lane: its line, and its takes. */
+    const takesHeight = useMemo(() => new Map(arrangement.tracks.flatMap((track) => (takesByTrack[track.id ?? track.ref] ? [[track.id ?? track.ref, takeRows(arrangement, track).length * TAKE_HEIGHT]] : []))), [arrangement, takesByTrack]);
+    const heightUnder = (trackId: string) => (automationLaneByTrack[trackId] ? AUTOMATION_LANE_HEIGHT : 0) + (takesHeight.get(trackId) ?? 0);
     const trackIds = arrangement.tracks.map((track) => track.id ?? track.ref);
     /** How much of each lane is in sight, those of a folded group not at all. */
     const shown = trackIds.map((trackId) => inSight(arrangement.tracks, trackId, folds));
-    const heights = trackIds.map((trackId, at) => (laneHeight(trackId) + automationHeight(trackId)) * shown[at]!);
+    const heights = trackIds.map((trackId, at) => (laneHeight(trackId) + heightUnder(trackId)) * shown[at]!);
     useClipFlight({
         arrangement: song, field, glideTo,
-        topOf: (trackId) => trackIds.slice(0, trackIds.indexOf(trackId)).reduce((top, id, at) => top + (closedHeight(id) + automationHeight(id)) * shown[at]!, 0),
+        topOf: (trackId) => trackIds.slice(0, trackIds.indexOf(trackId)).reduce((top, id, at) => top + (closedHeight(id) + heightUnder(id)) * shown[at]!, 0),
     });
     const entered = inside && song?.tracks.flatMap((track) => track.clips).find((clip) => clip.id === inside.clipId);
     const virtual = virtualizationWindow(
@@ -307,7 +324,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
         return runs;
     }, []);
     const sounds = useSoundDrop({ arrangement, offsets, pxPerTick: viewport.pxPerTick, headerWidth, ruler });
-    const lanesEnd = sounds.topOf(trackIds.length) + more.length * LANE_HEIGHT;
+    const lanesEnd = sounds.topOf(trackIds.length) + more.reduce((height, { lane }) => height + waitingHeight(lane), 0);
     // Lines through time run to the bottom of the dock, past the last track.
     const lineHeight = Math.max(lanesEnd, view.top + fieldHeight);
     const hasClips = arrangement.tracks.some((track) => track.clips.length > 0);
@@ -333,14 +350,15 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         const { timeRange } = viewport.selection;
                         // On the line of a marked part that was turned up or down: back to 0 dB.
                         if (song && timeRange && under?.closest('.arrangement-marked__level')) {
-                            const verbs = levelled(song, timeRange, () => 1, useArrangementStore.getState().mintId);
-                            if (verbs.some(({ kind }) => kind === 'setClipGain')) useArrangementStore.getState().apply(verbs);
+                            const verbs = levelled(song, timeRange, () => 1);
+                            if (verbs.length) useArrangementStore.getState().apply(verbs);
                             return;
                         }
                         const trackId = under?.closest('.arrangement-clip, .piano-roll') ? undefined : under?.closest('.arrangement-lane')?.closest<HTMLElement>('[data-track-id]')?.dataset.trackId;
                         // The first press of the two may have left a clip, whose lane is still closing.
                         if (!song || !trackId || Object.keys(openClips).length) return;
                         if (isGroup(song.tracks, trackId)) { pointBack(); return fold(trackId); }
+                        if (hearsOthers(song.tracks, trackId)) return;
                         clipInBar(song, trackId, (event.clientX - event.currentTarget.getBoundingClientRect().left - headerWidth) / viewport.pxPerTick, tb.ticksPerBar);
                     }}
                     onPointerDown={(event) => {
@@ -383,7 +401,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             try { (time ?? paper).setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
                         };
                         if (context.viewports.arrangement.tool === 'draw') {
-                            if (event.detail > 1 || isGroup(arrangement.tracks, trackId)) return;
+                            if (event.detail > 1 || hearsOthers(arrangement.tracks, trackId)) return;
                             const { top, height } = lane.getBoundingClientRect();
                             const y = top - paper.getBoundingClientRect().top;
                             let [startTick, lengthTick] = [tick, tb.ticksPerBar];
@@ -460,6 +478,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         onZoom={zoomBy} onFit={fitAll} onUnrolled={onUnrolled} onOpening={setOpening}
                         corner={<>
                             <HandMarks />
+                            {hasClips && <ShareButton />}
                             {hasClips && <MasterButton />}
                             {hasClips && <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}><IconDownload size={15} /></button></Hint>}
                         </>}
@@ -468,8 +487,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         <GridLayer width={field} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} sections={sections} />
                     </div>
                     <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(topLane), height: lanesEnd }}>
-                        {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} />)}
-                        {more.map(({ lane, track }, at) => <TrackLaneView key={lane.instrument} track={track} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={LANE_HEIGHT} openHeight={openHeight} blank lane={lane} />)}
+                        {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} takesHeight={takesHeight.get(track.id ?? track.ref)} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} />)}
+                        {more.map(({ lane, track }, at) => <TrackLaneView key={lane.instrument} track={track} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={waitingHeight(lane)} openHeight={openHeight} blank lane={lane} />)}
                         <LanesToBe top={lanesEnd} />
                         <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />
                     </div>

@@ -94,6 +94,8 @@ export interface Kind {
     in: KindPort[];
     out: KindPort[];
     clock?: 'own' | 'job';
+    /** An effect: its input `on` takes it out of the sound and puts it back in. */
+    switched?: boolean;
     patch?: boolean;
     converts?: [string, string, string];
     worker?: string;

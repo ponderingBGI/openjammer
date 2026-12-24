@@ -131,8 +131,8 @@ test('lanes that would wear one colour are told apart, on their cards too, and k
     const waiting = await tints();
     expect(waiting[0]).not.toBe(waiting[1]);
     expect(waiting.every(Boolean)).toBe(true);
-    // In the order they were played, before and after there is a song.
-    const lanes = () => page.locator('.arrangement-track__header').evaluateAll((heads) => heads.map((head) => getComputedStyle(head).getPropertyValue('--track-tint')));
+    // In the order they were played, before and after there is a song, and above those nobody played yet.
+    const lanes = () => page.locator('.arrangement-track__header').evaluateAll((heads) => heads.map((head) => getComputedStyle(head).getPropertyValue('--track-tint')).slice(0, 2));
     expect(await lanes()).toEqual(waiting);
     await page.keyboard.press('Space');
     await expect(page.locator('.arrangement-clip[data-clip-id]')).toHaveCount(2);

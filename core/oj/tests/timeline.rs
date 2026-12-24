@@ -2108,6 +2108,7 @@ fn a_change_of_the_mix_while_it_plays_does_not_click() {
             samples: vec![1.0f32; 480_000].into(),
             channels: 1,
             rate: RATE as f32,
+            attacks: Vec::new(),
         },
     );
     player.prime();
@@ -2224,6 +2225,57 @@ fn a_lane_moves_a_value_input_on_the_first_frame_of_each_block() {
     );
     assert!(close(got[23_999], 0.1), "{}", got[23_999]);
     assert!(close(got[24_000], 0.8), "{}", got[24_000]);
+}
+
+#[test]
+fn an_effect_is_heard_on_the_clips_that_go_through_it_alone() {
+    let scratch = Scratch::new("clip-through");
+    // A high pass, which leaves nothing of a steady sound.
+    let patch = |on: &str| {
+        GAINED.replace(
+            "audio.gain gain=0.5",
+            &format!("audio.filter mode=1 cutoff=2000 on={on}"),
+        )
+    };
+    let render = |on: &str| -> Vec<f32> {
+        let path = scratch.write("p.oj", &patch(on));
+        let one = steady(&path, 1.0);
+        scratch.write(
+            "p.oj.song",
+            &format!(
+                "node song song ppq=960\nnode b track\n\
+                 node s audio sound={one} frames=48000 rate=48000 channels=1\n\
+                 node c clip track=\"b\" source=\"s\" at=0 len=960\n\
+                 node d clip track=\"b\" source=\"s\" at=960 len=960 through=\"g gone\"\n\
+                 node e clip track=\"b\" source=\"s\" at=1920 len=960\n"
+            ),
+        );
+        let done = oj::render(&oj::load(&path, &[]).unwrap(), 1.4, RATE).unwrap();
+        assert!(done.notes.is_empty(), "{:?}", done.notes);
+        done.samples.iter().step_by(2).copied().collect()
+    };
+    let near = |got: &[f32], want: f32| got.iter().all(|s| (s - want).abs() < 1e-3);
+    let got = render("0");
+    assert!(near(&got[1_000..24_000], 1.0));
+    assert!(near(&got[25_000..48_000], 0.0));
+    assert!(near(&got[49_500..66_000], 1.0));
+    let song = oj_timeline::song::read(
+        "s",
+        &std::fs::read_to_string(scratch.0.join("p.oj.song")).unwrap(),
+    )
+    .unwrap();
+    let notes = |on: &str| {
+        let loaded = oj::load(&scratch.write("p.oj", &patch(on)), &[]).unwrap();
+        oj::timeline::lane_notes(&loaded.patch, &loaded.library.specs(), &song).join("\n")
+    };
+    assert_eq!(
+        notes("0"),
+        "note: clip d goes through gone, which is no effect of the patch"
+    );
+    assert!(notes("1").contains("`set g.on 0` leaves it to the clips"));
+    // On in the patch, it is on for all of the track.
+    let got = render("1");
+    assert!(near(&got[1_000..24_000], 0.0) && near(&got[49_500..66_000], 0.0));
 }
 
 #[test]
@@ -2500,6 +2552,7 @@ fn a_change_of_a_tracks_level_on_a_bus_does_not_click() {
             samples: vec![1.0f32; 480_000].into(),
             channels: 1,
             rate: RATE as f32,
+            attacks: Vec::new(),
         },
     );
     player.prime();
@@ -2772,6 +2825,7 @@ fn a_lane_of_a_group_taken_away_while_it_plays_gives_its_inputs_back() {
         samples: vec![1.0f32; 48_000].into(),
         channels: 1,
         rate: RATE as f32,
+        attacks: Vec::new(),
     };
     player.sandbox.timeline.give_sound(hash, sound);
     player.prime();

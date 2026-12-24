@@ -1437,6 +1437,38 @@ fn a_tap_of_notes_counts_them_and_says_which_are_held() {
 }
 
 #[test]
+fn an_effect_that_sounded_is_known_to_have_been_on_when_it_gets_a_switch() {
+    let kinds: Kinds = [
+        "kind tone\nout audio stream",
+        "kind audio.fx\nin audio stream\nout audio stream audio fail=bypass",
+        "kind audio.switch\nin audio stream\nin on value default=1 min=0 max=1\nin was value default=-1 min=-1 max=1\nout audio stream\nout past stream",
+        "kind audio.mix\nin a stream\nin b stream\nout audio stream",
+    ]
+    .iter()
+    .map(|text| parse_kind(text).unwrap())
+    .map(|kind| (kind.id.clone(), kind))
+    .collect();
+    let engine = |patch: &str| {
+        let program = compile(&Patch::parse(patch).unwrap(), &kinds).unwrap();
+        Engine::new(program, 48_000.0, 64)
+    };
+    let was = |engine: &Engine, node: &str| {
+        let program = engine.program();
+        let step = program.steps.iter();
+        let mut step = step.filter(|s| program.nodes[s.node as usize] == node);
+        engine.value(step.next().unwrap().ins[2].slot).unwrap()
+    };
+    let before = engine("node a tone\nnode fx audio.fx\nwire a.audio -> fx.audio");
+    // Off from the first frame on.
+    let after = "node a tone\nnode fx audio.fx on=0\nnode new audio.fx on=0\nwire a.audio -> fx.audio\nwire fx.audio -> new.audio";
+    let mut now = engine(after);
+    assert_eq!((was(&now, "fx/~on"), was(&now, "new/~on")), (-1.0, -1.0));
+    // One that is new with this edit was not on before.
+    now.carry(&before);
+    assert_eq!((was(&now, "fx/~on"), was(&now, "new/~on")), (1.0, -1.0));
+}
+
+#[test]
 fn a_whole_sound_is_heard_piece_by_piece_with_nothing_left_out() {
     // Counts the frames, so that every sample says which one it is.
     struct Count(f32);

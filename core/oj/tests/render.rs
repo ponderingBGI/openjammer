@@ -979,6 +979,129 @@ fn a_song_whose_transport_waits_for_play_is_rendered_from_its_start() {
     assert!(std::fs::read(&out).unwrap() == std::fs::read(&other).unwrap());
 }
 
+/// Two instruments in a group and one beside it, each with its level behind
+/// its effects, into a master that is pushed hard.
+const BAND: &str = "node t ctl.transport bpm=120
+     node bass timeline.track
+     node lead timeline.track
+     node pad timeline.track
+     node synths timeline.track
+     node b audio.poly attack=0.001 release=0.001
+     node l audio.poly attack=0.001 release=0.001
+     node p audio.poly attack=0.001 release=0.001
+     node echo audio.delay time=0.2 feedback=0.4 mix=0.5
+     node bl audio.gain glide=0.01
+     node ll audio.gain glide=0.01
+     node pl audio.gain glide=0.01
+     node sum audio.mix
+     node sl audio.gain glide=0.01
+     node all audio.mix
+     node m audio.master gain=12 on=1
+     node out audio.out
+     wire bass.notes -> b.notes
+     wire lead.notes -> l.notes
+     wire pad.notes -> p.notes
+     wire b.audio -> bl.audio
+     wire bass.level -> bl.gain
+     wire l.audio -> echo.audio
+     wire echo.audio -> ll.audio
+     wire lead.level -> ll.gain
+     wire p.audio -> pl.audio
+     wire pad.level -> pl.gain
+     wire ll.audio -> sum.a
+     wire pl.audio -> sum.b
+     wire sum.audio -> sl.audio
+     wire synths.level -> sl.gain
+     wire bl.audio -> all.a
+     wire sl.audio -> all.b
+     wire all.audio -> m.audio
+     wire m.audio -> out.audio
+";
+
+const BAND_SONG: &str = "node song song name=\"Band\" ppq=960
+     node bass track name=\"Bass\" gain=0.8
+     node synths track name=\"Synths\" gain=0.5
+     node lead track name=\"Lead\" into=\"synths\"
+     node pad track name=\"Pad\" into=\"synths\" gain=0.7
+     node low midi len=1920
+     node low.0 note of=\"low\" at=0 len=960 key=45
+     node high midi len=1920
+     node high.0 note of=\"high\" at=480 len=480 key=69
+     node c0 clip track=\"bass\" source=\"low\" at=0 len=1920
+     node c1 clip track=\"lead\" source=\"high\" at=0 len=1920
+     node c2 clip track=\"pad\" source=\"high\" at=960 len=960
+";
+
+#[test]
+fn a_track_rendered_alone_is_its_part_of_the_song_before_the_master() {
+    let _shared = quiet::beside();
+    let scratch = Scratch::new("only");
+    let render = |patch: &str, song: &str, more: &[&str]| -> Result<Vec<f32>, String> {
+        let patch = scratch.write("band.oj", patch);
+        scratch.write("band.oj.song", song);
+        let out = scratch.path("band.wav");
+        let args = ["render", &patch, "--song", "--tail", "1", "--out", &out];
+        let (ok, text) = oj(&[&args[..], more].concat());
+        if !ok {
+            return Err(text);
+        }
+        Ok(wav(&std::fs::read(&out).unwrap()).3)
+    };
+    let loudest = |samples: &[f32]| samples.iter().fold(0.0f32, |most, s| most.max(s.abs()));
+    let alone = |song: &str, track: &str| render(BAND, song, &["--only", track]).unwrap();
+    let parts = ["bass", "lead", "pad"].map(|track| alone(BAND_SONG, track));
+    assert!(parts.iter().all(|part| loudest(part) > 0.02));
+    // One on the other they are the song with its master out of it.
+    let unmastered = render(&BAND.replace("on=1", "on=0"), BAND_SONG, &[]).unwrap();
+    let mastered = render(BAND, BAND_SONG, &[]).unwrap();
+    for part in &parts {
+        assert_eq!(part.len(), unmastered.len());
+    }
+    let off = (unmastered.iter().enumerate())
+        .map(|(i, whole)| (whole - parts.iter().map(|part| part[i]).sum::<f32>()).abs())
+        .fold(0.0, f32::max);
+    assert!(off < 1e-5, "{off}");
+    assert!(loudest(&mastered) > loudest(&unmastered) * 1.5);
+    // What is left out of a file is not heard in it: soloed with everything
+    // there, a track gives the same samples.
+    let soloed = BAND_SONG.replace("name=\"Lead\"", "name=\"Lead\" solo=1");
+    assert!(render(&BAND.replace("on=1", "on=0"), &soloed, &[]).unwrap() == parts[1]);
+    // A group alone is all that goes into it.
+    let group = alone(BAND_SONG, "synths");
+    let off = (group.iter().enumerate())
+        .map(|(i, both)| (both - parts[1][i] - parts[2][i]).abs())
+        .fold(0.0, f32::max);
+    assert!(off < 1e-5, "{off}");
+    // A solo left on is no part of it, and a muted track stays silent.
+    let left_on = BAND_SONG.replace("name=\"Pad\"", "name=\"Pad\" solo=1");
+    assert!(alone(&left_on, "bass") == parts[0]);
+    let muted = BAND_SONG.replace("name=\"Bass\"", "name=\"Bass\" mute=1");
+    assert_eq!(loudest(&alone(&muted, "bass")), 0.0);
+    let refused = render(BAND, BAND_SONG, &["--only", "drums"]).unwrap_err();
+    assert!(
+        refused.contains("the song has no track 'drums'"),
+        "{refused}"
+    );
+    // A served patch writes the same file.
+    let out = scratch.path("alone.wav");
+    let patch = scratch.write("band.oj", BAND);
+    scratch.write("band.oj.song", BAND_SONG);
+    let (ok, text) = oj(&[
+        "render", &patch, "--song", "--tail", "1", "--only", "lead", "--out", &out,
+    ]);
+    assert!(ok, "{text}");
+    let _serving = Serving::start(&patch);
+    let mut client = Client::new(&patch);
+    let (line, said) = client.render("render song tail=1 only=lead");
+    assert!(line.starts_with("rendered "), "{line} {said:?}");
+    let (_, file, _) = rendered(&line);
+    assert!(std::fs::read(file).unwrap() == std::fs::read(&out).unwrap());
+    // And the patch goes on with its master and all its tracks.
+    let (line, _) = client.render("render song tail=1");
+    let whole = wav(&std::fs::read(rendered(&line).1).unwrap()).3;
+    assert!(whole == mastered);
+}
+
 #[test]
 fn oj_render_reads_its_settings_as_a_served_engine_does() {
     let _shared = quiet::beside();

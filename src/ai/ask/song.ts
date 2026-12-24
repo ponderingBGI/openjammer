@@ -20,6 +20,7 @@ import { applyVerbs, type Verb } from '../../song/verbs';
 import {
     copyNotes,
     addMarker,
+    addSection,
     createClip,
     deleteClips,
     deleteTime,
@@ -31,6 +32,7 @@ import {
     moveClips,
     moveAutomationPoints,
     moveNotes,
+    moveTime,
     nudge,
     quantizeNotes,
     resizeNotes,
@@ -102,20 +104,6 @@ const EMPTY_SONG: Arrangement = { name: 'Untitled song', tempoBpm: 120, ppq: 960
 /** How an agent names what a lane moves, said with every read of the song. */
 const LANE_HINT = 'A lane moves its track\'s gain (ref "<track ref>:output:gain", value in dB) or pan (ref "<track ref>:output:pan", -1..1), or one number input of a node, a recorded instrument or a group too: ref "<node>.<port>" with param 0. Play sets the value on the first frame of each block, over the value set by hand; Off gives the input back. A wired input is not moved, the wire wins; one a knob or fader of a device is wired to is, while no hand turns it.';
 
-/** Verbs the song on the engine does not hold: they would answer ok and change nothing that plays. */
-const NOT_HELD: Record<string, string> = {
-    setClipEnvelope: CORE_SONG_LACKS.envelope,
-};
-
-/** Why an edit cannot be done, for its first verb the song does not hold (inside a compound too), else null. */
-function notHeld(verbs: readonly Verb[]): string | null {
-    for (const verb of verbs) {
-        const why = verb?.kind === 'compound' ? notHeld(verb.verbs) : verb && Object.hasOwn(NOT_HELD, verb.kind) ? `${verb.kind}: ${NOT_HELD[verb.kind]}` : null;
-        if (why) return why;
-    }
-    return null;
-}
-
 /** The song in words, with the ids and ticks an edit needs. */
 export function readSong(): Found {
     const arr = useArrangementStore.getState().arrangement;
@@ -144,8 +132,6 @@ export function editSong(binding: CoreGraphBinding, args: { verbs?: Verb[]; ops?
     const verbs = args.verbs ?? [];
     const ops = args.ops ?? [];
     if (!verbs.length && !ops.length) return { ok: false, summary: 'edit_song: there are no verbs and no ops in it.' };
-    const refused = notHeld(verbs);
-    if (refused) return { ok: false, summary: `edit_song: nothing was applied: ${refused}` };
     return inSong(binding, 'Edit the song', () => apply(verbs, ops));
 }
 
@@ -274,6 +260,7 @@ function apply(asked: readonly Verb[], ops: readonly TimelineOp[]): Found {
             switch (operation.op) {
                 case 'createClip': result = createClip(projected, operation.trackId, operation.startTick, operation.lengthTick, store.mintId, operation.name); break;
                 case 'addMarker': result = addMarker(projected, operation.atTick, store.mintId, operation.name); break;
+                case 'addSection': result = addSection(projected, operation.fromTick, operation.toTick, store.mintId, operation.name); break;
                 case 'moveClips': result = moveClips(projected, operation.clipIds, operation.deltaTick, operation); break;
                 case 'trimClip': result = trimClip(projected, operation.clipIds, operation.edge, operation.atTick); break;
                 case 'splitAt': result = splitAt(projected, operation.clipIds, operation.atTick, store.mintId); break;
@@ -282,6 +269,7 @@ function apply(asked: readonly Verb[], ops: readonly TimelineOp[]): Found {
                 case 'nudge': result = nudge(projected, operation.clipIds, operation.amount, operation.direction); break;
                 case 'deleteTime': result = deleteTime(projected, operation.fromTick, operation.toTick, operation.trackIds); break;
                 case 'insertTime': result = insertTime(projected, operation.atTick, operation.durationTick, operation.trackIds); break;
+                case 'moveTime': result = moveTime(projected, operation.fromTick, operation.toTick, operation.atTick, operation.copy, operation.trackIds); break;
                 case 'deleteRange': result = deleteRange(projected, operation.fromTick, operation.toTick, operation.trackIds, store.mintId); break;
                 case 'slipClip': result = slipClips(projected, operation.clipIds, operation.deltaTick); break;
                 case 'splitRange': result = splitRange(projected, operation.fromTick, operation.toTick, operation.trackIds, store.mintId); break;

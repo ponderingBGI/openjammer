@@ -3981,7 +3981,7 @@ mod tests {
         let (host, own) = names.split_at(3 + song.len());
         assert_eq!(host[..3], ["audio", "state", "ramp"]);
         assert_eq!(host[3..], song);
-        assert_eq!(own, ["mix", "audio_2"]);
+        assert_eq!(own, ["mix", "audio_2", "on"]);
         assert_eq!(
             plugin.params,
             [("mix".to_string(), 0), ("audio_2".to_string(), 2)]
@@ -4010,11 +4010,12 @@ mod tests {
         plugin.params[0].0 = "song_unit".to_string();
         plugin.file = None;
         let spec = oj_core::parse_kind(&before).unwrap();
-        assert_eq!(spec.ins.last().unwrap().name, "song_unit");
+        // Its own, before the switch every effect has.
+        assert_eq!(spec.ins[spec.ins.len() - 2].name, "song_unit");
         let mut hosts = Hosts::new(64);
         hosts.prepare(&[("p".to_string(), spec.id.clone(), plugin, &spec)]);
         let ports = &hosts.nodes["p"].ports;
-        assert_eq!(ports.params, spec.ins.len() - 1);
+        assert_eq!(ports.params, spec.ins.len() - 2);
         assert_eq!(ports.song.iter().filter(|at| at.is_some()).count(), 6);
         assert_eq!(ports.song[6], None);
     }

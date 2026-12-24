@@ -306,10 +306,12 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room |
 | `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
+| `audio.send` | lets a part of a sound go somewhere else too: how much of a track goes into a reverb that several share ([The song](timeline.md)) |
 | `audio.chorus`, `audio.flanger`, `audio.phaser` | one sound made into several, a jet, a swirl; the flanger is a kind made of a patch, around a chorus |
 | `audio.tremolo` | louder and softer, smooth or chopped, both sides together or from side to side |
 | `audio.compressor`, `audio.duck` | evens a sound out; makes one sound step back while another is heard, as a pad under a kick |
 | `audio.tuner` | the key a sound is nearest to and how many cents off, to tune a string or a voice by |
+| `audio.switch` | sends a sound one way or the other without a click; the engine puts one before an effect that is taken out ([below](#taking-an-effect-out)) |
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
 | `audio.decks` | up to eight sounds, one in front; `go` brings another in on the transport's next phrase, over so many bars: it rises without its lows, the basses change hands half way, the old one falls away (`kinds/audio.decks/README.md`, `examples/decks.oj`) |
 | `audio.isolator` | a DJ mixer's three knobs, low, mid and high, each from gone to twice as loud |
@@ -345,6 +347,16 @@ out audio  stream formats=as:audio   # gives what it was given
 | `clap.<plugin id>`, `vst3.<maker>.<name>`, `au.<maker>.<name>` | the plugins found on this computer by `oj plugins scan` (see [Plugins](plugins.md)) |
 
 `oj kinds` lists them with their ports. `examples/space.oj` uses the effects and the maths together.
+
+## Taking an effect out
+
+Every effect has an input `on` (1, or 0 to take it out) that its manifest does not have: every kind with one `audio` output that says `fail=bypass`, a hosted plugin too, and every kind made of a patch with one sound in and one out, which goes as a whole. It is a value like any other, so `set verb.on 0`, a wire, a pad or a line in the song can turn it.
+
+- The sound goes past the effect while it is off, over 10 ms, and what still rings in it rings out.
+- Past an effect that is late the sound is as late, so taking it out moves nothing, and there is no gap.
+- The effect keeps running while it is off, on silence.
+- A kind that has an input `on` of its own, a host kind and a kind made of a patch get none. `kind.rs` and `kind.sig` never see it. `oj kinds --json` says `"switched":true`.
+- A patch that neither sets nor wires it runs as if there were no such thing: the engine puts `audio.switch` and `audio.mix` around an effect only when it is asked for (`oj-core/src/switch.rs`).
 
 ## The transport
 

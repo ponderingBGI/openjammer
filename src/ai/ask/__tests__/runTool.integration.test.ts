@@ -362,7 +362,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         // The person's own edit before it stays in the history: starting the song does not clear it.
         await edit('set osc.level 0.4');
         expect(history().entries.map((e) => e.label)).toEqual(['Ask']);
-        // What the core's song does not hold is refused before anything changes.
+        // What cannot be done is refused before anything changes.
         const envelope = await tool('edit_song', { verbs: [{ kind: 'compound', verbs: [{ kind: 'setClipEnvelope', clipId: 'x', envelope: [] }] }] });
         expect(envelope.ok).toBe(false);
         expect(useArrangementStore.getState().arrangement).toBeNull();
