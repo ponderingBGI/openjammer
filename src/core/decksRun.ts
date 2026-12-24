@@ -74,6 +74,12 @@ function call(session: CoreSession, decks: string, how: 'cut' | 'go', row: numbe
     return session.fire(`${decks}.${how}`, row);
 }
 
+/** Whether a Decks was asked for a row, and has not said so yet. */
+function isAsked(session: CoreSession, decks: string, row: number): boolean {
+    const last = asked.get(session)?.get(decks);
+    return last?.row === row && performance.now() - last.time < SAID;
+}
+
 /** Whether an undo took this step back; none once it is no longer in the history. */
 const isUndone = (entry: HistoryEntry): boolean | null => {
     const { entries, cursor } = useHistoryStore.getState();
@@ -113,10 +119,11 @@ function placeAt({ patch }: CoreSession, loop: string, beat: number, perBar: num
     return (((((Math.round(beat) - began) % long) + long) % long) * 60) / numberIn(sets.get('bpm'));
 }
 
-/** Have a kept loop run, where it is to be heard later: nobody hears it begin. */
-async function runLoop(session: CoreSession, loop: string): Promise<void> {
+/** Have a kept loop run, where it is to be heard later: nobody hears it begin. Not where an undo took it off meanwhile. */
+async function runLoop(session: CoreSession, loop: string, still: () => boolean): Promise<void> {
     if ((await askNow(session, `${loop}.playing`)) > 0) return;
     const now = await surelyNow(session);
+    if (!still()) return;
     if (now) void session.fire(`${loop}.seek`, placeAt(session, loop, now.position, now.meter[0]));
     await session.fire(`${loop}.play`);
 }
@@ -131,7 +138,8 @@ async function runLoop(session: CoreSession, loop: string): Promise<void> {
 async function surelyNow(session: CoreSession): Promise<CoreTransportStatus | null> {
     const sent = performance.now();
     const now = await transportNow(session);
-    if (!now) return null;
+    // One that stands is on the same beat for both.
+    if (now?.state !== 'playing') return now;
     const answered = performance.now();
     const beat = 60_000 / now.bpm;
     // Since the nearest beat became another one, and until it does again.
@@ -192,14 +200,16 @@ export async function bringIn(binding: CoreGraphBinding, player: string, bars: n
     // It is in the patch a moment before it runs.
     for (let tries = 0; made && tries < ASKED && !(await session.watch(`${decks}.front`)).ok; tries++) await wait(ASK_AGAIN);
     // Taken back already.
-    if (rowOf(session.patch, player)?.row !== row) return { ok: true, lines: [], reasons: [] };
+    const still = () => rowOf(session.patch, player)?.row === row;
+    if (!still()) return { ok: true, lines: [], reasons: [] };
     const cut = brings.cut || (bars === null && goesOn(binding.model(), brings, saidBy(session, decks).front, sounding));
     if (stands) {
         const status = await transportNow(session);
         if (kept && status) void session.fire(`${player}.seek`, placeAt(session, player, phraseBegins(status.position, status.meter[0]), status.meter[0]));
         return alone(() => void call(session, decks, 'cut', row));
     }
-    if (kept) await runLoop(session, player);
+    if (kept) await runLoop(session, player, still);
+    if (!still()) return { ok: true, lines: [], reasons: [] };
     // Together, so that both are for the same line.
     const [went, played] = await Promise.all([call(session, decks, cut ? 'cut' : 'go', row), kept ? null : session.fire(`${player}.play`)]);
     return went.ok && played ? played : went;
@@ -272,6 +282,8 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             const now = { front, coming, waiting, progress };
             const was = this.said;
             this.said = now;
+            const last = asked.get(session)?.get(this.id);
+            if (last && [front, coming, waiting].includes(last.row)) asked.get(session)!.delete(this.id);
             const { back } = this;
             if (back && front !== back.empty && !coming && !waiting) {
                 if (back.leaves) void session.fire(`${back.leaves}.stop`);
@@ -295,7 +307,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
         private start(row: number): void {
             for (const player of playersIn(session.patch, this.id, row)) {
                 if (isKept(session.patch, player)) {
-                    void runLoop(session, player);
+                    void runLoop(session, player, () => !this.ended && playersIn(session.patch, this.id, row).includes(player));
                     continue;
                 }
                 const start = startOf(session.patch, this.id);
@@ -372,8 +384,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             const [place, now] = await Promise.all([askNow(session, `${player}.position`), transportNow(session)]);
             const { front, coming, waiting } = this.said!;
             if (this.ended || [front, coming, waiting, this.back?.to].includes(row)) return;
-            const last = asked.get(session)?.get(this.id);
-            if (last?.row === row && performance.now() - last.time < SAID) {
+            if (isAsked(session, this.id, row)) {
                 // Called, and not said yet. A stop now would be heard after its play. Should it not come, it is looked at again.
                 this.involved.add(row);
                 this.settle();
@@ -416,13 +427,13 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                 void session.fire(`${one.player}.stop`);
                 if (coming === one.row) this.takeTempoBack(one.player);
                 if (front !== one.row) this.callOff(coming && coming !== one.row ? coming : front);
-            } else {
-                // Called off a moment ago and not at rest yet, or called and not said yet: off its row nothing else would stop it.
+            } else if (isAsked(session, this.id, one.row)) {
+                one.played = true;
                 void session.fire(`${one.player}.stop`);
-                if (front && asked.get(session)?.get(this.id)?.row === one.row) {
-                    one.played = true;
-                    this.callOff(front);
-                }
+                if (front) this.callOff(front);
+            } else if (this.involved.has(one.row)) {
+                // Called off a moment ago and not at rest yet: off its row nothing else would stop it.
+                void session.fire(`${one.player}.stop`);
             }
         }
 
@@ -445,7 +456,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
 
         /** Have a song that rests go on where it would be by now, unheard until its row is back. */
         private async resume(player: string, still: () => boolean): Promise<void> {
-            if (isKept(session.patch, player)) return runLoop(session, player);
+            if (isKept(session.patch, player)) return runLoop(session, player, still);
             const was = this.rested.get(player);
             // A stop that was just sent may not have run yet.
             if (!(was && performance.now() - was.time < RESTS) && (await askNow(session, `${player}.playing`)) > 0) return;
