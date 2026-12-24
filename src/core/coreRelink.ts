@@ -80,7 +80,7 @@ export async function relinkBlob(binding: CoreGraphBinding, missing: MissingBlob
             : { hash: missing.hash, how: 'refused', file: file.name, why: answer.reasons.join('; ') || 'the engine did not take the bytes' };
     }
     const file = files[0];
-    if (missing.readers.length === 0) return { hash: missing.hash, how: 'refused', file: file.name, why: 'no input reads it, and the file holds other bytes' };
+    if (missing.readers.length === 0) return { hash: missing.hash, how: 'refused', file: file.name, why: missing.inSong ? 'it is another recording than the one the song plays' : 'no input reads it, and the file holds other bytes' };
     let replaced = 0;
     for (const reader of missing.readers) {
         const dot = reader.lastIndexOf('.');

@@ -8,7 +8,7 @@
  */
 
 import { fromBase64, toBase64 } from './base64';
-import { unquoteText, words } from './protocol';
+import { unquoteText, words, type CoreDoc } from './protocol';
 
 /** What `audio` says of the device a patch plays on. */
 export interface CoreAudio {
@@ -462,6 +462,25 @@ export function blobName(fileName: string): string {
 /** A `missing blob:<hash>[:name] (read by a.sample, b.sample)` line. */
 export interface MissingBlob extends BlobRef {
     readers: string[];
+    /** The song plays it. */
+    inSong?: boolean;
+}
+
+/** A missing blob with its name and what reads it, where the engine did not say: a page's engine says the hash alone. */
+export function whereNamed(missing: MissingBlob, patch: CoreDoc, song: CoreDoc): MissingBlob {
+    const named = (doc: CoreDoc) =>
+        [...doc.nodes].flatMap(([id, node]) => [...node.sets].flatMap(([port, value]) => {
+            const ref = parseBlobRef(value);
+            return ref?.hash === missing.hash ? [{ reader: `${id}.${port}`, name: ref.name }] : [];
+        }));
+    const inPatch = named(patch);
+    const inSong = named(song);
+    return {
+        ...missing,
+        name: missing.name || [...inPatch, ...inSong].find(({ name }) => name)?.name || '',
+        readers: missing.readers.length ? missing.readers : inPatch.map(({ reader }) => reader),
+        ...(inSong.length ? { inSong: true } : {}),
+    };
 }
 
 export function parseMissingLine(rest: string): MissingBlob | null {

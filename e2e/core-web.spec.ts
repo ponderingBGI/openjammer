@@ -909,8 +909,14 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
         `song node gonec clip track="${track}" source="gonea"`,
     ])
         expect((await asked(page, line)).some((l) => l.startsWith('undo '))).toBe(true);
-    // The engine that plays is given the kept one decoded; the other stays missing, said once.
-    await expect.poll(async () => (await asked(page, 'missing')).filter((l) => l.startsWith('missing sound:')), { timeout: 20_000 }).toEqual([`missing sound:${gone}`]);
+    // The engine that plays is given the kept one decoded; the other is missing, and offered to be found, by its name.
+    await expect.poll(() => asked(page, 'missing'), { timeout: 20_000 }).toEqual([`missing blob:${gone}`]);
+    await page.getByRole('button', { name: 'OpenJammer', exact: true }).hover();
+    await page.getByRole('button', { name: 'File', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Find Missing Samples (1)...' }).click();
+    const panel = page.getByRole('region', { name: 'Missing samples' });
+    await expect(panel.getByText('gone.wav')).toBeVisible();
+    await expect(panel.getByText('in the song')).toBeVisible();
     expect(errors).toEqual([]);
 });
 

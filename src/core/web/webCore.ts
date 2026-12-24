@@ -217,8 +217,9 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             decoding.add(hash);
             try {
                 const bytes = await desk.bytes(hash);
-                const decoded = bytes ? await decoder.decode(hash, bytes) : { why: 'this page does not hold its bytes' };
-                if ('why' in decoded) node.port.postMessage({ type: 'decoded', hash, why: decoded.why });
+                const decoded = bytes ? await decoder.decode(hash, bytes) : null;
+                if (!decoded) node.port.postMessage({ type: 'decoded', hash, lost: true });
+                else if ('why' in decoded) node.port.postMessage({ type: 'decoded', hash, why: decoded.why });
                 else node.port.postMessage({ type: 'decoded', hash, sound: decoded.sound }, [decoded.sound.samples.buffer]);
             } finally {
                 decoding.delete(hash);

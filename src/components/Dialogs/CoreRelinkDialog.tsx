@@ -26,6 +26,12 @@ import { ScrollContainer } from '../common/ScrollContainer';
 import { useCoreRelink } from './coreRelinkStore';
 import './RelinkSamplesDialog.css';
 
+/** What a missing sample was read by. */
+function readBy({ readers, inSong }: MissingBlob): string {
+    const by = [...(inSong ? ['in the song'] : []), ...(readers.length ? [`read by ${readers.join(', ')}`] : [])];
+    return by.join(', ') || 'read by nothing now';
+}
+
 export function CoreRelinkDialog() {
     const open = useCoreRelink((state) => state.open);
     const close = useCoreRelink((state) => state.close);
@@ -111,7 +117,7 @@ export function CoreRelinkDialog() {
                                 >
                                     <span className="relink-sample-info">
                                         <span className="relink-sample-name">{blob.name || `${blob.hash.slice(0, 12)}…`}</span>
-                                        <span className="relink-sample-path">{blob.readers.length ? `read by ${blob.readers.join(', ')}` : 'read by nothing now'}</span>
+                                        <span className="relink-sample-path">{readBy(blob)}</span>
                                     </span>
                                 </ListRow>
                             ))}

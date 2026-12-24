@@ -7,7 +7,7 @@ const png = (raw: Uint8Array) => new Uint8Array([...raw, 1]);
 vi.mock('../coreStills', () => ({ asStill: async (raw: Uint8Array, name: string) => ({ bytes: png(raw), name: name.replace(/\w+$/, 'png') }) }));
 
 import type { CoreGraphBinding } from '../coreGraph';
-import { sha256Hex } from '../coreLive';
+import { sha256Hex, whereNamed } from '../coreLive';
 import { filesFor, namesMatch, relinkBlob } from '../coreRelink';
 import { docFromLines } from '../protocol';
 
@@ -48,4 +48,17 @@ it('gives a photo back from the file its PNG was made of, and puts another in as
     expect(sendBlob).toHaveBeenCalledWith(hash, png(new TextEncoder().encode('x')));
     expect(await relinkBlob(binding, missing, [new File(['other'], 'fox.webp')])).toMatchObject({ how: 'replaced' });
     expect(setInput).toHaveBeenCalledWith('p', 'file', `blob:${await sha256Hex(png(new TextEncoder().encode('other')))}:fox.png`, 'Load file');
+});
+
+it('knows the name of what is missing and where it is played, when the engine says the hash alone', async () => {
+    const hash = 'a'.repeat(64);
+    const missing = { hash, name: '', readers: [] };
+    const patch = docFromLines([`node s audio.sample sample=blob:${hash}:kick.wav`, 'node t audio.sample']);
+    const song = docFromLines([`node take audio sound=blob:${hash}:sung.wav`]);
+    expect(whereNamed(missing, patch, docFromLines([]))).toEqual({ hash, name: 'kick.wav', readers: ['s.sample'] });
+    const sung = whereNamed(missing, docFromLines([]), song);
+    expect(sung).toEqual({ hash, name: 'sung.wav', readers: [], inSong: true });
+    // Another recording does not take its place in the song.
+    const binding = { session: { patch, song } } as unknown as CoreGraphBinding;
+    expect(await relinkBlob(binding, sung, [file('other.wav')])).toMatchObject({ how: 'refused', why: expect.stringContaining('the song plays') });
 });
