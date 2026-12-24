@@ -138,8 +138,9 @@ export function CoreStatusHost() {
             now.due = false;
             const at = useCoreLive.getState().audio?.level ?? 1;
             const title = `${card} plays at ${Math.round(at * 100)}%`;
-            if (at >= 1 || now.said === title) return;
-            now.said = title;
+            const known = now.said === title;
+            now.said = at < 1 ? title : undefined;
+            if (at >= 1 || known) return;
             toast(title, {
                 id,
                 description: 'So that nothing is suddenly louder. Its volume is in Settings, Audio.',

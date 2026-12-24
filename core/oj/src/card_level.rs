@@ -26,6 +26,16 @@ const LOW: f32 = 0.4;
 const SETTLES: Duration = Duration::from_secs(3);
 /// The system's output, as a card's name.
 const SYSTEM: &str = "default";
+/// What Linux lists that same output as.
+const LISTED: &str = "System Default";
+
+/// The name a device's level is kept by: its pairs of outputs share one.
+fn card_of(name: &str) -> &str {
+    match pair(name).0 {
+        LISTED => SYSTEM,
+        card => card,
+    }
+}
 /// How long after an engine ended as it was asked to its level on the
 /// system's output still counts, in seconds: the app starts another engine
 /// for another project, and somebody who opens it another day finds only the
@@ -52,7 +62,7 @@ impl Place {
     pub fn new(device: Option<&str>, name: &str, direct: bool) -> Place {
         let card = match device {
             None | Some(SYSTEM) => SYSTEM,
-            Some(_) => pair(name).0,
+            Some(_) => card_of(name),
         };
         Place {
             card: card.to_string(),
@@ -71,6 +81,8 @@ struct Entry {
 
 /// What is to be written: a card, and its line or none.
 type Change = (String, Option<Entry>);
+/// Where to send changes, and the thread that writes them.
+type Writer = (Sender<Change>, JoinHandle<()>);
 
 /// The levels of this computer's cards, by their names, and how loud the
 /// patch is heard on the one it plays on.
@@ -86,10 +98,10 @@ pub struct Levels {
     carried: bool,
     /// Whether there was any sound yet to be louder than.
     sounded: bool,
-    /// What was heard before a move to the system's output, and until when
-    /// that output's own volume is waited for.
-    settling: Option<(f32, Instant)>,
-    writer: Option<(Sender<Change>, JoinHandle<()>)>,
+    /// What was heard before a move to an output that the system's volume may
+    /// reach, and until when that is followed, once it is known.
+    settling: Option<(f32, Option<Instant>)>,
+    writer: Option<Writer>,
 }
 
 impl Levels {
@@ -97,6 +109,7 @@ impl Levels {
         let text = std::fs::read_to_string(file()).unwrap_or_default();
         Levels {
             known: known(&text, now()),
+            writer: writer(),
             ..Levels::default()
         }
     }
@@ -107,7 +120,7 @@ impl Levels {
     pub fn starts(&mut self, on: Place, asked: Option<&str>) -> f32 {
         let level = self.of_card(&on.card);
         self.on = on;
-        let asked = asked.and_then(|asked| self.known.get(pair(asked).0).copied());
+        let asked = asked.and_then(|asked| self.known.get(card_of(asked)).copied());
         let Some(asked) = asked else {
             return level;
         };
@@ -118,7 +131,7 @@ impl Levels {
 
     /// The level that is kept for a card, or full.
     pub fn of_card(&self, name: &str) -> f32 {
-        self.known.get(pair(name).0).copied().unwrap_or(1.0)
+        self.known.get(card_of(name)).copied().unwrap_or(1.0)
     }
 
     /// The level on `to` for a patch that is at `level` now: never louder
@@ -158,12 +171,15 @@ impl Levels {
     }
 
     fn settles(&mut self) {
-        self.settling = self.heard.map(|heard| (heard, Instant::now() + SETTLES));
+        self.settling = self.heard.map(|heard| (heard, None));
     }
 
-    /// Somebody chose this level.
-    pub fn chosen(&mut self, level: f32) {
+    /// Somebody chose this level in place of `was`.
+    pub fn chosen(&mut self, was: f32, level: f32) {
         self.settling = None;
+        // Where the system's volume is not known, and while a card is away,
+        // nothing else says that it is louder or quieter now.
+        self.heard = (self.heard.filter(|_| was > 0.0)).map(|heard| heard * level / was);
         self.keep(level);
     }
 
@@ -177,15 +193,16 @@ impl Levels {
             return None;
         }
         self.sounded |= sounding;
-        self.carried |= system.is_some();
+        // Turned off there, it is as if nobody knew.
+        let system = system.filter(|system| *system > 0.0);
         if let Some((heard, until)) = self.settling {
-            let over = Instant::now() >= until;
-            if over {
-                self.settling = None;
-            }
-            // Turned off, it is not heard, whatever this level is.
-            let fits = system.filter(|system| *system > 0.0);
-            let fits = fits.map(|system| (heard / system).clamp(0.0, 1.0));
+            // One by its name may be past the system, which then never says.
+            let begins = system.is_some() || self.on.card != SYSTEM;
+            let until = until.or_else(|| begins.then(|| Instant::now() + SETTLES));
+            let over = until.is_some_and(|until| Instant::now() >= until);
+            let fits = system.map(|system| (heard / system).clamp(0.0, 1.0));
+            let waits = !over || (fits.is_none() && self.on.card == SYSTEM);
+            self.settling = waits.then_some((heard, until));
             let other =
                 fits.filter(|fits| *fits < level - 0.005 || (over && *fits > level + 0.005));
             if let Some(fits) = other {
@@ -193,6 +210,7 @@ impl Levels {
             }
             return other;
         }
+        self.carried |= system.is_some();
         self.heard = match system {
             _ if self.on.direct => Some(level),
             Some(system) => Some(system * level),
@@ -218,24 +236,7 @@ impl Levels {
         }
     }
 
-    /// Written on a thread of its own, one at a time. A level that cannot be
-    /// kept is the next start's at most, so nothing is said of it.
-    fn write(&mut self, card: String, entry: Option<Entry>) {
-        if self.writer.is_none() {
-            let (tell, told) = channel::<Change>();
-            let thread = std::thread::Builder::new().name("oj levels".into());
-            let writes = move || {
-                for first in &told {
-                    // A slider that is drawn says many.
-                    let mut last = HashMap::from([first]);
-                    last.extend(told.try_iter());
-                    if let Err(why) = write(&file(), &last) {
-                        eprintln!("note: the level could not be kept: {why}");
-                    }
-                }
-            };
-            self.writer = thread.spawn(writes).ok().map(|thread| (tell, thread));
-        }
+    fn write(&self, card: String, entry: Option<Entry>) {
         if let Some((tell, _)) = &self.writer {
             let _ = tell.send((card, entry));
         }
@@ -255,6 +256,24 @@ impl Levels {
             }
         }
     }
+}
+
+/// The thread that writes the levels down, one at a time. A level that cannot
+/// be kept is the next start's at most, so nothing is said of it.
+fn writer() -> Option<Writer> {
+    let (tell, told) = channel::<Change>();
+    let writes = move || {
+        for first in &told {
+            // A slider that is drawn says many.
+            let mut last = HashMap::from([first]);
+            last.extend(told.try_iter());
+            if let Err(why) = write(&file(), &last) {
+                eprintln!("note: the level could not be kept: {why}");
+            }
+        }
+    };
+    let thread = std::thread::Builder::new().name("oj levels".into());
+    thread.spawn(writes).ok().map(|thread| (tell, thread))
 }
 
 /// Where the levels are written down: `OJ_LEVELS`, or
@@ -356,7 +375,6 @@ mod tests {
             0.8,
             "nothing was heard yet"
         );
-        assert_eq!(at(Some(0.0), true, None), 0.0, "the system was muted");
         assert_eq!(at(None, true, None), LOW, "nobody knows how loud it was");
         assert_eq!(at(None, true, Some(0.8)), LOW);
     }
@@ -365,7 +383,8 @@ mod tests {
     fn what_was_heard_is_known_while_nothing_plays() {
         let mut levels = levels(system(), None, false);
         assert_eq!(levels.follow(1.0, Some(0.42), true), None);
-        // The sound system goes, or somebody plays on no card for a while.
+        // Turned off there, or gone, or somebody plays on no card for a while.
+        levels.follow(1.0, Some(0.0), false);
         levels.follow(1.0, None, false);
         assert_eq!(levels.on_moving(&m4(), 1.0), 0.42);
         let null = place(NULL, false);
@@ -374,6 +393,38 @@ mod tests {
         levels.follow(1.0, None, true);
         assert_eq!(levels.on_moving(&m4(), 1.0), 0.42);
         assert_eq!(levels.on_moving(&system(), 1.0), 0.42);
+    }
+
+    #[test]
+    fn a_level_chosen_where_nobody_knows_the_systems_volume_counts() {
+        let mut levels = levels(system(), Some(0.8), true);
+        levels.known.insert(m4().card, 0.8);
+        levels.chosen(0.8, 0.2);
+        levels.follow(0.2, None, true);
+        assert!((levels.on_moving(&m4(), 0.2) - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_systems_volume_is_waited_for_until_it_is_known() {
+        let mut levels = levels(system(), Some(0.42), true);
+        levels.settles();
+        assert_eq!(levels.follow(0.42, None, true), None);
+        assert_eq!(levels.settling, Some((0.42, None)));
+        assert_eq!(levels.follow(0.42, Some(0.42), true), None);
+        levels.settling = Some((0.42, Some(Instant::now())));
+        assert_eq!(
+            levels.follow(0.42, Some(0.0), true),
+            None,
+            "muted just then"
+        );
+        assert_eq!(levels.follow(0.42, Some(0.42), true), Some(1.0));
+        assert_eq!(levels.settling, None);
+        // One by its name that the system never carries is not waited for.
+        levels.moved(place("USB Audio", false), 0.42);
+        levels.follow(0.42, None, true);
+        levels.settling = Some((0.42, Some(Instant::now())));
+        levels.follow(0.42, None, true);
+        assert_eq!(levels.settling, None);
     }
 
     #[test]
@@ -386,7 +437,9 @@ mod tests {
         assert_eq!(levels.follow(0.42, Some(0.42), true), None);
         assert_eq!(levels.follow(0.42, Some(1.0), true), None);
         let late = |levels: &mut Levels| {
-            levels.settling = levels.settling.map(|(heard, _)| (heard, Instant::now()));
+            levels.settling = levels
+                .settling
+                .map(|(heard, _)| (heard, Some(Instant::now())));
         };
         let mut other = levels_at(&levels);
         late(&mut levels);
@@ -397,7 +450,7 @@ mod tests {
         // Raised by then, it is lowered at once.
         assert_eq!(other.follow(1.0, Some(0.84), true), Some(0.5));
         // Turned by hand, it stays so.
-        other.chosen(0.7);
+        other.chosen(0.5, 0.7);
         assert_eq!(other.follow(0.7, Some(0.84), true), None);
         assert_eq!(other.of_card(SYSTEM), 0.7);
     }
@@ -423,6 +476,7 @@ mod tests {
         let of = |name| Place::new(Some(name), name, true);
         assert_eq!(of("M4 (USB)"), of("M4 (USB) 3+4"));
         assert_eq!(Place::new(None, "Speakers", false).card, SYSTEM);
+        assert_eq!(Place::new(Some(LISTED), LISTED, false).card, SYSTEM);
         let levels = levels(of("M4 (USB)"), Some(0.3), true);
         assert_eq!(levels.on_moving(&of("M4 (USB) 3+4"), 0.3), 0.3);
     }
