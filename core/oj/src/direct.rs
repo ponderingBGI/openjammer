@@ -66,6 +66,13 @@ pub(crate) trait Lines: Send {
     }
 }
 
+/// Silence a card plays before it is stopped, in seconds. A MOTU M4 that is
+/// given no more goes on with the last two milliseconds it had, over and over
+/// for 37: that must not be sound.
+const ENDS_ON: f64 = 0.01;
+/// How much longer than it takes a card is waited for to play that.
+const SPARE: Duration = Duration::from_millis(50);
+
 /// The turns a card's buffer can hold at least, so that a longer latency is a
 /// turn more in it, and the card plays on.
 const TURNS: usize = 8;
@@ -324,6 +331,10 @@ pub(crate) struct Direct {
     heard: Vec<i32>,
     /// Frames it still hears for a longer latency than it has now.
     skip: usize,
+    /// What it heard there, and how much of that was heard since, beside what
+    /// comes after it: the one goes over into the other.
+    was: Vec<f32>,
+    gone_over: usize,
     /// When sound was last given to the card, and how often it was started
     /// since.
     given: Instant,
@@ -349,6 +360,8 @@ impl Direct {
             out: vec![0; plan.buffer * plan.channels],
             heard: vec![0; plan.turn * heard],
             skip: 0,
+            was: Vec::with_capacity(plan.buffer * heard),
+            gone_over: 0,
             name: name_of_pair(card, first),
             first,
             input,
@@ -376,6 +389,7 @@ impl Direct {
         feed.fill(out, whole);
         let started = lines.start(out);
         self.skip = 0;
+        self.went_over();
         self.sane.again();
         self.given = Instant::now();
         started
@@ -410,7 +424,70 @@ impl Direct {
         });
     }
 
+    /// Let the card play what it has, fall silent and stay so for a moment:
+    /// then it can be stopped.
+    fn play_out(&mut self) {
+        let (Some(lines), Some(feed), false) = (&mut self.lines, &mut self.feed, self.gone) else {
+            return;
+        };
+        let rate = f64::from(self.plan.rate);
+        let falls = ((crate::sound::FADE_SECONDS + ENDS_ON) * rate) as usize;
+        let mut left = self.plan.ahead + falls;
+        let until = Instant::now() + Duration::from_secs_f64(left as f64 / rate) + SPARE;
+        let turn = &mut self.out[..self.plan.turn * self.plan.channels];
+        while left > 0 && Instant::now() < until {
+            // One side that is not seen to stops the other.
+            let heard = match self.plan.hears {
+                Some(_) => lines.waiting(),
+                None => Ok(0),
+            };
+            let went = match (lines.room(), heard) {
+                (Err(_), _) | (_, Err(_)) => return,
+                (_, Ok(heard)) if heard >= self.plan.turn => lines.read(&mut self.heard),
+                (Ok(room), _) if room >= self.plan.turn => {
+                    feed.fill(turn, whole);
+                    left = left.saturating_sub(self.plan.turn);
+                    lines.write(turn)
+                }
+                _ => {
+                    std::thread::sleep(Duration::from_micros(100));
+                    Ok(())
+                }
+            };
+            if went.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Lay what the card heard just before a shorter latency under what it
+    /// hears since, less and less of it.
+    fn go_over(&mut self, turn: &mut [f32], channels: usize) {
+        if self.sane.silent > 0 {
+            self.went_over();
+        }
+        let all = self.was.len() / channels.max(1);
+        let was = self.was[self.gone_over..].chunks(channels.max(1));
+        let first = self.gone_over / channels.max(1);
+        for (n, (now, was)) in turn.chunks_mut(channels.max(1)).zip(was).enumerate() {
+            let share = (all - first - n) as f32 / (all + 1) as f32;
+            for (now, was) in now.iter_mut().zip(was) {
+                *now += (was - *now) * share;
+            }
+        }
+        self.gone_over += turn.len();
+        if self.gone_over >= self.was.len() {
+            self.went_over();
+        }
+    }
+
+    fn went_over(&mut self) {
+        self.was.clear();
+        self.gone_over = 0;
+    }
+
     fn open(&mut self) -> Result<(), String> {
+        self.play_out();
         self.lines = None;
         let lines = (self.opens)(&self.plan).map_err(|e| format!("{}: {e}", self.name))?;
         let settles = lines.settles().as_secs_f64() * f64::from(self.plan.rate);
@@ -456,6 +533,7 @@ impl Sink for Direct {
     }
 
     fn stop(&mut self) -> Result<(), String> {
+        self.play_out();
         (self.lines, self.feed) = (None, None);
         Ok(())
     }
@@ -513,7 +591,12 @@ impl ByHand for Direct {
                 break;
             }
             self.skip = self.skip.saturating_sub(self.plan.turn);
-            self.sane.again();
+            // There is always room: no more is skipped than a buffer holds.
+            let at = self.was.len();
+            if at + self.heard.len() <= self.was.capacity() {
+                self.was.extend(self.heard.iter().map(|s| part(*s)));
+                self.sane.pass(&mut self.was[at..]);
+            }
         }
         let heard = match self.plan.hears {
             Some(_) => lines.waiting(),
@@ -562,6 +645,7 @@ impl ByHand for Direct {
             Ok(()) => {
                 block.samples.extend(self.heard.iter().map(|s| part(*s)));
                 self.sane.pass(&mut block.samples);
+                self.go_over(&mut block.samples, channels);
             }
             Err(fault) => {
                 block.samples.resize(self.plan.turn * channels, 0.0);
@@ -1294,6 +1378,7 @@ mod tests {
     use super::*;
     use crate::sound::Sound;
     use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -1503,22 +1588,113 @@ mod tests {
             assert_eq!((sound.format().ahead, later(&mut sound)), (frames, frames));
         }
         assert_eq!(clock.lock().unwrap().starts, 1);
-        // One gap for each time it became longer, and none past those.
-        assert_eq!(sound.counts()[1..3], [2, 32 + 160]);
         // More than its buffer holds: it has to be opened anew.
         assert!(!sound.hold(10.0));
         assert_eq!(sound.format().ahead, 64);
         // Longer again before what it had is played: only the rest is added,
         // and it is as near as if it had been so all along.
-        let missing = sound.counts()[2];
         assert!(sound.hold(5.0) && sound.hold(1.34));
         clock.lock().unwrap().pass(&[0.0; 32]);
         through(&mut sound);
         assert!(sound.hold(5.0));
         assert_eq!(clock.lock().unwrap().buffer.len(), 256);
-        assert_eq!(sound.counts()[2], missing + 192 + 32);
         assert_eq!(later(&mut sound), 256);
         assert_eq!(clock.lock().unwrap().starts, 1);
+        // What it missed as it became longer was asked for.
+        assert_eq!(sound.counts()[1..], [0, 0, 0]);
+    }
+
+    /// A tone, from its frame `at`, and the most it moves from one to the next.
+    #[allow(clippy::disallowed_methods)]
+    fn tone(at: usize, frames: usize) -> Vec<f32> {
+        let sample = |n: usize| (n as f32 * 220.0 * std::f32::consts::TAU / 48_000.0).sin() * 0.2;
+        (at..at + frames).map(sample).collect()
+    }
+    const MOVES: f32 = 0.2 * 220.0 * std::f32::consts::TAU / 48_000.0;
+
+    fn jumps(played: &[f32]) -> f32 {
+        let steps = played.windows(2).map(|two| (two[1] - two[0]).abs());
+        steps.fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn what_a_card_hears_goes_over_into_what_it_hears_a_shorter_latency_later() {
+        // Wherever in the tone it happens.
+        for turns in 20..30 {
+            let (mut sound, clock, _) = card(1.34);
+            sound.hear(true).unwrap();
+            through(&mut sound);
+            sound.start().unwrap();
+            assert!(sound.hold(5.0));
+            let mut at = 0;
+            let mut pass = |sound: &mut Sound, turns: usize| {
+                for _ in 0..turns {
+                    clock.lock().unwrap().pass(&tone(at, 32));
+                    through(sound);
+                    at += 32;
+                }
+                std::mem::take(&mut clock.lock().unwrap().played)
+            };
+            pass(&mut sound, turns);
+            assert!(sound.hold(1.34));
+            let played = pass(&mut sound, 30);
+            assert!(jumps(&played) < 2.0 * MOVES, "{turns}: {}", jumps(&played));
+            // And then it is what is heard, 64 frames later.
+            let from = turns * 32 + 20 * 32;
+            let heard = tone(from - 64, 10 * 32);
+            let off = |(a, b): (&f32, &f32)| (a - b).abs() > 1e-6;
+            assert!(!played[20 * 32..].iter().zip(&heard).any(off), "{turns}");
+        }
+    }
+
+    #[test]
+    fn a_card_plays_out_what_it_has_and_falls_silent_before_it_is_stopped() {
+        for (latency, again) in [(1.34, false), (5.0, false), (5.0, true)] {
+            let (mut sound, clock, _) = card(latency);
+            let mut at = 0;
+            let mut push = |sound: &mut Sound| {
+                while let Some((frames, _)) = sound.wants() {
+                    sound.push(&tone(at, frames), 1, frames);
+                    sound.give(Duration::ZERO);
+                    at += frames;
+                }
+            };
+            push(&mut sound);
+            sound.start().unwrap();
+            for _ in 0..40 {
+                clock.lock().unwrap().pass(&[0.0; 32]);
+                push(&mut sound);
+            }
+            // The card's clock goes on by itself, until it is opened anew.
+            let (clocked, done) = (clock.clone(), Arc::new(AtomicBool::new(false)));
+            let stop = done.clone();
+            let runs = std::thread::spawn(move || {
+                let mut played = Vec::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let mut clock = clocked.lock().unwrap();
+                    if clock.starts == 1 {
+                        clock.pass(&[0.0; 16]);
+                        played = clock.played.clone();
+                    }
+                    drop(clock);
+                    std::thread::sleep(Duration::from_micros(300));
+                }
+                played
+            });
+            let counts = sound.counts();
+            match again {
+                true => sound.hear(true).unwrap(),
+                false => sound.let_go().unwrap(),
+            }
+            let stopped = clock.lock().unwrap().played.len();
+            done.store(true, Ordering::Relaxed);
+            let played = runs.join().unwrap();
+            let played = &played[..stopped.min(played.len())];
+            assert!(jumps(played) < 2.0 * MOVES, "{latency}: {}", jumps(played));
+            let quiet = played.iter().rev().take_while(|s| **s == 0.0).count();
+            assert!(quiet >= 400, "{latency}: silent for {quiet} frames");
+            assert_eq!(sound.counts()[1..], counts[1..]);
+        }
     }
 
     #[test]

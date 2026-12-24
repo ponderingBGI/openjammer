@@ -1311,12 +1311,15 @@ impl Sound {
 
     /// Hear with the card that plays, or no more.
     pub fn hear(&mut self, on: bool) -> Result<(), String> {
+        let before = self.counts();
         let Some(card) = self.sink.by_hand() else {
             self.hearing = false;
             return Ok(());
         };
         let heard = card.hear(on);
         self.hearing = on && heard.is_ok();
+        // It was asked for, and is no lateness of the engine's.
+        self.restore_counts(before);
         if !self.waiting() {
             self.wake_by();
         }
@@ -1351,10 +1354,13 @@ impl Sound {
     /// Move a card with no callback to another latency while it plays, where
     /// it can.
     pub fn hold(&mut self, latency_ms: f32) -> bool {
+        let before = self.counts();
         let held = (LATENCY_RANGE.0..=LATENCY_RANGE.1).contains(&latency_ms)
             && !self.waiting()
             && (self.sink.by_hand()).is_some_and(|card| card.hold(latency_ms));
         if held {
+            // The gap a longer one takes is covered, and was asked for.
+            self.restore_counts(before);
             self.settings.latency_ms = latency_ms;
             self.format = self.sink.format();
         }
