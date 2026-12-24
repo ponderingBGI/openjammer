@@ -236,6 +236,15 @@ impl CoreState {
         Ok(patch.display().to_string())
     }
 
+    /// Serve a patch, or only name it: with `serve` false the page has the
+    /// engine that runs go on to it (`next`), so that what plays is not cut.
+    fn found(&self, patch: PathBuf, serve: bool) -> Result<String, String> {
+        if serve {
+            return self.switch(patch);
+        }
+        Ok(patch.display().to_string())
+    }
+
     fn restart(&self, safe: bool) -> Result<(), String> {
         if let Some(supervisor) = self.supervisor().as_ref() {
             if safe {
@@ -874,15 +883,17 @@ pub fn core_look_at_starter(starter: String) -> Result<Kept, String> {
 }
 
 /// Make a new project, plain (`song`) or of a starter set, in
-/// `<Documents>/OpenJammer`, and serve it.
+/// `<Documents>/OpenJammer`, and serve it, or only name it
+/// ([`CoreState::found`]).
 #[tauri::command]
 pub fn core_new_starter(
     state: tauri::State<'_, CoreState>,
     starter: String,
+    serve: bool,
 ) -> Result<String, String> {
     let projects = locate::default_project(&state.documents);
     let projects = projects.parent().unwrap_or(&state.documents);
-    state.switch(starters::make(&starter, projects)?)
+    state.found(starters::make(&starter, projects)?, serve)
 }
 
 /// Copy the served project into a new folder inside one the person picks in
@@ -1558,11 +1569,11 @@ pub async fn core_rust_remove(app: tauri::AppHandle) -> Result<rust::RustSaid, S
 }
 
 /// Serve another project: the person picks its folder in the system's
-/// chooser, so the page never names a path. The answer is the patch now
-/// served, or `None` when they cancelled. The page reloads on the
-/// `core-engine` event that names the new patch.
+/// chooser. The answer is its patch, served now or only named
+/// ([`CoreState::found`]), or `None` when they cancelled. The page reloads on
+/// the `core-engine` event that names the new patch.
 #[tauri::command]
-pub async fn core_project(app: tauri::AppHandle) -> Result<Option<String>, String> {
+pub async fn core_project(app: tauri::AppHandle, serve: bool) -> Result<Option<String>, String> {
     let documents = app
         .try_state::<CoreState>()
         .ok_or("the app is still starting")?
@@ -1592,7 +1603,7 @@ pub async fn core_project(app: tauri::AppHandle) -> Result<Option<String>, Strin
     let state = app
         .try_state::<CoreState>()
         .ok_or("the app is still starting")?;
-    state.switch(patch).map(Some)
+    state.found(patch, serve).map(Some)
 }
 
 #[cfg(test)]

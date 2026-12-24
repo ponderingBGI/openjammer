@@ -280,8 +280,11 @@ test('a pad', async ({ page }, testInfo) => {
         const hint = page.getByRole('tooltip', { includeHidden: true });
         await (has ? expect(hint).toContainText('Pad 5') : expect(hint).not.toContainText('Pad 5'));
     };
-    await says('midi opened 1 "Minilab3 MIDI"');
-    await expect(page.getByRole('group', { name: 'Arturia MiniLab 3' })).toBeVisible({ timeout: 10_000 });
+    // Said again until it is heard: the engine, which has no controller, may say so after it.
+    await expect(async () => {
+        await says('midi opened 1 "Minilab3 MIDI"');
+        await expect(page.getByRole('group', { name: 'Arturia MiniLab 3', exact: true })).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 15_000 });
     await named(true);
     await page.mouse.down();
     await pad();

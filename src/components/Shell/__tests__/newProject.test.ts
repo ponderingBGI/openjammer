@@ -41,7 +41,7 @@ describe('New Project', () => {
         const invoke = vi.fn(async () => '/music/new/new.oj');
         (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: vi.fn() } };
         void requestNewProject();
-        expect(invoke).toHaveBeenCalledWith('core_new_starter', { starter: 'song' });
+        expect(invoke).toHaveBeenCalledWith('core_new_starter', { starter: 'song', serve: true });
     });
 
     it('makes one at once on the engine in the page', () => {
