@@ -22,6 +22,7 @@ import { noteLabel } from '../../components/controls/noteNames';
 import { recordedOf } from '../../core/recorded';
 import { fromCards } from '../../core/cards';
 import { restSockets, sidePort } from '../../core/restSockets';
+import { isAsideOutput } from '../../core/shownOutputs';
 import { BELOW, cableBetween, freePlace, isBehind, type Behind, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
@@ -528,7 +529,7 @@ function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: Re
     }
     return (id) => {
         const kind = model.kinds.get(patch.nodes.get(id)?.kind ?? '');
-        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map((port) => sidePort(port.name, port)), ends[side].get(id) ?? new Map()).shown;
+        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map((port) => sidePort(port.name, port, side === 'out' && isAsideOutput(kind, port.name))), ends[side].get(id) ?? new Map()).shown;
         return { in: shown('in'), out: shown('out') };
     };
 }

@@ -41,5 +41,7 @@ describe('CoreAudioChip', () => {
         act(() => useCoreLive.setState({ audio: null, audioKnown: true }));
         render(<CoreAudioChip />);
         expect(screen.getByRole('button').textContent).toBe('No sound card');
+        act(() => useCoreLive.setState({ audio: parseAudioLine('device="No sound card" rate=48000 underruns=0 silent=0') }));
+        expect(screen.getByRole('button', { name: /heard as soon as one is plugged in/ }).textContent).toBe('No sound card');
     });
 });
