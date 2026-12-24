@@ -49,8 +49,9 @@ test('a song plays on the transport\'s beat, and is there after a reload', async
         await expect.poll(() => loudness(page)).toBeLessThan(0.0001);
     };
     await plays();
-    const [found, bands] = await askEngine(page, `wave ${HASH}`);
+    const [found, hits, bands] = await askEngine(page, `wave ${HASH}`);
     expect(found).toMatch(new RegExp(`^wave ${HASH} frames=170710 rate=44100 channels=1 bpm=(124|123\\.999\\d*) first=0 sure=`));
+    expect(hits).toMatch(/^hits \d+ \d+ /);
     expect(bands).toMatch(/^bands 0 /);
 
     await editsSaved(page);
