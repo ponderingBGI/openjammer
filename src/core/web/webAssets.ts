@@ -7,7 +7,7 @@
  *
  * Nothing a patch says chooses what is fetched: the files are the index's,
  * and each name in it must be one of the few shapes below (`oj_web.wasm`,
- * `addons.json`, `kinds/<id>.oj|.wasm|.patch.oj`, `examples/<name>.oj` with its `.layout` and `.song`), resolved under the
+ * `addons.json`, `kinds/<id>.oj|.wasm|.patch.oj`, `examples/<name>.oj` with its `.layout` and `.song`, `sounds/<hash>`), resolved under the
  * one folder on the page's own origin, with redirects refused.
  */
 
@@ -28,6 +28,8 @@ interface WebIndex {
     kinds: Array<{ id: string; manifest: Listed; inside?: Listed; module?: Listed }>;
     /** `unlisted`: there for the tests, offered to nobody. */
     examples: Array<{ name: string; patch: Listed; layout?: Listed; song?: Listed; blobs?: Listed[]; unlisted?: boolean }>;
+    /** The sounds the shipped instruments name: fetched once a patch needs one (`shippedSounds.ts`). */
+    sounds: Listed[];
 }
 
 /** An example a project can start from: its patch, where its cards are, its song and the bytes it names, checked. */
@@ -51,10 +53,12 @@ export interface WebBundle {
     blobs: Array<{ hash: string; bytes: Uint8Array }>;
     /** Every example a person is offered to start a project from. */
     examples: string[];
+    /** The hashes of the sounds that ship with Openjammer: none is fetched here. */
+    sounds: string[];
 }
 
 /** The shapes a listed file may have: nothing outside the folder, no other kind of file. */
-const SHAPE = /^(oj_web\.wasm|addons\.json|kinds\/[a-z0-9][a-z0-9._-]*\.(oj|wasm|patch\.oj)|examples\/[a-z0-9][a-z0-9_-]*\.oj(\.layout|\.song)?|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64})$/;
+const SHAPE = /^(oj_web\.wasm|addons\.json|kinds\/[a-z0-9][a-z0-9._-]*\.(oj|wasm|patch\.oj)|examples\/[a-z0-9][a-z0-9_-]*\.oj(\.layout|\.song)?|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64}|sounds\/[0-9a-f]{64})$/;
 const EXAMPLE = /^[a-z0-9][a-z0-9_-]*$/;
 const HASH = /^[0-9a-f]{64}$/;
 const KIND_ID = /^[a-z0-9][a-z0-9._-]*$/;
@@ -66,7 +70,7 @@ export interface Fetcher {
 }
 
 /** The page's fetch, same origin and no redirects, and its `crypto.subtle`. */
-function pageFetcher(): Fetcher {
+export function pageFetcher(): Fetcher {
     return {
         async get(url) {
             const answer = await fetch(url, { credentials: 'same-origin', redirect: 'error', cache: 'no-cache' });
@@ -111,6 +115,10 @@ export function readIndex(text: string): WebIndex {
             // A stored file is named by the hash of its bytes, and is where its example's are.
             if (listed(blob, example.name).file !== `examples/${example.name}.blobs/${blob.sha256}`) throw new Error(`${example.name}: a stored file is not named by its hash`);
         }
+    }
+    if (!Array.isArray(index.sounds)) throw new Error('the engine’s index has no list of sounds');
+    for (const sound of index.sounds) {
+        if (listed(sound, 'sounds').file !== `sounds/${sound.sha256}`) throw new Error('the engine’s index lists a sound that is not named by its hash');
     }
     return index;
 }
@@ -208,7 +216,7 @@ export async function loadBundle(base: string, example: string, fetcher: Fetcher
             }),
         ),
     ]);
-    return { engine, addons, kinds, patch: chosen.patch, example, blobs: chosen.blobs, examples: index.examples.filter((e) => !e.unlisted).map((e) => e.name) };
+    return { engine, addons, kinds, patch: chosen.patch, example, blobs: chosen.blobs, examples: index.examples.filter((e) => !e.unlisted).map((e) => e.name), sounds: index.sounds.map((sound) => sound.sha256) };
 }
 
 /** One example, to start a new project from: its patch and its bytes, checked like the rest. */

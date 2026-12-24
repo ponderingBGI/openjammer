@@ -4,8 +4,10 @@
 //! `set kick.sample blob:<hash>:kick.wav`. The bytes lie in a folder beside
 //! the patch, `<patch>.blobs`, one file a blob, named by its hash. A folder
 //! that many patches share is looked in after it: `OJ_BLOBS`, or
-//! `~/.local/share/openjammer/blobs`. Every file is checked against its name
-//! when it is read, so a damaged or swapped file is never given to a kind.
+//! `~/.local/share/openjammer/blobs`. Last come the sounds that ship with
+//! Openjammer ([`crate::kinds::shipped_sounds`]), which its instruments name.
+//! Every file is checked against its name when it is read, so a damaged or
+//! swapped file is never given to a kind.
 //!
 //! A patch whose bytes are not here still loads and runs: the input that
 //! names them is empty until they come, and the engine says once what is
@@ -13,7 +15,7 @@
 
 use crate::hash;
 use oj_core::abi::MAX_FILE;
-use oj_core::{Blob, Const, Patch};
+use oj_core::{Blob, Const, Kinds, Patch};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -63,7 +65,42 @@ pub struct Named {
 
 /// Every hash the `blob:` constants of a patch name.
 pub fn named(patch: &Patch) -> BTreeMap<[u8; 32], Named> {
-    let mut all: BTreeMap<[u8; 32], Named> = BTreeMap::new();
+    let mut all = BTreeMap::new();
+    name_in(patch, "", &mut all);
+    all
+}
+
+/// Every hash a patch names, and those named inside the kinds its nodes are
+/// of when these are made of a patch: an instrument's sound is named there.
+/// An input inside is written as the engine writes it, `piano/x.sound`.
+pub fn named_within(patch: &Patch, kinds: &Kinds) -> BTreeMap<[u8; 32], Named> {
+    fn look<'a>(
+        patch: &'a Patch,
+        kinds: &'a Kinds,
+        at: &str,
+        within: &mut Vec<&'a str>,
+        all: &mut BTreeMap<[u8; 32], Named>,
+    ) {
+        name_in(patch, at, all);
+        for node in &patch.nodes {
+            // A kind that holds itself does not compile; it is not followed.
+            if within.contains(&node.kind.as_str()) {
+                continue;
+            }
+            if let Some(inner) = kinds.get(&node.kind).and_then(|kind| kind.patch.as_ref()) {
+                within.push(&node.kind);
+                look(inner, kinds, &format!("{at}{}/", node.id), within, all);
+                within.pop();
+            }
+        }
+    }
+    let mut all = BTreeMap::new();
+    look(patch, kinds, "", &mut Vec::new(), &mut all);
+    all
+}
+
+/// Add the hashes the nodes of `patch` name to `all`, `at` before each node.
+fn name_in(patch: &Patch, at: &str, all: &mut BTreeMap<[u8; 32], Named>) {
     for node in &patch.nodes {
         for (port, value) in &node.sets {
             if let Const::Blob { hash, name } = value {
@@ -71,11 +108,10 @@ pub fn named(patch: &Patch) -> BTreeMap<[u8; 32], Named> {
                 if !name.is_empty() {
                     named.names.insert(name.clone());
                 }
-                named.ports.push(format!("{}.{port}", node.id));
+                named.ports.push(format!("{at}{}.{port}", node.id));
             }
         }
     }
-    all
 }
 
 /// `blob:<hash>` with its first name, and the inputs that read it, for
@@ -106,13 +142,37 @@ pub fn readable(file: &Path) -> String {
     kept.trim_matches('-').to_string()
 }
 
-/// The bytes of one patch: its own folder, the shared one, and what was
-/// already read.
+/// Which folder holds a stored file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lies {
+    /// The patch's own.
+    Here,
+    /// The one patches share.
+    Shared,
+    /// The one that came with Openjammer.
+    Shipped,
+}
+
+impl Lies {
+    /// The word for it: `here`, `shared` or `shipped`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Lies::Here => "here",
+            Lies::Shared => "shared",
+            Lies::Shipped => "shipped",
+        }
+    }
+}
+
+/// The bytes of one patch: its own folder, the shared one, the shipped
+/// sounds, and what was already read.
 pub struct Store {
     /// `<patch>.blobs`.
     pub own: PathBuf,
     /// The shared folder, when there is one.
     pub shared: Option<PathBuf>,
+    /// The sounds that ship with Openjammer. Nothing is written there.
+    pub shipped: PathBuf,
     read: HashMap<[u8; 32], Blob>,
 }
 
@@ -122,17 +182,19 @@ impl Store {
         Store {
             own: own_dir(patch),
             shared: shared_dir(),
+            shipped: crate::kinds::shipped_sounds(),
             read: HashMap::new(),
         }
     }
 
-    /// The file that holds a hash, and whether it is in the shared folder.
-    /// The file is not read.
-    pub fn locate(&self, hash: &[u8; 32]) -> Option<(PathBuf, bool)> {
+    /// The file that holds a hash, and which folder it lies in. The file is
+    /// not read.
+    pub fn locate(&self, hash: &[u8; 32]) -> Option<(PathBuf, Lies)> {
         let name = hash::hex(hash);
-        let own = Some((self.own.join(&name), false));
-        let shared = self.shared.as_ref().map(|dir| (dir.join(&name), true));
-        [own, shared]
+        let own = Some((self.own.join(&name), Lies::Here));
+        let shared = (self.shared.as_ref()).map(|dir| (dir.join(&name), Lies::Shared));
+        let shipped = Some((self.shipped.join(&name), Lies::Shipped));
+        [own, shared, shipped]
             .into_iter()
             .flatten()
             .find(|(file, _)| file.is_file())
@@ -281,7 +343,7 @@ pub fn listed(dir: &Path) -> Vec<[u8; 32]> {
 }
 
 /// Every hash a patch, its song, the project's own kinds made of a patch
-/// (its groups) and its merge log name. Content that only the log
+/// (its groups, and the kinds frozen beside it) and its merge log name. Content that only the log
 /// names may still come back with a merge, so it counts as used. A log
 /// that is there but cannot be read is an error: what it names is not
 /// known, so nothing may be taken for unused.
@@ -292,9 +354,14 @@ pub fn used(path: &Path, patch: &Patch) -> Result<BTreeSet<[u8; 32]>, String> {
     let (_, song) =
         crate::timeline::read_file(&crate::timeline::file(path)).map_err(|e| e.join("; "))?;
     all.extend(named(&song).into_keys());
-    // What a node inside a group names is written in the group's kind.
-    let kinds = path.with_file_name("kinds");
-    for kind in std::fs::read_dir(&kinds).into_iter().flatten().flatten() {
+    // What a node inside a group names is written in the group's kind, and
+    // the sound of a frozen instrument in the frozen one.
+    let kept = [
+        path.with_file_name("kinds"),
+        crate::kinds::frozen_root(path),
+    ];
+    let kinds = kept.iter().flat_map(std::fs::read_dir).flatten();
+    for kind in kinds.flatten() {
         let file = kind.path().join("patch.oj");
         if !file.is_file() {
             continue;
@@ -348,25 +415,25 @@ pub struct Brought {
     pub failed: Vec<String>,
 }
 
-/// Copy into the patch's own folder the bytes it names that lie only in
-/// `from`, a folder of stored bytes such as the shared one or another
-/// copy's, or that lie damaged in its own. Each is checked.
-pub fn bring(path: &Path, patch: &Patch, from: &Path) -> Brought {
+/// Copy into the folder of the patch at `path` the bytes in `named` that lie
+/// only in `from`, a folder of stored bytes such as the shared one or
+/// another copy's, or that lie damaged in its own. Each is checked.
+pub fn bring(path: &Path, named: &BTreeMap<[u8; 32], Named>, from: &Path) -> Brought {
     let own = own_dir(path);
     let mut brought = Brought::default();
-    for (hash, named) in named(patch) {
-        let name = hash::hex(&hash);
-        let whole = std::fs::read(own.join(&name)).is_ok_and(|b| hash::of(&b) == hash);
+    for (hash, named) in named {
+        let name = hash::hex(hash);
+        let whole = std::fs::read(own.join(&name)).is_ok_and(|b| hash::of(&b) == *hash);
         if whole {
             continue;
         }
         let Ok(bytes) = std::fs::read(from.join(&name)) else {
             continue;
         };
-        if hash::of(&bytes) != hash {
+        if hash::of(&bytes) != *hash {
             continue;
         }
-        let what = describe(&hash, Some(&named));
+        let what = describe(hash, Some(named));
         match put_in(&own, &bytes) {
             Ok(_) => brought
                 .said
@@ -380,9 +447,8 @@ pub fn bring(path: &Path, patch: &Patch, from: &Path) -> Brought {
     brought
 }
 
-/// A line for each hash of `patch` whose bytes could not be had.
-pub fn lacking(path: &Path, patch: &Patch, store: &mut Store) -> Vec<String> {
-    let named = named(patch);
+/// A line for each hash in `named` whose bytes could not be had.
+pub fn lacking(path: &Path, named: &BTreeMap<[u8; 32], Named>, store: &mut Store) -> Vec<String> {
     let mut lines = Vec::new();
     for hash in named.keys() {
         if let Err(lack) = store.get(hash) {

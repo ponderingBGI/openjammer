@@ -145,6 +145,59 @@ describe('the arrangement following a core session', () => {
         expect(useArrangementStore.getState().arrangement?.name).toBe('Other');
     });
 
+    describe('the loop switch', () => {
+        const LOOPED = [...SONG, 'node l location name="Loop" type="loop" at=0 end=3840'];
+        const says = (session: HeldSession, loop: string, position = 0) =>
+            session.emit('transport', 'clock', `clock playing position=${position} bar=1 beat=1 bpm=120 meter=4/4 loop=${loop} count=0 map=none frame=0`);
+        const on = () => useArrangementStore.getState().loopEnabled;
+
+        it('is as the engine has it when the song is read, also again after the engine was away', async () => {
+            const session = new HeldSession();
+            attach(session);
+            session.giveSong(LOOPED);
+            await flush();
+            says(session, '0-4');
+            expect(on()).toBe(true);
+            session.emit('songReloaded');
+            session.giveSong(LOOPED);
+            await flush();
+            expect(on()).toBe(true);
+            expect(session.transports).toEqual([]);
+        });
+
+        it('follows who else turns it, and is not turned back by what the engine said before it heard this page', async () => {
+            const session = new HeldSession();
+            attach(session);
+            session.giveSong(LOOPED);
+            await flush();
+            says(session, 'off');
+            says(session, '0-4', 1);
+            expect(on()).toBe(true);
+            says(session, 'off', 2);
+            expect(on()).toBe(false);
+
+            useArrangementStore.getState().setLoopEnabled(true);
+            says(session, 'off', 3);
+            expect(on()).toBe(true);
+            session.transports[0]!.answer(OK);
+            await flush();
+            says(session, 'off', 3.5);
+            expect(on()).toBe(true);
+            says(session, '0-4', 4);
+            expect(on()).toBe(true);
+            expect(session.transports.map((t) => t.words)).toEqual(['loop 0 4']);
+        });
+
+        it('stays off when the song has no stretch to go round', async () => {
+            const session = new HeldSession();
+            attach(session);
+            session.giveSong(SONG);
+            await flush();
+            says(session, '0-4');
+            expect(on()).toBe(false);
+        });
+    });
+
     it('lets two exports waiting at once both hear an edit the engine refused on its way', async () => {
         const session = new HeldSession();
         attach(session);
@@ -814,7 +867,7 @@ describe('tracks made one after the other before the patch answers', () => {
         expect(made().filter((line) => / ctl\.transport/.test(line))).toHaveLength(1);
         expect([...session.patch.wires.values()]).toContain('track-2.audio');
         expect(session.patch.wires.get('track-2-voice.notes')).toBe('track-2.notes');
-        expect(made().filter((line) => line === 'node track-2-voice audio.poly')).toHaveLength(1);
+        expect(made().filter((line) => line === 'node track-2-voice instrument.synth')).toHaveLength(1);
     });
 
     it('play what each was made for, all the way: the second waits for the first and never lets go of its kit', async () => {

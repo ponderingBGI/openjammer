@@ -1,7 +1,7 @@
 /**
  * The page's own project in the top bar (`?core=web` only): its name, which
  * a click renames in place; a pill only when something is wrong (no engine,
- * not saved, read only), with the reason in its hint; and the versions, behind
+ * not saved, read only) or a new version waits, with the reason in its hint; and the versions, behind
  * one button.
  *
  * Saving is never shown: every edit is written as it is taken, and the
@@ -190,6 +190,19 @@ function EnginePill() {
     );
 }
 
+/** A new version, for a page that plays: taken when the person says so (`PwaUpdatePrompt`). */
+function UpdatePill() {
+    const update = useWebProject((s) => s.update);
+    if (!update) return null;
+    return (
+        <Hint {...HINTS.pageUpdate}>
+            <button type="button" className="oj-web-project__name oj-web-project__old" data-testid="web-update" onClick={update}>
+                <StatusPill status="info">Update</StatusPill>
+            </button>
+        </Hint>
+    );
+}
+
 function SavePill() {
     const save = useWebProject((s) => s.save);
     const why = useWebProject((s) => s.why);
@@ -243,6 +256,7 @@ export function WebProjectBar() {
     return (
         <span className="oj-web-project">
             <EnginePill />
+            <UpdatePill />
             <SavePill />
             <OldSong />
             <ProjectName />

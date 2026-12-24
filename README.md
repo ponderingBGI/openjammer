@@ -61,8 +61,8 @@ your MIDI hardware can take any control or any verb, and the monitor goes dark.
 
 What you get:
 
-- 🎹 **Sixteen families of built-in voices** (piano, strings, reed, bell, pluck…), found by
-  the names of 133 instruments, zero sample downloads.
+- 🎹 **Twenty-eight recorded instruments** (piano, guitar, strings, brass, winds, drums…), found by
+  the names people have for them. In a browser a sound is fetched once, then kept.
 - 🤖 **A Ctrl/Cmd+K AI co-pilot** in the desktop app that builds graphs *and* reads your on-device logs +
   audio diagnostics to fix "there's no sound" — reversibly, undone with plain Ctrl+Z.
 - 🩺 **Built for the stage** — an on-device DevLog and one-screen Audio-health readout; a

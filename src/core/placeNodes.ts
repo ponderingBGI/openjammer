@@ -41,7 +41,6 @@ function freeNear(at: Position, size: CardSize, holder: string | null): Position
 export interface Wanted {
     kind: string;
     set?: string;
-    byHand?: boolean;
 }
 
 /** What to make at a level, once it is read: nodes, and what is set on one that is there. */
@@ -57,13 +56,13 @@ export async function placeNodes(binding: CoreGraphBinding, making: Making, labe
         let patch = model.patch;
         const sizes = wanted.map(({ kind }) => nodeSize(model, kind));
         const from = sizes.length ? freeNear(at, { width: Math.max(...sizes.map(({ width }) => width)), height: (sizes.length - 1) * STEP + sizes.at(-1)!.height }, holder) : at;
-        return [...there?.lines ?? [], ...wanted.flatMap(({ kind, set, byHand }, n) => {
+        return [...there?.lines ?? [], ...wanted.flatMap(({ kind, set }, n) => {
             const { id, lines } = addNodeLines({ ...model, patch }, kind, { x: from.x, y: from.y + n * STEP }, new Map(), reserved);
             if (set) lines[0] += ` ${set}`;
             reserved.add(id);
             ids.push(holder ? `${holder}/${id}` : id);
             patch = patchAfter(patch, lines);
-            const joined = joinLines({ ...model, patch }, reserved, id, byHand);
+            const joined = joinLines({ ...model, patch }, reserved, id);
             patch = patchAfter(patch, joined);
             return [...lines, ...joined];
         })];

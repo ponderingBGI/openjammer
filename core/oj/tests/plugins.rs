@@ -1861,8 +1861,9 @@ fn a_served_plugin_plays_stops_when_its_host_is_killed_and_restarts() {
     let quarter = heard.iter().filter(|x| x.abs() > 0.1).count();
     assert!(quarter > 1000, "the plugin was heard");
     // While it was stopped the effect let the sine through untouched (0.5),
-    // and with the plugin it is never louder than that.
-    assert!(heard.iter().all(|x| x.abs() <= 0.5 + 1e-6));
+    // and with the plugin it is never louder than that, but for what is
+    // left of the sound before where one goes over into the other.
+    assert!(heard.iter().all(|x| x.abs() <= 0.55));
     assert!(
         heard.iter().any(|x| x.abs() > 0.45),
         "the sine went through while stopped"
@@ -1965,10 +1966,14 @@ fn a_plugin_that_is_late_now_and_then_is_heard_without_a_click() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let said = served.tell(&["plugins"]);
-    let heard = listener.during(Duration::from_millis(300));
+    // The furthest may have been said before anyone listened, and is said
+    // again only when it grows. A new node says what it is now.
+    served.tell(&["node", "after", "ctl.print"]);
+    served.tell(&["wire", "words.text", "->", "after.text"]);
+    let heard = listener.until("print after ", Duration::from_secs(10));
     served.stop();
     assert!(!said.contains("late=0"), "it was late: {said}");
-    let most = (heard.iter().filter(|l| l.contains("say")))
+    let most = (heard.iter().filter(|l| l.starts_with("print ")))
         .filter_map(|l| l.split('"').nth(1)?.parse::<f32>().ok())
         .fold(0.0, f32::max);
     // The sine itself goes 0.058 from one sample to the next. A cut goes up
@@ -2416,6 +2421,35 @@ fn a_preset_is_kept_in_its_turn_and_never_over_what_came_after_it() {
     listener.during(Duration::from_millis(2500));
     let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
     assert_eq!(state, "ojtest1 value=1 shape=0 played=0");
+}
+
+#[test]
+fn a_preset_picked_just_after_the_plugin_was_given_one_is_kept_too() {
+    let s = Scratch::new("preset-soon");
+    s.scan();
+    let patch = preset_patch(&s);
+    // The value is the picked preset's already, so all the plugin says of
+    // the pick is that its state changed.
+    let own = s.write("own.state", "ojtest1 value=0.25 shape=0 played=0");
+    let served = Serving::start(&s, &patch, &["--latency", "300"]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    let patience = Duration::from_secs(20);
+    served.tell(&["editor-open", "p"]);
+    listener.until("op set p.state blob:", patience);
+    served.tell(&["editor-close", "p"]);
+    listener.during(Duration::from_millis(2500));
+    // As an undo gives it back, with the next pick right behind it: the
+    // editor opens and picks 600 ms after the plugin took it.
+    let (ok, said) = s.oj(&["blob", "add", &patch, &own, "p.state"]);
+    assert!(ok, "{said}");
+    listener.until("reloaded", patience);
+    std::thread::sleep(Duration::from_millis(100));
+    served.wait_for("plugins", "running", patience);
+    served.tell(&["editor-open", "p"]);
+    listener.until("op set p.state blob:", patience);
+    let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
+    assert!(state.starts_with("ojtest1 value=0.25 shape=1 "), "{state}");
 }
 
 #[test]

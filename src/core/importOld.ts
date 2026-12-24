@@ -18,13 +18,12 @@
  * ports and ranges are the ones the engine will check the ops against.
  */
 
-import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
-import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceFamily';
 import { oldNodeType, type OldNodeType } from '../engine/oldNodeTypes';
 import { migrateLegacyInstrumentNode } from '../engine/nodeTypeMigrations';
 import type { Position } from '../engine/types';
 import { blobName, printBlobRef, quoteDevice, sha256Hex } from './coreLive';
 import { OLD_EFFECTS } from './oldEffects';
+import { playsOld } from './recorded';
 import { faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
@@ -255,9 +254,6 @@ const STRUCTURE_TYPES: ReadonlySet<string> = new Set([
     'output-panel', 'input-panel', 'canvas-input', 'canvas-output', 'instrument-visual', 'midi-visual', 'minilab3-visual', 'sampler-visual',
 ]);
 
-/** The families of `audio.voice`, by the number its `family` input takes (`kinds/audio.voice/README.md`). */
-const VOICE_FAMILIES: readonly VoiceFamily[] = ['keys', 'piano', 'epiano', 'organ', 'mallet', 'bell', 'pluck', 'bass', 'strings', 'brass', 'reed', 'flute', 'lead', 'pad', 'percussion', 'world'];
-
 /** Old filter types (`biquad_type` in the old engine) the core's filter has, by their number: the same numbers. */
 const FILTER_MODES = 4;
 const OLD_FILTER_NAMES = ['low-pass', 'high-pass', 'band-pass', 'notch', 'peaking', 'low shelf', 'high shelf', 'all-pass'];
@@ -294,10 +290,8 @@ function oldName(node: OldNode): string {
     return oldNodeType(node.type)?.name ?? node.type;
 }
 
-/** The name of an id a person reads: a kind's own word (`delay`), a family (`epiano`), never a random old id. */
-function idBase(kind: string, sets: ReadonlyMap<string, string>): string {
-    // Family 0 is the keys voice; `keys` is what a keyboard is called.
-    if (kind === 'audio.voice') return Number(sets.get('family') ?? 0) === 0 ? 'voice' : VOICE_FAMILIES[Number(sets.get('family'))] ?? 'voice';
+/** The name of an id a person reads: a kind's own word (`delay`), never a random old id. */
+function idBase(kind: string): string {
     const named: Record<string, string> = { 'keys.in': 'keys', 'midi.in': 'midi', 'audio.in': 'mic', 'audio.out': 'out', 'ctl.add': 'add', 'ctl.subtract': 'subtract', 'ctl.multiply': 'multiply' };
     if (named[kind]) return named[kind]!;
     if (kind.startsWith('clap.') || kind.startsWith('vst3.') || kind.startsWith('au.')) return 'plugin';
@@ -426,7 +420,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
             drop(node, planned.why);
             continue;
         }
-        const id = claim(idBase(planned.kind, planned.sets));
+        const id = claim(idBase(planned.kind));
         made.set(node.id, { id, kind: planned.kind, old: node, sets: planned.sets, at: { ...node.position }, ...(planned.family ? { family: planned.family } : {}) });
         report.carried.push({ old: node.id, type: node.type, id, kind: planned.kind });
         // The engine routes the patch's own speakers: one that goes into a group plays on the main output.
@@ -917,7 +911,7 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
             if (!kind) return { why: `the plugin ${label} is not among the plugins this computer's engine found (oj plugins scan)` };
             const state = node.data.hostedPluginState;
             if (Array.isArray(state) && state.length && state.every((b) => typeof b === 'number')) {
-                await keep(kind, 'state', `${idBase(kind, sets)}-state.bin`, Uint8Array.from(state as number[]));
+                await keep(kind, 'state', `${idBase(kind)}-state.bin`, Uint8Array.from(state as number[]));
             } else {
                 // No saved state: the parameters the old panel kept as `data[<param name>]`
                 // go to the inputs of the same name; the rest are said.
@@ -984,27 +978,14 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
         case 'strings':
         case 'winds': {
             const instrumentId = typeof data.instrumentId === 'string' ? data.instrumentId : undefined;
-            const preset = OLD_TYPES_AS_LIVE_KIND[type];
-            let familyIndex: number;
-            if (instrumentId) {
-                const entry = INSTRUMENT_DEFINITIONS.find((d) => d.id === instrumentId);
-                familyIndex = VOICE_FAMILIES.indexOf(resolveVoiceFamily(instrumentId, entry?.name, entry?.category));
-            } else {
-                familyIndex = preset?.sets?.family ?? 0;
-            }
+            const preset = OLD_TYPES_AS_LIVE_KIND[type]!;
+            const choice = instrumentId ? playsOld(instrumentId) : { kind: preset.kind, name: '', sets: {} };
             const offsets = isRecord(data.offsets) ? Object.values(data.offsets).map(num).filter((n): n is number => n !== undefined) : [];
-            const transpose = offsets[0] ?? preset?.sets?.transpose ?? 0;
+            const transpose = offsets[0] ?? preset.sets?.transpose ?? 0;
             if (new Set(offsets).size > 1) lost.push('a different pitch for each input row; the first row\'s is kept');
             if (Array.isArray(data.rows) && data.rows.length > 1) lost.push('the per-row key maps');
-            const family = VOICE_FAMILIES[familyIndex] ?? 'keys';
-            // The old engine plucked guitars and basses on its Karplus-Strong string.
-            if ((family === 'pluck' || family === 'bass') && known('audio.string')) {
-                set('audio.string', 'transpose', transpose);
-                    return plan('audio.string');
-            }
-            set('audio.voice', 'family', familyIndex);
-            set('audio.voice', 'transpose', transpose);
-            return plan('audio.voice');
+            for (const [port, value] of Object.entries({ ...choice.sets, transpose: transpose + (choice.sets.transpose ?? 0) })) set(choice.kind, port, value);
+            return plan(choice.kind);
         }
         case 'sampler':
         case 'sampler-visual': {

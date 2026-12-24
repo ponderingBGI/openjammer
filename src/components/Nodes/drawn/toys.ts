@@ -197,7 +197,7 @@ function card(kind: Kind | undefined): Toy {
     return { width: WIDTH, height: HEIGHT, shapes: () => shapes };
 }
 
-const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.looper': looper, 'note.steps': sequencer, 'ctl.morph': morph, 'audio.out': speaker };
+const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'instrument.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.looper': looper, 'note.steps': sequencer, 'ctl.morph': morph, 'audio.out': speaker };
 
 /** The picture of a kind; of something that is none, an empty card. */
 export const toyOf = (kind: Kind | undefined): Toy => (kind && (TOYS[kind.id] ?? drawn(kind))) || card(kind);

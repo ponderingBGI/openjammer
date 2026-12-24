@@ -461,7 +461,7 @@ fn main() -> ExitCode {
         ["blob", "add", patch, file, port] => {
             blob_add(Path::new(patch), Path::new(file), Some(port), &args)
         }
-        ["blob", "list", patch] => blob_list(Path::new(patch)),
+        ["blob", "list", patch] => blob_list(Path::new(patch), &args),
         ["blob", "check", patch] => blob_check(Path::new(patch), &args),
         ["blob", "gc", patch] => blob_gc(Path::new(patch)),
         ["workflow", "add", patch, file] => workflow_add(Path::new(patch), Path::new(file)),
@@ -1192,21 +1192,25 @@ fn freeze(path: &Path, args: &Args) -> Outcome {
     for (id, what) in said {
         println!("  {id}: {what}");
     }
-    // A frozen patch travels with the folders beside it, so the bytes it
-    // names that lie only in the shared folder are copied beside it too.
-    if let Some(shared) = oj::blobs::shared_dir() {
-        let brought = oj::blobs::bring(path, &patch, &shared);
+    // A frozen patch travels with the folders beside it, so the bytes it and
+    // its kinds name that lie elsewhere are copied beside it too. That goes
+    // for the sounds that ship with Openjammer as well: the frozen
+    // instrument stays as it is, and a later Openjammer may ship another
+    // sound in place of the one it names.
+    let named = oj::blobs::named_within(&patch, &oj::kinds_of(path, &args.kinds));
+    let mut store = oj::blobs::Store::beside(path);
+    for from in store.shared.iter().chain([&store.shipped]) {
+        let brought = oj::blobs::bring(path, &named, from);
         for line in brought.said {
             println!("{line}");
         }
-        // The shared copy is still there, so the patch plays here: but it
+        // The other copy is still there, so the patch plays here: but it
         // would not where it is taken.
         if !brought.failed.is_empty() {
             return Err(brought.failed);
         }
     }
-    let mut store = oj::blobs::Store::beside(path);
-    for line in oj::blobs::lacking(path, &patch, &mut store) {
+    for line in oj::blobs::lacking(path, &named, &mut store) {
         eprintln!("note: {line}");
     }
     Ok(())
@@ -1787,7 +1791,8 @@ fn merge(path: &Path, other: Option<&Path>, args: &Args) -> Outcome {
     if let (Some(other), false) = (other, oj::layout::is_layout(path)) {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         if let Ok(patch) = Patch::parse(&text) {
-            let brought = oj::blobs::bring(path, &patch, &oj::blobs::own_dir(other));
+            let named = oj::blobs::named(&patch);
+            let brought = oj::blobs::bring(path, &named, &oj::blobs::own_dir(other));
             for line in brought.said {
                 println!("{line}");
             }
@@ -2060,16 +2065,16 @@ fn blob_add(path: &Path, file: &Path, port: Option<&str>, args: &Args) -> Outcom
     }
 }
 
-/// List the blobs a patch names.
-fn blob_list(path: &Path) -> Outcome {
+/// List the blobs a patch and its instruments name.
+fn blob_list(path: &Path, args: &Args) -> Outcome {
     let patch = read_patch(path)?;
     let store = oj::blobs::Store::beside(path);
-    for (hash, named) in oj::blobs::named(&patch) {
+    let kinds = oj::kinds_of(path, &args.kinds);
+    for (hash, named) in oj::blobs::named_within(&patch, &kinds) {
         let place = match store.locate(&hash) {
-            Some((file, shared)) => {
+            Some((file, lies)) => {
                 let size = std::fs::metadata(&file).map_or(0, |m| m.len());
-                let at = if shared { "shared" } else { "here" };
-                format!("{size} bytes, {at}")
+                format!("{size} bytes, {}", lies.word())
             }
             None => "missing".to_string(),
         };
@@ -2085,13 +2090,18 @@ fn blob_check(path: &Path, args: &Args) -> Outcome {
     // dropped does not. What the file names is still kept.
     let text =
         std::fs::read_to_string(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
-    let playing = oj::read_patch(path, &text, &oj::kinds_of(path, &args.kinds))
-        .unwrap_or_else(|_| patch.clone());
+    let kinds = oj::kinds_of(path, &args.kinds);
+    let playing = oj::read_patch(path, &text, &kinds).unwrap_or_else(|_| patch.clone());
     let mut store = oj::blobs::Store::beside(path);
-    let named = oj::blobs::named(&playing);
-    let problems = oj::blobs::lacking(path, &playing, &mut store);
+    let named = oj::blobs::named_within(&playing, &kinds);
+    let problems = oj::blobs::lacking(path, &named, &mut store);
+    let mut shipped = 0;
     for (hash, about) in &named {
-        if let Some((file, true)) = store.locate(hash) {
+        let found = store.locate(hash);
+        if let Some((_, oj::blobs::Lies::Shipped)) = found {
+            shipped += 1;
+        }
+        if let Some((file, oj::blobs::Lies::Shared)) = found {
             println!(
                 "note: {} lies only in {}: `oj freeze` or a copy of the file puts it beside the patch before you give it away",
                 oj::blobs::describe(hash, Some(about)),
@@ -2112,7 +2122,11 @@ fn blob_check(path: &Path, args: &Args) -> Outcome {
     if !problems.is_empty() {
         return Err(problems);
     }
-    println!("{}: ok ({} blobs)", path.display(), named.len());
+    let with = match shipped {
+        0 => String::new(),
+        n => format!(", {n} shipped with Openjammer"),
+    };
+    println!("{}: ok ({} blobs{with})", path.display(), named.len());
     Ok(())
 }
 
