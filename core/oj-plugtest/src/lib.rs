@@ -676,7 +676,10 @@ impl Voice<'_> {
             (0xb0, 1) => self.wheel = f64::from(high) / 127.0,
             (0xe0, _) => {
                 let bend = f64::from(u16::from(high) << 7 | u16::from(low));
-                self.bend = ((bend - 8192.0) / 8192.0 * 2.0 / 12.0).exp2();
+                // Never shipped: std's maths will do in a test plugin.
+                #[allow(clippy::disallowed_methods)]
+                let turned = ((bend - 8192.0) / 8192.0 * 2.0 / 12.0).exp2();
+                self.bend = turned;
             }
             _ => {}
         }
