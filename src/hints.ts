@@ -68,7 +68,7 @@ export const HINTS = {
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
-    exportSong: { hint: 'Export' },
+    exportSong: { hint: 'Export', explain: 'Writes the song as one file. Hold or right-click it for another format, or a file for each track.' },
     master: { hint: 'Master', explain: 'One level for the whole song, and a ceiling it never gets past. Press again to go without.' },
     shareEffect: { hint: 'Reverb for all', explain: 'One effect that the chosen tracks share, or all of them. Choose its lane and drag the heads of the others for how much of each goes there.' },
     compare: { hint: 'Compare', explain: 'Hear the finished song in place of yours, as loud as yours. Press again for your own.', keys: 'C' },

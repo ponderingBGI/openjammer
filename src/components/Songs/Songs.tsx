@@ -18,6 +18,7 @@ import { useBindingSet } from '../../keymap/useKeymap';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { pressSpace } from '../../core/toggleTransport';
+import { useExportPress } from '../Export/useExportPress';
 import { askDesktopProjectOrSay } from '../Shell/newProjectDialog';
 import { useThrownProjects } from '../Shell/otherProjects';
 import { atDesk, drawDesk, flyInto, stepBackToDesk } from './deskFlight';
@@ -165,9 +166,10 @@ function Empty({ name, width, height, back }: { name: string; width: number; hei
 /** The song itself, as a file and as a project of its own. */
 function Out() {
     const sounds = useArrangementStore((state) => state.arrangement !== null);
+    const exporting = useExportPress();
     return (
         <span className="songs__out">
-            {sounds && <IconButton label="Export song" hint={HINTS.exportSong} icon={<IconDownload />} onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))} />}
+            {sounds && <IconButton label="Export song" hint={HINTS.exportSong} icon={<IconDownload />} {...exporting} />}
             <IconButton label="Save a copy" hint={HINTS.saveCopy} icon={<IconDuplicate />} onClick={() => void saveCopy()} />
         </span>
     );
