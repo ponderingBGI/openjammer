@@ -97,7 +97,9 @@ test('a guitar is strummed on its card with no keyboard, what is played is drawn
     await page.goto('/?core=web');
     await type(page, 'acoustic guitar');
     await page.keyboard.press('Enter');
-    const id = await page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes].find(([, { kind }]) => kind === 'instrument.acoustic-guitar')![0]);
+    const guitar = () => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes].find(([, { kind }]) => kind === 'instrument.acoustic-guitar')?.[0] ?? '');
+    await expect.poll(guitar).not.toBe('');
+    const id = await guitar();
     await expect(card(page, id)).toBeVisible();
     await loaded(page, id);
     await showArrangement(page);
