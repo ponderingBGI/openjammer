@@ -239,7 +239,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         }
         const control = { at: performance.now(), off: () => {} };
         moving.set(ref, control);
-        control.off = binding.hub.hear(ref, (said) => {
+        control.off = binding.hub.heed(ref, (said) => {
             const values = turned.get(id) ?? new Map<string, number>();
             const value = Number(said);
             const before = values.get(output) ?? start;

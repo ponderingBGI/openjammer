@@ -66,13 +66,13 @@ describe('CoreValueHub', () => {
         expect(hub.stats).toMatchObject({ lines: 51, flushes: 1, delivered: 1 });
     });
 
-    it('gives what a hand does line by line to who hears it, with no picture drawn', () => {
+    it('gives what a hand does line by line to who heeds it, with no picture drawn', () => {
         vi.useFakeTimers();
         const session = new FakeSession();
         const frame = frames();
         const hub = hubOf(session, frame.schedule);
         const seen: Array<string | undefined> = [];
-        const off = hub.hear('keys.f1', (value) => seen.push(value));
+        const off = hub.heed('keys.f1', (value) => seen.push(value));
         for (const value of ['0.1', '0.2', '0.3']) session.say('keys.f1', value);
         expect(seen).toEqual(['0.1', '0.2', '0.3']);
         frame.run();

@@ -16,7 +16,7 @@
  * its next block), and a face that showed it at once would otherwise never
  * hear it.
  *
- * What a hand does on a device is no picture: {@link CoreValueHub.hear} gives each
+ * What a hand does on a device is no picture: {@link CoreValueHub.heed} gives each
  * line as it comes, also while the page draws slowly or not at all, so that the
  * song has the whole of a movement.
  *
@@ -68,8 +68,8 @@ export const HAND_RESTS_MS = 300;
 
 export class CoreValueHub {
     private readonly listeners = new Map<string, Set<Listener>>();
-    /** Those of them that hear each line, by output. */
-    private readonly hearers = new Map<string, Set<Listener>>();
+    /** Those of them that heed each line, by output. */
+    private readonly heeders = new Map<string, Set<Listener>>();
     private readonly changed = new Set<string>();
     private readonly leaving = new Set<string>();
     private scheduled = false;
@@ -90,7 +90,7 @@ export class CoreValueHub {
         this.off = session.on('value', (ref) => {
             this.stats.lines++;
             if (!this.listeners.has(ref) || this.inHand.has(ref)) return;
-            this.tell(this.hearers, ref);
+            this.tell(this.heeders, ref);
             this.changed.add(ref);
             this.wake();
         });
@@ -109,7 +109,7 @@ export class CoreValueHub {
         clearTimeout(this.inHand.get(ref)?.rests);
         this.inHand.set(ref, { said: formatNumber(value), rests: this.rests(ref, going) });
         this.changed.delete(ref);
-        this.tell(this.hearers, ref);
+        this.tell(this.heeders, ref);
         this.tell(this.listeners, ref);
     }
 
@@ -138,12 +138,12 @@ export class CoreValueHub {
     }
 
     /** Hear each line of an output as it comes, whatever the page draws. */
-    hear(ref: string, listener: Listener): () => void {
+    heed(ref: string, listener: Listener): () => void {
         const off = this.subscribe(ref, NOTHING);
-        const set = this.hearers.get(ref) ?? new Set();
-        this.hearers.set(ref, set.add(listener));
+        const set = this.heeders.get(ref) ?? new Set();
+        this.heeders.set(ref, set.add(listener));
         return () => {
-            if (set.delete(listener) && !set.size && this.hearers.get(ref) === set) this.hearers.delete(ref);
+            if (set.delete(listener) && !set.size && this.heeders.get(ref) === set) this.heeders.delete(ref);
             off();
         };
     }
@@ -153,7 +153,7 @@ export class CoreValueHub {
         this.detached = true;
         this.off();
         this.listeners.clear();
-        this.hearers.clear();
+        this.heeders.clear();
         this.changed.clear();
         for (const timer of this.retries.values()) clearTimeout(timer);
         this.retries.clear();
@@ -187,7 +187,7 @@ export class CoreValueHub {
         this.inHand.delete(ref);
         // The engine's numbers are single precision.
         if (Math.fround(Number(this.get(ref))) === Math.fround(said)) return;
-        this.tell(this.hearers, ref);
+        this.tell(this.heeders, ref);
         this.changed.add(ref);
         this.wake();
     }

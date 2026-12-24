@@ -26,7 +26,7 @@ function engine(level: readonly string[] = ['wire m.k1 -> synth.level'], does = 
     };
     const model = () => ({ patch: session.patch, kinds: new Map() });
     const listening = new Map<string, (value: string) => void>();
-    const hub = { hear: (ref: string, listener: (value: string) => void) => (listening.set(ref, listener), () => listening.delete(ref)), turned: (ref: string, value: number) => listening.get(ref)?.(String(value)) };
+    const hub = { heed: (ref: string, listener: (value: string) => void) => (listening.set(ref, listener), () => listening.delete(ref)), turned: (ref: string, value: number) => listening.get(ref)?.(String(value)) };
     const written: string[] = [];
     const applyEdit = (lines: (model: unknown) => string[] | null) => (written.push(...lines(model()) ?? []), Promise.resolve({ ok: true }));
     const binding = { session, model, hub, applyEdit } as unknown as CoreGraphBinding;
