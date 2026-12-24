@@ -51,7 +51,7 @@ import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
 import { tauriBridge } from './desktopBridge';
-import { fetchPlugin, morePluginActions, offeredPlugins, useMorePlugins } from './morePlugins';
+import { fetchPlugin, knownFor, morePluginActions, offeredPlugins, useMorePlugins } from './morePlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
@@ -524,7 +524,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // One action per kind, offered on the canvas and found by name.
-        registered.push(registerAll(kindActions([...session.kinds.values()].filter(works), (kind, ctx) => void addAndChoose(kind, ctx), isOn)));
+        registered.push(registerAll(kindActions([...session.kinds.values()].filter(works), (kind, ctx) => void addAndChoose(kind, ctx), isOn, knownFor(useMorePlugins.getState().offered))));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
         if (app) registered.push(registerAll(morePluginActions(useMorePlugins.getState().offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx))));

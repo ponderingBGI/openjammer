@@ -120,10 +120,13 @@ function mk(
 
 // ── Low-level probes ─────────────────────────────────────────────────────────
 
+/** rustup's `cargo` fetches the whole toolchain before it says its version: looking installs nothing. */
+const LOOK_ONLY = { ...process.env, RUSTUP_AUTO_INSTALL: '0' };
+
 /** First line of `<cmd> --version`, or null when the command is absent/fails. */
 async function version(cmd: string, args: string[] = ['--version']): Promise<string | null> {
   try {
-    const out = await $`${cmd} ${args}`.quiet().nothrow();
+    const out = await $`${cmd} ${args}`.env(LOOK_ONLY).quiet().nothrow();
     if (out.exitCode !== 0) return null;
     return (out.text().trim().split('\n')[0] ?? '').trim();
   } catch {
@@ -154,7 +157,8 @@ async function pkgConfigExists(pc: string): Promise<boolean | null> {
 // ── Detectors ────────────────────────────────────────────────────────────────
 
 async function detectRust(): Promise<DetectResult> {
-  const v = await version('cargo');
+  // With rustup alone the first build fetches the toolchain this repository names.
+  const v = (await version('cargo')) ?? (await version('rustup'));
   return mk('rust', 'Rust toolchain (cargo/rustc)', 1, v !== null, v ?? 'not found', RUSTUP_HINT);
 }
 
@@ -239,7 +243,7 @@ async function detectLinuxLibs(): Promise<DetectResult> {
 
 async function detectWasmTarget(): Promise<DetectResult> {
   try {
-    const out = await $`rustup target list --installed`.quiet().nothrow();
+    const out = await $`rustup target list --installed`.env(LOOK_ONLY).quiet().nothrow();
     if (out.exitCode !== 0) {
       return mk('wasm-target', 'wasm32-unknown-unknown target', 2, null, 'rustup absent', 'rustup target add wasm32-unknown-unknown');
     }

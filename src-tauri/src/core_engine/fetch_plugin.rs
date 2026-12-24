@@ -51,6 +51,9 @@ struct Listed {
     by: String,
     /// What it is, in words a person looks for.
     words: Vec<String>,
+    /// What comes with it under another name, each with its maker.
+    #[serde(default)]
+    gives: Vec<(String, String)>,
     /// By `<system>-<processor>`, in Rust's words.
     get: BTreeMap<String, Archive>,
 }
@@ -62,6 +65,7 @@ pub struct Offered {
     pub name: String,
     pub by: String,
     pub words: Vec<String>,
+    pub gives: Vec<(String, String)>,
 }
 
 fn list() -> &'static [Listed] {
@@ -89,6 +93,7 @@ pub fn offered() -> Vec<Offered> {
             name: one.name.clone(),
             by: one.by.clone(),
             words: one.words.clone(),
+            gives: one.gives.clone(),
         })
         .collect()
 }
@@ -359,6 +364,10 @@ mod tests {
     #[test]
     fn every_plugin_of_the_list_can_be_fetched_as_it_says() {
         assert!(list().len() > 100, "{}", list().len());
+        assert!(
+            list().iter().any(|one| one.gives.len() > 3),
+            "a pack says what is in it"
+        );
         let mut ids = std::collections::BTreeSet::new();
         for one in list() {
             assert!(ids.insert(&one.id), "{} is there twice", one.id);
@@ -502,6 +511,7 @@ mod tests {
                 name: "Synth".into(),
                 by: "A".into(),
                 words: vec![],
+                gives: vec![],
                 get: BTreeMap::from([(here(), Archive { url, sha256, size })]),
             };
             let (program, log) = stand_in(&format!("fetch-{name}"));

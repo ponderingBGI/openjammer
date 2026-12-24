@@ -20,7 +20,7 @@ import { tauriBridge, type DesktopBridge } from './desktopBridge';
 import { installed } from './dropPlugin';
 import { GOOD_FOR } from './goodPlugins';
 import { placePlugins } from './placeNodes';
-import type { Kind } from './protocol';
+import type { Kind, KindPlugin } from './protocol';
 
 /** A plugin the app can fetch. */
 export interface Offered {
@@ -30,24 +30,47 @@ export interface Offered {
     by: string;
     /** What it is, in words a person looks for. */
     words: string[];
+    /** What comes with it, or is what it is, under another name: each with who it says made it. An older app says nothing. */
+    gives?: ReadonlyArray<readonly [name: string, by: string]>;
 }
 
 /** The plugins the app can fetch for this computer. An app from before there were any has none. */
 export const offeredPlugins = (bridge: DesktopBridge): Promise<Offered[]> => bridge.invoke<Offered[]>('core_plugin_list').catch(() => []);
 
-const same = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+const same = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 /** What a plugin is made with, and no word for what it does: a clap is a sound. */
 const HOW = new Set(['au', 'aax', 'clap', 'dsp', 'juce', 'rust', 'vst', 'vst3']);
 
+/** The words a person has for it: what it says it is, and what it is known to be good for. */
+const meant = ({ name, words }: Offered): string[] => [...words.filter((word) => !HOW.has(word)), ...Object.keys(GOOD_FOR.get(name) ?? {})];
+
+/** Which one of those offered a plugin came as: by a name and a maker it gives, else by its own name. */
+function comesAs(offered: readonly Offered[]): (plugin: Pick<KindPlugin, 'name' | 'vendor'>) => Offered | undefined {
+    const given = (name: string, by: string) => `${same(name)} ${same(by)}`;
+    const gives = new Map(offered.flatMap((one) => (one.gives ?? []).map(([name, by]) => [given(name, by), one] as const)));
+    const named = new Map(offered.map((one) => [same(one.name), one]));
+    return ({ name, vendor }) => gives.get(given(name, vendor)) ?? named.get(same(name));
+}
+
+/** What finds a plugin that is here: the words that found it before it was. */
+export function knownFor(offered: readonly Offered[]): (kind: Kind) => Pick<Action, 'keywords' | 'goodFor'> | undefined {
+    const from = comesAs(offered);
+    return ({ plugin }) => {
+        const one = plugin && from(plugin);
+        return one && { keywords: meant(one), goodFor: GOOD_FOR.get(one.name) };
+    };
+}
+
 /** One action per plugin that is not here, found by its name, its maker and what it is. */
 export function morePluginActions(offered: readonly Offered[], kinds: Iterable<Kind>, fetch: (plugin: Offered, ctx?: ActionCtx) => void): Action[] {
-    const here = new Set([...kinds].flatMap(({ plugin }) => (plugin ? same(plugin.name) : [])));
-    return offered.filter(({ name }) => !here.has(same(name))).map((plugin) => ({
+    const from = comesAs(offered);
+    const here = new Set([...kinds].map(({ plugin }) => (plugin && plugin.installed !== false ? from(plugin) : undefined)));
+    return offered.filter((one) => !here.has(one)).map((plugin) => ({
         id: `plugin.fetch.${plugin.id}`,
         title: `Add ${plugin.name}`,
         group: plugin.by,
-        keywords: [...new Set([plugin.by, ...plugin.words.filter((word) => !HOW.has(word)), ...Object.keys(GOOD_FOR.get(plugin.name) ?? {})])],
+        keywords: [...new Set([plugin.by, ...meant(plugin)])],
         goodFor: GOOD_FOR.get(plugin.name),
         targets: ['global', 'canvasPoint', 'selection'],
         surfaces: ['palette'],
@@ -60,12 +83,12 @@ export function morePluginActions(offered: readonly Offered[], kinds: Iterable<K
 export const useMorePlugins = create<{ offered: readonly Offered[] }>(() => ({ offered: [] }));
 
 /**
- * The plugin that can be fetched for a kind that is not here: by the name the
- * patch keeps of it, else by how a CLAP's id ends (`clap.org.surge-synth-team.surge-xt`).
+ * The plugin that can be fetched for a kind that is not here: by the name and
+ * maker the patch keeps of it, else by how a CLAP's id ends (`clap.org.surge-synth-team.surge-xt`).
  */
 export function offeredFor(offered: readonly Offered[], id: string, kind?: Kind): Offered | undefined {
-    const names = [kind?.plugin?.name ?? '', id.startsWith('clap.') ? id.slice(id.lastIndexOf('.') + 1) : ''].map(same).filter(Boolean);
-    return offered.find(({ name }) => names.includes(same(name)));
+    const from = comesAs(offered);
+    return (kind?.plugin && from(kind.plugin)) ?? (id.startsWith('clap.') ? from({ name: id.slice(id.lastIndexOf('.') + 1), vendor: '' }) : undefined);
 }
 
 /** The room a card is given before it is known how large it is. */

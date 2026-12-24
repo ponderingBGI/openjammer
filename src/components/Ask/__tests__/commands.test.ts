@@ -17,7 +17,7 @@ import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
-const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
+const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; goodFor?: Record<string, number>; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
 const fitting = (words: string) => fittingCommands(words, buildPaletteCtx()).map(({ action, named }) => [action.title, named]);
 
 beforeEach(() => {
@@ -92,6 +92,13 @@ describe('the commands that fit', () => {
         expect(fitting('tape toy')).toEqual([['Add Tape Toy', true]]);
         expect(fitting('eq')).toEqual([['Add Echo Box', false]]);
         expect(fitting('ta')).toEqual([]);
+    });
+
+    it('begin with the best of the plugins that are here too, and what the app has by that name before them', () => {
+        add('tape', 'Add Tape');
+        add('toy', 'Add Toy', { keywords: ['tape'], plays: true });
+        add('reel', 'Add Old Reel', { keywords: ['tape'], goodFor: { tape: 10 } });
+        expect(fitting('tape').map(([title]) => title)).toEqual(['Add Tape', 'Add Old Reel', 'Add Toy']);
     });
 
     it('are the other projects and the examples too, by name', () => {
