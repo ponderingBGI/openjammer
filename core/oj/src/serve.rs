@@ -2087,9 +2087,16 @@ fn serve_one(
     service.stage.player.sandbox.timeline.record(false, None);
     service.collect_takes();
     // A recorder recording a pass's sound hears the pass end in one more
-    // block, and its take is made with the others below.
+    // block, and its take ends a little later. It is made with the others
+    // below.
     if service.stage.player.sandbox.recorders.recording() > 0 {
-        service.stage.block(crate::BLOCK);
+        let most = crate::stage::MOST_TRIP * f64::from(service.stage.rate);
+        for _ in 0..=most as usize / crate::BLOCK + 1 {
+            service.stage.block(crate::BLOCK);
+            if !service.stage.player.sandbox.recorders.waits() {
+                break;
+            }
+        }
     }
     if let Err(problem) = service.journal.sync() {
         service.tell_all(&format!("problem {problem}"));
@@ -3871,6 +3878,8 @@ impl Service {
     /// Find the kinds again, and take them as the ones the patch is checked
     /// with, without building the patch on them yet.
     fn find_kinds(&mut self) {
+        // Every kind's files are read, those of all plugins too.
+        self.stage.leave();
         self.kinds_answer.forget();
         self.kinds_read = Some(Instant::now());
         self.library = Library::discover(&kinds::roots(Some(&self.path), &self.extra));
@@ -4567,6 +4576,7 @@ impl Service {
                 self.tell_all(&line);
             }
             self.stage.leave();
+            first::now_at("");
         }
     }
 
@@ -5841,6 +5851,13 @@ impl Service {
     }
 
     fn hear(&mut self, said: Said) {
+        match &said {
+            Said::File => first::now_at("the patch file, which changed"),
+            Said::Kinds(..) | Said::Found(..) => first::now_at("kinds that changed"),
+            Said::Scanned(..) => first::now_at("plugins that were found"),
+            Said::Go(..) => first::now_at("the next song"),
+            _ => {}
+        }
         match said {
             Said::Joined(client, out, word, page) if self.clients.len() < CLIENTS => {
                 self.clients.insert(
@@ -7264,7 +7281,9 @@ impl Service {
         }
         self.fill_started(before);
         self.hear_card();
-        // Only now is the old card done with: its capture is written.
+        // Only now is the old card done with: its capture is written. The new
+        // one plays meanwhile.
+        self.stage.leave();
         let let_go = halted.and_then(|()| old.sink.stop());
         self.say_capture(let_go);
         self.tell_all("audio changed");
@@ -7548,6 +7567,9 @@ impl Service {
             return;
         };
         let words: Vec<&str> = line.split_whitespace().collect();
+        if found.greeted {
+            first::now_at(&words[..words.len().min(2)].join(" "));
+        }
         if !found.greeted {
             let greeting = matches!(words.as_slice(), ["hello", "oj", version, rest @ ..]
                 if version.parse() == Ok(VERSION) && rest.join(" ") == found.word);
@@ -7581,6 +7603,10 @@ impl Service {
             )
         );
         let latched = edit.then(|| self.stage.player.sandbox.latched.clone());
+        if edit {
+            // It may read and write files first: the patch plays on.
+            self.stage.leave();
+        }
         let answer: Result<Vec<String>, Vec<String>> = match words.as_slice() {
             [] => return,
             ["bye"] => return self.drop_client(client),
