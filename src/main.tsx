@@ -27,7 +27,7 @@ installConsoleCapture()
 installGlobalErrorHandlers()
 
 // Apply the chosen theme, or the computer's, before React's first paint. `index.html` has a
-// static boot shell so the native webview never opens as a blank white rectangle;
+// static start screen, the empty canvas with the app's name where the bar has it;
 // this keeps the first React frame on the same paper/ink tokens instead of
 // flashing un-themed CSS custom properties.
 const initialTheme = getThemeById(getSavedThemeId())
@@ -83,6 +83,7 @@ if (isDesktopCore(window.location)) {
       provideCoreParts(core.CORE_PARTS)
       const bridge = core.tauriBridge()
       if (!bridge) throw new Error('desktop=1 is the desktop app’s page: this is not the desktop app')
+      core.keepWindowPaper(bridge)
       // Mounting does not wait for the engine; a failure to follow it is said.
       core.followDesktopEngine(bridge, { open: (target) => core.openCoreMode(target).binding }).catch(coreUnreachable)
       // A generator is allowed in the system's own dialog, through the app.

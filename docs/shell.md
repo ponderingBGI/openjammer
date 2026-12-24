@@ -16,6 +16,13 @@ way. The rules, in the order they win:
 
 ---
 
+## Opening
+
+Until the app has come, the page is its empty canvas in the theme's colour, with the name where the
+top bar has it (`index.html`): nothing flashes and nothing jumps. The desktop window opens in the
+same colour (`src-tauri/src/paper.rs`). The first cards show where they stay (`surfaceMemory.ts`),
+and the "+" of an empty canvas waits until the project has been read.
+
 ## The first patch
 
 `core/examples/start.oj`, opened by the page (`FIRST_EXAMPLE` in `src/core/web/webCore.ts`) and
