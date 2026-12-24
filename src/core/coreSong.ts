@@ -202,6 +202,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
                 ['mute', clip.mute ? '1' : null],
                 ['name', clip.name ? quoteText(clip.name) : null],
                 ['layer', clip.layerIndex ? formatNumber(clip.layerIndex) : null],
+                ['through', clip.through?.length ? quoteText(clip.through.join(' ')) : null],
                 ...clipShape(clip),
             ]));
         });
@@ -374,6 +375,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         if (name) clip.name = name;
         const layer = num(n, 'layer', 0);
         if (layer > 0) clip.layerIndex = layer;
+        const through = text(n, 'through').split(/\s+/).filter(Boolean);
+        if (through.length) clip.through = through;
         const gain = num(n, 'gain', 1);
         if (gain !== 1) clip.gain = gain;
         const fadeIn = fadeOf(n, 'fade_in');

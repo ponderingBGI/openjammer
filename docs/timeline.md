@@ -347,6 +347,13 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   the effects it had; one that leaves it goes where the group goes, without them.
 - **An effect on a lane**: with the head of a lane chosen, what is added from the field (`Ctrl+K`, or up
   in the ring) goes on that track, behind what is on it already. On a group it is for all in it.
+- **An effect on clips**: with clips chosen, what is added goes on them alone (`src/core/clipEffects.ts`),
+  one for each track they are on. Its card stands on the track like any other and is off; the clips
+  name it (`through`), and the engine has it on while one of them is heard
+  ([An effect on a clip](../core/docs/timeline.md#an-effect-on-a-clip)). Its name is in the corner of
+  each such clip (`ClipEffects.tsx`): a press shows the card, the cross or Delete takes it off, and off
+  the last clip the card goes too. The button on the card puts all of the track through it. A copy, and
+  each part of a clip that is cut, keeps it. What is added behind such a card is for the same clips.
 
 ## The master
 

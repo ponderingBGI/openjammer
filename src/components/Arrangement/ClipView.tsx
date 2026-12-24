@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import type { ArrangementClip, Source } from '../../song/types';
 import { useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneViewStore';
 import { clipBarSpan, clipGeometry, CLIP_NAME_HEIGHT, LANE_EDGE, NAMED_LANE, partInSight, shareBox, type Part, type Share } from './geometry';
+import { ClipEffects } from './ClipEffects';
 import { ClipPicture } from './ClipPicture';
 import { useClipGesture } from './useClipGesture';
 import { clipEdgeZone } from './pointerGestureLifetime';
@@ -17,6 +18,9 @@ import { HINTS } from '../../hints';
 
 /** The roll at the end of a clip shows only where there is room to pull it out. */
 const ROLL_ROOM_PX = 20;
+/** The least a clip is for the names of its effects, and what they leave of it to the badge of its takes. */
+const EFFECTS_ROOM_PX = 56;
+const TAKE_PX = 52;
 /** The least a clip is for a line across it that says how loud it is. */
 const LEVEL_ROOM = { width: 40, height: 24 };
 
@@ -130,6 +134,7 @@ export function ClipView({
                 onClick={(event) => { useTrackLaneViewStore.getState().showTakes(trackId, !takesOpen); if (event.detail > 0) event.currentTarget.blur(); }}
             >{take.at}/{take.of}</button>
         </Hint>}
+        {clip.through && !beside && gesture.dragging !== 'move' && geometry.width >= EFFECTS_ROOM_PX && <ClipEffects clip={clip} left={geometry.left} bottom={top + height} width={geometry.width - (take ? TAKE_PX : 0)} />}
         {rolls && <ClipRoll clip={clip} left={geometry.left + geometry.width} y={top} height={height} until={until} pxPerTick={pxPerTick} selected={selected} name={name ?? trackName} onPull={setPulling} />}
         </>
     );

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useGraphStore } from '../../store/graphStore';
-import { chosenInSong, choseInSongLast } from '../chosen';
+import { chosenInSong, choseInSongLast, clipsChosenLast, laneChosenLast } from '../chosen';
 
 const start = useEditingContextStore.getState();
 const choose = (selection: Partial<(typeof start)['viewports']['arrangement']['selection']>) => {
@@ -36,6 +36,22 @@ describe('what is chosen on the timeline', () => {
         expect(choseInSongLast()).toBe(true);
         choose({ clipIds: [] });
         expect(choseInSongLast()).toBe(false);
+        useGraphStore.setState({ selectedNodeIds: new Set() });
+    });
+
+    it('is where a new effect goes: the clips, until a head, a card or the inside of one is', () => {
+        const clipIds = ['a', 'b'];
+        choose({ clipIds });
+        expect(clipsChosenLast()).toEqual(clipIds);
+        useTrackLaneViewStore.setState({ inside: { trackId: 't', clipId: 'a' } });
+        expect(clipsChosenLast()).toEqual([]);
+        useTrackLaneViewStore.setState({ inside: null });
+        choose({ clipIds, trackIds: ['t'] });
+        expect([clipsChosenLast(), laneChosenLast()]).toEqual([[], 't']);
+        choose({ clipIds: ['b'], trackIds: ['t'] });
+        expect([clipsChosenLast(), laneChosenLast()]).toEqual([['b'], undefined]);
+        useGraphStore.setState({ selectedNodeIds: new Set(['synth']) });
+        expect(clipsChosenLast()).toEqual([]);
         useGraphStore.setState({ selectedNodeIds: new Set() });
     });
 });

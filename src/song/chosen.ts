@@ -19,15 +19,18 @@ export function chosenInSong(): ChosenInSong | undefined {
 let onTimeline = false;
 /** The same for the head of a lane. */
 let onLane = false;
+/** The same for whole clips. */
+let onClips = false;
 useEditingContextStore.subscribe((now, was) => {
     const { clipIds, noteIds } = now.viewports.arrangement.selection;
     const before = was.viewports.arrangement.selection;
     const { trackIds } = now.viewports.arrangement.selection;
-    if (trackIds !== before.trackIds && trackIds.length) onLane = true;
+    if (trackIds !== before.trackIds && trackIds.length) [onLane, onClips] = [true, false];
+    if (clipIds !== before.clipIds && clipIds.length) [onLane, onClips] = [false, true];
     if ((clipIds !== before.clipIds && clipIds.length) || (noteIds !== before.noteIds && noteIds.length)) onTimeline = true;
 });
 useGraphStore.subscribe((now, was) => {
-    if (now.selectedNodeIds !== was.selectedNodeIds && now.selectedNodeIds.size) onTimeline = onLane = false;
+    if (now.selectedNodeIds !== was.selectedNodeIds && now.selectedNodeIds.size) onTimeline = onLane = onClips = false;
 });
 export const choseInSongLast = (): boolean => onTimeline && chosenInSong() !== undefined;
 
@@ -35,4 +38,10 @@ export const choseInSongLast = (): boolean => onTimeline && chosenInSong() !== u
 export function laneChosenLast(): string | undefined {
     const { trackIds } = useEditingContextStore.getState().viewports.arrangement.selection;
     return onLane && trackIds.length === 1 ? trackIds[0] : undefined;
+}
+
+/** The clips that were chosen, and neither a head nor a card since: what is added goes on them. None while one is inside of one. */
+export function clipsChosenLast(): readonly string[] {
+    const { clipIds, noteIds } = useEditingContextStore.getState().viewports.arrangement.selection;
+    return onClips && !noteIds.length && !useTrackLaneViewStore.getState().inside ? clipIds : [];
 }

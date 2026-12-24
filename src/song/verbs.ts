@@ -51,6 +51,7 @@ export type Verb =
     | { kind: 'slipClip'; clipId: string; sourceStart: number }
     | { kind: 'splitClip'; clipId: string; atTick: number; left: ArrangementClip; right: ArrangementClip }
     | { kind: 'setClipGain'; clipId: string; gain?: number }
+    | { kind: 'setClipThrough'; clipId: string; through?: string[] }
     | { kind: 'setClipEnvelope'; clipId: string; envelope?: ClipEnvelopePoint[] }
     | { kind: 'setClipFade'; clipId: string; edge: 'in' | 'out'; fade?: ClipFade }
     | { kind: 'setClipFades'; clipId: string; fadeIn?: ClipFade; fadeOut?: ClipFade }
@@ -392,6 +393,10 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             const { clip } = locateClip(arr, verb.clipId);
             if (verb.gain !== undefined && verb.gain < 0) fail('gain cannot be negative');
             return { next: updateClip(arr, verb.clipId, (item) => withOptional(item, 'gain', verb.gain, (value) => value !== 1)), inverse: { kind: 'setClipGain', clipId: verb.clipId, gain: clip.gain } };
+        }
+        case 'setClipThrough': {
+            const { clip } = locateClip(arr, verb.clipId);
+            return { next: updateClip(arr, verb.clipId, (item) => withOptional(item, 'through', verb.through?.length ? verb.through : undefined)), inverse: { kind: 'setClipThrough', clipId: verb.clipId, through: clip.through } };
         }
         case 'setClipEnvelope': {
             const { clip } = locateClip(arr, verb.clipId);

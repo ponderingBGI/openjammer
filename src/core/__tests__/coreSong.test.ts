@@ -79,6 +79,18 @@ describe('the song on the core', () => {
         expect(sameSong(songFromArrangement(back), song)).toBe(true);
     });
 
+    it('writes the effects a clip alone goes through, and reads them back', () => {
+        const [first, ...tracks] = SONG.tracks;
+        const [clip, ...clips] = first!.clips;
+        const through = { ...SONG, tracks: [{ ...first!, clips: [{ ...clip!, through: ['verb', 'echo'] }, ...clips] }, ...tracks] };
+        const song = songFromArrangement(through);
+        const line = songOps(songFromArrangement(SONG), song);
+        expect(line).toEqual([expect.stringMatching(/^set \S+\.through "verb echo"$/)]);
+        const back = arrangementFromSong(song, { patch: PATCH });
+        expect(back.tracks[0]!.clips[0]!.through).toEqual(['verb', 'echo']);
+        expect(songOps(song, songFromArrangement(back))).toEqual([]);
+    });
+
     it('writes a track\'s gain and pan into the song, linear, and reads the same dB back', () => {
         const mixed: Arrangement = { ...SONG, tracks: [{ ...SONG.tracks[0]!, gainDb: -6, pan: -0.25 }, { ...SONG.tracks[1]!, gainDb: 12, pan: 1 }] };
         const song = songFromArrangement(mixed);

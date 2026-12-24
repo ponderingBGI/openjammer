@@ -70,7 +70,8 @@ import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
 import { faderLines } from './faderLast';
 import { songId } from './coreSongNotes';
-import { laneChosenLast } from '../song/chosen';
+import { clipsChosenLast, laneChosenLast } from '../song/chosen';
+import { effectOnClips, namesTaken, sameClipsAs, type OnClips } from './clipEffects';
 import { closedLines, effectOf } from './passes';
 import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
 import { corePortName } from './nodeKeys';
@@ -630,18 +631,26 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         // An effect goes on the track whose head was chosen last, a group too, which has no card to point at.
         const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : laneChosenLast();
         const beside = lane !== undefined ? songId(lane) : pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
-        const id = await addPlanned((model, claimed) => playsAtOnce(model, claimed, kind, sets, beside), holder, `Add ${kind}`, ctx?.point);
+        const id = await addPlanned((model, claimed) => {
+            // One that goes on clips, or behind an effect of clips alone, is on for those only.
+            const song = useArrangementStore.getState().arrangement;
+            const mine = !ctx?.node && !holder ? clipsChosenLast() : [];
+            const clips = holder || !session.kinds.get(kind)?.switched ? [] : mine.length ? mine : sameClipsAs(model, song, beside);
+            const onClips = song && clips.length ? effectOnClips(model, claimed, kind, sets, song, clips, mine.length ? undefined : beside) : null;
+            return onClips ?? playsAtOnce(model, namesTaken(song, claimed), kind, sets, beside);
+        }, holder, `Add ${kind}`, ctx?.point);
         if (id) bring(kind);
         return id;
     };
     /** Add what these lines add, first of all a node, where there is room for it, as one step; the node, or null when there are none. */
-    const addPlanned = async (linesFor: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null, holder: string | null, label: string, at?: Position): Promise<string | null> => {
+    const addPlanned = async (linesFor: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | OnClips | null, holder: string | null, label: string, at?: Position): Promise<string | null> => {
         let planned: PlannedEdit | undefined;
         const answer = await binding.applyEdit((model, claimed) => {
-            const lines = linesFor(model, claimed);
+            const asked = linesFor(model, claimed);
+            const { lines, song } = asked && 'song' in asked ? asked : { lines: asked, song: [] };
             const plan = lines && planEdit(model, claimed, lines.join('\n'), placesOnCanvas(at, holder));
             planned = plan && !('refused' in plan) ? plan : undefined;
-            return planned?.lines ?? null;
+            return planned ? [...planned.lines, ...song] : null;
         }, label, { holder });
         if (!planned || !answer.ok) return null;
         if (planned.room && viewed() === holder) stepBackFor(planned.room);

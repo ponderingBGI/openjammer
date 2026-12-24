@@ -80,6 +80,8 @@ export interface ArrangementClip {
     envelope?: ClipEnvelopePoint[];
     fadeIn?: ClipFade;
     fadeOut?: ClipFade;
+    /** Effects of the patch it alone goes through, by their nodes (`through.ts`). */
+    through?: string[];
     name?: string;
 }
 
