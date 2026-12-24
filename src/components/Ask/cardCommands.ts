@@ -10,7 +10,7 @@ import { wordsForKind } from '../../core/kindWords';
 import { goesOnAWire } from '../../core/kindActions';
 import { isInstrument } from '../../core/keyboardInHand';
 import { playInstrument } from '../../core/names';
-import { CORE_KIND_KEY } from '../../core/nodeKeys';
+import { AUDIO_IN_KIND, CORE_KIND_KEY } from '../../core/nodeKeys';
 import { recordedOf } from '../../core/recorded';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
@@ -38,8 +38,8 @@ const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute'
     Duplicate: { said: 'duplicate|copy|double', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.duplicate(); } },
     Rename: { said: 'rename|name', run: ({ id }) => nameCard(id) },
     Open: { said: 'open|show|go to|look at|find|zoom to|zoom in on', run: (node) => { graph().selectNodes([node.id]); if (!goInside(node)) comeClose(node.id); } },
-    // Chosen, it has the keyboard: what is played now is what is recorded.
-    Record: { said: 'record', run: ({ id }) => { graph().selectNodes([id]); recordNow(id); }, can: (node) => !useArrangementStore.getState().isRecording && isInstrument(useCoreRuntime.getState().binding?.session.kinds.get(kindOf(node))) },
+    // Chosen, it has the keyboard: what is played now is what is recorded. A microphone is sung into.
+    Record: { said: 'record', run: ({ id }) => { graph().selectNodes([id]); recordNow(id); }, can: (node) => !useArrangementStore.getState().isRecording && (kindOf(node) === AUDIO_IN_KIND || isInstrument(useCoreRuntime.getState().binding?.session.kinds.get(kindOf(node)))) },
     Mute: { said: 'mute', run: (node) => graph().updateNodeData(node.id, MUTES[kindOf(node)]!.to(true)), can: (node) => MUTES[kindOf(node)]?.is(node.data as Record<string, unknown>) === false },
     Unmute: { said: 'unmute', run: (node) => graph().updateNodeData(node.id, MUTES[kindOf(node)]!.to(false)), can: (node) => MUTES[kindOf(node)]?.is(node.data as Record<string, unknown>) === true },
 };

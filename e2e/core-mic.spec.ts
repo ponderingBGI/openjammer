@@ -114,7 +114,13 @@ test('record on a looper opens its microphone, and the loop is heard without the
     const state = (is: string) => expect(page.locator('[data-looper-state]')).toHaveAttribute('data-looper-state', is, { timeout: 15_000 });
     await state('2');
     let sung = 0;
-    await expect.poll(async () => { sung = Math.max(sung, await loudness(page)); return page.locator('[data-looper-state]').getAttribute('data-looper-state'); }, { timeout: 15_000 }).not.toBe('2');
+    await expect.poll(async () => {
+        const heard = await loudness(page);
+        const is = await page.locator('[data-looper-state]').getAttribute('data-looper-state');
+        // Measured over the end of the take, it is the loop that is heard.
+        if (is === '2') sung = Math.max(sung, heard);
+        return is;
+    }, { timeout: 15_000 }).not.toBe('2');
     expect(sung).toBeLessThan(0.001);
     await expect.poll(() => loudness(page), { timeout: 12_000 }).toBeGreaterThan(0.005);
 });
@@ -157,4 +163,20 @@ test('a guitar is added by name, and hearing yourself leads it to the speaker be
     await page.keyboard.press('Control+k');
     await page.keyboard.type('hear yourself');
     await expect(page.getByRole('option', { name: 'Hear yourself' })).toHaveCount(0);
+});
+
+test('a voice is recorded into its track from bar 1, with a count-in', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('openjammer-input', 'off'));
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    // It is heard through nothing but what is recorded of it, so Record opens it: no string to pluck.
+    expect(await edit(page, ['node mic audio.in', 'track voice -> mic', 'tempo 240', 'record voice 1'])).toMatchObject({ ok: true });
+    const ink = page.getByTestId('ink');
+    await expect(ink).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(2500);
+    expect(await edit(page, ['stop'])).toMatchObject({ ok: true });
+    // Nobody pressed anything to keep it.
+    const clip = page.locator('.arrangement-clip[data-clip-id]');
+    await expect(clip).toHaveCount(1, { timeout: 10_000 });
+    await expect(ink).toHaveCount(0);
 });
