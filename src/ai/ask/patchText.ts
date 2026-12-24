@@ -18,7 +18,7 @@ import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize,
 import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { restSockets, sidePort } from '../../core/restSockets';
-import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
+import { BELOW, cardsBehind, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
@@ -417,7 +417,13 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
                 (placed.has(id) ? placed : pushed).set(id, box);
             }
         }
-        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view, heard.length ? { after: before } : { before: next }, place.cables);
+        // How many cards the cables of the group would pass behind, from a place.
+        const behind = ({ x, y }: Position) => {
+            const put = (id: string) => ({ ...spots.get(id)!, x: x + spots.get(id)!.x, y: y + spots.get(id)!.y });
+            const past = (...ends: CardBox[]) => [...boxes.values()].filter((box) => !ends.includes(box));
+            return heard.reduce((sum, { to, box }) => sum + cardsBehind(box, put(to), past(box)), 0) + fed.reduce((sum, { from, box }) => sum + cardsBehind(put(from), box, past(box)), 0);
+        };
+        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view, heard.length ? { after: before } : { before: next }, place.cables, behind);
         for (const [id, spot] of spots) {
             const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
             boxes.set(id, box);
