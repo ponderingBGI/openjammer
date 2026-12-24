@@ -48,11 +48,18 @@ const did: Record<Step, () => boolean> = {
 const isFirstCanvas = () => [...useGraphStore.getState().nodes.keys()].sort().join() === FIRST_CANVAS.join()
     && !useArrangementStore.getState().arrangement?.tracks.some((track) => track.clips.length > 0);
 
+/** What they do now needs no showing. Asked at each thing they do: a card can be gone into and left again before they rest. */
+export function noteDone(): void {
+    const seen = kept();
+    const done = seen ? STEPS.filter((step) => !seen.has(step) && did[step]()) : [];
+    if (done.length) isKnown(...done);
+}
+
 /** What is to be shown next, if anything: `false` once there will be nothing any more. */
 export function nextStep(): Step | null | false {
     if (!useGraphStore.getState().nodes.size) return null;
     if (!kept()) isKnown(...(isFirstCanvas() ? [] : STEPS));
-    isKnown(...STEPS.filter((step) => did[step]()));
+    noteDone();
     const seen = kept()!;
     const next = STEPS.find((step) => !seen.has(step));
     if (!next) return false;

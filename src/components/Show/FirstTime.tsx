@@ -7,7 +7,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useInk } from '../../song/ink';
-import { isKnown, nextStep, showStep } from './firstSteps';
+import { isKnown, nextStep, noteDone, showStep } from './firstSteps';
 import { TURN_MS, type Shown } from './shown';
 
 const Hand = lazy(() => import('./GhostHand').then((m) => ({ default: m.Hand })));
@@ -47,6 +47,7 @@ export function FirstTime() {
         const act = () => {
             if (shows) setNow(null);
             shows = false;
+            noteDone();
             wait();
         };
         // A hand that only looks around does not send the other one away.

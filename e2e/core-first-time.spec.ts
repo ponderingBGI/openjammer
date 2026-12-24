@@ -6,7 +6,7 @@ const shows = (page: Page) => page.locator('.oj-shown__play').getAttribute('data
 
 test('somebody new who does nothing is shown the next thing by itself, once each', async ({ page }) => {
     test.setTimeout(90_000);
-    await page.addInitScript(() => sessionStorage.setItem('somebody-new', 'yes'));
+    await page.addInitScript(() => localStorage.removeItem('openjammer:shown-once'));
     await page.goto('/?core=web');
     // The keys are switched on by their number.
     expect(await shows(page)).toBe('shownSwitch');

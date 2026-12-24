@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCoreKeys } from '../../../core/coreKeys';
 import { useGraphStore } from '../../../store/graphStore';
+import { useCanvasNavigationStore } from '../../../store/canvasNavigationStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { FirstTime } from '../FirstTime';
 import { nextStep } from '../firstSteps';
@@ -59,6 +60,15 @@ describe('somebody new', () => {
         expect(kept()).toBe('');
         await later(4600);
         expect(says()).toBe('shownSwitch');
+    });
+
+    it('needs no showing of what they did and left again before they rested', async () => {
+        render(<FirstTime />);
+        await later(4600);
+        useCanvasNavigationStore.setState({ currentViewNodeId: 'synth' });
+        act(() => { fireEvent.keyDown(window, { key: 'q' }); });
+        useCanvasNavigationStore.setState({ currentViewNodeId: null });
+        expect(kept()).toBe('inside');
     });
 
     it('is not disturbed while the song plays or something is open', async () => {
