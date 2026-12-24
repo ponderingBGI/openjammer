@@ -930,6 +930,94 @@ fn the_limiter_is_the_old_master_curve() {
     assert_eq!(out, dry, "below half the ceiling nothing changes");
 }
 
+/// A tone on both sides through `audio.master`, and what it says of it.
+fn mastered(tone: &str, master: &str) -> String {
+    format!(
+        "node a {tone}\nnode fx audio.master {master}\nnode out audio.out\nnode look ctl.probe\n\
+         wire a.audio -> fx.audio\nwire fx.audio -> out.audio\n\
+         wire fx.loudness -> look.a\nwire fx.down -> look.b\n"
+    )
+}
+
+#[test]
+fn a_master_says_how_loud_a_song_is_as_the_standard_does() {
+    let scratch = Scratch::new("loudness");
+    // ITU-R BS.1770: 997 Hz at full level on one side is -3.01 LUFS, so on both 0;
+    // a tenth of that is 20 decibels less.
+    let [loud, down, ..] =
+        scratch.probe_after(&mastered("audio.sine freq=997 level=0.1", "ceiling=0"), "1");
+    assert!((loud + 20.0).abs() < 0.1, "{loud} LUFS");
+    assert_eq!(down, 0.0);
+    // What is very low counts for less, what is high for more.
+    let at = |hz: u32| {
+        let tone = format!("audio.sine freq={hz} level=0.1");
+        scratch.probe_after(&mastered(&tone, "ceiling=0"), "1")[0]
+    };
+    let (low, high) = (at(40), at(8000));
+    assert!((low + 26.0).abs() < 0.6, "{low} LUFS at 40 Hz");
+    assert!((high + 16.7).abs() < 0.3, "{high} LUFS at 8 kHz");
+    // Silence is said, and is no number that is none.
+    let quiet = scratch.probe_after(&mastered("audio.sine level=0", ""), "1");
+    assert_eq!(quiet[0], -70.0);
+}
+
+#[test]
+fn a_master_holds_the_loudest_under_its_ceiling_and_leaves_the_rest() {
+    let scratch = Scratch::new("master");
+    let through = |tone: &str, master: &str| scratch.render(&mastered(tone, master), "1");
+    let dry = scratch.render(
+        "node a audio.sine freq=440 level=0.5\nnode out audio.out\nwire a.audio -> out.audio\n",
+        "1",
+    );
+    // Under the ceiling not a bit changes. (A render leaves out the 64 frames
+    // it all comes later.)
+    let wet = through("audio.sine freq=440 level=0.5", "");
+    assert!(wet == dry, "a sound under the ceiling was changed");
+    // Pushed 12 decibels up it stays under -1, and is a tone still: the sound
+    // is turned down, not cut off.
+    // A thousandth of a decibel is what the kind works a decibel out to.
+    let ceiling = 10f32.powf(-0.999 / 20.0);
+    let loud = through("audio.sine freq=440 level=0.5", "gain=12");
+    assert!(peak(&loud) <= ceiling, "{}", peak(&loud));
+    let late = &loud[24_000..];
+    assert!(peak(late) > ceiling * 0.98, "{}", peak(late));
+    let gain = peak(late) / 0.5;
+    let bent = (late.iter().zip(&dry[24_000..]))
+        .map(|(a, b)| (a - b * gain).abs())
+        .fold(0.0, f32::max);
+    assert!(bent < 0.02, "{bent}");
+    // A tone whose peaks lie between two samples is held under it there too.
+    let between = through("audio.sine freq=12000 level=1", "gain=6 ceiling=-1");
+    assert!(peak(&between[24_000..]) <= ceiling);
+    // Whatever comes in, what comes out is a sound.
+    let wild = through("test.wild", "gain=24");
+    assert!(wild.iter().all(|s| s.is_finite() && s.abs() <= ceiling));
+}
+
+#[test]
+fn a_song_beside_the_master_is_heard_as_loud_as_the_own() {
+    let scratch = Scratch::new("against");
+    let patch = |compare: &str| {
+        format!(
+            "node a audio.sine freq=440 level=0.1\nnode b audio.sine freq=660 level=0.8\n\
+             node fx audio.master\nnode out audio.out\n{compare}\
+             wire a.audio -> fx.audio\nwire b.audio -> fx.against\nwire fx.audio -> out.audio\n"
+        )
+    };
+    // Until it is asked for, nothing of it is heard.
+    let own = scratch.render(&patch(""), "1");
+    let alone = scratch.render(&mastered("audio.sine freq=440 level=0.1", ""), "1");
+    assert!(own == alone, "the song beside is heard");
+    let turned = patch("node step test.step at=2\nwire step.value -> fx.compare\n");
+    let heard = scratch.render(&turned, "3");
+    // Eight times louder as it is, it comes about as loud as the own song.
+    let after = peak(&heard[110_000..]);
+    assert!((after - 0.1).abs() < 0.01, "{after}");
+    // The way over is no step.
+    let step = (heard.windows(2)).map(|w| (w[1] - w[0]).abs());
+    assert!(step.fold(0.0, f32::max) < 0.02);
+}
+
 #[test]
 fn an_output_turns_down_mutes_without_a_click_and_meters_what_it_gives() {
     let scratch = Scratch::new("out");

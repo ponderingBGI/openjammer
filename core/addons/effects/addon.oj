@@ -20,4 +20,5 @@ kind  audio.width
 kind  audio.multiply
 kind  audio.subtract
 kind  audio.limiter
+kind  audio.master
 kind  audio.sweep
