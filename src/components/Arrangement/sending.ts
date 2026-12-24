@@ -16,6 +16,7 @@ import { letGo, movedBySong, turnInSong, valueInSong } from '../../song/turns';
 import { trackIsBound } from '../../song/trackBinding';
 import type { ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useSongValue } from '../Nodes/useSongValue';
@@ -37,6 +38,9 @@ export const SHARED = [
 /** The one the button brings next: the first that is not there, and a second reverb once all are. */
 export const nextShared = (tracks: readonly ArrangementTrack[]) => SHARED.find(({ name }) => !tracks.some((track) => track.shared && track.name === name)) ?? SHARED[0];
 
+/** How tall the lane of a shared effect begins, in px. */
+const SHARED_HEIGHT = 40;
+
 /**
  * Give the song an effect that tracks share, on a lane under the others: heard
  * at once with a little of the tracks that are chosen, or of all. Its lane is
@@ -51,6 +55,8 @@ export function share({ name, voice }: (typeof SHARED)[number]): void {
         .filter((id) => !isAlone(tracks, id) && trackIsBound(arrangement, tracks.find((track) => idOf(track) === id)!));
     const id = mintId('track');
     const [color] = newTints(tracks, 1);
+    // It holds no clips, so its lane needs no more room than its name.
+    useTrackLaneViewStore.getState().setLaneHeight(id, SHARED_HEIGHT);
     apply({ kind: 'addTrack', index: tracks.length, track: { id, name, ref: id, ...(color ? { color } : {}), shared: true, voice: voice(arrangement.tempoBpm), hears: from, clips: [] } });
     useEditingContextStore.getState().setSelection('arrangement', { trackIds: [id] });
 }
