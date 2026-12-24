@@ -1566,7 +1566,8 @@ fn wave_run(clips: &str, settings: Settings) -> Run {
     let sound = Sound {
         samples: (0..200_000u32)
             .map(|n| libm::cosf((n % 480) as f32 * turn))
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
         channels: 1,
         rate: RATE as f32,
     };
@@ -1644,7 +1645,10 @@ fn a_loop_is_laid_out_in_the_song_under_the_playhead_and_nobody_hears_it() {
     let start = |song: &str, beats: f64| {
         let mut run = Run::new(song, looped(beats));
         let sound = Sound {
-            samples: (0..200_000u32).map(|n| (n % 977) as f32 / 977.0).collect(),
+            samples: (0..200_000u32)
+                .map(|n| (n % 977) as f32 / 977.0)
+                .collect::<Vec<_>>()
+                .into(),
             channels: 1,
             rate: RATE as f32,
         };

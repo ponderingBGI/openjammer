@@ -4,6 +4,7 @@
  * between two answers.
  */
 
+import { fromBase64 } from './base64';
 import type { CoreSession } from './CoreSession';
 
 /** Frames one point is the peak of, as the engine says them. */
@@ -43,7 +44,7 @@ export function parseHeard(words: string): HeardPart | null {
         whole: whole!,
         lines: lines === '-' ? [] : lines.split(',').map(Number),
         first: Number(points[1]),
-        peaks: Uint8Array.from(atob(points[2]!), (c) => c.charCodeAt(0)),
+        peaks: fromBase64(points[2]!),
     };
 }
 

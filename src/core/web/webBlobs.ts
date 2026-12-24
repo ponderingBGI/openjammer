@@ -21,6 +21,7 @@
 import { BLOB_MAX, BLOB_PIECE, blobLines, parseBlobRef, sha256Hex } from '../coreLive';
 import { quoteText } from '../protocol';
 import { READ_ONLY } from './webDoor';
+import { fromBase64 } from '../base64';
 import { isBlobHash, type ProjectStorage } from './webStorage';
 import type { DecodedSound } from './webEngine';
 
@@ -88,7 +89,7 @@ const UNREAD_LIBRARY = 'the library’s list could not be read, so it is not wri
 
 function unbase64(text: string): Uint8Array | null {
     try {
-        return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+        return fromBase64(text);
     } catch {
         return null;
     }

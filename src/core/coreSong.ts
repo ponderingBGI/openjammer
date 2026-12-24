@@ -1273,7 +1273,7 @@ async function soundFacts(session: CoreSession, hash: string): Promise<SoundFact
     if (!known) soundsKnown.set(session, (known = new Map()));
     const said = known.get(hash);
     if (said) return said;
-    const answer = await session.request(`song sound ${hash}`);
+    const answer = await session.askApart(`song sound ${hash}`);
     if (!answer.ok) return answer.reasons.join('; ') || 'the engine cannot play it in the song';
     const line = answer.lines.find((l) => l.head === 'sound');
     const facts = line ? parseSoundLine(line.rest) : null;
@@ -1815,7 +1815,14 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Held where someone else left it (a seek from another client, the place
         // it was in when this page came): the playhead shows it there.
         if (!rolling && !state.isPlaying && state.transportPending === null) {
-            store.setState({ playheadTick: Math.max(0, position) * (arr.ppq ?? PPQ), transportSample: sampleOf(arr, position) });
+            // Said before it came to the place it was last asked for: the playhead stays there, and the answer is on its way.
+            if (state.transportAwaitedCommand === 'seek' && Math.abs(sampleOf(arr, position) - state.transportSample) > 256) return;
+            store.setState({
+                playheadTick: Math.max(0, position) * (arr.ppq ?? PPQ),
+                transportSample: sampleOf(arr, position),
+                // The answer that was late: what was said of it is over.
+                ...(state.transportAwaitedCommand !== null && { transportAwaitedCommand: null, transportError: null }),
+            });
             return;
         }
         state.receiveTransportFrame({

@@ -1424,18 +1424,41 @@ impl Stage {
     /// decoded: `missing sound:<hash>`. A page decodes a sound off its audio
     /// thread and gives it with [`Stage::give_sound`].
     fn feed_sounds(&mut self) {
-        for hash in self.timeline.sounds_wanted() {
-            if !self.said_unplayable.contains(&hash) && self.said_missing.insert(hash) {
+        for hash in self.sounds_wanted() {
+            if self.said_missing.insert(hash) {
                 self.tell(format!("missing sound:{}", oj_core::hash::hex(&hash)));
             }
         }
     }
 
-    /// A sound the song plays, decoded by the page.
-    pub fn give_sound(&mut self, hash: [u8; 32], sound: oj_timeline::conduct::Sound) {
-        self.said_missing.remove(&hash);
-        self.said_unplayable.remove(&hash);
-        self.timeline.give_sound(hash, sound);
+    /// A sound the song plays, decoded by the page: its samples from the one
+    /// at `from` on, of a rate, channels and how many samples in all
+    /// (`shape`). Room for all of them is made with the first ones, so that
+    /// those that follow take no longer than their copy.
+    pub fn give_sound(
+        &mut self,
+        hash: [u8; 32],
+        (rate, channels, size): (f32, usize, usize),
+        from: usize,
+        samples: impl ExactSizeIterator<Item = f32>,
+    ) -> Result<(), String> {
+        if from == 0 && self.timeline.lacks_sound(&hash) {
+            let mut room = Vec::new();
+            room.try_reserve_exact(size)
+                .map_err(|_| "there is no room for it".to_string())?;
+            let sound = oj_timeline::conduct::Sound {
+                samples: room.into(),
+                channels,
+                rate,
+            };
+            self.said_missing.remove(&hash);
+            self.said_unplayable.remove(&hash);
+            self.timeline.give_sound(hash, sound);
+        }
+        match self.timeline.more_sound(&hash, from, samples) {
+            Some(_) => Ok(()),
+            None => Err("the song no longer plays it, or lacks what comes before".into()),
+        }
     }
 
     /// A sound the song plays that the page could not decode: said once,
@@ -1449,9 +1472,12 @@ impl Stage {
         }
     }
 
-    /// The sounds the song plays that the page has not given decoded.
+    /// The sounds the song plays that the page has not given decoded, less
+    /// the ones it could not: those come back once their bytes are given anew.
     pub fn sounds_wanted(&self) -> Vec<[u8; 32]> {
-        self.timeline.sounds_wanted()
+        let mut wanted = self.timeline.sounds_wanted();
+        wanted.retain(|hash| !self.said_unplayable.contains(hash));
+        wanted
     }
 
     /// Whether the patch runs (`run` was said).

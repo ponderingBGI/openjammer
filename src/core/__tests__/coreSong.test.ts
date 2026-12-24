@@ -554,7 +554,9 @@ describe('clip gain, fades and sound files on the core', () => {
     it('asks the engine of a library row\'s sound by its hash, and says why it cannot be', async () => {
         const asked: string[] = [];
         const session = {
-            request: async (line: string) => {
+            // Its bytes are not here: it is brought in as it is.
+            request: async () => ({ ok: false, lines: [], reasons: [] }),
+            askApart: async (line: string) => {
                 asked.push(line);
                 return line.endsWith(HEX)
                     ? { ok: true, lines: [{ head: 'sound', rest: `${HEX} frames=48000 rate=48000 channels=1 peaks="00"` }], reasons: [] }

@@ -1,9 +1,9 @@
 /**
  * U7 — the transport names the cause it can see.
  *
- * "The audio engine did not acknowledge the transport command" is honest about
- * the SYMPTOM and silent about the CAUSE, and the cause a first-time player hits
- * is not the engine: a track bound to nothing cannot be voiced, so there is
+ * "The sound has not answered yet" is honest about the SYMPTOM, and right when
+ * the sound card holds the engine up. The cause a first-time player hits
+ * is another: a track bound to nothing cannot be voiced, so there is
  * nothing for the engine to play. FH-1 spent 150 seconds believing the app's
  * engine was broken while the fix was one chip away on her own track (F11).
  *
@@ -68,7 +68,7 @@ afterEach(() => {
 
 describe('when the transport goes unanswered', () => {
     const UNBOUND = 'Track 1 has no instrument yet — choose one on the track and it will play.';
-    const ENGINE = /audio engine did not acknowledge/i;
+    const ENGINE = /the sound has not answered yet/i;
 
     it('names the unbound track instead of blaming the engine, on a PLAY', () => {
         useArrangementStore.getState().setArrangement(song(false));
@@ -96,6 +96,8 @@ describe('when the transport goes unanswered', () => {
         vi.advanceTimersByTime(1600);
         expect(useArrangementStore.getState().transportError).toMatch(ENGINE);
         expect(useArrangementStore.getState().transportAwaitedCommand).toBe('seek');
+        // The playhead stays where it was put, and Play begins there.
+        expect(useArrangementStore.getState().playheadTick).toBe(960);
     });
 
     it('does NOT blame a track for a STOP that went unanswered', () => {

@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useSyncExternalStore } from 'react';
+import { fromBase64 } from './base64';
 import type { CoreSession } from './CoreSession';
 
 export interface FoundSong {
@@ -33,7 +34,7 @@ export function parseWave(lines: ReadonlyArray<{ head: string; rest: string }>):
     if (!fields.has('frames') || !number('rate')) return null;
     const pieces = lines.filter((line) => line.head === 'bands').map((line) => {
         const [offset, text = ''] = line.rest.split(' ');
-        return { offset: Number(offset), bytes: Uint8Array.from(atob(text), (c) => c.charCodeAt(0)) };
+        return { offset: Number(offset), bytes: fromBase64(text) };
     });
     const bands = new Uint8Array(pieces.reduce((most, { offset, bytes }) => Math.max(most, offset + bytes.length), 0));
     for (const { offset, bytes } of pieces) bands.set(bytes, offset);

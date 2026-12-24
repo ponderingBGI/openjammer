@@ -18,6 +18,7 @@ import { refreshMissing, setSending } from './coreLiveStore';
 import { BLOB_DRAG_TYPE, isBlobConstant } from './nodeKeys';
 import { wavRoot } from './coreSampler';
 import { asStill } from './coreStills';
+import { fromBase64 } from './base64';
 import { isComing } from './keptDrag';
 import { heldSounds } from '../utils/droppedFiles';
 
@@ -162,7 +163,7 @@ export async function fetchBlob(session: CoreSession, hash: string, kept = false
     const answer = await session.request(`fetch ${hash}${kept ? ' kept' : ''}`);
     if (!answer.ok) return null;
     const pieces = answer.lines.filter((l) => l.head === 'blob').map((l) => l.rest.split(' ')[3] ?? '');
-    const parts = pieces.map((piece) => Uint8Array.from(atob(piece), (c) => c.charCodeAt(0)));
+    const parts = pieces.map(fromBase64);
     const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let at = 0;
     for (const part of parts) {

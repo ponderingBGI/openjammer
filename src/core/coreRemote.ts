@@ -67,6 +67,7 @@ import {
     type HostOnly,
     type PeerMessage,
 } from './coreRemoteRelay';
+import { fromBase64 } from './base64';
 import { useCoreRemote, writeRemoteSettings, type CoreRemoteStore, type RemoteStatus } from './coreRemoteStore';
 
 /** The most edits of their history the link takes before `synced`. */
@@ -650,10 +651,7 @@ function engineBlob(rest: string): Extract<PeerMessage, { type: 'blob' }> | null
     const [hash, size, offset, text] = rest.split(' ');
     if (!hash || !/^[0-9a-f]{64}$/.test(hash) || !size || !offset) return null;
     try {
-        const binary = atob(text ?? '');
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        return { type: 'blob', hash, size: Number(size), offset: Number(offset), bytes };
+        return { type: 'blob', hash, size: Number(size), offset: Number(offset), bytes: fromBase64(text ?? '') };
     } catch {
         return null;
     }

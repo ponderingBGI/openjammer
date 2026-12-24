@@ -84,9 +84,10 @@ function clearPendingTransportTimer(): void {
 /**
  * What to SAY when a transport command goes unanswered.
  *
- * "The audio engine did not acknowledge the transport command" is honest about
- * the symptom and silent about the cause, and the cause a first-time player hits
- * is not the engine at all: a track whose `ref` names nothing cannot be voiced,
+ * The engine answers in the blocks of sound it makes, and a sound card that
+ * takes none (it starts slowly, or fell out) holds the answer up: what was asked
+ * then happens when the card goes on, so that is what is said. The cause a
+ * first-time player hits is another: a track whose `ref` names nothing cannot be voiced,
  * so there is nothing for the engine to play (FH-1 F11 — she was accused of a
  * broken engine while the fix was one chip away on her own track). When the song
  * has an unbound track we name that, and point at the gesture that fixes it. The
@@ -103,7 +104,7 @@ function transportTimeoutMessage(kind: TransportCommandKind): string {
         if (unbound.length === 1) return `${unbound[0]!.name} has no instrument yet — choose one on the track and it will play.`;
         if (unbound.length > 1) return `${unbound.length} tracks have no instrument yet (starting with ${unbound[0]!.name}) — choose one on each and they will play.`;
     }
-    return 'The audio engine did not acknowledge the transport command. The last confirmed position was preserved.';
+    return 'The sound has not answered yet. What you asked for happens as soon as it does. If it stays like this, look at the sound card.';
 }
 
 function armPendingTransportTimeout(generation: number, kind: TransportCommandKind): void {
@@ -937,6 +938,8 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             set({ playOriginTick: clamped, transportPending: 'seek', transportError: null, transportAwaitedCommand: null, pendingSeekSample: samples });
             try {
                 songTransport.seek(arr, clamped);
+                // Nothing plays: the playhead is where it was put, however long the engine takes to say so.
+                if (!get().isPlaying) set({ playheadTick: clamped, transportSample: samples });
                 armPendingTransportTimeout(generation, 'seek');
             } catch (error) {
                 set({ transportPending: null, pendingSeekSample: null, transportError: `Seek failed: ${error instanceof Error ? error.message : String(error)}` });
