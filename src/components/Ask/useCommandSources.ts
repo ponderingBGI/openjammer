@@ -30,7 +30,7 @@ import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
 import { useArrangementStore } from "../../store/arrangementStore";
 import { playedOn, useInk } from "../../song/ink";
-import { laneCommands, songCommands, trackCommands } from "./songCommands";
+import { laneCommands, sectionCommands, songCommands, trackCommands } from "./songCommands";
 
 /** A page of the settings, by its name. */
 const settings = (title: string, page: TabId, keywords: string[], aka: string[] = []): Action => ({
@@ -261,4 +261,6 @@ export function useCommandSources(): void {
   // By name, so that a note more of the same lane changes nothing here.
   const played = useInk((state) => playedOn(state).join(" "));
   useEffect(() => registerAll([...trackCommands(tracks ?? []), ...(played ? laneCommands() : [])]), [tracks, played]);
+  const locations = useArrangementStore((state) => state.arrangement?.locations);
+  useEffect(() => registerAll(sectionCommands(locations)), [locations]);
 }
