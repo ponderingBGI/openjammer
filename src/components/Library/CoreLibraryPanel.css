@@ -97,7 +97,7 @@
 .sound-row.is-missing .sound-row__name { color: var(--text-secondary); text-decoration: line-through; }
 
 /* Two columns, so that the numbers stand under each other. */
-.sound-row__tempo, .sound-row__length {
+.sound-row__tempo, .sound-row__key, .sound-row__length {
     flex: none;
     min-width: 34px;
     font: 500 var(--text-xs) / 1 var(--font-mono);
@@ -105,6 +105,7 @@
     text-align: right;
 }
 .sound-row__tempo { min-width: 0; }
+.sound-row__key { min-width: 3ch; text-align: left; }
 .sound-row__said {
     display: inline-flex;
     flex: none;

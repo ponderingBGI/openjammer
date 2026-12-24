@@ -44,8 +44,19 @@ export interface FolderSource {
     list(had: ReadonlyMap<string, Listed>): AsyncIterable<Listed[]>;
     /** One of its files. Rejects when it is not there. */
     at(path: string): Promise<Readable>;
+    /** Have `changed` called whenever something changes in it, with the paths of what did where they are known. Rejects where this cannot be heard; absent where a page cannot. */
+    watch?(changed: (paths: readonly string[]) => void): Promise<() => void>;
+    /** What is found in a song by listening to it. Null for one that cannot be read. Absent where the page listens itself. */
+    hear?(path: string): Promise<HeardSong | null>;
     /** Put a new file into it, asking the person if need be, and answer what it is called there. Absent where a page cannot. */
     add?(name: string, bytes: Bytes): Promise<string>;
+}
+
+/** What is found in a song by listening to it: `bpm` is 0 without a beat, and without a key there is none. */
+export interface HeardSong {
+    seconds: number;
+    bpm: number;
+    key: string | null;
 }
 
 /** What a hand picked. */
@@ -136,6 +147,15 @@ function handleSource(root: FileSystemDirectoryHandle): FolderSource {
             last = added.catch(() => undefined);
             return added;
         },
+        ...(window.FileSystemObserver && {
+            async watch(changed: (paths: readonly string[]) => void) {
+                const observer = new window.FileSystemObserver!((records) => {
+                    changed(records.flatMap(({ relativePathComponents: to, relativePathMovedFrom: from }) => [to, from ?? []].map((steps) => steps.join('/')).filter(Boolean)));
+                });
+                await observer.observe(root, { recursive: true });
+                return () => observer.disconnect();
+            },
+        }),
     };
 }
 
@@ -180,6 +200,18 @@ function appSource(id: string): FolderSource {
             sent.set(bytes, line.length);
             return app!.invoke<string>('folder_add', sent);
         },
+        async watch(changed) {
+            const leave = await app!.listen<string>('folder-changed', (which) => { if (which === id) changed([]); });
+            await app!.invoke('folder_watch', { id, on: true }).catch((error: unknown) => {
+                leave();
+                throw error;
+            });
+            return () => {
+                leave();
+                void app!.invoke('folder_watch', { id, on: false });
+            };
+        },
+        hear: (path) => app!.invoke<HeardSong | null>('folder_hear', { id, path }),
     };
 }
 

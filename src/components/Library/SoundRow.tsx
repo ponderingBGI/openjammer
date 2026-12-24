@@ -6,7 +6,7 @@ import { HINTS } from '../../hints';
 import { heardOf, isShort, keptInfo, readyFile, readySound, useHearing } from '../../core/audition';
 import type { CoreSession } from '../../core/CoreSession';
 import { inUse, placesOf } from '../../core/coreLibrary';
-import { lacksTempo, tempoInSight, waveInSight } from '../../folders/waves';
+import { lacksHearing, listenInSight, waveInSight } from '../../folders/waves';
 import { everyFrame } from '../../motion/spring';
 import { useSongsComing } from '../../songs/keepSong';
 import { mayNot } from '../../songs/licence';
@@ -59,7 +59,7 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
             void read.then((found) => { if (found && inSight()) setShape(found); });
         });
     }, [session, hash, folder, sound, drawn, heard]);
-    useEffect(() => (folder && sound && lacksTempo(sound) ? whileInSight(ref.current!, (inSight) => void tempoInSight(folder, sound, inSight)) : undefined), [folder, sound]);
+    useEffect(() => (folder && sound && lacksHearing(sound) ? whileInSight(ref.current!, (inSight) => void listenInSight(folder, sound, inSight)) : undefined), [folder, sound]);
 
     const seconds = row.seconds ?? shape?.seconds;
     const ready = () => {
@@ -105,6 +105,7 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
                 : <>
                     {web && web.grade !== 'MP3' && <span className="sound-row__tempo">{web.grade}</span>}
                     {row.bpm && <span className="sound-row__tempo" aria-label={`${Math.round(row.bpm)} BPM`}>{Math.round(row.bpm)}</span>}
+                    {row.key && <span className="sound-row__key">{row.key}</span>}
                     <span className="sound-row__length">{seconds ? (seconds < 60 ? formatSampleDuration(seconds) : formatClock(seconds)) : null}</span>
                     {web && <IconButton className="sound-row__keep" tabIndex={-1} label={`Keep ${row.name}`} hint={HINTS.freeSongKeep} disabled={here !== undefined} icon={<IconDownload size={15} />} onClick={(event) => { event.stopPropagation(); onKeep(row); }} onDoubleClick={(event) => event.stopPropagation()} />}
                 </>}

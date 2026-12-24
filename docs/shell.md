@@ -333,9 +333,17 @@ off the shelf; what was said of its sounds is there again when it comes back.
 - **It is listed at once in the next visit**, from IndexedDB, also while its disk is away, and looked through again in
   the background: when the shelf opens, and when the window comes back after a minute. Where the browser asks again,
   the first press on a sound does that and then plays it. Firefox and Safari keep no folder: it is chosen once more.
+- **A folder is watched** once it was listed (`watch` in `folderSource.ts`: the system tells the desktop app,
+  `src-tauri/src/folder_watch.rs`; `FileSystemObserver` tells Chrome and Edge). A file that comes into it, from
+  whichever program, is on the shelf about a second after it is there whole, and is listened to at once. A long copy is
+  listed every five seconds. Nobody asks where a file came from.
+- **Tempo and key** are what the file says, in any of the usual ways to write a key (`core/songKeys.ts`), else what is
+  found by listening, as a player does (`core/oj-player`): one song at a time, those in sight first. A folder that is
+  added is listened to as its songs come into sight. `120-126` finds a tempo, `Am` or `8A` a key. A song in no clear
+  key says none.
 - **Name and tags belong to the folder and the path.** A file that was moved within its folder keeps them when one file
   alone has its name and size.
-- **Length, tempo, title and artist** come from the head of the file (`core/soundFiles.ts`: WAV, AIFF, MP3, FLAC, Ogg
+- **Length, title and artist** come from the head of the file (`core/soundFiles.ts`: WAV, AIFF, MP3, FLAC, Ogg
   and MP4), read in small parts after the list is there.
 - **A wave is drawn once** (`folders/waves.ts`), one at a time and only for a row that rests in sight or is heard, and
   kept. A file over 256 MiB, the most a project keeps of one, has none.

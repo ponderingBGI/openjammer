@@ -17,6 +17,7 @@
 import { blobName } from '../../core/coreLive';
 import { callSound, fileOf, readWords, shownName, tagsOf, typed, type CoreLibraryRow } from '../../core/coreLibrary';
 import { SOUND_FILE } from '../../core/coreSamples';
+import { keyAsked } from '../../core/songKeys';
 import type { FreeSong } from '../../songs/freeSongs';
 import { readLicence, type Licence } from '../../songs/licence';
 import { soundId, useFolderStore, type Folder, type FolderSound, type Said } from '../../store/folderStore';
@@ -35,6 +36,7 @@ export interface ShelfRow {
     keys: ReadonlySet<string>;
     seconds?: number;
     bpm?: number;
+    key?: string;
     /** All it is found by. */
     found: string;
     kept?: CoreLibraryRow;
@@ -89,7 +91,7 @@ function rowOfSound(folder: Folder, sound: FolderSound, said: Said | undefined):
     // A song says who made it and what it is, in its tags or in its name. Of any other file its name says more.
     const song = sound.title && sound.artist ? { title: sound.title, artist: sound.artist } : songOfStem(sound);
     const row = rowOf(soundId(folder.id, sound.path), said?.name ?? song?.title ?? stemOf(sound.path), soundTags(sound.path, said), [folder.name],
-        { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm || undefined, file: { folder: folder.id, sound }, licence: (sound.from && readLicence(sound.licence)) || undefined }, sound.path);
+        { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm || undefined, key: sound.key || undefined, file: { folder: folder.id, sound }, licence: (sound.from && readLicence(sound.licence)) || undefined }, sound.path);
     made.set(sound, { said, row });
     return row;
 }
@@ -176,21 +178,24 @@ export function searchOf(kept: string): Search {
     return { words: name, tags };
 }
 
-/** Whether a row holds one word: in its name, its tags or its path; `#dr` is the beginning of a tag, `120-126` a tempo between them. */
+/** Whether a row holds one word: in its name, its tags or its path; `#dr` is the beginning of a tag, `120-126` a tempo between them, `Am` or `8A` a key. */
 function holds(row: ShelfRow, word: string): boolean {
-    if (word.startsWith('#')) return [...row.keys].some((key) => key.startsWith(word.slice(1)));
+    const key = keyAsked(word);
+    if (key) return row.key === key;
+    word = word.toLowerCase();
+    if (word.startsWith('#')) return [...row.keys].some((tag) => tag.startsWith(word.slice(1)));
     const [, low, high] = /^(\d{2,3})-(\d{2,3})$/.exec(word) ?? [];
     return row.found.includes(word) || Boolean(low && row.bpm) && row.bpm! >= Number(low) && row.bpm! <= Number(high);
 }
 
-/** The words of a search that are looked for on the web, or null when it is about the person's own sounds: their tags, a tempo. */
+/** The words of a search that are looked for on the web, or null when it is about the person's own sounds: their tags, a tempo, a key. */
 export function webWords({ words, tags }: Search): string | null {
     const all = words.trim().split(/\s+/);
-    return tags.length || words.trim().length < 3 || all.some((word) => word.startsWith('#') || /^\d{2,3}-\d{2,3}$/.test(word)) ? null : all.join(' ');
+    return tags.length || words.trim().length < 3 || all.some((word) => word.startsWith('#') || /^\d{2,3}-\d{2,3}$/.test(word) || keyAsked(word)) ? null : all.join(' ');
 }
 
 export function searched(rows: readonly ShelfRow[], { words, tags }: Search): readonly ShelfRow[] {
-    const all = words.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = words.split(/\s+/).filter(Boolean);
     return all.length || tags.length ? rows.filter((row) => tags.every((tag) => row.keys.has(tag)) && all.every((word) => holds(row, word))) : rows;
 }
 
