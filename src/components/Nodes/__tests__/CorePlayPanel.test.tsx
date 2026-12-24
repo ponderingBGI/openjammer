@@ -4,7 +4,7 @@ import type { GraphNode } from '../../../engine/types';
 import { PlayPanel, VoicesPanel } from '../CoreLiveFaces';
 import { attachCoreLive, useCoreLive } from '../../../core/coreLiveStore';
 import type { CoreSession } from '../../../core/CoreSession';
-import { installCoreKeys, pressKey, pressPedal, releaseKey, releasePedal, setKeysMode, setKeysModes, setKeysRows, useCoreKeys } from '../../../core/coreKeys';
+import { installCoreKeys, pressKey, pressPedal, releaseKey, releasePedal, setKeysDrums, setKeysMode, setKeysModes, setKeysRows, useCoreKeys } from '../../../core/coreKeys';
 import { CORE_KIND_KEY } from '../../../core/nodeKeys';
 import { useAudioStore } from '../../../store/audioStore';
 import { useGraphStore } from '../../../store/graphStore';
@@ -14,7 +14,7 @@ const node = (id: string, kind: string) => ({ id, type: 'core', position: { x: 0
 describe('the Play panel', () => {
     afterEach(() => {
         cleanup();
-        useCoreKeys.setState({ modes: new Map(), rows: new Map() });
+        useCoreKeys.setState({ modes: new Map(), rows: new Map(), drums: new Map() });
         useAudioStore.getState().setCurrentMode(1);
     });
 
@@ -57,6 +57,10 @@ describe('the Play panel', () => {
         try {
             expect(letters(b, 'keys.in')).toBe(true);
             expect(letters(a, 'keys.in')).toBe(false);
+            // While it hits drums they stand there.
+            act(() => setKeysDrums(new Map([['b', { card: 'kit', keys: [36] }]])));
+            expect(letters(b, 'keys.in')).toBe(false);
+            act(() => setKeysDrums(new Map()));
             setKeysMode(3);
             expect(letters(b, 'keys.in')).toBe(false);
             expect(letters(a, 'keys.in')).toBe(true);

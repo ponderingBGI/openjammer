@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { openCard } from './helpers/openCard';
-import { showCanvas } from './journeys/coreSupport';
+import { keyboardOn } from './helpers/keyboardOn';
+import { askEngine, isRolling, showArrangement, showCanvas } from './journeys/coreSupport';
 
 /**
  * One fader between two moods (`src/components/Nodes/drawn/MorphFader.tsx`):
@@ -127,4 +128,54 @@ test('a cable pulled from a dial onto the fader joins it, and both ends hold wha
     await expect.poll(async () => (await wires(page))['lp.cutoff']).toBe('morph.v2');
     expect((await wires(page))['lp.resonance']).toBe('morph.v1');
     expect([await holds(page, 'morph', 'a2'), await holds(page, 'morph', 'b2')]).toEqual([500, 500]);
+});
+
+test('slid while the song plays it leaves a line in the song, and then goes by itself with every dial it turns', async ({ page }) => {
+    await withFader(page);
+    await page.keyboard.press('Escape');
+    expect((await edit(page, ['unwire out.audio', 'wire synth.audio -> lp.audio', 'wire lp.audio -> out.audio',
+        'set morph.a1 300', 'set morph.b1 8000', 'set morph.log 1', 'set morph.at 0', 'wire morph.v1 -> lp.cutoff'])).ok).toBe(true);
+    await showArrangement(page);
+    await keyboardOn(page);
+    await page.keyboard.press('z', { delay: 150 });
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('l');
+    await page.locator('[data-surface-root="canvas"]').focus();
+    await page.keyboard.press('Alt+0');
+    await page.keyboard.press('Space');
+    await expect.poll(() => isRolling(page)).toBe(true);
+
+    const fader = card(page, 'morph').getByRole('slider', { name: 'morph fader' });
+    // The canvas glides to where all cards are in sight.
+    let [x, y] = [0, 0];
+    await expect.poll(async () => {
+        const before = `${x} ${y}`;
+        [x, y] = await centre(page, 'morph', '.morph-fader__handle');
+        return `${x} ${y}` === before;
+    }, { intervals: [100] }).toBe(true);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    // For as long as a round of the loop, over and back.
+    for (let i = 1; i <= 36; i++) {
+        await page.mouse.move(x + 60 * Math.sin((i / 36) * Math.PI), y);
+        await page.waitForTimeout(25);
+    }
+    await page.mouse.up();
+    const tag = page.getByRole('button', { name: 'Put this movement in the song' });
+    await expect(tag).toBeVisible();
+    const box = (await tag.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(async () => (await askEngine(page, 'song')).some((line) => / automation\b.*target="morph\.at"/.test(line))).toBe(true);
+    await expect(page.getByRole('combobox', { name: /automation$/ }).locator('option:checked')).toHaveText('Fader');
+
+    // Nobody holds it: the fader goes, and the filter's bead with it.
+    await page.mouse.move(5, 200);
+    const [faders, beads]: [number[], number[]] = [[], []];
+    const reach = (all: number[]) => Math.max(...all) - Math.min(...all);
+    await expect.poll(async () => {
+        faders.push(Number(await fader.getAttribute('aria-valuenow')));
+        beads.push((await centre(page, 'lp', '[data-bead="0"] circle'))[0]);
+        return reach(faders) > 0.2 && reach(beads) > 10;
+    }, { intervals: [60], timeout: 6_000 }).toBe(true);
 });

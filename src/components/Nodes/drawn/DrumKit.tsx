@@ -10,11 +10,13 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type Pointer
 import type { GraphNode } from '../../../engine/types';
 import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
+import { useStruckBy } from '../../../core/keysOnDrums';
 import { DRUM_KIT } from '../../../core/recorded';
 import { useStruck } from '../../../core/useStruck';
 import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
 import { useDialled } from '../useDialled';
-import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, pieceOf, recordedKey, recordedPieceOf, under as placeUnder, type Piece } from './kit';
+import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, letterAt, pieceOf, recordedKey, recordedPieceOf, under as placeUnder, type Piece } from './kit';
+import { Letter } from './Letter';
 import './DrumKit.css';
 
 type Under = NonNullable<ReturnType<typeof placeUnder>>;
@@ -27,6 +29,8 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
     const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const tune = useDialled(node.id, 'tune', from.tune, Number(data.tune ?? 0)).value;
     const decay = useDialled(node.id, rings, from[rings], Number(data[rings] ?? 1)).value;
+
+    const letters = useStruckBy(node.id);
 
     const svgRef = useRef<SVGSVGElement>(null);
     const motion = useRef(new KitMotion());
@@ -139,6 +143,7 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
         {KIT.map((one, i) => <g key={one.name} data-drum={one.name} role="button" aria-label={one.name} className={`drum-kit__piece is-${one.make}${near?.piece === i ? near.edge ? ' is-near-edge' : ' is-near-middle' : ''}`}>
             <Shape one={one} skin={`${node.id}-skin-${i}`} />
         </g>)}
+        {letters && [...letters].map(([key, letter], at) => <Letter key={key} letter={letter} at={at} {...letterAt(key)} />)}
     </svg>;
 }
 

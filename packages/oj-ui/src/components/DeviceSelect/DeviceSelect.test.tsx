@@ -269,6 +269,28 @@ describe('DeviceSelect', () => {
         measure.mockRestore();
     });
 
+    it('opens upward when what lies over the end of the pane would hide it', () => {
+        const boxes = new Map<string, Partial<DOMRect>>([
+            ['pane', { top: 0, bottom: 800, height: 800 }],
+            ['oj-device-select', { top: 340, bottom: 372, height: 32 }],
+            ['oj-device-select__list', { top: 376, bottom: 516, height: 140 }],
+        ]);
+        const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+            const key = this.getAttribute('data-box') ?? [...this.classList].find((name) => boxes.has(name)) ?? '';
+            return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0, x: 0, y: 0, ...boxes.get(key) } as DOMRect;
+        });
+        const picker = (covered: string) => (
+            <div key={covered} data-box="pane" style={{ overflowY: 'clip', scrollPaddingBottom: covered }}>
+                <DeviceSelect ariaLabel="Input" items={ITEMS} value="a" open onToggle={() => {}} onSelect={() => {}} />
+            </div>
+        );
+        const { container, rerender } = render(picker('0px'));
+        expect(container.querySelector('.oj-device-select')!.className).not.toContain('is-upward');
+        rerender(picker('350px'));
+        expect(container.querySelector('.oj-device-select')!.className).toContain('is-upward');
+        measure.mockRestore();
+    });
+
     it('cuts a list too tall for either side to the room there is, and places it again as the pane scrolls', () => {
         const boxes = new Map<string, Partial<DOMRect>>([
             ['pane', { top: 0, bottom: 400, height: 400 }],

@@ -53,20 +53,20 @@ import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
-import { backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
+import { afterStrip, backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
 import { goesAlong } from '../song/show';
 import { goneTo } from '../song/shiftTime';
 import { isGroup, removeTracks } from '../song/groups';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
-import { notesInto, notesReach, playedBy, wiresOut } from './passes';
+import { endOf, isNotes, isSound, notesInto, notesReach, playedBy, wiresOut } from './passes';
 import { cardsAt } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
 import { showWhole } from '../components/Canvas/showWhole';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { SOUND_TRACK_CARD } from './projection';
-import { patchAfter, tidyLines, wireLines } from './joins';
+import { jointsOf, patchAfter, tidyLines, wireLines } from './joins';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportState, type CoreTransportStatus } from './coreTransport';
 import { COUNTING_IN } from '../song/transportFrame';
 import { useCoreRuntime } from './coreRuntime';
@@ -906,13 +906,25 @@ export function armAudioLines(patch: CoreDoc, node: string, on: boolean, kinds: 
  * the canvas beside what plays there, or into a new one. None when something
  * hears it already.
  */
-export function soundLines(patch: CoreDoc, node: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string> = new Set()): string[] {
+export function soundLines(patch: CoreDoc, node: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string> = new Set(), beside?: string): string[] {
     if (patch.nodes.get(node)?.kind !== TRACK_KIND || [...patch.wires.values()].includes(`${node}.audio`)) return [];
-    return heardLines(patch, node, `${node}.audio`, kinds, taken);
+    return heardLines(patch, node, `${node}.audio`, kinds, taken, beside && `${beside}.audio`);
 }
 
-/** The patch ops that lead the sound `from` through the mix of the track node `node` into the speaker on the canvas, or into a new one. */
-function heardLines(patch: CoreDoc, node: string, from: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string>): string[] {
+/** The input the sound `from` goes into once its track has mixed it. */
+function goesInto(patch: CoreDoc, from: string): string | undefined {
+    const mixed = afterStrip(patch, from);
+    const to = [...patch.wires].find(([, by]) => by === mixed)?.[0];
+    return to && endOf(jointsOf(patch), to);
+}
+
+/** The patch ops that lead the sound `from` through the mix of the track node `node` to where the sound `beside` goes, else into the speaker on the canvas, or into a new one. */
+function heardLines(patch: CoreDoc, node: string, from: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string>, beside?: string): string[] {
+    const there = beside && goesInto(patch, beside);
+    if (there) {
+        const mix = mixLines(patch, node, from, taken);
+        return [...mix.lines, ...wireLines(patchAfter(patch, mix.lines), kinds, mix.after, there, (base) => freeId(patch, base, taken))];
+    }
     const hidden = backstage(patch);
     const speaker = [...patch.nodes].find(([id, { kind }]) => kind === TRACK_OUT_KIND && !hidden.has(id))?.[0];
     const out = speaker ?? freeId(patch, 'out', taken);
@@ -937,18 +949,26 @@ const instrumentId = (name: string): string => name.toLowerCase().normalize('NFK
 
 /**
  * The patch ops that give each new track its instrument ({@link ArrangementTrack.voice}),
- * cabled to the speaker through the track's mix, with its card on the canvas.
+ * cabled to the speaker through the track's mix, with its card on the canvas. One
+ * made `beside` an instrument is heard where that is, and turned by what turns it.
  */
-export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: ReadonlyArray<{ node: string; name: string; voice: string }>, kinds: ReadonlyMap<string, Kind>): string[] {
+export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: ReadonlyArray<{ node: string; name: string; voice: string; beside?: string }>, kinds: ReadonlyMap<string, Kind>): string[] {
     const taken = new Set<string>();
     const lines: string[] = [];
     const made: string[] = [];
     let after = patch;
-    for (const { node, name, voice } of tracks) {
+    for (const { node, name, voice, beside } of tracks) {
         if (after.nodes.get(node)?.kind !== TRACK_KIND || [...after.wires.values()].includes(`${node}.notes`)) continue;
         const id = freeId(after, instrumentId(name), taken);
-        const one = [`node ${id} ${voice}`, `wire ${node}.notes -> ${id}.notes`];
-        one.push(...heardLines(patchAfter(after, one), node, `${id}.audio`, kinds, taken));
+        const kind = kinds.get(voice.split(' ')[0]!);
+        const notes = kind?.in.find(isNotes)?.name ?? 'notes';
+        const sound = kind?.out.find(isSound)?.name ?? 'audio';
+        const one = [`node ${id} ${voice}`, `wire ${node}.notes -> ${id}.${notes}`];
+        for (const [to, from] of beside ? after.wires : []) {
+            const [turned, port] = splitRef(to);
+            if (turned === beside && kind?.in.find((input) => input.name === port)?.flow === 'value') one.push(`wire ${from} -> ${id}.${port}`);
+        }
+        one.push(...heardLines(patchAfter(after, one), node, `${id}.${sound}`, kinds, taken, beside && `${beside}.${sound}`));
         after = patchAfter(after, one);
         lines.push(...one);
         made.push(id);
@@ -1006,12 +1026,12 @@ function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], {
 }
 
 /** {@link soundLines} for several tracks in one edit, each with its card on the canvas. */
-function soundCardLines(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], kinds: ReadonlyMap<string, Kind>): string[] {
+function soundCardLines(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], kinds: ReadonlyMap<string, Kind>, besides: ReadonlyMap<string, string>): string[] {
     const taken = new Set<string>();
     const lines: string[] = [];
     let after = patch;
     for (const node of nodes) {
-        const heard = soundLines(after, node, kinds, taken);
+        const heard = soundLines(after, node, kinds, taken, besides.get(node));
         after = patchAfter(after, heard);
         lines.push(...heard);
     }
@@ -1070,10 +1090,10 @@ export function doubleTracks(cards: readonly string[]): void {
     if (verbs.length) apply(verbs);
 }
 
-/** The tracks of `arr` with a clip of sound that `before` had not. */
+/** The tracks of `arr` with a clip of sound that they had not in `before`. */
 function tracksWithNewSound(arr: Arrangement, before?: Arrangement | null): ArrangementTrack[] {
-    const had = new Set((before?.tracks ?? []).flatMap((track) => track.clips.map((clip) => clip.id)));
-    return arr.tracks.filter((track) => track.clips.some((clip) => arr.sources?.[clip.sourceId]?.kind === 'audio' && !had.has(clip.id)));
+    const had = new Map((before?.tracks ?? []).map((track) => [trackOf(track), new Set(track.clips.map((clip) => clip.id))]));
+    return arr.tracks.filter((track) => track.clips.some((clip) => arr.sources?.[clip.sourceId]?.kind === 'audio' && !had.get(trackOf(track))?.has(clip.id)));
 }
 
 /** The tracks of `arr` that held only sounds in `before`, and now have notes. */
@@ -1544,7 +1564,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Made when its turn comes: of two tracks asked for at once the first brings the transport of both.
         // The instruments made with their tracks come in the same edit: no track is seen without the one it plays.
         const nodeOf = (track: ArrangementTrack) => songId(trackOf(track), names);
-        const voiced = arr.tracks.flatMap((track) => (track.voice && made.tracks.includes(nodeOf(track)) ? [{ node: nodeOf(track), name: track.name ?? '', voice: track.voice }] : []));
+        const voiced = arr.tracks.flatMap((track) => (track.voice && made.tracks.includes(nodeOf(track)) ? [{ node: nodeOf(track), name: track.name ?? '', voice: track.voice, beside: arr.tracks.find((other) => trackOf(other) === track.beside)?.ref }] : []));
         if (made.tracks.length) patchEdit(() => {
             const { lines } = trackPatchLines(asItIsNow(), session.patch, askedBefore, names, session.kinds);
             if (!transportNode()) madeHere = true;
@@ -1557,7 +1577,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             refreshBindings();
         });
         const sounding = tracksWithNewSound(arr, before);
-        if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds), showCards);
+        if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds, new Map(sounding.flatMap((track) => (track.beside === undefined ? [] : [[nodeOf(track), songId(track.beside, names)]])))), showCards);
         const noted = tracksWithFirstNotes(arr, before);
         if (noted.length) patchEdit(() => givenToNew(session, noted.filter((track) => !trackLeads(session.patch)(nodeOf(track), 'notes')).flatMap((track) => voiceLines(session.patch, nodeOf(track), track, new Set()))));
         // Into another group, or out of one: its sound goes there, after its own mix.
@@ -1572,14 +1592,20 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (store.getState().loopEnabled) loopMoved();
     };
 
+    /** From where to where the song loops now, in beats, or nothing while it does not. */
+    const loopNow = (): string | undefined => {
+        const { arrangement: arr, loopEnabled } = store.getState();
+        const loop = loopEnabled ? arr?.locations?.find((location) => location.kind === 'loop' && location.endTick !== undefined) : undefined;
+        const ppq = arr?.ppq ?? PPQ;
+        return loop && `${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}`;
+    };
+
     /** Tell the transport the loop as it is now. */
     const tellLoop = () => {
         const node = transportNode();
-        const { arrangement: arr, loopEnabled } = store.getState();
-        if (disposed || !node || !arr) return;
-        const loop = loopEnabled ? (arr.locations ?? []).find((location) => location.kind === 'loop' && location.endTick !== undefined) : undefined;
-        const ppq = arr.ppq ?? PPQ;
-        sayLoop(loop ? `loop ${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}` : 'loop off', node);
+        if (disposed || !node || !store.getState().arrangement) return;
+        const loop = loopNow();
+        sayLoop(loop ? `loop ${loop}` : 'loop off', node);
     };
 
     const sayLoop = (words: string, node: string) => {
@@ -1771,11 +1797,22 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     let endingTake = 0;
     const driver: SongTransportDriver = {
         clock: () => status && { tempoBpm: status.bpm, timeSignature: status.meter },
-        play: (arr, tick) => {
+        play: (arr, tick, beat) => {
             const beats = formatNumber(Math.round(tick) / (arr.ppq ?? PPQ));
             const generation = ++playGeneration;
             const cancelled = () => disposed || generation !== playGeneration;
             const go = async (node: string) => {
+                const loop = loopNow();
+                if (beat && loop && !store.getState().countInBars) {
+                    // As far into a round as the hand is, however long the edits before this took: it was there without a gap.
+                    const gone = ((performance.now() - beat.since) * arr.tempoBpm) / 60_000;
+                    await session.songAtOnce([], () => {
+                        void session.transport(`seek ${formatNumber(Number(loop.split(' ')[1]) + gone)}`, node);
+                        void session.transport('play', node);
+                        void session.transport(`seek into ${loop}${beat.late ? ' late' : ''}`, node);
+                    });
+                    return;
+                }
                 await session.transport(`seek ${beats}`, node);
                 if (!cancelled()) await session.transport('play', node);
             };
@@ -1817,6 +1854,13 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             });
         },
         loop: loopMoved,
+        comeRound: (late) => {
+            // Behind the edits that make the loop, however long they take: the engine knows where it is by then.
+            queue = queue.then(() => {
+                const [node, loop] = [transportNode(), loopNow()];
+                if (!disposed && node && loop) void session.transport(`seek into ${loop}${late ? ' late' : ''}`, node);
+            });
+        },
         lacks: (feature) => CORE_SONG_LACKS[feature],
         bringSound: (what) => bringSound(session, what),
         // The track's own node sounds the key on whatever it plays: the

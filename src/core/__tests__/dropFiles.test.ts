@@ -123,10 +123,10 @@ describe('a file whose add-on is on', () => {
         ]);
     });
 
-    it('is a pad beside the others when it is short, and leaves the keyboard to what it plays', async () => {
+    it('is a pad beside the others when it is short, and leaves a controller to what it plays', async () => {
         const { edits } = engine();
         const { binding } = useCoreRuntime.getState();
-        for (const line of ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']) applyOp(binding!.model().patch, parseOp(line)!);
+        for (const line of ['node keys midi.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']) applyOp(binding!.model().patch, parseOp(line)!);
         await dropFiles([wav(), wav()], AT, null);
         expect(edits).toHaveLength(1);
         expect(edits[0]!.lines.filter((line) => /^(un)?wire |^node /.test(line))).toEqual([

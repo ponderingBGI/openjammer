@@ -7,7 +7,7 @@
  * or a song that waited for a gesture.
  */
 
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { normalizeArrangement } from '../../song/normalize';
@@ -259,6 +259,50 @@ describe('the arrangement following a core session', () => {
             const loop = store().arrangement!.locations![0]!;
             store().apply({ kind: 'setLoopRange', location: { ...loop, endTick: 3 * 3840 } });
             expect(await ends()).toEqual(['loop 0 12']);
+        });
+
+        it('comes round into a loop that was closed behind it, once the engine has the loop', async () => {
+            const session = new HeldSession();
+            session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);
+            attach(session);
+            session.giveSong(SONG);
+            await flush();
+            const store = () => useArrangementStore.getState();
+            store().apply({ kind: 'setLoopRange', location: { id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 7680 } });
+            store().setLoopEnabled(true);
+            store().comeRound(true);
+            expect(session.transports, 'it stands still').toEqual([]);
+            store().play(0);
+            says(session, '0-8', 9);
+            store().comeRound(true);
+            const said: string[] = [];
+            await flush();
+            while (session.requests.length + session.transports.length) {
+                for (const { line, answer } of session.requests.splice(0)) {
+                    if (line.startsWith('song ')) session.tell(line.slice('song '.length));
+                    answer(OK);
+                }
+                for (const { words, answer } of session.transports.splice(0)) { said.push(words); answer(OK); }
+                await flush();
+            }
+            expect(said).toContain('loop 0 8');
+            expect(said.at(-1)).toBe('seek into 0 8 late');
+        });
+
+        it('begins as far into the round as the hand is that began the beat', async () => {
+            const session = new HeldSession();
+            session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);
+            attach(session);
+            session.giveSong([...SONG, 'node l location name="Loop" type="loop" at=0 end=7680']);
+            await flush();
+            const store = () => useArrangementStore.getState();
+            useArrangementStore.setState({ loopEnabled: true });
+            const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
+            onTestFinished(() => now.mockRestore());
+            // 100 ms at 120 are a fifth of a beat.
+            store().play(0, { since: 4900, late: true });
+            await flush();
+            expect(session.transports.map((t) => t.words).filter((words) => !words.startsWith('loop'))).toEqual(['hold', 'seek 8.2', 'play', 'seek into 0 8 late', 'go']);
         });
 
         it('lets what plays go on in its place of the music when time comes in before it or goes', async () => {
