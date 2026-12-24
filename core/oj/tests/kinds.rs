@@ -374,6 +374,29 @@ fn a_reverb_tail_is_stereo_bounded_and_dies_away() {
 }
 
 #[test]
+fn a_reverb_soon_has_too_many_echoes_to_tell_apart() {
+    // In a sound of countless echoes as many samples are further out than
+    // their spread as in noise: 31.7%. Few and lone ones, which are heard as
+    // metal, leave most samples near nothing.
+    let scratch = Scratch::new("reverb-thick");
+    let out = scratch.render(&through("test.click", "audio.reverb mix=1"), "0.5");
+    for channel in 0..2 {
+        let heard = side(&out, channel);
+        let thick: Vec<f32> = heard[4_800..24_000]
+            .as_chunks::<960>()
+            .0
+            .iter()
+            .map(|part| {
+                let spread = rms(part);
+                part.iter().filter(|x| x.abs() > spread).count() as f32 / 960.0 / 0.317
+            })
+            .collect();
+        let most = thick.iter().sum::<f32>() / thick.len() as f32;
+        assert!(most > 0.95, "{most} on side {channel}");
+    }
+}
+
+#[test]
 fn a_reverb_that_has_rested_sounds_as_it_did_at_first() {
     let scratch = Scratch::new("reverb-rest");
     // A click at the start and one 20 s later, long after the first one's
