@@ -18,6 +18,8 @@ const layerOf = (clip: ArrangementClip): number => clip.layerIndex ?? 0;
 const meets = (clip: ArrangementClip, from: number, to: number): boolean => clip.startTick < to && from < endOf(clip);
 /** Two places in a sound are the same up to what rounding a tick to a frame makes. */
 const SAME = 3;
+/** Rounds of one loop begin and end this near each other, in ticks: a 32nd. */
+const NEAR = 120;
 
 /** Whether `clip` shows, for as long as it is, what `take` shows there. */
 function partIs(arr: Arrangement, clip: ArrangementClip, take: ArrangementClip): boolean {
@@ -44,6 +46,47 @@ const fills = (clip: ArrangementClip, from: number, to: number): boolean => Math
 /** The takes of a stretch, the oldest layer first: what lies over each other there, or is heard at once. */
 export function takesIn(arr: Arrangement, track: ArrangementTrack, from: number, to: number, picks = picksOf(arr, track)): ArrangementClip[] {
     return track.clips.filter((clip) => !picks.has(clip) && !clip.mute && fills(clip, from, to)).sort(byLayer);
+}
+
+/**
+ * How far the takes reach that were played together with `clip`, one round
+ * after the other: they begin or end with it, and one that was stopped early is
+ * shorter than the rest. No further than to what else lies there, or was chosen.
+ */
+function roundsWith(arr: Arrangement, track: ArrangementTrack, clip: ArrangementClip): { from: number; to: number } {
+    const [start, end] = [clip.startTick, endOf(clip)];
+    let [from, to] = [start, end];
+    const picks = picksOf(arr, track);
+    if (picks.has(clip)) return { from, to };
+    const takes = takesIn(arr, track, from, to, picks);
+    for (const take of takes) {
+        if (Math.abs(take.startTick - start) <= NEAR) to = Math.max(to, endOf(take));
+        if (Math.abs(endOf(take) - end) <= NEAR) from = Math.min(from, take.startTick);
+    }
+    const [first, last] = [from, to];
+    for (const other of track.clips) {
+        if (other.mute || takes.includes(other)) continue;
+        // The rest of a round that is heard behind a shorter one, or before it, is no choice of its own.
+        if (picks.has(other) && ((Math.abs(other.startTick - end) <= NEAR && endOf(other) >= last) || (Math.abs(endOf(other) - start) <= NEAR && other.startTick <= first))) continue;
+        if (endOf(other) > end && other.startTick > start) to = Math.min(to, Math.max(end, other.startTick));
+        if (other.startTick < start && endOf(other) < end) from = Math.max(from, Math.min(start, endOf(other)));
+    }
+    return { from, to };
+}
+
+/**
+ * The stretch in which the takes of `clips` are gone through: where those lie,
+ * and on to the ends of the rounds they were played with. Tracks go together,
+ * so it goes as far as it can on each that has takes there.
+ */
+export function stretchOf(arr: Arrangement, clips: readonly ArrangementClip[]): { from: number; to: number } {
+    const [start, end] = [Math.min(...clips.map((clip) => clip.startTick)), Math.max(...clips.map(endOf))];
+    const reach = arr.tracks.flatMap((track) => {
+        const rounds = clips.filter((clip) => track.clips.includes(clip) && takesIn(arr, track, clip.startTick, endOf(clip)).length > 1).map((clip) => roundsWith(arr, track, clip));
+        return rounds.length ? [{ from: Math.min(...rounds.map(({ from }) => from)), to: Math.max(...rounds.map(({ to }) => to)) }] : [];
+    });
+    if (!reach.length) return { from: start, to: end };
+    return { from: Math.min(start, Math.max(...reach.map(({ from }) => from))), to: Math.max(end, Math.min(...reach.map(({ to }) => to))) };
 }
 
 /** The takes of a track in rows, the oldest first, so that none covers another. Clips that lie alone are in none. */
@@ -126,8 +169,11 @@ export function pickTake(arr: Arrangement, track: ArrangementTrack, take: Arrang
 export function takeHeard(arr: Arrangement, track: ArrangementTrack, from: number, to: number): { takes: ArrangementClip[]; at: number | undefined } {
     const takes = takesIn(arr, track, from, to);
     if (takes.length < 2) return { takes, at: takes.length ? 0 : undefined };
+    // Told where all of them are, if they are together anywhere: one that was
+    // stopped early is heard for less long than what goes on under it.
+    const [all, until] = [Math.max(from, ...takes.map((take) => take.startTick)), Math.min(to, ...takes.map(endOf))];
     const long = new Map<ArrangementClip, number>();
-    for (const one of heardOfTakes(arr, track, from, to)) long.set(one.take, (long.get(one.take) ?? 0) + one.to - one.from);
+    for (const one of all < until ? heardOfTakes(arr, track, all, until) : heardOfTakes(arr, track, from, to)) long.set(one.take, (long.get(one.take) ?? 0) + one.to - one.from);
     const [first, second] = [...long].sort((a, b) => b[1] - a[1]);
     const at = first && first[1] !== second?.[1] ? takes.indexOf(first[0]) : -1;
     return { takes, at: at < 0 ? undefined : at };
