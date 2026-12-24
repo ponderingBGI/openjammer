@@ -19,7 +19,7 @@ describe('Across computers', () => {
         expect(screen.getByRole('button', { name: 'Invite' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Join' })).toBeTruthy();
         // A warning a person must read before linking is visible text, not a hover.
-        const warning = screen.getByText(/They can only edit this patch: not your engine, sound devices or files\. They and Google’s STUN server see your IP address\./);
+        const warning = screen.getByText(/They can change this song, not your files or sound devices\. They and Google, whose server connects you, see your IP address\./);
         expect(warning.closest('[hidden]')).toBeNull();
         // The server's name and what is saved here are its explanation.
         expect(warning.getAttribute('aria-describedby')).toBeTruthy();
@@ -31,12 +31,12 @@ describe('Across computers', () => {
     it('keeps the guest warning on screen while the invitation is out, and drops it once linked', () => {
         useCoreRemote.setState({ status: 'inviting', invitation: 'oj-invite-1.abc' });
         const { unmount } = render(<RemoteLinkSection />);
-        expect(screen.getByText(/They can only edit this patch/)).toBeTruthy();
+        expect(screen.getByText(/They can change this song/)).toBeTruthy();
         expect(screen.getByRole('button', { name: /Copy/ })).toBeTruthy();
         unmount();
         useCoreRemote.setState({ status: 'linked', peerName: 'Ann' });
         render(<RemoteLinkSection />);
-        expect(screen.queryByText(/They can only edit this patch/)).toBeNull();
+        expect(screen.queryByText(/They can change this song/)).toBeNull();
     });
 
     it('shows who it is linked to in a pill, the edits held back, and lets a kind through', () => {
@@ -53,7 +53,7 @@ describe('Across computers', () => {
         expect(pill.className).toContain('oj-status-pill--ok');
         expect(screen.getByText('3 edits from Ann held back')).toBeTruthy();
         // Letting it through runs code here: said where the button is, not in a hover.
-        expect(screen.getByText(/letting them through runs their code on this computer/)).toBeTruthy();
+        expect(screen.getByText(/Let through, it runs on this computer/)).toBeTruthy();
         expect(screen.getByText(/2 messages from Ann dropped/)).toBeTruthy();
         fireEvent.click(screen.getByRole('button', { name: 'Let clap.com.acme.verb through (3)' }));
         expect(letThrough).toHaveBeenCalledWith('clap.com.acme.verb');
@@ -92,12 +92,12 @@ describe('Across computers', () => {
         expect(screen.getByRole('button', { name: 'Invite again' })).toBeTruthy();
     });
 
-    it('turns the hold of kinds not pinned off and on', () => {
+    it('asks before their plugins run here, unless that is turned off', () => {
         const setHold = vi.fn();
         useCoreRemote.setState({ setHoldUnpinnedKinds: setHold });
         render(<RemoteLinkSection />);
-        const toggle = screen.getByRole('checkbox', { name: /Hold unpinned kinds/ });
-        expect(toggle).toHaveAccessibleDescription(/Keeps the other computer from running plugin code on yours/);
+        const toggle = screen.getByRole('checkbox', { name: /Ask before their plugins run here/ });
+        expect(toggle).toHaveAccessibleDescription(/waits until you let it through: it would run on your computer/);
         expect((toggle as HTMLInputElement).checked).toBe(true);
         fireEvent.click(toggle);
         expect(setHold).toHaveBeenCalledWith(false);

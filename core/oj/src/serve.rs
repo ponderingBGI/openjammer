@@ -71,7 +71,7 @@
 
 mod next;
 
-use crate::card_watch::{Losses, Watch};
+use crate::card_watch::{Left, Losses, Watch};
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::input::Input;
@@ -1243,6 +1243,8 @@ struct Service {
     gave_way: Vec<String>,
     /// How often the card went away while the patch played on it.
     losses: Losses,
+    /// The card that was away when somebody chose another device.
+    left: Option<Left>,
     /// Which of the computer's own jobs ran when the sound had a gap.
     timers: crate::timers::Timers,
     /// Whether the sound itself says that its card is away.
@@ -1881,6 +1883,7 @@ fn serve_one(
         back,
         gave_way,
         losses: Losses::default(),
+        left: None,
         timers: Default::default(),
         card_away: false,
         watch,
@@ -4624,7 +4627,8 @@ impl Service {
                 self.stage.leave();
             }
             let job = self.timers.news();
-            if output || input || sides || losses || job {
+            let back = self.left.as_mut().is_some_and(Left::take_changed);
+            if output || input || sides || losses || job || back {
                 news.push("audio changed".to_string());
             }
             for line in news {
@@ -6989,10 +6993,12 @@ impl Service {
     fn audio_line(&self) -> String {
         let said = match &self.stage.sound {
             Some(sound) => format!(
-                "{} {}{}",
+                "{} {}{}{}",
                 sound.describe(),
                 self.losses.describe(),
-                self.timers.describe()
+                self.timers.describe(),
+                (self.left.as_ref().filter(|left| left.is_there()))
+                    .map_or(String::new(), |left| format!(" back={:?}", left.card())),
             ),
             None => "audio off".to_string(),
         };
@@ -7280,7 +7286,12 @@ impl Service {
         settings.rate = Some(asked_rate.unwrap_or(rate));
         // While nothing is heard the device is tried first, off this thread:
         // the sound system may be what is stuck.
-        let open = match sound.standing_in() {
+        // So is a card somebody goes back to: it was gone a moment ago, and
+        // may be listed and not play.
+        let returns = what == "device"
+            && (self.left.as_ref())
+                .is_some_and(|left| settings.device.as_deref() == Some(left.card()));
+        let open = match sound.standing_in() || returns {
             true => crate::sound::open_tried,
             false => crate::sound::open,
         };
@@ -7479,6 +7490,31 @@ impl Service {
             None => self.losses.back(),
         }
         true
+    }
+
+    /// The card chosen by its name that is away now, or was at the start.
+    fn card_missed(&self) -> Option<String> {
+        let named = |device: &Option<String>| device.as_deref().is_some_and(|d| d != "default");
+        let sound = self.stage.sound.as_ref();
+        let lost = sound.filter(|sound| named(&sound.settings().device));
+        let lost = lost.and_then(Sound::lost).map(str::to_string);
+        lost.or_else(|| self.chosen.as_ref()?.device.clone())
+    }
+
+    /// Somebody chose another device. A card that was `away` then is looked
+    /// for from now on, as is one they left before that is still away; none
+    /// is that they play on now.
+    fn leave_card(&mut self, away: Option<String>) {
+        let sound = self.stage.sound.as_ref();
+        let plays = sound.map(Sound::name).unwrap_or_default();
+        // Starting a thread is nothing the sound waits for.
+        self.stage.leave();
+        let other = |card: &str| sound::pair(card).0 != sound::pair(&plays).0;
+        let before = self.left.take();
+        self.left = match away {
+            Some(card) => Some(card).filter(|c| other(c)).and_then(Left::look_for),
+            None => before.filter(|left| !left.is_there() && other(left.card())),
+        };
     }
 
     /// The device chosen for this service is there: play on it. When it
@@ -7921,11 +7957,15 @@ impl Service {
             ["audio", what @ ("device" | "input" | "rate" | "latency"), _, ..] => {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();
                 let value = rest.trim_start_matches(what).trim();
-                let done = self.change_audio(what, value);
-                if done.is_ok() && *what == "device" {
-                    self.chosen = None;
+                let away = self.card_missed();
+                match self.change_audio(what, value) {
+                    Ok(_) if *what == "device" => {
+                        self.chosen = None;
+                        self.leave_card(away);
+                        Ok(self.audio_lines())
+                    }
+                    done => done,
                 }
-                done
             }
             ["audio", "route", node, ..] => {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();

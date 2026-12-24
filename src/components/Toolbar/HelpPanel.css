@@ -23,6 +23,7 @@
     box-shadow: var(--shadow-overlay);
     font-family: var(--font-sans);
     font-size: var(--text-sm);
+    transition: right var(--motion-unfold);
     color: var(--text-primary);
 }
 

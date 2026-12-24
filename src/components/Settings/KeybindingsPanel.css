@@ -1,11 +1,11 @@
 /*
  * Settings, shortcuts: the drawn keyboard (`KeyboardPicture.css`), the field
  * under it, and the shortcuts of the key that was picked or the words written.
- * Rows are oj-ui ListRows, keys are oj-ui Kbd caps, and both confirms are oj-ui
- * Callouts inside the flow: no native dialog, no second overlay.
+ * Rows are oj-ui ListRows, keys are oj-ui Kbd caps.
  */
 
 .keybindings-panel {
+    outline: none;
     display: flex;
     flex-direction: column;
     gap: var(--space-md);
@@ -29,18 +29,6 @@
     margin: 0;
     font-size: var(--text-sm);
     color: var(--text-secondary);
-}
-
-/* ── The reset-everything confirm (in-panel, never a native dialog) ─────── */
-
-.keybindings-confirm__body {
-    margin: 0 0 var(--space-sm);
-}
-
-.keybindings-confirm__actions {
-    display: flex;
-    gap: var(--space-sm);
-    flex-wrap: wrap;
 }
 
 /* ── Where they are at hand ─────────────────────────────────────────────────── */
@@ -136,39 +124,6 @@
 
 .keybindings-reset:hover {
     color: var(--text-primary);
-}
-
-/* ── Conflict, shown inside the row that raised it ─────────────────────── */
-
-.keybindings-conflict {
-    margin: var(--space-xs) 0 var(--space-sm);
-}
-
-.keybindings-conflict-message {
-    margin: 0 0 var(--space-xs);
-}
-
-.keybindings-conflict-list {
-    margin: 0 0 var(--space-sm);
-    padding-left: var(--space-lg);
-}
-
-.keybindings-conflict-list li {
-    margin-bottom: 2px;
-}
-
-.keybindings-conflict-question {
-    margin: 0 0 var(--space-sm);
-}
-
-.keybindings-conflict-question strong {
-    color: var(--text-primary);
-}
-
-.keybindings-conflict-buttons {
-    display: flex;
-    gap: var(--space-sm);
-    flex-wrap: wrap;
 }
 
 /* ── Error state (the boundary's fallback) ─────────────────────────────── */

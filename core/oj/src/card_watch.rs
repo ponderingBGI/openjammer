@@ -12,6 +12,8 @@
 
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long after our last link to a card its going still counts as ours:
@@ -267,6 +269,66 @@ impl Losses {
             said.push_str(&format!(" last_ms={last} lost_at={at} lost={name:?}"));
         }
         said
+    }
+}
+
+/// How often a card that somebody switched away from is looked for, and how
+/// many looks in a row must find it: a loose cable gives it back for a moment.
+/// Only Linux says without listing them whether the cards are others.
+const LOOK_EVERY: Duration = Duration::from_secs(if cfg!(target_os = "linux") { 1 } else { 5 });
+const STEADY: u32 = if cfg!(target_os = "linux") { 5 } else { 2 };
+
+/// A card chosen by its name that went away, and that somebody switched away
+/// from meanwhile. Going back is theirs to choose: `audio` only says when the
+/// card is there again, for whoever offers it.
+pub struct Left {
+    card: String,
+    /// The thread that looks ends when this is let go.
+    there: Arc<AtomicBool>,
+    said: bool,
+}
+
+impl Left {
+    pub fn look_for(card: String) -> Option<Left> {
+        let there = Arc::new(AtomicBool::new(false));
+        let (wanted, tells) = (card.clone(), Arc::downgrade(&there));
+        let looks = move || {
+            crate::background::give_way();
+            let mut look = crate::sound::Look::default();
+            let mut found = 0;
+            loop {
+                std::thread::sleep(LOOK_EVERY);
+                let Some(there) = tells.upgrade() else {
+                    return;
+                };
+                found = match look.finds(&wanted) {
+                    true => (found + 1).min(STEADY),
+                    false => 0,
+                };
+                there.store(found == STEADY, Ordering::Relaxed);
+            }
+        };
+        let thread = std::thread::Builder::new().name("oj look for card".into());
+        thread.spawn(looks).ok()?;
+        Some(Left {
+            card,
+            there,
+            said: false,
+        })
+    }
+
+    pub fn card(&self) -> &str {
+        &self.card
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.there.load(Ordering::Relaxed)
+    }
+
+    /// Whether it came or went since this was last asked.
+    pub fn take_changed(&mut self) -> bool {
+        let there = self.is_there();
+        std::mem::replace(&mut self.said, there) != there
     }
 }
 
