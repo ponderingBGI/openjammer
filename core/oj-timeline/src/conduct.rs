@@ -237,7 +237,7 @@ impl Segment {
             level.warp = None;
             return None;
         }
-        let mut warp = level.warp.unwrap_or_else(|| Warp::new(goal));
+        let mut warp = level.warp.unwrap_or_else(|| Warp::new(song, goal, rate));
         let (mut first, mut last) = ([0.0; 2], [0.0; 2]);
         let mut sound = [[0.0f32; 2]; GO];
         for from in (0..frames).step_by(GO) {
@@ -1082,6 +1082,11 @@ impl Conductor {
                         continue;
                     }
                     segment.start += course.beat * long - segment.offset * ratio;
+                    if ratio == 1.0 {
+                        // On its own frames, as they are given once all are here.
+                        let here = segment.start + segment.offset;
+                        segment.start = here.round() - segment.offset;
+                    }
                     None
                 }
             };

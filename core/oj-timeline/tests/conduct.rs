@@ -1199,6 +1199,56 @@ fn a_clip_that_follows_the_tempo_is_its_sound_as_it_was_made_at_the_sounds_own()
     assert_eq!(left[24_000..119_000], samples[..95_000]);
 }
 
+/// A voice and its breath, or as good as: noise through a soft filter.
+fn murmur(seconds: usize) -> Vec<f32> {
+    let (mut seed, mut held) = (1u32, 0.0f32);
+    let mut next = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        held += (seed as f32 / u32::MAX as f32 - 0.5 - held) * 0.2;
+        held
+    };
+    (0..seconds * RATE as usize).map(|_| next()).collect()
+}
+
+#[test]
+fn a_take_at_the_tempo_it_was_played_at_is_given_sample_by_sample_wherever_it_lies() {
+    let samples = murmur(6);
+    for (bpm, at) in [(98.0, 960), (117.3, 960), (87.5, 1_493), (133.0, 7)] {
+        for start in [0, 11_001] {
+            let hash = "ef".repeat(32);
+            let text = format!(
+                "node t track\nnode a audio sound=blob:{hash}:one.wav bpm={bpm}\nnode c clip track=\"t\" source=\"a\" at={at} len=5760 start={start}"
+            );
+            let mut run = Run::new(&text, settings(bpm));
+            // Its end comes while it plays.
+            let mut held = 0;
+            run.conductor.give_sound([0xef; 32], Sound {
+                samples: Vec::new().into(),
+                channels: 1,
+                rate: RATE as f32,
+                attacks: Vec::new(),
+            });
+            for piece in samples.chunks(100_000) {
+                let more = piece.iter().copied();
+                run.conductor.more_sound(&[0xef; 32], held, more);
+                held += piece.len();
+                run.play(20_000, 64);
+            }
+            let attacks = oj_player::attacks(RATE as u32, 1, &samples);
+            assert!(run.conductor.end_sound(&[0xef; 32], attacks));
+            run.play(80_000, 64);
+            let from = (at as f64 / 960.0 * 60.0 / bpm as f64 * RATE).ceil() as usize;
+            // It begins between two frames, and is heard from the nearer one.
+            let after = |by: usize| {
+                (run.sound[from + SETTLED..120_000].iter())
+                    .zip(&samples[start + SETTLED + by..])
+                    .all(|(heard, made)| heard.0 == *made)
+            };
+            assert!(after(0) || after(1), "{bpm} from {at}, {start} in");
+        }
+    }
+}
+
 #[test]
 fn a_clip_that_follows_the_tempo_keeps_its_key_and_its_beats() {
     // A click on each beat of 120 BPM, heard at others.
