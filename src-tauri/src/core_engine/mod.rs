@@ -285,22 +285,40 @@ fn recent_file(last: &Path) -> PathBuf {
 /// The projects served lately, the last first: one patch a line, those that
 /// are still there.
 fn recent(file: &Path) -> Vec<PathBuf> {
+    let mut there = remembered(file);
+    there.retain(|patch| patch.is_file());
+    there
+}
+
+/// The same with those whose drive is not plugged in: they are among the songs
+/// again when it is.
+fn remembered(file: &Path) -> Vec<PathBuf> {
     let text = std::fs::read_to_string(file).unwrap_or_default();
     let mut seen = Vec::<PathBuf>::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let patch = PathBuf::from(line);
-        if patch.is_file() && !seen.contains(&patch) {
+        if (patch.is_file() || drive_is_away(&patch)) && !seen.contains(&patch) {
             seen.push(patch);
         }
     }
     seen
 }
 
+/// Whether nothing is where the project's folder lay: a drive that is out
+/// leaves no folder, or an empty one. Beside a project that was deleted or
+/// moved there is something still.
+fn drive_is_away(patch: &Path) -> bool {
+    let Some(beside) = patch.parent().and_then(Path::parent) else {
+        return false;
+    };
+    std::fs::read_dir(beside).map_or(true, |mut entries| entries.next().is_none())
+}
+
 fn remember_recent(file: &Path, patch: &Path) {
     let mut list = vec![patch.to_path_buf()];
-    list.extend(recent(file).into_iter().filter(|p| p != patch));
+    list.extend(remembered(file).into_iter().filter(|p| p != patch));
     list.truncate(RECENT);
-    if recent(file) == list {
+    if remembered(file) == list {
         return;
     }
     let text: Vec<String> = list.iter().map(|p| p.display().to_string()).collect();
@@ -2049,6 +2067,34 @@ mod tests {
         // One deleted since is not listed.
         std::fs::remove_file(&patches[RECENT + 1]).unwrap();
         assert!(!recent(&file).contains(&patches[RECENT + 1]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_project_on_a_drive_that_is_out_is_there_again_with_it() {
+        let dir = process::tests::scratch("drive");
+        let file = dir.join("config/core-recent-projects");
+        let drive = dir.join("drive");
+        let [away, gone, here] = [
+            a_patch(&drive, "away", ""),
+            a_patch(&dir, "gone", ""),
+            a_patch(&dir, "here", ""),
+        ];
+        for patch in [&away, &gone] {
+            remember_recent(&file, patch);
+        }
+        std::fs::rename(&drive, dir.join("in a pocket")).unwrap();
+        std::fs::remove_dir_all(gone.parent().unwrap()).unwrap();
+        // Another is served meanwhile, and the list written again. Where a drive
+        // is always put in the same place, that is empty without it.
+        remember_recent(&file, &here);
+        assert_eq!(recent(&file), [here.clone()]);
+        std::fs::create_dir(&drive).unwrap();
+        remember_recent(&file, &here);
+        assert_eq!(remembered(&file), [here.clone(), away.clone()]);
+        std::fs::remove_dir(&drive).unwrap();
+        std::fs::rename(dir.join("in a pocket"), &drive).unwrap();
+        assert_eq!(recent(&file), [here, away]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
