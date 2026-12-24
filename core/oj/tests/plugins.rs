@@ -2487,6 +2487,7 @@ fn a_plugin_that_reports_latency_has_the_paths_beside_it_lined_up() {
 
 #[test]
 fn a_served_patch_lines_up_a_plugin_latency_too() {
+    let _quiet = quiet::alone();
     let s = Scratch::new("latency-live");
     s.scan();
     let patch = s.write("lined.oj", &beside_a_delay());
