@@ -935,23 +935,21 @@ export function NodeCanvas() {
             'canvas.escape', 'canvas.tools', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',
-            'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup', 'view.zoomIn', 'view.zoomOut', 'view.resetView',
+            'canvas.selectAll', 'canvas.duplicate', 'canvas.group', 'canvas.ungroup',
         ];
-        const unregister = registerBindingSet({
-            id: 'node-canvas',
-            scope: 'surface',
-            surface: 'canvas',
-            entries: [
-                ...actions.map((actionId) => ({
-                    actionId,
-                    run: (event: KeyboardEvent) => {
-                        handleKeyDown(event, actionId);
-                        return event.defaultPrevented;
-                    },
-                })),
-            ],
-        });
-        return unregister;
+        const answers = (ids: readonly string[]) => ids.map((actionId) => ({
+            actionId,
+            run: (event: KeyboardEvent) => {
+                handleKeyDown(event, actionId);
+                return event.defaultPrevented;
+            },
+        }));
+        const unregister = [
+            registerBindingSet({ id: 'node-canvas', scope: 'surface', surface: 'canvas', entries: answers(actions) }),
+            // The canvas is there beside whatever has the keys: from the timeline it is seen whole as well.
+            registerBindingSet({ id: 'node-canvas-view', scope: 'global', entries: answers(['view.zoomIn', 'view.zoomOut', 'view.resetView']) }),
+        ];
+        return () => unregister.forEach((off) => off());
         // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
     }, [toggleGhostMode, startConnecting, exitToParent, allNodes, currentViewNodeId, openRing]);
 

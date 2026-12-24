@@ -45,7 +45,8 @@ test('Alt+0, the keys and a pinch all go out until the whole of a large song is 
     const whole = await zoom(page);
     expect(whole).toBeLessThan(0.1);
 
-    // In again, and out by the keys, further than that.
+    // In again, and out by the keys, further than that, also while the timeline has them.
+    await page.locator('.arrangement-surface').click({ position: { x: 700, y: 300 } });
     await page.keyboard.press('Alt+=');
     await expect.poll(() => zoom(page)).toBeGreaterThan(whole);
     for (let turn = 0; turn < 5; turn++) await page.keyboard.press('Alt+-');
@@ -54,9 +55,10 @@ test('Alt+0, the keys and a pinch all go out until the whole of a large song is 
     // And by a pinch, from near by: past what was the end of it, and not yet at the songs.
     await page.keyboard.press('Alt+0');
     await expect.poll(() => zoom(page)).toBeCloseTo(whole, 3);
+    await page.mouse.move(760, 300);
     await page.keyboard.down('Control');
     for (let turn = 0; turn < 20; turn++) await page.mouse.wheel(0, -60);
-    await expect.poll(() => zoom(page)).toBeGreaterThan(0.3);
+    await expect.poll(() => zoom(page)).toBeGreaterThan(whole * 4);
     for (let turn = 0; turn < 40 && (await zoom(page)) > whole; turn++) await page.mouse.wheel(0, 60);
     await page.keyboard.up('Control');
     expect(await zoom(page)).toBeLessThanOrEqual(whole);
