@@ -1222,12 +1222,15 @@ fn a_take_at_the_tempo_it_was_played_at_is_given_sample_by_sample_wherever_it_li
             let mut run = Run::new(&text, settings(bpm));
             // Its end comes while it plays.
             let mut held = 0;
-            run.conductor.give_sound([0xef; 32], Sound {
-                samples: Vec::new().into(),
-                channels: 1,
-                rate: RATE as f32,
-                attacks: Vec::new(),
-            });
+            run.conductor.give_sound(
+                [0xef; 32],
+                Sound {
+                    samples: Vec::new().into(),
+                    channels: 1,
+                    rate: RATE as f32,
+                    attacks: Vec::new(),
+                },
+            );
             for piece in samples.chunks(100_000) {
                 let more = piece.iter().copied();
                 run.conductor.more_sound(&[0xef; 32], held, more);
