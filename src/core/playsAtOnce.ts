@@ -10,7 +10,7 @@
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`). One that is played on its own card, a drum kit,
- *   leaves the keyboard to what it plays.
+ *   leaves the keyboard to what it plays, and so does a sampler with no sound yet.
  * - A sound that waits to be started (a sample, a song) goes to the speaker the same way.
  * - What changes notes on their way (a chord for each key, an arpeggio) goes
  *   right before the instrument, behind its track: what is kept is what the hand did.
@@ -30,7 +30,7 @@
 import { afterStrip, backstage, TRACK_KIND } from './backstage';
 import { mixesOf } from './faderLast';
 import { jointsOf, patchAfter, wiresInto } from './joins';
-import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
+import { handLines, isEmptySampler, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
 import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
 import { connectLines, freeId, startSets, type CoreModel } from './projection';
@@ -51,7 +51,7 @@ const BEAT = [36, 42, -1, 42, 38, 42, 36, 42];
 /** The lines that add a node of `kind` where it plays, or null when nobody can say where that is. */
 export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number | string> = new Map(), beside?: string): string[] | null {
     const id = freeId(model, kind, claimed);
-    const joins = joinsOf({ ...model, patch: patchAfter(model.patch, [`node ${id} ${kind}`]) }, id, beside);
+    const joins = joinsOf({ ...model, patch: patchAfter(model.patch, [[`node ${id} ${kind}`, ...[...sets].map(([port, value]) => `${port}=${value}`)].join(' ')]) }, id, beside);
     if (!joins.length) return null;
     const first = parseOp(joins[0]!);
     const player = first?.op === 'wire' ? kindOf(model, splitRef(first.to)[0])?.id : undefined;
@@ -128,7 +128,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string, byHand?: boolean
     if (spec.id === TUNER) return tunerJoins(model, id, spec, beside);
     if (effectOf(spec)) return effectJoins(model, id, spec, beside);
     if (noteEffectOf(spec)) return noteJoins(model, id, spec, beside);
-    if (isInstrument(spec)) return instrumentJoins(model, id, spec, beside, byHand ?? PLAYED_BY_HAND.has(spec.id));
+    if (isInstrument(spec)) return instrumentJoins(model, id, spec, beside, byHand ?? (PLAYED_BY_HAND.has(spec.id) || isEmptySampler(model, id)));
     if (waitsForSong(spec)) return sequencerJoins(model, id, spec, beside);
     if (spec.id === RECORDER) return recorderJoins(model, id, spec, beside);
     return waits(spec) ? toSpeaker(model, id, spec) : [];

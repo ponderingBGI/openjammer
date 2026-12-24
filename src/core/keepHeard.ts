@@ -10,6 +10,7 @@ import { stepBackForCards } from '../utils/stepBack';
 import type { CoreGraphBinding } from './coreGraph';
 import { splitStoreId } from './coreGroups';
 import { useCoreRuntime } from './coreRuntime';
+import { giveKeyboard } from './keyboardInHand';
 import type { CoreSession, HeardWhat, KeptPast } from './CoreSession';
 import { freePad, freeZone, padsOf, rootPort, zonePort, zonesOf, type Zone } from './coreSampler';
 import { namedKept } from './coreLibrary';
@@ -106,7 +107,10 @@ export const AS_PADS = { attack: '0', sustain: '1', pedal: '1' };
 async function placeOnPad(binding: CoreGraphBinding, sampler: string, { constant }: KeptPast): Promise<boolean> {
     // Read once the sound is there: two fingers fill two pads.
     const pad = nextPadOf(binding, sampler);
-    return pad !== null && binding.setInput(sampler, zonePort(pad.n), constant, 'Keep on a pad', { [rootPort(pad.n)]: String(pad.root), ...(pad.first ? AS_PADS : {}) });
+    if (pad === null || !await binding.setInput(sampler, zonePort(pad.n), constant, 'Keep on a pad', { [rootPort(pad.n)]: String(pad.root), ...(pad.first ? AS_PADS : {}) })) return false;
+    // What was played for it is played on: the keys pitch the first sound.
+    if (pad.first) giveKeyboard(binding.session, binding, { node: sampler });
+    return true;
 }
 
 function nextPadOf({ session }: CoreGraphBinding, sampler: string): ReturnType<typeof nextPad> {

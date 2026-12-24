@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
 import { patchAfter } from '../joins';
-import { givenToNew, handedOn, handLines, isInstrument, playerOf } from '../keyboardInHand';
+import { givenToNew, handedOn, handLines, isEmptySampler, isInstrument, playerOf } from '../keyboardInHand';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -28,6 +28,13 @@ describe('the keyboard in hand', () => {
         expect(handLines(model(SONG), 'keys', 'out')).toEqual([]);
         // A sound on the canvas is a track: it takes notes in to record them, and plays none.
         expect(isInstrument(KINDS.get('timeline.track'))).toBe(false);
+    });
+
+    it('knows a sampler with no sound yet, which nothing would be heard from', () => {
+        const empty = ['node pads audio.sampler root1=60'];
+        expect(isEmptySampler(model(SONG, empty), 'pads')).toBe(true);
+        expect(isEmptySampler(model(SONG, [...empty, 'set pads.zone1 blob:ab:Phrase.wav']), 'pads')).toBe(false);
+        expect(isEmptySampler(model(SONG), 'synth')).toBe(false);
     });
 
     it('leaves what somebody wired: a layer, a cable pulled out, a wheel on something else', () => {
