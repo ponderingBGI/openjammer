@@ -107,7 +107,8 @@ test('@journey J3 Editor\'s Hour on the core — every edit family converges wit
     const beforeCopy = await documentClipCount(page);
     await pointerDrag(page, clips.nth(4), 85, 0, ['Alt']);
     await expect.poll(() => documentClipCount(page)).toBe(beforeCopy + 1);
-    await clickClip(clips.nth(5));
+    // One the copy does not lie over.
+    await clickClip(clips.nth(7));
     await page.keyboard.press('Control+x');
     await page.keyboard.press('Control+v');
     await page.keyboard.press('Control+v');

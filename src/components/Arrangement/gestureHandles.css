@@ -60,20 +60,21 @@
 }
 .arrangement-lane__resize:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* The seam between the header column and the field is the width grip. */
+/* The seam between the header column and the field is the width grip. It lies on the heads' side:
+   on the other it would take the press from the first edge of a clip or a note at the song's start. */
 .arrangement-header-resize {
     position: absolute;
     top: var(--arrangement-ruler-height);
     bottom: 0;
     z-index: 20;
     width: 6px;
-    transform: translateX(-3px);
+    transform: translateX(-100%);
     cursor: col-resize;
 }
 .arrangement-header-resize::after {
     content: '';
     position: absolute;
-    inset: 0 auto 0 3px;
+    inset: 0 0 0 auto;
     width: 1px;
     background: var(--accent-primary);
     opacity: 0;
