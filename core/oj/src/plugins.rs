@@ -2145,8 +2145,9 @@ pub enum Edited {
     /// A person took hold of a control, by the parameter's port (or its
     /// index, when it has no port).
     Begin(Param),
-    /// A parameter has a new value.
-    Value(Param, f64),
+    /// A parameter has a new value. Where the patch never sent it one, with
+    /// the one it had before, from the plugin's state, when that is known.
+    Value(Param, f64, Option<f64>),
     /// The person let go.
     End(Param),
     /// The editor's window is open, as asked for.
@@ -2922,22 +2923,25 @@ impl Hosts {
                     })
                 };
                 let what = match words.as_slice() {
-                    ["param", _, index, value] => {
+                    ["param", _, index, value, was @ ..] => {
                         let (Some((param, port)), Ok(value)) = (param(index), value.parse::<f64>())
                         else {
                             continue;
                         };
-                        match (port, &param) {
+                        let new = value as f32;
+                        let sent = match (port, &param) {
                             (Some(k), _) => {
-                                n.held[k] = Some((value as f32, Instant::now()));
-                                n.sent[k] = value as f32;
+                                n.held[k] = Some((new, Instant::now()));
+                                Some(std::mem::replace(&mut n.sent[k], new))
                             }
-                            (None, Param::Index(i)) => {
-                                n.more_sent.insert(*i, value as f32);
-                            }
-                            _ => {}
-                        }
-                        Edited::Value(param, value)
+                            (None, Param::Index(i)) => n.more_sent.insert(*i, new),
+                            _ => None,
+                        };
+                        let was = match sent.is_some_and(|sent| !sent.is_nan()) {
+                            true => None,
+                            false => was.first().and_then(|was| was.parse().ok()),
+                        };
+                        Edited::Value(param, value, was)
                     }
                     ["gesture", _, "begin", index] => match param(index) {
                         Some((param, _)) => Edited::Begin(param),
@@ -3004,7 +3008,7 @@ impl Hosts {
                         if let Some(k) = port {
                             n.held[k] = Some((now, Instant::now()));
                         }
-                        Edited::Value(param, value)
+                        Edited::Value(param, value, None)
                     }
                     _ => continue,
                 };

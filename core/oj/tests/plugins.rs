@@ -1087,7 +1087,7 @@ fn touching_a_control_while_learning_makes_it_a_port_the_patch_keeps() {
         heard.contains(&"exposed m.level_150".to_string()),
         "{heard:#?}"
     );
-    assert_eq!(heard.last().unwrap(), "edited m unset m.level_150");
+    assert_eq!(heard.last().unwrap(), "edited m set m.level_150 1");
     assert!(
         heard.iter().any(|l| l == "op set m.level_150 0.75"),
         "{heard:#?}"
@@ -1334,7 +1334,10 @@ fn a_control_with_no_port_turned_in_the_editor_goes_into_more() {
             .any(|l| l == "op set m.more \"level_151=1; level_150=0.75\""),
         "{heard:#?}"
     );
-    assert_eq!(heard.last().unwrap(), "edited m set m.more \"level_151=1\"");
+    assert_eq!(
+        heard.last().unwrap(),
+        "edited m set m.more \"level_151=1; level_150=1\""
+    );
     // Exposed by a client, by name, it is a port from then on.
     let said = served.tell(&["expose", "m", "level_160"]);
     assert!(!said.contains("problem"), "{said}");
@@ -2463,6 +2466,40 @@ fn a_change_made_in_a_plugin_editor_comes_back_as_one_undoable_edit() {
 }
 
 #[test]
+fn a_control_only_the_plugins_state_set_goes_back_to_where_it_was() {
+    let s = Scratch::new("editor-state");
+    s.scan();
+    let patch = s.write(
+        "state.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN}\nnode m {MANY}\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let own = s.write("own.state", "ojtest1 value=1.5 shape=0 played=0");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &own, "g.state"]);
+    assert!(ok, "{said}");
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    // The state the patch names may be another by the time this is undone,
+    // so the line says the value itself: `unset` would not bring it back.
+    served.tell(&["editor-open", "g"]);
+    let heard = listener.until("edited g ", Duration::from_secs(10));
+    assert_eq!(heard.last().unwrap(), "edited g set g.gain 1.5");
+    // The same for one that has no port, which taking its name out of
+    // `more` would leave where the hand put it.
+    served.tell(&["editor-open", "m"]);
+    let heard = listener.until("edited m ", Duration::from_secs(10));
+    let last = heard.last().unwrap();
+    assert!(
+        last.starts_with("edited m set m.more \"level_150="),
+        "{last}"
+    );
+    assert!(!last.contains("0.75"), "{last}");
+}
+
+#[test]
 fn a_change_made_in_a_plugin_editor_counts_while_something_moves_the_dial() {
     let s = Scratch::new("editor-moved");
     s.scan();
@@ -3130,9 +3167,9 @@ fn an_editor_window_the_person_closes_is_told_closed() {
     served.tell(&["editor-open", "d"]);
     let heard = listener.until("editor d closed", Duration::from_secs(10));
     let heard = [heard, listener.during(Duration::from_millis(800))].concat();
-    // The level was left at its default by the patch: undoing unsets it.
+    // The patch gave the level nothing: undoing gives it what it had.
     assert!(
-        heard.contains(&"edited d unset d.level".to_string()),
+        heard.contains(&"edited d set d.level 1".to_string()),
         "{heard:#?}"
     );
     let said = served.tell(&["plugins"]);

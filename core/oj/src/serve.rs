@@ -2731,6 +2731,9 @@ struct Editing {
     /// The value the patch gave it before: what undoing the change puts
     /// back. `None` when the patch left it at its default.
     before: Option<Const>,
+    /// The value the plugin's state gave it before, where the patch gave it
+    /// none: the state may be another by the time the change is undone.
+    was: Option<f32>,
     /// A value the editor gave that is not an op yet.
     pending: Option<f32>,
     /// A person holds the control, and whether one let go of it.
@@ -2801,6 +2804,7 @@ impl Service {
         use crate::plugins::{Edited, Param};
         let now = Instant::now();
         for edit in self.stage.player.sandbox.plugins.take_edits() {
+            let mut was = None;
             let (param, value, held) = match edit.what {
                 Edited::Owed | Edited::Sound(Ok(())) => {
                     if edit.what != Edited::Owed {
@@ -2853,7 +2857,10 @@ impl Service {
                 }
                 Edited::Begin(param) => (param, None, Some(true)),
                 Edited::End(param) => (param, None, Some(false)),
-                Edited::Value(param, value) => (param, Some(value), None),
+                Edited::Value(param, value, had) => {
+                    was = had;
+                    (param, Some(value), None)
+                }
             };
             // A parameter that has just become a port is changed by it.
             let mut param = match param {
@@ -2923,6 +2930,7 @@ impl Service {
             let before = self.constant(&edit.node, &port);
             let entry = self.editing.entry(of).or_insert(Editing {
                 before,
+                was: None,
                 pending: None,
                 held: false,
                 let_go: false,
@@ -2937,6 +2945,7 @@ impl Service {
             if let Some(value) = value {
                 entry.pending = Some(value as f32);
                 entry.changed = now;
+                entry.was = entry.was.or(was.map(|was| was as f32));
             }
         }
         self.set_inside(now, false);
@@ -3029,7 +3038,7 @@ impl Service {
             };
             let (node, param) = key;
             let undo = match param {
-                Param::Port(port) => match e.before {
+                Param::Port(port) => match e.before.or(e.was.map(Const::Number)) {
                     Some(value) => format!("set {node}.{port} {value}"),
                     None => format!("unset {node}.{port}"),
                 },
@@ -3050,8 +3059,8 @@ impl Service {
                         }
                         _ => None,
                     };
-                    let text = match was {
-                        Some((_, value)) => more_with(plugin, &now, index, value),
+                    let text = match was.map(|(_, value)| value).or(e.was) {
+                        Some(value) => more_with(plugin, &now, index, value),
                         None => Some(more_without(plugin, &now, index)),
                     };
                     match text {

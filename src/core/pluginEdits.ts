@@ -32,8 +32,10 @@ export function attachPluginEdits(session: CoreSession, change: CoreGraphBinding
     /** Nodes whose state the engine named, until it is known to be of a step or of none. */
     const named = new Map<string, ReturnType<typeof setTimeout>>();
     let last: { node: string; entry: HistoryEntry; at: number } | undefined;
-    /** When this page last asked for an edit of each node: what its plugin says of its state just after is of that. */
+    /** When this page last asked for an edit of each node, and when for a state: what its plugin says just after is of that. */
     const asked = new Map<string, number>();
+    const given = new Map<string, number>();
+    const justNow = (when: number | undefined) => when !== undefined && performance.now() - when < FOLLOWS;
     const lineOf = (ref: string): string => {
         const [node, port] = splitRef(ref);
         const value = session.patch.nodes.get(node)?.sets.get(port);
@@ -52,7 +54,7 @@ export function attachPluginEdits(session: CoreSession, change: CoreGraphBinding
         const state = undo.has(`${node}.state`);
         const now = performance.now();
         if (state) forget(node);
-        if (state && now - (asked.get(node) ?? -Infinity) < FOLLOWS) return void change(lines, [...undo.values()]);
+        if (justNow((state ? asked : given).get(node))) return void change(lines, [...undo.values()]);
         const onto = state && last?.node === node && now - last.at < FOLLOWS ? last.entry : undefined;
         const entry = change(lines, [...undo.values()], 'Change the plugin', onto);
         last = entry && { node, entry, at: now };
@@ -65,7 +67,10 @@ export function attachPluginEdits(session: CoreSession, change: CoreGraphBinding
             if (own) {
                 asked.set(node, performance.now());
                 // Taken back to what it held before the patch named anything: the steps before knew of none.
-                if (port === 'state') change([line], []);
+                if (port === 'state') {
+                    given.set(node, performance.now());
+                    change([line], []);
+                }
                 return;
             }
             // A sound that loads has this in its own step.
