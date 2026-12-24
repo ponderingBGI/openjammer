@@ -16,10 +16,16 @@ export interface SongList {
     songs: readonly ListedSong[];
 }
 
+/** Longer than this is no name of a song. */
+const LONGEST = 500;
+/** Words of a file as they are kept and compared: on one line, not endless, and nothing in them that no address can hold. */
+export const tidy = (words: string): string => words.replace(/\s+/g, ' ').trim().slice(0, LONGEST).replace(/\p{Surrogate}/gu, '');
+
 /** `Artist - Title`, and any other words as a title. */
 export function songOfWords(words: string): ListedSong {
-    const [, artist = '', title = ''] = /^(.+?)\s+[-–—]\s+(.+)$/.exec(words.trim()) ?? [];
-    return title ? { title, artist } : { title: words.trim(), artist: '' };
+    const all = tidy(words);
+    const [, artist = '', title = ''] = /^(.+?) [-–—] (.+)$/.exec(all) ?? [];
+    return title ? { title, artist } : { title: all, artist: '' };
 }
 
 /** The rows of a table, each its fields, whatever stands between them. */

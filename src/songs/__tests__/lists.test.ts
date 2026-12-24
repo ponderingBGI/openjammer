@@ -31,7 +31,19 @@ describe('a list of songs', () => {
         expect(await read('set.txt', 'Friday\n1. Lea - Nacht\n[00:12:30] Sven – Ufer\n')).toMatchObject([{ songs: [{ title: 'Nacht', artist: 'Lea' }, { title: 'Ufer', artist: 'Sven' }] }]);
         const words = file('words.txt', 'Dear all,\nthis is no list - or is it?\nBye\nSo long\n');
         const workflow = file('flow.json', '{"nodes":[]}');
-        expect(await readLists([words, workflow])).toEqual({ lists: [], rest: [words, workflow], unnamed: 0 });
+        const presets = file('Synth.vst3/presets.csv', 'Name,Bank\nWarm Pad,1\nBass,2\n');
+        expect(await readLists([words, workflow, presets])).toEqual({ lists: [], rest: [words, workflow, presets], unnamed: 0 });
+    });
+
+    it('is read beside a file that cannot be, and with an endless line in it', async () => {
+        const broken = { path: 'gone.m3u', file: Object.assign(new File(['x'], 'gone.m3u'), { arrayBuffer: () => Promise.reject(new Error('gone')) }) };
+        const { lists, rest } = await readLists([broken, file('a.m3u', `#EXTM3U\nLea - Nacht.mp3\n${'a '.repeat(500_000)}.mp3\n`)]);
+        expect(rest).toEqual([broken]);
+        expect(lists[0]!.songs.map(({ title }) => title.length)).toEqual([5, 500]);
+        const many = `Title,Artist\n${Array.from({ length: 50_000 }, (_, n) => `Song ${n},Lea`).join('\n')}`;
+        const began = performance.now();
+        expect((await read('many.csv', many))[0]!.songs).toHaveLength(50_000);
+        expect(performance.now() - began).toBeLessThan(2000);
     });
 });
 
@@ -53,6 +65,17 @@ describe('an export of YouTube Music', () => {
         expect([unnamed, rest]).toEqual([1, []]);
     });
 
+    it('leaves what came beside it alone, but not what is in it', async () => {
+        const history = file('t.zip/Takeout/watch-history.json', JSON.stringify([heard('aaaaaaaaaaa', 'Watched Nacht \ud83d', 'Lea - Topic'), heard('aaaaaaaaaaa', 'Watched Nacht \ud83d', 'Lea - Topic')]));
+        const workflow = file('flow.json', '{"nodes":[]}');
+        const { lists, rest } = await readLists([history, file('t.zip/Takeout/subscriptions.csv', 'Channel Id,Channel Url\nx,y\n'), workflow, file('Late.m3u', 'Mo - Fog.mp3')]);
+        expect(lists.map(({ name }) => name)).toEqual(['Most played', 'Late']);
+        expect(rest).toEqual([workflow]);
+        expect(() => shopsOf(lists[0]!.songs[0]!)).not.toThrow();
+        const page = '<div class="outer-cell"><p>title">YouTube Music<br></p><a href="https://music.youtube.com/watch?v=aaaaaaaaaaa">A&#99999999;B</a><a href="x">Lea - Topic</a></div>';
+        expect(await read('watch-history.html', page + page)).toMatchObject([{ songs: [{ title: 'AB' }] }]);
+    });
+
     it('is read in any language, and as a page', async () => {
         const german = ['Nacht', 'Nebel', 'Nacht', 'Nebel'].map((title, n) => heard(`${'ab'[n % 2]!.repeat(11)}`, `„${title}“ angesehen`, 'Lea - Topic'));
         expect(await read('Wiedergabeverlauf.json', JSON.stringify(german))).toMatchObject([{ songs: [{ title: 'Nacht', artist: 'Lea', times: 2 }, { title: 'Nebel', artist: 'Lea', times: 2 }] }]);
@@ -69,18 +92,27 @@ describe('the same song', () => {
         expect(new Set([...others, 'Teardrop'].map(titleKey)).size).toBe(6);
         expect(titleKey('Teardrop - Mad Professor Remix')).toBe(titleKey('Teardrop (Mad Professor Remix) [Official Audio]'));
         expect(titleKey('(You)')).toBe('you');
+        for (const live of ['Angel - Live / Remastered 2012', 'Angel (Live; 2012 Remaster)', 'Angel [Live] (Official Video)']) expect(titleKey(live)).toBe(titleKey('Angel (Live)'));
+        expect(titleKey('Angel (Explicit Part 2)')).toBe(titleKey('Angel (Part 2)'));
         expect(artistKeys('The Beatles, Beyoncé & JAY-Z feat. Mo')).toEqual(['beatles', 'beyonce', 'jay z', 'mo']);
     });
 
     it('is found among what is here by its file, its artist, or its length', () => {
         const song = (name: string, artist?: string, seconds?: number, path?: string) => ({ name, artist, seconds, path });
-        const [a, b, c] = [song('Nacht', 'Lea & Sven', 200), song('Nacht', 'Mo', 100), song('03 track', undefined, 60, '03 track.flac')];
+        const [a, b, c] = [song('Nacht', 'Lea & Sven', 200), song('Nacht', 'Mo', 100), song('sven ufer final', undefined, 60, 'sven ufer final.flac')];
         const own = new OwnSongs([a, b, c], ({ path }) => path);
         expect(own.find({ title: 'Nacht', artist: 'Mo' })).toBe(b);
         expect(own.find({ title: 'Nacht (Remaster)', artist: 'Sven' })).toBe(a);
         expect(own.find({ title: 'Nacht', artist: 'Else' })).toBeUndefined();
         expect(own.find({ title: 'Nacht', artist: '', seconds: 101 })).toBe(b);
-        expect(own.find({ title: 'Ufer', artist: 'Sven', file: '03 Track.flac' })).toBe(c);
+        expect(own.find({ title: 'Ufer', artist: 'Sven', file: 'Sven Ufer final.flac' })).toBe(c);
+    });
+
+    it('is not one that only shares the name of its file, nor a short sound', () => {
+        const own = new OwnSongs([{ name: 'Help', artist: 'The Beatles', seconds: 140, path: 'Track 01.mp3' }, { name: 'x', seconds: 200, path: 'Track 02.mp3' }, { name: 'Thunder', seconds: 1.2, path: 'Thunder.wav' }], ({ path }) => path);
+        expect(own.find({ title: 'Hello', artist: 'Adele', file: 'Track 01.mp3' })).toBeUndefined();
+        expect(own.find({ title: 'Hello', artist: 'Adele', file: 'Track 02.mp3' })).toBeUndefined();
+        expect(own.find({ title: 'Thunder', artist: 'Imagine Dragons' })).toBeUndefined();
     });
 });
 

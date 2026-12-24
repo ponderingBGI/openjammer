@@ -101,7 +101,7 @@ impl Kept {
     }
 }
 
-fn is_sound(path: &Path) -> bool {
+pub(crate) fn is_sound(path: &Path) -> bool {
     path.extension()
         .and_then(|ending| ending.to_str())
         .is_some_and(|ending| SOUNDS.iter().any(|one| one.eq_ignore_ascii_case(ending)))

@@ -283,15 +283,15 @@ export async function dropFiles(source: DataTransfer | readonly (File | Dropped)
     // A folder of Ableton Live is its set, whose sounds are read as they are played.
     const { sets, folders, rest: loose } = await liveSetsIn(Array.isArray(source) ? source.map((one: File | Dropped) => (one instanceof File ? { path: one.name, file: one } : one)) : await droppedFiles(source as DataTransfer));
     const inside = await unzipped(loose);
-    // A list of songs goes onto the shelf.
-    const others = inside.some(mayBeList) ? [...inside.filter((one) => !mayBeList(one)), ...await takeLists(inside.filter(mayBeList))] : inside;
-    if (inside.length && !others.length && !sets.length) return;
-    const dropped = [...sets.map((file) => ({ path: file.name, file })), ...others];
+    const dropped = [...sets.map((file) => ({ path: file.name, file })), ...inside];
     // The state as the engine has it now, not as a page last heard it.
     const said = await binding.session.addons().catch((error: Error) => error);
     if (said instanceof Error) return sayFailed(dropped.map(({ file }) => ({ file, why: said.message })), at, holder);
     const { patches, rest: files } = await patchesIn(dropped);
-    const { plugins, rest } = pluginsIn(files, said.addons);
+    const { plugins, rest: others } = pluginsIn(files, said.addons);
+    // A list of songs goes onto the shelf.
+    const rest = others.some(mayBeList) ? [...others.filter((one) => !mayBeList(one)), ...await takeLists(others.filter(mayBeList))] : others;
+    if (others.length && !rest.length && !patches.length && !plugins.length) return;
     const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...(plugins.length ? [pluginsTogether(plugins, onto.wire)] : [])];
     const byInput = new Map<string, Together>();
     const kinds = new Map<File, string>();

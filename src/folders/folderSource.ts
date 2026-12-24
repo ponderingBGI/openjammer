@@ -45,7 +45,7 @@ export interface FolderSource {
     /** One of its files. Rejects when it is not there. */
     at(path: string): Promise<Readable>;
     /** Have `changed` called whenever something changes in it, with the paths of what did where they are known. Rejects where this cannot be heard; absent where a page cannot. */
-    watch?(changed: (paths: readonly string[]) => void): Promise<() => void>;
+    watch?(changed: (paths: readonly string[]) => void): Promise<() => void | Promise<void>>;
     /** What is found in a song by listening to it. Null for one that cannot be read. Absent where the page listens itself. */
     hear?(path: string): Promise<HeardSong | null>;
     /** Put a new file into it, asking the person if need be, and answer what it is called there. Absent where a page cannot. */
@@ -206,9 +206,9 @@ function appSource(id: string): FolderSource {
                 leave();
                 throw error;
             });
-            return () => {
+            return async () => {
                 leave();
-                void app!.invoke('folder_watch', { id, on: false });
+                await app!.invoke('folder_watch', { id, on: false });
             };
         },
         hear: (path) => app!.invoke<HeardSong | null>('folder_hear', { id, path }),

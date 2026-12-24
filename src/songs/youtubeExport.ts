@@ -8,7 +8,7 @@
  * alone; what these are called is known from the history and the library.
  */
 
-import { columnsOf, readTable, songOfWords, type ListedSong, type SongList } from './listed';
+import { columnsOf, readTable, songOfWords, tidy, type ListedSong, type SongList } from './listed';
 
 interface Text { path: string; text: string }
 
@@ -58,8 +58,10 @@ function heardOfJson(text: string): Heard[] {
 }
 
 const SIGNS: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ' };
+/** A sign by its number. One that there is not says nothing. */
+const signOf = (number: number) => (number <= 0x10ffff ? String.fromCodePoint(number) : '');
 const unescaped = (words: string) => words.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (all, decimal?: string, hex?: string, name?: string) =>
-    (decimal ? String.fromCodePoint(Number(decimal)) : hex ? String.fromCodePoint(Number.parseInt(hex, 16)) : SIGNS[name!.toLowerCase()] ?? all));
+    (decimal ? signOf(Number(decimal)) : hex ? signOf(Number.parseInt(hex, 16)) : SIGNS[name!.toLowerCase()] ?? all));
 
 /** The page has a cell for each, with the service, a link to the song and one to its channel. */
 function heardOfPage(text: string): Heard[] {
@@ -81,9 +83,9 @@ function songOf({ words, channel }: Omit<Heard, 'id'>): ListedSong | null {
     // One that is gone is called by its address.
     if (!words.trim() || /^https?:/.test(words)) return null;
     const artist = /^(.+) - Topic$/.exec(channel)?.[1];
-    if (artist) return { title: words.trim(), artist };
+    if (artist) return { title: tidy(words), artist: tidy(artist) };
     const song = songOfWords(words);
-    return song.artist ? song : { ...song, artist: channel.replace(/\s*VEVO$/i, '').replace(/([a-z])([A-Z])/g, '$1 $2').trim() };
+    return song.artist ? song : { ...song, artist: tidy(channel.replace(/\s*VEVO$/i, '').replace(/([a-z])([A-Z])/g, '$1 $2')) };
 }
 
 export function readExport(files: readonly Text[]): { lists: SongList[]; unnamed: number } {
@@ -110,7 +112,7 @@ export function readExport(files: readonly Text[]): { lists: SongList[]; unnamed
         if (title === undefined) continue;
         for (const row of rows) {
             if (!row[title]) continue;
-            const song = { title: row[title], artist: (artist !== undefined && row[artist]) || '' };
+            const song = { title: tidy(row[title]), artist: tidy((artist !== undefined && row[artist]) || '') };
             library.push(song);
             if (id !== undefined && row[id]) known.set(row[id], song);
         }

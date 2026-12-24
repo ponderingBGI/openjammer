@@ -10,7 +10,7 @@
  */
 
 import type { Dropped } from '../utils/droppedFiles';
-import { columnsOf, plain, readTable, songOfWords, type Column, type ListedSong, type SongList } from './listed';
+import { columnsOf, plain, readTable, songOfWords, tidy, type Column, type ListedSong, type SongList } from './listed';
 import { isExport, readExport } from './youtubeExport';
 
 /** Files that can be nothing else than such a list. */
@@ -72,7 +72,7 @@ function readXspf(text: string): SongList[] {
         const place = fileOfPlace(say(track, 'location'));
         const [title, artist] = [say(track, 'title'), say(track, 'creator')];
         const words = title || (place.file && stem(place.file));
-        return words ? [{ ...(artist ? { title: words, artist } : songOfWords(words)), ...lengthOf(Number(say(track, 'duration')) / 1000), ...place }] : [];
+        return words ? [{ ...(artist ? { title: tidy(words), artist: tidy(artist) } : songOfWords(words)), ...lengthOf(Number(say(track, 'duration')) / 1000), ...place }] : [];
     });
     const root = xml.documentElement;
     return [{ name: root ? say(root, 'title') : '', songs }];
@@ -90,19 +90,25 @@ function readRows(rows: string[][]): SongList[] {
     const columns = columnsOf(head);
     if (columns?.title === undefined) return [];
     const lists = new Map<string, ListedSong[]>();
+    let made = 0;
     for (const row of songs) {
         const say = (column: Column) => (columns[column] === undefined ? '' : row[columns[column]] ?? '');
         const title = say('title');
         if (!title) continue;
         const times = Number(say('times'));
         const song: ListedSong = {
-            ...(say('artist') ? { title, artist: say('artist') } : songOfWords(title)),
+            ...(say('artist') ? { title: tidy(title), artist: tidy(say('artist')) } : songOfWords(title)),
             ...lengthOf(secondsOf(say('seconds'), head[columns.seconds ?? -1] ?? '')),
             ...fileOfPlace(say('file')),
             ...(times > 0 ? { times } : {}),
         };
-        lists.set(say('list'), [...lists.get(say('list')) ?? [], song]);
+        const list = lists.get(say('list'));
+        if (list) list.push(song);
+        else lists.set(say('list'), [song]);
+        if (song.artist) made++;
     }
+    // Many tables have names in them: of songs it says who made them.
+    if (made * 2 <= songs.length) return [];
     return [...lists].map(([name, all]) => ({ name, songs: all }));
 }
 
@@ -135,20 +141,32 @@ function readText(ending: string, text: string): SongList[] {
     return table.length ? table : [{ name: '', songs: readLines(text) }];
 }
 
+/** The zip or the folder a file came in, or null for one that came alone. */
+const cameWith = (path: string) => (path.includes('/') ? path.split('/')[0]! : null);
+
 /** The lists among some files, and the files that are none. `unnamed` counts songs of which the lists say no name. */
 export async function readLists(files: readonly Dropped[]): Promise<{ lists: SongList[]; rest: Dropped[]; unnamed: number }> {
-    const texts: Array<{ from: Dropped; text: string }> = [];
-    const rest: Dropped[] = [];
+    const exported: Array<{ path: string; text: string }> = [];
+    const lists: SongList[] = [];
+    const others: Array<{ from: Dropped; text: boolean }> = [];
     for (const from of files) {
-        if (MAY_BE.test(from.path) && from.file.size <= MOST) texts.push({ from, text: await textOf(from.file) });
-        else rest.push(from);
+        const text = MAY_BE.test(from.path) && from.file.size <= MOST;
+        // One that cannot be read is no list, and the others are none the worse for it.
+        const found = text ? await listsOf(from).catch(() => []) : [];
+        if (found === 'export') exported.push({ path: from.path, text: await textOf(from.file) });
+        else if (found.length) lists.push(...found);
+        else others.push({ from, text });
     }
-    if (texts.some(({ from, text }) => isExport(from.path, text))) return { ...readExport(texts.map(({ from, text }) => ({ path: from.path, text }))), rest };
-    const lists = texts.flatMap(({ from, text }) => {
-        const [, name = from.file.name, ending = ''] = /^(.*)\.(\w+)$/.exec(from.file.name) ?? [];
-        const found = readText(ending.toLowerCase(), text).filter(({ songs }) => songs.length);
-        if (!found.length) rest.push(from);
-        return found.map((list) => ({ ...list, name: list.name || name }));
-    });
-    return { lists, rest, unnamed: 0 };
+    const { lists: own, unnamed } = exported.length ? readExport(exported) : { lists: [], unnamed: 0 };
+    // Such an export has more tables and pages beside those that name songs. Nothing is to be said of them.
+    const beside = new Set(exported.map(({ path }) => cameWith(path)));
+    beside.delete(null);
+    return { lists: [...own, ...lists], rest: others.filter(({ from, text }) => !text || !beside.has(cameWith(from.path))).map(({ from }) => from), unnamed };
+}
+
+async function listsOf({ path, file }: Dropped): Promise<SongList[] | 'export'> {
+    const text = await textOf(file);
+    if (isExport(path, text)) return 'export';
+    const [, name = file.name, ending = ''] = /^(.*)\.(\w+)$/.exec(file.name) ?? [];
+    return readText(ending.toLowerCase(), text).filter(({ songs }) => songs.length).map((list) => ({ ...list, name: tidy(list.name) || name }));
 }

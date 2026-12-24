@@ -4,7 +4,7 @@
  * IndexedDB, for every project.
  */
 
-import { createStore, get, set } from 'idb-keyval';
+import { createStore, delMany, setMany, values } from 'idb-keyval';
 import { create } from 'zustand';
 import type { SongList } from '../songs/listed';
 
@@ -23,15 +23,18 @@ export const useListStore = create<ListState>(() => ({ lists: {} }));
 const kept = createStore('openjammer-lists', 'kept');
 let loaded: Promise<void> | null = null;
 
-/** The lists of earlier visits. Until they are here, nothing is written over them. */
+/** The lists of earlier visits. Each is kept by itself: another tab may put others there. */
 export function loadLists(): Promise<void> {
-    loaded ??= get<ListState['lists']>('lists', kept).catch((error: unknown) => {
+    loaded ??= values<KeptList>(kept).catch((error: unknown) => {
         console.error('[lists] not read:', error);
-        return undefined;
+        return [];
     }).then((had) => {
-        useListStore.setState(({ lists }) => ({ lists: { ...had, ...lists } }));
-        useListStore.subscribe(({ lists }, was) => {
-            if (lists !== was.lists) void set('lists', lists, kept).catch((error: unknown) => console.error('[lists] not kept:', error));
+        useListStore.setState(({ lists }) => ({ lists: { ...Object.fromEntries(had.map((list) => [list.id, list])), ...lists } }));
+        useListStore.subscribe(({ lists }, { lists: was }) => {
+            if (lists === was) return;
+            const written = Object.values(lists).filter((list) => was[list.id] !== list);
+            const gone = Object.keys(was).filter((id) => !lists[id]);
+            void Promise.all([setMany(written.map((list) => [list.id, list]), kept), delMany(gone, kept)]).catch((error: unknown) => console.error('[lists] not kept:', error));
         });
     });
     return loaded;
@@ -39,15 +42,18 @@ export function loadLists(): Promise<void> {
 
 /** Put lists on the shelf, the first of them on top. One that is there under its name is written anew. Answers the id of the first. */
 export function putLists(lists: readonly SongList[]): string | null {
-    const next = { ...useListStore.getState().lists };
+    const had = Object.values(useListStore.getState().lists);
     const now = Date.now();
-    const ids = lists.map(({ name, songs }, n) => {
-        const id = Object.values(next).find((had) => had.name === name)?.id ?? crypto.randomUUID();
-        next[id] = { id, name, songs, at: now - n };
-        return id;
+    const names = new Set<string>();
+    const put = lists.map(({ name: called, songs }, n): KeptList => {
+        // Two that came together under one name are two.
+        let name = called;
+        for (let next = 2; names.has(name); next++) name = `${called} ${next}`;
+        names.add(name);
+        return { id: had.find((one) => one.name === name)?.id ?? crypto.randomUUID(), name, songs, at: now - n };
     });
-    useListStore.setState({ lists: next });
-    return ids[0] ?? null;
+    useListStore.setState({ lists: { ...useListStore.getState().lists, ...Object.fromEntries(put.map((list) => [list.id, list])) } });
+    return put[0]?.id ?? null;
 }
 
 /** A list was opened: it stands before the others from then on. */

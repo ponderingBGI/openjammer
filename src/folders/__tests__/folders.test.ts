@@ -158,6 +158,30 @@ describe('a folder the browser hands over', () => {
         expect(await idOfFolder(picked(new Dir('Samples', {})))).not.toBe(id);
     });
 
+    it('keeps what was said of a file that is copied first and deleted later, or the other way round', async () => {
+        const dir = new Dir('Samples', tree());
+        const id = await add(picked(dir));
+        const said = { more: ['dark'], less: [] };
+        useFolderStore.setState({ said: { [soundId(id, 'Drums/Kick.wav')]: said } });
+        dir.tree.Kicks = { 'Kick.wav': 'kick' };
+        await lookThrough(id);
+        expect(useFolderStore.getState().said).toEqual({ [soundId(id, 'Drums/Kick.wav')]: said });
+        delete (dir.tree.Drums as Tree)['Kick.wav'];
+        await lookThrough(id);
+        expect(useFolderStore.getState().said).toEqual({ [soundId(id, 'Kicks/Kick.wav')]: said });
+        delete dir.tree.Kicks;
+        await lookThrough(id);
+        dir.tree['Kick.wav'] = 'kick';
+        await lookThrough(id);
+        expect(useFolderStore.getState().said).toEqual({ [soundId(id, 'Kick.wav')]: said });
+
+        // Nothing changed: nothing is written, which may lie in that folder itself.
+        await settled();
+        const { folders } = useFolderStore.getState();
+        await lookThrough(id);
+        expect(useFolderStore.getState().folders).toBe(folders);
+    });
+
     it('keeps what is said of one sound beside what another tab said of others', async () => {
         const id = await add(picked(new Dir('Samples', tree())));
         const [kick, song] = [soundId(id, 'Drums/Kick.wav'), soundId(id, 'Song.flac')];

@@ -35,6 +35,10 @@ const MINORS: [&str; 12] = [
 /// The key of a song of which `notes` are the lows and low mids, `rate` of
 /// them a second. None where it cannot be told.
 pub(crate) fn key(notes: &[f32], rate: f64) -> Option<&'static str> {
+    // A file may say any rate. The highest tone needs this much.
+    if rate < 2000.0 {
+        return None;
+    }
     // In tune the tones are the loudest.
     let heard = BESIDE.map(|beside| steps(notes, rate, beside));
     let best = |a: ([f64; 12], f64), b: ([f64; 12], f64)| if b.1 > a.1 * 1.02 { b } else { a };
@@ -148,6 +152,12 @@ mod tests {
         assert_eq!(key(&song(&major, 0.0), RATE), Some("A"));
         let up = major.map(|chord| chord.map(|tone| tone + 4));
         assert_eq!(key(&song(&up, -0.4), RATE), Some("Db"));
+    }
+
+    #[test]
+    fn a_song_at_an_odd_rate_is_in_none() {
+        assert_eq!(key(&[0.5; 64], 1.0), None);
+        assert_eq!(key(&[0.5; 64], 0.0), None);
     }
 
     #[test]

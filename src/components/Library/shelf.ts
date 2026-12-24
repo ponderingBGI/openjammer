@@ -115,13 +115,19 @@ export function rowOfWeb(song: FreeSong): ShelfRow {
 export const ownSongs = (all: readonly ShelfRow[]): OwnSongs<ShelfRow> =>
     new OwnSongs(all, ({ file, kept }) => (file ? file.sound.path.split('/').at(-1) : kept && fileOf(kept.blob) || undefined));
 
+/** A song that is not here as a row, made once. */
+const lacking = new WeakMap<ListedSong, ShelfRow>();
+
 /** A list as rows, in its order: the sounds that are here, each once, and the songs that are not. */
 export function rowsOfList(list: SongList & { id: string }, own: OwnSongs<ShelfRow>): ShelfRow[] {
     const rows = new Map<string, ShelfRow>();
     for (const song of list.songs) {
         const here = own.find(song);
         const id = here?.id ?? `${list.id}/${song.artist}/${song.title}`;
-        if (!rows.has(id)) rows.set(id, here ?? rowOf(id, song.title, [], [], { artist: song.artist || undefined, seconds: song.seconds, lacks: song }));
+        if (rows.has(id)) continue;
+        const row = here ?? lacking.get(song) ?? rowOf(id, song.title, [], [], { artist: song.artist || undefined, seconds: song.seconds, lacks: song });
+        if (!here) lacking.set(song, row);
+        rows.set(id, row);
     }
     return [...rows.values()];
 }

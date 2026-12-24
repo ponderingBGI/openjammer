@@ -9,13 +9,16 @@
 //! more of them, is looked through when the page comes to the front.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::event::ModifyKind;
+use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::Emitter;
+
+use crate::folders::is_sound;
 
 /// Told to the page with the id of a folder in which something changed.
 const CHANGED: &str = "folder-changed";
@@ -53,17 +56,16 @@ impl Watched {
 fn watch(folder: &Path, changed: impl Fn() + Send + 'static) -> Result<RecommendedWatcher, String> {
     let said = |e: notify::Error| e.to_string();
     let (tell, heard): (Sender<()>, Receiver<()>) = channel();
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        // One that was only read did not change. What went wrong may have hidden a change.
-        let news = event.map_or(true, |event| {
-            let hidden = !event.paths.is_empty() && event.paths.iter().all(|path| is_hidden(path));
-            !hidden && !matches!(event.kind, EventKind::Access(_))
-        });
-        if news {
+    let root = folder.to_path_buf();
+    // What went wrong may have hidden a change.
+    let hear = move |event: notify::Result<Event>| {
+        if event.map_or(true, |event| is_news(&root, &event)) {
             let _ = tell.send(());
         }
-    })
-    .map_err(said)?;
+    };
+    // The list does not follow links either.
+    let config = Config::default().with_follow_symlinks(false);
+    let mut watcher = RecommendedWatcher::new(hear, config).map_err(said)?;
     watcher
         .watch(folder, RecursiveMode::Recursive)
         .map_err(said)?;
@@ -81,10 +83,32 @@ fn watch(folder: &Path, changed: impl Fn() + Send + 'static) -> Result<Recommend
     Ok(watcher)
 }
 
-/// The list leaves hidden files out ([`crate::folders`]).
-fn is_hidden(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+/// Whether the list of `root` may be another one after this. Anything else
+/// that is written there, by this app too, is no news.
+fn is_news(root: &Path, event: &Event) -> bool {
+    if event.need_rescan() || event.paths.is_empty() {
+        return !matches!(event.kind, EventKind::Access(_));
+    }
+    // Something was only read, or came, went or has another name.
+    let (read, there) = match event.kind {
+        EventKind::Access(_) => (true, false),
+        EventKind::Modify(ModifyKind::Name(_)) => (false, true),
+        EventKind::Modify(_) => (false, false),
+        _ => (false, true),
+    };
+    !read
+        && event.paths.iter().any(|path| {
+            // A folder with sounds in it may have come or gone. One that is gone cannot be asked what it was.
+            !is_hidden(root, path)
+                && (is_sound(path) || (there && (path.is_dir() || !path.exists())))
+        })
+}
+
+/// The list leaves out what is hidden, and all that lies in it ([`crate::folders`]).
+fn is_hidden(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root).unwrap_or(path).components().any(
+        |part| matches!(part, Component::Normal(name) if name.to_string_lossy().starts_with('.')),
+    )
 }
 
 #[cfg(test)]
@@ -114,6 +138,9 @@ mod tests {
         while told.recv_timeout(Duration::from_secs(1)).is_ok() {}
         std::fs::read(root.join("one.wav")).unwrap();
         std::fs::write(root.join(".part"), [0; 9]).unwrap();
+        std::fs::create_dir_all(root.join(".app/data")).unwrap();
+        std::fs::write(root.join(".app/data/three.wav"), [0; 9]).unwrap();
+        std::fs::write(root.join("cover.jpg"), [0; 9]).unwrap();
         assert!(told.recv_timeout(Duration::from_secs(1)).is_err());
 
         drop(watcher);
