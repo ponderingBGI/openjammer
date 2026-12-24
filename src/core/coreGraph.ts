@@ -54,6 +54,7 @@ import { tauriBridge } from './desktopBridge';
 import { fetchPlugin, knownFor, morePluginActions, offeredPlugins, useMorePlugins } from './morePlugins';
 import { bringOwn, ownPluginActions, ownPlugins, pluginFiles, type PluginFile } from './ownPlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
+import { attachPluginSounds } from './pluginSounds';
 import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
@@ -262,6 +263,18 @@ export interface CoreGraphBinding {
      * Resolves to its id, or null when refused.
      */
     insertKind(kind: string, wire: string, position?: Position): Promise<string | null>;
+    /**
+     * Add a node of a kind as the field does: on the cable that is chosen,
+     * else joined to what is there, and choose it. Resolves to its id, or
+     * null when refused.
+     */
+    addWanted(kind: string, ctx?: ActionCtx): Promise<string | null>;
+    /**
+     * What a plugin changed by itself after this page asked something of it,
+     * and what takes it back: one step of undo called `label`,
+     * or with none part of the steps before it, which do not stop at it.
+     */
+    changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string): void;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /**
@@ -627,7 +640,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * new": on the sound cable that is chosen, else joined to what is there
      * where that is plain ({@link playsAtOnce}).
      */
-    const addAndChoose = async (kind: string, ctx?: ActionCtx) => {
+    const addAndChoose = async (kind: string, ctx?: ActionCtx): Promise<string | null> => {
         const own = recordedOf(kind)?.sets;
         const sets = own && new Map(Object.entries(own));
         const holder = viewed();
@@ -636,11 +649,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (wire) {
             const into = store.getState().connections.get(wire)?.targetNodeId ?? '';
             const on = await binding.insertKind(kind, wire);
-            if (!on || detached) return;
+            if (!on || detached) return null;
             store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
             // What moved on to make room stays in sight, unless they went elsewhere meanwhile.
             if (viewed() === holder) stepBackForCards([on, into]);
-            return;
+            return on;
         }
         const joined = await addJoined(kind, holder, ctx, sets);
         const level = joined ? null : scope(holder);
@@ -648,10 +661,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const place = size ? placeInSight(size, holder, ctx?.point) : ctx?.point;
         const id = joined ?? await binding.addKind(kind, place, sets ?? firstSets(kind));
         if (!joined && id && size && place && viewed() === holder) stepBackFor({ ...place, ...size });
-        if (!id || detached) return;
+        if (!id || detached) return null;
         store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
         // A new fader stands at its right end (`firstSets`) and takes the next dials that are turned.
         if (kind === MORPH_KIND) listenWith({ node: id, end: 'b' });
+        return id;
     };
     /** Add it with its cables in one step; null when it has none to be given. */
     const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
@@ -698,6 +712,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (now.scan.result !== before.scan.result) registerKinds();
         }),
         attachCorePlugins(session),
+        attachPluginSounds(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
         ...(inDesktopCore() ? [attachSetList(session)] : []),
@@ -1744,6 +1759,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             await this.idle();
             // A detach lets go of everyone waiting: what they waited for is no longer this binding's to hand out.
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
+        },
+        addWanted: addAndChoose,
+        changedByPlugin(lines, undo, label) {
+            if (label) recordEntry([...lines], [...undo], label);
+            else for (const line of lines) passOver(line, undo);
         },
         async insertKind(kind, wire, position) {
             // A wire at the level it is on: `g/lp.audio` is the wire into lp.audio inside g.

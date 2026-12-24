@@ -25,7 +25,7 @@ const led = (): Array<{ track: string; instrument: string }> =>
 const tracks = () => (useArrangementStore.getState().arrangement?.tracks ?? []).map((track) => ({ id: track.id ?? track.ref, node: songId(track.id ?? track.ref), name: track.name }));
 
 /** The one track that plays an instrument, if it is called the same. */
-function playerOf(node: GraphNode) {
+export function playerOf(node: GraphNode) {
     const players = led().filter(({ instrument }) => instrument === node.id);
     return players.length === 1 ? tracks().find((track) => track.node === players[0]!.track && track.name === nodeName(node)) : undefined;
 }

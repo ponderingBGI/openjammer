@@ -21,10 +21,11 @@ import { parseBlobRef } from '../../core/coreLive';
 import { findSong, foundSong } from '../../core/coreSongs';
 import { linesCutAtHits, SLICER } from '../../core/sampleHits';
 import type { CoreDoc, Kind, KindPort } from '../../core/protocol';
+import { splitRef } from '../../core/protocol';
 import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
-import { lookAtNode, lookAtSound, unseen } from './listen';
+import { levelOf, lookAtNode, lookAtSound, saysNow, unseen } from './listen';
 import { lookAtMix } from './mix';
 import { piecesSaid } from './pieces';
 import { placesOnCanvas } from '../../utils/canvasInSight';
@@ -250,7 +251,7 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
     if ('refused' in planned) return no(`Nothing was changed: ${planned.refused}`);
     if (!planned.lines.length) return { ok: true, text: 'It is so already.', touched: planned.touched };
     if (!answer.ok) {
-        const why = answer.reasons.join('; ') || 'the engine refused it';
+        const why = (answer.reasons.join('; ') || 'the engine refused it').replace(/is an event and cannot be set/g, '$&: to press it once, use `transport` with do "press"');
         return no(answer.unknown ? `The connection to the engine went away, so some of it may be in: look at the patch. ${why}` : `Nothing was changed: ${why}`);
     }
     changedAt = performance.now();
@@ -374,8 +375,23 @@ async function transport(binding: CoreGraphBinding, args: Record<string, unknown
             if (!(bpm > 0)) return no('tempo: bpm is a number over 0.');
             return (await setCoreTempo(binding, bpm)) ? { ok: true, text: `${bpm} bpm.`, changed: true } : no('The tempo was not taken: the patch may have no ctl.transport, or a drum machine leads it.');
         }
+        case 'press': {
+            const input = String(args.input ?? '');
+            const [node, port] = splitRef(input);
+            const { model, local } = levelOf(binding, node);
+            const kind = model.kinds.get(model.patch.nodes.get(local)?.kind ?? '');
+            const buttons = kind?.in.filter(({ flow, type }) => flow === 'event' && type === 'trigger').map(({ name }) => name) ?? [];
+            if (!kind) return no(`press: there is no node ${node || '(input is <node>.<input>, like looper.record)'}.`);
+            if (!buttons.includes(port)) return no(`press: ${port || 'that'} is no button of ${node}, which has ${buttons.join(', ') || 'none'}.`);
+            // What a run costs is for the person to spend.
+            if (kind.costs) return no(`press: a run of ${node} costs something, so the person presses that one.`);
+            const answer = await session.fire(input, args.value === undefined ? undefined : Number(args.value));
+            if (!answer.ok) return no(answer.reasons.join('; ') || 'The engine did not take it.');
+            await new Promise((resolve) => setTimeout(resolve, HEARD_AFTER_MS));
+            return { ok: true, text: `Pressed ${input}. ${await saysNow(binding, node)}`.trim(), touched: [node] };
+        }
         default:
-            return no('transport: do is play, pause, seek or tempo.');
+            return no('transport: do is play, pause, seek, tempo or press.');
     }
 }
 

@@ -15,6 +15,7 @@ import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { firstTransport, parseTransportLine } from './coreTransport';
+import { earlyKeys } from './nextPage';
 import { takePadsAlong } from './padsAlong';
 import { formatNumber, quoteText, unquoteText } from './protocol';
 import { nextLine } from './songGrid';
@@ -124,10 +125,24 @@ let asked: { id: string; path: string | null } | null = null;
 let said: { is: string; path: string; why: string } | null = null;
 /** The change was asked for: the engine's word is waited for. */
 let going = false;
+/** Another song plays, and its page is about to take the place of this one: what is pressed now is for that page. */
+let leaving = false;
+const PRESSED = 'openjammer.set-pressed';
+
+/** The song that was pressed as the page before went. */
+function pressedBefore(): SetSong | null {
+    try {
+        const kept = sessionStorage.getItem(PRESSED);
+        sessionStorage.removeItem(PRESSED);
+        return kept ? (JSON.parse(kept) as SetSong) : null;
+    } catch {
+        return null;
+    }
+}
 
 /** Ask the engine for the song that was pressed, or else for the one that comes next. */
 function prepare(): void {
-    if (!session || session.status !== 'live' || going) return;
+    if (!session || session.status !== 'live' || going || leaving) return;
     const { songs, last, ready, pressed, failed } = useSetList.getState();
     const now = playsNow();
     if (!now) return;
@@ -161,7 +176,7 @@ function prepare(): void {
 
 /** Take in what the engine said of the song that was asked for. */
 function hear(): void {
-    if (!asked?.path || !said || said.is === 'on') return;
+    if (!asked?.path || !said || said.is === 'on' || leaving) return;
     const { id } = asked;
     if (said.path !== asked.path) {
         // Another page or program chose what comes next. It is asked for again when it is
@@ -220,7 +235,7 @@ async function go(on: CoreSession, song: SetSong): Promise<void> {
     takePadsAlong(on, inSet);
     // It says which one is meant: another program may have changed what comes next.
     const { ok, reasons, gone } = await on.request(`next go ${quoteText(asked?.path ?? song.id)}${at ? ` play at ${formatNumber(at.beat)}` : ''}`);
-    if (!ok && !gone && useSetList.getState().pressed?.id === song.id) fails(song.id, reasons.join('; '));
+    if (!ok && !gone && !leaving && useSetList.getState().pressed?.id === song.id) fails(song.id, reasons.join('; '));
 }
 
 /** Play another project: as soon as it is ready, a song of the set on the next line. Pressed again before then, it is called off. */
@@ -285,7 +300,7 @@ function remember(): void {
 /** Hear the engine, and have the next song ready from now on. Returns the way to stop. */
 export function attachSetList(on: CoreSession): () => void {
     session = on;
-    [asked, said, going] = [null, null, false];
+    [asked, said, going, leaving] = [null, null, false, false];
     const offs = [
         on.on('loaded', () => {
             // Another conversation: what was asked in the one before is asked again, and a song
@@ -303,13 +318,28 @@ export function attachSetList(on: CoreSession): () => void {
         useCoreRuntime.subscribe((now, before) => {
             if (now.engine?.patch === before.engine?.patch) return;
             remember();
+            if (before.engine?.patch) {
+                [asked, going, leaving] = [null, false, true];
+                // It is there. Pressed again it is not called off.
+                useSetList.setState({ ready: null, pressed: null, waits: null });
+            }
             prepare();
         }),
         useSetList.subscribe((now, before) => {
             if (now.songs !== before.songs) prepare();
+            if (!leaving || now.pressed === before.pressed) return;
+            try {
+                if (now.pressed) sessionStorage.setItem(PRESSED, JSON.stringify(now.pressed));
+                else sessionStorage.removeItem(PRESSED);
+            } catch {
+                // No storage: it has to be pressed again.
+            }
         }),
     ];
     window.addEventListener('keydown', onKey, true);
+    const pressed = pressedBefore();
+    if (pressed) goToSong(pressed);
+    earlyKeys().forEach(onKey);
     if (on.status === 'live') prepare();
     return () => {
         window.removeEventListener('keydown', onKey, true);
