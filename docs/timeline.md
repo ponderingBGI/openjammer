@@ -364,7 +364,13 @@ the lane of the microphone, an `audio.in`.
   and the voice in the song go through one mix and the same effects. A microphone that was wired to
   nothing heard is not heard live either, since in a room with its speakers it would howl.
   **Hear yourself** on its opened card turns that on.
-- A microphone that hears the speakers draws the song as ink. Headphones keep it to the voice.
+- **A microphone that hears the loudspeakers does not put the song into the song.** What it hears is
+  drawn, but Play and a loop's next round leave out a phrase that is only the song again
+  (`src/song/songAgain.ts`). It finds how the room changes the song and how late it comes back, from
+  the sound alone, and looks at what is left over: a voice, also one that sings the same line as an
+  instrument. Where that can't be told, as when the sound broke off on a busy computer, the phrase is
+  kept. A press, `Enter` and Record keep anything.
+  What is sung over the loudspeakers has the song in it; headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed. With none armed by hand, a take goes where the

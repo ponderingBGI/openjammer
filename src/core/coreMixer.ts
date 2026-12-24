@@ -112,7 +112,7 @@ function carriesSound(patch: CoreDoc, from: string, kinds?: ReadonlyMap<string, 
 }
 
 /** {@link carriesSound}, for the output `port` of the node `source`. */
-function outputCarriesSound(patch: CoreDoc, source: string, port: string, kinds?: ReadonlyMap<string, Kind>): boolean {
+export function outputCarriesSound(patch: CoreDoc, source: string, port: string, kinds?: ReadonlyMap<string, Kind>): boolean {
     const kind = patch.nodes.get(source)?.kind;
     if (kind === TRACK_KIND) return port === 'audio';
     const spec = kind ? kinds?.get(kind) : undefined;

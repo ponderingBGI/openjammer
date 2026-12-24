@@ -92,6 +92,21 @@ function comesTo([from, to]: Shown['lies'], tick: number): boolean {
 /** The Play the engine has not answered yet: when it was asked for, and from where when that is not the playhead's place. */
 const asked: { at: number; from?: number } = { at: Infinity };
 
+/** The phrases of a microphone that are being compared with the song. */
+const judged = new Set<number>();
+/** Keep a phrase that no hand kept: what a microphone heard only where it is more than the song again, out of the loudspeakers. */
+async function keepPlayed(phrase: Phrase, on: string | OpenLane | undefined, at: number): Promise<void> {
+    if (phrase.take?.onlySong) {
+        if (judged.has(phrase.id)) return;
+        judged.add(phrase.id);
+        const only = await phrase.take.onlySong().finally(() => judged.delete(phrase.id));
+        const now = useInk.getState().phrases.find(({ id }) => id === phrase.id);
+        if (only || !now || now.kept || now.wiped) return;
+        phrase = now;
+    }
+    return keepPhrase(phrase, on, { at, choose: false });
+}
+
 /** The song has begun, and is at `tick`: what was struck since Play was asked for is where the song was then, or its first beat. */
 function begun(tick: number, origin: number): void {
     const { phrases, begins } = useInk.getState();
@@ -125,7 +140,7 @@ export function playSong(): void {
     const from = moved?.lies[0];
     const begin = from ?? placed;
     const soon = shown.filter(({ lies }) => comesTo(lies, begin)).flatMap(({ phrase, on, lies }) => {
-        const kept = keepPhrase(phrase, on, { at, choose: false });
+        const kept = keepPlayed(phrase, on, at);
         return phrase.take && lies[0] - begin < SOON_MS * phrase.ticksPerMs ? [kept] : [];
     });
     const songs = songsComing();
@@ -143,7 +158,7 @@ export function followSong(): () => void {
             if (!which(phrase) || !comesTo(lies, tick)) continue;
             // What is held so near to the loop's end is held to it.
             const at = end !== undefined && phrase.along ? phrase.startedAt + (end - phrase.startTick) / phrase.ticksPerMs : now;
-            void keepPhrase(phrase, on, { at, choose: false });
+            void keepPlayed(phrase, on, at);
         }
     };
     // What a microphone still hears is kept once it is over, which a loop's end makes it.
