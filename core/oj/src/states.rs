@@ -70,6 +70,11 @@ struct Changing {
     /// The client that asked for the last of them, while what comes with it
     /// is told: that is its doing, and not that of the window's person.
     by: Option<u64>,
+    /// The client that was told its last pick.
+    told: Option<u64>,
+    /// How many of the sounds it was asked for were taken back before it
+    /// answered: they are nobody's when it does.
+    void: u32,
     /// What it held when its editor opened or a sound was asked for, where
     /// the patch named nothing: what a pick is taken back to; and whether it
     /// is asked for that.
@@ -104,6 +109,8 @@ impl Changing {
             owes: false,
             loads: 0,
             by: None,
+            told: None,
+            void: 0,
             before: None,
             asks_before: false,
             asked: None,
@@ -129,6 +136,7 @@ impl Changing {
             && self.asked.is_none()
             && self.pick.is_none()
             && self.loads == 0
+            && self.void == 0
     }
 }
 
@@ -201,12 +209,14 @@ impl Unkept {
         (self.nodes.get(node)).is_some_and(|n| n.pick.is_some() && n.waits())
     }
 
-    /// Take a node's pick, to tell it: with whether it is one step with the
-    /// one before it, and whether the state it left is still to be named.
-    pub fn told(&mut self, node: &str) -> Option<(Pick, bool, bool)> {
+    /// Take a node's pick, to tell it to `hand`: with whether it is one step
+    /// with the one before it, which that client was told, and whether the
+    /// state it left is still to be named.
+    pub fn told(&mut self, node: &str, hand: Option<u64>) -> Option<(Pick, bool, bool)> {
         let n = self.nodes.get_mut(node)?;
         let pick = n.pick.take()?;
-        let more = n.owes;
+        let more = n.owes && n.told == hand;
+        n.told = hand;
         n.owes = n.changed.is_some() || n.asked.is_some();
         Some((pick, more, n.owes))
     }
@@ -233,7 +243,11 @@ impl Unkept {
     /// in its window, or with a sound. One it says of a state it was given is
     /// nobody's, and the patch has the last word on it.
     pub fn attended(&self, node: &str) -> bool {
-        (self.nodes.get(node)).is_some_and(|n| n.open || n.opens || n.now || n.sounds())
+        (self.nodes.get(node)).is_some_and(|n| {
+            // Closed since: what was picked in it may still move some.
+            let picked = n.owes || n.pick.is_some();
+            n.open || n.opens || n.now || picked || n.sounds()
+        })
     }
 
     /// Whether the state that a node's last pick left is still to be named.
@@ -246,6 +260,27 @@ impl Unkept {
         let n = (self.nodes.entry(node.to_string())).or_insert_with(|| Changing::of(instance));
         n.loads += 1;
         n.by = Some(by);
+    }
+
+    /// The patch gives a node another state: what was picked in it is over,
+    /// and the sounds it still loads come before that state.
+    pub fn gives(&mut self, node: &str) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.void += std::mem::take(&mut n.loads);
+            n.by = None;
+            n.pick = None;
+            n.owes = false;
+        }
+    }
+
+    /// Whether the sound that a node's plugin answers for now was taken back
+    /// before it did.
+    pub fn is_void(&mut self, node: &str) -> bool {
+        let Some(n) = self.nodes.get_mut(node).filter(|n| n.void > 0) else {
+            return false;
+        };
+        n.void -= 1;
+        true
     }
 
     /// It has it, which is to be `said`, or it could not load it.
@@ -402,6 +437,7 @@ impl Unkept {
             n.changed = None;
             n.now = false;
             n.pick = None;
+            n.owes = false;
         }
     }
 
@@ -593,19 +629,25 @@ mod tests {
             named: None,
             sounds: Vec::new(),
         };
-        assert_eq!(unkept.told("synth"), Some((pick.clone(), false, true)));
-        assert_eq!(unkept.told("synth"), None);
+        assert_eq!(
+            unkept.told("synth", Some(7)),
+            Some((pick.clone(), false, true))
+        );
+        assert_eq!(unkept.told("synth", Some(7)), None);
         // Another before the state of the first is named: one step with it.
         unkept.changed("synth", now);
         unkept.picked("synth", || None);
-        assert_eq!(unkept.told("synth"), Some((pick.clone(), true, true)));
+        assert_eq!(
+            unkept.told("synth", Some(7)),
+            Some((pick.clone(), true, true))
+        );
         unkept.asked("synth", 3, Given::default());
         assert!(unkept.is_pick("synth"));
         unkept.named("synth");
         assert!(!unkept.answered("synth") && !unkept.is_pick("synth"));
         unkept.changed("synth", now);
         unkept.picked("synth", || None);
-        assert_eq!(unkept.told("synth"), Some((pick, false, true)));
+        assert_eq!(unkept.told("synth", Some(7)), Some((pick, false, true)));
         // One that left the state it found is whole once that is known.
         unkept.asked("synth", 3, Given::default());
         assert!(unkept.answered("synth"));
@@ -614,6 +656,48 @@ mod tests {
         unkept.picked("synth", || None);
         unkept.follow(|_| Some((3, Some(now + SETTLES))));
         assert!(!unkept.is_pick("synth"));
+    }
+
+    #[test]
+    fn a_state_given_since_takes_the_place_of_a_sound_that_still_loads() {
+        let mut unkept = Unkept::default();
+        let now = Instant::now();
+        unkept.opened("synth", 3);
+        unkept.load("synth", 3, 7);
+        unkept.owed("synth", 3, now);
+        unkept.gives("synth");
+        assert!(!unkept.sounds("synth") && unkept.picks().is_empty());
+        // It answers for the sound now, and only once.
+        assert!(unkept.is_void("synth") && !unkept.is_void("synth"));
+        unkept.holds_nothing("synth");
+        unkept.picked("synth", || None);
+        assert_eq!(unkept.picks(), ["synth"]);
+    }
+
+    #[test]
+    fn what_a_closed_window_left_is_still_its_persons() {
+        let mut unkept = Unkept::default();
+        let now = Instant::now();
+        unkept.opened("synth", 3);
+        unkept.changed("synth", now);
+        unkept.picked("synth", || None);
+        unkept.closed("synth");
+        unkept.asked("synth", 3, Given::default());
+        assert!(unkept.attended("synth"));
+        // One more pick is one step with it for the same client alone.
+        assert_eq!(
+            unkept.told("synth", Some(7)).map(|(_, more, _)| more),
+            Some(false)
+        );
+        for (client, more) in [(7, true), (8, false)] {
+            unkept.load("synth", 3, client);
+            unkept.picked("synth", || None);
+            unkept.loaded("synth", None);
+            let told = unkept.told("synth", Some(client));
+            assert_eq!(told.map(|(_, more, _)| more), Some(more));
+        }
+        unkept.gives("synth");
+        assert!(!unkept.attended("synth"));
     }
 
     #[test]
@@ -634,11 +718,14 @@ mod tests {
             named: None,
             sounds: sounds.iter().map(|s| s.to_string()).collect(),
         };
-        assert_eq!(unkept.told("synth"), Some((pick(&["it"]), false, true)));
+        assert_eq!(
+            unkept.told("synth", Some(7)),
+            Some((pick(&["it"]), false, true))
+        );
         assert_eq!(unkept.by("synth"), Some(7));
         // What it says of itself a little later is part of it.
         unkept.picked("synth", || None);
-        assert_eq!(unkept.told("synth"), Some((pick(&[]), true, true)));
+        assert_eq!(unkept.told("synth", Some(7)), Some((pick(&[]), true, true)));
         unkept.opened("synth", 3);
         unkept.asked("synth", 3, Given::default());
         assert!(unkept.is_pick("synth") && unkept.by("synth") == Some(7));

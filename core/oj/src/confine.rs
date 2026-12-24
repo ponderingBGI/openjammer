@@ -68,27 +68,61 @@ fn confine(toolchain: &Path, build: &Path) -> Result<bool, String> {
 /// and falls back to ordinary calls.
 #[cfg(target_os = "linux")]
 fn close_sockets() -> bool {
-    use seccompiler::{
-        apply_filter, BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition,
-        SeccompFilter, SeccompRule,
-    };
-    let filter = || -> Result<BpfProgram, seccompiler::Error> {
-        let not_local = SeccompCondition::new(
-            0,
-            SeccompCmpArgLen::Dword,
-            SeccompCmpOp::Ne,
-            libc::AF_UNIX as u64,
-        )?;
-        let rules = [
-            (libc::SYS_socket, vec![SeccompRule::new(vec![not_local])?]),
+    use seccompiler::{SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompRule};
+    let local = libc::AF_UNIX as u64;
+    let not_local = SeccompCondition::new(0, SeccompCmpArgLen::Dword, SeccompCmpOp::Ne, local).ok();
+    let not_local = not_local.and_then(|is| SeccompRule::new(vec![is]).ok());
+    not_local.is_some_and(|not_local| {
+        refuse([
+            (libc::SYS_socket, vec![not_local]),
             // No conditions: every call matches.
             (libc::SYS_io_uring_setup, Vec::new()),
-        ];
+        ])
+    })
+}
+
+/// Lets this process, and every one it starts, change nothing about a file
+/// either: whose it is, who may read it, its times, its attributes. Landlock
+/// looks at none of these calls. Returns whether the kernel took the filter.
+#[cfg(target_os = "linux")]
+fn close_changes() -> bool {
+    let mut calls = vec![
+        libc::SYS_fchmod,
+        libc::SYS_fchmodat,
+        libc::SYS_fchmodat2,
+        libc::SYS_fchown,
+        libc::SYS_fchownat,
+        libc::SYS_utimensat,
+        libc::SYS_setxattr,
+        libc::SYS_lsetxattr,
+        libc::SYS_fsetxattr,
+        libc::SYS_removexattr,
+        libc::SYS_lremovexattr,
+        libc::SYS_fremovexattr,
+    ];
+    #[cfg(target_arch = "x86_64")]
+    calls.extend([
+        libc::SYS_chmod,
+        libc::SYS_chown,
+        libc::SYS_lchown,
+        libc::SYS_utime,
+        libc::SYS_utimes,
+        libc::SYS_futimesat,
+    ]);
+    refuse(calls.into_iter().map(|call| (call, Vec::new())))
+}
+
+/// Refuses these calls from here on, each when one of its rules matches, or
+/// always when it has none.
+#[cfg(target_os = "linux")]
+fn refuse(calls: impl IntoIterator<Item = (i64, Vec<seccompiler::SeccompRule>)>) -> bool {
+    use seccompiler::{apply_filter, BpfProgram, SeccompAction, SeccompFilter};
+    let filter = || -> Result<BpfProgram, seccompiler::Error> {
         let arch = std::env::consts::ARCH
             .try_into()
             .map_err(seccompiler::Error::Backend)?;
         let filter = SeccompFilter::new(
-            rules.into_iter().collect(),
+            calls.into_iter().collect(),
             SeccompAction::Allow,
             SeccompAction::Errno(libc::EACCES as u32),
             arch,
@@ -96,6 +130,11 @@ fn close_sockets() -> bool {
         Ok(filter.try_into()?)
     };
     filter().and_then(|program| apply_filter(&program)).is_ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn close_changes() -> bool {
+    false
 }
 
 /// Applies the limits. With `whole`, fails without changing anything unless
@@ -213,7 +252,7 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
             // top of another can but take more away.
             read.push(home.clone());
             read.extend(links.iter().map(|(_, real)| real.clone()));
-            confined &= confine_worker(&read, &scratch, net == "net");
+            confined &= confine_worker(&read, &scratch, net == "net") && close_changes();
         }
     }
     if !confined {

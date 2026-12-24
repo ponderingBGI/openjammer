@@ -19,13 +19,15 @@ import { playerOf } from './names';
 import { takeAsked, usePluginSounds, type AskedSound } from './pluginSounds';
 import { splitRef } from './protocol';
 
+type Taken = AskedSound & { came?: boolean; step?: HistoryEntry };
+
 export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphBinding, 'recordPluginStep' | 'takeBack' | 'pluginStateNamed' | 'changedByPlugin' | 'rename'>): () => void {
     /** The step whose lines are being told. */
     let coming: (PluginStep & { node: string; count: number; more: boolean }) | null = null;
     /** The last step of each node, for what is told of it later. */
     const last = new Map<string, HistoryEntry>();
-    /** The sound a node's plugin has just taken, until the state that left it in is named; and its step. */
-    const sounds = new Map<string, AskedSound & { step?: HistoryEntry }>();
+    /** The sound a node's plugin has just taken, until it is given another state or the one that left it in is named; whether its step came, and which that is. */
+    const sounds = new Map<string, Taken>();
     /** The state the patch names for each node, and the one it named before, where this page saw it. */
     const states = new Map<string, { value: string | undefined; was: { value: string | undefined } | undefined }>();
     /** What was told in the middle of another edit, a clip being dragged say: it is no part of that. */
@@ -42,13 +44,16 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
     };
 
     /** Record what was done to a node: part of its sound's step, or of what added it, when it comes with one. */
-    const record = (node: string, step: PluginStep, more: boolean, comes?: AskedSound & { step?: HistoryEntry }, also?: () => void) => {
-        const sound = comes ?? sounds.get(node);
+    const record = (node: string, step: PluginStep, more: boolean, comes?: Taken, also?: () => void) => {
+        const taken = comes ?? sounds.get(node);
+        // A knob turned after its step came is a step of its own.
+        const sound = comes || more || !taken?.came ? taken : undefined;
+        if (sound && !comes) sound.came = true;
         if (sound?.adds) {
             binding.changedByPlugin(step.lines, step.undo);
             return;
         }
-        const onto = (more || comes ? sound?.step : undefined) ?? (more ? last.get(node) : undefined);
+        const onto = sound?.step ?? (more ? last.get(node) : undefined);
         const { entries, cursor } = useHistoryStore.getState();
         // More of what was taken back meanwhile goes back too.
         if (onto && !entries.slice(0, cursor).includes(onto)) {
@@ -60,7 +65,7 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
         if (sound) sound.step = entry;
     };
     /** The card says what it plays, unless the person has a name for it. So does the track that is called like the card. */
-    const callAfter = async (node: string, asked: AskedSound) => {
+    const callAfter = async (node: string, asked: Taken) => {
         const card = useGraphStore.getState().nodes.get(node);
         const { name } = asked.sound;
         if (!card || card.name === name || (card.named && !usePluginSounds.getState().sounds.some((sound) => sound.name === card.name))) return;
@@ -94,7 +99,7 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
             if (!asked) return;
             const before = sounds.get(node);
             // One right after another is part of what that is part of.
-            const sound = { ...asked, adds: before?.adds ?? asked.adds };
+            const sound: Taken = { ...asked, adds: before?.adds ?? asked.adds };
             sounds.set(node, sound);
             void callAfter(node, sound);
         }),
@@ -102,7 +107,6 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
             const line = now(`${node}.state`);
             const was = states.get(node)?.was;
             apart(() => {
-                sounds.delete(node);
                 if (session.patch.nodes.has(node)) binding.pluginStateNamed(line, was, last.get(node));
             });
         }),
@@ -115,6 +119,8 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
             if (op.op !== 'set' && op.op !== 'unset') return;
             const [node, port] = splitRef(op.ref);
             if (port !== 'state') return;
+            // The sound that is in it is over, or named with it.
+            sounds.delete(node);
             const before = states.get(node);
             states.set(node, { value: op.op === 'set' ? op.value : undefined, was: before && { value: before.value } });
         }),

@@ -2890,6 +2890,8 @@ impl Service {
         for edit in self.stage.player.sandbox.plugins.take_edits() {
             let mut was = None;
             let (param, value, held) = match edit.what {
+                // Its state was given since, and comes after it.
+                Edited::Sound(_) if self.unkept.is_void(&edit.node) => continue,
                 Edited::Owed | Edited::Sound(Ok(_)) => {
                     if let Edited::Sound(Ok(sound)) = edit.what {
                         let [file, key] = sound.map(Const::Text);
@@ -3087,6 +3089,14 @@ impl Service {
         };
         self.editing
             .retain(|(node, _), e| e.held || e.made_one || e.sound.is_none() || !given(node));
+        for op in ops {
+            if let Op::Set { port, .. } | Op::Unset { port } = op {
+                if port.port == "state" {
+                    self.unkept.gives(&port.node);
+                    self.to_load.remove(&port.node);
+                }
+            }
+        }
         if self.editing.is_empty() {
             return;
         }
@@ -3297,8 +3307,9 @@ impl Service {
         }
         let mut said = String::new();
         let mut hand = self.hand(node);
-        if let Some((pick, with, owes)) = self.unkept.told(node) {
-            hand = self.picker(node);
+        let picker = self.picker(node);
+        if let Some((pick, with, owes)) = self.unkept.told(node, picker) {
+            hand = picker;
             for sound in &pick.sounds {
                 self.tell_all(sound);
             }

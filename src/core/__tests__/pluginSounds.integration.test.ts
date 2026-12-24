@@ -178,14 +178,16 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         const node = (await binding.addWanted(PRESET))!;
         useGraphStore.getState().selectNodes([node]);
         const at = steps();
+        let came = false;
         const off = session.on('op', (op) => {
             if (op.op !== 'set' || op.ref !== `${node}.gain`) return;
             off();
+            came = true;
             // Its step is not told yet.
             history().undo();
         });
         say('deep bass');
-        await until('the value', () => sets(node).gain === '0.25');
+        await until('the value', () => came);
         await until('no value', () => !sets(node).gain);
         await new Promise((resolve) => setTimeout(resolve, 3000));
         expect([steps(), sets(node).gain]).toEqual([at, undefined]);
