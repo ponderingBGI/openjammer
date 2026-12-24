@@ -1237,6 +1237,8 @@ struct Service {
     gave_way: Vec<String>,
     /// How often the card went away while the patch played on it.
     losses: Losses,
+    /// Which of the computer's own jobs ran when the sound had a gap.
+    timers: crate::timers::Timers,
     /// Whether the sound itself says that its card is away.
     card_away: bool,
     /// Hears of a card that goes away behind PipeWire.
@@ -1869,6 +1871,7 @@ fn serve_one(
         back,
         gave_way,
         losses: Losses::default(),
+        timers: Default::default(),
         card_away: false,
         watch,
         nowhere,
@@ -4493,7 +4496,14 @@ impl Service {
             let (said, sides) = self.stage.sides.news();
             news.extend(said);
             let losses = self.follow_losses();
-            if output || input || sides || losses {
+            let gap = self.stage.sound.as_ref().and_then(Sound::take_dropped);
+            if let Some(at) = gap {
+                self.timers.gap(at);
+                // Asking starts a thread, and the sound does not wait for that.
+                self.stage.leave();
+            }
+            let job = self.timers.news();
+            if output || input || sides || losses || job {
                 news.push("audio changed".to_string());
             }
             for line in news {
@@ -6809,7 +6819,12 @@ impl Service {
     /// ([`oj_wire::first`]).
     fn audio_line(&self) -> String {
         let said = match &self.stage.sound {
-            Some(sound) => format!("{} {}", sound.describe(), self.losses.describe()),
+            Some(sound) => format!(
+                "{} {}{}",
+                sound.describe(),
+                self.losses.describe(),
+                self.timers.describe()
+            ),
             None => "audio off".to_string(),
         };
         format!(

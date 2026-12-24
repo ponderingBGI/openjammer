@@ -22,6 +22,7 @@ mod cover;
 mod direct;
 pub mod flac;
 pub mod freeze;
+mod timers;
 pub use oj_group as group;
 pub mod clock;
 pub mod hash;
