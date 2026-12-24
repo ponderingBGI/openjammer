@@ -20,7 +20,7 @@ import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture'
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
 import { useGlide } from './glide';
-import { liveAmong } from '../../motion/live';
+import { liveAmong, restCards } from '../../motion/live';
 import { nameCard } from '../Nodes/naming';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
@@ -995,11 +995,13 @@ export function NodeCanvas() {
             if (far) content.dataset.far = `${far}`;
             else delete content.dataset.far;
             content.toggleAttribute('data-tiles', isFar(zoom));
+            restCards(isFar(zoom));
         };
         put(useCanvasStore.getState());
-        return useCanvasStore.subscribe((state, before) => {
+        const off = useCanvasStore.subscribe((state, before) => {
             if (state.pan !== before.pan || state.zoom !== before.zoom) put(state);
         });
+        return () => { off(); restCards(false); };
     }, []);
 
     useEffect(() => feelPresses(), []);
