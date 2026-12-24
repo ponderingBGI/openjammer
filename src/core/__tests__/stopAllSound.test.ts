@@ -33,6 +33,11 @@ describe('stopping all sound', () => {
         expect(asked).toEqual(['note keys off all', 'fire loop.pause', 'note g/pad off all', 'fire g/loop.pause']);
     });
 
+    it('stops every player, which goes on without the transport', async () => {
+        await stopAllSound(session(['node deck audio.player', 'node other audio.player']));
+        expect(asked).toEqual(['fire deck.stop', 'fire other.stop']);
+    });
+
     it('stops the song that plays', async () => {
         const stop = vi.spyOn(useArrangementStore.getState(), 'stop').mockImplementation(() => {});
         useArrangementStore.setState({ isPlaying: true, stop });

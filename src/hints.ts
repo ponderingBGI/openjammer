@@ -130,7 +130,7 @@ export const HINTS = {
     loopStop: { hint: 'Stop the loop' },
     loopLength: { hint: 'How long a loop is', explain: 'Drag, scroll or type the seconds. Past 60 a loop is as long as what you play first.' },
     loopLengthSet: { hint: 'How long the loop is', explain: 'Every layer is as long as the first one. Clear the loop to choose another length.' },
-    loopMute: { hint: 'Press to silence' },
+    loopMute: { hint: 'Press to silence', explain: 'Drag it onto the canvas, a sampler or a track to play it there. The library has it too.' },
     loopUnmute: { hint: 'Press to hear' },
     loopDrop: { hint: 'Take this layer away' },
     loopClear: { hint: 'Clear' },
@@ -154,6 +154,16 @@ export const HINTS = {
     tabAbout: { hint: 'Version and diagnostics', explain: 'Version, diagnostics and the source.' },
 
     // ── Empty node cards: a glyph and two words, the sentence here ──────────
+    emptySong: { hint: 'Drop a song', explain: 'Drop a file or a library sound here, or press to choose one.' },
+    songSupply: { hint: 'Find this song', explain: 'Its file is not on this computer. Drop it here, or press to choose it.' },
+    songPlay: { hint: 'Play the song', explain: 'It comes in on the next line of the beat that plays. Where none plays, the beat starts with it.' },
+    songWaits: { hint: 'Call it off' },
+    songStop: { hint: 'Stop the song' },
+    songTempo: { hint: 'Give the set this tempo', explain: 'At once while nothing plays, over four bars while something does.' },
+    songHalf: { hint: 'Half the tempo' },
+    songDouble: { hint: 'Twice the tempo' },
+    songPlace: { hint: 'Where in the song' },
+    songLoop: { hint: 'Go round', explain: 'From the beat it is on. Press again and the song goes on.' },
     emptySampler: { hint: 'Drop a sample', explain: 'Drop a file, a clip or a library sample here.' },
 
     // ── The Picture card (generator kinds) ──────────────────────────────────
@@ -308,7 +318,6 @@ export const HINTS = {
     pageSoundLoading: { hint: 'Loading', explain: 'Its sound is on its way. Once here it stays, with no network too.' },
     pageSoundFailed: { hint: 'Not loaded', explain: 'Its sound could not be fetched. The page tries again by itself.' },
     pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
-    pageNoRecord: { hint: 'No sound takes in a page', explain: 'A page keeps no files, so this recorder takes nothing here. The desktop app records sound.' },
 
     // ── Dialogs ─────────────────────────────────────────────────────────────
     dialogRetry: { hint: 'Load again', explain: 'This dialog did not load. Everything else still runs.' },
