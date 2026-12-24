@@ -3242,6 +3242,7 @@ mod tests {
         assert_eq!(s.sound(&[&other, "unplayable"], b"no RIFF"), "ok");
         let told = s.say("told", 0);
         assert!(told.contains("cannot be played: no RIFF"), "{told}");
+        assert_eq!(s.say("missing", 0), "ok");
     }
 
     #[test]

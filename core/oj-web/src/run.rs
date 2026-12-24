@@ -1424,8 +1424,8 @@ impl Stage {
     /// decoded: `missing sound:<hash>`. A page decodes a sound off its audio
     /// thread and gives it with [`Stage::give_sound`].
     fn feed_sounds(&mut self) {
-        for hash in self.timeline.sounds_wanted() {
-            if !self.said_unplayable.contains(&hash) && self.said_missing.insert(hash) {
+        for hash in self.sounds_wanted() {
+            if self.said_missing.insert(hash) {
                 self.tell(format!("missing sound:{}", oj_core::hash::hex(&hash)));
             }
         }
@@ -1472,9 +1472,12 @@ impl Stage {
         }
     }
 
-    /// The sounds the song plays that the page has not given decoded.
+    /// The sounds the song plays that the page has not given decoded, less
+    /// the ones it could not: those come back once their bytes are given anew.
     pub fn sounds_wanted(&self) -> Vec<[u8; 32]> {
-        self.timeline.sounds_wanted()
+        let mut wanted = self.timeline.sounds_wanted();
+        wanted.retain(|hash| !self.said_unplayable.contains(hash));
+        wanted
     }
 
     /// Whether the patch runs (`run` was said).
