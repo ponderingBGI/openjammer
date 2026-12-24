@@ -1388,6 +1388,61 @@ fn a_device_that_cannot_be_opened_or_started_leaves_the_old_one_playing() {
 }
 
 #[test]
+fn a_song_plays_on_in_time_after_its_engine_was_killed() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("plays-on");
+    let patch = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120 autoplay=0\nnode out audio.out\n",
+    );
+    let left = format!("{patch}.left");
+    let position = || {
+        let (ok, said) = oj(&["tell", &patch, "transport"]);
+        assert!(ok, "{said}");
+        let plays = said.contains("transport t playing");
+        (plays, transport_field(&said, "position"))
+    };
+    let start = || Serving::start(&patch, &["--device", "null"]);
+    let serving = start();
+    assert!(!Path::new(&left).exists());
+    let (ok, said) = oj(&["tell", &patch, "transport seek 100", "--listen", "0.1"]);
+    assert!(ok, "{said}");
+    let (ok, said) = oj(&["tell", &patch, "transport play"]);
+    assert!(ok, "{said}");
+    std::thread::sleep(Duration::from_millis(1_500));
+    let (plays, before) = position();
+    let asked = Instant::now();
+    assert!(plays);
+    // Killed: the next engine is where this one would be, at two beats a
+    // second, but for the time a loaded computer takes to answer.
+    drop(serving);
+    // A killed engine leaves its socket: the next one is there once it answers.
+    let serving = start();
+    while !oj(&["tell", &patch, "transport"]).0 {
+        assert!(asked.elapsed().as_secs() < 30, "it never answered");
+    }
+    let (plays, now) = position();
+    let due = before + asked.elapsed().as_secs_f64() * 2.0;
+    assert!(plays, "it stands at {now}");
+    assert!((now - due).abs() < 0.5, "at {now}, due at {due}");
+    // Killed again at once, the next one stands where it was: what plays
+    // there may be what ended them.
+    drop(serving);
+    let serving = start();
+    while !oj(&["tell", &patch, "transport"]).0 {
+        assert!(asked.elapsed().as_secs() < 60, "it never answered");
+    }
+    let (plays, stands) = position();
+    assert!(!plays && stands >= before, "{stands}");
+    // One that is asked to end leaves nothing to go on with.
+    serving.stop(&patch);
+    assert!(!Path::new(&left).exists());
+    let serving = start();
+    assert_eq!(position(), (false, 0.0));
+    serving.stop(&patch);
+}
+
+#[test]
 fn the_rate_is_kept_while_a_take_records_or_a_transport_rolls() {
     let _quiet = quiet::beside();
     let scratch = Scratch::new("busy");

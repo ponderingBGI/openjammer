@@ -1216,6 +1216,8 @@ struct Service {
     journal: oj_timeline::journal::Journal,
     /// The takes recorded by hand, kept on the disk as they record.
     kept_takes: crate::kept_takes::Kept,
+    /// Where the transports are, on the disk for an engine after this one.
+    left_off: crate::left_off::LeftOff,
     /// A pass could not be put in the song: the journal stays, for the
     /// next open to try again.
     journal_kept: bool,
@@ -1770,6 +1772,7 @@ pub fn serve(
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
         kept_takes: Default::default(),
+        left_off: Default::default(),
         journal_kept: !recovered.done,
         reached: Instant::now(),
         decoder,
@@ -1799,6 +1802,10 @@ pub fn serve(
         service.follow_main();
     }
     sound::start_as_tests_ask();
+    // After an engine that ended without a word the song goes on where it
+    // would be now, from the first block on.
+    let transports = &mut service.stage.player.sandbox.transports;
+    service.left_off = crate::left_off::go_on(path, transports);
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
     service.stage.fill();
@@ -1858,6 +1865,7 @@ pub fn serve(
         playing.stop();
     }
     service.save_last();
+    service.left_off.ended(path, &mut service.journal);
     // What a person was doing in a plugin's window ends here, and what the
     // plugins hold is asked for while the rest ends.
     let states_by = Instant::now() + STATES_PATIENCE;
@@ -3819,6 +3827,9 @@ impl Service {
             let transports = &mut self.stage.player.sandbox.transports;
             let mut lines = transports.news(due);
             let problems = std::mem::take(&mut transports.problems);
+            let moved = !lines.is_empty();
+            self.left_off
+                .keep(&self.path, transports, &mut self.journal, moved);
             lines.extend(problems.iter().map(|p| format!("problem {p}")));
             for line in lines {
                 self.tell_all(&line);
