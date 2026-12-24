@@ -120,6 +120,20 @@ export function takeAsked(node: string, file: string, key: string): AskedSound |
     return waiting[at];
 }
 
+/**
+ * The sound of the same plugin that comes `by` after the one a node was given last, else after the
+ * one its card is called by; round again at the end. `alike` stays among those that are such: its other basses.
+ */
+export function soundAfter(node: string, kind: string, name: string | undefined, by: 1 | -1, alike = false): PluginSound | undefined {
+    const all = usePluginSounds.getState().sounds.filter((sound) => sound.kind === kind);
+    const waits = asked.get(node)?.at(-1)?.sound;
+    const now = waits ? all.find(({ file, key }) => file === waits.file && key === waits.key) : all.find((sound) => sound.name === name);
+    const family = alike && now ? all.filter(({ words }) => words === now.words) : all;
+    const at = now ? family.indexOf(now) + by : by > 0 ? 0 : -1;
+    const next = family.at(at % (family.length || 1));
+    return next === now ? undefined : next;
+}
+
 /** Have a node's plugin load a sound. What takes it back, and its name on the card, come once it has it (`pluginEdits.ts`). */
 async function load({ session }: CoreGraphBinding, node: string, sound: PluginSound, adds: boolean): Promise<void> {
     const one: AskedSound = { sound, adds };

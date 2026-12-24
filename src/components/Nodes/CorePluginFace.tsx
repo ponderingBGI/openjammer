@@ -19,11 +19,15 @@
 
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { HINTS } from '../../hints';
-import { Button, Callout, Input, StatusPill, Toggle, Hint } from '@openjammer/oj-ui';
+import { Button, Callout, Input, StatusPill, Toggle, Hint, IconChevronRight } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { Kind } from '../../core/protocol';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { goToSound, nextSound } from '../../core/nextSound';
+import { usePluginSounds } from '../../core/pluginSounds';
+import { songId } from '../../core/coreSongNotes';
+import { nodeName } from '../../engine/registry';
 import { dropParam, exposeParam, hideParam, learnControl, isPluginParam, paramLabel, pinParam, pluginFaceParams, readParams, restartPlugin, stopLearning, useCorePlugins } from '../../core/corePlugins';
 import type { CoreParam, CoreSession } from '../../core/CoreSession';
 import { useGraphStore } from '../../store/graphStore';
@@ -129,6 +133,27 @@ function MoreList({ node, kind, driven }: { node: GraphNode; kind: Kind; driven:
     </div>;
 }
 
+/** To the next of the sounds the plugin has, and back: with a hand, or a pad that was put on one of them. */
+function Turns({ node, kind }: { node: GraphNode; kind: Kind }) {
+    const many = usePluginSounds(({ sounds }) => sounds.filter((sound) => sound.kind === kind.id).length > 1);
+    if (!many) return null;
+    return <span className="core-plugin-face__turns">
+        {([-1, 1] as const).map((by) => {
+            const says = by > 0 ? 'Next sound' : 'Previous sound';
+            return <Hint key={by} hint={says}>
+                <button
+                    type="button"
+                    data-press={`${by > 0 ? 'sound' : 'before'}.${songId(node.id)}`}
+                    className={`core-plugin-face__turn core-plugin-face__turn--${by > 0 ? 'on' : 'back'}`}
+                    aria-label={`${nodeName(node)}: ${says.toLowerCase()}`}
+                    onClick={() => void goToSound(nextSound(node.id, by), true)}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                ><IconChevronRight /></button>
+            </Hint>;
+        })}
+    </span>;
+}
+
 /** The plugin parts of a plugin node's face: learn, the More list, a stopped plugin, the footer. */
 export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: Kind; driven: Record<string, string> }) {
     const plugin = useCoreLive((state) => state.plugins[node.id]);
@@ -222,6 +247,7 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
                 {plugin?.latency ? <Hint {...HINTS.pluginLatency}><span>+{plugin.latency} smp aligned</span></Hint> : <span>{kind.plugin?.format.toUpperCase()}</span>}
                 {plugin && running && !plugin.confined && <Hint {...HINTS.pluginUnconfined}><span className="core-plugin-face__unconfined"> · unconfined</span></Hint>}
             </span>
+            {running && <Turns node={node} kind={kind} />}
         </footer>
     </div>;
 }
