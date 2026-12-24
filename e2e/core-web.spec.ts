@@ -555,9 +555,11 @@ test('the pads of a controller play the drums, and its keys the instrument', asy
 
     // The kit is a recording, and says while it is on its way.
     await expect(node(page, 'drums').locator('[data-sound]')).toHaveCount(0, { timeout: 30_000 });
-    // Each is written into a lane of its own.
-    await send([0x99, 36, 110], [0x89, 36, 0]);
-    await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
+    // Each is written into a lane of its own. The engine takes a kit a piece at a time while it sounds, so the first hit may come before all of it.
+    await expect.poll(async () => {
+        await send([0x99, 36, 110], [0x89, 36, 0]);
+        return loudness(page);
+    }).toBeGreaterThan(0.005);
     await send([0x90, 60, 100], [0x80, 60, 0]);
     await showArrangement(page);
     await expect(page.getByTestId('ink')).toHaveCount(2);
