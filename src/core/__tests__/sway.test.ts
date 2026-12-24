@@ -6,7 +6,7 @@ import { swayOf } from '../nodeKeys';
 import { emptyOverlay, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import { swayed, swingOf } from '../sway';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const model: CoreModel = {

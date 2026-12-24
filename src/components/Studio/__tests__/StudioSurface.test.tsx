@@ -31,7 +31,7 @@ import { docFromLines, type Kind } from '../../../core/protocol';
 import { useGraphStore } from '../../../store/graphStore';
 import { useUiViewStore } from '../../../store/uiViewStore';
 import { resolveKeydown } from '../../../keymap/arbiter';
-import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../core/__tests__/fixtures/kinds';
 
 const BASE = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 /** The shipped kinds, with ChatGPT and Gemini (and ComfyUI and the images API) allowed or not. */

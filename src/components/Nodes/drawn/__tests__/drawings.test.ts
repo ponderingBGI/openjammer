@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import shipped from '../../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../../core/__tests__/fixtures/kinds';
 import type { Kind } from '../../../../core/protocol';
 import { HEIGHT, WIDTH, type Values } from '../drawing';
 import { DRAWINGS } from '../drawings';

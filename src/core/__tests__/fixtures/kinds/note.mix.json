@@ -1,0 +1,26 @@
+{
+  "id": "note.mix",
+  "dir": "core/kinds/note.mix",
+  "in": [
+    {
+      "name": "a",
+      "flow": "event",
+      "type": "note"
+    },
+    {
+      "name": "b",
+      "flow": "event",
+      "type": "note"
+    }
+  ],
+  "out": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "core"
+}

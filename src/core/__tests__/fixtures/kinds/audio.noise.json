@@ -1,0 +1,40 @@
+{
+  "id": "audio.noise",
+  "dir": "core/kinds/audio.noise",
+  "in": [
+    {
+      "name": "colour",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "choices": [
+        "white",
+        "pink",
+        "brown"
+      ]
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 0.2,
+      "min": 0,
+      "max": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "synths"
+}

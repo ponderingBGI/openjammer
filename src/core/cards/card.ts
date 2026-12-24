@@ -1,0 +1,36 @@
+/** What the interface knows of a kind that the kind's ports cannot say: one file per kind, `cards/<kind>.ts`. Everything is optional. */
+export interface Card {
+    /** A name that says more than the id's last word. No two kinds have the same. */
+    name?: string;
+    /** What people call it, beside its name, for the field on the canvas: separated by commas. */
+    words?: string;
+    /** What the assistant is told when it reads the kind, in one line. */
+    remark?: string;
+    /** The room its own panel (`src/components/Nodes/faces/<kind>.tsx`) takes above the dials, and the card's width when 200 is too narrow. */
+    panel?: { extraHeight: number; width?: number };
+    /** How tall the card is at rest, when it is more than 240. */
+    tallAtRest?: number;
+    /** How wide the card is at rest, when the words on it need more than its dials do. */
+    wideAtRest?: number;
+    /** Inputs the panel draws a control for, each with its socket. */
+    panelDials?: readonly string[];
+    /** Every input the panel draws itself: the face below gives them no dial. */
+    panelInputs?: readonly string[];
+    /** Outputs the panel shows: they are not read out again below. */
+    panelOutputs?: readonly string[];
+    /** Inputs that stay folded until the card is opened: seldom turned, or set by a wire. */
+    folded?: readonly string[];
+    /** Inputs that the card's picture shows, turned by its beads. */
+    pictured?: readonly string[];
+    /** Inputs that are a socket and no control. */
+    socketOnly?: readonly string[];
+    /** Inputs that show their socket only once they are wired, or while a wire is being dragged. */
+    inputsWhenWired?: readonly string[];
+    /** The same for outputs. */
+    outputsWhenWired?: readonly string[];
+    /** Values a new one starts with, where the kind's own defaults are not what a player wants first. */
+    starts?: ReadonlyArray<readonly [input: string, value: number]>;
+}
+
+/** What a picture of a sound (`Nodes/drawn`) adds to the height of its card. */
+export const PICTURE_HEIGHT = 116;
