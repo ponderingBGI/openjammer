@@ -67,6 +67,10 @@ makes it on a lane of its own, `share room <- lead=0.4` changes how much goes th
 `automate room.lead 7=0 8=0.5` lets the song do so. It is the shared lane a person makes with the button in the
 corner of the ruler ([timeline.md](timeline.md), "An effect that tracks share").
 
+`record voice 1 from 5` records from bar 5 after a bar of count-in, and with `ready` at the end the person
+presses Record. Over bars that are recorded already that makes another take on the same track; the text
+numbers the takes and says which is heard, and `take voice 1 2 3` lets the first be heard in bars 2 and 3.
+
 A track plays the `notes` input of the instrument it names. The nodes the
 timeline works with (the track itself, its pan and level, the transport) are
 backstage: they are not in the text, and a wire of the text goes through them.

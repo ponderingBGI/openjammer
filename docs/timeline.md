@@ -1068,6 +1068,7 @@ one that would come out of the speaker as it is sung is not opened by it. In the
 take is what the ink heard (`docs/browser-core.md`, "Recording"): it is on the beat it was sung on,
 with the way through the sound card taken off, and a breath or a pickup before the first beat is in
 its lead, where the clip's edge finds it. All of it is kept from there to Stop, however quiet.
+Sung again over the same bars it is the next take, a layer above, as the engine makes one.
 
 ### Choosing the best take
 
