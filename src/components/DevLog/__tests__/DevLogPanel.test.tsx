@@ -20,9 +20,9 @@ function openPanel(): void {
 describe('DevLogPanel', () => {
     it('is hidden until toggled, then shows the log surface', () => {
         render(<DevLogPanel />);
-        expect(screen.queryByRole('dialog', { name: /developer log/i })).toBeNull();
+        expect(screen.queryByRole('region', { name: /developer log/i })).toBeNull();
         openPanel();
-        expect(screen.getByRole('dialog', { name: /developer log/i })).toBeTruthy();
+        expect(screen.getByRole('region', { name: /developer log/i })).toBeTruthy();
     });
 
     it('tails entries appended to the log store', () => {
@@ -56,6 +56,6 @@ describe('DevLogPanel', () => {
         expect(seen).toHaveLength(1);
         expect(seen[0]).toMatch(/fix it/);
         // Clicking it also closes the panel (so the AI chat is unobstructed).
-        expect(screen.queryByRole('dialog', { name: /developer log/i })).toBeNull();
+        expect(screen.queryByRole('region', { name: /developer log/i })).toBeNull();
     });
 });

@@ -2,7 +2,7 @@
 //! or by a window closed by accident.
 //!
 //! The page says when something plays ([`core_playing`], every few seconds
-//! while it does). From then on the screen stays on and unlocked until
+//! while it does, and once when it is quiet again). From then on the screen stays on and unlocked until
 //! nothing has played for [`AWAKE_FOR`]: a break between two songs is part of
 //! the set. While it plays, closing the lid does nothing on Linux, and a first
 //! close of the window is taken for an accident ([`Awake::holds_close`]).
@@ -64,11 +64,14 @@ impl Default for Awake {
 }
 
 impl Awake {
-    /// Something plays now.
-    fn playing(&self) {
+    /// Something plays now, or nothing does any more: then a close is meant.
+    fn playing(&self, playing: bool) {
         let mut times = self.times.lock().unwrap_or_else(|e| e.into_inner());
-        times.played = Some(Instant::now());
+        times.played = playing.then(Instant::now);
         drop(times);
+        if !playing {
+            return;
+        }
         let keeper = self.keeper.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(keeper) = &*keeper {
             let _ = keeper.send(());
@@ -84,10 +87,10 @@ impl Awake {
 }
 
 /// Something plays, is recorded or rolls: the page says so every few seconds
-/// while it does.
+/// while it does, and once when it no longer does.
 #[tauri::command]
-pub fn core_playing(awake: tauri::State<'_, Awake>) {
-    awake.playing();
+pub fn core_playing(playing: bool, awake: tauri::State<'_, Awake>) {
+    awake.playing(playing);
 }
 
 /// Hold the screen and the lid from the first word on, and let each go once
@@ -273,7 +276,16 @@ mod tests {
         assert!(!times.holds_close(at(14)), "asked twice");
         times.played = Some(at(30));
         assert!(times.holds_close(at(31)), "another accident");
-        assert!(!times.holds_close(at(60)), "it is quiet again");
+        assert!(!times.holds_close(at(60)), "the page says nothing any more");
+        let awake = Awake {
+            keeper: Mutex::default(),
+            times: Mutex::default(),
+        };
+        awake.playing(true);
+        awake.playing(false);
+        assert!(!awake.holds_close(), "it was stopped");
+        awake.playing(true);
+        assert!(awake.holds_close());
     }
 
     #[test]

@@ -12,6 +12,7 @@ import { unquoteText } from '../../../core/protocol';
 import { useCoreValue } from '../../../core/useCoreValue';
 import { HINTS } from '../../../hints';
 import { useScrollCapture } from '../../../hooks/useScrollCapture';
+import { withChordsIn } from '../../../song/words';
 import { useGraphStore } from '../../../store/graphStore';
 import { useSocket } from '../sockets';
 import './text.lyrics.css';
@@ -68,7 +69,9 @@ export default function LyricsPanel({ node }: { node: GraphNode }) {
                     onFocus={() => { writes.current = true; }}
                     onBlur={() => {
                         writes.current = false;
-                        if (draft !== value) updateNodeData<NodeData>(node.id, { lyrics: draft });
+                        const lyrics = withChordsIn(draft);
+                        setDraft(lyrics);
+                        if (lyrics !== value) updateNodeData<NodeData>(node.id, { lyrics });
                     }}
                     onKeyDown={(event) => {
                         if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) event.currentTarget.blur();

@@ -8,6 +8,7 @@ import { NodeCanvas } from './components/Canvas/NodeCanvas';
 import { LiveAnnouncer } from './a11y/LiveAnnouncer';
 import { Topbar } from './components/Shell/Topbar';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
+import { FirstTime } from './components/Show/FirstTime';
 import { HelpPanel } from './components/Toolbar/HelpPanel';
 import { useSettingsPanel } from './components/Settings/settingsOpen';
 import { HintLayer } from '@openjammer/oj-ui';
@@ -21,6 +22,7 @@ const SettingsPanel = lazy(() =>
 // Studio (one generator and its pictures, on the core) is its own chunk, loaded
 // the first time it is opened: a page that never opens it never downloads it.
 const ComfyInside = lazy(() => import('./components/ComfyInside/ComfyInside'));
+const Words = lazy(() => import('./components/Words/Words'));
 const StudioSurface = lazy(() => import('./components/Studio/StudioSurface'));
 // The timeline is a chunk of its own too, but rendered from the first frame:
 // React asks for it right after first paint. Until then the dock shows its bare
@@ -41,11 +43,11 @@ import { getSavedThemeId } from '@openjammer/oj-tokens';
 import { coversCanvas, useUiViewStore, type EditingSurfaceId } from './store/uiViewStore';
 import { DockEdge } from './components/Dock/DockEdge';
 import { useFollowsDock, useTimelineAddon } from './components/Dock/dockMotion';
+import { followWords } from './core/wordsStay';
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
 import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
 import { keysNow, setKeysMode } from './core/coreKeys';
-import { useCoreLibraryPanel } from './core/coreLibraryPanel';
 import { coreParts } from './core/coreParts';
 import { isAddonOn } from './core/addons';
 import { silence } from './core/toggleTransport';
@@ -128,6 +130,9 @@ function App() {
   const [comfyOpened, setComfyOpened] = useState(false);
   if (surface === 'comfyui' && !comfyOpened) setComfyOpened(true);
 
+  // The words of the song stay open from one song to the next.
+  useEffect(followWords, []);
+
   // Every sound card begins at Low latency and goes longer only when it drops
   // out; what the player chose is never touched (see the hook).
   useCoreLatency();
@@ -144,15 +149,6 @@ function App() {
       window.removeEventListener('openjammer:theme-change', syncToastTheme);
       window.removeEventListener('storage', syncToastTheme);
     };
-  }, []);
-
-  // Beside the canvas there is room for one: the settings or the library.
-  useEffect(() => {
-    const offs = [
-      useSettingsPanel.subscribe((state) => { if (state.open) useCoreLibraryPanel.getState().close(); }),
-      useCoreLibraryPanel.subscribe((state) => { if (state.open) useSettingsPanel.getState().close(); }),
-    ];
-    return () => offs.forEach((off) => off());
   }, []);
 
   // Everything is kept as it is made, so Ctrl/Cmd+S has nothing to do. Hands
@@ -243,8 +239,14 @@ function App() {
         </Suspense>
       )}
 
+      {surface === 'words' && (
+        <Suspense fallback={null}>
+          <Words />
+        </Suspense>
+      )}
+
       <div className="sr-only" aria-live="polite">
-        {surface === 'studio' ? 'Studio' : surface === 'comfyui' ? 'ComfyUI' : !timeline ? '' : dockOpen ? 'Timeline open' : 'Timeline closed'}
+        {surface === 'studio' ? 'Studio' : surface === 'comfyui' ? 'ComfyUI' : surface === 'words' ? 'Words' : !timeline ? '' : dockOpen ? 'Timeline open' : 'Timeline closed'}
       </div>
 
       {/* The app's few controls, in the top corners, and the one transport, riding on the dock. Neither with `?chrome=0`. */}
@@ -284,6 +286,7 @@ function App() {
 
 
       {!coversCanvas(surface) && <HelpPanel />}
+      {!coversCanvas(surface) && <FirstTime />}
 
       {/* The engine connection and its refusals, on screen. */}
       {CoreStatusHost && <CoreStatusHost />}

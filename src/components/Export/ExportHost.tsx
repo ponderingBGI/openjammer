@@ -8,8 +8,7 @@ import { exportNow } from './exportNow';
 
 // The dialog (its renders, encoders and styles) is opened on demand, never
 // part of first paint: it is its own chunk, kept out of the entry. It is
-// fetched once the page is idle, so the first open does not wait for it; and
-// it is a modal over the page, so nothing moves when it comes.
+// fetched once the page is idle, so the first open does not wait for it.
 const loadExportDialog = () => import('./ExportDialog');
 const ExportDialog = lazy(() => loadExportDialog().then((m) => ({ default: m.ExportDialog })));
 

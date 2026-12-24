@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { bring } from './helpers/bringSong';
 import { madeSong } from './helpers/madeSong';
 import { askEngine, editsSaved, hideTimeline, loudness, touchPage } from './journeys/coreSupport';
 
@@ -59,16 +60,6 @@ async function set(page: Page, songs: Record<string, number>): Promise<void> {
     await hideTimeline(page);
     await node(page, first!).locator('[data-player-press]').click();
     await expect.poll(() => said(page, `${first}.position`)).toBeGreaterThan(1);
-}
-
-/** The button of a song, pulled along its wave to a bar or so. */
-async function bring(page: Page, id: string): Promise<void> {
-    const press = (await node(page, id).locator('[data-player-press]').boundingBox())!;
-    const wave = (await node(page, id).locator('.song-deck__ahead').boundingBox())!;
-    await page.mouse.move(press.x + press.width / 2, press.y + press.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(wave.x + (4 / 36) * wave.width, press.y + press.height / 2, { steps: 6 });
-    await page.mouse.up();
 }
 
 test('a pad brings a row in, and its song plays and stops with it, in a page that draws nothing', async ({ page }) => {
@@ -276,6 +267,35 @@ test('undo after the next song brings the one before back where it would be by n
     await expect.poll(() => said(page, 'two.playing')).toBe(1);
     await expect.poll(() => said(page, 'one.playing')).toBe(0);
     expect(await silence()).toBeLessThan(0.25);
+});
+
+test('a song called again while it is being put to rest is heard, however late the engine answers', async ({ page }) => {
+    test.setTimeout(120_000);
+    await set(page, { one: 176, two: 180 });
+    // Before a song that nobody hears is stopped, the engine is asked where it is.
+    await page.evaluate(() => {
+        const { session } = (window as unknown as { __ojCore: { session: { watch(ref: string): Promise<unknown> } } }).__ojCore;
+        const watch = session.watch.bind(session);
+        const held = ((window as unknown as { __held: string[] }).__held = [] as string[]);
+        session.watch = async (ref) => {
+            const answer = await watch(ref);
+            if (ref !== 'two.position') return answer;
+            held.push(ref);
+            await new Promise((resolve) => { setTimeout(resolve, 1000); });
+            return answer;
+        };
+    });
+    const asked = () => page.evaluate(() => (window as unknown as { __held: string[] }).__held.length);
+    await bring(page, 'two');
+    await expect.poll(() => said(page, 'decks.coming'), { timeout: 20_000 }).toBe(1);
+    // Called off, it is put to rest.
+    await node(page, 'two').locator('[data-player-press]').click();
+    await expect.poll(() => said(page, 'decks.coming')).toBe(0);
+    await expect.poll(asked).toBeGreaterThan(0);
+    await node(page, 'two').locator('[data-player-press]').click();
+    await expect.poll(() => said(page, 'decks.coming')).toBe(1);
+    await expect.poll(() => said(page, 'decks.front'), { timeout: 20_000 }).toBe(1);
+    expect(await said(page, 'two.playing')).toBe(1);
 });
 
 test('undo and redo as fast as a hand goes leave the right song playing, and none where none played', async ({ page }) => {

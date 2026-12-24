@@ -1567,7 +1567,7 @@ fn text_lyrics_gives_the_line_that_is_sung() {
             .map(|(at, words)| format!("{} {}", at.trim(), words.trim()))
             .collect::<Vec<_>>()
     };
-    let song = "[Verse]\\nHello\\n\\n[ar: me]\\n99 red balloons\\n[4.3] [quietly] the side\\n[0:05][0:07]la la\\nend";
+    let song = "[Verse]\\nHello\\n\\n[ar: me]\\n99 red balloons\\n[4.3] [quietly] the [C#m7]si[G]de\\n[0:05][0:07]la la\\nend";
     assert_eq!(
         sung(song, "10"),
         [
