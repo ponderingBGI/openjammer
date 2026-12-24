@@ -212,10 +212,10 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
         glideTo({ leftTick: Math.max(0, to - from < width ? (from + to - width) / 2 : from - width / 10), pxPerTick: scale });
     }, [field, glideTo]);
 
-    /** When the end of a stretch of time is out of sight, go as far away as it takes to see all of it. */
+    /** When either end of a stretch of time is out of sight, go as far away as it takes to see all of it. */
     const seeAll = useCallback((from: number, to: number) => {
         const { leftTick: left, pxPerTick: scale } = glide.current?.to ?? viewNow();
-        if ((to - left) * scale <= field) return;
+        if (from >= left && (to - left) * scale <= field) return;
         const start = Math.min(left, from);
         glideTo({ leftTick: start, pxPerTick: Math.min(scale, (field * 0.95) / (to - start)) });
     }, [field, glideTo]);

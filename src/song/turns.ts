@@ -142,8 +142,7 @@ function paramOf(arrangement: Arrangement, track: ArrangementTrack, ref: string)
 const heard = new WeakMap<Arrangement, { revision: number; by: Map<string, Moved>; refs: ReadonlySet<string> }>();
 const NOTHING: ReadonlySet<string> = new Set();
 
-function allMoved(): { by: ReadonlyMap<string, Moved>; refs: ReadonlySet<string> } {
-    const { arrangement } = useArrangementStore.getState();
+function allMoved(arrangement = useArrangementStore.getState().arrangement): { by: ReadonlyMap<string, Moved>; refs: ReadonlySet<string> } {
     if (!arrangement) return { by: new Map(), refs: NOTHING };
     let known = heard.get(arrangement);
     if (known?.revision !== trackParamsRevision()) {
@@ -475,7 +474,7 @@ export interface Trail {
 export function linesOf(arrangement: Arrangement, trails: readonly Trail[], mintId: (prefix: string) => string): Verb[] {
     const rests = REST_MS * ticksPerMs(arrangement);
     return drawLines(arrangement, trails.flatMap(({ ref, before, points: raw }): MovedDial[] => {
-        const dial = movedBySong(ref) ? undefined : dialOf(arrangement, ref);
+        const dial = allMoved(arrangement).by.has(ref) ? undefined : dialOf(arrangement, ref);
         if (!dial) return [];
         // A hand that rested did not glide to where it went next.
         const way = raw.flatMap((point, i): AutomationPoint[] => {

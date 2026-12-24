@@ -3,7 +3,7 @@ import { Hint } from '@openjammer/oj-ui';
 import { announce } from '../../a11y/announce';
 import { HINTS } from '../../hints';
 import { keepShown } from '../../song/playInk';
-import { pullOut, useShow } from '../../song/show';
+import { pullOut, rounds, useShow } from '../../song/show';
 import { dropMove } from '../../song/turns';
 import type { Location } from '../../song/types';
 import type { Verb } from '../../song/verbs';
@@ -19,7 +19,7 @@ import { dragEdit } from '../PianoRoll/dragEdit';
 export function LoopRoll({ loop, pxPerTick, onOut }: {
     loop: Location & { endTick: number };
     pxPerTick: number;
-    /** After a press: from where to where the rounds lie now. */
+    /** They are out: from where to where the rounds lie now. */
     onOut?: (from: number, to: number) => void;
 }) {
     const show = useShow((state) => state.show);
@@ -52,15 +52,16 @@ export function LoopRoll({ loop, pxPerTick, onOut }: {
         const tickAt = (clientX: number) => (clientX - field.getBoundingClientRect().left) / pxPerTick;
         const long = loop.endTick - loop.startTick;
         const held = loop.endTick - tickAt(event.clientX);
+        const played = rounds();
         edits.current.clear();
         let count = 1;
         dragEdit(event, {
             label: 'Unroll the loop',
             on: 'arrangement',
             edit: (hand) => {
-                count = Math.max(1, Math.min(show.rounds, Math.round((tickAt(hand.clientX) + held - loop.startTick) / long)));
+                count = Math.max(1, Math.min(played.length, Math.round((tickAt(hand.clientX) + held - loop.startTick) / long)));
                 setOut(count);
-                const known = edits.current.get(count) ?? pullOut(arrangement, count);
+                const known = edits.current.get(count) ?? pullOut(arrangement, count, played);
                 edits.current.set(count, known);
                 return known;
             },
@@ -70,7 +71,9 @@ export function LoopRoll({ loop, pxPerTick, onOut }: {
                 if (!kept) return;
                 if (!dragged) return all();
                 dropMove();
-                if (count > 1) announce(`${count} rounds are in the song.`);
+                if (count < 2) return;
+                announce(`${count} rounds are in the song.`);
+                onOut?.(loop.startTick, loop.startTick + count * long);
             },
         });
     };

@@ -57,8 +57,8 @@ const isOf = (one: Pick<Loop, 'startTick' | 'endTick'> | null | undefined, { sta
 /** A round counts once something was done in it, or most of it was heard. */
 const counts = ({ done, heard }: Round, { startTick, endTick }: Show) => done || heard >= (endTick - startTick) / 2;
 
-/** What a press pulls out: all but a long tail in which nothing happened. */
-function rounds(): readonly Round[] {
+/** What a press pulls out: all but a long tail in which nothing happened. A hand that pulls holds on to them, for the loop goes round meanwhile. */
+export function rounds(): readonly HeardRound[] {
     if (!show) return [];
     const all = show.rounds.filter((round) => counts(round, show!));
     const last = all.reduce((at, round, i) => (round.done ? i : at), -1);
@@ -78,6 +78,8 @@ export function followShow(): () => void {
     let of: Loop | undefined;
     let round: Round | null = null;
     let before: Round | null = null;
+    /** A round began by the clock: the engine has not told of it yet. */
+    let early = false;
     /** Something was done since Play: from then on every round is of the show. */
     let isShow = false;
     let seen = useArrangementStore.getState().arrangement;
@@ -91,6 +93,7 @@ export function followShow(): () => void {
 
     const begin = () => {
         if (!settled) return;
+        early = false;
         round = { song: settled, silent: [{ at: 0, who: silentIn(settled) }], dials: new Map(), done: false, heard: 0 };
         if (isShow) show!.rounds.push(round);
         if (show && show.rounds.length > MOST_ROUNDS) show.rounds.shift();
@@ -99,6 +102,13 @@ export function followShow(): () => void {
         if (!round) return;
         round.heard = of!.endTick - of!.startTick;
         [before, round] = [round, null];
+    };
+    /** What is done right where the loop comes round is of the round that is heard, though no frame has told of it. */
+    const catchUp = () => {
+        if (!round || round.heard - here() <= (of!.endTick - of!.startTick) / 2) return;
+        end();
+        begin();
+        early = true;
     };
     const stop = () => {
         // One that had only begun was no round.
@@ -118,6 +128,7 @@ export function followShow(): () => void {
         say();
     };
     const turn = (ref: string, value: number, was: number) => {
+        catchUp();
         if (!round) return;
         const dial = round.dials.get(ref) ?? { before: was, points: [] };
         round.dials.set(ref, dial);
@@ -130,6 +141,7 @@ export function followShow(): () => void {
 
     /** The song is another one now. */
     const changed = (arrangement: Arrangement | null, held: boolean) => {
+        catchUp();
         const was = seen;
         seen = arrangement;
         if (!arrangement) return void (settled = null);
@@ -182,7 +194,10 @@ export function followShow(): () => void {
             if (!of || !settled || tick === playheadTick || tick < of.startTick || tick >= of.endTick) return;
             const at = tick - of.startTick;
             // A frame of the engine may say a place a hair before the one drawn last: that is no round.
-            const isRound = round !== null && playheadTick - tick > (of.endTick - of.startTick) / 2;
+            const half = (of.endTick - of.startTick) / 2;
+            if (early && at > half) return;
+            early = false;
+            const isRound = round !== null && round.heard - at > half;
             if (isRound) end();
             // One that is heard from its middle is none: the next one is.
             if (isRound || (!round && at < ticks(LATE_MS, settled) / 2)) begin();
@@ -222,10 +237,9 @@ export function goesAlong(was: Stretch | undefined, is: Stretch | undefined): { 
 }
 
 /** The edit that pulls the show out of its loop: its last `count` rounds, or as many as a press does. */
-export function pullOut(arrangement: Arrangement, count?: number): Verb[] {
+export function pullOut(arrangement: Arrangement, count?: number, all = rounds()): Verb[] {
     const loop = loopOf(arrangement);
     if (!loop || !isOf(show, loop)) return [];
-    const all = rounds();
     const pulled = count === undefined ? all : all.slice(-Math.max(1, count));
     if (pulled.length > 1) pulledOut.add(asPulled(loop, { ...loop, endTick: loop.startTick + pulled.length * (loop.endTick - loop.startTick) }));
     // The last is the loop as it is now, with all that was done to it since.

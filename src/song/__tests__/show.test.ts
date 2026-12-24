@@ -84,6 +84,22 @@ describe('a loop that is played', () => {
         expect(bars('bass')).toEqual([[0, 2], [2, 1]]);
     });
 
+    it('has what was done right where it comes round in the round that is heard, before the engine told of it', () => {
+        mute('bass', true);
+        round();
+        const { currentTick } = store();
+        useArrangementStore.setState({ currentTick: () => 4 });
+        mute('bass', false);
+        useArrangementStore.setState({ currentTick });
+        // The engine is a little behind the clock.
+        say(2 * BAR - 10);
+        round(2);
+        say(0);
+        expect(rounds()).toBe(3);
+        unroll();
+        expect(bars('bass')).toEqual([[2, 4]]);
+    });
+
     it('has no more rounds for a playhead that is told a hair back', () => {
         round();
         mute('bass', true);
@@ -164,6 +180,26 @@ describe('a loop that is played', () => {
         const value = (tick: number) => lane.points.filter((point) => point.tick <= tick).at(-1)!.value;
         expect(value(2.5 * BAR)).toBeCloseTo(0.2);
         expect(value(5 * BAR)).toBeCloseTo(0.8);
+    });
+
+    it('has it however far a hand pulls, also when what is pulled out already moves that dial', () => {
+        round();
+        for (const [value, before] of [[0.8, 0.2], [0.4, 0.8]] as const) {
+            roll(0, BAR);
+            window.dispatchEvent(new Event('pointerdown'));
+            dialTurned('filter', { cutoff: value }, { cutoff: before });
+            window.dispatchEvent(new Event('pointerup'));
+            roll(BAR, 2 * BAR);
+        }
+        const loop = store().arrangement!;
+        const lines = () => store().arrangement!.tracks[1]!.automation?.length ?? 0;
+        store().beginGesture('Unroll the loop');
+        for (const count of [2, 3, 2, 3]) {
+            store().previewGesture([{ kind: 'compound', verbs: pullOut(loop, count) }]);
+            expect(lines()).toBe(1);
+        }
+        store().commitGesture();
+        expect(lines()).toBe(1);
     });
 });
 

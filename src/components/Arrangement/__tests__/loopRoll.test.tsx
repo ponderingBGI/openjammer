@@ -64,6 +64,11 @@ for (const [what, press] of [
         fireEvent.pointerDown(roll()!, { button: 0, pointerId: 1, clientX: BAR * 0.1 });
         fireEvent.pointerUp(window, { button: 0, pointerId: 1, clientX: BAR * 0.1 });
     }],
+    ['a pull as far as it goes', () => {
+        fireEvent.pointerDown(roll()!, { button: 0, pointerId: 1, clientX: BAR * 0.1 });
+        for (const bars of [2, 3, 5]) fireEvent.pointerMove(window, { pointerId: 1, buttons: 1, clientX: BAR * 0.1 * bars });
+        fireEvent.pointerUp(window, { button: 0, pointerId: 1, clientX: BAR * 0.1 * 5 });
+    }],
 ] as const) it(`lets all of it off with ${what}, in one step of undo`, () => {
     const field = document.createElement('div');
     field.className = 'arrangement-ruler-content';
@@ -78,5 +83,25 @@ for (const [what, press] of [
     expect(onOut).toHaveBeenCalledWith(0, 3 * BAR);
     act(() => { useHistoryStore.getState().undo(); });
     expect(clips()).toEqual([[0, 1]]);
+    field.remove();
+});
+
+it('comes out as it was when the hand took it, however often the loop goes round under the hand', () => {
+    const field = document.createElement('div');
+    field.className = 'arrangement-ruler-content';
+    act(() => { mute(true); round(); mute(false); round(); });
+    field.append(roll()!.parentElement!);
+    document.body.append(field);
+    act(() => {
+        fireEvent.pointerDown(roll()!, { button: 0, pointerId: 1, clientX: BAR * 0.1 });
+        fireEvent.pointerMove(window, { pointerId: 1, buttons: 1, clientX: BAR * 0.15 });
+    });
+    act(() => { round(); round(); });
+    act(() => {
+        fireEvent.pointerMove(window, { pointerId: 1, buttons: 1, clientX: BAR * 0.5 });
+        fireEvent.pointerUp(window, { button: 0, pointerId: 1, clientX: BAR * 0.5 });
+    });
+    expect(clips()).toEqual([[1, 1]]);
+    expect(onOut).toHaveBeenCalledWith(0, 2 * BAR);
     field.remove();
 });

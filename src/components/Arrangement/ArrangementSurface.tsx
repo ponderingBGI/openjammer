@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Hint, IconDownload } from '@openjammer/oj-ui';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { gridTicks, snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
@@ -137,6 +137,11 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     // Ref'd for the key bindings, which are registered once and not on every zoom.
     const isBlank = song === null;
     const fitAll = () => fit(arrangement.tracks.some((track) => track.clips.length) ? lengthTicks : FIRST_BARS * tb.ticksPerBar);
+    /** All of what came out of a loop is in sight, wherever the hand that pulled it had the view, and stays with what plays. */
+    const onUnrolled = useCallback((from: number, to: number) => {
+        useEditingContextStore.setState({ followPlayhead: true });
+        seeAll(from, to);
+    }, [seeAll]);
     const live = useRef({ field, fitAll, glideTo, zoomStep, bringIntoSight });
     useEffect(() => { live.current = { field, fitAll, glideTo, zoomStep, bringIntoSight }; });
     useEffect(() => {
@@ -424,7 +429,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         fieldWidth={field} contentWidth={contentWidth} scrollLeft={view.left} scrollRef={scrollRef} pxPerTick={viewport.pxPerTick}
                         ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'}
                         sections={sections} songEnd={lengthTicks} loop={loop} punch={punch}
-                        onZoom={zoomBy} onFit={fitAll} onUnrolled={seeAll}
+                        onZoom={zoomBy} onFit={fitAll} onUnrolled={onUnrolled}
                         corner={<>
                             <HandMarks />
                             {hasClips && <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}><IconDownload size={15} /></button></Hint>}
