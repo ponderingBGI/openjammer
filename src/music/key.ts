@@ -94,15 +94,25 @@ function alike(a: readonly number[], b: readonly number[]): number {
 /** How much likelier another key must be before the one found earlier gives way, so that it does not flicker while notes are put in. */
 const SURE = 0.06;
 
+/**
+ * How much a sound outside its scale speaks against a key. By their profile
+ * alone Am, G, F, G are G major, whose own F is a sharp one. The step below the
+ * root is at home in minor too: the E major of a song in A minor.
+ */
+const OUTSIDE = 1.5;
+
 /** The key a song is most likely in, by how long each pitch is heard; `was` is what was found before. Fewer than three different ones say nothing. */
 export function findKey(notes: Iterable<{ pitch: number; durTick: number }>, was: Key | null = null): Key | null {
     const heard = Array.from({ length: 12 }, () => 0);
     for (const { pitch, durTick } of notes) heard[pitchClass(pitch)]! += durTick;
     if (heard.filter(Boolean).length < 3) return null;
+    const all = heard.reduce((sum, ticks) => sum + ticks, 0);
     let best: Key | null = null;
     let most = -Infinity;
     for (const mode of ['major', 'minor'] as const) for (let root = 0; root < 12; root++) {
-        const likely = alike(PROFILES[mode], heard.map((_, step) => heard[(root + step) % 12]!)) + (was?.root === root && was.mode === mode ? SURE : 0);
+        const steps = heard.map((_, step) => heard[(root + step) % 12]!);
+        const outside = steps.reduce((sum, ticks, step) => (INTERVALS[mode].includes(step) || (mode === 'minor' && step === 11) ? sum : sum + ticks), 0) / all;
+        const likely = alike(PROFILES[mode], steps) - OUTSIDE * outside + (was?.root === root && was.mode === mode ? SURE : 0);
         if (likely > most) [best, most] = [{ root, mode }, likely];
     }
     return best;

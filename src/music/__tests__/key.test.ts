@@ -15,6 +15,21 @@ describe('the key of a song', () => {
         expect(findKey([])).toBeNull();
     });
 
+    it('is one its chords are in, whichever of them is heard most', () => {
+        const song = (...triads: string[]) => {
+            const roots: Record<string, number> = { C: 48, D: 50, E: 52, F: 53, G: 55, A: 57, B: 59 };
+            const key = findKey(triads.flatMap((name) => { const root = roots[name[0]!]!; return played(root - 12, root, root + (name.endsWith('m') ? 3 : 4), root + 7); }))!;
+            return keyName(key);
+        };
+        expect(['C major', 'A minor']).toContain(song('Am', 'G', 'F', 'G'));
+        expect(['C major', 'A minor']).toContain(song('Am', 'F', 'C', 'G'));
+        expect(['C major', 'A minor']).toContain(song('G', 'F', 'C', 'G'));
+        expect(['G major', 'E minor']).toContain(song('Em', 'C', 'G', 'D'));
+        expect(song('C', 'G', 'Am', 'F', 'C')).toBe('C major');
+        expect(song('Am', 'Dm', 'E', 'Am')).toBe('A minor');
+        expect(song('D', 'A', 'Bm', 'G', 'D')).toBe('D major');
+    });
+
     it('goes to words and back', () => {
         for (const key of [C, Am, { root: 3, mode: 'majorPentatonic' }, { root: 6, mode: 'harmonicMinor' }] as Key[]) expect(readKey(keyName(key))).toEqual(key);
         for (const word of [undefined, '', 'C', 'H minor', 'C loud']) expect(readKey(word)).toBeNull();
