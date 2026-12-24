@@ -52,6 +52,7 @@ import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
 import { tauriBridge } from './desktopBridge';
 import { fetchPlugin, knownFor, morePluginActions, offeredPlugins, useMorePlugins } from './morePlugins';
+import { bringOwn, ownPluginActions, ownPlugins, pluginFiles, type PluginFile } from './ownPlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
@@ -519,6 +520,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (!said.ok) toast.error(said.reasons[0] ?? `${spec.addon} was not added`);
         });
     };
+    let files: readonly PluginFile[] = [];
     const registerKinds = () => {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
@@ -526,7 +528,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         registered.push(registerAll(kindActions([...session.kinds.values()].filter(works), (kind, ctx) => void addAndChoose(kind, ctx), isOn, knownFor(useMorePlugins.getState().offered))));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
-        if (app) registered.push(registerAll(morePluginActions(useMorePlugins.getState().offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx))));
+        if (!app) return;
+        const { offered } = useMorePlugins.getState();
+        const own = ownPlugins(files, session.kinds.values(), useAddons.getState().addons);
+        registered.push(registerAll(ownPluginActions(own, offered, (plugin, ctx) => void bringOwn(binding, plugin, ctx))));
+        registered.push(registerAll(morePluginActions(offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx), own)));
     };
     /** An empty node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
@@ -1674,9 +1680,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         registerKinds();
         schedule();
     }
-    if (app) void offeredPlugins(app).then((said) => {
+    if (app) void Promise.all([offeredPlugins(app), pluginFiles(app)]).then(([offered, there]) => {
         if (detached) return;
-        useMorePlugins.setState({ offered: said });
+        useMorePlugins.setState({ offered });
+        files = there;
         registerKinds();
     });
 
