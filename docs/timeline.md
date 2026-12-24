@@ -261,6 +261,8 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **What a looper records is the looper's.** Played while a looper behind the instrument records, it
   is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
   would be heard twice. A press or `Enter` still makes it a clip.
+- **What is done to the whole song is done to it too.** "Quantize", "swing", "octave up", "turn up bass",
+  "from the top" and Export take what the lanes show, as Play does. With clips or notes chosen only those are meant.
 - **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
   with the canvas alone, a loop stays as it is under any solo.
 - **A song comes along.** A song that a Player played while something was played to it goes into the
@@ -347,6 +349,12 @@ shows what each tool would make of it.
   all that sounds it is a part of the song, and the song opens up for it: marks and what comes behind
   go along. Marked in some tracks it takes the place of what they play there, so that they stay in
   time with the others.
+- **Its level is its own.** The line of a clip's level is drawn anew in what is marked
+  (`MarkedPart.tsx`): pulled up or down, only that part gets louder or quieter, all that is marked by
+  as much. Two presses on it bring it back to 0 dB.
+- **The arrows move it** by the grid (`Shift` finer, `Alt` by a bar) and from track to track. What it
+  only passes over is there again when it has passed, as under a hand (`nudgeChosen`,
+  `moveChosenDown`). Clips that are chosen go from track to track together, or not at all.
 - **It keeps its silence and its place.** What is copied begins where the stretch does, not at its
   first clip, and an empty track between two others stays between them.
 - **The lines of its dials come along**, and beside the stretch each line goes as it did
