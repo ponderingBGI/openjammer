@@ -606,16 +606,24 @@ impl ByHand for Direct {
         let (Some(lines), Some(feed)) = (&mut self.lines, &mut self.feed) else {
             return false;
         };
-        if self.gone || ahead > self.plan.buffer {
+        // One as short as this may need shorter turns, and they stay the same.
+        let shorter = sizes(self.plan.rate, latency_ms, (self.plan.period, usize::MAX)).0 < turn;
+        if self.gone || shorter || ahead > self.plan.buffer {
             return false;
         }
         let was = std::mem::replace(&mut self.plan.ahead, ahead);
         let mut held = lines.hold(ahead);
         if ahead > was && held.is_ok() {
             // What is made next comes that much later: the gap is covered.
-            let more = &mut self.out[..(ahead - was) * self.plan.channels];
-            feed.fill(more, whole);
-            held = lines.write(more);
+            // One made shorter a moment ago still plays what it had, and
+            // only the rest is missing.
+            held = lines.room().and_then(|room| {
+                let more = room.min(ahead - was);
+                self.skip = self.skip.saturating_sub(ahead - was - more);
+                let more = &mut self.out[..more * self.plan.channels];
+                feed.fill(more, whole);
+                lines.write(more)
+            });
         }
         if self.plan.hears.is_some() {
             // What it has heard since is played that much sooner.
@@ -623,6 +631,9 @@ impl ByHand for Direct {
         }
         if let Err(fault) = held {
             self.fault(fault);
+        }
+        if self.gone {
+            self.plan.ahead = was;
         }
         !self.gone
     }
@@ -1491,6 +1502,29 @@ mod tests {
         // More than its buffer holds: it has to be opened anew.
         assert!(!sound.hold(10.0));
         assert_eq!(sound.format().ahead, 64);
+        // Longer again before what it had is played: only the rest is added,
+        // and it is as near as if it had been so all along.
+        let missing = sound.counts()[2];
+        assert!(sound.hold(5.0) && sound.hold(1.34));
+        clock.lock().unwrap().pass(&[0.0; 32]);
+        through(&mut sound);
+        assert!(sound.hold(5.0));
+        assert_eq!(clock.lock().unwrap().buffer.len(), 256);
+        assert_eq!(sound.counts()[2], missing + 192 + 32);
+        assert_eq!(later(&mut sound), 256);
+        assert_eq!(clock.lock().unwrap().starts, 1);
+    }
+
+    #[test]
+    fn a_latency_that_needs_shorter_turns_opens_the_card_anew() {
+        let (mut sound, _clock, ahead) = card(5.0);
+        assert_eq!((sound.turn(), ahead), (64, 256));
+        through(&mut sound);
+        sound.start().unwrap();
+        assert!(sound.hold(8.0));
+        assert!(!sound.hold(1.34));
+        assert_eq!(sound.format().ahead, 384);
+        assert!(sound.hold(5.0));
     }
 
     #[test]

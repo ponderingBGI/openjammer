@@ -6125,6 +6125,9 @@ impl Service {
         // A card played directly holds a turn more or less, and plays on.
         let playing = self.stage.sound.as_mut();
         if what == "latency" && playing.is_some_and(|sound| sound.hold(settings.latency_ms)) {
+            if let Some(input) = &mut self.stage.input {
+                input.set_latency(settings.latency_ms);
+            }
             self.follow_main();
             self.tell_all("audio changed");
             return Ok(self.audio_lines());
