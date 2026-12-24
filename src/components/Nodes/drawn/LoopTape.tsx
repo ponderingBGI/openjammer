@@ -44,7 +44,7 @@ export function LoopTape({ node }: { node: GraphNode }) {
     const state = Math.round(Number(useCoreValue(`${node.id}.state`) ?? 0));
     const kept = Math.round(Number(useCoreValue(`${node.id}.kept`) ?? 0));
     const layers = layersIn(kept);
-    const length = useDialled(node.id, from.length, Number(data.length ?? 0));
+    const length = useDialled(node.id, 'length', from.length, Number(data.length ?? 0));
     const [problem, setProblem] = useState('');
 
     const nothing = useMemo(() => new LoopMemory(), []);
