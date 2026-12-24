@@ -118,8 +118,8 @@ describe('a file whose add-on is on', () => {
         const long = () => file('song.wav', writeWav([new Float32Array(7 * 8000)], 8000).slice());
         await dropFiles([long(), long()], AT, null);
         expect(edits[0]!.lines.filter((line) => /^(un)?wire |^node mix/.test(line))).toEqual([
-            'unwire out.audio', 'node mix audio.mix', 'wire synth.audio -> mix.a', 'wire sample.audio -> mix.b', 'wire mix.audio -> out.audio',
-            'unwire out.audio', 'node mix2 audio.mix', 'wire mix.audio -> mix2.a', 'wire sample2.audio -> mix2.b', 'wire mix2.audio -> out.audio',
+            'node mix audio.mix', 'wire synth.audio -> mix.a', 'wire sample.audio -> mix.b', 'unwire out.audio', 'wire mix.audio -> out.audio',
+            'node mix2 audio.mix', 'wire mix.audio -> mix2.a', 'wire sample2.audio -> mix2.b', 'unwire out.audio', 'wire mix2.audio -> out.audio',
         ]);
     });
 
@@ -130,7 +130,7 @@ describe('a file whose add-on is on', () => {
         await dropFiles([wav(), wav()], AT, null);
         expect(edits).toHaveLength(1);
         expect(edits[0]!.lines.filter((line) => /^(un)?wire |^node /.test(line))).toEqual([
-            expect.stringMatching(/^node sampler audio\.sampler zone1=blob:.*root2=62/), 'unwire out.audio', 'node mix audio.mix', 'wire synth.audio -> mix.a', 'wire sampler.audio -> mix.b', 'wire mix.audio -> out.audio',
+            expect.stringMatching(/^node sampler audio\.sampler zone1=blob:.*root2=62/), 'node mix audio.mix', 'wire synth.audio -> mix.a', 'wire sampler.audio -> mix.b', 'unwire out.audio', 'wire mix.audio -> out.audio',
         ]);
     });
 

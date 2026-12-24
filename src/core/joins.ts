@@ -152,7 +152,8 @@ function feeding(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, from: string,
  * in its place where the input takes one alone (a value, a picture). A sound
  * that `from` is made of gives its place too, unless `keeps` says otherwise:
  * the effect put between a drum and the speaker, not both. `name` gives a
- * new node its id.
+ * new node its id. What goes in between is whole before the cable moves over
+ * to it, so a sound that is held goes on.
  */
 export function wireLines(
     patch: CoreDoc,
@@ -169,21 +170,22 @@ export function wireLines(
     if (turn && kinds.has(turn.kind)) {
         const [node, port] = splitRef(to);
         const id = name(`${splitRef(from)[0]}-${turn.out}`);
-        return [...(there.length ? [`unwire ${to}`] : []), `node ${id} ${turn.kind}${turn.sets(target, patch.nodes.get(node)?.sets.get(port))}`, `wire ${from} -> ${id}.${turn.into}`, `wire ${id}.${turn.out} -> ${to}`];
+        return [`node ${id} ${turn.kind}${turn.sets(target, patch.nodes.get(node)?.sets.get(port))}`, `wire ${from} -> ${id}.${turn.into}`, ...(there.length ? [`unwire ${to}`] : []), `wire ${id}.${turn.out} -> ${to}`];
     }
     if (!there.length) return [`wire ${from} -> ${to}`];
     const joint = jointFor(patch, kinds, to);
     if (!joint) return [`unwire ${to}`, `wire ${from} -> ${to}`];
     const parts = feeding(patch, kinds, from, joint.flow);
-    const gone = there.filter((wire) => parts.has(splitRef(wire.from)[0]) && !keeps(wire.from)).map((wire) => `unwire ${wire.to}`);
-    // A joint that `to` itself goes into is about to have its cable again.
-    const alone = [...gone, ...tidyLines(patch, gone, [], splitRef(to)[0])];
-    const left = patchAfter(patch, alone);
-    if (!left.wires.has(to)) return [...alone, `wire ${from} -> ${to}`];
-    alone.push(...ownMixLines(left, to, name));
+    const [place, ...more] = there.filter((wire) => parts.has(splitRef(wire.from)[0]) && !keeps(wire.from));
+    if (place) {
+        // Right where the first of them went in, so what is added to it is not touched.
+        const lines = [`unwire ${place.to}`, `wire ${from} -> ${place.to}`, ...more.map((wire) => `unwire ${wire.to}`)];
+        return [...lines, ...tidyLines(patch, lines, [], splitRef(to)[0])];
+    }
+    const alone = ownMixLines(patch, to, name);
     const was = patchAfter(patch, alone).wires.get(to)!;
     const id = name('mix');
-    return [...alone, `unwire ${to}`, `node ${id} ${joint.kind}`, `wire ${was} -> ${id}.a`, `wire ${from} -> ${id}.b`, `wire ${id}.${joint.out} -> ${to}`];
+    return [...alone, `node ${id} ${joint.kind}`, `wire ${was} -> ${id}.a`, `wire ${from} -> ${id}.b`, `unwire ${to}`, `wire ${id}.${joint.out} -> ${to}`];
 }
 
 /**
@@ -199,13 +201,13 @@ function ownMixLines(patch: CoreDoc, to: string, name: (base: string) => string)
     if (port !== 'gain' || patch.nodes.get(track)?.kind !== 'timeline.track') return [];
     const gain = name(`${track}-gain`);
     return [
+        `node ${gain} audio.gain glide=0.01`,
+        `wire ${patch.wires.get(to)!} -> ${gain}.audio`,
+        `wire ${track}.level -> ${gain}.gain`,
         `unwire ${out}.volume`,
         ...(patch.wires.get(`${out}.mute`) === `${track}.muted` ? [`unwire ${out}.mute`] : []),
-        `node ${gain} audio.gain glide=0.01`,
         `unwire ${to}`,
-        `wire ${patch.wires.get(to)!} -> ${gain}.audio`,
         `wire ${gain}.audio -> ${to}`,
-        `wire ${track}.level -> ${gain}.gain`,
     ];
 }
 
@@ -284,7 +286,8 @@ export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readon
             const left = ends.map((end) => after.wires.get(end)).filter((from) => from !== undefined);
             // All are there, and more than one input hears them: it stays, as a card.
             if (left.length === ends.length && reads.length) continue;
-            say(`del ${id}`, ...(left.length === 1 && ends.length === 2 ? reads.map((to) => `wire ${left[0]} -> ${to}`) : []));
+            // The cable moves over before the joint goes: a sound that is held goes on.
+            say(...(left.length === 1 && ends.length === 2 ? reads.flatMap((to) => [`unwire ${to}`, `wire ${left[0]} -> ${to}`]) : []), `del ${id}`);
             again = true;
         }
     }

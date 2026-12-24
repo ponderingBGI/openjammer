@@ -74,14 +74,32 @@ export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
 
 /** The song there is, or a new one whose first track is the lane played (`lane`), or the first one there is. */
 export function beginSong(lane: OpenLane | undefined = openLanes()[0]): Arrangement {
+    const { arrangement } = useArrangementStore.getState();
+    return arrangement?.tracks.length ? arrangement : begin(emptySong(lane?.name, lane?.instrument, lane?.also).tracks);
+}
+
+/** A song with these tracks, where there is none or one without a track. */
+function begin(tracks: ArrangementTrack[]): Arrangement {
     const { arrangement, setArrangement, playheadTick } = useArrangementStore.getState();
-    if (arrangement?.tracks.length) return arrangement;
-    const fresh = emptySong(lane?.name, lane?.instrument, lane?.also);
     // Nobody opened anything: what was done before can still be undone, and the patch keeps its own time.
-    setArrangement(arrangement ? { ...arrangement, tracks: fresh.tracks } : { ...fresh, ...songClock() }, { history: 'keep' });
+    setArrangement(arrangement ? { ...arrangement, tracks } : { ...emptySong(), ...songClock(), tracks }, { history: 'keep' });
     // It begins where the playhead was put on the empty timeline.
     if (playheadTick > 0) useArrangementStore.getState().seek(playheadTick);
     return useArrangementStore.getState().arrangement!;
+}
+
+/**
+ * The song for something that is put in it, with the verbs that make its first
+ * track where it has none: they are in the step of undo of what is put there,
+ * so that one undo leaves no empty track behind.
+ */
+function songFor(lane: OpenLane | undefined, mintId: (prefix: string) => string): { song: Arrangement; verbs: Verb[] } {
+    const { arrangement } = useArrangementStore.getState();
+    if (arrangement?.tracks.length) return { song: arrangement, verbs: [] };
+    const song = begin([]);
+    const id = mintId('track');
+    const track = { ...emptySong(lane?.name, lane?.instrument ?? id, lane?.also).tracks[0]!, id };
+    return { song: { ...song, tracks: [track] }, verbs: [{ kind: 'addTrack', index: 0, track }] };
 }
 
 /** Where what was played on `instrument` belongs: the track that plays it, or itself while it has none. */
@@ -116,11 +134,11 @@ export function playsTrack(keys: string, trackId: string): boolean {
  */
 export function laneTrack(on: string | OpenLane | undefined, mintId: (prefix: string) => string): { song: Arrangement; trackId: string; verbs: Verb[] } {
     const began = !useArrangementStore.getState().arrangement?.tracks.length;
-    const song = beginSong(openLanes()[0] ?? (typeof on === 'object' ? on : undefined));
-    if (on === undefined || (began && (typeof on === 'string' || song.tracks[0]!.ref === on.instrument))) return { song, trackId: song.tracks[0]!.id!, verbs: [] };
+    const { song, verbs } = songFor(openLanes()[0] ?? (typeof on === 'object' ? on : undefined), mintId);
+    if (on === undefined || (began && (typeof on === 'string' || song.tracks[0]!.ref === on.instrument))) return { song, trackId: song.tracks[0]!.id!, verbs };
     if (typeof on === 'string') return { song, trackId: on, verbs: [] };
     const track: ArrangementTrack = { id: mintId('track'), name: on.name, ref: on.instrument, ...(on.also.length ? { also: on.also } : {}), clips: [] };
-    return { song: { ...song, tracks: [...song.tracks, track] }, trackId: track.id!, verbs: [{ kind: 'addTrack', index: song.tracks.length, track }] };
+    return { song: { ...song, tracks: [...song.tracks, track] }, trackId: track.id!, verbs: [...verbs, { kind: 'addTrack', index: song.tracks.length, track }] };
 }
 
 /** Whether sounds are at home on a track: it has some, or it is one that plays no instrument. */
@@ -131,15 +149,15 @@ export function holdsSound(song: Pick<Arrangement, 'sources'>, track: Arrangemen
 
 /** A new track for each of the sounds `names`, called that, under the track `under`, or under them all. */
 export function soundTracks(names: readonly string[], mintId: (prefix: string) => string, under?: string): { trackIds: string[]; verbs: Verb[] } {
-    const first = !useArrangementStore.getState().arrangement?.tracks.length && !openLanes().length;
-    const { tracks } = beginSong();
+    const [lane] = openLanes();
+    const began = !useArrangementStore.getState().arrangement?.tracks.length;
+    // With nothing to play on the canvas, the song begins with the sound's track and no empty one above it.
+    const { song: { tracks }, verbs } = began && !lane ? { song: begin([]), verbs: [] } : songFor(lane, mintId);
     const below = tracks.findIndex((track) => (track.id ?? track.ref) === under) + 1 || tracks.length;
     const tints = newTints(tracks, names.length);
-    const made = names.map((name, at): { id: string; verb: Verb } => {
-        // With nothing to play on the canvas, the song begins with the sound's track and no empty one above it.
-        if (first && at === 0) return { id: tracks[0]!.id!, verb: { kind: 'setTrackName', trackId: tracks[0]!.id!, name } };
+    const made = names.map((name, at) => {
         const id = mintId('track');
-        return { id, verb: { kind: 'addTrack', index: below + at - (first ? 1 : 0), track: { id, name, ref: id, color: tints[at], clips: [] } } };
+        return { id, verb: { kind: 'addTrack', index: below + at, track: { id, name, ref: id, color: tints[at], clips: [] } } satisfies Verb };
     });
-    return { trackIds: made.map(({ id }) => id), verbs: made.map(({ verb }) => verb) };
+    return { trackIds: made.map(({ id }) => id), verbs: [...verbs, ...made.map(({ verb }) => verb)] };
 }

@@ -51,13 +51,13 @@ describe('what passes a signal on', () => {
 
 describe('a cable whose effect goes', () => {
     it('closes, for one and for two in a row, for sound and for notes', () => {
-        expect(closed(CHAIN, ['reverb'])).toEqual(['wire filter.audio -> out.audio']);
-        expect(closed(CHAIN, ['filter', 'reverb'])).toEqual(['wire piano.audio -> out.audio']);
-        expect(closed(CHAIN, ['chord'])).toEqual(['wire keys.notes -> piano.notes']);
+        expect(closed(CHAIN, ['reverb'])).toEqual(['unwire out.audio', 'wire filter.audio -> out.audio']);
+        expect(closed(CHAIN, ['filter', 'reverb'])).toEqual(['unwire out.audio', 'wire piano.audio -> out.audio']);
+        expect(closed(CHAIN, ['chord'])).toEqual(['unwire piano.notes', 'wire keys.notes -> piano.notes']);
     });
 
     it('closes to everything that heard it', () => {
-        expect(closed([...CHAIN, 'node tape audio.gain', 'wire filter.audio -> tape.audio'], ['filter'])).toEqual(['wire piano.audio -> reverb.audio', 'wire piano.audio -> tape.audio']);
+        expect(closed([...CHAIN, 'node tape audio.gain', 'wire filter.audio -> tape.audio'], ['filter'])).toEqual(['unwire reverb.audio', 'wire piano.audio -> reverb.audio', 'unwire tape.audio', 'wire piano.audio -> tape.audio']);
     });
 
     it('stays open where an instrument goes, a cable was taken as well, or nothing went in', () => {

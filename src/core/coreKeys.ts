@@ -11,6 +11,8 @@
  *   row, so while a node is played they play, `4` and `8` (between them) do
  *   nothing, `1` is mode 1 again, and `Shift` with a number changes the mode
  *   at once.
+ * - **None on.** A letter that is a note, and does nothing else on the page,
+ *   is counted (`missed`): the numbers on the cards answer it with a nudge.
  * - **Which keys.** Found by where they lie (`event.code`), as a tracker does:
  *   `Z S X D C ...` from C3 and `Q 2 W 3 E ...` an octave up; `-` and `=` move
  *   the octave. Only those keys are taken; everything else keeps its meaning.
@@ -123,9 +125,11 @@ interface CoreKeysState {
     rows: ReadonlyMap<string, string>;
     /** The node whose sustain pedal this page holds down (Space, or the face's Space key), or `null`. */
     pedal: string | null;
+    /** How often a letter was pressed that would be a note, had a keyboard been on. */
+    missed: number;
 }
 
-const NOTHING: CoreKeysState = { played: null, octave: 0, down: {}, holds: {}, modes: new Map(), rows: new Map(), pedal: null };
+const NOTHING: CoreKeysState = { played: null, octave: 0, down: {}, holds: {}, modes: new Map(), rows: new Map(), pedal: null, missed: 0 };
 
 export const useCoreKeys = create<CoreKeysState>(() => NOTHING);
 
@@ -269,6 +273,13 @@ function typing(event: KeyboardEvent): boolean {
     return Boolean(element.closest('input:not([type="checkbox"], [type="range"]), textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"]:not(.sound-shelf__list), [role="menu"]:not(.tool-ring)'));
 }
 
+/** Count a letter no keyboard was on for, once the page is done with it: one that was a shortcut is not missed. */
+function missedNote(event: KeyboardEvent): void {
+    const { modes, missed } = useCoreKeys.getState();
+    if (event.defaultPrevented || modes.size === 0 || modeNode()) return;
+    useCoreKeys.setState({ missed: missed + 1 });
+}
+
 /** Enter and Esc answer a dropped file that has the focus (`AddonAsks`), and Space a button on it; the letters still play. */
 function answersAsk(event: KeyboardEvent): boolean {
     if (!(event.target instanceof Element) || !event.target.closest('.addon-ask')) return false;
@@ -322,7 +333,10 @@ export function installCoreKeys(
             return;
         }
         const node = modeNode();
-        if (!node) return;
+        if (!node) {
+            if (!event.repeat && !event.shiftKey && !number && keyForCode(event.code) !== undefined) setTimeout(() => missedNote(event));
+            return;
+        }
         const rows = useCoreKeys.getState().rows.get(node) ?? '';
         const asRows = rows !== '';
         // The rows have a pedal on the card; else Space is the transport's.

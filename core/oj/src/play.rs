@@ -234,6 +234,7 @@ impl Player {
         let fresh = self.beat.swap(self.engine.program(), &program);
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
         engine.carry(&self.engine);
+        oj_timeline::host::take_held(&mut self.sandbox.timeline, &mut engine);
         self.engine = engine;
         stock(self);
         self.start_plugins(!self.sandbox.plugins.live);

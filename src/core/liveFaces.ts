@@ -16,19 +16,22 @@ interface LiveFace {
     width?: number;
 }
 
+/** What a picture of a sound (`Nodes/drawn`) adds to the height of its card. */
+export const PICTURE_HEIGHT = 116;
+
 export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'keys.in': { extraHeight: 150, width: 300 },
     'midi.in': { extraHeight: 300, width: 300 },
-    'audio.poly': { extraHeight: 116, width: 258 },
-    'audio.voice': { extraHeight: 116, width: 258 },
+    'audio.poly': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.voice': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.sampler': { extraHeight: 560, width: 280 },
     'audio.soundfont': { extraHeight: 80 },
-    'audio.string': { extraHeight: 116, width: 258 },
+    'audio.string': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.drums': { extraHeight: 188, width: 298 },
     'note.steps': { extraHeight: 190, width: 302 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 84, width: 258 },
-    'audio.tuner': { extraHeight: 116, width: 258 },
+    'audio.tuner': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 216, width: 304 },
     'picture.out': { extraHeight: 130, width: 224 },
@@ -37,15 +40,15 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'text.lyrics': { extraHeight: 190, width: 300 },
     'audio.gain': { extraHeight: 116, width: 258 },
     'audio.filter': { extraHeight: 160, width: 258 },
-    'audio.distortion': { extraHeight: 116, width: 258 },
-    'audio.delay': { extraHeight: 116, width: 258 },
-    'audio.reverb': { extraHeight: 116, width: 258 },
-    'audio.chorus': { extraHeight: 116, width: 258 },
-    'audio.flanger': { extraHeight: 116, width: 258 },
-    'audio.phaser': { extraHeight: 116, width: 258 },
-    'audio.tremolo': { extraHeight: 116, width: 258 },
-    'audio.compressor': { extraHeight: 116, width: 258 },
-    'audio.duck': { extraHeight: 116, width: 258 },
+    'audio.distortion': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.delay': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.reverb': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.chorus': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.flanger': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.phaser': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.tremolo': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.compressor': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.duck': { extraHeight: PICTURE_HEIGHT, width: 258 },
 };
 
 /** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */

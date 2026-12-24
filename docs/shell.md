@@ -22,7 +22,8 @@ way. The rules, in the order they win:
 by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The letters of
 the computer are shortcuts. They are notes only while a Keyboard card (`keys.in`) is switched on, by
 its number (`2` to `9`) or a press on that number on the card, and only in the rows chosen on it;
-`Esc` or `1` switches it off (`src/core/coreKeys.ts`). A browser starts sound on a person's first
+`Esc` or `1` switches it off (`src/core/coreKeys.ts`). With none on, a letter that is a note and no
+shortcut nudges that number on the cards. A browser starts sound on a person's first
 touch, and that number is one.
 
 **Starter sets** to begin from instead, in File ▸ New from Example and in the field, in the page and in
@@ -175,6 +176,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
   chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen
   card to "rename". It is done at once, and no AI is asked.
+- **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
+  hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
