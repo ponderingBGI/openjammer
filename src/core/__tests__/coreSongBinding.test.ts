@@ -294,6 +294,36 @@ describe('the arrangement following a core session', () => {
         expect(undoable()).toBe(1);
     });
 
+    it('tells a transport that is still on its way of the loop once the engine runs it, and before it plays', async () => {
+        const session = new HeldSession();
+        session.patch = emptyDoc();
+        let run = () => {};
+        // The engine tells of the lines it took, and answers when it runs them.
+        session.edit = async (lines) => {
+            for (const line of lines) session.patchOp(line);
+            await new Promise<void>((resolve) => { run = resolve; });
+            return { ok: true, undo: [], reasons: [] };
+        };
+        attach(session);
+        session.giveSong([...SONG, 'node l location type="loop" name="Loop" at=0 end=3840']);
+        await flush();
+        const store = useArrangementStore.getState();
+        store.play(0);
+        await flush();
+        expect(backstage(session.patch).has('transport')).toBe(true);
+        // It is here, and the engine would not know it by its name yet.
+        store.setLoopEnabled(true);
+        await flush();
+        expect(session.transports).toEqual([]);
+        run();
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['loop 0 4', 'seek 0']);
+        // Off and on again, with nothing on its way, it is told at once.
+        store.setLoopEnabled(false);
+        store.setLoopEnabled(true);
+        expect(session.transports.slice(2).map((t) => t.words)).toEqual(['loop off', 'loop 0 4']);
+    });
+
     it('plays a song whose patch has no transport yet: it is made then, at its tempo, and is no card', async () => {
         const session = new HeldSession();
         session.patch = docFromLines(['node t audio.poly']);

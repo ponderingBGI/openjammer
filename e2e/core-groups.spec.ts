@@ -113,6 +113,8 @@ test('a folded group is one lane: a stretch of it is a stretch of all in it', as
     // A track let go on its lower half lies behind all of it, and is not in it.
     await page.locator('.arrangement-lane').first().dblclick({ position: { x: 700, y: 60 } });
     await expect(heads(page)).toHaveCount(4);
+    // Its lanes come out under it: a hand waits until they lie still.
+    await settleField(page);
     await carry(page, 'Two', 'Three', 0.9);
     await expect.poll(() => lanes(page)).toBe('One + Two* One<One + Two Three Two');
 });

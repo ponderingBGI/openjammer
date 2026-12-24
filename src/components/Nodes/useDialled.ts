@@ -1,6 +1,8 @@
 import { turnedBy } from '../../core/coreDevices';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreValue } from '../../core/useCoreValue';
+import { turnInSong } from '../../song/turns';
+import { useSongValue } from './useSongValue';
 
 /** What an input holds now. */
 export interface Held {
@@ -11,12 +13,15 @@ export interface Held {
 
 /**
  * What an input holds now and who turns it: `from` is the output wired to it,
- * `value` what it holds of its own. `turn` turns the control of the device that
- * drives it, where one does.
+ * `value` what it holds of its own. `turn` turns what drives it, where that can be
+ * turned: the control of a device, or the song (`song/turns.ts`).
  */
-export function useDialled(node: string, from: string | undefined, value: number): Held & { turn: ((value: number) => void) | null } {
+export function useDialled(node: string, port: string | undefined, from: string | undefined, value: number): Held & { turn: ((value: number) => void) | null } {
     const binding = useCoreRuntime((state) => state.binding);
     const by = binding && from ? turnedBy(binding, node, from) : null;
     const given = Number(useCoreValue(by?.from ?? from ?? null) ?? NaN);
+    const ref = port && !from ? `${node}.${port}` : null;
+    const sung = useSongValue(ref);
+    if (ref && sung !== undefined) return { value: sung, driven: false, turn: (next) => void turnInSong(ref, next) };
     return { value: Number.isFinite(given) ? given : value, driven: Boolean(from) && !by, turn: by?.turn ?? null };
 }
