@@ -13,7 +13,7 @@ import type { CoreGraphBinding, PluginStep } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { splitRef } from './protocol';
 
-export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphBinding, 'changedByPlugin' | 'recordPluginStep' | 'pluginStepWhole'>): () => void {
+export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphBinding, 'recordPluginStep' | 'pluginStateNamed'>): () => void {
     /** The step whose lines are being told. */
     let coming: (PluginStep & { node: string; count: number; more: boolean }) | null = null;
     /** The last step of each node, for what is told of it later. */
@@ -48,9 +48,7 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
         }),
         session.on('named', (node) => apart(() => {
             if (!session.patch.nodes.has(node)) return;
-            binding.changedByPlugin([now(`${node}.state`)], []);
-            const step = last.get(node);
-            if (step) binding.pluginStepWhole(step);
+            binding.pluginStateNamed(now(`${node}.state`), last.get(node));
         })),
         session.on('op', (op) => { if (op.op === 'del') last.delete(op.id); }),
         useHistoryStore.subscribe(({ open }) => {

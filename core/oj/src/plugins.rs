@@ -2258,6 +2258,9 @@ struct Node {
     /// The patch let go of a value, so that the default went over what the
     /// state says: the state is to be kept again.
     owes: bool,
+    /// It loaded a sound since it was opened or given a state: what it says
+    /// is of that, even where the answer that it is open is not read yet.
+    sounded: bool,
     /// When a parameter was last given another value, by the patch or by a
     /// hand in the plugin's window.
     moved: Option<Instant>,
@@ -2599,6 +2602,7 @@ impl Hosts {
                     let_go: [0; 16],
                     made: Made::default(),
                     owes: false,
+                    sounded: false,
                     moved: None,
                     loose: vec![true; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
@@ -2773,6 +2777,7 @@ impl Hosts {
         n.own = None;
         n.given = None;
         n.owes = false;
+        n.sounded = false;
         n.loose.fill(true);
         n.held.fill(None);
         n.editor = false;
@@ -2971,7 +2976,10 @@ impl Hosts {
                         n.editor = false;
                         Edited::Closed
                     }
-                    ["sound", _, "loaded"] => Edited::Sound(Ok(())),
+                    ["sound", _, "loaded"] => {
+                        n.sounded = true;
+                        Edited::Sound(Ok(()))
+                    }
                     ["sound", _, "failed", why] => Edited::Sound(Err(why.to_string())),
                     // Written beside the engine's thread, which waits for no
                     // disk while it plays.
@@ -2986,14 +2994,16 @@ impl Hosts {
                         });
                         continue;
                     }
-                    ["changed", _] => match n.given.map(|given| given.elapsed()) {
-                        // It is still taking it, or has just taken it.
-                        Some(ago) if n.since.is_some() || ago < TOLD => continue,
-                        Some(ago) if ago < GIVEN => Edited::Perhaps,
-                        _ => Edited::State {
-                            follows: n.moved.is_some_and(|moved| moved.elapsed() < TOLD),
-                        },
-                    },
+                    ["changed", _] => {
+                        match n.given.filter(|_| !n.sounded).map(|given| given.elapsed()) {
+                            // It is still taking it, or has just taken it.
+                            Some(ago) if n.since.is_some() || ago < TOLD => continue,
+                            Some(ago) if ago < GIVEN => Edited::Perhaps,
+                            _ => Edited::State {
+                                follows: n.moved.is_some_and(|moved| moved.elapsed() < TOLD),
+                            },
+                        }
+                    }
                     // What the plugin has now, which is news only where the
                     // patch has the last word on it with another value: a
                     // parameter it reaches by none of its inputs is in the
@@ -3006,7 +3016,8 @@ impl Hosts {
                         let now = value as f32;
                         // Of the state it is taking, or has just taken: some
                         // take the values of one on their own time.
-                        let told = n.since.is_some() || n.given.is_some_and(|g| g.elapsed() < TOLD);
+                        let told = !n.sounded
+                            && (n.since.is_some() || n.given.is_some_and(|g| g.elapsed() < TOLD));
                         let news = *new == "new" && !told;
                         let sent = match (port, &param) {
                             (Some(k), _) => Some(&mut n.sent[k]),
@@ -3062,6 +3073,7 @@ impl Hosts {
         n.loose.fill(true);
         n.more_sent.clear();
         n.given = Some(Instant::now());
+        n.sounded = false;
         n.gives += 1;
         let mut said = format!("state-set\t{instance}\t{}\n", bytes.len()).into_bytes();
         said.extend_from_slice(bytes);

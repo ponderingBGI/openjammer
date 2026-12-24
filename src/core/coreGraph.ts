@@ -292,8 +292,8 @@ export interface CoreGraphBinding {
     changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string): void;
     /** What a person did in a plugin's own window, as a step: part of `onto` while that is the newest. */
     recordPluginStep(step: PluginStep, onto?: HistoryEntry): HistoryEntry;
-    /** The state such a step left is in the patch: it can be done again once it was taken back. */
-    pluginStepWhole(step: HistoryEntry): void;
+    /** The engine put what a plugin holds into the patch (`line`): no step stops at that, and `step`, the plugin's last, can be done again once it was taken back. */
+    pluginStateNamed(line: string, step?: HistoryEntry): void;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /**
@@ -770,9 +770,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCorePlugins(session),
         attachPluginSounds(session),
         attachPluginEdits(session, {
-            changedByPlugin: (...change) => binding.changedByPlugin(...change),
             recordPluginStep: (...step) => binding.recordPluginStep(...step),
-            pluginStepWhole: (step) => binding.pluginStepWhole(step),
+            pluginStateNamed: (...named) => binding.pluginStateNamed(...named),
         }),
         attachCoreWritten(session),
         attachCoreTransport(session),
@@ -897,6 +896,20 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** What is known of the steps made in plugins' own windows. */
     const pluginSteps = new WeakMap<HistoryEntry, { bare: Set<string>; owes: boolean }>();
     const linesOf = (verbs: readonly EditVerb[] = []): string[] => coreVerbs(verbs).flatMap((verb) => verb.lines);
+    /**
+     * The steps that meet the input `line` sets as it is now: back to the last
+     * one that gives it another value when it is taken back, and on to the
+     * first that does when it is done again. Those beyond find what they left.
+     */
+    const stepsOn = (line: string): HistoryEntry[] => {
+        const { entries, cursor } = useHistoryStore.getState();
+        const [, input] = line.split(' ', 2);
+        const upTo = (steps: HistoryEntry[], side: 'verbs' | 'inverse') => {
+            const at = steps.findIndex((entry) => linesOf(entry[side]).some((other) => other.split(' ', 2)[1] === input));
+            return at < 0 ? steps : steps.slice(0, at + 1);
+        };
+        return [...upTo(entries.slice(0, cursor).reverse(), 'inverse'), ...upTo(entries.slice(cursor), 'verbs')];
+    };
 
     const recordEntry = (doLines: string[], undoLines: string[], label: string, noted?: Map<string, string>) => {
         const verbs: EditVerb[] = [{ domain: 'core', verb: { lines: doLines } }];
@@ -1858,8 +1871,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             pluginSteps.set(entry, { bare: new Set([...(had?.bare ?? []), ...bare.filter((ref) => !given.has(ref))]), owes: owes || !!had?.owes });
             return entry;
         },
-        pluginStepWhole(step) {
-            const plugin = pluginSteps.get(step);
+        pluginStateNamed(line, step) {
+            passOver(line, [], false, stepsOn(line));
+            const plugin = step && pluginSteps.get(step);
             if (plugin) plugin.owes = false;
         },
         async insertKind(kind, wire, position) {

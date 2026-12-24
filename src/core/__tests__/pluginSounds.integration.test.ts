@@ -260,8 +260,8 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         await until('the step', () => steps() === at + 1);
         history().undo();
         await until('the value before', () => !sets(node).gain);
-        // The plugin takes 600 ms to take a state, and nobody picks another the moment it has it.
-        await new Promise((resolve) => setTimeout(resolve, 1300));
+        // The plugin takes 600 ms to take a state, and what it says for two seconds after may be about that one.
+        await new Promise((resolve) => setTimeout(resolve, 4000));
         await pick(node);
         await until('the step', () => steps() === at + 1);
         history().undo();
@@ -300,6 +300,35 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         history().undo();
         await until('the value before', () => !sets(node).gain);
         expect(called(node)).not.toBe('Deep "one"');
+        expect(conflicts()).toEqual([]);
+    }, 90_000);
+
+    it('one preset after another goes back one after the other', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        const at = steps();
+        await pick(node);
+        const picked = await until('its state', () => sets(node).state);
+        await until('the step', () => steps() === at + 1);
+        // The one it began with, given by the page, then the picked one again.
+        history().undo();
+        const other = await until('the one before', () => sets(node).state !== picked && sets(node).state);
+        history().redo();
+        await until('the picked one', () => sets(node).state === picked);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        await binding.setInput(node, 'state', other);
+        await until('the other', () => sets(node).state === other && steps() === at + 2);
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        await focusEditor(node);
+        await until('the step after it', () => steps() === at + 3);
+        await until('its state again', () => sets(node).state !== other);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        history().undo();
+        await until('the other again', () => sets(node).state === other);
+        history().undo();
+        await until('the first again', () => sets(node).state === picked);
+        history().undo();
+        history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
         expect(conflicts()).toEqual([]);
     }, 90_000);
 
