@@ -67,6 +67,7 @@
 //! | `sound <hash>` with a sound file's bytes as its body | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"`, and the samples decoded at [`oj_bytes`]: a page decodes off its audio thread |
 //! | `sound <hash> <rate> <channels> <size> <offset>` with `f32` samples as its body | the song plays them: the bytes from `offset` on of `size` in all, in order, so that a page that sounds gives a long one between its blocks; what came is played before the rest is here; `missing` and `told` say `missing sound:<hash>` for those it lacks |
 //! | `sound <hash> unplayable` with why as its body | said once as a problem, and not asked for again |
+//! | `sound <hash> absent` with why as its body | the page does not hold its bytes: said once as a problem, and `missing` goes on naming it |
 //! | `wave <hash>` with a song's file as its body | `wave <hash> <rate> <channels> <frames>`: it is read from now on, in a worker's engine |
 //! | `wave next` | `part`, with its samples at [`oj_bytes`]; after the last what was found in the song, as `oj serve` answers a `wave`, and the frames its attacks begin on as `u32` at [`oj_bytes`] |
 //! | `wave <hash> <rate> <channels> <frames>`, then `wave <hash> part` with `f32` samples as its body for each, then `wave <hash> end <bpm> <first>` with the `u32` frames of its attacks | the players that name it play it; `missing` and `told` say `missing wave:<hash>` for those they lack, and never `missing blob:` for a file that only players read |
@@ -255,16 +256,16 @@ impl Session {
     pub fn sound(&mut self, words: &[&str], bytes: &[u8]) -> String {
         let answer = match words {
             [hex] => self.decode(hex, bytes),
-            [hex, "unplayable"] => self.parse_hash(hex).map(|hash| {
-                self.stage
-                    .unplayable(hash, String::from_utf8_lossy(bytes).trim());
+            [hex, how @ ("unplayable" | "absent")] => self.parse_hash(hex).map(|hash| {
+                let why = String::from_utf8_lossy(bytes);
+                self.stage.unplayable(hash, why.trim(), *how == "absent");
                 Vec::new()
             }),
             [hex, rate, channels, size, offset] => {
                 self.decoded(hex, [rate, channels, size, offset], bytes)
             }
             _ => Err(vec![
-                "expected: sound <hash> [<rate> <channels> <size> <offset>|unplayable] with the bytes as its body"
+                "expected: sound <hash> [<rate> <channels> <size> <offset>|unplayable|absent] with the bytes as its body"
                     .to_string(),
             ]),
         };
@@ -3239,6 +3240,15 @@ mod tests {
             "node a audio sound=blob:{other}:b.wav\nnode bass track\nnode c clip track=\"bass\" source=\"a\""
         );
         assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
+        // Its bytes are not here: said once, and it stays missing, so that
+        // whoever asks hears which file to bring.
+        for _ in 0..2 {
+            assert_eq!(s.sound(&[&other, "absent"], b"not held"), "ok");
+        }
+        let told = s.say("told", 0);
+        assert_eq!(told.matches("cannot be played: not held").count(), 1);
+        assert_eq!(s.say("missing", 0), format!("missing sound:{other}\nok"));
+        // Found since, but no sound.
         assert_eq!(s.sound(&[&other, "unplayable"], b"no RIFF"), "ok");
         let told = s.say("told", 0);
         assert!(told.contains("cannot be played: no RIFF"), "{told}");

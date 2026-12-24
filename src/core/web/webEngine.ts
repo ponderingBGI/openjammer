@@ -200,9 +200,9 @@ export class WebEngine {
         return this.askWithBody(`sound ${hash} ${sound.rate} ${sound.channels} ${size} ${offset}`, bytes);
     }
 
-    /** A sound of the song that could not be decoded: said once as a problem, not asked for again. */
-    unplayable(hash: string, why: string): string {
-        return this.askWithBody(`sound ${hash} unplayable`, encodeUtf8(why));
+    /** A sound of the song that could not be decoded: said once as a problem, not asked for again. One whose bytes are not here (`absent`) stays missing. */
+    unplayable(hash: string, why: string, absent = false): string {
+        return this.askWithBody(`sound ${hash} ${absent ? 'absent' : 'unplayable'}`, encodeUtf8(why));
     }
 
     /**
@@ -682,7 +682,7 @@ export interface RunsBlocks {
     give(hash: string, bytes: Uint8Array): string;
     givePiece(hash: string, size: number, offset: number, piece: Uint8Array): string;
     giveSound(hash: string, sound: DecodedSound, offset?: number, length?: number): string;
-    unplayable(hash: string, why: string): string;
+    unplayable(hash: string, why: string, absent?: boolean): string;
     giveSong(hash: string, news: SongNews): string;
     pixels(): Uint8Array;
     asks(): Uint8Array<ArrayBuffer> | null;
@@ -731,8 +731,8 @@ export class GuardedEngine implements Required<Engine> {
     }
 
     /** A sound of the song that could not be decoded, said once. */
-    unplayable(hash: string, why: string): string {
-        return this.guard(() => this.engine.unplayable(hash, why));
+    unplayable(hash: string, why: string, absent?: boolean): string {
+        return this.guard(() => this.engine.unplayable(hash, why, absent));
     }
 
     /** What was read of a song a player plays. */

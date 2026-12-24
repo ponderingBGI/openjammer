@@ -308,8 +308,9 @@ pub struct Stage {
     /// Each `timeline.track` node with the transport it follows and its
     /// `arm` input, said to the conductor before the transport runs.
     track_arms: Vec<(String, String, Option<oj_core::Input>)>,
-    /// Sounds of the song that could not be played, said once each.
-    said_unplayable: BTreeSet<[u8; 32]>,
+    /// Sounds of the song that could not be played, said once each, and
+    /// whether that is because the page does not hold their bytes.
+    said_unplayable: BTreeMap<[u8; 32], bool>,
     /// Which clocks this engine runs; the page has another for the rest.
     half: Half,
     /// The ticks the other engine was not asked for yet: the clock and its
@@ -1462,9 +1463,10 @@ impl Stage {
     }
 
     /// A sound the song plays that the page could not decode: said once,
-    /// and not asked for again.
-    pub fn unplayable(&mut self, hash: [u8; 32], why: &str) {
-        if self.said_unplayable.insert(hash) {
+    /// and not asked for again. One whose bytes it does not hold (`absent`)
+    /// is said once too, and stays missing.
+    pub fn unplayable(&mut self, hash: [u8; 32], why: &str, absent: bool) {
+        if self.said_unplayable.insert(hash, absent) != Some(absent) {
             self.tell(format!(
                 "problem the song plays blob:{}, which cannot be played: {why}",
                 oj_core::hash::hex(&hash)
@@ -1476,7 +1478,7 @@ impl Stage {
     /// the ones it could not: those come back once their bytes are given anew.
     pub fn sounds_wanted(&self) -> Vec<[u8; 32]> {
         let mut wanted = self.timeline.sounds_wanted();
-        wanted.retain(|hash| !self.said_unplayable.contains(hash));
+        wanted.retain(|hash| self.said_unplayable.get(hash) != Some(&false));
         wanted
     }
 
