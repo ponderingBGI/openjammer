@@ -28,14 +28,17 @@ async function largeSong(page: Page): Promise<void> {
     await expect(page.locator('[data-canvas-node-root^="n"]')).toHaveCount(150);
 }
 
-/** The flight to where the canvas is seen like this is over. */
-const landed = (page: Page) => expect(page.locator('.node-canvas-content[data-flying]')).toHaveCount(0);
-
 /** Both far corners between the bar at the top and what lies at the bottom. */
 async function seenWhole(page: Page): Promise<boolean> {
     const [first, last] = [(await card(page, 'n0').boundingBox())!, (await card(page, 'n149').boundingBox())!];
     const foot = (await page.locator('.arrangement-surface').boundingBox())?.y ?? 912;
     return first.x >= 0 && first.y >= 40 && last.x + last.width <= 1512 && last.y + last.height <= foot;
+}
+
+/** The zoom once the flight there is over: all is in sight a little before that. */
+async function landed(page: Page): Promise<number> {
+    await expect(page.locator('.node-canvas-content[data-flying]')).toHaveCount(0);
+    return zoom(page);
 }
 
 test('Alt+0, the keys and a pinch all go out until the whole of a large song is seen, over the timeline', async ({ page }) => {
@@ -45,8 +48,7 @@ test('Alt+0, the keys and a pinch all go out until the whole of a large song is 
 
     await page.keyboard.press('Alt+0');
     await expect.poll(() => seenWhole(page)).toBe(true);
-    await landed(page);
-    const whole = await zoom(page);
+    const whole = await landed(page);
     expect(whole).toBeLessThan(0.1);
 
     // In again, and out by the keys, further than that, also while the timeline has them.
@@ -115,8 +117,7 @@ test('from far away a card is a tile: it is carried by any part of it, pressed y
     await page.mouse.move(760, 300);
     await page.keyboard.press('Alt+0');
     await expect.poll(() => seenWhole(page)).toBe(true);
-    await landed(page);
-    const whole = await zoom(page);
+    const whole = await landed(page);
     const tiles = page.locator('.far-card');
     await expect(tiles).toHaveCount(await page.locator('[data-canvas-node-root]').count());
     // Names that can be read, none on another, and none on a card that is not its own.

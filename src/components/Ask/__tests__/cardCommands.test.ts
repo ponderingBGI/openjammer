@@ -67,6 +67,16 @@ describe('a card, by its name', () => {
         expect(deleted).toHaveBeenLastCalledWith(['synth']);
     });
 
+    it('is meant by its sort where no other has just that name', () => {
+        const grand = card('grand', 'instrument.electric-grand', 'Electric piano');
+        useGraphStore.setState({ getNodesAtLevel: () => [...nodes.values(), grand[1]] });
+        say('remove piano');
+        expect(deleted).toHaveBeenLastCalledWith(['piano']);
+        useGraphStore.setState({ getNodesAtLevel: () => [grand[1]] });
+        say('remove piano');
+        expect(deleted).toHaveBeenLastCalledWith(['grand']);
+    });
+
     it('is muted by what people call it, and heard again', () => {
         say('mute mic');
         expect(updated).toHaveBeenLastCalledWith('in', { mute: 1 });
@@ -75,6 +85,26 @@ describe('a card, by its name', () => {
         // It is muted already, and a piano has no such button.
         expect(fitting('mute speaker')).toEqual([]);
         expect(fitting('mute piano')).toEqual([]);
+    });
+
+    it('is off or on, said before or behind its name: an effect leaves the sound, and what makes one is muted', () => {
+        const switched = (...ins: object[]) => ({ switched: true, in: ins, out: [{ name: 'audio', flow: 'stream', type: 'audio' }] });
+        const kinds = new Map([['audio.reverb', switched({ name: 'audio', flow: 'stream', type: 'audio' })], ['instrument.drums', switched()]]);
+        useCoreRuntime.setState({ binding: { session: { kinds }, model: () => undefined } as never });
+        const show = (on: number, driven = {}) => useGraphStore.setState({ nodes: new Map([card('verb', 'audio.reverb', 'Reverb', { on, ...driven }), card('drums', 'instrument.drums', 'Drums', { on })]), getNodesAtLevel: () => [...useGraphStore.getState().nodes.values()] });
+        show(1);
+        for (const words of ['reverb off', 'turn the reverb off', 'turn off the reverb', 'bypass reverb', 'no reverb']) expect(fitting(words)[0], words).toEqual(['Switch off Reverb', true]);
+        for (const words of ['drums off', 'drums out', 'turn off the drums']) expect(fitting(words)[0], words).toEqual(['Mute Drums', true]);
+        expect(fitting('reverb on')).toEqual([]);
+        say('reverb off');
+        expect(updated).toHaveBeenLastCalledWith('verb', { on: 0 });
+        show(0);
+        for (const words of ['reverb on', 'turn the reverb back on', 'bring back the reverb']) expect(fitting(words)[0], words).toEqual(['Switch on Reverb', true]);
+        for (const words of ['drums in', 'bring the drums back']) expect(fitting(words)[0], words).toEqual(['Unmute Drums', true]);
+        // A cable turns it.
+        show(1, { coreDriven: { on: 'pad.value' } });
+        expect(fitting('reverb off')).toEqual([]);
+        useCoreRuntime.setState({ binding: null });
     });
 
     it('is every speaker, when everything is muted or heard again', () => {
@@ -110,6 +140,29 @@ describe('a card, by its name', () => {
             expect(await done('start looper')).toEqual(['loop.play']);
             expect(await done('overdub looper')).toEqual(['loop.play', 'loop.press']);
             expect(cardsTaking().map(({ id }) => id)).toEqual(['tape']);
+        } finally {
+            useCoreRuntime.setState({ hub: null, binding: null });
+        }
+    });
+
+    it('ends a loop before the take of the whole set', async () => {
+        registerAll(songCommands());
+        const said = new Map([['loop.state', String(LOOPING.firstTake)], ['tape.recording', '1']]);
+        const fire = vi.fn((_ref: string) => Promise.resolve({ ok: true, lines: [], reasons: [] }));
+        const [, tape] = card('tape', 'audio.recorder', 'Recorder');
+        const both = new Map([card('loop', 'audio.looper', 'Looper'), ['tape', { ...tape, ports: [{ id: 'audio', follows: 'out.audio' }] } as unknown as GraphNode]]);
+        useGraphStore.setState({ nodes: both, getNodesAtLevel: () => [...both.values()] });
+        useCoreRuntime.setState({ hub: { get: (ref: string) => said.get(ref) } as never, binding: { session: { patch: { nodes: new Map(), wires: new Map() }, fire, kinds: new Map() }, model: () => undefined } as never });
+        const ended = async () => {
+            fire.mockClear();
+            say('stop recording');
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            return fire.mock.calls.map(([ref]) => ref.split('.')[0]);
+        };
+        try {
+            expect(await ended()).toEqual(['loop']);
+            said.set('loop.state', String(LOOPING.playing));
+            expect(await ended()).toEqual(['tape']);
         } finally {
             useCoreRuntime.setState({ hub: null, binding: null });
         }

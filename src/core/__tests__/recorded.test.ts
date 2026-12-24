@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { INSTRUMENT_DEFINITIONS } from '../../audio/instrumentCatalog';
 import { noteLabel } from '../../components/controls/noteNames';
-import { instrumentRows, turned } from '../coreInstruments';
+import { instrumentRows, otherSound, turned } from '../coreInstruments';
 import type { Kind } from '../protocol';
 import { DRUM_KIT, DRUM_KITS, GM_PROGRAMS, playsOld, playsProgram, reaching, RECORDED, recordedOf, wordsOf, written } from '../recorded';
 import shipped from './fixtures/kinds';
@@ -77,5 +77,14 @@ describe('the picker of an instrument', () => {
         expect(seen).toHaveLength(RECORDED.length - DRUM_KITS.size);
         expect(turned('instrument.piano', 0, -1).name).toBe('Synth strings');
         expect(turned('audio.voice', 9, 1).name).toBe('Brass');
+    });
+
+    it('goes to another of its sort when that is asked for, and a kit always does', () => {
+        expect(otherSound('instrument.bass', 0, 1, true).name).toBe('Double bass');
+        expect(otherSound('instrument.synth-bass', 0, 1, true).name).toBe('Bass');
+        expect(otherSound('instrument.guitar', 0, 1, true).name).toBe('Acoustic guitar');
+        expect(otherSound('instrument.drums', 0, 1).name).toBe('Drum machine');
+        expect(otherSound('instrument.drum-machine', 0, 1, true).name).toBe('Drums');
+        expect(otherSound('instrument.oboe', 0, 1, true).name).toBe(turned('instrument.oboe', 0, 1).name);
     });
 });

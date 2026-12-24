@@ -155,6 +155,9 @@ describe('the commands that fit', () => {
         window.addEventListener('openjammer:tempo', (event) => told((event as CustomEvent).detail));
         for (const words of ['90 bpm', 'Tempo 90', 'set the tempo to 90', '90BPM.']) commandNamed(words, ctx)!.run(ctx);
         expect(told.mock.calls).toEqual([[90], [90], [90], [90]]);
+        // From the 120 there is.
+        const quicker = (words: string) => { told.mockClear(); commandNamed(words, ctx)?.run(ctx); return told.mock.calls[0]?.[0]; };
+        expect(['faster', 'a bit slower', 'speed up', 'slow it down a lot', 'bpm up', 'tempo down 3', 'turn the tempo up a little', '10 bpm faster'].map(quicker)).toEqual([125, 118, 125, 105, 125, 117, 122, 130]);
         // No tempo there is, and an ask.
         expect(commandNamed('tempo 900', ctx)).toBeUndefined();
         expect(fitting('90 bpm house beat')).toEqual([]);

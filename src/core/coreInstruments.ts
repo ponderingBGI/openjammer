@@ -44,6 +44,7 @@ export const instrumentName = (kind: string, family = 0): string => recordedOf(k
 
 /** What is turned through on a card's picture: all but the kits, whose cards have none. */
 const ROUND: readonly Choice[] = RECORDED.filter(({ kind }) => !DRUM_KITS.has(kind));
+const KITS: readonly Choice[] = RECORDED.filter(({ kind }) => DRUM_KITS.has(kind));
 
 /** The instrument nearest to each family of `audio.voice`. */
 const NEAREST: readonly string[] = [
@@ -57,6 +58,16 @@ export function turned(kind: string, family: number, by: 1 | -1): Choice {
     const at = ROUND.findIndex(({ name }) => name === (now?.name ?? NEAREST[voiceFamilyOf(family)]));
     // One that is drawn stands just before what is nearest to it.
     return ROUND[(at + (now || by < 0 ? by : 0) + ROUND.length) % ROUND.length]!;
+}
+
+/** A sound to play instead: the next kit for a kit. `alike` stays with the basses for a bass, the guitars for a guitar, as long as there are two. */
+export function otherSound(kind: string, family: number, by: 1 | -1, alike = false): Choice {
+    const kit = DRUM_KITS.has(kind) || kind === 'audio.drums';
+    const now = recordedOf(kind);
+    const sort = alike && now?.name.toLowerCase().split(' ').at(-1);
+    const same = kit ? KITS : sort ? ROUND.filter(({ name }) => name.toLowerCase().split(' ').includes(sort)) : [];
+    if (same.length < 2) return turned(kind, family, by);
+    return same[(same.findIndex((one) => one.kind === kind) + by + same.length) % same.length]!;
 }
 
 /** The bank General MIDI fonts keep their drum kits in. */
