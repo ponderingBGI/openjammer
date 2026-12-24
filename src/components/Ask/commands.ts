@@ -102,8 +102,12 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     const found = namedCommands(query, ctx);
     const sounds = soundCommands(query, ctx, !found.length);
     if (!sounds.length) return found.length ? found : mistyped(waysToSay(query).at(-1)!, ctx);
+    // The whole name of a sound is meant before what its words could do to a card: "warm pad" is no filter on a card called "Pad".
+    const saysAll = ({ action }: Fitting) => waysToSay(query).some((words) => names(words, action.title) === 2);
+    const here = found.filter(({ action }) => !action.away);
+    const first = here.some(saysAll) ? [] : sounds.filter(saysAll);
     // What is here comes before what would be fetched first.
-    return [...found.filter(({ action }) => !action.away), ...sounds, ...found.filter(({ action }) => action.away)];
+    return [...first, ...here, ...sounds.filter((one) => !first.includes(one)), ...found.filter(({ action }) => action.away)];
 }
 
 function namedCommands(query: string, ctx: ActionCtx): Fitting[] {

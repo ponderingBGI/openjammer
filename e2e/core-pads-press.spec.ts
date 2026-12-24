@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from './helpers/coreTest';
 import { installWebMidiShim } from './helpers/midi';
-import { askEngine, settleField, showArrangement } from './journeys/coreSupport';
+import { askEngine, loudness, settleField, showArrangement } from './journeys/coreSupport';
 
 /** A controller's pads and buttons press what is on the screen: its own transport, and any button held as a pad is hit. */
 
@@ -165,4 +165,22 @@ test('a pad goes to the part of the song whose name was held as it was hit', asy
     // The pad says where it goes, by the name of the part.
     await page.getByRole('group', { name: 'Arturia MiniLab 3' }).getByRole('button', { name: 'Pad 3', exact: true }).hover();
     await expect(page.getByRole('tooltip', { includeHidden: true })).toContainText('Pad 3: Last Chorus');
+});
+
+test('a pad hit under the arrow of an instrument goes to its next sound, and the keys play that one', async ({ page }) => {
+    const { send, pad, hold } = await minilab(page);
+    const synth = page.locator('[data-canvas-node-root="synth"]');
+    const plays = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { kind: string }> } } } }).__ojCore.session.patch.nodes.get('synth')?.kind);
+    const first = await plays();
+    await hold(synth.getByRole('button', { name: /instead$/ }).last(), 40);
+    // Held for a pad, it is not pressed itself.
+    expect(await plays()).toBe(first);
+    await pad(40);
+    await expect.poll(plays).not.toBe(first);
+    const second = await plays();
+    await pad(40);
+    await expect.poll(plays).not.toBe(second);
+    await send(0x90, 60, 100);
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
+    await send(0x80, 60, 0);
 });

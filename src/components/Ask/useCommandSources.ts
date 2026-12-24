@@ -41,7 +41,7 @@ import { useSettingsPanel, type SettingsPart } from "../Settings/settingsOpen";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
 import { useArrangementStore } from "../../store/arrangementStore";
-import { playedOn, useInk } from "../../song/ink";
+import { playedForSong, useInk } from "../../song/ink";
 import { laneCommands, sectionCommands, songCommands, trackCommands } from "./songCommands";
 import { keysCommands } from './keysCommands';
 
@@ -297,7 +297,7 @@ export function projectCommands(others: OtherProject[], examples: OtherProject[]
   const command = (id: string, title: string, keywords: string[], run: () => void, more: Pick<Action, "aka" | "enabled"> = {}): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run, ...more });
   return [
     command("all", "Songs", ["projects", "recent", "file"], openSongs, { aka: ["all songs", "my songs", "projects", "open", "open project", "recent projects"], enabled: keepsSongs }),
-    command("copy", "Save a copy", ["backup", "folder"], () => void saveCopy(), { aka: ["save as", "save project", "download project"] }),
+    command("copy", "Save a copy", ["backup", "folder"], () => void saveCopy(), { aka: ["save as", "save project", "save my set", "save my song", "download project"] }),
     command("clear", "Empty the canvas", ["remove everything", "blank"], newCanvas, { aka: ["new canvas", "clear", "clear the canvas", "start over"] }),
     command("old", "Bring in an old project…", ["import", "workflow", "json", "load"], pickOldProject, { aka: ["old project", "import old project", "import an old project", "import workflow"] }),
     command("old-song", "Bring in your old song", ["import", "last"], () => void bringDesktopSong(), { aka: ["old song", "import old song"], enabled: () => useDesktopOldSong.getState().waiting }),
@@ -331,7 +331,7 @@ export function useCommandSources(): void {
   useEffect(() => registerAll(projectCommands(others, examples, thrown)), [others, examples, thrown]);
   const tracks = useArrangementStore((state) => state.arrangement?.tracks);
   // By name, so that a note more of the same lane changes nothing here.
-  const played = useInk((state) => playedOn(state).join(" "));
+  const played = useInk((state) => playedForSong(state).join(" "));
   useEffect(() => registerAll([...trackCommands(tracks ?? []), ...(played ? laneCommands() : [])]), [tracks, played]);
   const locations = useArrangementStore((state) => state.arrangement?.locations);
   useEffect(() => registerAll(sectionCommands(locations)), [locations]);

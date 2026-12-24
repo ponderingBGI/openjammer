@@ -24,11 +24,12 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Button, Hint, IconButton, IconFolder, IconKeep, Input, List, PanelHeader, Spinner } from '@openjammer/oj-ui';
+import { Button, Hint, IconButton, IconFolder, IconHeart, IconKeep, Input, List, PanelHeader, Spinner } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
 import { HINTS } from '../../hints';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { hear, hearAddress, hearFile, hearFrom, isShort, keptBytes, keptInfo, stopHearing, useHearing } from '../../core/audition';
+import { listensTo } from '../../artists/countPlays';
 import { addAddon, useAddons } from '../../core/addons';
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { addToLibrary, constantOf, endingOf, fileOf, inUse, itemIdOf, libraryRows, placesOf, syncCoreLibrary } from '../../core/coreLibrary';
@@ -55,6 +56,7 @@ import { DOCK_SIZE, useUiViewStore } from '../../store/uiViewStore';
 import { placeInSight } from '../../utils/canvasInSight';
 import { droppedFolders, holdSounds, looseFiles, type Dropped } from '../../utils/droppedFiles';
 import { unzipped } from '../../utils/unzipped';
+import { ArtistsPanel } from '../Artists/ArtistsPanel';
 import { Beside } from '../Beside/Beside';
 import { filesToCanvas } from '../Canvas/filesToCanvas';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
@@ -71,13 +73,15 @@ import './CoreLibraryPanel.css';
 /** The library when it is open, and the key that opens it. */
 export function CoreLibraryHost() {
     const open = useCoreLibraryPanel((state) => state.open);
+    const artists = useCoreLibraryPanel((state) => state.artists);
     const binding = useCoreRuntime((state) => state.binding);
     useBindingSet(useMemo(() => ({
         id: 'library',
         scope: 'global' as const,
         entries: [{ actionId: 'panel.library', run: () => { useCoreLibraryPanel.getState().toggle(); return true; } }],
     }), []));
-    return open && binding ? <CoreLibraryPanel binding={binding} /> : null;
+    if (!open || !binding) return null;
+    return artists ? <ArtistsPanel session={binding.session} /> : <CoreLibraryPanel binding={binding} />;
 }
 
 /** The sounds of the project, read again whenever the patch, its song or what is beside them changes. Null until they are read. */
@@ -255,6 +259,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         const { id, kept, file, web, lacks } = row;
         if (lacks) return stopHearing();
         if (kept?.blob.where === 'missing') return;
+        listensTo(heardAs(row), row.artist ? { who: { artist: row.artist, title: row.name } } : kept && !isShort({ seconds: row.seconds, size: kept.blob.size }) ? { file: fileOf(kept.blob) } : null);
         const heard = web ? hearAddress(id, web.hear, part) : kept ? hear(session, kept.blob.hash, part, isShort({ seconds: row.seconds, size: kept.blob.size })) : hearFile(id, isShort(file!.sound), () => fileOfRow(row), part);
         void heard.then((played) => { if (!played) setRefusal({ id, words: web && !navigator.onLine ? 'Offline' : 'Cannot be read' }); }, () => undefined);
     }, [session, choose, fileOfRow]);
@@ -479,6 +484,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             title="Library"
             onClose={close}
             actions={<>
+                <IconButton label="Artists" hint={HINTS.artists} icon={<IconHeart />} onClick={() => useCoreLibraryPanel.getState().showArtists(true)} />
                 <IconButton label="Add folder" disabled={adding !== null} icon={adding === 'folder' ? <Spinner size={16} /> : <IconFolder />} onClick={() => void addFolder(pickFolder())} />
                 <IconButton label="Add sounds" disabled={adding !== null} icon={adding === 'sounds' ? <Spinner size={16} /> : <span className="sound-shelf__plus" aria-hidden="true">+</span>} onClick={() => filesRef.current?.click()} />
             </>}
