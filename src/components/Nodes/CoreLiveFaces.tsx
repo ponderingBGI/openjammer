@@ -605,6 +605,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.tremolo':
         case 'audio.compressor':
         case 'audio.duck':
+        case 'audio.master':
             return <SoundPicture node={node} kind={kind} />;
         default:
             return null;

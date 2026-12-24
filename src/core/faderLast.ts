@@ -12,6 +12,7 @@
 
 import { effectOf, kindOf } from './passes';
 import { patchAfter } from './joins';
+import { MASTER } from './master';
 import { splitRef, type CoreDoc, type Kind } from './protocol';
 
 type Kinds = ReadonlyMap<string, Kind>;
@@ -65,6 +66,8 @@ function homeOf(patch: CoreDoc, kinds: Kinds, mix: Mix): string | undefined {
         const [to, ...more] = ends(at);
         if (to === undefined || more.length) return at;
         const [node, port] = splitRef(to);
+        // The master is the whole song's, also while that is one track.
+        if (patch.nodes.get(node)?.kind === MASTER) return at;
         const passes = effectOf(kindOf({ patch, kinds }, node));
         const out = passes?.in.name === port ? `${node}.${passes.out.name}` : undefined;
         // An effect that leads nowhere yet: the mix waits before it, and is still heard.

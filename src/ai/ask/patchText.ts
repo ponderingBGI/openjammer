@@ -48,6 +48,7 @@ const REMARKS: Record<string, string> = {
     'audio.distortion': 'makes what a synth plays far louder: with level near 0.3 it stays about as loud as it was',
     'note.chord': 'plays a whole chord of the key for each single note, so one finger or a bass line is enough: put it between the keys (or the track) and the instrument, and set key and scale to those of the song',
     'audio.duck': 'the sidechain: wire the sound that steps back through audio, and the kick or voice it makes room for into by, which also keeps its own wire to the speaker',
+    'audio.master': 'what the whole song goes through last, once, right before the speaker: gain makes the song louder and ceiling is what it never gets past, so put no limiter beside it',
     'audio.compressor': 'makes up for the loudness it takes by itself, so put no gain behind it',
     'audio.tuner': 'only listens: wire the sound to tune into it beside where it goes already, and nothing out of it is needed',
     'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',

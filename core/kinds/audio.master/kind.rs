@@ -42,6 +42,9 @@ pub struct State {
     between: f32,
     /// How many of the last samples asked for anything.
     pressed: usize,
+    /// The loudest sample before the limiter, in the twentieth of a second that runs and in the one before it, and how long that has run.
+    top: [f32; 2],
+    ran: f32,
     /// How much was taken lately, from 0 to 1: a sound held down for long comes back slowly.
     lately: f32,
     /// The gain, as it glides, in times.
@@ -127,6 +130,7 @@ pub fn process(state: &mut State, p: &Ports) {
         }
         peak = peak.max(between);
         state.between = between;
+        state.top[0] = state.top[0].max(peak);
 
         // The lowest any sample of the reach asks for, then slowly up again,
         // and over the reach a straight way down: there when the peak is.
@@ -181,6 +185,11 @@ pub fn process(state: &mut State, p: &Ports) {
     }
     p.set(OUT_LOUDNESS, units(state.tallies[0].now));
     p.set(OUT_DOWN, if most < 1.0 { 0.0 - decibels(most) } else { 0.0 });
+    p.set(OUT_PEAK, decibels(state.top[0].max(state.top[1]).max(1.0e-6)));
+    state.ran += p.frames as f32;
+    if state.ran >= p.sample_rate * 0.05 {
+        (state.top, state.ran) = ([0.0, state.top[0]], 0.0);
+    }
 }
 
 /// The place `k` samples before `at` in a ring.

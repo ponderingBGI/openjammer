@@ -36,6 +36,9 @@ export const HINTS = {
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
     exportSong: { hint: 'Export' },
+    master: { hint: 'Master', explain: 'One level for the whole song, and a ceiling it never gets past. Press again to go without.' },
+    masterGain: { hint: 'How loud', explain: 'Drag the line up or down; Shift for fine steps; double-click for 0 dB.' },
+    masterLoudness: { hint: 'How loud the song is', explain: 'Of what was played so far. Streaming services play songs at about −14.' },
     markTool: { hint: 'Back to the hand', keys: 'V' },
     markRipple: { hint: 'Later clips move along', keys: 'R' },
     markStep: { hint: 'Letters put notes in', keys: 'Esc' },

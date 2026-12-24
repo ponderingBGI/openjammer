@@ -935,7 +935,7 @@ fn mastered(tone: &str, master: &str) -> String {
     format!(
         "node a {tone}\nnode fx audio.master {master}\nnode out audio.out\nnode look ctl.probe\n\
          wire a.audio -> fx.audio\nwire fx.audio -> out.audio\n\
-         wire fx.loudness -> look.a\nwire fx.down -> look.b\n"
+         wire fx.loudness -> look.a\nwire fx.down -> look.b\nwire fx.peak -> look.c\n"
     )
 }
 
@@ -944,9 +944,10 @@ fn a_master_says_how_loud_a_song_is_as_the_standard_does() {
     let scratch = Scratch::new("loudness");
     // ITU-R BS.1770: 997 Hz at full level on one side is -3.01 LUFS, so on both 0;
     // a tenth of that is 20 decibels less.
-    let [loud, down, ..] =
+    let [loud, down, top, ..] =
         scratch.probe_after(&mastered("audio.sine freq=997 level=0.1", "ceiling=0"), "1");
     assert!((loud + 20.0).abs() < 0.1, "{loud} LUFS");
+    assert!((top + 20.0).abs() < 0.1, "{top} dB at the most");
     assert_eq!(down, 0.0);
     // What is very low counts for less, what is high for more.
     let at = |hz: u32| {
@@ -986,6 +987,11 @@ fn a_master_holds_the_loudest_under_its_ceiling_and_leaves_the_rest() {
         .map(|(a, b)| (a - b * gain).abs())
         .fold(0.0, f32::max);
     assert!(bent < 0.02, "{bent}");
+    // Its peak is said as it was before that, and what is taken is what it is over.
+    let [_, down, top, ..] =
+        scratch.probe_after(&mastered("audio.sine freq=440 level=0.5", "gain=12"), "1");
+    assert!((top - 5.98).abs() < 0.1, "{top} dB");
+    assert!((top - down + 1.0).abs() < 0.2, "{down} dB down");
     // A tone whose peaks lie between two samples is held under it there too.
     let between = through("audio.sine freq=12000 level=1", "gain=6 ceiling=-1");
     assert!(peak(&between[24_000..]) <= ceiling);

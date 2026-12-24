@@ -65,6 +65,7 @@ import { showWhole } from '../components/Canvas/showWhole';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { SOUND_TRACK_CARD } from './projection';
 import { patchAfter, tidyLines, wireLines } from './joins';
+import { heardThrough } from './master';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportState, type CoreTransportStatus } from './coreTransport';
 import { COUNTING_IN } from '../song/transportFrame';
 import { useCoreRuntime } from './coreRuntime';
@@ -908,7 +909,7 @@ function heardLines(patch: CoreDoc, node: string, from: string, kinds: ReadonlyM
     const out = speaker ?? freeId(patch, 'out', taken);
     const mix = mixLines(patch, node, from, taken);
     const lines = [...(speaker ? [] : [`node ${out} ${TRACK_OUT_KIND}`]), ...mix.lines];
-    return [...lines, ...wireLines(patchAfter(patch, lines), kinds, mix.after, `${out}.audio`, (base) => freeId(patch, base, taken))];
+    return [...lines, ...wireLines(patchAfter(patch, lines), kinds, mix.after, heardThrough(patch, out), (base) => freeId(patch, base, taken))];
 }
 
 /** Whether `lines` still go into the patch as it is: what they make is not there, and what they wire is, with nothing else in its place. */

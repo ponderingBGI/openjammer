@@ -20,8 +20,9 @@ function corners(id: string): Values[] {
 describe.each(Object.keys(DRAWINGS))('the drawing of %s', (id) => {
     const drawing = DRAWINGS[id]!;
 
-    it('shows numbers of the kind, an effect all it has', () => {
-        const numbers = kindOf(id).in.filter((port) => port.flow === 'value' && port.type === 'number').map((port) => port.name);
+    it('shows numbers of the kind, an effect all it has but its switches', () => {
+        const all = kindOf(id).in.filter((port) => port.flow === 'value' && port.type === 'number');
+        const numbers = all.filter(({ name, choices }) => !choices || drawing.ports.includes(name)).map((port) => port.name);
         expect(numbers).toEqual(expect.arrayContaining([...drawing.ports]));
         if (id in EFFECTS) expect(drawing.ports).toHaveLength(numbers.length);
     });

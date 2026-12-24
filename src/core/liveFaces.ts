@@ -49,6 +49,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.tremolo': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.compressor': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.duck': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.master': { extraHeight: PICTURE_HEIGHT, width: 258 },
 };
 
 /** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */
@@ -193,6 +194,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     // With a short delay and feedback it is a flanger, which has a card of its own.
     'audio.chorus': new Set(['delay', 'feedback']),
     'audio.gain': new Set(['glide']),
+    'audio.master': new Set(['compare']),
     'audio.filter': new Set(['mode']),
     'audio.looper': new Set(['wet', 'dry']),
     // Position and tempo follow the song with no wire.
@@ -231,6 +233,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.tremolo': new Set(['rate', 'depth']),
     'audio.compressor': new Set(['threshold', 'ratio', 'attack', 'release']),
     'audio.duck': new Set(['depth', 'release', 'level']),
+    'audio.master': new Set(['gain', 'ceiling']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
     'picture.text': new Set(['opacity', 'x', 'y', 'width', 'height', 'back']),
 };

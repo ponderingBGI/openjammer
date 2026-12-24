@@ -52,6 +52,19 @@ export function IconClose(props: IconProps) {
     );
 }
 
+/** The master: all that sounds, under one ceiling. */
+export function IconMaster(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <line x1="3" y1="4" x2="21" y2="4" />
+            <line x1="5" y1="20" x2="5" y2="14" />
+            <line x1="10" y1="20" x2="10" y2="9" />
+            <line x1="14" y1="20" x2="14" y2="9" />
+            <line x1="19" y1="20" x2="19" y2="12" />
+        </Icon>
+    );
+}
+
 /** Automation: a level that rises and falls along the song, by its points. */
 export function IconAutomation(props: IconProps) {
     return (

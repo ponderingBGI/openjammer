@@ -8,3 +8,4 @@ in  compare  value default=0 min=0 max=1 choices=off,on
 out audio    stream formats=as:audio fail=bypass
 out loudness value fail=zero
 out down     value fail=zero
+out peak     value fail=zero
