@@ -10,11 +10,14 @@
  *
  * A Decks that goes with an undo, or is deleted, has nobody left to turn its
  * songs down: the one that was coming stops, and so does the one it was made
- * for, and what played before is heard alone, in its own tempo.
+ * for, and what played before is heard alone, in its own tempo. When the undo
+ * leaves the Decks and takes only the last song off it, what was in front
+ * before is back on the next bar, a song as far on as if it had never stopped.
  */
 
 import { planEdit } from '../ai/ask/patchText';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
+import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useLibraryStore } from '../store/libraryStore';
 import { placesOnCanvas } from '../utils/canvasInSight';
 import { stepBackFor } from '../utils/stepBack';
@@ -23,8 +26,8 @@ import type { CoreAnswer, CoreSession } from './CoreSession';
 import { parseBlobRef } from './coreLive';
 import { itemIdOf } from './coreLibrary';
 import { findSong } from './coreSongs';
-import { transportNow, transportRolling, useCoreTransport } from './coreTransport';
-import { BARS, behind, bringing, DECKS, DECK_ROWS, follows, glideTo, isKept, playersIn, playsAlone, rowInput, rowLevel, rowOf, startOf, tempoFor, type Bringing, type DecksSaid } from './decks';
+import { transportNow, transportRolling, useCoreTransport, type CoreTransportStatus } from './coreTransport';
+import { AT_ONCE, BARS, behind, bringing, DECKS, DECK_ROWS, follows, glideTo, isKept, playersIn, playsAlone, rowInput, rowLevel, rowOf, startOf, tempoFor, type Bringing, type DecksSaid } from './decks';
 import { keptBars } from './keptName';
 import { beginsSet, pressPlayer, takeTempo, type PlayerSaid } from './playerPress';
 import { PLAYER } from './playsAtOnce';
@@ -46,6 +49,22 @@ const numberIn = (value: string | undefined) => Number(value ?? 0) || 0;
 
 /** The player each Decks was made for in this visit. A redo makes the same one again. */
 const madeFor = new WeakMap<CoreSession, Map<string, string>>();
+
+/** A song that was given a row of a Decks that was there, and what was in front then. */
+interface Brought {
+    entry: HistoryEntry;
+    player: string;
+    row: number;
+    from: number;
+    undone: boolean;
+}
+const brought = new WeakMap<CoreSession, Map<string, Brought[]>>();
+
+/** Whether an undo took this step back. */
+const isUndone = (entry: HistoryEntry): boolean => {
+    const { entries, cursor } = useHistoryStore.getState();
+    return entries.indexOf(entry) >= cursor;
+};
 
 /** What an output says now. */
 async function askNow(session: CoreSession, ref: string): Promise<number> {
@@ -86,15 +105,18 @@ function placeAt({ patch }: CoreSession, loop: string, beat: number, perBar: num
 }
 
 /** Have a kept loop run, where it is to be heard later: nobody hears it begin. */
-async function runLoop(session: CoreSession, loop: string): Promise<void> {
-    if ((await askNow(session, `${loop}.playing`)) > 0) return;
+const runLoop = (session: CoreSession, loop: string) => runFrom(session, loop, ({ position, meter }) => placeAt(session, loop, position, meter[0]));
+
+/** Have a player whose `start` is at once run from a place, in seconds, that goes with the beat. */
+async function runFrom(session: CoreSession, player: string, place: (now: CoreTransportStatus) => number): Promise<void> {
+    if ((await askNow(session, `${player}.playing`)) > 0) return;
     let now = await transportNow(session);
     if (now && Math.abs((now.position % 1) - 0.5) < SURELY) {
         await wait((2 * SURELY * 60_000) / now.bpm);
         now = await transportNow(session);
     }
-    if (now) void session.fire(`${loop}.seek`, placeAt(session, loop, now.position, now.meter[0]));
-    await session.fire(`${loop}.play`);
+    if (now) void session.fire(`${player}.seek`, place(now));
+    await session.fire(`${player}.play`);
 }
 
 /** Whether what is called goes on already, unheard under the loop that was kept from it: it is back on the next bar. */
@@ -136,6 +158,12 @@ export async function bringIn(binding: CoreGraphBinding, player: string, bars: n
     if (!answer.ok) return { ok: false, lines: [], reasons: answer.reasons, gone: answer.gone };
     const { decks, row, made } = brings;
     if (made) madeFor.set(session, new Map(madeFor.get(session)).set(decks, player));
+    else if (!there) {
+        const { entries, cursor } = useHistoryStore.getState();
+        const from = saidBy(session, decks).front;
+        const [entry, all] = [entries[cursor - 1], new Map(brought.get(session))];
+        if (entry && from) brought.set(session, all.set(decks, [...(all.get(decks) ?? []).filter((one) => entries.includes(one.entry)), { entry, player, row, from, undone: false }]));
+    }
     // It is in the patch a moment before it runs.
     for (let tries = 0; made && tries < ASKED && !(await session.watch(`${decks}.front`)).ok; tries++) await wait(ASK_AGAIN);
     // Taken back already.
@@ -190,8 +218,12 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
         /** The tempo before this change moved it, and one to go to once it is over. */
         private before = 0;
         private later: { row: number; go: () => void } | null = null;
-        /** The tempo before the song the Decks was made for moved it, and the one it was moved to. */
-        private moved: { from: number; to: number } | null = null;
+        /** For each song that moved the tempo, the one before it and the one it was moved to. */
+        private readonly moved = new Map<string, { from: number; to: number }>();
+        /** Where each song was that stopped once it was no longer heard, in seconds, and the transport's beat then. */
+        private readonly rested = new Map<string, { place: number; beat: number }>();
+        /** What an undo brings back, in place of a song that is heard until then. */
+        private back: Brought | null = null;
         private ended = false;
         private readonly id: string;
         /** A redo brought it back. */
@@ -212,6 +244,10 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             const now = { front, coming, waiting, progress };
             const was = this.said;
             this.said = now;
+            if (this.back && front === this.back.from && !coming && !waiting) {
+                void session.fire(`${this.back.player}.stop`);
+                this.back = null;
+            }
             if (waiting !== was?.waiting || coming !== was.coming) {
                 this.incoming = [waiting, coming].flatMap((row) => (row && !(row === 1 && this.madeFor) ? playersIn(session.patch, this.id, row) : []));
             }
@@ -222,7 +258,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             }
             for (const row of [was.front, was.coming, was.waiting, front, coming, waiting]) if (row) this.involved.add(row);
             const { play, lead, rests } = follows(was, now);
-            if (play) this.start(play);
+            if (play && play !== this.back?.from) this.start(play);
             if (lead) void this.lead(lead);
             if (rests) this.settle();
         }
@@ -251,7 +287,8 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             if (!player || more.length) {
                 // Back to a beat: in the tempo it was made in.
                 if (this.before) void takeTempo(binding, this.before, { beats: this.left(status.meter[0]), aside: true });
-                [this.before, this.moved] = [0, null];
+                this.before = 0;
+                this.moved.clear();
                 return;
             }
             if (Number(session.patch.nodes.get(player)?.sets.get('follow') ?? 1) < 0.5) return;
@@ -260,7 +297,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             if (!alive || this.ended || !glide || (this.said?.coming !== row && this.said?.front !== row)) return;
             const go = (beats: number) => {
                 this.before ||= status.bpm;
-                if (player === this.madeFor) this.moved = { from: this.before, to: target };
+                this.moved.set(player, { from: this.before, to: target });
                 void takeTempo(binding, target, { beats, aside: true });
             };
             if (glide.after) this.later = { row, go: () => go(glide.beats) };
@@ -292,11 +329,61 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                 for (const row of DECK_ROWS) if (leads(row)) for (const player of playersIn(session.patch, this.id, row)) heard.add(player);
                 for (const row of this.involved) {
                     for (const player of leads(row) ? [] : playersIn(session.patch, this.id, row)) {
-                        if (!heard.has(player) && !heardBeside(session, this.id, player)) void session.fire(`${player}.stop`);
+                        if (!heard.has(player) && !heardBeside(session, this.id, player)) void this.rest(player);
                     }
                 }
                 this.involved.clear();
             }, RESTS);
+        }
+
+        /** Stop a song nobody hears, and keep where it was. */
+        private async rest(player: string): Promise<void> {
+            const [place, now] = await Promise.all([askNow(session, `${player}.position`), transportNow(session)]);
+            if (now) this.rested.set(player, { place, beat: now.position });
+            void session.fire(`${player}.stop`);
+        }
+
+        /** An undo took a song off its row, or a redo put it there again. */
+        async stepped(one: Brought): Promise<void> {
+            one.undone = !one.undone;
+            if (!one.undone) {
+                void bringIn(binding, one.player);
+                return;
+            }
+            const { front, coming, waiting } = this.said ?? saidBy(session, this.id);
+            if (![front, coming, waiting].includes(one.row)) return;
+            this.takeTempoBack(one.player);
+            if (front !== one.row) {
+                // What was in front is still heard.
+                void session.fire(`${one.player}.stop`);
+                void session.fire(`${this.id}.go`, front);
+                return;
+            }
+            this.back = one;
+            for (const player of playersIn(session.patch, this.id, one.from)) await this.resume(player);
+            if (alive && !this.ended) void session.fire(`${this.id}.cut`, one.from);
+        }
+
+        /** Have a song that rests go on where it would be by now, unheard until its row is back. */
+        private async resume(player: string): Promise<void> {
+            if (isKept(session.patch, player)) return runLoop(session, player);
+            const [was, own, long] = [this.rested.get(player), await ownTempo(session, player), await askNow(session, `${player}.length`)];
+            if (startOf(session.patch, player) !== AT_ONCE) await binding.applyEdit(() => [`set ${player}.start ${AT_ONCE}`], '', { record: false, aside: true });
+            return runFrom(session, player, ({ position, bpm }) => {
+                const place = was ? was.place + ((position - was.beat) * 60) / (tempoFor(own, bpm) || bpm) : 0;
+                return was && (place < was.place || place >= long) ? was.place : place;
+            });
+        }
+
+        /** The tempo a song moved is what it was. One that was set since then stays. */
+        private takeTempoBack(player: string | undefined): void {
+            const { node } = useCoreTransport.getState();
+            const now = Number(node && session.patch.nodes.get(node)?.sets.get('bpm'));
+            const moved = player && this.moved.get(player);
+            const back = this.before || (moved && Math.abs(now - moved.to) < 0.001 ? moved.from : 0);
+            this.before = 0;
+            if (player) this.moved.delete(player);
+            if (back) void takeTempo(binding, back, { beats: 0, aside: true });
         }
 
         private get madeFor(): string | undefined {
@@ -313,11 +400,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
         gone(): void {
             this.end();
             for (const player of new Set([...this.incoming, this.madeFor])) if (player && session.patch.nodes.has(player)) void session.fire(`${player}.stop`);
-            const { node } = useCoreTransport.getState();
-            const now = Number(node && session.patch.nodes.get(node)?.sets.get('bpm'));
-            // A tempo that was set since then stays.
-            const back = this.before || (this.moved && Math.abs(now - this.moved.to) < 0.001 ? this.moved.from : 0);
-            if (back) void takeTempo(binding, back, { beats: 0, aside: true });
+            this.takeTempoBack(this.madeFor);
         }
     }
 
@@ -328,7 +411,16 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
     };
     const offs = [
         session.on('loaded', () => look(false)),
-        session.on('op', (op) => { if (op.op === 'node' || op.op === 'del' || op.op === 'kind') look(true); }),
+        session.on('op', (op) => {
+            if (op.op === 'node' || op.op === 'del' || op.op === 'kind') look(true);
+            if (op.op !== 'wire' && op.op !== 'unwire') return;
+            for (const [id, songs] of brought.get(session) ?? []) {
+                for (const one of songs) {
+                    const there = rowOf(session.patch, one.player)?.decks === id;
+                    if (session.patch.nodes.has(one.player) && there === one.undone && isUndone(one.entry) !== one.undone) void all.get(id)?.stepped(one);
+                }
+            }
+        }),
         session.on('value', (ref, value) => {
             if (!all.size) return;
             const [node, port] = splitRef(ref);

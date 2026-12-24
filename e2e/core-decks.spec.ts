@@ -176,6 +176,70 @@ test('the button of a song on a row brings the row in, both cards say so, and a 
     await expect(node(page, 'decks').locator('[data-deck-row="1"]')).toHaveAttribute('data-deck-state', 'resting');
 });
 
+test('undo after the next song brings the one before back where it would be by now, and redo the next one', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const edited = await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit([
+        'node clock ctl.transport bpm=176 autoplay=1',
+        'node one audio.player start=2', 'node two audio.player', 'node decks audio.decks bars=1 start=2 first=2',
+        'node both audio.mix', 'unwire out.audio', 'wire one.audio -> decks.in2', 'wire decks.audio -> both.a', 'wire two.audio -> both.b', 'wire both.audio -> out.audio',
+        'layout node clock place x=-900 y=-900', 'layout node one place x=0 y=300', 'layout node two place x=430 y=300', 'layout node decks place x=860 y=300',
+    ]).then(({ ok }) => ok));
+    expect(edited).toBe(true);
+    const deck = (id: string) => node(page, id).locator('.song-deck');
+    for (const [id, bpm] of [['one', 176], ['two', 180]] as const) {
+        await page.locator(`[data-core-song-input="${id}"]`).setInputFiles({ name: `${id}.wav`, mimeType: 'audio/wav', buffer: madeSong(bpm, 60, bpm - 176) });
+        await expect(deck(id)).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    }
+    await touchPage(page);
+    await hideTimeline(page);
+    const patch = async () => (await askEngine(page, 'patch')).filter((line) => /wire/.test(line)).sort().join('\n');
+    const before = await patch();
+    await deck('one').locator('[data-player-press]').click();
+    await expect.poll(() => said(page, 'one.position')).toBeGreaterThan(1);
+    // Where the song is ahead of the beat: the same as long as it is not moved.
+    const ahead = async () => {
+        const [at, beat] = [await said(page, 'one.position'), await said(page, 'clock.position')];
+        return beat - (at * 176) / 60;
+    };
+    const was = await ahead();
+
+    const silence = await longestSilence(page);
+    const press = (await deck('two').locator('[data-player-press]').boundingBox())!;
+    const wave = (await deck('two').locator('.song-deck__ahead').boundingBox())!;
+    await page.mouse.move(press.x + press.width / 2, press.y + press.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(wave.x + (4 / 36) * wave.width, press.y + press.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => said(page, 'decks.front'), { timeout: 20_000 }).toBe(1);
+    await expect.poll(() => said(page, 'one.playing')).toBe(0);
+    await expect.poll(() => said(page, 'clock.bpm')).toBeCloseTo(180, 1);
+
+    await page.keyboard.press('Control+z');
+    await expect.poll(patch).toBe(before);
+    await expect.poll(() => said(page, 'decks.front')).toBe(2);
+    await expect.poll(() => said(page, 'two.playing')).toBe(0);
+    expect(await said(page, 'one.playing')).toBe(1);
+    await expect.poll(() => said(page, 'clock.bpm')).toBeCloseTo(176, 1);
+    expect(Math.abs((await ahead()) - was)).toBeLessThan(0.2);
+    expect(await silence()).toBeLessThan(0.25);
+
+    // Taken back while it comes, the one before never stopped.
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(() => said(page, 'decks.coming'), { timeout: 20_000 }).toBe(1);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => said(page, 'two.playing')).toBe(0);
+    await expect.poll(() => said(page, 'decks.coming')).toBe(0);
+    expect([await said(page, 'decks.front'), await said(page, 'one.playing')]).toEqual([2, 1]);
+
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(() => said(page, 'decks.front'), { timeout: 20_000 }).toBe(1);
+    await expect.poll(() => said(page, 'two.playing')).toBe(1);
+    await expect.poll(() => said(page, 'one.playing')).toBe(0);
+    expect(await silence()).toBeLessThan(0.25);
+});
+
 test('a loop that was kept takes the place of what it was kept from, and what that was is a press away', async ({ page }) => {
     test.setTimeout(120_000);
     await page.goto('/');
