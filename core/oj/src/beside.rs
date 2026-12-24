@@ -123,7 +123,7 @@ impl Beside {
             let place = Place { kind, clock, index };
             places.insert(program.nodes[step.node as usize].clone(), place);
         }
-        let reads = steps.flat_map(|(_, _, step)| step.ins.iter().map(|input| input.slot));
+        let reads = steps.flat_map(|(_, _, step)| step.ins.iter().flat_map(|input| input.slots()));
         self.feeds = reads.filter(|slot| known.insert(*slot)).collect();
         // A tick that is still owed is owed to the same clock, which may
         // have another number now.
@@ -425,6 +425,18 @@ mod tests {
             "{:?}",
             player.sandbox.faults
         );
+    }
+
+    #[test]
+    fn what_moves_an_input_reaches_a_picture_made_beside_the_engine() {
+        let library = Library::discover(&[crate::kinds::shipped_root()]);
+        let text = format!(
+            "{MIX}node still ctl.scale value=1 high=1\nnode sway ctl.sway depth=1\n\
+             wire still.value -> sway.by\nwire sway.move -> mix.mix\n"
+        );
+        let mut player = live(&library, &text);
+        assert!(player.sandbox.runs_beside("mix"));
+        play_until(&mut player, |p| shown(p) == Some([0, 0, 255, 255]));
     }
 
     /// A library with the shipped kinds and `test.stuck`, which never ends.

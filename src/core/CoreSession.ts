@@ -212,6 +212,13 @@ export interface CoreSessionEvents {
      */
     transport: (node: string, rest: string) => void;
     /**
+     * Whether the engine plays in time with other programs through Ableton
+     * Link, and with how many: `link on|off peers=<n> why="..."`, said to every
+     * client when it changes, and in answer to a `link` request. `rest` is the
+     * line after `link `.
+     */
+    link: (rest: string) => void;
+    /**
      * A scan for plugins that a client asked for is done (`scan`): the files
      * it left out (`left-out` lines, said just before) and what it counted,
      * or why it could not scan. The session reads the kinds again by itself.
@@ -400,7 +407,7 @@ export class CoreSession {
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), waved: new Set(), recorded: new Set(), taken: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
-        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
+        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
@@ -867,6 +874,11 @@ export class CoreSession {
                 if (gap > 0) this.emit('transport', rest.slice(0, gap), rest);
                 return;
             }
+            case 'link':
+                // Also the answer to a `link` request: kept for it.
+                if (this.waiting[0]?.line.startsWith('link')) this.waiting[0].lines.push(said);
+                this.emit('link', rest);
+                return;
             case 'left-out': {
                 const [file, why] = words(rest);
                 if (file) this.leftOut.push({ file: unquoteText(file), why: why ? unquoteText(why) : '' });

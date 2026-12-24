@@ -2298,6 +2298,33 @@ fn a_lane_of_an_input_a_devices_knob_turns_is_heard_while_the_knob_rests() {
 }
 
 #[test]
+fn a_lane_of_an_input_that_something_moves_sets_what_it_moves_around() {
+    // The movement stands still at a tenth of the gain's way, which ends at 4.
+    let scratch = Scratch::new("lane-sway");
+    let path = scratch.write(
+        "p.oj",
+        &format!("{GAINED}node m ctl.scale value=1 high=0.5\nnode sway ctl.sway depth=0.2\nwire m.value -> sway.by\nwire sway.move -> g.gain\n"),
+    );
+    let one = steady(&path, 1.0);
+    let render = |lane: &str| {
+        let song = format!(
+            "node b track\nnode s audio sound={one} frames=48000 rate=48000 channels=1\n\
+             node c clip track=\"b\" source=\"s\" at=0 len=1920\n{lane}"
+        );
+        scratch.write("p.oj.song", &song);
+        let loaded = oj::load(&path, &[]).unwrap();
+        let song = oj_core::Patch::parse(&song).unwrap();
+        let notes = oj::timeline::lane_notes(&loaded.patch, &loaded.library.specs(), &song);
+        assert!(notes.is_empty(), "{notes:?}");
+        oj::render(&loaded, 0.25, RATE).unwrap().samples[10_000]
+    };
+    // It is set to 0.5, and 0.4 is added.
+    assert!((render("") - 0.9).abs() < 1e-5);
+    let lane = "node lane automation track=\"b\" target=\"g.gain\" points=\"0:0.25\"\n";
+    assert!((render(lane) - 0.65).abs() < 1e-5);
+}
+
+#[test]
 fn a_lane_of_a_tracks_gain_is_heard_in_decibels() {
     // From -60 dB (silence) up to 0 dB over the first beat, through the
     // track's strip: its output's fader follows, at its steady pace.
@@ -2676,6 +2703,29 @@ fn a_lane_of_an_input_of_a_group_moves_every_input_inside_it_leads_to() {
         text.contains("lane lane moves g.soft, which is no number value input of the patch"),
         "{text}"
     );
+}
+
+#[test]
+fn a_lane_of_an_input_of_a_group_sets_what_something_moves_it_around() {
+    let scratch = Scratch::new("lane-group-sway");
+    let path = grouped(&scratch);
+    let one = steady(&path, 1.0);
+    // The movement stands still at a tenth of the way of `loud`, which ends at 4.
+    let patch = std::fs::read_to_string(&path).unwrap();
+    scratch.write(
+        "p.oj",
+        &format!("{patch}node m ctl.scale value=1 high=0.5\nnode sway ctl.sway depth=0.2\nwire m.value -> sway.by\nwire sway.move -> g.loud\n"),
+    );
+    let render = |lane: &str| {
+        scratch.write("p.oj.song", &grouped_song(&one, lane));
+        let done = oj::render(&oj::load(&path, &[]).unwrap(), 0.25, RATE).unwrap();
+        assert!(done.notes.is_empty(), "{:?}", done.notes);
+        done.samples[10_000]
+    };
+    let close = |got: f32, loud: f32| assert!((got - loud * loud).abs() < 1e-5, "{got}");
+    close(render(""), 0.8);
+    let lane = "node lane automation track=\"b\" target=\"g.loud\" points=\"0:0.25\"\n";
+    close(render(lane), 0.65);
 }
 
 #[test]

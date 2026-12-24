@@ -138,7 +138,7 @@ pub struct Places {
     pub env_oj_home: Option<PathBuf>,
     /// The folder of the app's own program. An installed app carries the
     /// core's programs beside it, as Tauri sidecars: [`OJ_SIDECAR`],
-    /// [`PLUGHOST_SIDECAR`] and [`VIDEO_SIDECAR`].
+    /// [`PLUGHOST_SIDECAR`], [`VIDEO_SIDECAR`] and [`LINK_SIDECAR`].
     pub exe_dir: Option<PathBuf>,
     /// The app's resource folder. An installed app carries the shipped kinds
     /// there, in `core/kinds`, their modules built ahead of time in
@@ -162,6 +162,8 @@ pub struct CoreFiles {
     pub plughost: Option<PathBuf>,
     /// `oj-video` beside it, handed over as `OJ_VIDEO` when found.
     pub video: Option<PathBuf>,
+    /// `oj-link` beside it, handed over as `OJ_LINK` when found.
+    pub link: Option<PathBuf>,
     /// The folder whose `kinds/` are the shipped kinds, handed over as
     /// `OJ_HOME`. `None` leaves `oj` to its own default.
     pub oj_home: Option<PathBuf>,
@@ -187,6 +189,9 @@ pub const PLUGHOST_SIDECAR: &str = "openjammer-oj-plughost";
 /// The name an installed app gives the program for live video it carries.
 pub const VIDEO_SIDECAR: &str = "openjammer-oj-video";
 
+/// The name an installed app gives the program for Ableton Link it carries.
+pub const LINK_SIDECAR: &str = "openjammer-oj-link";
+
 /// The file name of a program on this system (`oj`, `oj.exe`).
 pub fn program(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
@@ -195,8 +200,9 @@ pub fn program(name: &str) -> String {
 /// Find `oj`: the one named in `OPENJAMMER_OJ`, then the installed one beside
 /// the app's program ([`OJ_SIDECAR`]), then (development builds) the newest of
 /// `core/target/release` and `core/target/debug`. The plugin host and the
-/// program for live video are looked for beside the `oj` found, under their
-/// installed names or as `oj-plughost` and `oj-video`;
+/// programs for live video and Ableton Link are looked for beside the `oj`
+/// found, under their installed names or as `oj-plughost`, `oj-video` and
+/// `oj-link`;
 /// the shipped kinds and their prebuilt modules in the resources (or in
 /// `core/`).
 pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
@@ -254,6 +260,7 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
     };
     let plughost = beside([PLUGHOST_SIDECAR, "oj-plughost"]);
     let video = beside([VIDEO_SIDECAR, "oj-video"]);
+    let link = beside([LINK_SIDECAR, "oj-link"]);
     let installed = places.resources.as_ref().map(|r| r.join("core"));
     let named_home = env_oj_home.is_some();
     let oj_home = env_oj_home.or_else(|| {
@@ -282,6 +289,7 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
         oj,
         plughost,
         video,
+        link,
         oj_home,
         prebuilt,
         sounds,
@@ -506,6 +514,7 @@ mod tests {
         touch(&exe_dir.join(program(OJ_SIDECAR)));
         touch(&exe_dir.join(program(PLUGHOST_SIDECAR)));
         touch(&exe_dir.join(program(VIDEO_SIDECAR)));
+        touch(&exe_dir.join(program(LINK_SIDECAR)));
         touch(&resources.join("core/kinds/audio.sine/kind.oj"));
         touch(&resources.join("core/prebuilt/index"));
         std::fs::create_dir_all(resources.join("core/sounds")).unwrap();
@@ -525,6 +534,7 @@ mod tests {
             Some(exe_dir.join(program(PLUGHOST_SIDECAR)))
         );
         assert_eq!(found.video, Some(exe_dir.join(program(VIDEO_SIDECAR))));
+        assert_eq!(found.link, Some(exe_dir.join(program(LINK_SIDECAR))));
         assert_eq!(found.oj_home, Some(resources.join("core")));
         assert_eq!(found.prebuilt, Some(resources.join("core/prebuilt")));
         assert_eq!(found.sounds, Some(resources.join("core/sounds")));
