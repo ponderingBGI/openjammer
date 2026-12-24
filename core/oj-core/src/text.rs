@@ -43,7 +43,7 @@ impl fmt::Display for Error {
 ///
 /// A double-quoted stretch belongs to one word, spaces and `#` included, so
 /// `prompt="a red fox"` is one word. A backslash keeps the next character.
-pub(crate) fn words(line: &str) -> Vec<&str> {
+pub fn words(line: &str) -> Vec<&str> {
     let mut words = Vec::new();
     let mut start = None;
     let (mut quoted, mut escaped) = (false, false);

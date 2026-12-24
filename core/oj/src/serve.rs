@@ -629,9 +629,9 @@ enum Said {
     /// A scan for plugins that a client asked for is done: what it found, and
     /// the kinds as read after it, from when on.
     Scanned(Result<(crate::plugins::Scanned, Box<Library>, Instant), String>),
-    /// The file a scan was to read first is read, and the scan goes on: its
-    /// kinds, and all kinds as read then, from when on.
-    Found(PathBuf, Vec<String>, Box<Library>, Instant),
+    /// The files a scan was to read first are read, and the scan goes on: the
+    /// kinds of each, and all kinds as read then, from when on.
+    Found(Vec<(PathBuf, Vec<String>)>, Box<Library>, Instant),
     /// A ComfyUI workflow was made a kind, or could not be: for which client,
     /// which ask, and the kind or why not.
     Workflow(u64, u64, Result<crate::comfy::add::Added, String>),
@@ -3598,13 +3598,14 @@ impl Service {
 
     /// Look for plugins on this computer on a thread of its own, as `oj
     /// plugins scan` does, but only of the formats whose add-on is on, so
-    /// that the patch plays on while each new file is probed; `retry` names a file that was left out to probe again,
-    /// or is `all` for every one. What it found is told to every client
-    /// when it is done ([`Service::scanned`]).
+    /// that the patch plays on while each new file is probed; `retry` names a
+    /// file that was left out to probe again, or is `all` for every one, and
+    /// the files in `first` are read before the others. What it found is told
+    /// to every client when it is done ([`Service::scanned`]).
     fn scan(
         &mut self,
         retry: Option<String>,
-        first: Option<String>,
+        first: Vec<PathBuf>,
     ) -> Result<Vec<String>, Vec<String>> {
         if crate::native_code_held_back() {
             return Err(vec![format!(
@@ -3640,19 +3641,17 @@ impl Service {
                 Some("all") => true,
                 Some(named) => file == Path::new(named),
             };
-            let first = first.map(PathBuf::from);
-            let found = |kinds: &[String]| {
+            let found = |read| {
                 let began = Instant::now();
                 let library = Box::new(Library::discover(&roots));
-                let file = first.clone().unwrap_or_default();
-                let _ = said.send(Said::Found(file, kinds.to_vec(), library, began));
+                let _ = said.send(Said::Found(read, library, began));
             };
-            let wanted = (first.as_deref()).map(|file| crate::plugins::First {
-                file,
+            let first = crate::plugins::First {
+                files: &first,
                 found: &found,
-            });
+            };
             let scanned =
-                crate::plugins::scan_retrying(&dirs, &index, &host, &formats, &retry, wanted);
+                crate::plugins::scan_retrying(&dirs, &index, &host, &formats, &retry, Some(first));
             // The kinds are read here too: with hundreds of plugins that takes
             // longer than the engine is ahead, and the sound would stop.
             let _ = said.send(Said::Scanned(scanned.map(|scanned| {
@@ -5545,10 +5544,12 @@ impl Service {
                 }
             }
             Said::Scanned(scanned) => self.scanned(scanned),
-            Said::Found(file, kinds, library, began) => {
+            Said::Found(read, library, began) => {
                 self.take_found_kinds(*library, began);
-                let file = Const::Text(file.display().to_string());
-                self.tell_all(&format!("found {file} {}", kinds.join(" ")));
+                for (file, kinds) in read {
+                    let file = Const::Text(file.display().to_string());
+                    self.tell_all(&format!("found {file} {}", kinds.join(" ")));
+                }
             }
             Said::LiveKept(id, node, on, kept) => self.live_kept(id, &node, on, kept),
             Said::Problem(line) => self.tell_all(&line),
@@ -7338,16 +7339,17 @@ impl Service {
             ["expose", node, param] => self.expose(node, param).map(|_| Vec::new()),
             ["hide", node, port] => self.hide(node, port),
             ["params", node] => self.params(node),
-            ["scan"] => self.scan(None, None),
-            ["scan", how @ ("retry" | "first"), ..] => {
+            ["scan"] => self.scan(None, Vec::new()),
+            ["scan", "retry", ..] => {
                 // A file's path may hold spaces: it is the rest of the line.
                 let file = line.trim_start().trim_start_matches("scan").trim_start();
-                let file = Some(file.trim_start_matches(how).trim().to_string());
-                match *how {
-                    "retry" => self.scan(file, None),
-                    _ => self.scan(None, file),
-                }
+                let file = file.trim_start_matches("retry").trim();
+                self.scan(Some(file.to_string()), Vec::new())
             }
+            ["scan", "first", ..] => match paths(rest_of(line, 2)) {
+                Some(files) => self.scan(None, files),
+                None => Err(vec!["expected scan first \"<file>\" ...".to_string()]),
+            },
             // Answered from the fetching thread, in its turn.
             ["wave", hash] => self.wave(hash),
             ["fetch", hash] => match self.fetch(client, hash, false) {
@@ -9256,6 +9258,16 @@ fn rest_of(line: &str, words: usize) -> &str {
         let rest = rest.split_once(char::is_whitespace);
         rest.map_or("", |(_, rest)| rest.trim_start())
     })
+}
+
+/// The paths a request ends with, each a text in quotes.
+fn paths(line: &str) -> Option<Vec<PathBuf>> {
+    let words = oj_core::words(line).into_iter();
+    let read = |word| match Const::parse(word) {
+        Ok(Const::Text(path)) => Some(PathBuf::from(path)),
+        _ => None,
+    };
+    words.map(read).collect()
 }
 
 /// Where an output lies in a compiled program, its type, and which output
