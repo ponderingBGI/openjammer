@@ -31,6 +31,7 @@ import { openAsk } from "./openAsk";
 import { useArrangementStore } from "../../store/arrangementStore";
 import { playedOn, useInk } from "../../song/ink";
 import { laneCommands, sectionCommands, songCommands, trackCommands } from "./songCommands";
+import { keysCommands } from './keysCommands';
 
 /** A page of the settings, by its name. */
 const settings = (title: string, page: SettingsPart, keywords: string[], aka: string[] = []): Action => ({
@@ -252,6 +253,7 @@ export function useCommandSources(): void {
     return registerAll([
       ...buildAppCommands(),
       ...songCommands(),
+      ...keysCommands(),
     ]);
   }, []);
   const others = useOtherProjects();

@@ -92,6 +92,7 @@ import { addTrack } from '../song/beginSong';
 import { chosenClipIds, chosenLane } from '../song/chosen';
 import { effectOnClips, namesTaken, sameClipsAs, type OnClips } from './clipEffects';
 import { closedLines, effectOf } from './passes';
+import { sharedLines, type Part } from './sharedKeys';
 import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
 import { corePortName } from './nodeKeys';
 import {
@@ -275,6 +276,8 @@ export interface CoreGraphBinding {
      * null when refused.
      */
     addWanted(kind: string, ctx?: ActionCtx): Promise<string | null>;
+    /** The keyboard plays these and nothing else, at once or each a part of the keys ({@link sharedLines}), as one step of undo. Resolves to whether it does. */
+    shareKeys(parts: readonly Part[], label: string): Promise<boolean>;
     /**
      * What a plugin changed by itself after this page asked something of it,
      * and what takes it back: one step of undo called `label`,
@@ -739,7 +742,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }, label, { holder });
         if (!planned || !answer.ok) return null;
         if (planned.room && viewed() === holder) stepBackFor(planned.room);
-        return holder ? `${holder}/${planned.added[0]}` : planned.added[0]!;
+        return holder ? `${holder}/${planned.added[0]}` : planned.added[0] ?? '';
     };
 
     const offs = [
@@ -1817,6 +1820,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
         addWanted: addAndChoose,
+        async shareKeys(parts, label) {
+            const taken = await addPlanned((model, claimed) => sharedLines(model, claimed, parts), viewed(), label);
+            for (const { on } of parts) if (typeof on !== 'string') bring(on.kind);
+            return taken !== null;
+        },
         changedByPlugin(lines, undo, label) {
             if (label) recordEntry([...lines], [...undo], label);
             else for (const line of lines) passOver(line, undo);

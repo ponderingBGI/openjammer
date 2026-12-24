@@ -440,6 +440,14 @@ of the instrument in hand, and what they leave stays as the hand had it. A knob 
 dial by hand stays on that dial, whatever the keys play. A layer, a split, a cable pulled out or a second keyboard is somebody's own
 patch, and stays; so does the keyboard while a take is recorded.
 
+**One keyboard plays two sounds, by name** (`src/core/sharedKeys.ts`, `src/components/Ask/keysCommands.ts`). "Layer strings" puts
+strings under what the keys play, "split keyboard" a bass under the left hand, "piano left hand" or "split bass and
+piano" what is named, "split at c3" where it is said, and "unsplit" makes it one sound again. "Piano octave up" moves
+one of them. It is no mode: the cables and the two Key range cards are those a hand would lay, to be turned and pulled
+apart. What sounds at once is chosen from the cards that are there, and comes along where it is not. An instrument that
+something else plays, a sequencer or an arpeggiator, is left alone. Each hand has a lane of its own, whose track stands
+behind its card and holds only what that hand played ([timeline.md](timeline.md)).
+
 **The letters stand on what they strike.** Drums and pads need no piano. While the keys of the
 computer play only such a card, a column of letters is one drum, the kick first, and each drum wears
 its letter (`src/core/keysOnDrums.ts`). The three rows strike the same drums, so two fingers can roll.

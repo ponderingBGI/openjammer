@@ -79,7 +79,7 @@ describe('a card, by its name', () => {
         const said = new Map<string, string>();
         const fire = vi.fn(async (_ref: string) => ({ ok: true, lines: [], reasons: [] }));
         const session = { kinds: new Map(), patch: { nodes: new Map(), wires: new Map() }, fire };
-        useCoreRuntime.setState({ hub: { get: (ref: string) => said.get(ref) } as never, binding: { session } as never });
+        useCoreRuntime.setState({ hub: { get: (ref: string) => said.get(ref) } as never, binding: { session, model: () => undefined } as never });
         useGraphStore.setState({ getNodesAtLevel: () => [...nodes.values(), card('loop', 'audio.looper', 'Looper')[1], card('tape', 'audio.recorder', 'Recorder')[1]] });
         const done = async (words: string) => {
             fire.mockClear();

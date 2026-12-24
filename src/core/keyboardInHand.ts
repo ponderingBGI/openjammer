@@ -58,7 +58,7 @@ export function playerOf(model: CoreModel): string | undefined {
 }
 
 /** The cables `player` has into `instrument`, or into the track that plays it: as {@link joinOf} gives them, whatever is wired there now. */
-function joins(model: CoreModel, player: string, instrument: string): string[] {
+export function joins(model: CoreModel, player: string, instrument: string): string[] {
     const { wires, nodes } = model.patch;
     // Its notes go into what changes them first, such as the chords of one finger.
     const into = (input: string) => (input === 'notes' ? notesInto(model, instrument) : `${instrument}.${input}`);
@@ -78,7 +78,7 @@ function joins(model: CoreModel, player: string, instrument: string): string[] {
 }
 
 /** The knobs and faders of a controller go where its keys go. One that nothing is known of keeps what it turns. */
-function dials(model: CoreModel, player: string, left: ReadonlySet<string>, instrument: string): string[] {
+export function dials(model: CoreModel, player: string, left: ReadonlySet<string>, instrument: string): string[] {
     const face = faceFor(useDevices.getState(), textOf(model, player, 'name'));
     return face?.controls.length ? dialsAlong(model, player, face, left, instrument) : [];
 }

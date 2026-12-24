@@ -11,6 +11,7 @@ import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import { score } from '../../store/paletteScore';
 import { cardSaid, pairSaid } from './cardCommands';
 import { dialSaid } from './dialCommands';
+import { keysSaid } from './keysCommands';
 import { soundCommands } from './soundCommands';
 import { panSaid, timeSaid } from './songCommands';
 
@@ -170,7 +171,8 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
         .map(({ action, named }) => ({ action, named }));
     const card = cardSaid(said);
     if (!card) {
-        const pair = fitting.length ? undefined : dialSaid(said) ?? pairSaid(plain(said), (name) => queryActions(ctx, { surface: 'palette' }).find((action) => action.kind && !action.away && !action.disabledReason && whole(name, action)));
+        const adding = (name: string) => queryActions(ctx, { surface: 'palette' }).find((action) => action.kind && !action.away && !action.disabledReason && whole(name, action));
+        const pair = fitting.length ? undefined : dialSaid(said) ?? pairSaid(plain(said), adding) ?? keysSaid(plain(said), adding);
         return pair ? [{ action: pair, named: true }] : fitting;
     }
     // The whole name of a card is meant before how another command begins, and a command's own name before that.
