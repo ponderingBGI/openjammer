@@ -84,11 +84,22 @@ describe('TransportPillHost', () => {
             record.mockRestore();
         });
 
-        it('has Loop only when the song has a loop range', () => {
+        it('has Loop once there is something to go round, and a first press loops it', () => {
+            const empty = looped();
             render(<TransportPillHost />);
+            act(() => useArrangementStore.getState().setArrangement({ ...empty, locations: [], tracks: empty.tracks.map((track) => ({ ...track, clips: [] })) }));
             expect(screen.queryByRole('button', { name: 'Loop' })).toBeNull();
-            act(() => useArrangementStore.getState().setArrangement(looped()));
-            expect(screen.getByRole('button', { name: 'Loop' })).toBeInTheDocument();
+            const source = { id: 'notes', kind: 'midi' as const, name: 'Notes', lengthTick: 3840, notes: [] };
+            act(() => useArrangementStore.getState().setArrangement({
+                ...empty, locations: [], sources: { notes: source },
+                tracks: empty.tracks.map((track, i) => ({ ...track, clips: i ? [] : [{ id: 'clip', sourceId: 'notes', startTick: 0, lengthTick: 3840 }] })),
+            }));
+            fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
+            const { arrangement, loopEnabled } = useArrangementStore.getState();
+            expect(arrangement!.locations).toMatchObject([{ kind: 'loop', startTick: 0 }]);
+            expect(loopEnabled).toBe(true);
+            fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
+            expect(useArrangementStore.getState().loopEnabled).toBe(false);
         });
 
         it('drives the loop toggle through the engine', () => {
@@ -99,7 +110,7 @@ describe('TransportPillHost', () => {
                 useArrangementStore.getState().setArrangement(looped());
                 render(<TransportPillHost />);
                 fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
-                expect(loop).toHaveBeenCalledWith(expect.anything(), true);
+                expect(loop).toHaveBeenCalledOnce();
                 expect(useArrangementStore.getState().loopEnabled).toBe(true);
             } finally {
                 setSongTransportDriver(null);
@@ -291,7 +302,7 @@ describe('TransportPillHost', () => {
             useCoreLive.setState({ audio: { muted: false } as never, audioKnown: true });
             useCoreTransport.setState({
                 node: 'clock',
-                status: { node: 'clock', state: 'playing', position: 4, bar: 2, beat: 2, bpm: 96, meter: [3, 4], map: false },
+                status: { node: 'clock', state: 'playing', position: 4, bar: 2, beat: 2, bpm: 96, meter: [3, 4], map: false, loop: false },
                 asked: null,
             });
         });

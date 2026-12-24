@@ -1,4 +1,4 @@
-/** Step back until the whole level is seen, when something that was just put on it is not. */
+/** Every card of the level in view: asked for, or because something that was just put on it is not seen. */
 
 import { Spring } from '../../motion/spring';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -10,6 +10,12 @@ export function showWhole(): void {
     const seen = canvasInSight();
     if (!bounds || !seen) return;
     if (bounds.x >= seen.left && bounds.y >= seen.top && bounds.x + bounds.width <= seen.right && bounds.y + bounds.height <= seen.bottom) return;
+    showAll();
+}
+
+/** Glide to where every card is seen, from wherever the canvas was left. With no card, to where it began. */
+export function showAll(): void {
+    if (!levelBounds()) return useCanvasStore.getState().resetView();
     const { pan: from, zoom } = useCanvasStore.getState();
     fitLevel();
     const { pan: to, zoom: whole } = useCanvasStore.getState();

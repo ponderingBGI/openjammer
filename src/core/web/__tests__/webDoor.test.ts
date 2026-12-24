@@ -619,7 +619,7 @@ describe('WebHub', () => {
     });
 
     it('makes a transport\'s tempo an edit like any other, and passes a play on', () => {
-        const table = engine({ transport: () => (table.asked[table.asked.length - 1] === 'transport tempo 90' ? 'edit set clock.bpm 90\nok' : 'ok'), set: 'undo unset clock.bpm\nok' });
+        const table = engine({ transport: () => (table.asked[table.asked.length - 1] === 'transport tempo 90' ? 'edit set clock.bpm 90\nok' : 'ok'), ops: 'undo unset clock.bpm\nop set clock.bpm 90\nok' });
         const hub = new WebHub(table, 'w', () => SOUND);
         const a = client(hub);
         const b = client(hub);
@@ -628,29 +628,33 @@ describe('WebHub', () => {
         expect(b.heard.slice(1)).toEqual(['op set clock.bpm 90']);
         a.say('transport play');
         expect(a.heard.slice(4)).toEqual(['ok']);
-        expect(table.asked).toEqual(['transport tempo 90', 'set clock.bpm 90', 'transport play']);
+        expect(table.asked).toEqual(['transport tempo 90', 'ops set clock.bpm 90', 'transport play']);
     });
 
-    it('takes a transport\'s settings all or none: what was taken is put back when a later one is refused', () => {
+    it('takes several ops as one edit, all or none, and a transport\'s settings so', () => {
         const kept: Stamped[] = [];
         const table = engine({
-            transport: 'edit set clock.ramp 4\nedit set clock.bpm 1000\nok',
-            'set clock.ramp 4': 'undo unset clock.ramp\nstamped 1@p set clock.ramp 4\nok',
-            'set clock.bpm 1000': 'why 1000 is above the most clock.bpm takes, 999\nrefused',
-            'unset clock.ramp': 'undo set clock.ramp 4\nstamped 2@p unset clock.ramp\nok',
+            transport: 'edit set clock.ramp 4\nedit set clock.bpm 100\nok',
+            'ops set clock.ramp 4; set clock.bpm 100':
+                'undo set clock.bpm 120\nundo unset clock.ramp\nundos 1 1\nop set clock.ramp 4\nstamped 1@p set clock.ramp 4\nop set clock.bpm 100\nstamped 2@p set clock.bpm 100\nok',
+            'ops set clock.ramp 4; del gone': "why no node named 'gone'\nrefused",
         });
-        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        let steps = 0;
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s), before: () => steps++ });
         const a = client(hub);
         const b = client(hub);
-        a.say('transport clock tempo 1000 4');
-        expect(a.heard.slice(1).slice(-2)).toEqual(['why 1000 is above the most clock.bpm takes, 999', 'refused']);
-        expect(table.asked).toEqual(['transport clock tempo 1000 4', 'set clock.ramp 4', 'set clock.bpm 1000', 'unset clock.ramp']);
-        expect(b.heard.slice(1)).toEqual(['op set clock.ramp 4', 'op unset clock.ramp']);
-        // Kept as taken and put back, so the log reads to the project as it was.
-        expect(kept).toEqual([
-            { patch: ['1@p set clock.ramp 4'], layout: [] },
-            { patch: ['2@p unset clock.ramp'], layout: [] },
-        ]);
+        a.say('transport clock tempo 100 4');
+        const told = ['op set clock.ramp 4', 'op set clock.bpm 100'];
+        expect(a.heard.slice(1)).toEqual([...told, 'undo set clock.bpm 120', 'undo unset clock.ramp', 'undos 1 1', 'ok']);
+        expect(b.heard.slice(1)).toEqual(told);
+        expect(kept).toEqual([{ patch: ['1@p set clock.ramp 4', '2@p set clock.bpm 100'], layout: [] }]);
+        expect(steps).toBe(0);
+        // Refused, nobody is told and nothing is kept; a step back is there before a `del`.
+        a.say('ops set clock.ramp 4; del gone');
+        expect(a.heard.slice(-2)).toEqual(["why no node named 'gone'", 'refused']);
+        expect(b.heard.slice(1)).toEqual(told);
+        expect(kept).toHaveLength(1);
+        expect(steps).toBe(1);
     });
 
     it('tells what the transports did as often as a watched value, and the time less the page\'s delay', () => {

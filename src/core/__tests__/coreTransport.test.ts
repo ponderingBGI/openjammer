@@ -37,6 +37,7 @@ describe('reading a transport', () => {
             bpm: 96,
             meter: [3, 4],
             map: false,
+            loop: false,
         });
         expect(parseTransportLine('clock counting position=0 bar=1 beat=1 bpm=120 meter=6/8 map=given')).toMatchObject({ state: 'counting', meter: [6, 8], map: true });
         expect(parseTransportLine('clock dancing position=0')).toBeNull();
@@ -54,7 +55,10 @@ describe('reading a transport', () => {
         expect(alone(played)).toBe(false);
         // Lying there unwired, it feeds nothing.
         expect(alone([...played, 'node osc audio.saw'])).toBe(false);
-        expect(alone([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend'])).toBe(true);
+        // A slow wave on the wheel makes no sound, and a microphone is sung into: Play and the tempo stay.
+        expect(alone([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend'])).toBe(false);
+        expect(alone([...played, 'node mic audio.in', 'node room audio.reverb', 'wire mic.audio -> room.audio', 'wire room.audio -> out.audio'])).toBe(false);
+        expect(alone(['node osc audio.saw', 'node lfo ctl.lfo', 'node out audio.out', 'wire lfo.out -> osc.freq', 'wire osc.audio -> out.audio'])).toBe(true);
         expect(alone(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio'])).toBe(true);
         // A kit under the hand is as silent as a synth under its keyboard, and so are a sample nothing starts and an effect nothing runs into.
         expect(alone([...played, 'node kit audio.drums', 'wire kit.audio -> out.audio'])).toBe(false);
@@ -152,6 +156,29 @@ describe('the transport store', () => {
 
         detach();
         expect(useCoreTransport.getState()).toEqual({ node: null, status: null, asked: null, alone: false });
+    });
+
+    it('reads whether the patch goes on by itself once for an edit of many lines, when it ends', () => {
+        const { session, say } = fakeSession(['node osc audio.saw', 'node out audio.out']);
+        const detach = attachCoreTransport(session);
+        let read = 0;
+        const wires = session.patch.wires;
+        const each = wires[Symbol.iterator].bind(wires);
+        wires[Symbol.iterator] = () => {
+            read++;
+            return each();
+        };
+        for (const line of ['wire osc.audio -> out.audio', 'unwire out.audio', 'wire osc.audio -> out.audio']) {
+            const op = parseOp(line)!;
+            applyOp(session.patch, op);
+            say('op', op, line, true);
+        }
+        expect(useCoreTransport.getState().alone).toBe(false);
+        expect(read).toBe(0);
+        say('settled');
+        expect(useCoreTransport.getState().alone).toBe(true);
+        expect(read).toBe(1);
+        detach();
     });
 
     it('asks again for a transport the engine does not know before the new patch plays', async () => {

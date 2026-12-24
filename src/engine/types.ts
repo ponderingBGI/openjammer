@@ -30,7 +30,7 @@ export interface PortDefinition {
 
     // GATED port: the surface is declared (so it can light up the moment its
     // routing lands) but is NOT wired to the engine yet, so connections to it are
-    // REJECTED (canConnect) and the UI renders it visibly inert instead of
+    // REJECTED (`Nodes/landing.ts`) and the UI renders it visibly inert instead of
     // shipping a silently-dead port. `disabledReason` is the affordance copy shown
     // to the player. No built-in currently ships one — the affordance is kept for
     // future nodes whose routing is staged behind the kernel.

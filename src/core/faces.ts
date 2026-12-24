@@ -48,10 +48,6 @@ export const FACE_TABLE: readonly FaceEntry[] = [
     { kind: 'audio.pan', type: 'pan', bind: [{ port: 'pan', path: ['pan'] }] },
     { kind: 'audio.width', type: 'width', bind: [{ port: 'width', path: ['width'] }] },
     {
-        kind: 'audio.gain', type: 'multiplier', bind: [{ port: 'gain', path: ['factor'] }],
-        unbound: 'the face has a second input that multiplies by a signal; audio.gain takes a value, so a signal times a signal is audio.multiply',
-    },
-    {
         kind: 'audio.multiply', type: 'multiplier', bind: [],
         unbound: 'a sound times a sound: both inputs are streams, so the factor on the face has no input and is shown as driven',
     },
@@ -89,7 +85,7 @@ export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<OldNodeType, LiveKi
     keys: { kind: 'audio.voice', sets: { family: 0, transpose: 0 }, lacks: 'the keys voice drawn, not the sampled piano catalogue' },
     strings: { kind: 'audio.voice', sets: { family: 8, transpose: -12 }, lacks: 'the strings voice drawn, not the sampled strings catalogue' },
     winds: { kind: 'audio.voice', sets: { family: 10, transpose: 0 }, lacks: 'the reed voice drawn, not the sampled winds catalogue' },
-    microphone: { kind: 'audio.in', lacks: 'the engine hears one input for the whole patch, chosen on the node or in the Audio settings; channel picks its channel; the node has no mute' },
+    microphone: { kind: 'audio.in', lacks: 'the engine hears one input for the whole patch, chosen on the node or in the Audio settings; channel picks its channel' },
     looper: { kind: 'audio.looper', lacks: 'its layers are numbered, each with a mute; one layer cannot be named, drawn, exported or deleted, and a clip cannot be dropped on it' },
     recorder: { kind: 'audio.recorder', lacks: 'each take is kept beside the patch and dragged out as a sample; the card has no input meter, and no download or delete (the Library has the takes)' },
 };

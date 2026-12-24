@@ -30,8 +30,10 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { SongStart } from './webSongStart';
 import { songBeingRead } from '../coreSong';
 import { songEditsSent } from '../coreSongQueue';
+import { setPageSound } from '../audition';
 import { setRenderSource } from './webRender';
 import { engineKinds, soundDecoder } from './webDecode';
+import { MadeSounds } from './webMade';
 import { WebPictures } from './webPictures';
 import { WebInputs } from './webInputs';
 import { INPUT, WAVE } from './webDoor';
@@ -165,6 +167,11 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             if (copy) node.port.postMessage({ type: 'give', hash, bytes: copy }, [copy.buffer]);
         }
     };
+    // What the patch records is put together and kept here, off the audio thread.
+    const made = new MadeSounds(async ({ node: by, bytes, seconds }) => {
+        const hash = await desk.make(bytes);
+        node.port.postMessage({ type: 'kept', node: by, hash, seconds });
+    });
     // The patch's pictures are made in a worker of their own, once it has any.
     const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
     pictures.named = (names) => node.port.postMessage({ type: 'videos', names });
@@ -226,7 +233,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     // Going back gives the engine the sounds the version names first, so it never lacks them.
     const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (named) => give(givenBlobs(named))) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
-    showProject(project, writer, keeper, shownVersions, bundle.examples);
+    // The first is what a new project is, so it is not offered beside it.
+    showProject(project, writer, keeper, shownVersions, bundle.examples.filter((name) => name !== FIRST_EXAMPLE));
     // A project an import just made says what of the old song did not come.
     const report = project.meta ? importReportFor(project.meta.id) : null;
     if (report) useImportReport.getState().show(report);
@@ -269,6 +277,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             } else if (said.type === 'snapshot' && said.patch !== undefined && said.layout !== undefined) {
                 // The project just before a destructive edit.
                 void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', own: said.own ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
+            } else if (said.type === 'made' && said.piece) {
+                made.take(said.piece);
             } else if (said.type === 'lacking' && said.hashes) {
                 void give(said.hashes);
             } else if (said.type === 'pictures') {
@@ -337,14 +347,15 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         },
         bytes: (hash) => desk.bytes(hash),
     });
+    setPageSound({ context, bytes: (hash) => desk.bytes(hash) });
     // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
     void keeper
         ?.opened(project.firstSummary)
         .then(() => desk.collect(keeper.list().map((v) => v.patch + insidesText(v.own ?? '') + (v.song ?? ''))))
         .catch(() => undefined);
     // For a browser test: the page's audio and the engine's node, to listen to what it plays,
-    // and `saved`, to know that what the page shows is the engine's and on disk.
-    if (navigator.webdriver) (window as unknown as { __ojWebCore?: unknown }).__ojWebCore = { context, node, saved: () => savedForTest(ask, writer) };
+    // `saved`, to know that what the page shows is the engine's and on disk, and `from`, to open an example, one that nobody is offered too.
+    if (navigator.webdriver) (window as unknown as { __ojWebCore?: unknown }).__ojWebCore = { context, node, saved: () => savedForTest(ask, writer), from: (name: string) => useWebProject.getState().actions?.createFrom(name) };
     return {
         socket: portSocketFactory((port) => node.port.postMessage({ type: 'connect', port }, [port]), ended),
         word,
@@ -361,6 +372,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             unlisten();
             endEngine('the engine in this page was closed');
             setRenderSource(null);
+            setPageSound(null);
             decoder.close();
             songs.close();
             pictures.close();
@@ -415,6 +427,7 @@ interface Said {
     line?: string;
     context?: BlobContext;
     hashes?: string[];
+    piece?: Uint8Array;
     lacking?: string[];
     sounds?: string[];
     songs?: string[];
@@ -557,7 +570,7 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
         versions: rows(keeper ? keeper.list() : (versions ?? [])),
         actions: storage
             ? {
-                  create: async () => go((await storage.create(newName(await storage.list()))).id),
+                  create: async () => go((await projectFromExample(storage, await loadExample(folder(), FIRST_EXAMPLE, undefined, corePin()), newName(await storage.list()))).id),
                   open: go,
                   // A tab without the project's lock writes nothing, its name included: its meta may be stale.
                   rename: async (name) => {

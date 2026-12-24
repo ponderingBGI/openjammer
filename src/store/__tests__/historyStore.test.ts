@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useHistoryStore } from '../historyStore';
-import { useLibraryStore } from '../libraryStore';
-import { recordLibraryEdit } from '../libraryVerbs';
+import { oneSound, tag, tags } from '../../test/librarySound';
 import { useArrangementStore } from '../arrangementStore';
 import { useEditingContextStore } from '../editingContextStore';
 import type { Arrangement } from '../../song/types';
@@ -18,14 +17,11 @@ const OFF = { loopEnabled: false, loopOn: false };
 
 describe('BC-01 unified gesture transaction', () => {
     beforeEach(() => {
-        useLibraryStore.setState({ allTags: [] });
+        oneSound();
         useArrangementStore.getState().setArrangement(seed);
         useHistoryStore.getState().clear();
     });
 
-    /** What a person does to their library, beside the song in one history. */
-    const tag = (...tags: string[]) => recordLibraryEdit('Tag', () => useLibraryStore.setState({ allTags: tags }));
-    const tags = () => useLibraryStore.getState().allTags;
     const song = () => structuredClone(useArrangementStore.getState().arrangement!);
     const moveClip = (startTick: number) => useArrangementStore.getState().apply({ kind: 'moveClip', clipId: song().tracks[0]!.clips[0]!.id!, startTick });
 
@@ -126,7 +122,7 @@ describe('W6-P10 document swaps in the command-log', () => {
     it('still CLEARS the log when a document is simply opened', () => {
         // The law that has to survive the new option: undo must never reach
         // across a document boundary and put half of one song inside another.
-        recordLibraryEdit('Tag', () => useLibraryStore.setState({ allTags: ['before'] }));
+        tag('before');
         expect(useHistoryStore.getState().entries.length).toBeGreaterThan(0);
 
         useArrangementStore.getState().setArrangement(seed);

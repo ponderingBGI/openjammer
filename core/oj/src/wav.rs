@@ -19,6 +19,16 @@ pub fn parse(bytes: &[u8]) -> Result<Sound, String> {
     oj_sound::decode(bytes, usize::MAX)
 }
 
+/// The samples in a file that only grew, 32-bit floats with one per channel
+/// for each frame, without a last frame that was cut short.
+pub fn whole_frames(bytes: &[u8], channels: u16) -> Vec<f32> {
+    let channels = channels.max(1) as usize;
+    let whole = bytes.len() / (4 * channels) * channels;
+    (bytes.as_chunks::<4>().0.iter().take(whole))
+        .map(|b| f32::from_le_bytes(*b))
+        .collect()
+}
+
 /// Read a sound file, as [`parse`] does.
 pub fn read(path: &Path) -> Result<Sound, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;

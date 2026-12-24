@@ -142,6 +142,7 @@ export class Pose {
     private at: number[] = [];
     private speed: number[] = [];
     private target: readonly number[] = [];
+    private how = { response: 0.4, damping: 1, rest: 0.05 };
     private stopFrames: (() => void) | null = null;
     private readonly draw: (at: readonly number[]) => void;
 
@@ -153,10 +154,12 @@ export class Pose {
         // The first pose is where it begins, not where it goes.
         if (this.at.length !== target.length || prefersReducedMotion() || typeof requestAnimationFrame !== 'function') return this.jump(target);
         this.target = target;
-        this.stop();
-        this.stopFrames = everyFrame((seconds) => {
+        this.how = { response, damping, rest };
+        // What already moves only heads elsewhere: a goal that changes with every frame would never be reached from a new start.
+        this.stopFrames ??= everyFrame((seconds) => {
+            const { response, damping, rest } = this.how;
             let moving = false;
-            for (let i = 0; i < target.length; i++) {
+            for (let i = 0; i < this.at.length; i++) {
                 const [offset, speed] = stepSpring(this.at[i]! - this.target[i]!, this.speed[i]!, Math.min(0.064, Math.max(0, seconds)), response, damping);
                 this.at[i] = this.target[i]! + offset;
                 this.speed[i] = speed;

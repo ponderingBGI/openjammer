@@ -21,7 +21,7 @@ describe('shared helpers', () => {
 
         const sources = await Promise.all(
             [
-                '../../Library/CoreLibraryPanel.tsx',
+                '../../Library/SoundRow.tsx',
             ].map(async (rel) => {
                 const fs = await import('node:fs/promises');
                 const path = await import('node:path');
@@ -47,14 +47,14 @@ describe('shared helpers', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 8. The four stylesheets, held to the DESIGN.md floors a screenshot cannot
+// 8. The stylesheets, held to the DESIGN.md floors a screenshot cannot
 //    catch and a reviewer only notices by re-reading the whole file.
 // ---------------------------------------------------------------------------
 
 describe('P7 stylesheet floors', () => {
     const SHEETS = [
         'SamplerNode.css',
-        'LibraryNode.css',
+        '../Library/CoreLibraryPanel.css',
     ];
 
     /** The 11px and 9.5px steps are the MONO voice (DESIGN.md §3, "The 13px
@@ -99,70 +99,5 @@ describe('P7 stylesheet floors', () => {
 
     it.each(SHEETS)('%s: mixes in oklab, like the other 80 rules in the app', async (name) => {
         expect(await read(name)).not.toContain('color-mix(in srgb');
-    });
-});
-
-// ---------------------------------------------------------------------------
-// 10. W5-P7b — the gate's three blocking findings and the lane follow-ups.
-// ---------------------------------------------------------------------------
-
-describe('P7b — M1: a tag hue is identity, never a contrast ground', () => {
-    async function css() {
-        const fs = await import('node:fs/promises');
-        const path = await import('node:path');
-        return fs.readFile(path.resolve(__dirname, '..', 'LibraryNode.css'), 'utf8');
-    }
-
-    /** Rule blocks as `{ selector, body }`, comments stripped. */
-    function blocks(text: string) {
-        const clean = text.replace(/\/\*[\s\S]*?\*\//g, '');
-        return [...clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
-            selector: m[1]!.trim().replace(/\s+/g, ' '),
-            body: m[2]!,
-        }));
-    }
-
-    it('no chip anywhere sits on a --tag-color ground', async () => {
-        for (const rule of blocks(await css())) {
-            if (!/chip|__tag\b/.test(rule.selector)) continue;
-            expect(
-                /background[^;]*--tag-color/.test(rule.body),
-                `"${rule.selector}" grounds text on an hsl(hash(user text)) wash, `
-                    + 'which cannot be proven AA for an arbitrary tag name',
-            ).toBe(false);
-        }
-    });
-
-    it('the hue is still spent where it costs nothing: the hairline round the left-panel name', async () => {
-        const name = blocks(await css()).find((rule) => rule.selector === '.library-tag__name');
-        expect(name, 'the tag name rule is missing').toBeTruthy();
-        expect(name!.body).toMatch(/border:[^;]*var\(--tag-color\)/);
-        expect(name!.body).not.toMatch(/background[^;]*--tag-color/);
-        expect(await css()).not.toContain('.library-tag__dot');
-    });
-});
-
-// ---------------------------------------------------------------------------
-// 12. W5-P7c — the three fixes the P7b gate blocked on, each pinned by the
-//     property it broke rather than by the text of the rule that fixes it.
-// ---------------------------------------------------------------------------
-
-describe('P7c — F2: the tag identity hairline actually renders', () => {
-    it('keeps no private restatement of ListRow\'s body layout', async () => {
-        const fs = await import('node:fs/promises');
-        const path = await import('node:path');
-        // Comments stripped: the file explains the deletion by NAMING the rule
-        // it deleted, which is the point of the comment and would otherwise
-        // fail its own assertion.
-        const css = (await fs.readFile(path.resolve(__dirname, '../LibraryNode.css'), 'utf8'))
-            .replace(/\/\*[\s\S]*?\*\//g, '');
-        expect(css).not.toContain('.library-tag .oj-list-row__body');
-        // The file-row rule survives, but ONLY for the two declarations that
-        // really override the component (the filename's 120px floor and the
-        // flex that lets the trailing cluster be the side that gives).
-        const fileRow = css.match(/\.library-file-row \.oj-list-row__body\s*\{([^}]*)\}/)?.[1] ?? '';
-        expect(fileRow).toContain('min-width: 120px');
-        expect(fileRow).not.toContain('display: flex');
-        expect(fileRow).not.toContain('align-items');
     });
 });

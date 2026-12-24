@@ -253,6 +253,15 @@ export class BlobDesk {
         this.held.set(hash, bytes);
     }
 
+    /** Keep a sound the patch made, a recorder's take: in the library too, since nothing names it yet. Answers its hash. */
+    async make(bytes: Uint8Array): Promise<string> {
+        const hash = await sha256Hex(bytes);
+        await this.collecting;
+        await this.put(hash, bytes);
+        await this.remember(hash);
+        return hash;
+    }
+
     /**
      * Let go of every blob the project held when it was opened that no kept
      * version names, nor the library: `names` is every kept version's patch,

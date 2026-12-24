@@ -6,7 +6,9 @@ way. The rules, in the order they win:
 1. **The canvas is always there.** Nothing replaces it. The timeline is an add-on docked below
    it; the canvas runs on behind the dock and slides up to stay in view.
 2. **A bare start.** A new project is a keyboard, a synth and a speaker, an empty timeline, and
-   nothing to answer first. `2` switches its keyboard on, and the letters are notes.
+   nothing to answer first. `2` switches its keyboard on, and the letters are notes: those its
+   keys show, and not `L`, which loops the song. With Shift a letter is never a note and always its
+   shortcut (`Shift+E` goes inside), and a hint shows it so while the keyboard is on.
 3. **Show, then say.** A thing teaches by moving. Words and shortcuts live in one place, the
    hover hint and the Explain mode (`src/hints.ts`), never on the chrome.
 4. **What is fine says nothing.** Status shows only when something is wrong, or when there is
@@ -20,18 +22,25 @@ way. The rules, in the order they win:
 by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The letters of
 the computer are shortcuts. They are notes only while a Keyboard card (`keys.in`) is switched on, by
 its number (`2` to `9`) or a press on that number on the card, and only in the rows chosen on it;
-`Esc` or `1` switches it off (`src/core/coreKeys.ts`). A browser starts sound on a person's first
+`Esc` or `1` switches it off (`src/core/coreKeys.ts`). With none on, a letter that is a note and no
+shortcut nudges that number on the cards. A browser starts sound on a person's first
 touch, and that number is one.
+
+**Starter sets** to begin from instead, in File ▸ New from Example and in the field, in the page and in
+the desktop app (`src-tauri/src/core_engine/starters.rs`): Beat, Loop station and Lofi, each a patch in
+`core/examples` with its layout beside it, Lofi with its song too. Each waits for Play, opens whole and
+in sight, and has a keyboard to play over it.
 
 ## A card at rest
 
 `packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`,
 `src/components/Canvas/stepAside.ts`.
 
-A card shows its name, its face and the sockets in use, and the one for notes or sound also with
-nothing in it (`restSockets.ts`). One click opens it in place: every socket,
-the rarely turned dials, the numbers. A cable coming near opens the sockets it could land in, and so
-does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
+A card shows its name, its face and the sockets in use. One click opens it in place: every socket,
+the rarely turned dials, the numbers. The socket a cable would most likely go to is there with nothing
+in it too: the notes of an instrument, first of all, else the sound or the picture (`restSockets.ts`).
+A cable held over a card brings out the sockets that speak what it carries, each where it stays; one that has a
+choice of dials opens the card, and so does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
 the transport and the dock, steps back for one that is taller than the window, and goes back to
 where it was as it closes.
 
@@ -62,6 +71,11 @@ A tuner takes nothing out of the way: it listens beside.
 grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
+
+**A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
+any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
+song ([timeline.md](timeline.md#automation-on-the-core)). One hook says where a dial stands and who
+turns it (`useDialled.ts`): a cable, the song, or the hand.
 
 **A control is what it is.** What is on or off is a switch, what chooses shows its choices, what counts
 goes by ones, and only an amount between two ends is a dial ([node-standards.md](node-standards.md)).
@@ -162,9 +176,29 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
   chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen
   card to "rename". It is done at once, and no AI is asked.
+- **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
+  hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
+
+## The library
+
+`src/components/Library/`, `src/core/coreLibrary.ts` (what is on it), `src/core/audition.ts` (hearing it).
+
+A shelf of the sounds the project keeps, at the right edge between the top bar and the dock, never over the
+dock. `Ctrl+B` or View > Library opens it; `Escape`, its × or the same key closes it.
+
+- **It is picked by ear.** A press on a sound plays it, a second one stops it, `Up` and `Down` walk along and
+  play each. The page plays it by itself, as loud as the speaker is set: the patch, its undo and what plays
+  are not touched. `Space` stays the song's Play, and the letters stay notes.
+- **`Enter` or a drag puts it to use**: a card of its own, wired to be heard, or into the sample, the sampler,
+  the pad or the track it is let go on. The drum kit makes its own sounds and takes none.
+- **A name and its tags are one field.** Double click or `F2`, and type `Kick #drums`. Tags are chips over the
+  list once there are any.
+- **`Delete` takes a sound off the shelf**, not out of the project; undo brings it back. One that is in use
+  says where and stays.
+- **Files, a folder or a zip let go anywhere on it are kept**, and `+` chooses files.
 
 ## The top corners
 
@@ -223,13 +257,21 @@ cardinality, so grabbing a connected output starts a **new** cable and every cab
 leaving it stays — one voice can feed the speaker and the looper at once. An **input** is
 where a cable is taken in hand, so grabbing a connected input **picks its cable up** (of several,
 the one under the pointer; by keyboard, the last one plugged in): drop it on another
-input and the cable's destination moves (announced "Moved cable from X to Y", one `Ctrl+Z`);
+input, or anywhere on another card, and the cable's destination moves (announced "Moved cable from X to Y", one `Ctrl+Z`);
 drop it on an output and the cable's *source* changes instead. Dropping onto an occupied
 input adds up where it takes sound or notes, and replaces what was there where it takes a value
 or a picture ([bundled-cables.md](bundled-cables.md)) — a settled cable's 14px hit path goes inert for the duration of a drag,
 so the drop always lands on the port underneath rather than on the wire drawn over it. A card
 cannot be wired to itself, on either route: the executor compiles an acyclic schedule, so the
 rule lives in `addConnection` where both the pointer and the keyboard read it.
+
+**A cable can be let go anywhere on a card.** It goes into the socket that fits what it carries, and
+that is seen before: the end of the cable jumps into it and its ring is drawn strong. A socket under
+the pointer that takes it comes first. Else it is a free one before one that is taken, then the one of
+the same name, one the card shows, a dial for how much before one that chooses, and the first
+(`fitIn` in `src/core/cables.ts`). Pulled from an input, it finds the output in the same way. Notes set
+a dial only when they are let go on its very socket. Where nothing fits, the card's edge flashes and
+the cable springs back. The hover, the pointer and the keyboard all ask `Nodes/landing.ts`.
 
 A cable that is picked up hangs from its output in the hand. Let go on open paper, away from its
 socket, it is out: its loose end runs back into the output, and one `Ctrl+Z` plugs it in again. A
@@ -286,6 +328,15 @@ way up. It shows only what is **true**:
 
 **One gesture.** The pill's play button and `Space` make the same call (`toggleTransport`), so they
 can never disagree.
+
+**Tap tempo.** `T` in time, four times, and the song has that tempo; each tap after that makes it truer
+(`src/song/tapTempo.ts`). The number beats with the hand, so one sees that it is heard.
+
+**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`).
+
+**Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
+every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls
+out mid-chord leaves its notes on. It is not an edit, and the next key plays.
 
 **Nothing here goes through React state per frame.** The `bar.beat` readout is written straight
 onto the DOM from the app's ONE shared animation frame (`Arrangement/sharedAnimationFrame`). A

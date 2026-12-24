@@ -128,6 +128,10 @@ fn apply(
 /// one whose input is wired is not heard, since the wire wins.
 pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<String> {
     let mut notes = Vec::new();
+    let by_hand = |from: &oj_core::PortRef| {
+        let source = patch.nodes.iter().find(|n| n.id == from.node);
+        source.is_some_and(|n| oj_notes::by_hand(&n.kind, &from.port))
+    };
     for lane in song.nodes.iter().filter(|n| n.kind == "automation") {
         let target = lane.sets.iter().rev().find(|(port, _)| port == "target");
         let Some((_, oj_core::Const::Text(target))) = target else {
@@ -152,7 +156,7 @@ pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<St
                 "note: lane {} moves {target}, which is no number value input of the patch: it moves nothing",
                 lane.id
             ));
-        } else if patch.wires.iter().any(|w| w.to.to_string() == target) {
+        } else if (patch.wires.iter()).any(|w| w.to.to_string() == target && !by_hand(&w.from)) {
             notes.push(format!(
                 "note: lane {} moves {target}, which is wired: the wire wins and the lane is not heard",
                 lane.id
@@ -389,13 +393,10 @@ fn recover_sound(
         Err(e) => return Err(format!("{}: {e}", spill.display())),
     };
     let channels = recorded.channels.max(1);
-    let whole = bytes.len() / (4 * channels as usize) * channels as usize;
-    if whole == 0 {
+    let samples = crate::wav::whole_frames(&bytes, channels);
+    if samples.is_empty() {
         return Ok(None);
     }
-    let samples: Vec<f32> = (bytes.as_chunks::<4>().0.iter().take(whole))
-        .map(|b| f32::from_le_bytes(*b))
-        .collect();
     let wav = crate::wav::bytes(&samples, channels, recorded.rate).map_err(|e| e.to_string())?;
     let hash = crate::blobs::put_in(&crate::blobs::own_dir(patch), &wav)?;
     let own = recorded.recorder.rsplit('/').next().unwrap_or_default();

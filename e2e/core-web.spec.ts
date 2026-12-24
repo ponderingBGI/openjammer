@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { newFromExample } from './helpers/newFromExample';
+import { openTestPatch } from './helpers/newFromExample';
 import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
 import { touchPage } from './journeys/coreSupport';
@@ -368,7 +369,7 @@ test('a project made from the sampler example plays its samples, and keeps them'
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?core=web');
     await opened(page);
-    await newFromExample(page, 'Sampler');
+    await openTestPatch(page, 'sampler');
     await expect(page.getByTestId('web-project-name')).toHaveText('Sampler', { timeout: 30_000 });
     await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => missingNow(page)).toEqual([]);
@@ -413,7 +414,7 @@ test('@journey J5 offline on the page engine: the installed page plays, keeps ed
     expect(await levelOf(page)).toBe('0');
 
     // An example's samples come from the worker too.
-    await newFromExample(page, 'Sampler');
+    await openTestPatch(page, 'sampler');
     await expect(page.getByTestId('web-project-name')).toHaveText('Sampler', { timeout: 30_000 });
     await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => missingNow(page)).toEqual([]);
@@ -526,8 +527,11 @@ test('a keyboard plugged into an empty project is heard at the first key', async
     await send([0x90, 60, 100]);
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
     await send([0x80, 60, 0]);
-    // One undo takes all of it away again.
+    // One undo takes all of it away again, and it stays away.
     await page.keyboard.press('Control+z');
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
+    await send([0x90, 60, 100], [0x80, 60, 0]);
+    await page.waitForTimeout(500);
     await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
 });
 
@@ -554,6 +558,16 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
         await expect.poll(() => at('Knob 7')).toBeCloseTo(value / 127, 2);
         await expect.poll(level).toBeCloseTo(value / 127, 1);
     }
+    // Its own arpeggiator repeats two held keys: the screen says so, and stops saying it when it stops.
+    const screen = face.locator('.minilab3__screen');
+    await expect(screen).toHaveText('Arturia');
+    for (let i = 0; i < 4; i++) await send([0x90, 69, 71], [0x80, 69, 0], [0x90, 62, 83], [0x80, 62, 0]);
+    await expect(screen).toHaveText('Arp on');
+    await node(page, 'keys').screenshot({ path: test.info().outputPath('arpeggio.png') });
+    await expect(screen).toHaveText('Arturia');
+    // An octave up, off the keys that are drawn, too.
+    for (let i = 0; i < 5; i++) await send([0x90, 81, 80], [0x80, 81, 0]);
+    await expect(screen).toHaveText('Arp on');
     // Pad 3 of bank B, a pad's second job and the click of the main knob: none is a new control.
     await send([0x99, 46, 100], [0xb0, 107, 127], [0xb0, 118, 127]);
     await expect.poll(() => at('Pad 3')).toBeCloseTo(100 / 127, 2);
@@ -648,7 +662,7 @@ test('a song in a page: the arrangement is a surface, its tracks play on the pat
     await opened(page);
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: SongSession } }).__ojCore.session.kinds.has('timeline.track'))).toBe(true);
     await expect(page.locator('[data-surface-root="arrangement"]')).toBeVisible();
-    // No sound takes and no agent in a page.
+    // No sound of a pass and no agent in a page.
     await expect(page.getByRole('button', { name: 'Record audio' })).toHaveCount(0);
     await paperSketch(page);
 
@@ -684,14 +698,63 @@ test('a song in a page: the arrangement is a surface, its tracks play on the pat
     expect(errors).toEqual([]);
 });
 
-test('a recorder in a page says it takes no sound', async ({ page }) => {
+test('a recorder in a page records what is played; the take is dragged onto the canvas, in the library, and there after a reload', async ({ page }) => {
+    test.setTimeout(60_000);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?core=web');
     await opened(page);
-    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node rec audio.recorder', 'layout node rec place x=40 y=420']).then((a) => a.ok))).toBe(true);
-    const pill = node(page, 'rec').getByText('No takes', { exact: true });
-    await expect(pill).toBeVisible();
-    await expect(pill).toHaveAccessibleDescription(/The desktop app records sound/);
-    await expect(node(page, 'rec').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0);
+    const wired = await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node rec audio.recorder', 'layout node rec place x=40 y=420', 'wire synth.audio -> rec.audio']).then((a) => a.ok));
+    expect(wired).toBe(true);
+    const card = node(page, 'rec');
+    await openCard(page, 'rec');
+
+    // A note, recorded for as long as the clock on the card says.
+    await card.getByRole('button', { name: 'Record', exact: true }).click();
+    await expect(card.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await keyboardOn(page);
+    await page.keyboard.down('KeyZ');
+    await expect(card.getByLabel('rec take length')).toHaveText('0:02', { timeout: 15_000 });
+    await page.keyboard.up('KeyZ');
+    await card.getByRole('button', { name: 'Stop', exact: true }).click();
+    const take = card.getByText('Take 1', { exact: true });
+    await expect(take).toBeVisible();
+    await expect(card.getByLabel('rec take length')).toHaveText('0:02');
+
+    // Dragged out, it is a player of these very bytes, and the engine has them all.
+    await take.dragTo(page.locator('.node-canvas'), { targetPosition: { x: 900, y: 140 } });
+    const sample = async () => (await asked(page, 'patch')).map((l) => /^is node (\S+) audio\.sample .*sample=(blob:[0-9a-f]{64}:rec\.wav)/.exec(l)).find(Boolean);
+    await expect.poll(async () => Boolean(await sample())).toBe(true);
+    const [, player, constant] = (await sample())!;
+    await expect.poll(() => asked(page, 'missing')).toEqual([]);
+    const hash = constant!.split(':')[1]!;
+    const wav = Buffer.concat((await asked(page, `fetch ${hash}`)).filter((l) => l.startsWith('blob ')).map((l) => Buffer.from(l.split(' ')[4]!, 'base64')));
+    expect(createHash('sha256').update(wav).digest('hex')).toBe(hash);
+    expect(wav.toString('latin1', 8, 16)).toBe('WAVEfmt ');
+    let loudest = 0;
+    for (let at = 44; at < wav.length; at += 4) loudest = Math.max(loudest, Math.abs(wav.readFloatLE(at)));
+    expect(loudest).toBeGreaterThan(0.01);
+    if (process.env.OJ_SHOT) await page.screenshot({ path: process.env.OJ_SHOT });
+
+    // Alone through the speakers, it sounds.
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);
+    await asked(page, 'node heard audio.out');
+    await asked(page, `wire ${player}.audio -> heard.audio`);
+    await asked(page, `fire ${player}.play`);
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.001);
+
+    // It is a sound of the project from now on, under the recorder's name, whether the patch names it or not.
+    await asked(page, `del ${player}`);
+    await expect.poll(async () => (await page.evaluate(() => (window as unknown as { __ojWebCore: { saved(): Promise<{ written: boolean | null }> } }).__ojWebCore.saved())).written).toBe(true);
+    await page.reload();
+    await opened(page);
+    expect((await asked(page, 'blobs')).some((l) => l.startsWith(`stored ${hash} ${wav.length} here`))).toBe(true);
+    await page.getByRole('button', { name: 'OpenJammer', exact: true }).hover();
+    await page.getByRole('button', { name: 'View', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Library' }).click();
+    await expect(page.getByText('rec.wav', { exact: true }).first()).toBeVisible();
+    if (process.env.OJ_SHOT) await page.screenshot({ path: process.env.OJ_SHOT.replace('.png', '-library.png') });
+    expect(errors).toEqual([]);
 });
 
 test('a song in a page is exported as sound in a worker of its own, and downloaded, while it plays on', async ({ page }) => {

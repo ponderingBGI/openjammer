@@ -75,26 +75,33 @@ export function readWav(bytes: Uint8Array): Wav | string {
     return 'a WAV with no sound in it';
 }
 
+/** The head of a WAV file of `length` bytes of 32-bit floats: the one `oj` writes (`oj_render::wav::bytes`). */
+export function wavHead(length: number, channels: number, rate: number): Uint8Array {
+    const head = new Uint8Array(44);
+    const view = new DataView(head.buffer);
+    const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    text(0, 'RIFF');
+    view.setUint32(4, 36 + length, true);
+    text(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 3, true);
+    view.setUint16(22, channels, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * channels * 4, true);
+    view.setUint16(32, channels * 4, true);
+    view.setUint16(34, 32, true);
+    text(36, 'data');
+    view.setUint32(40, length, true);
+    return head;
+}
+
 /** A 32-bit float WAV of some channels. */
 export function writeWav(channels: readonly Float32Array[], rate: number): Uint8Array {
     const frames = channels[0]?.length ?? 0;
     const count = channels.length;
     const bytes = new Uint8Array(44 + frames * count * 4);
+    bytes.set(wavHead(frames * count * 4, count, rate));
     const view = new DataView(bytes.buffer);
-    const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-    text(0, 'RIFF');
-    view.setUint32(4, 36 + frames * count * 4, true);
-    text(8, 'WAVE');
-    text(12, 'fmt ');
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 3, true);
-    view.setUint16(22, count, true);
-    view.setUint32(24, rate, true);
-    view.setUint32(28, rate * count * 4, true);
-    view.setUint16(32, count * 4, true);
-    view.setUint16(34, 32, true);
-    text(36, 'data');
-    view.setUint32(40, frames * count * 4, true);
     for (let frame = 0; frame < frames; frame++) {
         for (let c = 0; c < count; c++) view.setFloat32(44 + (frame * count + c) * 4, channels[c]![frame]!, true);
     }
@@ -147,9 +154,9 @@ export const SOUND_ACCEPT = 'audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.
 /** Kinds whose bytes inputs are WAV files: a file that is not one is converted first. */
 export const WAV_KINDS: ReadonlySet<string> = new Set(['audio.sample', 'audio.sampler', 'audio.convolution']);
 
-/** The bytes of a blob the engine holds (`fetch`), or null when it does not have them. */
-export async function fetchBlob(session: CoreSession, hash: string): Promise<Uint8Array | null> {
-    const answer = await session.request(`fetch ${hash}`);
+/** The bytes of a blob the engine holds (`fetch`), or null when it does not have them. `kept`: one the patch does not name too, for the library. */
+export async function fetchBlob(session: CoreSession, hash: string, kept = false): Promise<Uint8Array | null> {
+    const answer = await session.request(`fetch ${hash}${kept ? ' kept' : ''}`);
     if (!answer.ok) return null;
     const pieces = answer.lines.filter((l) => l.head === 'blob').map((l) => l.rest.split(' ')[3] ?? '');
     const parts = pieces.map((piece) => Uint8Array.from(atob(piece), (c) => c.charCodeAt(0)));
@@ -171,10 +178,10 @@ export interface SampleInfo {
 const infos = new Map<string, Promise<SampleInfo | null>>();
 
 /** A sample's shape and root, from the bytes the engine holds (`fetch`), once per hash. */
-export function sampleInfoOf(session: CoreSession, hash: string): Promise<SampleInfo | null> {
+export function sampleInfoOf(session: CoreSession, hash: string, read: typeof fetchBlob = fetchBlob): Promise<SampleInfo | null> {
     let found = infos.get(hash);
     if (!found) {
-        found = fetchBlob(session, hash).then((bytes) => {
+        found = read(session, hash).then((bytes) => {
             if (!bytes) {
                 infos.delete(hash);
                 return null;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CoreSession, type SocketLike } from '../CoreSession';
+import { answerOps } from './fakeEngine';
 
 /**
  * A stand-in for the engine's WebSocket door. It answers like `serve.rs`: the
@@ -58,6 +59,7 @@ class FakeEngine {
         if (line === 'transport' || line === 'transport clock') return ['transport clock playing position=4 frame=96000', 'ok'];
         if (line === 'sync') return ['stamped 1.0@p ... node lfo ctl.lfo', 'layout stamped 1.0@p ... node lfo place', 'ok'];
         if (this.refuse.has(line)) return [`why ${line} is not allowed`, 'refused'];
+        if (line.startsWith('ops ')) return answerOps(line, (op) => this.answer(op));
         if (line === 'blobs') return [`stored ${'a'.repeat(64)} 1200 here "kick.wav" s.sample,t.sample`, `stored ${'b'.repeat(64)} 0 missing "" -`, 'ok'];
         if (line === 'notes') return ['notes taken=0 late=0 most_late_ms=0 waiting=0', 'midi 1 "Minilab3 MIDI"', 'midi 2 "Launch \\"key\\""', 'ok'];
         if (line.startsWith('keep ')) return [line.endsWith(' 3') ? `kept ${line.split(' ')[1]}` : `keeping ${line.split(' ')[1]}`, 'ok'];
@@ -216,12 +218,40 @@ describe('CoreSession', () => {
 
         const door = engine.doors[0]!;
         door.heard.length = 0;
-        const refused = await session.edit(['set lfo.rate 7', 'set out.audio 1']);
+        const refused = await session.edit(['set lfo.rate 7', 'layout set lfo.x 1', 'set out.audio 1']);
         expect(refused.ok).toBe(false);
         expect(refused.reasons).toEqual(['set out.audio 1 is not allowed']);
         // Played as one change: what sounded before is held until all of it went back.
-        expect(door.heard).toEqual(['hold', 'set lfo.rate 7', 'set out.audio 1', 'unset lfo.rate', 'go']);
+        expect(door.heard).toEqual(['hold', 'set lfo.rate 7', 'layout set lfo.x 1', 'set out.audio 1', 'layout unset lfo.x', 'unset lfo.rate', 'go']);
         expect((await session.edit(['watch lfo.value'])).reasons[0]).toMatch(/not an op/);
+    });
+
+    it('asks for ops of the patch that follow each other as one request, all or none, and says whose undo is whose', async () => {
+        const engine = new FakeEngine();
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'del lfo' ? ['op del lfo', 'undo node lfo ctl.lfo', 'undo wire lfo.value -> out.audio', 'ok'] : answer(line));
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const door = engine.doors[0]!;
+        door.heard.length = 0;
+        const taken: Array<[string, string[]]> = [];
+        const done = await session.edit(['set out.gain 2', 'del lfo', 'unset out.level', 'layout set out.x 4'], (line, undo) => taken.push([line, undo]));
+        expect(door.heard).toEqual(['hold', 'ops set out.gain 2; del lfo; unset out.level', 'layout set out.x 4', 'go']);
+        expect(done).toEqual({ ok: true, undo: ['layout unset out.x', 'node lfo ctl.lfo', 'wire lfo.value -> out.audio', 'unset out.gain'], reasons: [] });
+        expect(taken).toEqual([
+            ['set out.gain 2', ['unset out.gain']],
+            ['del lfo', ['node lfo ctl.lfo', 'wire lfo.value -> out.audio']],
+            ['unset out.level', []],
+            ['layout set out.x 4', ['layout unset out.x']],
+        ]);
+
+        // One request is heard whole as it is, and a refused one leaves nothing to take back.
+        door.heard.length = 0;
+        engine.refuse.add('set out.audio 1');
+        taken.length = 0;
+        expect(await session.edit(['set lfo.rate 2', 'set out.audio 1'], (line, undo) => taken.push([line, undo]))).toEqual({ ok: false, undo: [], reasons: ['set out.audio 1 is not allowed'] });
+        expect(door.heard).toEqual(['ops set lfo.rate 2; set out.audio 1']);
+        expect(taken).toEqual([]);
     });
 
     it('takes an edit back when the engine cannot play it once it is whole, and not when the engine knows no hold', async () => {
@@ -231,12 +261,13 @@ describe('CoreSession', () => {
         await session.connect();
         const door = engine.doors[0]!;
         door.heard.length = 0;
-        const refused = await session.edit(['set lfo.rate 7', 'set lfo.depth 3']);
+        const lines = ['set lfo.rate 7', 'layout set lfo.x 1', 'set lfo.depth 3'];
+        const refused = await session.edit(lines);
         expect(refused).toEqual({ ok: false, undo: [], reasons: ['go is not allowed'] });
-        expect(door.heard).toEqual(['hold', 'set lfo.rate 7', 'set lfo.depth 3', 'go', 'unset lfo.depth', 'unset lfo.rate']);
+        expect(door.heard).toEqual(['hold', ...lines, 'go', 'unset lfo.depth', 'layout unset lfo.x', 'unset lfo.rate']);
 
         engine.refuse.add('hold');
-        expect(await session.edit(['set lfo.rate 7', 'set lfo.depth 3'])).toMatchObject({ ok: true });
+        expect(await session.edit(lines)).toMatchObject({ ok: true });
     });
 
     it('sends the lines of an edit together when asked, and still takes all of it back on a refusal', async () => {
@@ -247,15 +278,15 @@ describe('CoreSession', () => {
         const door = engine.doors[0]!;
         door.heard.length = 0;
         // Every line is on its way before the first answer is read.
-        const asking = session.edit(['set lfo.rate 2', 'set lfo.depth 3'], undefined, { together: true });
-        expect(door.heard).toEqual(['hold', 'set lfo.rate 2', 'set lfo.depth 3']);
-        expect(await asking).toEqual({ ok: true, undo: ['unset lfo.depth', 'unset lfo.rate'], reasons: [] });
+        const asking = session.edit(['set lfo.rate 2', 'layout set lfo.x 3'], undefined, { together: true });
+        expect(door.heard).toEqual(['hold', 'set lfo.rate 2', 'layout set lfo.x 3']);
+        expect(await asking).toEqual({ ok: true, undo: ['layout unset lfo.x', 'unset lfo.rate'], reasons: [] });
 
         door.heard.length = 0;
-        const refused = await session.edit(['set lfo.rate 7', 'set out.audio 1', 'set lfo.depth 9'], undefined, { together: true });
+        const refused = await session.edit(['layout set lfo.x 7', 'set out.audio 1', 'layout set lfo.y 9'], undefined, { together: true });
         expect(refused).toMatchObject({ ok: false, reasons: ['set out.audio 1 is not allowed'] });
         // The line after the refused one was heard and taken: it goes back too, last first.
-        expect(door.heard).toEqual(['hold', 'set lfo.rate 7', 'set out.audio 1', 'set lfo.depth 9', 'unset lfo.depth', 'unset lfo.rate', 'go']);
+        expect(door.heard).toEqual(['hold', 'layout set lfo.x 7', 'set out.audio 1', 'layout set lfo.y 9', 'layout unset lfo.y', 'layout unset lfo.x', 'go']);
     });
 
     it('asks for a few lines of an edit ahead of their answers, in order, as one edit with the same undo', async () => {
@@ -264,9 +295,9 @@ describe('CoreSession', () => {
         await session.connect();
         const door = engine.doors[0]!;
         door.heard.length = 0;
-        const lines = ['set lfo.rate 2', 'set lfo.depth 3', 'set lfo.shape 1', 'set lfo.phase 0', 'set lfo.rate 5'];
+        const lines = ['a.x 2', 'a.y 3', 'b.x 1', 'b.y 0', 'a.x 5'].map((op) => `layout set ${op}`);
         const echoes: boolean[] = [];
-        session.on('op', (_op, _line, echoOfEdit) => echoes.push(echoOfEdit));
+        session.on('layout', (_op, _line, echoOfEdit) => echoes.push(echoOfEdit));
         const settled = vi.fn();
         session.on('settled', settled);
         const asking = session.edit(lines, undefined, { ahead: 2 });
@@ -275,7 +306,7 @@ describe('CoreSession', () => {
         const done = await asking;
         expect(door.heard).toEqual(['hold', ...lines, 'go']);
         // The same as asked one by one: each line's undo, last first.
-        expect(done).toEqual({ ok: true, undo: ['unset lfo.rate', 'unset lfo.phase', 'unset lfo.shape', 'unset lfo.depth', 'unset lfo.rate'], reasons: [] });
+        expect(done).toEqual({ ok: true, undo: ['a.x', 'b.y', 'b.x', 'a.y', 'a.x'].map((ref) => `layout unset ${ref}`), reasons: [] });
         door.heard.length = 0;
         expect(await session.edit(lines)).toEqual(done);
         // Each op the engine told is the echo of the edit, and the edit settled once.
@@ -295,12 +326,12 @@ describe('CoreSession', () => {
         });
         const first = turn(2);
         // Nobody had the turn: it is on its way already.
-        expect(door.heard).toEqual(['written 2', 'hold', 'set lfo.rate 2']);
+        expect(door.heard).toEqual(['written 2', 'ops set lfo.rate 2; set lfo.depth 2']);
         const failed = session.inTurn(() => Promise.reject(new Error('no')));
         const last = turn(3);
         await expect(failed).rejects.toThrow('no');
         expect([(await first).ok, (await last).ok]).toEqual([true, true]);
-        expect(door.heard).toEqual(['written 2', 'hold', 'set lfo.rate 2', 'set lfo.depth 2', 'go', 'written 3', 'hold', 'set lfo.rate 3', 'set lfo.depth 3', 'go']);
+        expect(door.heard).toEqual(['written 2', 'ops set lfo.rate 2; set lfo.depth 2', 'written 3', 'ops set lfo.rate 3; set lfo.depth 3']);
     });
 
     it('takes back what was asked for ahead of a refused line, and asks for nothing after it', async () => {
@@ -310,12 +341,12 @@ describe('CoreSession', () => {
         await session.connect();
         const door = engine.doors[0]!;
         door.heard.length = 0;
-        const lines = ['set lfo.rate 2', 'set out.audio 1', 'set lfo.depth 3', 'set lfo.shape 1', 'set lfo.phase 0'];
+        const lines = ['layout set lfo.x 2', 'set out.audio 1', 'layout set lfo.y 3', 'layout set out.x 1', 'layout set out.y 0'];
         const refused = await session.edit(lines, undefined, { ahead: 3 });
         expect(refused).toEqual({ ok: false, undo: [], reasons: ['set out.audio 1 is not allowed'] });
         // Three ahead, then one more as the first was answered; the refusal stops it,
         // and what was taken, after the refused line too, goes back last first.
-        expect(door.heard).toEqual(['hold', ...lines.slice(0, 4), 'unset lfo.shape', 'unset lfo.depth', 'unset lfo.rate', 'go']);
+        expect(door.heard).toEqual(['hold', ...lines.slice(0, 4), 'layout unset out.x', 'layout unset lfo.y', 'layout unset lfo.x', 'go']);
     });
 
     it('says the connection went away when it goes while the lines asked for ahead of a refused one are read', async () => {
@@ -327,14 +358,14 @@ describe('CoreSession', () => {
         door.heard.length = 0;
         // The first line is refused; the engine goes away before it answers the second, which it may have taken.
         const answer = engine.answer.bind(engine);
-        engine.answer = (line) => (line === 'set lfo.depth 3' ? [] : answer(line));
-        const asking = session.edit(['set out.audio 1', 'set lfo.depth 3'], undefined, { ahead: 2 });
+        engine.answer = (line) => (line === 'layout set lfo.x 3' ? [] : answer(line));
+        const asking = session.edit(['set out.audio 1', 'layout set lfo.x 3'], undefined, { ahead: 2 });
         await settle();
         door.close();
         const result = await asking;
         expect(result).toMatchObject({ ok: false, gone: true, unknown: true, took: [], undo: [] });
         expect(result.reasons[0]).toBe('set out.audio 1 is not allowed');
-        expect(door.heard).toEqual(['hold', 'set out.audio 1', 'set lfo.depth 3']);
+        expect(door.heard).toEqual(['hold', 'set out.audio 1', 'layout set lfo.x 3']);
     });
 
     it('keeps what was taken of an edit sent together when the connection goes away part way, and says so', async () => {
@@ -345,16 +376,16 @@ describe('CoreSession', () => {
         door.heard.length = 0;
         // The first line is answered; the engine goes away before it answers the second.
         const answer = engine.answer.bind(engine);
-        engine.answer = (line) => (line === 'set lfo.depth 3' || line === 'set lfo.shape 1' ? [] : answer(line));
+        engine.answer = (line) => (line.startsWith('layout set ') ? [] : answer(line));
         const taken: string[] = [];
-        const asking = session.edit(['set lfo.rate 2', 'set lfo.depth 3', 'set lfo.shape 1'], (line) => taken.push(line), { together: true });
+        const asking = session.edit(['set lfo.rate 2', 'layout set lfo.x 3', 'layout set lfo.y 1'], (line) => taken.push(line), { together: true });
         await settle();
         door.close();
         const result = await asking;
         expect(result).toMatchObject({ ok: false, gone: true, unknown: true, took: ['set lfo.rate 2'], undo: ['unset lfo.rate'] });
         expect(taken).toEqual(['set lfo.rate 2']);
         // Nothing was asked to take it back on a connection that is gone.
-        expect(door.heard).toEqual(['hold', 'set lfo.rate 2', 'set lfo.depth 3', 'set lfo.shape 1']);
+        expect(door.heard).toEqual(['hold', 'set lfo.rate 2', 'layout set lfo.x 3', 'layout set lfo.y 1']);
     });
 
     it('hands on what the engine says to everyone', async () => {
@@ -686,13 +717,13 @@ describe('CoreSession', () => {
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
         await session.connect();
         const answer = engine.answer.bind(engine);
-        // The second line is never answered: the connection goes first.
+        // The last line is never answered: the connection goes first.
         engine.answer = (line) => (line === 'set lfo.rate 3' ? [] : answer(line));
-        const pending = session.edit(['set lfo.rate 2', 'set lfo.rate 3']);
+        const pending = session.edit(['set lfo.rate 2', 'layout set lfo.x 1', 'set lfo.rate 3']);
         await vi.waitFor(() => expect(engine.doors[0]!.heard).toContain('set lfo.rate 3'));
         engine.doors[0]!.close();
         const result = await pending;
-        expect(result).toMatchObject({ ok: false, gone: true, unknown: true, undo: ['unset lfo.rate'], took: ['set lfo.rate 2'] });
+        expect(result).toMatchObject({ ok: false, gone: true, unknown: true, undo: ['layout unset lfo.x', 'unset lfo.rate'], took: ['set lfo.rate 2', 'layout set lfo.x 1'] });
         // Never sent at all: nothing of it was done.
         expect(await session.edit(['set lfo.rate 4'])).toMatchObject({ ok: false, gone: true, undo: [] });
         expect((await session.edit(['set lfo.rate 4'])).unknown).toBeUndefined();
@@ -703,10 +734,10 @@ describe('CoreSession', () => {
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
         await session.connect();
         const answer = engine.answer.bind(engine);
-        // The second line is refused, and the taking back of the first is never answered.
+        // The last line is refused, and the taking back of the first is never answered.
         engine.refuse.add('set lfo.rate 3');
         engine.answer = (line) => (line === 'unset lfo.rate' ? [] : answer(line));
-        const pending = session.edit(['set lfo.rate 2', 'set lfo.rate 3']);
+        const pending = session.edit(['set lfo.rate 2', 'layout set lfo.x 1', 'set lfo.rate 3']);
         await vi.waitFor(() => expect(engine.doors[0]!.heard).toContain('unset lfo.rate'));
         engine.doors[0]!.close();
         expect(await pending).toMatchObject({ ok: false, gone: true, unknown: true, undo: ['unset lfo.rate'], took: ['set lfo.rate 2'] });

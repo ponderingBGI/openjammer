@@ -63,7 +63,7 @@ fn a_routed_node_costs_the_engines_thread_no_memory_from_its_first_block() {
     std::env::set_var(oj::sound::TEST_DEVICES, "1");
     let main = oj::sound::Format::new(48_000, 2, oj::sound::LATENCY_MS);
     let mut sides = Sides::new(48_000);
-    sides.follow_main(Some("null"), 48_000, oj::sound::LATENCY_MS, main.period);
+    sides.follow_main(Some("null"), 48_000, oj::sound::LATENCY_MS, main);
     // At another rate, so that every block is resampled.
     assert!(sides.set("click", Some("null-44100".into())));
     let bus: Vec<f32> = (0..BLOCK * 2).map(|n| (n % 7) as f32 * 0.05).collect();

@@ -46,8 +46,11 @@
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`]; `pixels <what> elsewhere` when another engine makes it |
 //! | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is the one of that number |
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
+//! | `blob <hash> <size> <offset>` with some of the bytes as its body | the same a piece at a time, in order from 0: a page that sounds gives one after each block. `missing` names no blob that is on its way |
+//! | `made <node> <hash>` | the sound the node handed over ([`oj_made`]) is kept under this hash. `told` says `missing take:<hash>` once something reads it from the node, and `blob` gives it |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 //! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
+//! | `ops <op>; <op>; ...` | the ops applied to the patch as one edit, all or none, checked once, as on `oj serve`: `undo <op>` lines for them all, last first, then `undos <n> <n> ...`, how many of those each op has, and each op as `op <op>` |
 //! | `song` | the song beside the patch as `at <op>` lines |
 //! | `song load` with a song as its body | the song is this one, played from the next block on: `song <op>` lines for what changed, and `problem <reason>` lines when it is not a sound song |
 //! | `song <op>` | the op applied to the song, as on `oj serve`: `undo <op>` lines |
@@ -217,6 +220,24 @@ impl Session {
         }
         self.stage.give(hash, oj_core::Blob::from(bytes));
         "ok".to_string()
+    }
+
+    /// Take a piece of the bytes of a `blob:` constant, said as the request
+    /// `blob <hash> <size> <offset>` with the piece as its body.
+    fn give_piece(&mut self, hex: &str, size: &str, offset: &str, piece: &[u8]) -> String {
+        let took = self.parse_hash(hex).and_then(|hash| {
+            let size = size.parse::<usize>().ok();
+            let size = size.filter(|size| *size <= oj_core::abi::MAX_FILE);
+            let (Some(size), Ok(offset)) = (size, offset.parse::<usize>()) else {
+                return Err(vec!["expected: blob <hash> <size> <offset>".to_string()]);
+            };
+            let took = self.stage.give_piece(hash, size, offset, piece);
+            took.map_err(|why| vec![format!("blob {hex}: {why}")])
+        });
+        match took {
+            Ok(()) => "ok".to_string(),
+            Err(why) => format!("why {}\nrefused", why.join("; ")),
+        }
     }
 
     /// A request whose body is bytes, `sound <hash>` and the ways it goes on
@@ -569,6 +590,10 @@ impl Session {
                 self.song_sound = Some(problems.is_empty());
                 Ok(lines)
             }
+            ["ops", ..] if !layout => {
+                let ops = rest.trim_start().trim_start_matches("ops");
+                self.edits(&oj_timeline::host::parse_ops(ops)?, &[], now)
+            }
             ["song", "sound", hex] if !layout => self.song_sound(hex),
             ["song", "ops", ..] if !layout => {
                 let ops = rest.trim_start().trim_start_matches("song").trim_start();
@@ -612,6 +637,11 @@ impl Session {
                 Ok(Vec::new())
             }
             ["wave", "next"] if !layout => self.wave_next(),
+            ["made", node, hex] if !layout => {
+                let hash = self.parse_hash(hex)?;
+                self.stage.kept(node, hash);
+                Ok(Vec::new())
+            }
             ["cameras"] if !layout => {
                 self.settle();
                 Ok(self.stage.cameras())
@@ -668,6 +698,7 @@ impl Session {
                 Ok(vec![format!("tap {port} {heard}")])
             }
             ["pixels", what, "since", mark] if !layout => {
+                self.settle();
                 let mark = mark.parse().unwrap_or(0);
                 let shown = self.stage.picture_since(what, mark).map_err(|why| vec![why])?;
                 Ok(match shown {
@@ -675,10 +706,12 @@ impl Session {
                     None => vec![format!("pixels {what} same")],
                 })
             }
-            ["pixels", what] if !layout && self.stage.picture_elsewhere(what) => {
-                Ok(vec![format!("pixels {what} elsewhere")])
-            }
             ["pixels", what] if !layout => {
+                // Asked right after an edit, it is about the patch as it is now.
+                self.settle();
+                if self.stage.picture_elsewhere(what) {
+                    return Ok(vec![format!("pixels {what} elsewhere")]);
+                }
                 let (width, height) = self.stage.picture(what).map_err(|why| vec![why])?;
                 Ok(vec![format!("pixels {what} {width}x{height}")])
             }
@@ -1193,8 +1226,11 @@ pub extern "C" fn oj_say(now: f64) -> usize {
         let head = std::str::from_utf8(&request[..end]).ok()?.trim();
         let body = &request[end + 1..];
         if let Some(hex) = head.strip_prefix("blob ") {
-            let hex = hex.trim().to_string();
-            return Some(SESSION.with_borrow_mut(|session| session.give(&hex, body)));
+            let words: Vec<&str> = hex.split_whitespace().collect();
+            return Some(SESSION.with_borrow_mut(|session| match words[..] {
+                [hex, size, offset] => session.give_piece(hex, size, offset, body),
+                _ => session.give(hex.trim(), body),
+            }));
         }
         if let Some(said) = head.strip_prefix("photo ") {
             let took = SESSION.with_borrow_mut(|s| s.stage.photo_read(said.trim(), body));
@@ -1245,7 +1281,7 @@ pub extern "C" fn oj_run(frames: usize) {
 
 /// Words for the engine that makes the pictures, or none: the ticks that
 /// are due there. [`oj_message_len`] says how many bytes; they stay until
-/// the next of these four calls. See [`Stage::asks`].
+/// the next of these calls. See [`Stage::asks`].
 #[no_mangle]
 pub extern "C" fn oj_asks() -> *const u8 {
     message(Stage::asks)
@@ -1273,7 +1309,15 @@ pub extern "C" fn oj_take() {
     REQUEST.with_borrow(|given| SESSION.with_borrow_mut(|session| session.stage.take(given)));
 }
 
-/// How many bytes the last [`oj_asks`] or [`oj_gives`] said.
+/// The next piece of sound a node handed over in the last block, or none:
+/// a line `<node> <number> <channels> <rate> more|end|gone`, then its samples
+/// as `f32`. Ask after each block until there is none. See [`Stage::made`].
+#[no_mangle]
+pub extern "C" fn oj_made() -> *const u8 {
+    message(Stage::made)
+}
+
+/// How many bytes the last [`oj_asks`], [`oj_gives`] or [`oj_made`] said.
 #[no_mangle]
 pub extern "C" fn oj_message_len() -> usize {
     MESSAGE.with(std::cell::Cell::get)
@@ -1540,6 +1584,66 @@ mod tests {
                      wire c.value -> x.freq\nwire x.audio -> out.audio\nkind x audio.gain";
         assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
         assert_eq!(s.say("check", 0), "ok");
+    }
+
+    #[test]
+    fn many_ops_of_the_patch_are_one_edit_checked_when_it_is_whole() {
+        let mut s = session();
+        assert_eq!(s.say("kind\nkind ctl.one\nout value value", 0), "ok");
+        let patch = "node c ctl.one\nnode x audio.saw\nnode out audio.out\n\
+                     wire c.value -> x.freq\nwire x.audio -> out.audio";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert!(s.say("peer p", 5).ends_with("ok"));
+        // The value goes into a stream for a moment, and what the swap drops is said after it.
+        let said = s.say(
+            "ops unwire out.audio; wire c.value -> out.audio; unwire out.audio; kind x audio.gain; wire x.audio -> out.audio",
+            5,
+        );
+        assert_eq!(
+            said.lines()
+                .filter(|l| !l.starts_with("stamped "))
+                .collect::<Vec<_>>(),
+            [
+                "undo unwire out.audio",
+                "undo kind x audio.saw",
+                "undo wire c.value -> x.freq",
+                "undo wire c.value -> out.audio",
+                "undo unwire out.audio",
+                "undo wire x.audio -> out.audio",
+                "undos 1 1 1 2 1",
+                "op unwire out.audio",
+                "op wire c.value -> out.audio",
+                "op unwire out.audio",
+                "op kind x audio.gain",
+                "op unwire x.freq",
+                "op wire x.audio -> out.audio",
+                "ok",
+            ],
+            "{said}"
+        );
+        // Each is stamped, so that another peer's log makes the same patch.
+        assert_eq!(said.matches("\nstamped ").count(), 6);
+        let now = s.say("patch", 5);
+        let mut other = session();
+        assert_eq!(other.say("kind\nkind ctl.one\nout value value", 0), "ok");
+        assert_eq!(other.say("peer q", 5), "ok");
+        let log = s.say("log", 5);
+        assert!(other
+            .say(&format!("merge\n{}", log.trim_end_matches("ok")), 5)
+            .ends_with("ok"));
+        assert_eq!(other.say("patch", 5), now);
+        // All or none.
+        for ops in ["del c; del gone", "del c; wire x.audio -> x.freq", "del c;"] {
+            let said = s.say(&format!("ops {ops}"), 5);
+            assert!(
+                said.starts_with("why ") && said.ends_with("refused"),
+                "{ops}: {said}"
+            );
+            assert_eq!(
+                (s.say("patch", 5), s.say("log", 5)),
+                (now.clone(), log.clone())
+            );
+        }
     }
 
     #[test]
@@ -2450,7 +2554,7 @@ mod tests {
         // without a word: refused. In quotes it is text, as `;` is.
         assert_eq!(
             s.say("song ops set bass.gain 2 # \"; set bass.pan 1", 0),
-            "why op 1 ('set bass.gain 2 #'): song ops takes no comment, and a # outside quotes starts one (put a # that is text in quotes)\nrefused"
+            "why op 1 ('set bass.gain 2 #'): a request takes no comment, and a # outside quotes starts one (put a # that is text in quotes)\nrefused"
         );
         assert!(s
             .say("song ops set bass.name \"a # b; c\"; unset bass.name", 0)
@@ -2488,6 +2592,61 @@ mod tests {
         block(&mut s);
         block(&mut s);
         assert_eq!(s.say("watch clock.bpm", 0), "value clock.bpm 90\nok");
+    }
+
+    #[test]
+    fn a_knob_has_an_input_while_it_moves_and_its_lane_goes_on_when_it_rests() {
+        let mut s = song_session();
+        let midi = include_str!("../../oj/host/midi.in/kind.oj");
+        assert_eq!(s.say(&format!("kind\n{midi}"), 0), "ok");
+        let song = "node song song ppq=960\n\
+                    node lane automation target=\"clock.bpm\" points=\"0:90\"";
+        assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
+        for edit in [
+            "node m midi.in map=\"k1=74:60..120\"",
+            "wire m.k1 -> clock.bpm",
+        ] {
+            assert!(s.say(edit, 0).ends_with("ok"), "{edit}");
+        }
+        let bpm = |s: &mut Session, blocks: usize| {
+            for _ in 0..blocks {
+                block(s);
+            }
+            let said = s.say("watch clock.bpm", 0);
+            let value = said.strip_prefix("value clock.bpm ").unwrap();
+            value.strip_suffix("\nok").unwrap().parse::<f32>().unwrap()
+        };
+        // A knob nobody touched leaves the input to the song.
+        assert_eq!(bpm(&mut s, 3), 90.0);
+        // Turned, it is what is heard, for as long as it moves and 0.6 s more.
+        let turn = |s: &mut Session, to: &str| {
+            assert_eq!(s.say(&format!("note m midi b0 4a {to}"), 0), "ok");
+        };
+        turn(&mut s, "7f");
+        assert_eq!(bpm(&mut s, 1), 120.0);
+        let blocks = |seconds: f32| (seconds * 48_000.0) as usize / BLOCK;
+        assert_eq!(bpm(&mut s, blocks(0.59)), 120.0);
+        // Then it goes back to its lane in 0.2 s, without a jump.
+        let back = bpm(&mut s, blocks(0.11));
+        assert!((100.0..110.0).contains(&back), "{back}");
+        assert_eq!(bpm(&mut s, blocks(0.11)), 90.0);
+        // The knob stays where the hand left it: only the input went back.
+        assert_eq!(s.say("watch m.k1", 0), "value m.k1 120\nok");
+        // One that trembles is not turned.
+        for to in ["7e", "7f", "7e", "7f"] {
+            turn(&mut s, to);
+            bpm(&mut s, blocks(0.5));
+        }
+        assert_eq!(bpm(&mut s, 1), 90.0);
+        // An edit does not take the input out of the hand.
+        turn(&mut s, "00");
+        assert_eq!(bpm(&mut s, 1), 60.0);
+        assert!(s.say("node other keys.in", 0).ends_with("ok"));
+        assert_eq!(bpm(&mut s, blocks(0.5)), 60.0);
+        assert_eq!(bpm(&mut s, blocks(0.4)), 90.0);
+        // Off, the lane leaves the input to the knob.
+        assert!(s.say("song set lane.state \"Off\"", 0).ends_with("ok"));
+        assert_eq!(bpm(&mut s, 2), 60.0);
     }
 
     #[test]
@@ -2694,6 +2853,42 @@ mod tests {
     }
 
     #[test]
+    fn a_key_held_since_before_its_track_outlasts_the_songs_note_of_that_key() {
+        let mut s = song_session();
+        assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
+        let wired = "node clock ctl.transport autoplay=0\nnode keys keys.in\nnode synth synth\n\
+                     wire keys.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        assert_eq!(s.say("note keys on 60 0.8", 0), "ok");
+        block(&mut s);
+        // The first Play puts a track between them, with that very key in it.
+        let through = "node bass timeline.track\nwire clock.beat -> bass.clock\n\
+                       wire keys.notes -> bass.input\nwire bass.notes -> synth.notes";
+        let tracked = wired.replace("wire keys.notes -> synth.notes", through);
+        assert_eq!(s.say(&format!("load\n{tracked}"), 0), "ok");
+        let song = "song load\nnode song song ppq=960\nnode bass track\nnode m0 midi len=7680\n\
+                    node m0.n0 note of=\"m0\" at=0 len=96 key=60\n\
+                    node c0 clip track=\"bass\" source=\"m0\" at=0 start=0 len=7680";
+        assert!(s.say(song, 0).ends_with("ok"));
+        s.say("watch bass.notes", 0);
+        // Whether the cable holds the key, some blocks on.
+        let held = |s: &mut Session| {
+            for _ in 0..60 {
+                block(s);
+            }
+            let said = s.say("watch bass.notes", 0);
+            said.split([' ', '\n']).any(|word| word == "60")
+        };
+        // The song's note begins and ends, and the hand's goes on.
+        assert_eq!(s.say("transport play", 0), "ok");
+        assert!(held(&mut s));
+        assert_eq!(s.say("transport pause", 0), "ok");
+        assert!(held(&mut s));
+        assert_eq!(s.say("note keys off 60", 0), "ok");
+        assert!(!held(&mut s));
+    }
+
+    #[test]
     fn the_song_plays_on_as_it_was_until_an_edit_of_it_is_whole() {
         let mut s = song_session();
         assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
@@ -2734,7 +2929,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_held_down_is_let_go_of_when_its_cable_moves_to_another_instrument() {
+    fn a_key_held_down_sounds_on_when_its_cable_moves_to_another_instrument() {
         let mut s = song_session();
         assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
         let wired = "node keys keys.in\nnode synth synth\nnode other synth\n\
@@ -2745,13 +2940,29 @@ mod tests {
             block(&mut s);
         }
         let moved = wired.replace("-> synth.notes", "-> other.notes");
-        assert_eq!(s.say(&format!("load\n{moved}"), 0), "ok");
+        // Moved, and the patch edited once more: the synth sounds on.
+        for edit in [moved.clone(), format!("{moved}\nnode more synth")] {
+            assert_eq!(s.say(&format!("load\n{edit}"), 0), "ok");
+            s.run(BLOCK);
+            assert!(s.stage().due("synth", 0).is_empty());
+            assert!(s.stage().due("other", 0).is_empty());
+            while s.stage().todo().is_some() {}
+        }
+        // The key comes up, and with no cable left the synth is told so.
+        assert_eq!(s.say("note keys off 60", 0), "ok");
         s.run(BLOCK);
-        let due = s.stage().due("synth", 0);
+        while s.stage().todo().is_some() {}
+        let unwired = "node keys keys.in\nnode synth synth\nnode other synth";
+        // Down again, on the other one, whose cable goes for good: it is let go of.
+        assert_eq!(s.say("note keys on 62 0.8", 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say(&format!("load\n{unwired}"), 0), "ok");
+        s.run(BLOCK);
+        assert!(s.stage().due("synth", 0).is_empty());
+        let due = s.stage().due("other", 0);
         assert_eq!(due.len(), 1, "{due:?}");
         assert_eq!((due[0].data[0] >> 20) & 0xf, 0x8, "a note off: {due:?}");
-        assert_eq!((due[0].data[0] >> 8) & 0x7f, 60, "{due:?}");
-        assert!(s.stage().due("other", 0).is_empty());
+        assert_eq!((due[0].data[0] >> 8) & 0x7f, 62, "{due:?}");
     }
 
     #[test]

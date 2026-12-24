@@ -36,7 +36,7 @@ say("layout tidy");                  // a place for every node
 | `merge`, with stamped ops after the first line (each may start with `stamped ` or `layout stamped `) | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
 | `log` | every stamped op as a `stamped <line>` |
 | `layout` before `load`, an op, `patch`, `check`, `merge`, `log` or `tidy` | the same for the layout, which lists as `at <op>` lines |
-| `group`, `ungroup`, `inside <kind>` and a change inside, as `oj serve` takes them | what `oj serve` answers; also, since no one else tells or writes it, what it would tell every client (`op`, `layout`, `inside`, `kinds changed`, `problem`), and what to keep (`stamped`, `layout stamped`, `own`) |
+| `ops <op>; <op>; ...`, `group`, `ungroup`, `inside <kind>` and a change inside, as `oj serve` takes them | what `oj serve` answers; also, since no one else tells or writes it, what it would tell every client (`op`, `layout`, `inside`, `kinds changed`, `problem`), and what to keep (`stamped`, `layout stamped`, `own`) |
 | `own` | the kinds of the project (its groups), as `own <kind>` and `own <kind> <change>` lines that make them from nothing |
 | `own load`, with those lines after the first line (without `own `) | the kinds they name are these, the others stay; `own` lines for those that changed, and a `problem` for a line that cannot be taken |
 | `own only`, with those lines after the first line | as `own load`, and the kinds they do not name go |
@@ -77,11 +77,12 @@ function block(frames, input, channels) {
     const { memory, oj_process } = kinds[k];
     try {
       if (what === 2) { oj_process(a, b, len, rate); continue; }           // run a node
-      const short = a + len - memory.buffer.byteLength;
+      const had = memory.buffer.byteLength;
+      const short = a + len - had;
       if (short > 0 && what === 3) { wasm.oj_failed(3); continue; }        // bytes that are not there
       if (short > 0) memory.grow(Math.ceil(short / 65536));
       const theirs = new Uint8Array(memory.buffer, a, len);
-      if (what === 4) { theirs.fill(0); continue; }                        // a clean state
+      if (what === 4) { theirs.fill(0, 0, Math.max(0, had - a)); continue; } // a clean state; new memory is zeros
       const mine = new Uint8Array(wasm.memory.buffer, b, len);
       if (what === 1) theirs.set(mine);                                    // into the kind
       else mine.set(theirs);                                               // out of the kind
@@ -109,6 +110,8 @@ function block(frames, input, channels) {
 | `photo` | a file a `picture.file` reads that is not decoded yet, at `oj_bytes()`; no bytes when there is none |
 | `photo <width> <height> <words>`, with the pixels after the first line, or `photo unreadable`, with why | the picture of the file asked for last; the words are what the node's `said` gives |
 | `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes |
+| `blob <hash> <size> <offset>`, with some of the bytes after the first line | the same a piece at a time, in order from 0. The last piece checks them all, and until then nothing reads them |
+| `made <node> <hash>` | the sound the node made is kept under this hash, see [sound made in a page](#sound-made-in-a-page). Once something reads it from the node, `told` says `missing take:<hash>` and `blob` gives its bytes |
 | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given, and `missing wave:<hash>` for each song a player plays that it has not been given read, see [songs](#songs) |
 
 - An edit that leaves a patch that does not compile is not run: the patch as it was keeps running, as with a served engine.
@@ -130,6 +133,7 @@ function block(frames, input, channels) {
   ```
 
 - `ctl.probe` says nothing by itself in a page: `watch` what is wired into it.
+- The engine copies and checks every byte of a blob, about 4 ms for a megabyte. While it plays, give a longer one with `blob <hash> <size> <offset>`, a piece of 64 KB after each block, so that no block waits for it.
 - A page gives the bytes of a blob itself, from wherever it got them (`oj blob` files, a fetch from an engine, a file the person dropped). The body of `blob <hash>` is bytes, not text, so it is written into the request as it is. Until the page gives them, the input is empty and `told` says `missing blob:<hash>` once.
 
   ```js
@@ -156,6 +160,17 @@ An `audio.player` plays a file of many megabytes, which takes longer to decode t
 | to the one that sounds: `wave <hash> unplayable`, with why after the first line | said once as `failed`, and not asked for again |
 
 A file that something else reads too, such as an `audio.sample`, is asked for as a blob besides. Bytes that come to `song` over a wire are not played in a page: only a `blob:` constant names a file it can read.
+
+## Sound made in a page
+
+A node of the engine that makes a sound to be kept, such as a take of an `audio.recorder`, hands it to the page a piece at a time (`oj-web/src/pieces.rs`). The audio thread never holds a long sound, and makes no file and no hash of one.
+
+- After each block, call `oj_made()` until `oj_message_len()` is 0. Each piece is a line, `<node> <number> <channels> <rate> more|end|gone`, and then at most 8,192 frames of samples as 32-bit floats, low byte first, as a WAV file holds them.
+- The pieces of one number are one sound, in order. `more` follows while it is being made, `end` is its last piece, and `gone` says that its node was taken away: let go of what came. A piece may hold no samples.
+- A piece that is not taken before the next ones need its room is let go, as in a render, where nobody takes them.
+- Join them off the audio thread behind a WAV head, hash the file, keep it, and say `made <node> <hash>`.
+
+In the app the worklet posts each piece as `{ type: 'made', piece }`. `src/core/web/webMade.ts` joins them, `BlobDesk.make` keeps the file, and the worklet is told `{ type: 'kept', node, hash, seconds }`: the engine hears `made`, and every client `recorded <node> blob:<hash>:<name>.wav <seconds>`, as from `oj serve`.
 
 ## Pictures beside the sound
 

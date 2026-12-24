@@ -49,6 +49,8 @@ interface TrackLaneViewStore {
     /** By track: the lane of the clip one is inside of, and those still on their way back. */
     openLanes: Record<string, OpenLaneClip>;
     automationLaneByTrack: Record<string, string>;
+    /** By group: 0 its lanes lie under it, 1 they are folded into it. */
+    folds: Record<string, number>;
     headerWidth: number;
     rememberPitchRange: (trackId: string, range: PitchRange) => void;
     setLaneHeight: (trackId: string, height: number) => void;
@@ -67,6 +69,7 @@ export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
     inside: null,
     openLanes: {},
     automationLaneByTrack: {},
+    folds: {},
     headerWidth: 148,
     rememberPitchRange: (trackId, range) => {
         set((state) => {

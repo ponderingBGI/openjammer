@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useLibraryStore } from '../../store/libraryStore';
+import type { CoreSession } from '../CoreSession';
 import { parseStoredLine, type StoredBlob } from '../coreLive';
-import { constantOf, CORE_LIBRARY_ID, itemIdOf, hashOfItem, libraryRows, renameCoreItem, syncCoreLibrary } from '../coreLibrary';
+import { attachTakeNames, callSound, constantOf, CORE_LIBRARY_ID, itemIdOf, hashOfItem, libraryRows, syncCoreLibrary, wordsOf } from '../coreLibrary';
 
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
@@ -21,7 +22,7 @@ describe('the stored lines of the library', () => {
 
 describe('the core library in the library store', () => {
     beforeEach(() => {
-        useLibraryStore.setState({ items: {}, pinnedTags: [], allTags: [] });
+        useLibraryStore.setState({ items: {} });
     });
 
     const list: StoredBlob[] = [
@@ -35,33 +36,59 @@ describe('the core library in the library store', () => {
         const items = () => useLibraryStore.getState().items;
         expect(items()[itemIdOf(A)]).toMatchObject({ libraryId: CORE_LIBRARY_ID, fileName: 'kick.wav', status: 'available', addedAt: 7 });
         expect(items()[itemIdOf(B)]).toMatchObject({ status: 'missing' });
-        expect(items()[itemIdOf(C)]!.fileName).toBe(`blob ${C.slice(0, 12)}…`);
+        expect(items()[itemIdOf(C)]!.fileName).toBe(`Sound ${C.slice(0, 4)}`);
         expect(hashOfItem(itemIdOf(A))).toBe(A);
         expect(hashOfItem('lib-1:kick.wav')).toBeNull();
 
-        renameCoreItem(itemIdOf(A), 'Big kick');
-        useLibraryStore.getState().addTagToItem(itemIdOf(A), 'drums');
+        callSound(itemIdOf(A), 'Big kick #drums');
         useLibraryStore.getState().trashItem(itemIdOf(C));
         // The patch renames the kick and its bytes arrive for the snare: what the person said stays.
         syncCoreLibrary([{ ...list[0]!, name: 'kick2.wav' }, { ...list[1]!, where: 'here', size: 80 }, list[2]!]);
         expect(items()[itemIdOf(A)]).toMatchObject({ fileName: 'Big kick', relativePath: 'kick2.wav', tags: ['drums'] });
         expect(items()[itemIdOf(B)]).toMatchObject({ status: 'available', fileSize: 80 });
         // An empty name gives back the patch's.
-        renameCoreItem(itemIdOf(A), '  ');
+        callSound(itemIdOf(A), '  ');
         expect(items()[itemIdOf(A)]!.fileName).toBe('kick2.wav');
         // A name the patch gives later replaces the hash a row had.
         syncCoreLibrary([{ ...list[2]!, name: 'pad.wav' }]);
         expect(items()[itemIdOf(C)]!.fileName).toBe('pad.wav');
     });
 
-    it('filters by search and tag, shows the trash only in the trash, and puts what is missing first', () => {
+    it('names a take as its recorder does, though nothing in the patch names it', () => {
+        let hear: (node: string, constant: string, seconds: number) => void = () => {};
+        const session = { on: (_event: string, listener: typeof hear) => ((hear = listener), () => {}) } as unknown as CoreSession;
+        attachTakeNames(session);
+        hear('band/rec', `blob:${C}:rec.wav`, 2);
+        syncCoreLibrary([list[2]!]);
+        expect(useLibraryStore.getState().items[itemIdOf(C)]).toMatchObject({ fileName: 'rec.wav', fileSize: 50, status: 'available' });
+    });
+
+    it('reads a name and tags from one field, and writes them back', () => {
         syncCoreLibrary(list);
-        useLibraryStore.getState().addTagToItem(itemIdOf(A), 'drums');
+        const id = itemIdOf(A);
+        const item = () => useLibraryStore.getState().items[id]!;
+        expect(wordsOf(item())).toBe('kick');
+        callSound(id, 'Deep  kick #drums #dark #drums');
+        expect(item()).toMatchObject({ fileName: 'Deep kick', tags: ['drums', 'dark'] });
+        expect(wordsOf(item())).toBe('Deep kick #drums #dark');
+        // A sharp is no tag, and a tag of two words from before stays that.
+        useLibraryStore.getState().updateItem(id, { tags: ['old drums'] });
+        callSound(id, 'Piano C#4 #old-drums');
+        expect(item()).toMatchObject({ fileName: 'Piano C#4', tags: ['old drums'] });
+        // Tagging alone leaves the name of the file as it is; `trash` is no tag a person can give.
+        syncCoreLibrary(list);
+        callSound(itemIdOf(B), 'snare #trash #snares');
+        expect(useLibraryStore.getState().items[itemIdOf(B)]).toMatchObject({ fileName: 'snare.wav', tags: ['snares'] });
+    });
+
+    it('filters by search and tag, leaves out what was taken off the shelf unless it is played, and puts what is missing first', () => {
+        syncCoreLibrary(list);
+        callSound(itemIdOf(A), 'kick #drums');
+        useLibraryStore.getState().trashItem(itemIdOf(A));
         useLibraryStore.getState().trashItem(itemIdOf(C));
         const items = useLibraryStore.getState().items;
         const names = (query: string, tag: string | null) => libraryRows(list, items, query, tag).map((row) => row.blob.hash);
         expect(names('', null)).toEqual([B, A]);
-        expect(names('', 'trash')).toEqual([C]);
         expect(names('', 'drums')).toEqual([A]);
         expect(names('DRUM', null)).toEqual([A]);
         expect(names('kick drums', null)).toEqual([A]);
@@ -72,8 +99,8 @@ describe('the core library in the library store', () => {
         syncCoreLibrary(list);
         const items = useLibraryStore.getState().items;
         expect(constantOf({ blob: list[0]!, item: items[itemIdOf(A)]! })).toBe(`blob:${A}:kick.wav`);
-        // A row the patch names not keeps the name the page gave it.
-        useLibraryStore.getState().updateItem(itemIdOf(C), { fileName: 'my pad.wav' });
-        expect(constantOf({ blob: list[2]!, item: useLibraryStore.getState().items[itemIdOf(C)]! })).toMatch(new RegExp(`^blob:${C}:`));
+        // One a person called something goes out under that name, as the WAV it is.
+        callSound(itemIdOf(C), 'my pad');
+        expect(constantOf({ blob: list[2]!, item: useLibraryStore.getState().items[itemIdOf(C)]! })).toBe(`blob:${C}:my-pad.wav`);
     });
 });

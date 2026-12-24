@@ -13,7 +13,8 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { skipWithoutOj } from '../../__tests__/ojBinary';
-import { writeWav } from '../../coreSamples';
+import { MadeSounds, type MadeSound } from '../webMade';
+import { readWav, writeWav } from '../../coreSamples';
 import { loadBundle, type Fetcher, type WebBundle } from '../webAssets';
 import { WebEngine } from '../webEngine';
 
@@ -188,6 +189,73 @@ describe.skipIf(skip)('the engine in a page, on its audio thread', () => {
             for (const s of left(out)) loudest = Math.max(loudest, Math.abs(s));
         }
         expect(loudest).toBeCloseTo(0.5, 2);
+    });
+
+    it('records what comes in to the sample, hands it over in pieces, and plays the take once it is kept', async () => {
+        const processor = new Made!() as Processor & { far: MessagePort };
+        const page = listen(processor.far);
+        const patch = 'node mic audio.in\nnode rec audio.recorder seconds=600\nnode play audio.sample\nnode out audio.out\nwire mic.audio -> rec.audio\nwire play.audio -> out.audio\n';
+        processor.far.postMessage({ type: 'boot', engine: bundle.engine.slice(0), addons: bundle.addons, chosen: '', kinds: bundle.kinds, start: { patch }, peer: 'page-test', readOnly: false, word: 'w', latencyMs: 0 });
+        processor.far.postMessage({ type: 'sound', running: true, latencyMs: 0 });
+        await page.next<{ type: string }>((m) => m.type === 'booted');
+        const channel = new MessageChannel();
+        ends.push(channel.port1, channel.port2);
+        processor.far.postMessage({ type: 'connect', port: channel.port2 }, [channel.port2]);
+        const client = listen(channel.port1);
+        const ask = async (line: string) => {
+            channel.port1.postMessage(line);
+            return client.next<string>((said) => /(^|\n)(ok|refused)$/.test(said) || said.startsWith('ok oj'));
+        };
+        expect(await ask('hello oj 1 w')).toBe('ok oj 1');
+
+        // Noise, no two samples of it alike, so a sample lost, doubled or moved is seen.
+        const fed: number[] = [];
+        let seed = 1;
+        const feed = (blocks: number) => {
+            for (let i = 0; i < blocks; i++) {
+                const input = Float32Array.from({ length: 128 }, () => (seed = (seed * 48271) % 2147483647) / 2147483647 - 0.5);
+                fed.push(...input);
+                processor.process([[input]], block());
+            }
+        };
+        feed(3);
+        expect(await ask('fire rec.start')).toBe('ok');
+        const from = fed.length;
+        feed(1000);
+        expect(await ask('fire rec.stop')).toBe('ok');
+        const to = fed.length;
+        feed(1);
+        const take = await new Promise<MadeSound>((resolve) => {
+            const made = new MadeSounds(async (sound) => resolve(sound));
+            // 128,000 samples: fifteen whole pieces, and what is left.
+            void (async () => {
+                for (let i = 0; i < 16; i++) made.take((await page.next<{ type: string; piece: Uint8Array }>((m) => m.type === 'made')).piece);
+            })();
+        });
+        const wav = readWav(take.bytes);
+        if (typeof wav === 'string') throw new Error(wav);
+        expect(wav.channels).toBe(1);
+        expect(wav.frames).toBe(to - from);
+        expect(fed.slice(from, to).every((sample, frame) => wav.at(frame) === sample)).toBe(true);
+
+        // Kept: every client hears of it, and its bytes come back only once something reads them.
+        const hash = createHash('sha256').update(take.bytes).digest('hex');
+        processor.far.postMessage({ type: 'kept', node: 'rec', hash, seconds: take.seconds });
+        expect(await client.next<string>((said) => said.startsWith('recorded'))).toBe(`recorded rec blob:${hash}:rec.wav 2.667`);
+        feed(100);
+        expect(await ask('watch rec.take')).toBe('value rec.take bytes 0 bytes\nok');
+        expect(page.heard.some((m) => (m as { type: string }).type === 'lacking')).toBe(false);
+        expect(await ask('wire rec.take -> play.sample')).toMatch(/ok$/);
+        feed(100);
+        expect(await page.next<{ type: string; hashes: string[] }>((m) => m.type === 'lacking')).toEqual({ type: 'lacking', hashes: [hash] });
+        processor.far.postMessage({ type: 'give', hash, bytes: take.bytes.slice() });
+        await ask('patch');
+        feed(2);
+        // More than one piece: it comes between the blocks.
+        expect(await ask('watch rec.take')).toBe('value rec.take bytes 0 bytes\nok');
+        feed(20);
+        expect(await ask('watch rec.take')).toBe(`value rec.take bytes ${take.bytes.length} bytes\nok`);
+        expect(page.heard.filter((m) => /^(lacking|failed|problem)$/.test((m as { type: string }).type))).toEqual([]);
     });
 
     it('says why when the engine does not start, and answers a question asked before it would have', async () => {

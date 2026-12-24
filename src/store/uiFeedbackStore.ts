@@ -5,20 +5,19 @@
 import { create } from 'zustand';
 
 interface UIFeedbackState {
-    // Node IDs that should flash red (attempted deletion of special nodes)
-    flashingNodes: Set<string>;
+    /** The cards that refuse something now, and whether it was a cable: that is said where cables are, not on the card. */
+    flashingNodes: ReadonlyMap<string, 'cable' | 'other'>;
 
-    // Flash a node red
-    flashNode: (nodeId: string) => void;
+    flashNode: (nodeId: string, what?: 'cable' | 'other') => void;
 }
 
 // Track active timeouts to prevent leaks on rapid re-flashing
 const flashTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
 
 export const useUIFeedbackStore = create<UIFeedbackState>((set) => ({
-    flashingNodes: new Set(),
+    flashingNodes: new Map(),
 
-    flashNode: (nodeId: string) => {
+    flashNode: (nodeId, what = 'other') => {
         // Cancel any existing timeout for this node
         const existingTimeout = flashTimeouts.get(nodeId);
         if (existingTimeout) {
@@ -26,16 +25,14 @@ export const useUIFeedbackStore = create<UIFeedbackState>((set) => ({
         }
 
         set((state) => {
-            const newFlashing = new Set(state.flashingNodes);
-            newFlashing.add(nodeId);
-            return { flashingNodes: newFlashing };
+            return { flashingNodes: new Map(state.flashingNodes).set(nodeId, what) };
         });
 
         // Auto-clear after animation completes (400ms)
         const timeoutId = setTimeout(() => {
             flashTimeouts.delete(nodeId);
             set((state) => {
-                const newFlashing = new Set(state.flashingNodes);
+                const newFlashing = new Map(state.flashingNodes);
                 newFlashing.delete(nodeId);
                 return { flashingNodes: newFlashing };
             });

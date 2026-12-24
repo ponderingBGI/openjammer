@@ -11,8 +11,8 @@
 //!   notes it has played.
 //! - `org.openjammer.test.crash`, an effect that lets its sound through and
 //!   aborts its process when it reaches block number `After`.
-//! - `org.openjammer.test.slow`, an effect that lets its sound through and
-//!   sleeps `Delay` milliseconds in every block.
+//! - `org.openjammer.test.slow`, an effect that turns its sound upside down
+//!   and sleeps `Delay` milliseconds in every block.
 //! - `org.openjammer.test.delay`, an effect that plays its sound
 //!   [`DELAY`] frames late, times `Level`, and says so as its latency.
 //! - `org.openjammer.test.many`, an effect with [`MANY`] parameters, `Level 1`
@@ -39,7 +39,8 @@
 //!
 //! Saved with `OJ_TEST_SNOOP` naming a file, a state also says whether the
 //! plugin could read that file, write beside it and open a TCP socket: the
-//! tests of the host's confinement read it.
+//! tests of the host's confinement read it. A name that starts with `~/` is
+//! in the folder the plugin's `HOME` names.
 //!
 //! Every one refuses to activate above [`MAX_RATE`]. With `OJ_TEST_THREADS`
 //! naming a file, each adds a line to it when it stops processing, saying
@@ -515,6 +516,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                     Which::Gain | Which::Preset => value as f32,
                     Which::Many => (value * other) as f32,
                     _ if breaks => f32::NAN,
+                    Which::Slow => -1.0,
                     _ => 1.0,
                 };
                 for channel in channels.iter_mut() {
@@ -704,8 +706,13 @@ impl PluginStateImpl for Main<'_> {
         // a test names a file in `OJ_TEST_SNOOP`.
         if let Some(file) = std::env::var_os("OJ_TEST_SNOOP") {
             let said = |ok: bool| if ok { "ok" } else { "denied" };
+            let file = std::path::PathBuf::from(file);
+            let file = match (file.strip_prefix("~"), std::env::var_os("HOME")) {
+                (Ok(inside), Some(home)) => std::path::Path::new(&home).join(inside),
+                _ => file,
+            };
             let read = std::fs::read(&file).is_ok();
-            let mut written = std::path::PathBuf::from(&file);
+            let mut written = file;
             written.set_extension("written");
             let write = std::fs::write(&written, "x").is_ok();
             let net = std::net::TcpListener::bind("127.0.0.1:0").is_ok();
