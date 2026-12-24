@@ -514,13 +514,17 @@ fn the_card_may_change_while_the_beat_of_the_next_song_comes() {
     client.readies(&second);
     client.does("transport play");
     client.does("next go play at 1");
-    let mut latencies = [20, 21].into_iter().cycle();
+    let mut changes = 0;
     let why = loop {
-        let latency = latencies.next().unwrap();
-        let (ok, why) = client.ask(&format!("audio latency {latency}"));
+        let (ok, why) = client.ask(&format!("audio latency {}", 20 + changes % 2));
         if !ok {
             break why;
         }
+        // A beat that comes in the middle of a change is let go by, and the next
+        // one is taken. The rests grow, or on some machines none is free of a
+        // change for minutes.
+        changes += 1;
+        wait(changes);
     };
     assert!(why.join(" ").contains("plays now"), "{why:?}");
     let mut next = Client::new(&second);
