@@ -219,6 +219,7 @@ export type {
     TransportPillProps,
     TransportRecord,
     TransportPosition,
+    TransportInTime,
     TransportTempo,
     TransportLoop,
     TransportMetronome,

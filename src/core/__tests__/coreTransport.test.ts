@@ -10,6 +10,7 @@ import {
     attachCoreTransport,
     barBeat,
     firstTransport,
+    isRolling,
     parseTransportLine,
     seekCoreTransport,
     seekPlace,
@@ -40,6 +41,8 @@ describe('reading a transport', () => {
             loop: false,
         });
         expect(parseTransportLine('clock counting position=0 bar=1 beat=1 bpm=120 meter=6/8 map=given')).toMatchObject({ state: 'counting', meter: [6, 8], map: true });
+        // For the bar of those it plays in time with: Play was pressed, so it rolls.
+        expect(isRolling(parseTransportLine('clock waiting position=0 bpm=125.5')?.state)).toBe(true);
         expect(parseTransportLine('clock dancing position=0')).toBeNull();
         expect(parseTransportLine('')).toBeNull();
     });
