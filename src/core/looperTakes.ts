@@ -104,8 +104,8 @@ export function looperSeen(hub: CoreValueHub | null, node: string): { memory: Lo
 
 /** What the engine last said of a looper. */
 export function looperNow(hub: Pick<CoreValueHub, 'get'>, node: string): LooperNow {
-    const [state, kept, position, seconds] = PORTS.map((port) => Number(hub.get(`${node}.${port}`) ?? 0));
-    return { state: Math.round(state!), kept: Math.round(kept!), position: position!, seconds: seconds! };
+    const said = (port: (typeof PORTS)[number]) => Number(hub.get(`${node}.${port}`) ?? 0);
+    return { state: Math.round(said('state')), kept: Math.round(said('kept')), position: said('position'), seconds: said('loop') };
 }
 
 const newest = (): HistoryEntry | undefined => {

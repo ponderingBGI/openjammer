@@ -334,10 +334,15 @@ export function learnTempo(folder: string, path: string, bpm: number): void {
 /** Whether a sound can be put into a folder. */
 export const takesSounds = (folder: Folder): boolean => !('files' in folder.place);
 
-/** Put a sound into a folder of the person, as a file of its own. */
-export async function addToFolder(id: string, name: string, bytes: Bytes): Promise<void> {
+/** Put a sound into a folder of the person, as a file of its own, and answer where it is in it. `details`: what the file says of itself, where that is known. */
+export async function addToFolder(id: string, name: string, bytes: Bytes, details?: SoundDetails): Promise<string | null> {
     const folder = useFolderStore.getState().folders[id];
-    if (!folder) return;
-    await sourceOfFolder(folder).add!(name.replace(/[/\\:*?"<>|]/g, '-').replace(/^\.+/, ''), bytes);
+    if (!folder) return null;
+    const path = await sourceOfFolder(folder).add!(name.replace(/[/\\:*?"<>|]/g, '-').replace(/^\.+/, ''), bytes);
+    const there = () => useFolderStore.getState().folders[id]?.sounds.some((sound) => sound.path === path);
     await lookThrough(id);
+    // A look that had begun before may have passed it by.
+    if (!there()) await lookThrough(id);
+    if (details && there()) learn(id, new Map([[path, { ...details, read: true }]]));
+    return path;
 }

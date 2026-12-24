@@ -186,6 +186,7 @@ pub fn run() {
             agent_program::agent_extension_open,
             awake::core_playing,
             folders::folder_pick,
+            folders::folder_songs,
             folders::folder_list,
             folders::folder_read,
             folders::folder_add,
