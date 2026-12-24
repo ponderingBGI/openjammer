@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { writeWav } from '../coreSamples';
-import { lengthSaid, playerReads } from '../soundFiles';
+import { playerReads, soundLength } from '../soundFiles';
 
 const bytes = (...parts: Array<string | number[]>) => Uint8Array.from(parts.flatMap((part) => (typeof part === 'string' ? [...part].map((c) => c.charCodeAt(0)) : part)));
 
@@ -23,11 +23,15 @@ describe('what a player reads as it is', () => {
 });
 
 describe('how long a file says it is', () => {
-    it('reads a WAV and a FLAC from their heads', () => {
-        expect(lengthSaid(writeWav([new Float32Array(72_000), new Float32Array(72_000)], 48_000))).toBe(1.5);
+    it('reads a WAV and a FLAC from their heads', async () => {
+        expect(await soundLength(writeWav([new Float32Array(72_000), new Float32Array(72_000)], 48_000))).toBe(1.5);
         // STREAMINFO: 44,100 Hz, two channels, 16 bits, 441,000 frames.
         const flac = bytes('fLaC', [0, 0, 0, 34], Array(10).fill(0), [0x0a, 0xc4, 0x42, 0xf0, 0x00, 0x06, 0xba, 0xa8]);
-        expect(lengthSaid(flac)).toBe(10);
+        expect(await soundLength(flac)).toBe(10);
     });
-    it('says nothing of the others', () => expect(lengthSaid(bytes('ID3'))).toBeNull());
+    it('says nothing of a file that says nothing, where no browser can', async () => {
+        vi.stubGlobal('Audio', undefined);
+        expect(await soundLength(bytes('hello'))).toBeNull();
+        vi.unstubAllGlobals();
+    });
 });

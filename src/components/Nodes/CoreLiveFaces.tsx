@@ -33,8 +33,12 @@ import { capOf, useKeyCaps } from '../../core/keyCaps';
 import { sentShare, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { parseBlobRef } from '../../core/coreLive';
+import { whenKept } from '../../core/keptDrag';
+import { carriesFiles } from '../../utils/droppedFiles';
+import { formatClock } from '../../utils/audioMetadata';
 import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
+import { asSample } from '../../core/playerSongs';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
@@ -367,12 +371,6 @@ function InputPanel({ node }: { node: GraphNode }) {
     </div>;
 }
 
-/** `m:ss`, the one time format on the Recorder card. */
-function formatClock(seconds: number): string {
-    const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-    return `${Math.floor(safe / 60)}:${Math.floor(safe % 60).toString().padStart(2, '0')}`;
-}
-
 /**
  * `audio.recorder`: the old Recorder card. The clock is the take's length as
  * the engine says it; Record and Stop fire `start` and `stop`, which is a
@@ -492,9 +490,10 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
         if (!sound) return;
         event.preventDefault();
         event.stopPropagation();
-        if ('file' in sound) return take(sound.file);
-        // A row of the library: the input names its bytes, which are beside the patch already. One that loads clears what a file that did not load left said.
-        void binding?.setInput(node.id, 'sample', sound.constant, 'Load sample').then((ok) => ok && setLoad(null));
+        if ('file' in sound) return void sound.file().then(take, () => undefined);
+        // A row of the library: its bytes are beside the patch already. One that loads clears what a file that did not load left said.
+        if (binding) whenKept(sound.constant, (kept) => void asSample(binding.session, kept).then((constant) => binding.setInput(node.id, 'sample', constant, 'Load sample'))
+            .then((ok) => ok && setLoad(null), (error: Error) => setLoad({ stage: 'refused', name: '', reason: error.message })));
     };
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
     const problem = load?.stage === 'refused' ? load.reason : null;
@@ -502,7 +501,7 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
         <div
             className={`sampler-slot${over ? ' is-drop-target' : ''}${shown && !missing ? ' has-sample' : ''}`}
             onDragOver={(event) => {
-                if (!event.dataTransfer.types.includes('Files') && !event.dataTransfer.types.includes(BLOB_DRAG_TYPE)) return;
+                if (!carriesFiles(event.dataTransfer) && !event.dataTransfer.types.includes(BLOB_DRAG_TYPE)) return;
                 event.preventDefault();
                 event.stopPropagation();
                 setOver(true);

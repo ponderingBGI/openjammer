@@ -37,7 +37,8 @@ const coloursIn2s = (page: Page, screen: string) =>
 
 test('a Screen shows a colour, a blend of two pictures, and follows one that moves', async ({ page }) => {
     await open(page);
-    const made = await edit(page, [
+    // Out of sight it is not drawn: it stands where the keys were.
+    const made = await page.evaluate((lines) => (window as unknown as { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean }> } } }).__ojCore.session.edit(lines), [
         'node red picture.fill colour=1,0,0 width=64 height=64',
         'node blue picture.fill colour=0,0,1 width=64 height=64',
         'node both picture.blend mix=0',
@@ -45,8 +46,10 @@ test('a Screen shows a colour, a blend of two pictures, and follows one that mov
         'wire red.picture -> both.a',
         'wire blue.picture -> both.b',
         'wire both.picture -> screen.picture',
+        'layout node keys place x=-900 y=0',
+        'layout node screen place x=0 y=0',
     ]);
-    expect(made.ok, made.text).toBe(true);
+    expect(made.ok).toBe(true);
     await expect(page.locator('[data-picture-out="screen"] canvas')).toBeVisible();
     await expect.poll(() => middle(page, 'screen')).toEqual([255, 0, 0, 255]);
 

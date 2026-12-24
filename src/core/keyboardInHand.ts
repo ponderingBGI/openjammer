@@ -2,7 +2,8 @@
  * One keyboard for the whole song: its cable goes to the instrument in hand.
  * An instrument that is added takes it, and so does one that is chosen, by its
  * card, its track or a clip that is gone into, so each part is played alone and kept in a lane of its own.
- * What was played before stays in the song and plays on.
+ * What was played before stays in the song and plays on. A sampler takes it
+ * with its first sound, not before: until then the keys play what goes on its pad.
  *
  * The cable moves by itself only while it is the one the app would have drawn:
  * from the only keyboard there is, to one instrument. One pulled out, a layer,
@@ -29,6 +30,13 @@ import { splitRef, type Kind } from './protocol';
 
 /** Whether notes go in and a sound of its own comes out. A plugin says itself that it is one: some take a sound in too. A track plays an instrument, or sounds, and is none itself. */
 export const isInstrument = (kind: Kind | undefined): boolean => Boolean(kind && kind.id !== TRACK_KIND && kind.in.some(isNotes) && kind.out.some(isSound) && (kind.plugin?.instrument || !kind.in.some(isSound)));
+
+/** A sampler with no sound yet: keys that went to it would be silent, just when a phrase is played for its first pad. */
+export const isEmptySampler = ({ patch }: CoreModel, node: string): boolean => {
+    const one = patch.nodes.get(node);
+    const filled = (port: string) => /^zone\d+$/.test(port);
+    return one?.kind === 'audio.sampler' && ![...one.sets].some(([port, value]) => filled(port) && value) && ![...patch.wires.keys()].some((to) => splitRef(to)[0] === node && filled(splitRef(to)[1]));
+};
 
 /** What a person plays: notes come out, and none go in. A sequencer plays them with the song, by itself. */
 const players = (model: CoreModel): string[] => [...model.patch.nodes.keys()].filter((node) => {
@@ -119,22 +127,25 @@ export function givenToNew(model: CoreModel, lines: readonly string[]): string[]
 export function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
     const id = chosen.track === undefined ? chosen.node : only(playedBy(wiresOut(model.patch), songId(chosen.track)));
     if (id === undefined || !isInstrument(kindOf(model, id))) return undefined;
-    return chosen.track !== undefined || !leavesKeys(model.patch, id, playerOf(model)) ? id : undefined;
+    return chosen.track !== undefined || !(isEmptySampler(model, id) || leavesKeys(model.patch, id, playerOf(model))) ? id : undefined;
 }
 
-/** Give the keyboard to what the person chooses. No edit of theirs: undo passes over it. */
-export function attachKeyboardInHand(session: CoreSession, binding: Pick<CoreGraphBinding, 'applyEdit'>): () => void {
-    const give = (chosen: { node?: string; track?: string }) => {
-        // The part being recorded stays with the instrument it was begun on.
-        if (useArrangementStore.getState().isRecording) return;
-        const linesIn = (model: CoreModel) => {
-            const player = playerOf(model);
-            const instrument = chosenInstrument(model, chosen);
-            const lines = player && instrument ? handLines(model, player, instrument) : [];
-            return lines.length ? lines : null;
-        };
-        if (linesIn(session)) void binding.applyEdit(linesIn, 'Play', { aside: true });
+/** Give the keyboard to an instrument. No edit of the person's: undo passes over it. */
+export function giveKeyboard(session: CoreSession, binding: Pick<CoreGraphBinding, 'applyEdit'>, chosen: { node?: string; track?: string }): void {
+    // The part being recorded stays with the instrument it was begun on.
+    if (useArrangementStore.getState().isRecording) return;
+    const linesIn = (model: CoreModel) => {
+        const player = playerOf(model);
+        const instrument = chosenInstrument(model, chosen);
+        const lines = player && instrument ? handLines(model, player, instrument) : [];
+        return lines.length ? lines : null;
     };
+    if (linesIn(session)) void binding.applyEdit(linesIn, 'Play', { aside: true });
+}
+
+/** Give the keyboard to what the person chooses. */
+export function attachKeyboardInHand(session: CoreSession, binding: Pick<CoreGraphBinding, 'applyEdit'>): () => void {
+    const give = (chosen: { node?: string; track?: string }) => giveKeyboard(session, binding, chosen);
     const offs = [
         useGraphStore.subscribe(({ selectedNodeIds }, before) => {
             if (selectedNodeIds !== before.selectedNodeIds && selectedNodeIds.size === 1) give({ node: [...selectedNodeIds][0]! });

@@ -42,6 +42,7 @@ import { useCoreValue } from '../../core/useCoreValue';
 import { padsOf, zonesOf } from '../../core/coreSampler';
 import { folded } from '../../core/liveFaces';
 import { faceInputs, onGenericFace } from '../../core/faceInputs';
+import { carriesFiles } from '../../utils/droppedFiles';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
@@ -163,10 +164,12 @@ export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), nam
     };
     const drop = (event: DragEvent) => {
         setOver(false);
-        if (WAV_KINDS.has(kind) && !soundLetGo(event.dataTransfer)) return;
+        const sound = WAV_KINDS.has(kind) ? soundLetGo(event.dataTransfer) : null;
+        if (WAV_KINDS.has(kind) && !sound) return;
         event.preventDefault();
         event.stopPropagation();
-        take(event.dataTransfer.files[0]);
+        if (sound && 'file' in sound) void sound.file().then(take, () => undefined);
+        else take(event.dataTransfer.files[0]);
     };
     const busy = load && load.stage !== 'done' && load.stage !== 'refused';
     const shown = sending
@@ -181,7 +184,7 @@ export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), nam
         data-core-blob={port.name}
         data-blob-state={missing ? 'missing' : ref ? 'loaded' : 'empty'}
         onDragOver={(event) => {
-            if (!event.dataTransfer.types.includes('Files')) return;
+            if (!carriesFiles(event.dataTransfer)) return;
             event.preventDefault();
             event.stopPropagation();
             setOver(true);

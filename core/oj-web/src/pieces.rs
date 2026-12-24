@@ -1,5 +1,5 @@
 //! Sound a node hands to the page, a piece at a time, to be kept as a
-//! stored sample: a recorder's take.
+//! stored sample: a recorder's take, or a stretch of what a speaker played.
 //!
 //! It is copied out as it is made, so the audio thread never holds a long
 //! sound, nor makes a file or a hash of one. The page takes the pieces away
@@ -8,6 +8,7 @@
 
 use super::{Stage, BLOCK};
 use oj_core::EVENTS_PER_BLOCK;
+use std::fmt::Arguments;
 use std::io::Write;
 
 /// The most frames of a piece: a sixth of a second at 48 kHz.
@@ -73,8 +74,19 @@ impl Pieces {
 
     /// Hand over the next samples of a sound, for each frame one per
     /// channel: at most [`PIECE`] frames. Where nobody takes them away, as
-    /// in a render, what there is no room for is let go.
-    pub fn hand(&mut self, node: &str, of: Sound, samples: &[f32], then: Then) {
+    /// in a render, what there is no room for is let go. `name` is what its
+    /// file is called, or nothing for one called after its node; `<name>
+    /// <frame> [<bars>]` for a stretch a speaker played, with the frame of
+    /// the engine it ended at, and the bars that were asked for when it was a
+    /// press on the speaker's `keep`.
+    pub fn hand(
+        &mut self,
+        node: &str,
+        of: Sound,
+        samples: &[f32],
+        then: Then,
+        name: Option<Arguments<'_>>,
+    ) {
         let bytes = node.len() + HEAD + size_of_val(samples);
         if self.out.capacity() - self.out.len() < bytes || self.ends.len() == self.ends.capacity() {
             return;
@@ -86,7 +98,11 @@ impl Pieces {
         };
         let (number, channels, rate) = (of.number, of.channels, of.rate);
         // Writing into a `Vec` does not fail.
-        let _ = writeln!(self.out, "{node} {number} {channels} {rate} {then}");
+        let _ = write!(self.out, "{node} {number} {channels} {rate} {then}");
+        let _ = match name {
+            None => writeln!(self.out),
+            Some(name) => writeln!(self.out, " {name}"),
+        };
         for sample in samples {
             self.out.extend_from_slice(&sample.to_le_bytes());
         }
@@ -96,7 +112,8 @@ impl Pieces {
 
 impl Stage {
     /// The next piece of sound a node handed over, or nothing when there is
-    /// none left: a line `<node> <number> <channels> <rate> more|end|gone`,
+    /// none left: a line `<node> <number> <channels> <rate> more|end|gone`
+    /// and what its file is called, when it is not called after its node,
     /// then its samples as `f32`, low byte first, as a WAV file holds them.
     /// The pieces of one number are one sound.
     pub fn made(&mut self) -> &[u8] {

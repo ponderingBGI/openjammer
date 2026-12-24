@@ -62,6 +62,12 @@ export function formatSampleDuration(seconds: number): string {
   return `${Math.round(seconds)}s`;
 }
 
+/** A running time as a clock says it: `6:04`. */
+export function formatClock(seconds: number): string {
+  const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+  return `${Math.floor(safe / 60)}:${Math.floor(safe % 60).toString().padStart(2, '0')}`;
+}
+
 /**
  * The picture of a recorded sound on the core (the song's `peaks`: one byte
  * in two hex digits for each equal part of the sound, its loudest sample)

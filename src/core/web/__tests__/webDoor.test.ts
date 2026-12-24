@@ -56,6 +56,16 @@ describe('WebHub', () => {
         expect(b.heard.slice(1)).toEqual(['op set osc.level 0']);
     });
 
+    it("says how long ago a stretch a speaker played ended, in the engine's own frames", () => {
+        const hub = new WebHub(engine({ time: 'time 144000 144000 48000\nok', made: 'ok' }), 'w', () => SOUND);
+        const a = client(hub);
+        const [hash, sound] = ['a'.repeat(64), { node: 'out', seconds: 4 }];
+        hub.made({ ...sound, hash, past: { name: '2-bars', number: 1, until: 96_000, keep: 2 } });
+        hub.made({ ...sound, hash, past: { name: 'phrase', number: 2, until: 120_000 } });
+        hub.made({ node: 'rec', seconds: 1, hash });
+        expect(a.heard.slice(1)).toEqual([`recorded out blob:${hash}:2-bars.wav 4.000 past=1 ended=1.000 keep=2`, `recorded out blob:${hash}:phrase.wav 4.000 past=2 ended=0.500`, `recorded rec blob:${hash}:rec.wav 1.000`]);
+    });
+
     it('tells a layout op as a layout line, and what a swap dropped as ops of their own', () => {
         const hub = new WebHub(
             engine({ 'layout node osc place x=1 y=2': 'undo del osc\nok', 'kind osc audio.sine': 'undo kind osc audio.saw\nop unset osc.cutoff\nok' }),

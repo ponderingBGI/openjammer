@@ -40,6 +40,7 @@ pub mod make;
 pub mod midi;
 /// Notes played live (`keys.in`, `midi.in`): shared with the core in a page.
 pub use oj_notes as notes;
+pub mod pasts;
 pub mod picture_file;
 pub mod play;
 pub mod plughome;

@@ -111,6 +111,8 @@ export interface MultiplierNodeData extends NodeData {
 export interface SpeakerNodeData extends NodeData {
     volume: number; // 0-1
     isMuted: boolean;
+    /** How many bars a press on its `keep` input keeps, 0 for the last phrase. */
+    bars?: number;
     deviceId: string; // ID of selected output device
 }
 

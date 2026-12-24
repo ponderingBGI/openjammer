@@ -24,7 +24,7 @@ import { addMarker, createClip, loopRangeForEdge } from '../../song/ops';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { useGraphStore } from '../../store/graphStore';
-import { toggleTransport } from '../../core/toggleTransport';
+import { pressSpace } from '../../core/toggleTransport';
 import type { Arrangement } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
 import { firstLane } from '../../song/beginSong';
@@ -179,7 +179,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             // `inherit: true` marks what goes on working inside a clip: history, the
             // transport, the loop and marks, the view and its grid, and the way out. The
             // rest is about whole clips, and never reaches the one whose notes are in hand.
-            { actionId: 'arrangement.transport', inherit: true, guard: (event: KeyboardEvent) => !event.repeat, run: () => { toggleTransport(); return true; } },
+            { actionId: 'arrangement.transport', inherit: true, guard: (event: KeyboardEvent) => !event.repeat, run: () => { pressSpace(); return true; } },
             { actionId: 'arrangement.undo', inherit: true, run: () => { useHistoryStore.getState().undo(); return true; } },
             { actionId: 'arrangement.redo', inherit: true, run: () => { useHistoryStore.getState().redo(); return true; } },
             { actionId: 'arrangement.selectionUndo', inherit: true, run: () => { useEditingContextStore.getState().undoSelection('arrangement'); return true; } },
