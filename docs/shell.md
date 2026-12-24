@@ -322,6 +322,13 @@ the gesture from what is on the screen, so a new thing to pull gets one row ther
 mouse and sees it happen. A slider needs nothing but its true `aria-orientation`. The card in the
 corner has only the few words to it; "Shortcuts" opens the drawn keyboard in the settings.
 
+**Somebody new sees the hand without asking**, once for each of three steps (`firstSteps.ts`): the
+number that switches the keys on, then, after they played something, that a card can be gone into,
+then where more things come from. It comes when they did nothing for 4.5 seconds, does the thing
+twice, and is gone at the first press, key or note. It never comes while the song plays or something
+is open, never for what they did already, and never to anybody whose first canvas is a project of
+their own. No words, and nothing to press away.
+
 The topbar and the pill release focus after a pointer activation and keep it after a keyboard one
 (`chromeFocus.ts`, by `event.detail`), so a click on chrome never keeps the keys from the music.
 

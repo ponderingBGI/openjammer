@@ -8,6 +8,7 @@ import { NodeCanvas } from './components/Canvas/NodeCanvas';
 import { LiveAnnouncer } from './a11y/LiveAnnouncer';
 import { Topbar } from './components/Shell/Topbar';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
+import { FirstTime } from './components/Show/FirstTime';
 import { HelpPanel } from './components/Toolbar/HelpPanel';
 import { useSettingsPanel } from './components/Settings/settingsOpen';
 import { HintLayer } from '@openjammer/oj-ui';
@@ -274,6 +275,7 @@ function App() {
 
 
       {!coversCanvas(surface) && <HelpPanel />}
+      {!coversCanvas(surface) && <FirstTime />}
 
       {/* The engine connection and its refusals, on screen. */}
       {CoreStatusHost && <CoreStatusHost />}

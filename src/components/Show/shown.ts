@@ -46,6 +46,8 @@ export interface Shown {
     brings?: Point;
 }
 
+/** One gesture, from the hand's coming to its going. */
+export const TURN_MS = 2400;
 /** How far a pull goes that has no goal of its own. */
 const PULL = 72;
 
@@ -61,7 +63,7 @@ const sideways = (from: Point, by: number, room: Box): Point => ({ x: from.x + (
 
 const canvas = () => boxOf(document.querySelector('.node-canvas') ?? document.body);
 /** The canvas as far as nothing stands over it. */
-const paper = (): Box => {
+export const paper = (): Box => {
     const room = canvas();
     const dock = document.querySelector('.oj-dock-edge')?.getBoundingClientRect().top ?? Infinity;
     return { ...room, height: Math.min(room.height, dock - room.y) };
@@ -141,7 +143,7 @@ function keys(frame: HTMLElement, key: Element | null): Shown[] {
     const node = frame.dataset.canvasNodeRoot!;
     const number = useCoreKeys.getState().modes.get(node);
     return [
-        ...(number !== undefined && modeNode() !== node ? [{ says: 'shownSwitch' as const, key: { cap: String(number), on: boxOf(frame.querySelector('.core-play') ?? frame) } }] : []),
+        ...(number !== undefined && modeNode() !== node ? [{ says: 'shownSwitch' as const, key: { cap: String(number), on: boxOf(frame.querySelector('[data-core-keys-on]') ?? frame) } }] : []),
         ...(key ? [{ says: 'shownPlay' as const, at: middle(boxOf(key)) }] : []),
     ];
 }

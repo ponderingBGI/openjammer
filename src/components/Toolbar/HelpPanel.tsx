@@ -122,7 +122,7 @@ export function HelpPanel() {
             )}
 
             {/* Last, where the card is anchored: pointing at it changes the card above it, never where it is. */}
-            {inWebCore() && (
+            {inWebCore() && (!pointed || target?.element.closest('.oj-help__page')) && (
                 <div className="oj-help__foot">
                     <Hint {...HINTS.pageCannot}>
                         <span className="oj-help__page" data-testid="help-page-cannot" tabIndex={0}>

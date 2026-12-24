@@ -10,13 +10,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Kbd } from '@openjammer/oj-ui';
 import { pointerNow } from '../../utils/pointer';
-import { shownOn, type Box, type Shown } from './shown';
+import { shownOn, TURN_MS, type Box, type Shown } from './shown';
 import './GhostHand.css';
 
 /** The pointer has come to rest on something. */
 const REST_MS = 260;
-/** One gesture, from the hand's coming to its going. */
-const TURN_MS = 2400;
 
 const place = ({ x, y, width, height }: Box): CSSProperties => ({ left: x, top: y, width, height });
 /** What a thing has from what it stands in, which its twin does not. */
@@ -55,6 +53,7 @@ function into({ card, room }: NonNullable<Shown['opens']>): CSSProperties {
     } as CSSProperties;
 }
 
+/** One gesture, once. */
 function Drawing({ shown }: { shown: Shown }) {
     const { at, to, key, press, opens, turns, brings } = shown;
     const way = shown.way ?? (at && `M ${at.x} ${at.y} L ${to?.x ?? at.x} ${to?.y ?? at.y}`);
@@ -84,6 +83,12 @@ function Drawing({ shown }: { shown: Shown }) {
     );
 }
 
+/** The hand, at its `turn`th gesture. */
+export function Hand({ shown, turn }: { shown: Shown; turn: number }) {
+    return <div className="oj-shown" aria-hidden="true"><Drawing key={turn} shown={shown} /></div>;
+}
+
+/** The hand of explain mode: what can be done with the thing under the pointer. */
 export function GhostHand({ onShow }: { onShow: (shown: Shown | null) => void }) {
     const [now, setNow] = useState<{ shown: Shown; turn: number } | null>(null);
     /** What the pointer is on, and how many times something was shown there. */
@@ -138,5 +143,5 @@ export function GhostHand({ onShow }: { onShow: (shown: Shown | null) => void })
         };
     }, [onShow]);
 
-    return now && <div className="oj-shown" aria-hidden="true"><Drawing key={now.turn} shown={now.shown} /></div>;
+    return now && <Hand {...now} />;
 }

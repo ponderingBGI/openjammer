@@ -11,6 +11,8 @@ import { expect, test as base } from '@playwright/test';
 export const test = base.extend<{ kindsRun: void }>({
     kindsRun: [
         async ({ page }, use) => {
+            // Nobody new: no hand comes by itself while a test waits (`core-first-time.spec.ts` has it come).
+            await page.addInitScript(() => { if (!sessionStorage.getItem('somebody-new')) localStorage.setItem('openjammer:shown-once', 'play inside add'); });
             const said: string[] = [];
             page.on('console', (message) => {
                 const text = message.text();
