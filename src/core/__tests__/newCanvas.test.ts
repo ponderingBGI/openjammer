@@ -1,23 +1,22 @@
 /**
- * File > New Canvas on the core: everything on the canvas goes as one step,
+ * "Empty the canvas" on the core: everything on the canvas goes as one step,
  * nothing is asked first, and one undo brings all of it back. What the timeline
  * plays through stays: the song's tracks and the clock they run on.
  */
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import kinds from '../../../core/__tests__/fixtures/kinds';
-import { FakeEngine } from '../../../core/__tests__/fakeEngine';
-import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../../../core/coreGraph';
-import { trackPatchLines } from '../../../core/coreSong';
-import { CoreSession } from '../../../core/CoreSession';
-import { docFromLines, type CoreDoc } from '../../../core/protocol';
-import { loadLibrary, useDevices } from '../../../midi/deviceStore';
-import type { Arrangement } from '../../../song/types';
-import { useCanvasNavigationStore } from '../../../store/canvasNavigationStore';
-import { useGraphStore } from '../../../store/graphStore';
-import { useHistoryStore } from '../../../store/historyStore';
-import { AppMenuBar } from '../AppMenuBar';
+import kinds from './fixtures/kinds';
+import { FakeEngine } from './fakeEngine';
+import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
+import { trackPatchLines } from '../coreSong';
+import { CoreSession } from '../CoreSession';
+import { docFromLines, type CoreDoc } from '../protocol';
+import { loadLibrary, useDevices } from '../../midi/deviceStore';
+import type { Arrangement } from '../../song/types';
+import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
+import { useGraphStore } from '../../store/graphStore';
+import { useHistoryStore } from '../../store/historyStore';
+import { newCanvas } from '../newCanvas';
 
 const PLAYED = [
     'node keys keys.in',
@@ -49,10 +48,8 @@ async function serve(patch: string[], layout: string[] = [], prepare?: (engine: 
     return engine;
 }
 
-async function newCanvas() {
-    render(<AppMenuBar />);
-    fireEvent.click(screen.getByRole('button', { name: /^File/ }));
-    fireEvent.click(screen.getByText('New Canvas'));
+async function empty() {
+    newCanvas();
     await binding!.idle();
 }
 
@@ -63,7 +60,6 @@ const held = (doc: CoreDoc) => ({
 });
 
 afterEach(() => {
-    cleanup();
     binding?.detach();
     binding = null;
     notices.length = 0;
@@ -72,14 +68,13 @@ afterEach(() => {
     useHistoryStore.getState().clear();
 });
 
-describe('File > New Canvas', () => {
+describe('Empty the canvas', () => {
     it('empties the canvas without asking, and one undo brings back its nodes, wires, values and places', async () => {
         const nativeConfirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
         const engine = await serve(PLAYED, ['node keys place x=10 y=20 key=2', 'node synth place x=300 y=20', 'node out place x=600 y=20']);
         const before = { patch: held(engine.patch), layout: held(engine.layout) };
-        await newCanvas();
+        await empty();
 
-        expect(screen.queryByRole('alertdialog')).toBeNull();
         expect(nativeConfirm).not.toHaveBeenCalled();
         expect(notices).toEqual([]);
         expect(engine.patch.nodes.size).toBe(0);
@@ -105,7 +100,7 @@ describe('File > New Canvas', () => {
         const lines = [...PLAYED, ...played, 'node t3 timeline.track', 'node t3-pan audio.pan', 'node t3-out audio.out', 'wire transport.beat -> t3.clock', 'wire t3.audio -> t3-pan.audio', 'wire t3-pan.audio -> t3-out.audio', 'wire t3.pan -> t3-pan.pan', 'wire t3.gain -> t3-out.volume'];
         const engine = await serve(lines);
         const before = held(engine.patch);
-        await newCanvas();
+        await empty();
 
         expect([...engine.patch.nodes.keys()].sort()).toEqual(['t1', 't2', 't3', 'transport']);
         expect(Object.fromEntries(engine.patch.wires)).toEqual({ 't1.clock': 'transport.beat', 't2.clock': 'transport.beat', 't3.clock': 'transport.beat' });
@@ -119,7 +114,7 @@ describe('File > New Canvas', () => {
 
     it('a transport no track runs on goes too', async () => {
         const engine = await serve(['node clock ctl.transport', 'node loop audio.looper', 'wire clock.beat -> loop.clock']);
-        await newCanvas();
+        await empty();
         expect(engine.patch.nodes.size).toBe(0);
     });
 
@@ -136,7 +131,7 @@ describe('File > New Canvas', () => {
         engine.tellAll('midi here 1 "Minilab3 MIDI"');
         await play();
         expect(kindsNow()).toEqual(['audio.out', 'audio.poly', 'midi.in']);
-        await newCanvas();
+        await empty();
         expect(kindsNow()).toEqual([]);
 
         await play();
@@ -151,7 +146,7 @@ describe('File > New Canvas', () => {
 
     it('on an empty canvas it does nothing, and adds no step to undo', async () => {
         const engine = await serve([]);
-        await newCanvas();
+        await empty();
         expect(engine.heard.filter(({ line }) => /^(layout )?del /.test(line))).toEqual([]);
         expect(notices).toEqual([]);
         expect(useHistoryStore.getState().entries).toEqual([]);
@@ -165,7 +160,7 @@ describe('File > New Canvas', () => {
         useCanvasNavigationStore.setState({ currentViewNodeId: 'box' });
         await binding!.idle();
         expect(useGraphStore.getState().nodes.has('box/gen')).toBe(true);
-        await newCanvas();
+        await empty();
         expect(engine.patch.nodes.size).toBe(0);
         expect(useCanvasNavigationStore.getState().currentViewNodeId).toBeNull();
     });

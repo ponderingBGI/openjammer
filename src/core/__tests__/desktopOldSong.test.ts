@@ -199,7 +199,7 @@ describe('the old desktop song on the core', () => {
         expect(await importOldSongOnDesktop(binding(3), again)).toBe(REPORT);
     });
 
-    it('is offered in the File menu when the engine does not come in time', async () => {
+    it('is offered in the field when the engine does not come in time', async () => {
         localStorage.setItem('openjammer-graph-v2', OLD['openjammer-graph-v2']);
         try {
             await carryOldSongWhenLive();

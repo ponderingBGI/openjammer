@@ -1,5 +1,5 @@
 /**
- * File > New Canvas: everything on the canvas goes, as one step of undo.
+ * "Empty the canvas": everything on the canvas goes, as one step of undo.
  *
  * The song is not the canvas's: the dock goes on showing its tracks, so the
  * nodes they play through stay, and the transport they run on with them. A
@@ -14,7 +14,7 @@ import { welcomeDevices } from './coreDevices';
 import { useCoreRuntime } from './coreRuntime';
 import { splitRef, type CoreDoc } from './protocol';
 
-/** The nodes at the top of the patch that New Canvas takes away. */
+/** The nodes at the top of the patch that it takes away. */
 function cleared(patch: CoreDoc): string[] {
     const kept = new Set<string>();
     for (const [id, node] of patch.nodes) if (node.kind === TRACK_KIND) kept.add(id);

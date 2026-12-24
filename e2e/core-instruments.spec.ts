@@ -78,10 +78,10 @@ test('instruments are tried one after the other by their pictures, each is heard
     await still(page, 'synth');
 
     // They stand on the card, clear of the transport, with no keyboard on.
+    await expect.poll(async () => { const room = (await synth.boundingBox())!; return room.y + room.height - (await page.locator('.oj-transport').boundingBox())!.y; }).toBeLessThan(0);
     const box = (await synth.boundingBox())!;
     const wall = (await synth.locator('.core-voice-picker__things').boundingBox())!;
     expect(wall.x + wall.width).toBeLessThan(box.x + box.width);
-    expect(box.y + box.height).toBeLessThan((await page.locator('.oj-transport').boundingBox())!.y);
     for (const name of ['Marimba', 'Drums', 'Pipe organ']) {
         await quiet();
         await pictures.getByRole('option', { name, exact: true }).click();

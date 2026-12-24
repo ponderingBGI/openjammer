@@ -54,15 +54,12 @@ import { takeRows } from '../../song/takes';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
 import { chooseAll, copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, hearTake, loopFromSelection, makeRoom, moveChosenDown, muteSelection, nameChosenTime, nudgeChosen, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
-import { virtualizationWindow } from './geometry';
+import { FIRST_BARS, virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
 import { hearsOthers, isGroup } from '../../song/groups';
 import { doubleChosen } from './laneTools';
 import { chosenGroup, fold, groupChosen, inSight, tracksOfLanes, ungroupChosen } from './groupLanes';
-
-/** An empty timeline opens on this many bars, the width of the field. */
-const FIRST_BARS = 16;
 
 /** How high the lane of an instrument is that has nothing to play yet. */
 const WAITING_LANE_HEIGHT = 34;

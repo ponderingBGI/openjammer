@@ -1,13 +1,13 @@
 /**
  * The import report and the core's relink sheet load when first needed, not
- * with the page: the menu bar still shows each one when it is asked for.
+ * with the page: each one still shows when it is asked for.
  */
 
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AppMenuBar } from '../AppMenuBar';
-import { useImportReport } from '../../Dialogs/importReportStore';
-import { useCoreRelink } from '../../Dialogs/coreRelinkStore';
+import { ReportHosts } from '../ReportHosts';
+import { useImportReport } from '../importReportStore';
+import { useCoreRelink } from '../coreRelinkStore';
 import type { ImportReport } from '../../../core/importOld';
 
 
@@ -32,16 +32,16 @@ afterEach(() => {
     });
 });
 
-describe('the dialogs the menu bar loads when first needed', () => {
+describe('the reports that load when first needed', () => {
     it('shows the import report once there is one', async () => {
-        render(<AppMenuBar />);
+        render(<ReportHosts />);
         expect(screen.queryByRole('region', { name: 'Imported two-takes' })).not.toBeInTheDocument();
         act(() => useImportReport.getState().show(report));
         expect(await screen.findByRole('region', { name: 'Imported two-takes' })).toBeInTheDocument();
     });
 
     it('shows the relink sheet when it is opened', async () => {
-        render(<AppMenuBar />);
+        render(<ReportHosts />);
         act(() => useCoreRelink.getState().show());
         expect(await screen.findByRole('region', { name: 'Missing samples' })).toBeInTheDocument();
     });

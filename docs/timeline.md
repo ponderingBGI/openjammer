@@ -252,7 +252,7 @@ line says.
 
 ### An old project's song (on the core)
 
-File, Import Workflow brings an old project's song into the song beside the patch
+"Bring in an old project" in the field brings an old project's song into the song beside the patch
 (`src/core/importOldSong.ts`), in the same step of undo as its nodes. Each track becomes a
 `timeline.track` node with its name, colour, order, mute, solo, gain and pan; its instrument
 takes the track's notes, and its sound goes through a strip of its own (`audio.pan` into
@@ -1158,7 +1158,7 @@ batch of the same operations the interface uses: track and clip edits, grid and 
 editing, notes, mixer and automation, loop and punch, and recording controls.
 `addMarker { atTick, name? }` is the marker operation shared with Ctrl+M and ruler
 double-click. One bad operation lands none of the batch, and a batch is one Ctrl+Z step.
-`export_song` renders the song as File, Export does.
+`export_song` renders the song as Export does.
 
 ## Honest gaps
 

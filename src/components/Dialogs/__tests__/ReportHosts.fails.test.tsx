@@ -1,5 +1,5 @@
 /**
- * A dialog the menu bar loads when first needed whose load fails stays inside
+ * A report that loads when first needed and whose load fails stays inside
  * the dialog: the studio around it stays up (the root error boundary never
  * sees it), the sheet closes like any dialog, and Retry imports again.
  */
@@ -7,17 +7,17 @@
 import { Component, type ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppMenuBar } from '../AppMenuBar';
-import { useImportReport } from '../../Dialogs/importReportStore';
-import { useCoreRelink } from '../../Dialogs/coreRelinkStore';
+import { ReportHosts } from '../ReportHosts';
+import { useImportReport } from '../importReportStore';
+import { useCoreRelink } from '../coreRelinkStore';
 import type { ImportReport } from '../../../core/importOld';
 
 const chunk = vi.hoisted(() => ({ fail: 0, loads: { report: 0, relink: 0 } }));
 
 
 // A dialog chunk that fails `chunk.fail` times before it loads (a dropped network on a stage).
-vi.mock('../../Dialogs/ImportReportDialog', async (original) => {
-    const real = await original<typeof import('../../Dialogs/ImportReportDialog')>();
+vi.mock('../ImportReportDialog', async (original) => {
+    const real = await original<typeof import('../ImportReportDialog')>();
     return {
         get ImportReportDialog() {
             chunk.loads.report += 1;
@@ -29,8 +29,8 @@ vi.mock('../../Dialogs/ImportReportDialog', async (original) => {
         },
     };
 });
-vi.mock('../../Dialogs/CoreRelinkDialog', async (original) => {
-    const real = await original<typeof import('../../Dialogs/CoreRelinkDialog')>();
+vi.mock('../CoreRelinkDialog', async (original) => {
+    const real = await original<typeof import('../CoreRelinkDialog')>();
     return {
         get CoreRelinkDialog() {
             chunk.loads.relink += 1;
@@ -79,7 +79,7 @@ afterEach(() => {
 function studio() {
     render(
         <Root>
-            <AppMenuBar />
+            <ReportHosts />
             <p>studio</p>
         </Root>,
     );

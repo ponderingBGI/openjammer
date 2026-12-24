@@ -1,9 +1,11 @@
 /**
  * The page's line to the desktop app in core mode (`?core=1&desktop=1`): the
  * app's `invoke` and `listen` from `window.__TAURI__`, and the project choices
- * the File menu offers there. A leaf with no imports, so the always-loaded menu
- * can use it without pulling in the core's chunk.
+ * the page offers there. A leaf with no imports but a type, so what is always
+ * loaded can use it without pulling in the core's chunk.
  */
+
+import type { KeptFiles } from './sheetLook';
 
 /** What a command is given: its arguments by name, or bytes as they are. */
 export type DesktopArgs = Record<string, unknown> | Uint8Array;
@@ -32,24 +34,18 @@ export function tauriBridge(): DesktopBridge | null {
 }
 
 /**
- * Which project the app serves next. `open` lets the person choose a folder
- * in the system's chooser (the page never names a path); `default` is
- * `<Documents>/OpenJammer/Untitled`.
- */
-export type DesktopProjectChoice = 'open' | 'default';
-
-/**
- * Ask the app to serve another project. Resolves to the patch it serves now,
+ * Ask the app to serve another project: the person chooses its folder in the
+ * system's chooser (the page never names a path). Resolves to the patch it serves now,
  * or null when the person cancelled; rejects with the app's reason (a folder
  * without a patch, one with several). The page reloads once the app says the
  * engine serves the new patch.
  */
-export function askDesktopProject(choice: DesktopProjectChoice, bridge: DesktopBridge | null = tauriBridge()): Promise<string | null> {
+export function askDesktopProject(bridge: DesktopBridge | null = tauriBridge()): Promise<string | null> {
     if (!bridge) return Promise.reject(new Error('projects are opened this way in the desktop app only'));
-    return bridge.invoke<string | null>('core_project', { choice });
+    return bridge.invoke<string | null>('core_project');
 }
 
-/** A project the app served before, as File ▸ Recent Projects lists it. */
+/** A project the app served before, one of the sheets among the songs. */
 export interface DesktopRecentProject {
     /** The patch's name, without `.oj`. */
     name: string;
@@ -85,6 +81,18 @@ export const DESKTOP_STARTERS: readonly string[] = ['beat', 'loop-station', 'lof
 export function newDesktopStarter(starter: string, bridge: DesktopBridge | null = tauriBridge()): Promise<string> {
     if (!bridge) return Promise.reject(new Error('projects are made this way in the desktop app only'));
     return bridge.invoke<string>('core_new_starter', { starter });
+}
+
+/** The files of a project the app's list names, as they are kept, to draw it without serving it. */
+export function lookAtDesktopProject(patch: string, bridge: DesktopBridge | null = tauriBridge()): Promise<KeptFiles> {
+    if (!bridge) return Promise.reject(new Error('the desktop app reads its projects'));
+    return bridge.invoke<KeptFiles>('core_look', { patch });
+}
+
+/** The files a starter set makes a project of. */
+export function lookAtDesktopStarter(starter: string, bridge: DesktopBridge | null = tauriBridge()): Promise<KeptFiles> {
+    if (!bridge) return Promise.reject(new Error('the desktop app reads its starter sets'));
+    return bridge.invoke<KeptFiles>('core_look_at_starter', { starter });
 }
 
 /**
