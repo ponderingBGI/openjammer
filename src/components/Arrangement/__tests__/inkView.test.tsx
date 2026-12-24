@@ -6,6 +6,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CORE_KIND_KEY } from '../../../core/nodeKeys';
+import { emptySong } from '../../../song/emptySong';
 import { songId } from '../../../core/coreSongNotes';
 import { attachCoreInk } from '../../../core/coreInk';
 import type { CoreSession } from '../../../core/CoreSession';
@@ -31,7 +32,7 @@ const wire = (from: string, to: string): [string, Connection] => [`${to}.notes`,
 const said = new Map<string, (...words: string[]) => void>();
 /** A session that only says what is played. */
 const session = {
-    patch: docFromLines(['node keys keys.in', 'node pads keys.in', 'node synth audio.poly', 'node drums audio.poly']),
+    patch: docFromLines(['node keys keys.in', 'node pads keys.in', 'node synth audio.poly', 'node drums audio.poly', 'wire keys.notes -> synth.notes', 'wire pads.notes -> drums.notes']),
     on: (event: string, hear: (...words: string[]) => void) => { said.set(event, hear); return () => said.delete(event); },
 } as unknown as CoreSession;
 let detach = () => {};
@@ -121,6 +122,7 @@ describe('what is played', () => {
     it('is not kept twice while an armed track records it, and another keyboard still is', () => {
         const [id, played] = wire('keys', 'synth');
         useGraphStore.setState((state) => ({ connections: new Map(state.connections).set(id, { ...played, track: songId('track-1') }) }));
+        useArrangementStore.getState().setArrangement(emptySong('Synth', 'synth'));
         useArrangementStore.setState({ isRecording: true, armedTrackIds: ['track-1'] });
         play('keys', 60);
         expect(useInk.getState().phrases).toHaveLength(0);

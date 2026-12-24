@@ -42,6 +42,7 @@ import { openAsk } from "./openAsk";
 import { useArrangementStore } from "../../store/arrangementStore";
 import { playedOn, useInk } from "../../song/ink";
 import { laneCommands, sectionCommands, songCommands, trackCommands } from "./songCommands";
+import { keysCommands } from './keysCommands';
 
 /** A page of the settings, by its name. */
 const settings = (title: string, page: SettingsPart, keywords: string[], aka: string[] = []): Action => ({
@@ -251,6 +252,9 @@ export function buildAppCommands(): Array<Command | Action> {
       title: "New Project",
       group: "App",
       keywords: ["new", "project", "song", "new song", "create", "file"],
+      // The one before is kept.
+      aka: ["clear everything", "delete everything", "remove everything", "clear the canvas", "clear canvas", "empty canvas", "start fresh", "new song"],
+      targets: ["global"],
       // A direct call, not an event: `openjammer:new-project` had no listener
       // anywhere in the app, so this entry did nothing at all (UX-INV Q4).
       run: () => void requestNewProject(),
@@ -315,6 +319,7 @@ export function useCommandSources(): void {
     return registerAll([
       ...buildAppCommands(),
       ...songCommands(),
+      ...keysCommands(),
     ]);
   }, []);
   const others = useOtherProjects();

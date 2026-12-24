@@ -118,7 +118,7 @@ describe('Empty the canvas', () => {
         expect(engine.patch.nodes.size).toBe(0);
     });
 
-    it('a keyboard still plugged in comes back at its next key, with a synth and a speaker, but not after an undo of that', async () => {
+    it('a keyboard still plugged in comes back at its next key, with a synth and a speaker, and so it does after an undo of that', async () => {
         const engine = await serve(PLAYED);
         const kindsNow = () => [...engine.patch.nodes.values()].map(({ kind }) => kind).sort();
         const play = async () => {
@@ -140,8 +140,9 @@ describe('Empty the canvas', () => {
 
         useHistoryStore.getState().undo();
         await binding!.idle();
-        await play();
         expect(kindsNow()).toEqual([]);
+        await play();
+        expect(kindsNow()).toEqual(['audio.out', 'instrument.synth', 'midi.in']);
     });
 
     it('on an empty canvas it does nothing, and adds no step to undo', async () => {
