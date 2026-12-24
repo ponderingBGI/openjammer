@@ -38,4 +38,5 @@
 .side-split__names .oj-input:first-child { font-weight: 500; }
 .side-split__names .oj-input:last-child { color: var(--text-secondary); }
 .side-split__names .oj-input:focus { border-color: var(--accent-primary); background: var(--bg-node); }
+.side-split__song .oj-icon-btn[aria-pressed='true'] { color: var(--accent-primary); }
 .side-split__foot { display: flex; flex: none; justify-content: flex-end; padding: var(--space-sm) var(--space-md) var(--space-md); }

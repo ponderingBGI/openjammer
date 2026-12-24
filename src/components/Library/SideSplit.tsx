@@ -9,7 +9,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Button, Chip, Hint, IconBin, IconButton, IconSpeaker, Input, List, ListRow, PanelHeader, Spinner } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
-import { heardOf, hearFile, hearFrom, useHearing } from '../../core/audition';
+import { heardOf, hearFile, hearFrom, stopHearing, useHearing } from '../../core/audition';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { HINTS } from '../../hints';
 import { everyFrame } from '../../motion/spring';
@@ -29,6 +29,7 @@ const wordsOf = (error: unknown) => (error instanceof Error ? error.message : St
 export function SideSplit() {
     const { side, songs, to, why, sides, is, album, keeping, close } = useSide();
     const parts = useMemo(() => partsOf({ side, songs, to }), [side, songs, to]);
+    const heard = useHeardSong(parts, side?.sound.seconds ?? 0);
     // What had the keys may have gone with its song: they stay here, or the next Ctrl+Z is the canvas's.
     const panel = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => { if (document.activeElement === document.body) panel.current?.focus({ preventScroll: true }); }, [songs.length]);
@@ -72,7 +73,7 @@ export function SideSplit() {
                     key={n}
                     className="side-split__song"
                     actions={<>
-                        <IconButton label={`Hear song ${n + 1}`} icon={<IconSpeaker size={15} />} onClick={() => hear(from)} />
+                        <IconButton label={`Hear song ${n + 1}`} hint={n === heard ? HINTS.sideStop : undefined} aria-pressed={n === heard} icon={<IconSpeaker size={15} />} onClick={() => (n === heard ? stopHearing() : hear(from))} />
                         {songs.length > 1 && <IconButton label={`Take song ${n + 1} off`} hint={HINTS.sideJoin} icon={<IconBin size={15} />} onClick={() => joinSong(n)} />}
                     </>}
                 >
@@ -212,6 +213,25 @@ function SideWave({ onHear }: { onHear: (from: number) => void }) {
             {...drag(n)}
         ><span>{n + 1}</span></div>)}
     </div></Hint>;
+}
+
+/** Which song is heard now, by its number, or -1. */
+function useHeardSong(parts: ReadonlyArray<{ from: number; to: number }>, long: number): number {
+    const on = useHearing(({ id }) => id === HEARD);
+    const [song, setSong] = useState(-1);
+    useEffect(() => {
+        if (!on) return;
+        const stop = everyFrame(() => {
+            const at = heardOf() * long;
+            setSong(parts.findIndex(({ from, to }) => at >= from - 0.05 && at < to));
+            return false;
+        });
+        return () => {
+            stop();
+            setSong(-1);
+        };
+    }, [on, parts, long]);
+    return song;
 }
 
 /** Where it is heard, moved past React on every frame. */

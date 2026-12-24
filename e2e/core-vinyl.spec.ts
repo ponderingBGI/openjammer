@@ -69,6 +69,12 @@ test('the side of a record becomes songs with their names, cut in its pauses', a
     // A song is heard, and called something else by hand.
     await panel.getByRole('button', { name: 'Hear song 2' }).click();
     await expect.poll(() => heard(page)).toBeGreaterThan(0.02);
+    // The same button stops it.
+    const hear = panel.getByRole('button', { name: 'Hear song 2' });
+    await expect(hear).toHaveAttribute('aria-pressed', 'true');
+    await hear.click();
+    await expect(hear).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => heard(page)).toBeLessThan(0.001);
     await panel.getByLabel('Title of song 3').fill('Salz II');
     // One line away and there again, and nothing else: the canvas keeps its cards.
     const cards = await page.locator('[data-core-key]').count();

@@ -391,8 +391,9 @@ WAVs chosen on the shelf, in the order they stand there. A side that filled seve
 - **Artist and album name them** (`sleeves.ts`, [MusicBrainz](https://musicbrainz.org), no account). How long the songs of
   each side are says which side this is, and finds the songs that run into each other.
 - **By hand**: a line is dragged to where a song begins and heard from there, a double press on the wave makes one,
-  `Delete` takes one away. `Ctrl+Z` in the panel is the step before of the side, not of the canvas. Closed and opened
-  again, a side is as it was left, until the app is closed.
+  `Delete` takes one away. The speaker beside a song plays it, and pressed again it is quiet. `Ctrl+Z` in the panel is
+  the step before of the side, not of the canvas. Closed and opened again, a side is as it was left, until the app is
+  closed.
 - **Kept, each song is a file in the folder `Songs`** with its title, artist, album and number: 24 bits, as loud as it was
   recorded, without the groove after it. The take stays.
 

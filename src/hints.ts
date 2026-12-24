@@ -212,6 +212,7 @@ export const HINTS = {
     sideSplit: { hint: 'Split into songs', explain: 'A whole side of a record becomes songs of your own, each with its name.' },
     sideSleeve: { hint: 'Name the songs', explain: 'What you type is looked up at MusicBrainz, which knows the songs of a record and how long they are.' },
     sideWave: { hint: 'Hear it from here', explain: 'Drag a line to where a song begins. A double press puts a new one there, Delete takes one away.' },
+    sideStop: { hint: 'Hear no more of it' },
     sideJoin: { hint: 'No song begins here', explain: 'It goes on with the song before it. The first one is left out.' },
     sideKeep: { hint: 'Into your folder Songs', explain: 'Each song becomes a file of its own, as it was recorded. The take stays as it is.' },
     soundMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
