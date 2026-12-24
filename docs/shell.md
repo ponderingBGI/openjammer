@@ -205,8 +205,9 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
-  "solo bass", "marker", "bar 9", "next bar", "zoom in", "import", "full screen", "dark". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
-  "mute", "fade in" and "fade out", a chosen card to "rename". "Swing" makes every second eighth of the
+  "solo bass", "marker", "bar 9", "next bar", "go to the end", "zoom in", "import", "full screen", "dark". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "mute", "fade in" and "fade out", a chosen card to "rename". With nothing chosen "repeat" puts the whole song once more
+  behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
 - A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic". Of two
@@ -424,6 +425,12 @@ because it would howl. A looper added behind such a microphone does go to the sp
 what it recorded (`dry=0`): the voice as it is sung stays out. An input
 that was given another name, a guitar, is heard as it is played. Record on a looper or a recorder opens
 the microphone it takes in, unless that would come out of the speaker (`src/core/coreInput.ts`).
+
+**Hearing yourself** is asked for: by "hear myself" in the field, or by the button on the opened card of
+a microphone nobody hears. It leads the end of its chain to the speaker, and opens what held it back, a
+mute or a looper that gives only its loop (`src/core/hearYourself.ts`). "Guitar input" adds the same
+input as a card called Guitar. It is heard at once, except where the input may take in the room: a
+built-in microphone, or one the computer only calls its default.
 
 **A cable goes around the cards before it.** It runs through the gap between two of them, or past the
 outermost, and several in one gap lie side by side (`cableWays.ts`). So each is seen from socket to
