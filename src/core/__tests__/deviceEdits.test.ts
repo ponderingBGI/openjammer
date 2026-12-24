@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import type { Control } from '../../midi/devices';
 import { arriveLines, controlWire, joinLines, takeDials, type Known } from '../deviceEdits';
 import { patchAfter, wiresInto } from '../joins';

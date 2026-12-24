@@ -1,0 +1,78 @@
+{
+  "id": "lora.read",
+  "dir": "core/kinds/lora.read",
+  "in": [
+    {
+      "name": "file",
+      "flow": "value",
+      "type": "bytes",
+      "default": null
+    }
+  ],
+  "out": [
+    {
+      "name": "lora",
+      "flow": "value",
+      "type": "model.lora",
+      "default": null,
+      "fail": "hold"
+    },
+    {
+      "name": "base",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    },
+    {
+      "name": "trigger",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    },
+    {
+      "name": "rank",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "licence",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    },
+    {
+      "name": "said",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    },
+    {
+      "name": "busy",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "zero"
+    },
+    {
+      "name": "progress",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "zero"
+    }
+  ],
+  "clock": "job",
+  "memory": 2048,
+  "shipped": true,
+  "addon": "training"
+}

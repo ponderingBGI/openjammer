@@ -8,7 +8,7 @@ import { noteLabel } from '../../components/controls/noteNames';
 import { instrumentRows, turned } from '../coreInstruments';
 import type { Kind } from '../protocol';
 import { DRUM_KIT, DRUM_KITS, GM_PROGRAMS, playsOld, playsProgram, reaching, RECORDED, recordedOf, wordsOf, written } from '../recorded';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const CORE = join(import.meta.dirname, '../../../core');
 const kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));

@@ -1,7 +1,7 @@
 /** What an agent reads of the whole mix at one look. */
 
 import { describe, expect, it } from 'vitest';
-import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../core/__tests__/fixtures/kinds';
 import type { CoreGraphBinding } from '../../../core/coreGraph';
 import { docFromLines, type Kind } from '../../../core/protocol';
 import { lookAtMix } from '../mix';

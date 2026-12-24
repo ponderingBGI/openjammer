@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import kindsJson from './fixtures/kinds.json';
+import kindsJson from './fixtures/kinds';
 import { TAKE_ASSET, TAKE_FRAMES } from './fixtures/old/songFixture';
 import { importOldProject, type ImportOptions } from '../importOld';
 import { writeWav } from '../coreSamples';

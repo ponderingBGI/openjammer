@@ -1,7 +1,7 @@
 /** The patch as an agent reads it, and what its lines ask the engine for. */
 
 import { describe, expect, it } from 'vitest';
-import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../core/__tests__/fixtures/kinds';
 import workflows from '../../../core/__tests__/fixtures/comfyKinds.json';
 import { docFromLines, type CoreDoc, type Kind } from '../../../core/protocol';
 import type { CoreModel } from '../../../core/projection';

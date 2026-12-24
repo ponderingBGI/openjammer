@@ -5,7 +5,7 @@ import { throughTrack } from '../backstage';
 import { jointsOf, leftToDo, patchAfter, tidyLines, withJoints } from '../joins';
 import { againLines, connectLines, deleteLines, emptyOverlay, projectGraph, takeCopy, type CoreModel } from '../projection';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const model = (patch: CoreDoc): CoreModel => ({ kinds: KINDS, patch, layout: docFromLines([]) });

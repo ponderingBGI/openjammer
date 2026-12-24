@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fromCards } from '..';
 import { FACES } from '../../../components/Nodes/faces';
-import kinds from '../../__tests__/fixtures/kinds.json';
+import kinds from '../../__tests__/fixtures/kinds';
 import { KIND_NAMES } from '../../projection';
 
 const names = (folder: string, end: string) => readdirSync(folder).filter((file) => /\..+\./.test(file) && file.endsWith(end)).map((file) => file.slice(0, -end.length)).sort();

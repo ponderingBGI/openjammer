@@ -1,0 +1,35 @@
+{
+  "id": "audio.width",
+  "dir": "core/kinds/audio.width",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ]
+    },
+    {
+      "name": "width",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ],
+      "fail": "bypass"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

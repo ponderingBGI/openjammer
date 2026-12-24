@@ -1,0 +1,186 @@
+{
+  "id": "audio.organ",
+  "dir": "core/kinds/audio.organ",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note"
+    },
+    {
+      "name": "pedal",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "bend",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -1,
+      "max": 1
+    },
+    {
+      "name": "transpose",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -48,
+      "max": 48,
+      "unit": "semitones"
+    },
+    {
+      "name": "tone",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -1,
+      "max": 1
+    },
+    {
+      "name": "d16",
+      "flow": "value",
+      "type": "number",
+      "default": 8,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "name": "d513",
+      "flow": "value",
+      "type": "number",
+      "default": 8,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "name": "d8",
+      "flow": "value",
+      "type": "number",
+      "default": 8,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "name": "d4",
+      "flow": "value",
+      "type": "number",
+      "default": 3,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "name": "d223",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "name": "d2",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "name": "d135",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "name": "d113",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "name": "d1",
+      "flow": "value",
+      "type": "number",
+      "default": 2,
+      "min": 0,
+      "max": 8
+    },
+    {
+      "name": "click",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "percussion",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 2
+    },
+    {
+      "name": "vibrato",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "drive",
+      "flow": "value",
+      "type": "number",
+      "default": 0.3,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "rotor",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "rotary",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 4,
+      "unit": "x"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "instruments"
+}

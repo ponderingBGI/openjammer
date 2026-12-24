@@ -1,7 +1,7 @@
 /** An edit taken apart into the levels it is about: the patch and what is inside its groups. */
 
 import { describe, expect, it } from 'vitest';
-import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../core/__tests__/fixtures/kinds';
 import { patchAfter, wiresInto } from '../../../core/joins';
 import type { CoreModel } from '../../../core/projection';
 import { docFromLines, type Kind } from '../../../core/protocol';

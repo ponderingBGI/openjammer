@@ -1,0 +1,93 @@
+{
+  "id": "audio.eq",
+  "dir": "core/kinds/audio.eq",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "low",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -18,
+      "max": 18,
+      "unit": "dB"
+    },
+    {
+      "name": "low_freq",
+      "flow": "value",
+      "type": "number",
+      "default": 120,
+      "min": 20,
+      "max": 1000,
+      "unit": "Hz"
+    },
+    {
+      "name": "mid",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -18,
+      "max": 18,
+      "unit": "dB"
+    },
+    {
+      "name": "mid_freq",
+      "flow": "value",
+      "type": "number",
+      "default": 1000,
+      "min": 50,
+      "max": 15000,
+      "unit": "Hz"
+    },
+    {
+      "name": "mid_q",
+      "flow": "value",
+      "type": "number",
+      "default": 0.8,
+      "min": 0.2,
+      "max": 12,
+      "unit": "Q"
+    },
+    {
+      "name": "high",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -18,
+      "max": 18,
+      "unit": "dB"
+    },
+    {
+      "name": "high_freq",
+      "flow": "value",
+      "type": "number",
+      "default": 6000,
+      "min": 1000,
+      "max": 16000,
+      "unit": "Hz"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "bypass"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DRAWBARS } from '../../../../core/liveFaces';
 import type { Kind } from '../../../../core/protocol';
-import shipped from '../../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../../core/__tests__/fixtures/kinds';
 import { ALL_OUT, BARS, BARS_WIDTH, barAt, DRUM, HEIGHT, HORN, outAt, passed, SPEAKER, turn, WIDTH, xOf, yOf, type Turning } from '../organ';
 
 const KINDS = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));

@@ -1,0 +1,32 @@
+{
+  "id": "audio.mono",
+  "dir": "core/kinds/audio.mono",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "converts": [
+    "audio",
+    "2",
+    "1"
+  ],
+  "shipped": true,
+  "addon": "core"
+}

@@ -9,7 +9,7 @@
  * - {@link showPatch} projects a patch into the store at once, with no engine:
  *   for a card that is only looked at.
  *
- * The kinds are the shipped ones (`fixtures/kinds.json`).
+ * The kinds are the shipped ones (`fixtures/kinds.ts`).
  */
 
 import { act } from '@testing-library/react';
@@ -23,7 +23,7 @@ import { CoreSession } from '../CoreSession';
 import { emptyOverlay } from '../projection';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import { FakeEngine } from './fakeEngine';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = shipped as unknown as Kind[];
 

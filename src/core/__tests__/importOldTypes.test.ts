@@ -13,7 +13,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import kindsJson from './fixtures/kinds.json';
+import kindsJson from './fixtures/kinds';
 import { importOldProject } from '../importOld';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 

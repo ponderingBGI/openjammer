@@ -31,6 +31,8 @@ What the interface knows of a kind beyond its ports is in one file, `src/core/ca
 
 Older kinds are still in the tables that the cards replace (`liveFaces.ts`, `kindWords.ts`, `shownInputs.ts`, `shownOutputs.ts`, `KIND_NAMES` in `projection.ts`, `REMARKS` in `src/ai/ask/patchText.ts`). Put nothing new there, and move a kind over when you change it.
 
+Then run `bun run kinds`: it writes the kind's ports, as the engine says them, into a file of its own for the interface's tests.
+
 | You need | Where |
 |---|---|
 | a panel above the dials (a keyboard, a list of takes) | `panel` in its card, drawn in `faces/<kind>.tsx` |
