@@ -740,18 +740,43 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip__level { --hand: 50%; position: absolute; z-index: 3; right: 10px; left: 10px; height: 9px; transform: translateY(-50%); cursor: ns-resize; }
 .arrangement-clip__level::before { position: absolute; top: 4px; right: -10px; left: -10px; height: 1px; background: var(--text-primary); opacity: .3; transition: opacity var(--motion-fast); content: ''; }
 .arrangement-clip__level::after { position: absolute; top: 2px; left: clamp(9px, var(--hand), 100% - 9px); width: 18px; height: 5px; border-radius: 3px; background: var(--timeline-selection); opacity: 0; transform: translateX(-50%) scaleX(.5); transition: opacity var(--motion-fast), transform var(--motion-spring); content: ''; }
-.arrangement-clip:hover > .arrangement-clip__level::before { opacity: .55; }
+:is(.arrangement-clip, .arrangement-master__lane):hover > .arrangement-clip__level::before { opacity: .55; }
 .arrangement-clip__level:hover::before,
-.arrangement-clip.is-levelling > .arrangement-clip__level::before { background: var(--timeline-selection); opacity: 1; }
-.arrangement-clip:hover > .arrangement-clip__level::after,
-.arrangement-clip.is-levelling > .arrangement-clip__level::after { opacity: 1; transform: translateX(-50%); }
+.arrangement-clip.is-levelling > .arrangement-clip__level::before,
+.arrangement-master.is-levelling .arrangement-clip__level::before { background: var(--timeline-selection); opacity: 1; }
+:is(.arrangement-clip, .arrangement-master__lane):hover > .arrangement-clip__level::after,
+.arrangement-clip__level:focus-visible::after,
+.arrangement-clip.is-levelling > .arrangement-clip__level::after,
+.arrangement-master.is-levelling .arrangement-clip__level::after { opacity: 1; transform: translateX(-50%); }
 .arrangement-clip__level > b { position: absolute; bottom: 8px; left: clamp(28px, var(--hand), max(28px, 100% - 28px)); padding: 0 6px; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--timeline-selection) 16%, var(--bg-tertiary)); color: var(--text-primary); font: 500 var(--text-xs)/16px var(--font-mono); white-space: nowrap; opacity: 0; transform: translateX(-50%); transition: opacity var(--motion-fast); pointer-events: none; }
-.arrangement-clip__level:hover > b,
-.arrangement-clip.is-levelling > .arrangement-clip__level > b { opacity: 1; }
+.arrangement-clip__level:is(:hover, :focus-visible) > b,
+.arrangement-clip.is-levelling > .arrangement-clip__level > b,
+.arrangement-master.is-levelling .arrangement-clip__level > b { opacity: 1; }
 .arrangement-clip.is-locked > .arrangement-clip__level { pointer-events: none; }
 .arrangement-clip.is-dragging > .arrangement-clip__level,
 .arrangement-surface:is([data-tool="erase"], [data-tool="knife"]) .arrangement-clip__level { visibility: hidden; }
 @media (pointer: coarse) { .arrangement-clip__level { height: 21px; } .arrangement-clip__level::before { top: 10px; } .arrangement-clip__level::after { top: 8px; } }
+
+/*
+ * The master: the whole song under its tracks, always in sight. It is no track
+ * and has no colour of its own: how loud the song is, in ink, and what its
+ * ceiling holds down, hanging from the top. The line across is a clip's.
+ */
+.arrangement-master { position: relative; z-index: 11; flex: none; display: flex; height: 56px; border-top: 1px solid var(--border-strong); background: var(--timeline-chrome-bg); }
+/* The whole song lies at the foot of the tracks, and the master under both. */
+.arrangement-master ~ .song-strip { bottom: 56px; }
+.arrangement-master__head { flex: none; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 0 8px 0 18px; border: 0; border-right: 1px solid var(--border-subtle); background: transparent; color: var(--text-primary); font: 600 var(--text-md)/20px var(--font-sans); text-align: left; }
+.arrangement-master__head > output { color: var(--text-secondary); font: 500 var(--text-xs)/16px var(--font-mono); font-variant-numeric: tabular-nums; }
+.arrangement-master__head:hover,
+.arrangement-master.is-chosen > .arrangement-master__head { background: var(--bg-tertiary); }
+.arrangement-master__head:focus-visible { outline: none; box-shadow: inset var(--focus-ring); }
+.arrangement-master__lane { position: relative; overflow: hidden; background: var(--timeline-lane-bg); }
+.arrangement-master__lane > canvas { --loud: color-mix(in oklab, var(--text-primary) 26%, transparent); --held: color-mix(in oklab, var(--timeline-selection) 70%, transparent); display: block; width: 100%; height: 100%; }
+.arrangement-master__lane > .arrangement-playhead { top: 0; left: 0; height: 100%; }
+.arrangement-master__lane > .arrangement-clip__level { right: 0; left: 0; outline: none; touch-action: none; }
+.arrangement-master__lane > .arrangement-clip__level::before { right: 0; left: 0; }
+.arrangement-master__lane > .arrangement-clip__level > b { bottom: 50%; transform: translate(-50%, 50%); margin-left: 44px; }
+.arrangement-master__lane > .arrangement-clip__level[aria-disabled] { cursor: default; }
 
 /*
  * A clip of sound's fades (on the core). The overlay lies over the

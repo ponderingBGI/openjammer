@@ -136,7 +136,8 @@ export async function lookAtNode(binding: CoreGraphBinding, nodeId: string): Pro
     for (const port of group?.out ?? []) for (const lead of port.inside ?? []) if (splitRef(lead)[0] === local) wiredOut.push(`${splitRef(lead)[1]} -> ${prefix}${PANEL_OUT}.${port.name}`);
     const picture = node.kind === SCREEN_KIND ? (sourceOf(binding.model(), binding.session.insides, nodeId, 'picture') ?? '') : kind?.out.find((port) => port.type === 'picture' && port.flow === 'value')?.name;
     const shows = picture === undefined ? null : seen(binding, nodeId, node.kind === SCREEN_KIND ? picture : `${nodeId}.${picture}`);
-    const [heard, plugins] = await Promise.all([shows ?? level(binding, nodeId), kind?.plugin ? binding.session.plugins() : null]);
+    const reads = await readings(binding, nodeId, kind);
+    const [heard, plugins] = await Promise.all([shows ?? level(binding, nodeId, reads), kind?.plugin ? binding.session.plugins() : null]);
     const recentLogs = coreLogs(nodeId);
     const failed = recentLogs.some((l) => /fail|stopped|silenced|crash/i.test(l.message));
     const data = {
@@ -148,6 +149,8 @@ export async function lookAtNode(binding: CoreGraphBinding, nodeId: string): Pro
         outputs: kind?.out.map((port) => port.name) ?? [],
         wiredIn,
         wiredOut,
+        // What its number outputs say now: whether a looper records, the note of a tuner.
+        reads,
         peak: heard.peak,
         ...(node.kind === KEYS_KIND && { computerKeys: lettersPlay(nodeId) }),
         plugin: plugins?.plugins.find((p) => p.node === nodeId) ?? null,
@@ -178,6 +181,8 @@ function reaches(wires: ReadonlyMap<string, string>, from: string, found: (id: s
 const OUT_METERS = ['peak_left', 'peak_right'];
 /** Value outputs that say how loud something is, in the order they are looked for. */
 const LEVEL_OUTPUTS = ['peak', 'level', 'rms', 'value'];
+/** Its `level` is how loud the sound coming in is, and says nothing of the loop. */
+const LOOPER_KIND = 'audio.looper';
 
 /** Read a value output once: what a watch already holds, else a `watch` and an `unwatch`. */
 export async function readValue(binding: CoreGraphBinding, ref: string): Promise<string | null> {
@@ -190,6 +195,23 @@ export async function readValue(binding: CoreGraphBinding, ref: string): Promise
     if (!answer.ok) throw new Error(answer.reasons.join('; ') || `${ref} cannot be watched`);
     const line = answer.lines.find((l) => l.head === 'value' && l.rest.startsWith(`${ref} `));
     return line ? line.rest.slice(ref.length + 1) : null;
+}
+
+/** What each number output of a node says now, without those that say nothing. */
+async function readings(binding: CoreGraphBinding, nodeId: string, kind: Kind | undefined): Promise<Record<string, string>> {
+    const says = (kind?.out ?? []).filter((port) => port.flow === 'value' && port.type === 'number');
+    // One that cannot be read leaves the others to be told.
+    const read = await Promise.all(says.map(async ({ name }) => [name, await readValue(binding, `${nodeId}.${name}`).catch(() => null)] as const));
+    // A sound that has faded out leaves a number with forty zeros.
+    const short = (value: string) => (value.trim() && Number.isFinite(Number(value)) ? String(Number(Number(value).toFixed(4))) : value);
+    return Object.fromEntries(read.flatMap(([name, value]) => (value === null ? [] : [[name, short(value)]])));
+}
+
+/** The numbers a node gives now, in words, and nothing for a node that gives none. */
+export async function saysNow(binding: CoreGraphBinding, nodeId: string): Promise<string> {
+    const { model, local } = levelOf(binding, nodeId);
+    const reads = Object.entries(await readings(binding, nodeId, model.kinds.get(model.patch.nodes.get(local)?.kind ?? '')));
+    return reads.length ? `${nodeId} reads ${reads.map(([name, value]) => `${name} ${value}`).join(', ')}.` : '';
 }
 
 /** Whether a picture can be seen at a node: the one it makes, or the one a screen is wired to. */
@@ -226,7 +248,7 @@ export async function unseen(binding: CoreGraphBinding, among: readonly string[]
  * level output of its own, or by the meters of the `audio.out` its sound
  * reaches (`via`).
  */
-async function level(binding: CoreGraphBinding, nodeId: string): Promise<{ summary: string; peak: number | null }> {
+async function level(binding: CoreGraphBinding, nodeId: string, reads: Readonly<Record<string, string>>): Promise<{ summary: string; peak: number | null }> {
     const { holder, model, local } = levelOf(binding, nodeId);
     const node = model.patch.nodes.get(local);
     const kind = node ? model.kinds.get(node.kind) : undefined;
@@ -237,18 +259,17 @@ async function level(binding: CoreGraphBinding, nodeId: string): Promise<{ summa
     if (node.kind === SINK_KIND) {
         refs = OUT_METERS.map((m) => `${nodeId}.${m}`);
     } else {
-        const own = LEVEL_OUTPUTS.find((name) => kind.out.some((p) => p.name === name && p.flow === 'value' && p.type === 'number'));
+        const own = node.kind === LOOPER_KIND ? undefined : LEVEL_OUTPUTS.find((name) => kind.out.some((p) => p.name === name && p.flow === 'value' && p.type === 'number'));
         const out = own ? undefined : [...model.patch.nodes].find(([id, n]) => n.kind === SINK_KIND && reaches(model.patch.wires, nodeId, (at) => at === id))?.[0];
         if (own) refs = [`${nodeId}.${own}`];
         // What a node inside a group gives is heard where the group is.
-        else if (holder !== null) return level(binding, holder);
+        else if (holder !== null) return level(binding, holder, reads);
         else if (out) {
             via = out;
             refs = OUT_METERS.map((m) => `${out}.${m}`);
         } else if (!sounds) {
             // It listens and says something: a tuner, an analyser.
-            const said = kind.out.filter((p) => p.flow === 'value' && p.type === 'number');
-            const read = await Promise.all(said.map(async (p) => `${p.name} ${(await readValue(binding, `${nodeId}.${p.name}`)) ?? 'nothing yet'}`));
+            const read = Object.entries(reads).map(([name, value]) => `${name} ${value}`);
             return { summary: read.length ? `${nodeId} makes no sound, it reads ${read.join(', ')}.` : `${nodeId} makes no sound, so there is nothing to measure.`, peak: null };
         } else {
             return { summary: `${nodeId} has no level output and reaches no ${SINK_KIND}, so there is nothing to measure: wire its sound to one.`, peak: null };

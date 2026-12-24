@@ -69,27 +69,22 @@ describe('the key', () => {
 });
 
 describe('a chord', () => {
-    it('grows on every chosen note with C, and goes again, each one step', () => {
+    it('goes on every chosen note with C, and round with each press, each one step', () => {
         choose('c', 'g');
         press('c');
         expect([pitchesAt(0), pitchesAt(3840)]).toEqual([[48, 51, 55], [55, 58, 62]]);
         expect(notes().find((note) => note.pitch === 58)).toMatchObject({ durTick: 960, vel: 96 });
         press('c');
+        expect(pitchesAt(0)).toEqual([51, 55, 60]);
+        press('c');
+        expect([pitchesAt(0), chosen().noteIds.length]).toEqual([[55, 60, 63], 6]);
+        press('c');
+        expect(pitchesAt(0)).toEqual([48, 51, 55, 58]);
         press('c');
         expect(pitchesAt(0)).toEqual([48, 51, 55, 58, 62]);
-        expect(undoSteps()).toBe(3);
+        expect(undoSteps()).toBe(5);
         press('c');
-        expect([pitchesAt(0), pitchesAt(3840), chosen().noteIds]).toEqual([[48], [55], ['c', 'g']]);
-    });
-
-    it('turns over with Shift and C, and comes round', () => {
-        choose('c');
-        press('c');
-        press('C', { shiftKey: true });
-        expect(pitchesAt(0)).toEqual([51, 55, 60]);
-        press('C', { shiftKey: true });
-        press('C', { shiftKey: true });
-        expect(pitchesAt(0)).toEqual([48, 51, 55]);
+        expect([pitchesAt(0), pitchesAt(3840), chosen().noteIds.length]).toEqual([[48], [55], 2]);
     });
 });
 

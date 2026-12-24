@@ -491,6 +491,24 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   (`Ctrl+K`, or up in the ring) goes on that track, behind what is on it already. On a group it is for
   all in it.
 
+## The master
+
+A song can have a master (`core/kinds/audio.master`), the last thing all of it goes through. The
+button in the ruler's corner, beside Export, puts it in and takes it out again. It is a card on the
+canvas like any effect, and a lane that stays in sight under the tracks (`MasterLane.tsx`).
+
+- **The lane draws how loud the song is**, all along, as it is played (`songLoudness.ts`), and its
+  head says how loud that is as a whole, in LUFS. It is known where the song was played, and until
+  the page is closed.
+- **One line turns the whole song up or down**, held as the line of a clip is. The picture goes with
+  the hand: what will be louder is worked out from what was heard, and what the ceiling then holds
+  down hangs from the top. So one pulls until it just shows. Played again, it is what was heard.
+- **All that is added goes before it** (`src/core/master.ts`): a new instrument, a new track, a sound
+  that is dropped in. An effect added with the master chosen, or with nothing chosen, is for the
+  whole song and goes before it too. A recorder takes what comes out of it. A cable drawn to the
+  speaker by hand goes past it, as drawn.
+- **A track's level never stands behind it** (`faderLast.ts`), also while the song is one track.
+
 ## The song document and playback
 
 `Arrangement` in `src/song/types.ts` is the persisted source of truth. MIDI and audio
@@ -791,9 +809,9 @@ octave of keys and the scales to set it, which the song keeps (`key` on its `son
 back to what the notes say. Stay in key holds the hand: a note goes up and down by the key's steps,
 all that is chosen with it by as many, and a new one lands on the nearest of them.
 
-**`C` makes a chord on every chosen note**: the key's triad, again for the seventh, the ninth, and
-the one note. `Shift+C` puts its lowest note on top, and once round it is where it was. A chord of
-another build is left alone.
+**`C` makes a chord on every chosen note**: the key's triad, then the same turned over (its lowest
+note goes on top) twice, the seventh, the ninth, and the one note again. A chord of the player's own
+only turns over, and once round it is where it was.
 
 **Several notes are taken as one.** A frame stands round them (`HandFrame.tsx`). The grip at its end
 draws them apart or together in time, on the grid; the leaning one at its lower corner strums the
