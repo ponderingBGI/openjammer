@@ -118,15 +118,29 @@ pub enum Command {
     /// stretch from the first beat to the second: the rounds laid out behind
     /// it are one again. Before that stretch it stays where it is.
     Into(f64, f64),
+    /// A loop from the first beat to the second that was closed after its end
+    /// had passed: go back by as many whole rounds as it takes to be in it, so
+    /// that the beat goes on. That is a jump, as the end of a loop is: another
+    /// part of the song plays on there. With `true` what began in this round
+    /// before the playhead got there is owed, and sounds at once.
+    Round(f64, f64, bool),
 }
 
 impl Command {
     /// Read the words of a request: `play`, `continue`, `pause`, `stop`,
     /// `seek <beats>`, `seek <bar>:<beat>`, `along <beats>`,
-    /// `along into <from> <to>`. `None` when they are none of these; an error
-    /// when a seek names a beat that is not from 0 to [`MAX_BEAT`], or a bar
-    /// or beat below 1, and when there is no stretch from `from` to `to`.
+    /// `along into <from> <to>`, `seek into <from> <to> [late]`. `None` when
+    /// they are none of these; an error when a seek names a beat that is not
+    /// from 0 to [`MAX_BEAT`], or a bar or beat below 1, and when there is no
+    /// stretch from `from` to `to`.
     pub fn parse(words: &[&str]) -> Option<Result<Command, String>> {
+        let stretch = |from: &str, to: &str| {
+            let (from, to) = (from.parse::<f64>().ok()?, to.parse::<f64>().ok()?);
+            Some(match 0.0 <= from && from < to && to <= MAX_BEAT {
+                true => Ok((from, to)),
+                false => Err(format!("there is no stretch from beat {from} to beat {to}")),
+            })
+        };
         match words {
             ["play"] | ["continue"] => Some(Ok(Command::Play)),
             ["pause"] => Some(Ok(Command::Pause)),
@@ -158,11 +172,13 @@ impl Command {
                 })
             }
             ["along", "into", from, to] => {
-                let (from, to) = (from.parse::<f64>().ok()?, to.parse::<f64>().ok()?);
-                Some(match 0.0 <= from && from < to && to <= MAX_BEAT {
-                    true => Ok(Command::Into(from, to)),
-                    false => Err(format!("there is no stretch from beat {from} to beat {to}")),
-                })
+                Some(stretch(from, to)?.map(|(from, to)| Command::Into(from, to)))
+            }
+            ["seek", "into", from, to] => {
+                Some(stretch(from, to)?.map(|(from, to)| Command::Round(from, to, false)))
+            }
+            ["seek", "into", from, to, "late"] => {
+                Some(stretch(from, to)?.map(|(from, to)| Command::Round(from, to, true)))
             }
             _ => None,
         }
@@ -227,6 +243,9 @@ pub trait Sink {
     /// goes on from where the stretch before ended. A change of tempo or
     /// map does not move it, though its beat may read a hair differently
     /// on the new map's whole frames.
+    ///
+    /// `frames` is 0 where the playhead was put and went on from at once: what
+    /// lies between that place and the next stretch began late.
     fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
         let _ = (at, map, from, frames, moved);
     }
@@ -290,6 +309,8 @@ pub struct Transport {
     /// Whether the playhead was put where it is since the last stretch it
     /// played: what the next span says as `moved`.
     moved: bool,
+    /// The beat a round began on that it was put into late.
+    late: Option<f64>,
     /// Requests waiting for the next block.
     pending: Vec<Command>,
     /// Plays its song once, from the start to the end: no loop, no count-in
@@ -329,6 +350,7 @@ impl Transport {
             bunch: (usize::MAX, 0),
             held: false,
             moved: true,
+            late: None,
             pending: Vec::with_capacity(PENDING),
             once: false,
             head: Head {
@@ -659,6 +681,7 @@ impl Transport {
         self.gave = None;
         self.held = false;
         self.moved = true;
+        self.late = None;
     }
 
     fn apply(&mut self, command: Command) {
@@ -705,6 +728,18 @@ impl Transport {
                 if !matches!(motion, Motion::Playing) {
                     // Where the seek landed, which a map may have put on
                     // a whole frame a hair from the beat asked.
+                    self.origin = self.position();
+                }
+            }
+            (Command::Round(from, to, late), motion) => {
+                let back = self.along(Command::Into(from, to)).unwrap_or(0.0);
+                // Before its end it comes round by itself.
+                if back == 0.0 {
+                    return;
+                }
+                self.seek(at + back);
+                self.late = late.then_some(from);
+                if !matches!(motion, Motion::Playing) {
                     self.origin = self.position();
                 }
             }
@@ -829,6 +864,13 @@ impl Transport {
         }
         self.next = Some(tick);
         if stop > t {
+            // It was where the round begins, and is here at once: what began
+            // on the way is behind it, and new to whoever follows.
+            let began = self.late.take().map(|beat| self.map.frame_at(beat));
+            if let Some(began) = began.filter(|began| *began < self.frame) {
+                sink.ran(t, &self.map, began, 0, true);
+                self.moved = false;
+            }
             sink.ran(t, &self.map, self.frame, stop - t, self.moved);
             self.moved = false;
         }
@@ -1543,9 +1585,13 @@ mod tests {
             Command::parse(&["along", "into", "8", "12"]),
             Some(Ok(Command::Into(8.0, 12.0)))
         );
-        assert!(Command::parse(&["along", "into", "8", "8"])
-            .unwrap()
-            .is_err());
+        assert_eq!(
+            Command::parse(&["seek", "into", "8", "12", "late"]),
+            Some(Ok(Command::Round(8.0, 12.0, true)))
+        );
+        for word in ["along", "seek"] {
+            assert!(Command::parse(&[word, "into", "8", "8"]).unwrap().is_err());
+        }
         for (from, to) in [
             (6.0, 6.0),
             (8.0, 8.0),

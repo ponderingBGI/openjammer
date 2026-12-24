@@ -1572,14 +1572,20 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (store.getState().loopEnabled) loopMoved();
     };
 
+    /** From where to where the song loops now, in beats, or nothing while it does not. */
+    const loopNow = (): string | undefined => {
+        const { arrangement: arr, loopEnabled } = store.getState();
+        const loop = loopEnabled ? arr?.locations?.find((location) => location.kind === 'loop' && location.endTick !== undefined) : undefined;
+        const ppq = arr?.ppq ?? PPQ;
+        return loop && `${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}`;
+    };
+
     /** Tell the transport the loop as it is now. */
     const tellLoop = () => {
         const node = transportNode();
-        const { arrangement: arr, loopEnabled } = store.getState();
-        if (disposed || !node || !arr) return;
-        const loop = loopEnabled ? (arr.locations ?? []).find((location) => location.kind === 'loop' && location.endTick !== undefined) : undefined;
-        const ppq = arr.ppq ?? PPQ;
-        sayLoop(loop ? `loop ${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}` : 'loop off', node);
+        if (disposed || !node || !store.getState().arrangement) return;
+        const loop = loopNow();
+        sayLoop(loop ? `loop ${loop}` : 'loop off', node);
     };
 
     const sayLoop = (words: string, node: string) => {
@@ -1817,6 +1823,13 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             });
         },
         loop: loopMoved,
+        comeRound: (late) => {
+            // Behind the edits that make the loop, however long they take: the engine knows where it is by then.
+            queue = queue.then(() => {
+                const [node, loop] = [transportNode(), loopNow()];
+                if (!disposed && node && loop) void session.transport(`seek into ${loop}${late ? ' late' : ''}`, node);
+            });
+        },
         lacks: (feature) => CORE_SONG_LACKS[feature],
         bringSound: (what) => bringSound(session, what),
         // The track's own node sounds the key on whatever it plays: the

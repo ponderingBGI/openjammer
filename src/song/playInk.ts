@@ -13,14 +13,12 @@
 import { useArrangementStore } from '../store/arrangementStore';
 import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { beginSong, laneOf, type OpenLane } from './beginSong';
-import { keepPhrase, phraseLies, shownPhrase, useInk, type Phrase } from './ink';
+import { EARLY_MS, keepPhrase, phraseLies, shownPhrase, useInk, type Phrase } from './ink';
 import { DEFAULT_PPQ, timebase } from './time';
 import type { Location } from './types';
 
 /** So long before a loop ends what was played in it is kept: the engine has it when the next round begins. */
 const AHEAD_MS = 200;
-/** What is struck this little before a loop's end is the first beat of the next round, struck early. */
-const EARLY_MS = 60;
 /** A sound that is heard this soon after Play is waited for, for this long at most: keeping one takes a moment. */
 const SOON_MS = 1000;
 
@@ -58,7 +56,7 @@ export const showsInk = (): boolean => shownInk(performance.now()).length > 0;
 type Loop = Location & { endTick: number };
 
 /** The loop the song is in at `tick`. */
-function loopAt(tick: number): Loop | undefined {
+export function loopAt(tick: number): Loop | undefined {
     const { arrangement, loopEnabled } = useArrangementStore.getState();
     const loop = loopEnabled ? arrangement?.locations?.find((location) => location.kind === 'loop') : undefined;
     return loop?.endTick !== undefined && tick < loop.endTick ? (loop as Loop) : undefined;
@@ -83,6 +81,12 @@ function begun(tick: number, origin: number): void {
     Object.assign(asked, { at: Infinity, from: undefined });
 }
 
+/** Play from `tick`, or from where the playhead stands. What is struck until it is heard belongs to the beginning. */
+export function playFrom(tick?: number): void {
+    asked.from = tick;
+    useArrangementStore.getState().play(tick);
+}
+
 /**
  * Play the song, with what its lanes show. It begins where the playhead
  * stands, or with what was played last where there was no room for it there;
@@ -103,10 +107,7 @@ export function playSong(): void {
         const kept = keepPhrase(phrase, on, { at, choose: false });
         return phrase.take && lies[0] - begin < SOON_MS * phrase.ticksPerMs ? [kept] : [];
     });
-    const play = () => {
-        asked.from = from;
-        useArrangementStore.getState().play(from);
-    };
+    const play = () => { playFrom(from); };
     if (!soon.length) play();
     else void Promise.race([Promise.allSettled(soon), new Promise((resolve) => setTimeout(resolve, SOON_MS))]).then(play);
 }

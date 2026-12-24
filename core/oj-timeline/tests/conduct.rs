@@ -330,6 +330,48 @@ fn a_seek_lets_go_of_what_is_on_and_plays_on_from_where_it_lands() {
 }
 
 #[test]
+fn a_loop_closed_after_its_end_goes_on_in_time_with_what_it_owes() {
+    // A beat on beats 0 and 1, and behind the loop's end a note that is held.
+    let beat = song(&[(0, 480, 36), (960, 240, 38), (3840, 3840, 50)]);
+    let heard = |late: bool, by: u64| {
+        let mut run = Run::new(&beat, settings(120.0));
+        run.play(96_000 + by, 64);
+        run.settings.looped = Some((0.0, 4.0));
+        let at = run.start;
+        run.block(64, &[(0, Command::Round(0.0, 4.0, late))]);
+        run.play(96_000, 64);
+        (at, run)
+    };
+    // 100 ms late: the first beat sounds at once, and all the rest where a
+    // loop that was closed in time has it.
+    let (at, run) = heard(true, 4_800);
+    assert_eq!(at, 100_800);
+    let after = |run: &Run| {
+        run.ons()
+            .into_iter()
+            .filter(|(f, _)| *f >= 96_064)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(after(&run), [(at, 36), (120_000, 38), (192_000, 36)]);
+    // The held note is let go where it jumped, and the late one ends in time.
+    assert!(run.offs().contains(&(at, 50)) && run.offs().contains(&(108_000, 36)));
+    // A hand that plays the round itself is owed nothing.
+    let (_, run) = heard(false, 4_800);
+    assert_eq!(after(&run), [(120_000, 38), (192_000, 36)]);
+    // Two rounds and a bit late it is as far into the round.
+    let (_, run) = heard(false, 2 * 96_000 + 4_800);
+    assert_eq!(run.ons().last(), Some(&(384_000, 36)));
+    // Before the end nothing happens: it comes round by itself.
+    let mut run = Run::new(&beat, settings(120.0));
+    run.settings.looped = Some((0.0, 4.0));
+    run.play(12_032, 64);
+    run.block(64, &[(0, Command::Round(0.0, 4.0, true))]);
+    run.play(96_000, 64);
+    assert_eq!(run.ons(), [(0, 36), (24_000, 38), (96_000, 36)]);
+    assert_eq!(run.offs()[0], (12_000, 36));
+}
+
+#[test]
 fn a_stop_and_a_pause_leave_nothing_on() {
     let mut run = Run::new(&song(&[(0, 7680, 50), (0, 7680, 52)]), settings(120.0));
     run.play(24_000, 64);

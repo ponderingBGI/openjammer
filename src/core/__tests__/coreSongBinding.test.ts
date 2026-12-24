@@ -236,6 +236,34 @@ describe('the arrangement following a core session', () => {
             expect(await ends()).toEqual(['loop 0 12']);
         });
 
+        it('comes round into a loop that was closed behind it, once the engine has the loop', async () => {
+            const session = new HeldSession();
+            session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);
+            attach(session);
+            session.giveSong(SONG);
+            await flush();
+            const store = () => useArrangementStore.getState();
+            store().apply({ kind: 'setLoopRange', location: { id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 7680 } });
+            store().setLoopEnabled(true);
+            store().comeRound(true);
+            expect(session.transports, 'it stands still').toEqual([]);
+            store().play(0);
+            says(session, '0-8', 9);
+            store().comeRound(true);
+            const said: string[] = [];
+            await flush();
+            while (session.requests.length + session.transports.length) {
+                for (const { line, answer } of session.requests.splice(0)) {
+                    if (line.startsWith('song ')) session.tell(line.slice('song '.length));
+                    answer(OK);
+                }
+                for (const { words, answer } of session.transports.splice(0)) { said.push(words); answer(OK); }
+                await flush();
+            }
+            expect(said).toContain('loop 0 8');
+            expect(said.at(-1)).toBe('seek into 0 8 late');
+        });
+
         it('lets what plays go on in its place of the music when time comes in before it or goes', async () => {
             const session = new HeldSession();
             session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);

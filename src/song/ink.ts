@@ -46,7 +46,7 @@ export interface Phrase {
     along: boolean;
     /** Played from inside a clip, with the playhead in it and at rest. */
     inside?: boolean;
-    /** A looper recorded it too, and plays it. */
+    /** It does not go into the song by itself: a looper recorded it too, and plays it, or it was tried out before the first beat. */
     looped?: boolean;
     startedAt: number;
     ticksPerMs: number;
@@ -74,6 +74,8 @@ export interface InkPlace {
     ticksPerMs: number;
 }
 
+/** What is struck this little before a beat is meant on it. */
+export const EARLY_MS = 60;
 /** Hands off the keys for this long, and what comes next is another phrase. */
 export const PHRASE_GAP_MS = 3000;
 /** A place the rolling song is at that is this far from where the phrase says is another pass, or a seek. */
@@ -97,7 +99,7 @@ interface InkState {
     /** A phrase begins to sound at a microphone, at `place` in the song. */
     sound: (node: string, take: Take, at: number, place: InkPlace) => void;
     /** What a phrase holds has ended, or it goes into the song. */
-    turned: (id: number, how?: Pick<Phrase, 'keeping'>) => void;
+    turned: (id: number, how?: Pick<Phrase, 'keeping' | 'looped'>) => void;
     /** The song was at `startTick` at `at`, and the phrase begins there. What was struck before that is the first beat, struck early. */
     begins: (id: number, startTick: number, at: number) => void;
     /** Look at the phrase before (-1) or after (1) the one shown. */
@@ -219,6 +221,9 @@ export function shownPhrase(state: Pick<InkState, 'phrases' | 'looked'>, on: str
     const last = mine.at(-1);
     return looked ?? (last && !last.kept && !last.wiped && !last.made ? last : null);
 }
+
+/** When a phrase was over, or `at` while it still sounds. */
+export const phraseEnd = (phrase: Phrase, at: number): number => (isDown(phrase) ? at : phrase.startedAt + endOf(phrase) / phrase.ticksPerMs);
 
 /** How long a phrase is, its held notes as long as they are held now. */
 function phraseTicks(phrase: Phrase, at: number): number {
@@ -410,7 +415,7 @@ export function keepLatest(since = -Infinity): boolean {
     const last = state.phrases.at(-1);
     const phrase = last && shownPhrase(state, last.on);
     const on = phrase && laneOf(phrase.on);
-    if (!phrase || !on || (!isDown(phrase) && phrase.startedAt + endOf(phrase) / phrase.ticksPerMs < since)) return false;
+    if (!phrase || !on || phraseEnd(phrase, performance.now()) < since) return false;
     void keepPhrase(phrase, on);
     return true;
 }

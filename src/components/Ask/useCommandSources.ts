@@ -88,7 +88,7 @@ function buildAppCommands(): Array<Command | Action> {
       targets: ["global"],
       surfaces: ["palette"],
       enabled: hasChosenTime,
-      run: loopFromSelection,
+      run: () => loopFromSelection(),
     },
     {
       id: "arrangement.export-song",

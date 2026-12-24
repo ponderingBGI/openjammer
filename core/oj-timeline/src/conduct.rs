@@ -1341,7 +1341,7 @@ impl Follower for Conductor {
             if clock.recording {
                 let mut beat = map.beat_at(from as f64);
                 if let Some(slot) = clock.moved.get_mut(at) {
-                    *slot = moved;
+                    *slot |= moved;
                 }
                 for k in 0..frames {
                     let after = map.beat_at((from + k as i64 + 1) as f64);

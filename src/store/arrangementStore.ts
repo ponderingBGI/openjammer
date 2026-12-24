@@ -139,6 +139,8 @@ export interface SongTransportDriver {
     seek: (arr: Arrangement, tick: number) => void;
     /** The song's loop was switched on or off (`loopEnabled`). */
     loop: () => void;
+    /** Be in the loop, as far into a round as it is now (`comeRound`). Absent: it plays on. */
+    comeRound?: (late: boolean) => void;
     /** The tempo and meter it is at. Absent, or `null`: it has none of its own. */
     clock?: () => Pick<Arrangement, 'tempoBpm' | 'timeSignature'> | null;
     /** Why a feature is not on this transport yet, for the player to read. */
@@ -448,6 +450,11 @@ interface ArrangementStore {
     returnToStart: () => void;
     setTempo: (tempoBpm: number) => void;
     setLoopEnabled: (on: boolean) => void;
+    /**
+     * The loop was closed while the song plays: past its end already, it goes back by whole rounds, so
+     * that the beat goes on. With `late`, what began in the round meanwhile is heard at once.
+     */
+    comeRound: (late: boolean) => void;
     setPunchEnabled: (on: boolean) => void;
     setClick: (on: boolean) => void;
     setCountIn: (bars: 0 | 1 | 2) => void;
@@ -924,6 +931,8 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             // Nothing plays the song: only the switch moves.
             set({ loopEnabled: on, punchEnabled: on ? false : get().punchEnabled });
         },
+
+        comeRound: (late) => { if (get().isPlaying && get().loopEnabled) songTransport?.comeRound?.(late); },
 
         setPunchEnabled: (on) => {
             if (songTransport) {
