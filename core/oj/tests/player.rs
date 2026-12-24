@@ -207,6 +207,7 @@ fn a_served_song_is_read_beside_the_engine_and_drawn() {
     if !lines.contains(&"value p.length 2".into()) {
         client.until("value p.length 2", |_| true);
     }
+    // What was found while it was read for the player is there at once.
     let (lines, ok) = client.ask(&format!("wave {hash}"));
     assert!(ok, "{lines:?}");
     let found = format!("wave {hash} frames=96000 rate=48000 channels=2 bpm=120 first=0 sure=");
@@ -214,6 +215,15 @@ fn a_served_song_is_read_beside_the_engine_and_drawn() {
     let drawn = lines[1].strip_prefix("bands 0 ").unwrap();
     // Three bytes for each of 300 columns.
     assert_eq!(oj_core::base64::decode(drawn).unwrap().len(), 900);
+    // One that no player plays is looked at when it is asked about.
+    let file = include_bytes!("../../oj-sound/tests/files/tone.flac");
+    let other = oj::hash::hex(&oj::hash::of(file));
+    std::fs::write(scratch.0.join("p.oj.blobs").join(&other), file).unwrap();
+    let (lines, ok) = client.ask(&format!("wave {other}"));
+    assert!(ok && lines == [format!("wave {other} waits")], "{lines:?}");
+    client.until(&format!("waved {other}"), |_| true);
+    let (lines, ok) = client.ask(&format!("wave {other}"));
+    assert!(ok && lines[0].contains(" rate="), "{lines:?}");
     let (lines, ok) = client.ask(&format!("wave {}", "0".repeat(64)));
     assert!(!ok && lines[0].contains("no blob"), "{lines:?}");
     // It waits for a bar, and an edit of the patch does not stop it.

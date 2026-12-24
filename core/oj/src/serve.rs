@@ -864,8 +864,6 @@ enum Asked {
     Bytes,
     /// What the song says of the sound (`song sound`).
     Sound,
-    /// Where the beats of a song are, and its drawing (`wave`).
-    Wave,
     /// The hash of the bytes an output held (`hash <node.port>`): which.
     Hash(String),
 }
@@ -1189,6 +1187,8 @@ struct Service {
     reached: Instant,
     /// Reads the sounds the song plays, off the engine's thread.
     decoder: Option<crate::sounds::Decoder>,
+    /// Looks at songs for `wave`: started with the first one asked about.
+    song_listener: Option<crate::songs::Listener>,
     /// The song changed since its sounds were last looked at.
     sounds_due: bool,
     /// Passes recorded as sound, and the recorders' takes for them.
@@ -1713,6 +1713,7 @@ pub fn serve(
         journal_kept: !recovered.done,
         reached: Instant::now(),
         decoder,
+        song_listener: None,
         sounds_due: true,
         sound_takes: crate::sounds::Recording::default(),
         commits: std::collections::VecDeque::new(),
@@ -3722,6 +3723,9 @@ impl Service {
             }
             self.collect_takes();
             self.feed_sounds();
+            for hash in self.stage.player.sandbox.songs.waves.news() {
+                self.tell_all(&format!("waved {}", crate::hash::hex(&hash)));
+            }
             let due = self.stage.player.sandbox.plugins.due();
             if !due.is_empty() {
                 self.stage.leave();
@@ -4681,7 +4685,6 @@ impl Service {
             // The thread starts with the first fetch, or again if it ended.
             let (to, from) = mpsc::channel::<Fetch>();
             let back = self.back.clone();
-            let waves = self.stage.player.sandbox.songs.waves.clone();
             let started = std::thread::Builder::new()
                 .name("oj fetch".into())
                 .spawn(move || {
@@ -4689,7 +4692,7 @@ impl Service {
                     for fetch in from {
                         let said = match fetch.asked {
                             Asked::Hash(_) => Said::Hashed(fetch.client, fetch.id, hashed(&fetch)),
-                            _ => Said::Fetched(fetch.client, fetch.id, fetched(&fetch, &waves)),
+                            _ => Said::Fetched(fetch.client, fetch.id, fetched(&fetch)),
                         };
                         if back.send(said).is_err() {
                             return;
@@ -6561,10 +6564,7 @@ impl Service {
                 self.scan(Some(file.to_string()))
             }
             // Answered from the fetching thread, in its turn.
-            ["wave", hash] => match self.song_sound(client, hash, Asked::Wave) {
-                Ok(()) => return,
-                Err(why) => Err(why),
-            },
+            ["wave", hash] => self.wave(hash),
             ["fetch", hash] => match self.fetch(client, hash) {
                 Ok(()) => return,
                 Err(why) => Err(why),
@@ -6631,7 +6631,7 @@ impl Service {
                 })
             }
             // Read and decoded on the fetching thread, answered in its turn.
-            ["song", "sound", hash] => match self.song_sound(client, hash, Asked::Sound) {
+            ["song", "sound", hash] => match self.song_sound(client, hash) {
                 Ok(()) => return,
                 Err(why) => Err(why),
             },
@@ -6768,8 +6768,7 @@ impl Service {
     /// timeline plays. Nothing is changed. The bytes are read, checked and
     /// decoded on the fetching thread ([`sound_of`]), so a large sound
     /// never holds up the engine; the answer comes in the client's order.
-    /// A `wave` is asked and answered the same way, by [`wave_of`].
-    fn song_sound(&mut self, client: u64, hex: &str, asked: Asked) -> Result<(), Vec<String>> {
+    fn song_sound(&mut self, client: u64, hex: &str) -> Result<(), Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
         let (bytes, cost) = match self.store.held(&hash) {
@@ -6784,7 +6783,25 @@ impl Service {
                 (Fetched::File(file), cost)
             }
         };
-        self.wait_for_bytes(client, hex, hash, bytes, cost, asked)
+        self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Sound)
+    }
+
+    /// `wave <hash>`: where the beats of a song kept beside the patch are,
+    /// and its drawing. A song not looked at yet `waits` and is looked at
+    /// beside the engine: everyone hears `waved <hash>` once it is.
+    fn wave(&mut self, hex: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        if self.store.held(&hash).is_none() && self.store.locate(&hash).is_none() {
+            return Err(vec![format!("no blob {hex} is kept beside the patch")]);
+        }
+        if self.song_listener.is_none() {
+            let waves = self.stage.player.sandbox.songs.waves.clone();
+            let listener = crate::songs::Listener::start(&self.path, waves);
+            self.song_listener = Some(listener.map_err(|why| vec![why])?);
+        }
+        let answer = (self.song_listener.as_ref()).map_or(Ok(Vec::new()), |listener| listener.wave(&hash));
+        answer.map_err(|why| vec![format!("blob {hex} cannot be drawn: {why}")])
     }
 
     /// Apply one op from a client to the song file, play the song as it
@@ -8560,11 +8577,9 @@ fn hashed(fetch: &Fetch) -> Result<[u8; 32], Vec<String>> {
 /// their file and checked against their hash when they were not read
 /// already, as `blob <hash> <size> <offset> <base64>` lines of
 /// [`crate::blobs::PIECE`] bytes each.
-fn fetched(fetch: &Fetch, waves: &crate::songs::Waves) -> Result<Vec<String>, Vec<String>> {
-    match fetch.asked {
-        Asked::Sound => return sound_of(fetch),
-        Asked::Wave => return wave_of(fetch, waves),
-        _ => {}
+fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
+    if fetch.asked == Asked::Sound {
+        return sound_of(fetch);
     }
     let hex = &fetch.hex;
     // Nobody waits for it any more: nothing is read.
@@ -8609,43 +8624,32 @@ fn fetched(fetch: &Fetch, waves: &crate::songs::Waves) -> Result<Vec<String>, Ve
     Ok(lines.collect())
 }
 
-/// The bytes of a sound asked about, on the fetching thread: read and checked
-/// against their hash when they were not read already.
-fn sound_bytes(fetch: &Fetch) -> Result<oj_core::Blob, String> {
+/// The answer to a `song sound`, made on the fetching thread: the bytes
+/// read and checked against their hash when they were not read already,
+/// then decoded for what the song says of them.
+fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
+    let hex = &fetch.hex;
     if !fetch.wanted.load(Ordering::SeqCst) {
-        return Err(format!("nobody waits for blob {} any more", fetch.hex));
+        return Err(vec![format!("nobody waits for blob {hex} any more")]);
     }
-    match &fetch.bytes {
-        Fetched::Read(blob) => Ok(blob.clone()),
+    let read;
+    let bytes: &[u8] = match &fetch.bytes {
+        Fetched::Read(blob) => blob,
         Fetched::File(file) => {
-            let damaged = || format!("{} is damaged", file.display());
+            let damaged = || vec![format!("{} is damaged", file.display())];
             let size = std::fs::metadata(file).map_err(|_| damaged())?.len();
             if size > oj_core::abi::MAX_BLOB as u64 {
                 return Err(damaged());
             }
-            let read = std::fs::read(file).map_err(|_| damaged())?;
-            match crate::hash::of(&read) == fetch.hash {
-                true => Ok(read.into()),
-                false => Err(damaged()),
+            read = std::fs::read(file).map_err(|_| damaged())?;
+            if crate::hash::of(&read) != fetch.hash {
+                return Err(damaged());
             }
+            &read
         }
-        Fetched::Result(_) => Err("a result is no sound of the song".to_string()),
-    }
-}
-
-/// The answer to a `wave`, made on the fetching thread: where the beats of a
-/// song are and its drawing.
-fn wave_of(fetch: &Fetch, waves: &crate::songs::Waves) -> Result<Vec<String>, Vec<String>> {
-    let lines = waves.answer(&fetch.hash, || sound_bytes(fetch));
-    lines.map_err(|why| vec![format!("blob {} cannot be drawn: {why}", fetch.hex)])
-}
-
-/// The answer to a `song sound`, made on the fetching thread: the bytes
-/// decoded for what the song says of them.
-fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
-    let hex = &fetch.hex;
-    let bytes = sound_bytes(fetch).map_err(|why| vec![why])?;
-    let kept = crate::timeline::kept(fetch.hash, "", &bytes)
+        Fetched::Result(_) => return Err(vec!["a result is no sound of the song".to_string()]),
+    };
+    let kept = crate::timeline::kept(fetch.hash, "", bytes)
         .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
     Ok(vec![format!(
         "sound {hex} frames={} rate={} channels={} peaks={}",

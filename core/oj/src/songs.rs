@@ -8,58 +8,127 @@
 //! that it is there from the first frame.
 //!
 //! What was found in a song is kept in [`Waves`], where `wave` looks too.
+//! A [`Listener`] looks at the songs that `wave` asks about and nobody plays.
 
+use oj_core::hash::hex;
 use oj_core::{Blob, Io, Program, Slot, Step};
 use oj_player::{Found, Grid, Head, Key, Players, Reading, Song};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
-/// What was found in the songs looked at last, so that none is looked at
-/// again for each page that draws it.
+/// What is known of a song.
+#[derive(Clone)]
+enum Wave {
+    /// A thread is looking.
+    Looking,
+    Found(Arc<Found>),
+    /// It cannot be read, and why.
+    Failed(String),
+}
+
+#[derive(Default)]
+struct Known {
+    /// The one asked for or found last is at the end.
+    songs: Vec<(Key, Wave)>,
+    /// Those looked at since this was last asked.
+    news: Vec<Key>,
+}
+
+/// What was found in the songs looked at last, whoever looked, so that none
+/// is looked at again for each page that draws it.
 #[derive(Clone, Default)]
-pub struct Waves(Arc<Mutex<Vec<(Key, Arc<Found>)>>>);
+pub struct Waves(Arc<Mutex<Known>>);
 
 /// How many songs [`Waves`] remembers: at about 27 KB a minute of music,
 /// some megabytes.
 const WAVES: usize = 64;
 
 impl Waves {
-    /// What was found in this song, if it is remembered.
-    fn get(&self, key: &Key) -> Option<Arc<Found>> {
-        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let at = kept.iter().position(|(k, _)| k == key)?;
-        // The one asked for last is forgotten last.
-        let found = kept.remove(at);
-        kept.push(found.clone());
-        Some(found.1)
+    fn known(&self) -> MutexGuard<'_, Known> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn keep(&self, key: Key, found: Arc<Found>) {
-        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        kept.retain(|(k, _)| *k != key);
-        if kept.len() == WAVES {
-            kept.remove(0);
+    /// The answer to `wave <hash>`: `wave <hash> waits` while a thread looks,
+    /// and nothing when none does yet.
+    fn answer(&self, key: &Key) -> Option<Result<Vec<String>, String>> {
+        let mut known = self.known();
+        let at = known.songs.iter().position(|(k, _)| k == key)?;
+        let song = known.songs.remove(at);
+        known.songs.push(song.clone());
+        drop(known);
+        Some(match song.1 {
+            Wave::Looking => Ok(vec![format!("wave {} waits", hex(key))]),
+            Wave::Found(found) => Ok(found.lines(key)),
+            Wave::Failed(why) => Err(why),
+        })
+    }
+
+    fn put(&self, key: Key, wave: Option<Wave>) {
+        let mut known = self.known();
+        known.songs.retain(|(k, _)| *k != key);
+        if !matches!(wave, Some(Wave::Looking)) {
+            known.news.push(key);
         }
-        kept.push((key, found));
+        if let Some(wave) = wave {
+            if known.songs.len() == WAVES {
+                known.songs.remove(0);
+            }
+            known.songs.push((key, wave));
+        }
     }
 
-    /// The answer to `wave <hash>` for the file with these bytes, which are
-    /// read unless what is in them is remembered. Off the engine's thread.
-    pub fn answer(
-        &self,
-        key: &Key,
-        bytes: impl FnOnce() -> Result<Blob, String>,
-    ) -> Result<Vec<String>, String> {
-        let found = match self.get(key) {
-            Some(found) => found,
-            None => {
-                let found = Arc::new(oj_player::find(bytes()?)?);
-                self.keep(*key, found.clone());
-                found
-            }
-        };
-        Ok(found.lines(key))
+    /// The songs of which something can be said now that could not before:
+    /// those asked about are asked about again.
+    pub fn news(&self) -> Vec<Key> {
+        std::mem::take(&mut self.known().news)
+    }
+}
+
+/// Looks at songs that are only drawn, on a thread of its own, so that a
+/// song to be played never waits for them.
+pub struct Listener {
+    waves: Waves,
+    tx: Sender<Key>,
+}
+
+impl Listener {
+    /// Start the thread, which reads songs where the patch at `patch` keeps
+    /// its bytes.
+    pub fn start(patch: &Path, waves: Waves) -> Result<Listener, String> {
+        let (tx, asked) = mpsc::channel();
+        let mut store = crate::blobs::Store::beside(patch);
+        let known = waves.clone();
+        std::thread::Builder::new()
+            .name("oj waves".into())
+            .spawn(move || {
+                crate::background::give_way();
+                for key in asked {
+                    let bytes = store.get(&key).map_err(|lack| match lack {
+                        crate::blobs::Lack::Missing => "its bytes are not here".to_string(),
+                        crate::blobs::Lack::Damaged(file) => {
+                            format!("{} is damaged", file.display())
+                        }
+                    });
+                    store.forget_all_but(&BTreeSet::new());
+                    let found = bytes.and_then(oj_player::find);
+                    let wave = found.map_or_else(Wave::Failed, |found| Wave::Found(found.into()));
+                    known.put(key, Some(wave));
+                }
+            })
+            .map_err(|e| format!("cannot start a thread to look at songs: {e}"))?;
+        Ok(Listener { waves, tx })
+    }
+
+    /// The answer to `wave <hash>`. What is not known yet is looked at.
+    pub fn wave(&self, key: &Key) -> Result<Vec<String>, String> {
+        if let Some(answer) = self.waves.answer(key) {
+            return answer;
+        }
+        self.waves.put(*key, Some(Wave::Looking));
+        let _ = self.tx.send(*key);
+        Ok(vec![format!("wave {} waits", hex(key))])
     }
 }
 
@@ -78,26 +147,33 @@ enum Said {
     Failed(String),
 }
 
-/// Read a song and say what it gives, until `say` wants no more.
+/// Read a song and say what it gives, until `say` wants no more. What is
+/// found in it is kept in `waves` too.
 fn read(key: Key, bytes: Blob, waves: &Waves, mut say: impl FnMut(Said) -> bool) {
-    let all = || -> Result<(), String> {
+    waves.put(key, Some(Wave::Looking));
+    let all = || -> Result<Option<Found>, String> {
         let mut reading = Reading::open(bytes)?;
         if !say(Said::Begin(reading.head())) {
-            return Ok(());
+            return Ok(None);
         }
         while let Some(part) = reading.part()? {
             if !say(Said::Part(part)) {
-                return Ok(());
+                return Ok(None);
             }
         }
-        let found = Arc::new(reading.finish());
-        waves.keep(key, found.clone());
-        say(Said::End(found.grid, found.onsets.clone()));
-        Ok(())
+        Ok(Some(reading.finish()))
     };
-    if let Err(why) = all() {
-        say(Said::Failed(why));
-    }
+    let (wave, last) = match all() {
+        // Let go of half way: who asks about it now has it looked at.
+        Ok(None) => return waves.put(key, None),
+        Ok(Some(found)) => {
+            let last = Said::End(found.grid, found.onsets.clone());
+            (Wave::Found(Arc::new(found)), last)
+        }
+        Err(why) => (Wave::Failed(why.clone()), Said::Failed(why)),
+    };
+    waves.put(key, Some(wave));
+    say(last);
 }
 
 /// The thread that reads songs.
@@ -275,25 +351,26 @@ fn give(players: &mut Players, key: Key, said: Said, faults: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oj_core::hash::hex;
 
     #[test]
     fn a_song_is_looked_at_once_and_the_oldest_is_forgotten() {
         let waves = Waves::default();
         let sound = crate::wav::bytes(&vec![0.1; 9_600], 1, 48_000).unwrap();
-        let bytes = || Ok(Blob::from(sound.as_slice()));
-        let lines = waves.answer(&[1; 32], bytes).unwrap();
-        let first = format!(
-            "wave {} frames=9600 rate=48000 channels=1 bpm=0",
-            hex(&[1; 32])
-        );
+        let look = |n| read([n; 32], Blob::from(sound.as_slice()), &waves, |_| true);
+        assert!(waves.answer(&[1; 32]).is_none());
+        look(1);
+        let lines = waves.answer(&[1; 32]).unwrap().unwrap();
+        let first = format!("wave {} frames=9600 rate=48000", hex(&[1; 32]));
         assert!(lines[0].starts_with(&first), "{}", lines[0]);
         assert!(lines[1].starts_with("bands 0 "));
-        let again = waves.answer(&[1; 32], || Err("read again".into()));
-        assert_eq!(again.unwrap(), lines);
-        for n in 2..=WAVES as u8 + 1 {
-            waves.answer(&[n; 32], bytes).unwrap();
-        }
-        assert!(waves.answer(&[1; 32], || Err("gone".into())).is_err());
+        assert_eq!(waves.news(), [[1; 32]]);
+        (2..=WAVES as u8 + 1).for_each(look);
+        assert!(waves.answer(&[1; 32]).is_none());
+        // One let go of half way is as one never looked at, and is news.
+        waves.news();
+        let bytes = Blob::from(sound.as_slice());
+        read([0; 32], bytes, &waves, |said| matches!(said, Said::Begin(_)));
+        assert!(waves.answer(&[0; 32]).is_none());
+        assert_eq!(waves.news(), [[0; 32]]);
     }
 }
