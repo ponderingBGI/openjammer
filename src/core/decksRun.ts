@@ -209,7 +209,7 @@ export async function bringIn(binding: CoreGraphBinding, player: string, bars: n
 export async function callRow(binding: CoreGraphBinding, decks: string, row: number): Promise<CoreAnswer> {
     const { session } = binding;
     const { front, coming, waiting } = saidBy(session, decks);
-    if ((row === waiting || row === coming) && front) return session.fire(`${decks}.go`, front);
+    if ((row === waiting || row === coming) && front) return call(session, decks, 'go', front);
     const [player, ...more] = playersIn(session.patch, decks, row);
     if (player && !more.length && rowOf(session.patch, player)?.row === row
         && (row !== front || (await askNow(session, `${player}.playing`)) <= 0)) return bringIn(binding, player);
@@ -416,6 +416,13 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                 void session.fire(`${one.player}.stop`);
                 if (coming === one.row) this.takeTempoBack(one.player);
                 if (front !== one.row) this.callOff(coming && coming !== one.row ? coming : front);
+            } else {
+                // Called off a moment ago and not at rest yet, or called and not said yet: off its row nothing else would stop it.
+                void session.fire(`${one.player}.stop`);
+                if (front && asked.get(session)?.get(this.id)?.row === one.row) {
+                    one.played = true;
+                    this.callOff(front);
+                }
             }
         }
 

@@ -383,6 +383,23 @@ test('a song called again in the moment it is put to rest is heard, before the D
     expect(await said(page, 'two.playing')).toBe(1);
 });
 
+test('a song called, called off and taken back by an undo in one breath does not play on', async ({ page }) => {
+    test.setTimeout(120_000);
+    await set(page, { one: 176, two: 180 });
+    const press = node(page, 'two').locator('[data-player-press]');
+    await bring(page, 'two');
+    await expect.poll(async () => (await said(page, 'decks.waiting')) || (await said(page, 'decks.coming')), { intervals: [20] }).toBe(1);
+    await press.click();
+    await expect.poll(async () => (await said(page, 'decks.waiting')) || (await said(page, 'decks.coming')), { intervals: [20] }).toBe(0);
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await askEngine(page, 'patch')).some((line) => line.includes('two.audio -> decks'))).toBe(false);
+    // Longer than a phrase, on which it would begin.
+    await page.waitForTimeout(3000);
+    expect(await said(page, 'two.playing')).toBe(0);
+    expect(await said(page, 'decks.front')).toBe(2);
+    expect(await said(page, 'one.playing')).toBe(1);
+});
+
 test('the song before comes back on its own beat on a page that hears late where the beat is', async ({ page }) => {
     test.setTimeout(120_000);
     await set(page, { one: 176, two: 180 });
