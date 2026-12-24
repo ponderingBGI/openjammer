@@ -424,6 +424,8 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     const newRoot = hit || fresh ? freePad(pads) : undefined;
     const binding = useCoreRuntime((state) => state.binding);
     const speaker = useCoreRuntime((state) => (hit || fresh) && state.binding ? speakerFor(state.binding, node.id) : null);
+    const onNew = (sound: SoundLetGo) => { if (free !== null) loader.take(free, sound, newRoot); };
+    const library = useFromLibrary(node, onNew);
     const rows = hit ? pads : shownMore;
     const zoneOf = useCallback((key: number) => zoneForKey(zones, key, transpose), [zones, transpose]);
     /** A cable into what is folded is seen where it ends, but for those that come along with the keys; a sample that is missing is asked for. */
@@ -493,7 +495,9 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
             onSound={loader.take}
             speaker={free !== null && newRoot !== undefined ? speaker : null}
             onKeep={(what) => (binding ? keepOnPad(binding, node.id, what) : Promise.resolve(false))}
-            onNew={(sound) => { if (free !== null) loader.take(free, sound, newRoot); }}
+            onNew={onNew}
+            onAsk={library.press}
+            waits={library.waits}
         />}
         {hit || fresh ? <NodeFold shown={inUse}><div className="sampler-body">{rest}</div></NodeFold> : rest}
     </div>;
