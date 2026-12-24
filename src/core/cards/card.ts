@@ -28,6 +28,8 @@ export interface Card {
     inputsWhenWired?: readonly string[];
     /** The same for outputs. */
     outputsWhenWired?: readonly string[];
+    /** It is played on its own card, with no keyboard: a drum kit is hit. */
+    playedByHand?: true;
     /** Values a new one starts with, where the kind's own defaults are not what a player wants first. */
     starts?: ReadonlyArray<readonly [input: string, value: number]>;
 }
