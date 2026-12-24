@@ -71,7 +71,7 @@
 
 mod next;
 
-use crate::card_watch::{Losses, Watch};
+use crate::card_watch::{Left, Losses, Watch};
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::input::Input;
@@ -1243,6 +1243,8 @@ struct Service {
     gave_way: Vec<String>,
     /// How often the card went away while the patch played on it.
     losses: Losses,
+    /// The card that was away when somebody chose another device.
+    left: Option<Left>,
     /// Which of the computer's own jobs ran when the sound had a gap.
     timers: crate::timers::Timers,
     /// Whether the sound itself says that its card is away.
@@ -1881,6 +1883,7 @@ fn serve_one(
         back,
         gave_way,
         losses: Losses::default(),
+        left: None,
         timers: Default::default(),
         card_away: false,
         watch,
@@ -2889,6 +2892,22 @@ const EDIT_EVERY: Duration = Duration::from_millis(100);
 /// this long.
 const EDIT_SETTLES: Duration = Duration::from_millis(500);
 
+/// Whether a node's plugin has the state the patch names for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    /// It has: what it holds is that, or newer.
+    Has,
+    /// It is still to be given it, or taking it.
+    Waits,
+    /// It plays without it: its bytes are not here, or it did not take them.
+    /// What it holds is its default, or what a person made of that.
+    Without,
+}
+
+/// Why what a plugin holds is not kept when it is [`Stands::Without`].
+const WITHOUT: &str = "it plays without the state the patch names for it, \
+                       which stays until another sound is picked";
+
 /// How long a sound waits at most for what the pick before it left to be
 /// named, so that each is a step of its own.
 const LEFT_PATIENCE: Duration = Duration::from_millis(400);
@@ -2930,6 +2949,10 @@ impl Service {
                 }
                 Edited::Perhaps => {
                     self.unkept.perhaps(&edit.node, now);
+                    // It has no state to speak late of.
+                    if self.stands(&edit.node) == Stands::Without {
+                        self.picked(&edit.node);
+                    }
                     continue;
                 }
                 Edited::Sound(Err(why)) => {
@@ -3407,7 +3430,9 @@ impl Service {
         let mut result = Ok(());
         for (node, (client, since, [file, key])) in std::mem::take(&mut self.to_load) {
             let running = self.stage.player.sandbox.plugins.running(&node).is_ok();
-            if only.is_some_and(|only| only != node) || (running && !self.has_its_state(&node)) {
+            // While the patch does not play as it is written, nothing comes.
+            let waits = running && !self.broken && self.stands(&node) == Stands::Waits;
+            if only.is_some_and(|only| only != node) || waits {
                 self.to_load.insert(node, (client, since, [file, key]));
                 continue;
             }
@@ -3437,13 +3462,22 @@ impl Service {
         result
     }
 
-    /// Whether a node's plugin was given what the patch names for it, so that
-    /// what it holds is that, or newer.
-    fn has_its_state(&self, node: &str) -> bool {
-        let hash = self.given(node).named;
+    /// How a node's plugin stands to the state that the patch names for it.
+    fn stands(&self, node: &str) -> Stands {
+        let plugins = &self.stage.player.sandbox.plugins;
+        // One that something drives has what comes from there.
+        let hash = (self.given(node).named).filter(|_| self.fed(node, "state").is_none());
         let named = hash.and_then(|hash| self.store.held(&hash));
-        let coming = hash.is_some_and(|hash| self.stocking.contains(&hash));
-        !coming && (self.stage.player.sandbox.plugins).settled(node, named.as_ref())
+        let lacks = |hash: [u8; 32]| self.lacking.contains_key(&hash);
+        if !plugins.settled(node, named.as_ref()) {
+            return Stands::Waits;
+        }
+        match (hash, named) {
+            (Some(hash), None) if !lacks(hash) => Stands::Waits,
+            (Some(_), None) => Stands::Without,
+            (Some(_), Some(_)) if plugins.refused(node) => Stands::Without,
+            _ => Stands::Has,
+        }
     }
 
     /// Before a node's editor opens or it loads a sound: what its plugin
@@ -3539,10 +3573,22 @@ impl Service {
         for node in self.unkept.due(Instant::now()) {
             let given = self.given(&node);
             // What it had before, or its default, is not to take the place
-            // of what the patch names.
-            if !self.has_its_state(&node) {
-                self.unkept.holds_nothing(&node);
-                continue;
+            // of what the patch names. A sound picked since is.
+            match self.stands(&node) {
+                Stands::Has => {}
+                // The patch is in the middle of an edit, or to be mended.
+                Stands::Waits if self.owed || self.broken => {
+                    self.unkept.later(&node);
+                    continue;
+                }
+                Stands::Without if self.unkept.is_pick(&node) => {}
+                stands => {
+                    self.unkept.holds_nothing(&node);
+                    if stands == Stands::Without {
+                        self.say_not_kept(&node, WITHOUT);
+                    }
+                    continue;
+                }
             }
             // One that cannot be asked has ended, which is said on its own.
             if let Ok(instance) = self.stage.player.sandbox.plugins.ask_state(&node) {
@@ -3598,19 +3644,28 @@ impl Service {
                 if let Some(hand) = picker {
                     self.say(hand, Message::one(format!("named {node}")));
                 }
+                // It is still a pick when it is tried again.
+                if kept.is_err() {
+                    self.unkept.still_owes(&node);
+                }
             }
             match kept {
                 Ok(()) => drop(self.unkept_said.remove(&node)),
-                // Said once, not after every change.
-                Err(why) if self.unkept_said.get(&node) != Some(&why) => {
-                    self.tell_all(&format!(
-                        "problem what the plugin of {node} holds is not kept: {why}"
-                    ));
-                    self.unkept_said.insert(node, why);
-                }
-                Err(_) => {}
+                Err(why) => self.say_not_kept(&node, &why),
             }
         }
+    }
+
+    /// Say why what a node's plugin holds is not kept: once, not after every
+    /// change.
+    fn say_not_kept(&mut self, node: &str, why: &str) {
+        if self.unkept_said.get(node).is_some_and(|said| said == why) {
+            return;
+        }
+        self.tell_all(&format!(
+            "problem what the plugin of {node} holds is not kept: {why}"
+        ));
+        self.unkept_said.insert(node.to_string(), why.to_string());
     }
 
     /// What a node's plugin has been given so far: by the patch, and by the
@@ -3657,6 +3712,14 @@ impl Service {
         let Some(_turn) = turn else {
             return Ok(Some(kept));
         };
+        // The file may hold an edit that this has not heard of.
+        if kind.is_none() {
+            self.catch_up("the state was not kept")?;
+            let there = self.written(&node).is_some() && self.fed(&node, "state").is_none();
+            if !there || self.given(&node) != asked {
+                return Ok(None);
+            }
+        }
         if self.store.locate(&kept.hash).is_none() {
             self.store.put(&kept.bytes).map_err(|e| vec![e])?;
         }
@@ -4624,7 +4687,8 @@ impl Service {
                 self.stage.leave();
             }
             let job = self.timers.news();
-            if output || input || sides || losses || job {
+            let back = self.left.as_mut().is_some_and(Left::take_changed);
+            if output || input || sides || losses || job || back {
                 news.push("audio changed".to_string());
             }
             for line in news {
@@ -6478,17 +6542,31 @@ impl Service {
     /// set the node's `state` to it with an op, which can be undone and is
     /// merged like any other.
     fn save_plugin(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
+        // What was named in the file a moment ago counts.
+        let turn = |service: &mut Service| {
+            let turn = crate::turn(&service.path)
+                .map_err(|e| vec![format!("{}: {e}", service.path.display())])?;
+            service.catch_up("the state was not kept")?;
+            Ok::<_, Vec<String>>(turn)
+        };
+        drop(turn(self)?);
         // What it holds before it was given what the patch names is not to
         // take that one's place.
-        let named = self.given(node).named;
-        let coming = named.is_some_and(|hash| self.stocking.contains(&hash));
-        let named = named.and_then(|hash| self.store.held(&hash));
-        let plugins = &self.stage.player.sandbox.plugins;
-        if plugins.instance(node).is_some() && (coming || !plugins.settled(node, named.as_ref())) {
-            return Err(vec![format!(
-                "node '{node}' is still taking its state: ask again"
-            )]);
+        if self.stage.player.sandbox.plugins.instance(node).is_some() {
+            let why = match self.stands(node) {
+                Stands::Has => None,
+                Stands::Waits => Some("is still taking its state: ask again"),
+                Stands::Without if self.unkept.is_pick(node) => None,
+                Stands::Without => Some(
+                    "plays without the state the patch names for it, which stays: \
+                     `unset` that first to keep what the plugin holds now",
+                ),
+            };
+            if let Some(why) = why {
+                return Err(vec![format!("node '{node}' {why}")]);
+            }
         }
+        let given = self.given(node);
         let bytes = self
             .stage
             .player
@@ -6498,8 +6576,12 @@ impl Service {
             .map_err(|e| vec![e])?;
         // One turn for the bytes and the op that names them, so that a
         // `blob gc` between the two cannot take the bytes away.
-        let _turn =
-            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        let _turn = turn(self)?;
+        if self.given(node) != given {
+            return Err(vec![format!(
+                "node '{node}' was given another state meanwhile: ask again"
+            )]);
+        }
         let hash = self.store.put(&bytes).map_err(|e| vec![e])?;
         let constant = Const::Blob {
             hash,
@@ -6989,10 +7071,12 @@ impl Service {
     fn audio_line(&self) -> String {
         let said = match &self.stage.sound {
             Some(sound) => format!(
-                "{} {}{}",
+                "{} {}{}{}",
                 sound.describe(),
                 self.losses.describe(),
-                self.timers.describe()
+                self.timers.describe(),
+                (self.left.as_ref().filter(|left| left.is_there()))
+                    .map_or(String::new(), |left| format!(" back={:?}", left.card())),
             ),
             None => "audio off".to_string(),
         };
@@ -7288,7 +7372,12 @@ impl Service {
         settings.rate = Some(asked_rate.unwrap_or(rate));
         // While nothing is heard the device is tried first, off this thread:
         // the sound system may be what is stuck.
-        let open = match sound.standing_in() {
+        // So is a card somebody goes back to: it was gone a moment ago, and
+        // may be listed and not play.
+        let returns = what == "device"
+            && (self.left.as_ref())
+                .is_some_and(|left| settings.device.as_deref() == Some(left.card()));
+        let open = match sound.standing_in() || returns {
             true => crate::sound::open_tried,
             false => crate::sound::open,
         };
@@ -7487,6 +7576,31 @@ impl Service {
             None => self.losses.back(),
         }
         true
+    }
+
+    /// The card chosen by its name that is away now, or was at the start.
+    fn card_missed(&self) -> Option<String> {
+        let named = |device: &Option<String>| device.as_deref().is_some_and(|d| d != "default");
+        let sound = self.stage.sound.as_ref();
+        let lost = sound.filter(|sound| named(&sound.settings().device));
+        let lost = lost.and_then(Sound::lost).map(str::to_string);
+        lost.or_else(|| self.chosen.as_ref()?.device.clone())
+    }
+
+    /// Somebody chose another device. A card that was `away` then is looked
+    /// for from now on, as is one they left before that is still away; none
+    /// is that they play on now.
+    fn leave_card(&mut self, away: Option<String>) {
+        let sound = self.stage.sound.as_ref();
+        let plays = sound.map(Sound::name).unwrap_or_default();
+        // Starting a thread is nothing the sound waits for.
+        self.stage.leave();
+        let other = |card: &str| sound::pair(card).0 != sound::pair(&plays).0;
+        let before = self.left.take();
+        self.left = match away {
+            Some(card) => Some(card).filter(|c| other(c)).and_then(Left::look_for),
+            None => before.filter(|left| !left.is_there() && other(left.card())),
+        };
     }
 
     /// The device chosen for this service is there: play on it. When it
@@ -7929,11 +8043,15 @@ impl Service {
             ["audio", what @ ("device" | "input" | "rate" | "latency"), _, ..] => {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();
                 let value = rest.trim_start_matches(what).trim();
-                let done = self.change_audio(what, value);
-                if done.is_ok() && *what == "device" {
-                    self.chosen = None;
+                let away = self.card_missed();
+                match self.change_audio(what, value) {
+                    Ok(_) if *what == "device" => {
+                        self.chosen = None;
+                        self.leave_card(away);
+                        Ok(self.audio_lines())
+                    }
+                    done => done,
                 }
-                done
             }
             ["audio", "route", node, ..] => {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();

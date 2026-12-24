@@ -2,7 +2,7 @@
  * The keybindings catalogue must be COMPLETE.
  *
  * `keybindingActions` is what Settings → Keybindings renders, and it is also
- * what `getConflictingActions` reasons over. An action that a binding set
+ * what `alsoOn` reasons over. An action that a binding set
  * registers at runtime but that is missing from the catalogue is invisible: it
  * cannot be seen, cannot be rebound, and — worse — cannot be detected as the
  * thing a user's new shortcut just collided with. So this test reads the source

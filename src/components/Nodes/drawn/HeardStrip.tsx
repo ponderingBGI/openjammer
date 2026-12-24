@@ -14,7 +14,7 @@ import { coreParts } from '../../../core/coreParts';
 import type { Heard } from '../../../core/heard';
 import { carryKept } from '../../../core/keptDrag';
 import { BLOB_DRAG_TYPE } from '../../../core/nodeKeys';
-import { nextLive } from '../../../motion/live';
+import { everyLiveInCard } from '../../../motion/live';
 import { prefersReducedMotion } from '../../../motion/spring';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useSocket } from '../sockets';
@@ -69,12 +69,11 @@ function HeardStrip({ node, heard }: { node: string; heard: Heard }) {
         place();
         // With less motion it goes on at each answer, twice a second. A silent one looks the same wherever it is.
         if (prefersReducedMotion() || silent) return undefined;
-        let stop = nextLive(function again() {
+        return everyLiveInCard(() => {
             place();
             // It moves by slowly: the next time is when it is half a pixel further.
-            stop = nextLive(again, (500 * span) / (heard.rate * WIDTH * useCanvasStore.getState().zoom));
+            return (500 * span) / (heard.rate * WIDTH * useCanvasStore.getState().zoom);
         });
-        return () => stop();
     }, [heard, base, span, silent]);
 
     const keep = () => {

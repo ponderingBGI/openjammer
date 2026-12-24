@@ -26,7 +26,7 @@
 }
 .oj-beside__body > * { flex-shrink: 0; }
 
-/* Messages stand beside it, not on it, and above the transport, which is there too. */
+/* Messages and what explains things stand beside it, not on it, and above the transport, which is there too. */
 :root { --beside-width: 320px; }
 :root:has(.oj-beside--form:not([hidden])) { --beside-width: 384px; }
 /* A table is as wide as it can be beside the transport, which stands in the middle. */
@@ -35,6 +35,10 @@
     :root:has(.oj-beside) .oj-toasts {
         --toast-right: calc(var(--beside-width) + 2 * var(--space-sm));
         --toast-lift: 72px;
+    }
+    :root:has(.oj-beside:not([hidden])) .oj-help {
+        right: calc(var(--beside-width) + 2 * var(--space-sm));
+        margin-bottom: 56px;
     }
 }
 

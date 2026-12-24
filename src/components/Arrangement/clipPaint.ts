@@ -1,13 +1,12 @@
 import { heardOf, roundsOf } from '../../song/rounds';
-import { stripAt } from '../../song/strips';
+import { drawnAbove } from '../../song/strips';
 import type { ArrangementClip, Source } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
 import { LEAST_NOTE, pitchRows, type Part } from './geometry';
 import { placeOfGain } from './laneLevel';
 
-/** How many pixels a bent note is drawn in at a time, and how long one quiver is. */
+/** How many pixels a bent note is drawn in at a time. */
 const BENT_STEP = 2;
-const QUIVER = 9;
 
 /**
  * Paints a clip's MIDI content into its body.
@@ -62,10 +61,7 @@ export function paintClipCanvas(
                     continue;
                 }
                 /** How far above its key the note is heard, in rows. */
-                const up = (x: number) => {
-                    const at = tickAt(x) - shift;
-                    return 2 * stripAt(source.bend, at) + stripAt(source.wheel, at) * Math.sin(2 * Math.PI * x / QUIVER) / 2;
-                };
+                const up = (x: number) => drawnAbove(source, tickAt(x) - shift, x);
                 const [first, last] = [Math.max(left, part.left - BENT_STEP), Math.min(left + wide, part.left + part.width + BENT_STEP)];
                 context.beginPath();
                 context.moveTo(first, y + thick / 2 - up(first) * row);

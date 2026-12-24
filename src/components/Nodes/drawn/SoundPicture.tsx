@@ -15,6 +15,7 @@ import { splitStoreId } from '../../../core/coreGroups';
 import { CORE_DRIVEN_KEY, swayOf } from '../../../core/nodeKeys';
 import { swayed } from '../../../core/sway';
 import { holdDial } from '../../../midi/deviceStore';
+import { everyLiveInCard } from '../../../motion/live';
 import { Pose } from '../../../motion/spring';
 import { useGraphStore } from '../../../store/graphStore';
 import { useGestureBracket } from '../nodeControls';
@@ -220,7 +221,7 @@ function useMovement(node: GraphNode, drawing: Drawing, values: Values, away: Re
         const swing = new Pose((at) => {
             away.current = [...at];
             pose.again();
-        });
+        }, everyLiveInCard);
         const by = new Map<string, number>();
         show.current = () => {
             const { data, values } = latest.current;

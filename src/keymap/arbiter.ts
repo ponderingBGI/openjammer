@@ -15,9 +15,16 @@ import type { BindingEntry, BindingSet } from './types';
  */
 let walking = false;
 
+/** The page says it too: cards seen from far away can be walked to only then (`FarCards.css`). */
+function walk(goes: boolean): void {
+    if (goes === walking) return;
+    walking = goes;
+    document.documentElement.toggleAttribute('data-walking', goes);
+}
+
 /** The pointer took over: the next `Tab` is the timeline's again. */
 export function endWalk(): void {
-    walking = false;
+    walk(false);
 }
 
 function tabIsTheBrowsers(target: EventTarget | null): boolean {
@@ -44,15 +51,17 @@ function runSets(event: KeyboardEvent, pressed: Pressed, sets: readonly BindingS
 
 export function resolveKeydown(event: KeyboardEvent): boolean {
     // Before any early return, so a walk that starts or ends in a text field counts.
-    if (event.key === 'Tab' && event.shiftKey) walking = true;
-    if (event.key === 'Escape') walking = false;
+    // The Linux app hears Shift and Tab as a key without a name.
+    const tab = event.key === 'Tab' || event.code === 'Tab';
+    if (tab && event.shiftKey) walk(true);
+    if (event.key === 'Escape') walk(false);
 
     const isNativeCopy = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c' && hasNativeTextSelection();
     if (isEditableTarget(event.target) || isNativeCopy) return false;
 
     const allSets = getBindingSets();
 
-    if (event.key === 'Tab' && tabIsTheBrowsers(event.target)) return false;
+    if (tab && tabIsTheBrowsers(event.target)) return false;
 
     /*
      * While dragging, Escape may reach the normal ladder; every other key is
@@ -72,7 +81,7 @@ export function resolveKeydown(event: KeyboardEvent): boolean {
     const canvas = useCanvasStore.getState();
     const dragActive = canvas.isDragging || canvas.isPanning || canvas.isConnecting;
     if (dragActive && event.key !== 'Escape') {
-        if (event.key === 'Tab') return false;
+        if (tab) return false;
         event.preventDefault();
         return true;
     }

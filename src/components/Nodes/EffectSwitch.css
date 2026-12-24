@@ -27,7 +27,7 @@
 }
 
 /* An effect that is off is there and does nothing: its picture steps back. */
-.oj-node:has(.effect-switch[aria-pressed='false']) :is(.oj-node__title, .oj-node__content > :not(.oj-node__ports)) {
+.oj-node[data-off] :is(.oj-node__title, .oj-node__content > :not(.oj-node__ports)) {
     opacity: 0.4;
     filter: grayscale(1);
 }

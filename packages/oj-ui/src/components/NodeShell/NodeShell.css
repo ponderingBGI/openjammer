@@ -196,7 +196,7 @@
 }
 
 /* A key on one of its sockets, or on something in the fold, holds a card open too. */
-.oj-node:not(.is-open, :has(.oj-port:focus-visible, .oj-node__fold :focus-visible)) {
+.oj-node:not(.is-open, .is-keyed) {
     .oj-node__fold:not(.is-shown) {
         grid-template-rows: 0fr;
         /* The gap before it closes with it. */
@@ -240,7 +240,7 @@
 
 /* The canvas is wider than high: its sockets stand in a row, and what was folded comes out beside its face.
    A device is drawn as it is. */
-.oj-node.is-room:not(.is-device) > .oj-node__content:has(.oj-node__fold) {
+.oj-node.is-room:not(.is-device) > .oj-node__content[data-folds] {
     display: grid;
     grid-template-columns: auto auto;
     gap: 0 24px;

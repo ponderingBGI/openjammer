@@ -116,7 +116,7 @@ const pushed = new Map<string, Pushed>();
 let opened: { id: string; card: HTMLElement; width: number; height: number } | null = null;
 
 /** What of a card is moved: its frame, or where it has none (a speaker, a group) the card itself, which nothing else transforms. */
-const cardIn = (root: HTMLElement | null): HTMLElement | null => (root?.style.display === 'contents' ? root.firstElementChild as HTMLElement | null : root);
+export const cardIn = (root: HTMLElement | null): HTMLElement | null => (root?.style.display === 'contents' ? root.firstElementChild as HTMLElement | null : root);
 /** A frame has its place in its `transform`, so it goes aside by the other property. */
 const draw = ({ card, at }: Pushed): void => {
     const [x, y] = [`${at.x.toFixed(2)}px`, `${at.y.toFixed(2)}px`];
