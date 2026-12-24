@@ -6,7 +6,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -59,7 +59,7 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         expect(differs(keeper().recipe.now(), stateNow(page), true)).toEqual([]);
     };
 
-    const serve = async () => {
+    const serve = async (withSteps = true) => {
         rmSync(`${file}.ws`, { force: true });
         engine = spawn(OJ!, ['serve', file, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, stdio: 'ignore', env: engineEnv({ OJ_STORE: '' }) });
         const [url, word] = await until('the door', () => {
@@ -69,6 +69,7 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         page = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
         binding = attachCoreGraph(page);
         await page.connect();
+        if (!withSteps) return;
         await until('the steps', () => useSteps.getState().keeper);
         await keeper().idle();
     };
@@ -304,5 +305,33 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         expect(lastOf((step) => !step.quiet)).toMatchObject({ lines: ['song node said midi len=960'] });
         await exact();
         other.close();
+    }, 60_000);
+
+    it('opens a project whose steps are broken, or cannot be read at all, as it is', async () => {
+        await exact();
+        const holds = () => JSON.stringify([...page.patch.nodes].map(([id, { kind, sets }]) => [id, kind, [...sets]]));
+        const before = holds();
+        const saved = readFileSync(file, 'utf8');
+        await leave();
+        writeFileSync(`${file}.steps`, Buffer.concat([Buffer.from([0xff, 0xfe, 0x00, 0x0a]), Buffer.from('{"k":"step","id":4,"says":"x","lines":["del osc"]}\n{"k":"st')]));
+        await serve();
+        expect([holds(), readFileSync(file, 'utf8')]).toEqual([before, saved]);
+        // They begin here.
+        await edit('set osc.freq 410');
+        await keeper().idle();
+        expect(says()).toEqual(['Change Osc freq']);
+        await leave();
+        await serve();
+        expect(says()).toEqual(['Change Osc freq']);
+        await exact();
+        await leave();
+        rmSync(`${file}.steps`);
+        mkdirSync(`${file}.steps`);
+        await serve(false);
+        await edit('set osc.freq 411');
+        await wait(600);
+        expect([value('osc.freq'), useSteps.getState().keeper]).toEqual(['411', null]);
+        await history('undo').catch(() => undefined);
+        await until('the undo', () => value('osc.freq') === '410');
     }, 60_000);
 });
