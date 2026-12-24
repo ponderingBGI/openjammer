@@ -763,6 +763,10 @@ test('a recorder in a page records what is played; the take is dragged onto the 
     const wired = await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node rec audio.recorder', 'layout node rec place x=40 y=420', 'wire synth.audio -> rec.audio']).then((a) => a.ok));
     expect(wired).toBe(true);
     const card = node(page, 'rec');
+    // The recorder lies under the timeline: the canvas is moved up from under it.
+    await expect(card).toBeVisible();
+    await page.mouse.move(640, 60);
+    await page.mouse.wheel(0, 300);
     await openCard(page, 'rec');
 
     // A note, recorded for as long as the clock on the card says.
