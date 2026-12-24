@@ -14,7 +14,7 @@ node l0      location type="loop" at=0 end=15360 name="Loop"
 | Kind | What it is | Inputs |
 |---|---|---|
 | `song` | the song itself, at most one | `name`, `ppq` (ticks in a beat, 960 when it does not say), `key` (the key it is set to, such as `C minor`; the engine plays every note as it is) |
-| `track` | one track | `name`, `colour`, `order` (tracks are shown from the lowest up), `into` (the group it goes into, another track of the song), `mute`, `solo`, `gain` (0 to 4, 1 when it does not say), `pan` (-1 left to 1 right, 0 when it does not say) and `aside` (1 for a finished song that stands beside this one to compare with: a solo leaves it as it is, and it does not count for how long the song is) |
+| `track` | one track | `name`, `colour`, `order` (tracks are shown from the lowest up), `into` (the group it goes into, another track of the song), `mute`, `solo`, `gain` (0 to 4, 1 when it does not say), `pan` (-1 left to 1 right, 0 when it does not say), `shared` (1 for an effect that other tracks send a part of their sound to, through an `audio.send`: a solo of a track leaves it to be heard, and it has none of its own) and `aside` (1 for a finished song that stands beside this one to compare with: a solo leaves it as it is, and it does not count for how long the song is) |
 | `midi` | notes a clip shows a window onto | `name`, `len` |
 | `audio` | a sound a clip plays, recorded or brought in as a file, named by the hash of its bytes | `name`, `sound` (`blob:<hash>:<name>.wav`, kept in `song.oj.blobs/`), `frames`, `rate`, `channels`, `peaks` (a picture of it for a page: 256 bytes in hex, the loudest of each part) |
 | `note` | one note of the `midi` node `of` names | `of`, `at`, `len`, `key` (0 to 127), `vel` (0 to 127) |

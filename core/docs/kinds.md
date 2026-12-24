@@ -302,6 +302,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room |
 | `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
+| `audio.send` | lets a part of a sound go somewhere else too: how much of a track goes into a reverb that several share ([The song](timeline.md)) |
 | `audio.chorus`, `audio.flanger`, `audio.phaser` | one sound made into several, a jet, a swirl; the flanger is a kind made of a patch, around a chorus |
 | `audio.tremolo` | louder and softer, smooth or chopped, both sides together or from side to side |
 | `audio.compressor`, `audio.duck` | evens a sound out; makes one sound step back while another is heard, as a pad under a kick |

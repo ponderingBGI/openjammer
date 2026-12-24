@@ -16,7 +16,8 @@ kind  ctl.print
 # Put on wires by the compiler.
 kind  audio.mono
 kind  audio.widen
-# Put on cables by the canvas: a sound to a number, notes to a colour or a number, notes or a number to a button.
+# Put on cables by the canvas: a part of a sound, a sound to a number, notes to a colour or a number, notes or a number to a button.
+kind  audio.send
 kind  audio.level
 kind  audio.switch
 kind  ctl.sway

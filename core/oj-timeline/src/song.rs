@@ -86,7 +86,8 @@ in solo value default=0 min=0 max=1
 in gain value default=1 min=0 max=4 unit=x
 in pan value default=0 min=-1 max=1
 in into value text
-in aside value default=0 min=0 max=1",
+in aside value default=0 min=0 max=1
+in shared value default=0 min=0 max=1",
     "kind midi
 in name value text
 in len value default=3840 min=0 max=16777216 unit=ticks",
@@ -558,9 +559,16 @@ pub struct Track {
     pub audio: Vec<Audio>,
 }
 
-/// Whether the track `n` is soloed.
+/// Whether the track `n` is soloed. An effect that tracks share is not: alone
+/// there would be nothing to hear of it.
 fn soloed(n: &Node) -> bool {
-    number(n, "solo", 0.0) >= 0.5
+    number(n, "solo", 0.0) >= 0.5 && !shared(n)
+}
+
+/// Whether the track `n` is an effect that other tracks share, each sending a
+/// part of its sound there: soloed, a track is heard with its part of it.
+fn shared(n: &Node) -> bool {
+    number(n, "shared", 0.0) >= 0.5
 }
 
 /// Whether the track `n` stands beside the song, to compare it with: it is no
@@ -571,9 +579,9 @@ pub(crate) fn aside(n: &Node) -> bool {
 }
 
 /// Leave only the track `track` to be heard, for a file of its own: through
-/// its effects, its level and the groups it is in, as in the song, and past
-/// the master, which is for all of it together. So the files of all tracks,
-/// one on the other, are the song before its master.
+/// its effects, its level, the groups it is in and what it shares with others,
+/// as in the song, and past the master, which is for all of it together. So
+/// the files of all tracks, one on the other, are the song before its master.
 pub fn only(patch: &mut Patch, song: &mut Patch, track: &str) -> Result<(), Vec<String>> {
     if !(song.nodes.iter()).any(|n| n.kind == "track" && n.id == track) {
         return Err(vec![format!("the song has no track '{track}'")]);
@@ -600,8 +608,9 @@ pub fn only(patch: &mut Patch, song: &mut Patch, track: &str) -> Result<(), Vec<
 struct Solo<'a>(Option<BTreeSet<&'a str>>);
 
 impl<'a> Solo<'a> {
-    /// With none soloed, all. Else those that are, with all that is in them
-    /// and every group they are in, which their sound goes through.
+    /// With none soloed, all. Else those that are, with all that is in them,
+    /// and what tracks share, each with every group it is in, which its sound
+    /// goes through.
     fn of(song: &'a Patch) -> Solo<'a> {
         let tracks = || song.nodes.iter().filter(|n| n.kind == "track");
         if !tracks().any(soloed) {
@@ -610,6 +619,7 @@ impl<'a> Solo<'a> {
         let own: BTreeSet<&str> = tracks().filter(|n| soloed(n)).map(|n| &*n.id).collect();
         let into: BTreeMap<&str, &str> = tracks().map(|n| (&*n.id, text(n, "into"))).collect();
         let mut heard = own.clone();
+        let goes_along: BTreeSet<&str> = tracks().filter(|n| shared(n)).map(|n| &*n.id).collect();
         for id in into.keys() {
             // A group that would be in itself goes round once.
             let mut way = vec![*id];
@@ -619,7 +629,7 @@ impl<'a> Solo<'a> {
                 }
                 way.push(up);
             }
-            if own.contains(id) {
+            if own.contains(id) || goes_along.contains(id) {
                 heard.extend(&way);
             } else if way.iter().any(|up| own.contains(up)) {
                 heard.insert(id);
@@ -1267,6 +1277,22 @@ node bass track";
         // One in itself, and one in a group that is not there, are as any other.
         assert_eq!(heard("\nset all.into \"drums\"\nset bass.solo 1"), ["bass"]);
         assert_eq!(heard("\nset bass.into \"gone\"\nset bass.solo 1"), ["bass"]);
+    }
+
+    #[test]
+    fn a_soloed_track_is_heard_with_what_it_shares() {
+        let heard = |lines: &str| {
+            let s = song(&format!(
+                "node t track\nnode u track\nnode room track shared=1 into=\"wet\"\nnode wet track{lines}"
+            ));
+            let on = (s.tracks.iter()).filter(|(_, track)| track.audible);
+            on.map(|(id, _)| id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(heard(""), ["room", "t", "u", "wet"]);
+        assert_eq!(heard("\nset t.solo 1"), ["room", "t", "wet"]);
+        assert_eq!(heard("\nset t.solo 1\nset room.mute 1"), ["t", "wet"]);
+        // On its own it would be silent, so its solo changes nothing.
+        assert_eq!(heard("\nset room.solo 1"), ["room", "t", "u", "wet"]);
     }
 
     #[test]

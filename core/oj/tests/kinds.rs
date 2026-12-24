@@ -1051,6 +1051,37 @@ fn a_crossfader_goes_from_one_sound_to_the_other_at_equal_power() {
 }
 
 #[test]
+fn a_send_lets_a_part_of_a_sound_go_on_and_never_jumps() {
+    let scratch = Scratch::new("send");
+    let render = |amount: &str| {
+        scratch.render(
+            &format!(
+                "node src test.dc v=0.5\nnode left audio.pan pan=-1\nnode part audio.send {amount}\nnode out audio.out\n\
+                 wire src.audio -> left.audio\nwire left.audio -> part.audio\nwire part.audio -> out.audio\n"
+            ),
+            "0.1",
+        )
+    };
+    // Nothing goes there until it is told how much.
+    assert!(render("").iter().all(|x| *x == 0.0));
+    let (all, _) = sides(&render("amount=1"));
+    let (half, right) = sides(&render("amount=0.5"));
+    let end = *half.last().unwrap();
+    assert!(
+        (end * 2.0 - all.last().unwrap()).abs() < 0.001 && end > 0.1,
+        "{end}"
+    );
+    // What is on one side stays there.
+    assert!(right.iter().all(|x| x.abs() < 0.001));
+    // Put in under a held sound, it comes in step by step.
+    let step = all
+        .windows(2)
+        .map(|two| (two[1] - two[0]).abs())
+        .fold(0.0, f32::max);
+    assert!(step < 0.01, "{step}");
+}
+
+#[test]
 fn a_vocoder_gives_the_synth_the_bands_of_the_voice() {
     let scratch = Scratch::new("vocoder");
     let loud = |voice: &str, synth: &str, after: &str| {
