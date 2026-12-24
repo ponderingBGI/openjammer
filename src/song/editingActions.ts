@@ -8,7 +8,7 @@ import { closeLoop } from './loopInk';
 import { again, carried, lanesDown, movedBy, silenced, type Stretch } from './stretch';
 import { addSection, deleteRange, deleteTime, duplicateClips, insertTime, moveTime, nudge, pasteCutBuffer, songTracks, splitAt, splitRange } from './ops';
 import { sectionSpans } from './sections';
-import { keepHeard, picksOf, stepTake, takeHeard, takesIn } from './takes';
+import { keepHeard, picksOf, stepTake, stretchOf, takeHeard, takesIn } from './takes';
 import { buildTempoMap, sampleToTick } from './tempoMap';
 import { arrangementLengthTicks, barsOn, meterAt, timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource } from './types';
@@ -442,11 +442,8 @@ function takeStretch(): TimeRangeSelection | null {
     const clips = chosenClips();
     if (!clips.length) return null;
     if (going?.chosen === whereTheyLie(clips)) return going.stretch;
-    return {
-        fromTick: Math.min(...clips.map((clip) => clip.startTick)),
-        toTick: Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)),
-        trackIds: tracksOfChosenClips().map((track) => track.id ?? track.ref),
-    };
+    const { from, to } = stretchOf(useArrangementStore.getState().arrangement!, clips);
+    return { fromTick: from, toTick: to, trackIds: tracksOfChosenClips().map((track) => track.id ?? track.ref) };
 }
 
 function tracksOfChosenClips(): ArrangementTrack[] {

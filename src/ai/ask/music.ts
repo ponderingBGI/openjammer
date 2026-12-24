@@ -15,7 +15,7 @@ import { plainName } from '../../song/goTo';
 import { addSection, drawNotes, splitAt, writtenOut } from '../../song/ops';
 import { sectionSpans } from '../../song/sections';
 import { soundsIn } from '../../song/soundsIn';
-import { isCovered } from '../../song/takes';
+import { heardOfTakes, picksOf, pickTake, takeRows } from '../../song/takes';
 import { tickInSource } from '../../song/rounds';
 import { arrangementLengthTicks, barEnd, barOf, barStart, barToTick, meterAt, timebase, type Timebase } from '../../song/time';
 import { linePoints, tempoLine } from '../../song/tempoChanges';
@@ -24,6 +24,7 @@ import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, A
 import { toldApart } from '../../components/Arrangement/trackTint';
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
+import { KEYS_KIND } from '../../core/keysModes';
 import type { sendsOf } from '../../core/sends';
 import { hearsOthers } from '../../song/groups';
 import { isKeptFree } from '../../core/keptFree';
@@ -72,13 +73,18 @@ export const MUSIC_LINES = [
     'stop',
     'go <section> [now]',
     'stay',
-    'record <track> [<bars of count-in>]',
+    'record <track> [<bars of count-in>] [from <bar>] [ready]',
+    'take <track> <number> [<first bar> <last bar>]',
     'automate <node>.<input> <bar.beat>=<value> <bar.beat>=<value> ...',
     'automate <node>.<input> off',
     'set <track>.gain <dB>',
     'set <track>.pan <-1 to 1>',
+    'set <track>.mute <0 or 1>',
+    'set <track>.solo <0 or 1>',
     'click on',
     'click off',
+    'keys on [<keyboard>]',
+    'keys off',
     'share <name> <kind> <input>=<value> ... <- <track>=<0 to 1> <track>=<0 to 1> ...',
     'share <name> <- <track>=<0 to 1> ...',
     'del <track>',
@@ -112,16 +118,19 @@ export type MusicOp =
     | { op: 'section'; name: string; bars: [number, number] | null }
     | { op: 'go'; section: string; now: boolean }
     | { op: 'stay' }
-    | { op: 'record'; track: string; countIn: 0 | 1 | 2 }
+    | { op: 'record'; track: string; countIn: 0 | 1 | 2; bar?: number; ready?: true }
+    | { op: 'take'; track: string; take: number; bars?: [number, number] }
     | { op: 'click'; on: boolean }
+    | { op: 'keys'; on: boolean; node?: string }
     | { op: 'automate'; node: string; port: string; steps: boolean; points: Placed[] }
     | { op: 'level'; track: string; port: 'gain' | 'pan'; value: number }
+    | { op: 'heard'; track: string; port: 'mute' | 'solo'; on: boolean }
     | { op: 'share'; name: string; kind?: string; sets: [input: string, value: string][]; of: { track: string; amount: number }[] }
     | { op: 'del'; track: string }
     | { op: 'name'; track: string; name: string }
     | ChosenOp;
 
-const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'click', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'share']);
+const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'share']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
 export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
@@ -133,6 +142,7 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     /** The lane of an effect that tracks share goes by the name of the effect, which is a node too. */
     const isShared = (id: string) => newShared.has(id) || Boolean(song?.tracks.some((track) => track.shared && isCalled(track, id)));
     const names: MusicOp[] = [];
+    const gone = new Set<string>();
     // What `gain` and `pan` are said of: a node of that name has inputs of its own.
     const isTrack = (id: string) => !newNodes.has(id) && (isShared(id) || song?.tracks.some((track) => track.id !== undefined && songId(track.id) === id) || (titleOf(id) === undefined && (newTracks.has(id) || song?.tracks.some((track) => isCalled(track, id)))));
     for (const [i, line] of lines.entries()) {
@@ -145,6 +155,11 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             const [, track, port] = LEVEL.exec(id!)!;
             const [said, more] = withoutRemark(line).trim().split(/\s+/).slice(2);
             const value = word === 'unset' ? 0 : Number(said ?? NaN);
+            if (port === 'mute' || port === 'solo') {
+                if (more !== undefined || (value !== 0 && value !== 1)) return { refused: `line ${i + 1}, ${line.trim()}: it is 1 or 0: set beat.${port} 1` };
+                ops.push({ op: 'heard', track: track!, port, on: value === 1 });
+                continue;
+            }
             if (more !== undefined || !Number.isFinite(value)) return { refused: `line ${i + 1}, ${line.trim()}: it is one number, ${port === 'gain' ? 'in dB: set beat.gain -6' : '-1 left to 1 right: set beat.pan -0.3'}` };
             ops.push({ op: 'level', track: track!, port: port as 'gain' | 'pan', value });
         } else if (word === 'name') {
@@ -164,15 +179,24 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             const op = parseMusic(line.replace(/\s#.*$/, ''));
             if (typeof op === 'string') return { refused: `line ${i + 1}, ${line.trim()}: ${op}` };
             ops.push(op);
-        } else rest.push(line);
+        } else {
+            rest.push(line);
+            if (word === 'del' && !newNodes.has(id!)) gone.add(id!);
+        }
     }
+    // What the song moved of a node goes with it, or with the track that moved it.
+    const kept = (song?.tracks ?? []).filter((track) => !ops.some((op) => op.op === 'del' && (songId(nameOf(track)) === op.track || isCalled(track, op.track))));
+    const still = kept.flatMap((track) => track.automation ?? []).flatMap(({ ref, points }): MusicOp[] => {
+        const [, node, port] = /^([^.]+)\.(.+)$/.exec(ref) ?? [];
+        return points.length && gone.has(node!) ? [{ op: 'automate', node: node!, port: port!, steps: false, points: [] }] : [];
+    });
     // What moves over time needs its track, which may be made further down.
-    const turn = ({ op }: MusicOp) => (op === 'automate' || op === 'level' ? 2 : op === 'share' ? 1 : 0);
-    return { ops: [...ops.sort((a, b) => turn(a) - turn(b)), ...names], rest: rest.join('\n') };
+    const turn = ({ op }: MusicOp) => (op === 'automate' || op === 'level' || op === 'heard' ? 2 : op === 'share' ? 1 : 0);
+    return { ops: [...ops.sort((a, b) => turn(a) - turn(b)), ...still, ...names], rest: rest.join('\n') };
 }
 
-/** A track's own loudness or side. */
-const LEVEL = /^([^\s.]+)\.(gain|pan)$/;
+/** A track's own loudness or side, and whether it is heard. */
+const LEVEL = /^([^\s.]+)\.(gain|pan|mute|solo)$/;
 
 const SEMITONES: Record<string, number> = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
 
@@ -293,12 +317,20 @@ export function parseMusic(line: string): MusicOp | string {
             return section ? { op, section, now } : shape;
         }
         case 'record': {
-            const [track, bars = '0'] = words;
-            if (!track || words.length > 2) return shape;
-            return /^[012]$/.test(bars) ? { op, track, countIn: Number(bars) as 0 | 1 | 2 } : 'the count-in is 0, 1 or 2 bars';
+            const [, track, bars = '0', at, ready] = /^record (\S+)(?: (\d+))?(?: from (\d+))?( ready)?$/.exec([op, ...words].join(' ')) ?? [];
+            const from = at === undefined ? undefined : bar(at);
+            if (!track || from === null) return shape;
+            return /^[012]$/.test(bars) ? { op, track, countIn: Number(bars) as 0 | 1 | 2, ...(from ? { bar: from } : {}), ...(ready ? { ready: true } : {}) } : 'the count-in is 0, 1 or 2 bars';
+        }
+        case 'take': {
+            const [take, ...bars] = words.slice(1).map(bar);
+            if (!take || bars.length % 2 || bars.length > 2 || bars.includes(null) || bars[0]! > bars[1]!) return shape;
+            return { op, track: words[0]!, take, ...(bars.length ? { bars: bars as [number, number] } : {}) };
         }
         case 'click':
             return words.length === 1 && /^(on|off)$/.test(words[0]!) ? { op, on: words[0] === 'on' } : shape;
+        case 'keys':
+            return /^(on( \S+)?|off)$/.test(words.join(' ')) ? { op, on: words[0] === 'on', ...(words[1] !== undefined ? { node: words[1] } : {}) } : shape;
         case 'automate': {
             const [, node, port] = /^(\S+)\.([^\s.]+)$/.exec(words[0] ?? '') ?? [];
             const steps = words.at(-1) === 'steps';
@@ -404,9 +436,11 @@ export interface PlannedMusic {
     /** The loop switched on or off, when it was asked for. */
     loop?: boolean;
     /** What the song does then: play, from a tick when one was said, or pause. */
-    then?: { play: true; from?: number } | { play: false } | { go: string; now: boolean } | { stay: true } | { record: string; countIn: 0 | 1 | 2 };
+    then?: { play: true; from?: number } | { play: false } | { go: string; now: boolean } | { stay: true } | { record: string; countIn: 0 | 1 | 2; from?: number; ready?: true };
     /** The metronome switched on or off. */
     click?: boolean;
+    /** The keys of the computer play this keyboard, or the first there is, or are shortcuts again. */
+    keys?: { on: boolean; node?: string };
     /** What the song moves now, by track: the lane to open under it. */
     lanes: Map<string, string>;
     /** The lanes that are gone: one that is open closes. */
@@ -486,7 +520,8 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                     plan.tracks.set(op.id, songId(nameOf(there)));
                     break;
                 }
-                const why = players.whyNot(op.to) ?? now.tracks.filter((track) => track.ref === op.to).map((track) => `the track ${songId(nameOf(track))} plays ${op.to} already: write its notes there, or add another instrument for this one`)[0];
+                const player = now.tracks.find((track) => track.ref === op.to);
+                const why = player ? `${op.to} has the track ${songId(nameOf(player))} already: write its notes there, or record there again for another take. For a track beside it, add another node` : players.whyNot(op.to);
                 if (why) return { refused: why };
                 const id = addTrack(op.id, op.to);
                 plan.tracks.set(op.id, id);
@@ -553,12 +588,29 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             case 'record': {
                 const track = find(op.track);
                 if (!track) return lacks(op.track);
-                plan.then = { record: nameOf(track), countIn: op.countIn };
+                plan.then = { record: nameOf(track), countIn: op.countIn, ...(op.ready ? { ready: true } : {}), ...(op.bar ? { from: barToTick(tb, op.bar) } : {}) };
+                break;
+            }
+            case 'take': {
+                const track = find(op.track);
+                if (!track) return lacks(op.track);
+                const [from, to] = op.bars ? [barToTick(tb, op.bars[0]), barToTick(tb, op.bars[1] + 1)] : [0, Infinity];
+                const rows = takeRows(now, track);
+                const those = (rows[op.take - 1] ?? []).filter((clip) => clip.startTick < to && from < clip.startTick + clip.lengthTick);
+                if (!those.length) return { refused: rows.length ? `${op.track} has ${rows.length} takes, and ${op.take > rows.length ? 'no more' : `take ${op.take} does not lie in those bars`}` : `${op.track} has no takes that lie over each other: record one over what is there, with: record ${op.track}` };
+                for (const { id } of those) {
+                    const here = find(op.track)!;
+                    put(...pickTake(now, here, here.clips.find((clip) => clip.id === id)!, from, to, mint));
+                }
                 break;
             }
             case 'click':
                 if (op.on && !now.tracks.length) return { refused: 'the click needs a song to keep the time of: add a track with it, track <id> -> <instrument they play>' };
                 plan.click = op.on;
+                break;
+            case 'keys':
+                if (op.node !== undefined && players.kindOf(op.node) !== KEYS_KIND) return { refused: `${op.node} is no keyboard of theirs: the keys of the computer play a ${KEYS_KIND}` };
+                plan.keys = { on: op.on, ...(op.node !== undefined ? { node: op.node } : {}) };
                 break;
             case 'share': {
                 const { name, kind, sets, of } = op;
@@ -603,6 +655,12 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 if (wrong) return { refused: wrong };
                 if (track.automation?.some(({ ref, points }) => points.length && ref === outputStageRefs(track)[port])) return { refused: `the song moves ${op.track}.${port}: write its line anew, or first: automate ${op.track}.${port} off` };
                 put(port === 'gain' ? { kind: 'setTrackGain', trackId: nameOf(track), gainDb: value } : { kind: 'setTrackPan', trackId: nameOf(track), pan: value });
+                break;
+            }
+            case 'heard': {
+                const track = find(op.track);
+                if (!track) return lacks(op.track);
+                put(op.port === 'mute' ? { kind: 'setTrackMute', trackId: nameOf(track), mute: op.on } : { kind: 'setTrackSolo', trackId: nameOf(track), solo: op.on });
                 break;
             }
             case 'chosen': {
@@ -825,16 +883,26 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
             lines.push(`${amounts ? `share ${name} <- ${amounts}` : `# ${name} is an effect the tracks share, and nothing goes there yet`}${there.map(({ node, by, from }) => (by ? ` # ${by} turns ${from}, at ${node}.amount` : '')).join('')}`);
             continue;
         }
-        lines.push(`track ${id} -> ${track.ref}${track.name && track.name.toLowerCase() !== id.toLowerCase() ? ` # ${track.name}` : ''}${track.mute ? ' # muted' : ''}`);
+        lines.push(`track ${id} -> ${track.ref}${track.name && track.name.toLowerCase() !== id.toLowerCase() ? ` # ${track.name}` : ''}`);
+        if (track.mute) lines.push(`set ${id}.mute 1`);
+        if (track.solo) lines.push(`set ${id}.solo 1`);
         if (track.gainDb) lines.push(`set ${id}.gain ${short(track.gainDb)}`);
         if (track.pan) lines.push(`set ${id}.pan ${short(track.pan)}`);
         const drums = DRUM_KINDS.has(kindOf(track.ref) ?? '');
         const heard = track.clips.flatMap((clip) => (clip.mute ? [] : heldOf(song, { clipIds: [clip.id!] }, true)));
         lines.push(...noteLines(tb, id, heard, drums, MOST_SHOWN));
+        const [rows, picks] = [takeRows(song, track), picksOf(song, track)];
         for (const clip of track.clips) {
             const source = song.sources?.[clip.sourceId];
-            if (source?.kind !== 'audio') continue;
-            lines.push(`# ${id} has the recording ${clip.name ?? clip.id} from ${near(tb, clip.startTick)} to ${near(tb, clip.startTick + clip.lengthTick)}${isCovered(track, clip) ? ', a take under another that is not heard' : clip.mute ? ', muted' : printSounds(tb, clip, soundsIn(source, clip, song, tb.ppq))}`);
+            const take = rows.findIndex((row) => row.includes(clip)) + 1;
+            // Notes are written out above, and what was picked of a take is said of the take.
+            if (picks.has(clip) || (source?.kind !== 'audio' && !take)) continue;
+            const end = clip.startTick + clip.lengthTick;
+            const heard = take ? heardOfTakes(song, track, clip.startTick, end).filter((one) => one.take === clip) : [];
+            const whole = heard.length === 1 && heard[0]!.from === clip.startTick && heard[0]!.to === end;
+            const where = !take || whole ? '' : heard.length ? `, heard from ${heard.map(({ from, to }) => `${near(tb, from)} to ${near(tb, to)}`).join(', ')}` : ', not heard: another take is';
+            const sounds = source?.kind !== 'audio' || clip.mute || (take && !heard.length) ? '' : printSounds(tb, clip, soundsIn(source, clip, song, tb.ppq));
+            lines.push(`# ${id} has ${take ? `take ${take} of ${rows.length}` : `the recording ${clip.name ?? clip.id}`} from ${near(tb, clip.startTick)} to ${near(tb, end)}${clip.mute ? ', muted' : `${where}${sounds}`}`);
         }
     }
     // After all the tracks, for one of them may play what another moves.

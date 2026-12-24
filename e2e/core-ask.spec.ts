@@ -120,6 +120,29 @@ test('an ask waits for an account in its own field, works while the person goes 
     await expect(node(page, 'synth')).toBeVisible();
 });
 
+test('who asks to play with the keys can play at once: they are on, and Esc makes them shortcuts again', async ({ page }) => {
+    await page.route('https://openrouter.ai/api/v1/responses', (route) => route.fulfill(
+        (route.request().postDataJSON() as { input: unknown[] }).input.length === 1
+            ? turn({ type: 'function_call', call_id: 'c1', name: 'edit', arguments: JSON.stringify({ lines: 'kind synth instrument.electric-piano\nkeys on' }) })
+            : turn({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Press any letters.' }] }),
+    ));
+    await page.goto('/?core=web');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const isOn = page.locator('[data-core-keys-on]').first();
+    await expect(isOn).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Control+k');
+    await field(page).fill('I just want to press keys and have it sound nice');
+    await page.keyboard.press('Enter');
+    await page.getByLabel('A key from Claude, OpenAI or OpenRouter').fill('sk-or-v1-0123456789abcdef0123456789abcdef');
+    await expect(page.getByRole('status').filter({ hasText: 'Press any letters.' })).toBeVisible();
+    await expect(isOn).toHaveAttribute('aria-pressed', 'true');
+
+    await page.keyboard.press('z');
+    await expect(page.getByTestId('ink')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(isOn).toHaveAttribute('aria-pressed', 'false');
+});
+
 test('a name is a command: it adds the node without asking anybody', async ({ page }) => {
     await page.goto('/?core=web');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });

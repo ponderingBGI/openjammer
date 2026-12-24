@@ -390,7 +390,8 @@ export function moveClips(arrangement: Arrangement, clipIds: readonly string[], 
         const destination = arrangement.tracks[Math.max(0, Math.min(arrangement.tracks.length - 1, sourceIndex + trackDelta))];
         return { kind: 'moveClip', clipId: clip.id!, startTick: clip.startTick + clampedDelta, trackId: destination?.id };
     });
-    if (options.ripple && !options.toTrackId && clampedDelta !== 0) {
+    // What comes later goes along in time, and stays on its own track.
+    if (options.ripple && clampedDelta !== 0) {
         const moving = new Set(movable.map(({ clip }) => clip.id));
         const trackIds = [...new Set(movable.map(({ track }) => track.id!))];
         const threshold = Math.min(...movable.map(({ clip }) => clip.startTick));

@@ -1,13 +1,13 @@
 /**
  * The song's notes as a standard MIDI file, with its tempos, its meters and its
- * marks: one track for each track of the song that has notes. Every program
+ * marks: one track for each track of the song that has notes, bent as they are. Every program
  * that makes music opens it, Pro Tools and Ableton Live too, beside one sound
  * file per track. `midiFile.ts` reads it back.
  */
 
 import type { Arrangement, ArrangementTrack } from '../types';
 import { buildTempoMap, tickToSeconds } from '../tempoMap';
-import { notesAsHeard, type HeardNote } from './asHeard';
+import { notesAsHeard, stripAsHeard, type HeardNote } from './asHeard';
 
 /** Whether a track plays drums, which General MIDI keeps on a channel of their own. */
 type IsDrums = (track: ArrangementTrack) => boolean;
@@ -96,15 +96,22 @@ export function writeMidiFile(song: Arrangement, isDrums: IsDrums = () => false)
     const played = song.tracks.map((track) => ({ track, notes: oneAtATime(notesAsHeard(song, track)) })).filter(({ notes }) => notes.length);
     if (!played.length) return undefined;
     let next = 0;
+    const ppq = song.ppq ?? 960;
+    const step = Math.max(1, Math.round(ppq / 32));
     const tracks = played.map(({ track, notes }) => {
         const channel = isDrums(track) ? DRUM_CHANNEL : [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15][next++ % 15]!;
         return chunk([
             { tick: 0, bytes: text(0x03, track.name ?? 'Track') },
+            // Full up is two semitones in every program that is told nothing else, as it is here.
+            ...stripAsHeard(song, track, 'bend', step).map(({ tick, value }) => {
+                const bend = Math.round(8192 + 8191 * value);
+                return { tick, bytes: [0xe0 | channel, bend & 127, bend >> 7] };
+            }),
+            ...stripAsHeard(song, track, 'wheel', step).map(({ tick, value }) => ({ tick, bytes: [0xb0 | channel, 1, Math.round(127 * value)] })),
             // Where one ends and the next begins on one tick, the end comes first.
             ...notes.map(({ endTick, pitch }) => ({ tick: endTick, bytes: [0x80 | channel, pitch, 64] })),
             ...notes.map(({ tick, pitch, vel }) => ({ tick, bytes: [0x90 | channel, pitch, vel] })),
         ]);
     });
-    const ppq = song.ppq ?? 960;
     return new Uint8Array([...new TextEncoder().encode('MThd'), ...long(6), 0, 1, 0, tracks.length + 1, ppq >> 8, ppq & 255, ...chunk(clock(song)), ...tracks.flat()]);
 }

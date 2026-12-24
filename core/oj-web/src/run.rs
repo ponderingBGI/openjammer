@@ -1113,7 +1113,14 @@ impl Stage {
             }
             Target::Track(connected) => {
                 let node = self.names[step.node as usize].as_str();
-                oj_timeline::host::run_track(&mut self.timeline, node, connected, step, io);
+                oj_timeline::host::run_track(
+                    &mut self.timeline,
+                    &self.aims,
+                    node,
+                    connected,
+                    step,
+                    io,
+                );
                 return false;
             }
             Target::Silent => {
