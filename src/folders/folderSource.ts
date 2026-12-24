@@ -243,6 +243,19 @@ export async function pickFolder(): Promise<Picked | null> {
     return filesFolder(files[0]!.webkitRelativePath.split('/')[0]!, files.map((file) => [inside(file), file] as const));
 }
 
+/** The folder of the songs Openjammer keeps for the person, made when it is not there: in their music on the computer, in a page in the browser's own files. */
+export async function songsFolder(): Promise<Picked> {
+    const app = tauriBridge();
+    if (app) {
+        const { id, name } = await app.invoke<{ id: string; name: string }>('folder_songs');
+        return { name, place: { app: id } };
+    }
+    const handle = await navigator.storage.getDirectory().then((root) => root.getDirectoryHandle('Songs', { create: true }));
+    // So that the browser does not clear them away when the disk is full. It may say no, or ask.
+    void navigator.storage.persist?.().catch(() => false);
+    return { name: handle.name, place: { handle } };
+}
+
 /** A folder that a drag let go. Call it while the drop is heard. Where the browser hands over none to keep, its files are read now. */
 export async function takeFolder({ name, handle, files }: DroppedFolder): Promise<Picked> {
     const kept = tauriBridge() ? null : await handle();

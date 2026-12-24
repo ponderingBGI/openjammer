@@ -208,7 +208,12 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
     await expect.poll(() => into('h')).toEqual([]);
 
     // 7. An old project whose keyboard's rows went into a container: one cable once imported.
-    await page.locator('input[type="file"]').setInputFiles(join(process.cwd(), 'src/core/__tests__/fixtures/old/rows-into-a-box.project.openjammer'));
+    const chosen = page.waitForEvent('filechooser');
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('old project');
+    await expect(page.getByRole('dialog', { name: 'Ask' }).getByRole('option').first()).toContainText('Bring in an old project');
+    await page.keyboard.press('Enter');
+    await (await chosen).setFiles(join(process.cwd(), 'src/core/__tests__/fixtures/old/rows-into-a-box.project.openjammer'));
     await expect(page.getByRole('region', { name: /^Imported/ })).toBeVisible({ timeout: 30_000 });
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-cable-rope][data-cable-count="3"]')).toHaveCount(2, { timeout: 30_000 });
