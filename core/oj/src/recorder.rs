@@ -95,8 +95,8 @@ struct Recorder {
     edges: VecDeque<(usize, Edge)>,
     /// Whether it hears a sound card's input and nothing else.
     hears_input: bool,
-    /// How many frames late its takes begin and end: see [`Recorders::trip`].
-    /// It stays the same from a take's start to its end.
+    /// How many frames late the take that began last begins, and ends: see
+    /// [`Recorders::trip`].
     late: usize,
     /// How long the last take was, in seconds.
     last: f32,
@@ -177,10 +177,34 @@ impl Recorder {
         self.edges.insert(after, (at, edge));
     }
 
+    /// How late a take that is told to begin on the frame `at` does: `trip`,
+    /// but not before what is still to come, as the take before it may end
+    /// later than that.
+    fn begins(&mut self, at: usize, trip: usize) {
+        let trip = if self.hears_input { trip } else { 0 };
+        self.late = match self.edges.back() {
+            Some((last, _)) if self.late > 0 => trip.max(last.saturating_sub(at)),
+            _ => trip,
+        };
+    }
+
     /// It makes no take of this pass.
     fn lacks(&mut self, pass: u32) {
         if self.unmade.len() < UNMADE {
             self.unmade.push(pass);
+        }
+    }
+
+    /// Have its thread make the file of a take that ended.
+    fn make(&mut self, (samples, channels, count, pass): Recorded, rate: u32) {
+        let sent = self.worker.as_mut().is_some_and(|worker| {
+            let sent = worker.ended.send((samples, channels, rate, count, pass));
+            worker.pending += usize::from(sent.is_ok());
+            sent.is_ok()
+        });
+        // One that cannot be sent is let go: its thread is gone.
+        if let (false, Some(pass)) = (sent, pass) {
+            self.lacks(pass);
         }
     }
 
@@ -194,6 +218,9 @@ impl Recorder {
         })
     }
 }
+
+/// What a take that ended recorded: its samples, channels, count and pass.
+type Recorded = (Vec<f32>, usize, u64, Option<u32>);
 
 /// A take that ended, to be made into a file: its samples, channels, rate,
 /// count and pass.
@@ -313,7 +340,7 @@ pub struct Recorders {
     pub unmade: Vec<(String, u32)>,
     /// The takes that ended in the block being run, in memory made
     /// before, with their channels and counts.
-    ended: Vec<(Vec<f32>, usize, u64, Option<u32>)>,
+    ended: Vec<Recorded>,
     /// Frames at the start that a take leaves out: in a render, the
     /// patch's latency, which the render leaves out of its sound too, so
     /// that a take lines up with the patch's own time. A recorder ends a
@@ -351,6 +378,11 @@ impl Recorders {
     /// The take each recorder that records is recording now, by recorder.
     pub fn all_live(&self) -> impl Iterator<Item = (&str, Live<'_>)> {
         (self.nodes.iter()).filter_map(|(node, r)| Some((node.as_str(), r.live()?)))
+    }
+
+    /// Whether a take is still to begin or to end.
+    pub fn waits(&self) -> bool {
+        self.nodes.values().any(|r| !r.edges.is_empty())
     }
 
     /// How many takes are being recorded now, or are about to begin.
@@ -405,9 +437,19 @@ impl Recorders {
             .cloned()
             .collect();
         for node in going {
-            let Some(recorder) = self.nodes.remove(&node) else {
+            let Some(mut recorder) = self.nodes.remove(&node) else {
                 continue;
             };
+            // A take that is only waiting for its last frames is one.
+            let ends = |edge: &Edge| matches!(edge, Edge::Stop | Edge::Gate(false));
+            if let (Some(live), true) = (
+                &self.live,
+                recorder.edges.iter().any(|(_, edge)| ends(edge)),
+            ) {
+                if let Some(take) = end(&mut recorder) {
+                    recorder.make(take, live.rate);
+                }
+            }
             // What it was recording for a pass goes with it.
             let pass = recorder.pass.filter(|_| recorder.recording);
             let waiting = recorder.edges.iter().filter_map(|(_, edge)| match edge {
@@ -493,23 +535,38 @@ impl Recorders {
         if recorder.recording {
             memory(recorder, asked, rate);
         }
-        if !recorder.recording && recorder.edges.is_empty() {
-            recorder.late = if recorder.hears_input { self.trip } else { 0 };
-        }
         // A gate opens or closes on the block's first frame, or as late as
         // the recorder hears its stream.
         let gated = io.value(gate) >= 0.5;
-        let from = recorder.ran + recorder.late;
+        let ran = recorder.ran;
         if gated != recorder.gate {
             recorder.gate = gated;
-            recorder.expect(from + self.pre_roll, Edge::Gate(gated));
+            let at = ran + self.pre_roll;
+            if gated {
+                recorder.begins(at, self.trip);
+            }
+            recorder.expect(at + recorder.late, Edge::Gate(gated));
         }
-        for event in io.events(stop) {
-            recorder.expect(from + event.frame as usize, Edge::Stop);
-        }
-        // A start carries the pass it records, if a track gave it.
-        for event in io.events(start) {
-            recorder.expect(from + event.frame as usize, Edge::Start(event.data[1]));
+        // In the order they came, a stop before a start on one frame. A start
+        // carries the pass it records, if a track gave it.
+        let (starts, stops) = (io.events(start), io.events(stop));
+        let (mut s, mut e) = (0, 0);
+        while s < starts.len() || e < stops.len() {
+            let begins = starts.get(s).map(|event| (event.frame, event.data[1]));
+            let ends = stops.get(e).map(|event| event.frame);
+            match (begins, ends) {
+                (Some((frame, pass)), ends) if ends.is_none_or(|ends| frame < ends) => {
+                    let at = ran + frame as usize;
+                    recorder.begins(at, self.trip);
+                    recorder.expect(at + recorder.late, Edge::Start(pass));
+                    s += 1;
+                }
+                (_, Some(frame)) => {
+                    recorder.expect(ran + frame as usize + recorder.late, Edge::Stop);
+                    e += 1;
+                }
+                _ => break,
+            }
         }
         let finished = &mut self.ended;
         for frame in 0..io.frames {
@@ -552,18 +609,7 @@ impl Recorders {
             let frames = samples.len() / channels;
             recorder.last = frames as f32 / rate;
             match &mut recorder.worker {
-                Some(worker) => {
-                    // A take that cannot be sent is let go: its thread is gone.
-                    if worker
-                        .ended
-                        .send((samples, channels, rate as u32, count, pass))
-                        .is_ok()
-                    {
-                        worker.pending += 1;
-                    } else if let Some(pass) = pass {
-                        recorder.lacks(pass);
-                    }
-                }
+                Some(_) => recorder.make((samples, channels, count, pass), rate as u32),
                 None => {
                     let mut made =
                         make_take(node.into(), &samples, channels as u16, rate as u32, None);
@@ -647,6 +693,9 @@ pub fn hears_input(program: &Program, step: &Step) -> bool {
     let mut next = vec![step];
     let mut inputs = 0;
     while let Some(step) = next.pop() {
+        if !seen.insert(step.node) {
+            continue;
+        }
         let kind = program.kinds[step.kind as usize].as_str();
         if kind == "audio.in" {
             inputs += 1;
@@ -657,12 +706,12 @@ pub fn hears_input(program: &Program, step: &Step) -> bool {
         let before = next.len();
         let heard = streams.filter_map(|(_, from)| steps.get(from.as_ref()?).copied());
         next.extend(heard);
-        // What hears nothing plays by itself, and a track plays its clips
-        // beside what it hears.
-        if next.len() == before || kind == crate::timeline::TRACK_KIND {
+        // What hears nothing plays by itself, and a track plays its clips and
+        // a looper its layers beside what it hears.
+        let plays = [crate::timeline::TRACK_KIND, "audio.looper"].contains(&kind);
+        if next.len() == before || plays {
             return false;
         }
-        next.retain(|step| seen.insert(step.node));
     }
     inputs > 0
 }
@@ -715,7 +764,7 @@ fn set_up(node: &str, recorder: &mut Recorder, live: &Served, problems: &mut Vec
 /// End a take, and give what it recorded, with its channels, count and
 /// pass, when it recorded anything. Memory that holds nothing is kept for
 /// the next take, and a pass it was for is said to get none.
-fn end(recorder: &mut Recorder) -> Option<(Vec<f32>, usize, u64, Option<u32>)> {
+fn end(recorder: &mut Recorder) -> Option<Recorded> {
     if !std::mem::take(&mut recorder.recording) {
         return None;
     }
@@ -1119,22 +1168,43 @@ mod tests {
         bench.starts = vec![1000, 2000, 3000];
         bench.passes = vec![(1000, 1), (2000, 2), (3000, 3)];
         bench.stops = vec![2000, 3000, 3010];
-        // The way of the sound changes meanwhile: a take is made with one.
-        bench.run_to(1100);
-        bench.recorders.trip = 20;
         while bench.at < 4000 {
+            // The way of the sound changes meanwhile: a take is made with one,
+            // and none begins before the one before it ends.
+            bench.recorders.trip = match bench.at {
+                ..1100 => 150,
+                1100..2500 => 20,
+                _ => 200,
+            };
             bench.run_to(bench.at + BLOCK);
             // The memory for the take after is made meanwhile.
             std::thread::sleep(Duration::from_millis(5));
         }
         bench.wait_for(3);
         for (take, (pass, from, to)) in
-            (bench.recorders.made.iter()).zip([(1, 1150, 2150), (2, 2150, 3150), (3, 3150, 3160)])
+            (bench.recorders.made.iter()).zip([(1, 1150, 2150), (2, 2150, 3150), (3, 3200, 3210)])
         {
             assert_eq!(take.pass, Some(pass));
             let want: Vec<f32> = (from..to).map(|n| sample(n, 0)).collect();
             assert!(sound(take).samples == want, "{pass}");
         }
+    }
+
+    #[test]
+    fn a_recorder_taken_away_while_the_last_of_its_take_comes_in_keeps_the_take() {
+        let rec = "node mic audio.in\nnode rec audio.recorder\nwire mic.audio -> rec.audio\n";
+        let mut bench = Bench::new(rec, true);
+        std::thread::sleep(Duration::from_millis(200));
+        bench.recorders.trip = 500;
+        (bench.starts, bench.stops) = (vec![64], vec![640]);
+        bench.passes = vec![(64, 7)];
+        bench.run_to(704);
+        assert!(bench.recorders.waits());
+        bench.rewire("node mic audio.in\n");
+        bench.wait_for(1);
+        assert_eq!(bench.recorders.made[0].pass, Some(7));
+        assert_eq!(sound(&bench.recorders.made[0]).samples.len(), 704 - 564);
+        assert!(bench.recorders.unmade.is_empty());
     }
 
     #[test]
@@ -1145,6 +1215,10 @@ mod tests {
             // The patch plays beside it.
             ("node fx test.fx\nwire mic.audio -> fx.in\nwire src.mono -> fx.side\nwire fx.out -> rec.audio\n", false),
             ("wire src.mono -> rec.audio\n", false),
+            // Whichever is looked at first, and by two ways.
+            ("node a test.fx\nnode b test.fx\nwire src.mono -> b.in\nwire mic.audio -> a.in\nwire a.out -> b.side\nwire b.out -> rec.audio\n", false),
+            ("node a test.fx\nnode b test.fx\nwire src.mono -> b.side\nwire mic.audio -> a.in\nwire a.out -> b.in\nwire b.out -> rec.audio\n", false),
+            ("node a test.fx\nnode b test.fx\nwire mic.audio -> b.side\nwire mic.audio -> a.in\nwire a.out -> b.in\nwire b.out -> rec.audio\n", true),
             ("node fx test.fx\nwire fx.out -> rec.audio\n", false),
             ("", false),
         ] {

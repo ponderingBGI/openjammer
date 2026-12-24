@@ -2075,13 +2075,16 @@ fn serve_one(
     service.stage.player.sandbox.timeline.record(false, None);
     service.collect_takes();
     // A recorder recording a pass's sound hears the pass end in one more
-    // block, and what was played up to there a little later. Its take is made
-    // with the others below.
-    for _ in 0..service.stage.blocks_after() {
-        if service.stage.player.sandbox.recorders.recording() == 0 {
-            break;
+    // block, and its take ends a little later. It is made with the others
+    // below.
+    if service.stage.player.sandbox.recorders.recording() > 0 {
+        let most = crate::stage::MOST_TRIP * f64::from(service.stage.rate);
+        for _ in 0..=most as usize / crate::BLOCK + 1 {
+            service.stage.block(crate::BLOCK);
+            if !service.stage.player.sandbox.recorders.waits() {
+                break;
+            }
         }
-        service.stage.block(crate::BLOCK);
     }
     if let Err(problem) = service.journal.sync() {
         service.tell_all(&format!("problem {problem}"));

@@ -39,7 +39,7 @@ const SILENT: f32 = 3e-5;
 /// In seconds, of the way a sound takes through the card and back into the
 /// patch: the longest that is made up for, how far off it is believed at
 /// once, and else the time it is evened out over.
-const MOST_TRIP: f64 = 1.0;
+pub const MOST_TRIP: f64 = 1.0;
 const TRIP_JUMP: f64 = 0.01;
 const TRIP_EVEN: f64 = 0.5;
 
@@ -428,7 +428,10 @@ impl Stage {
         next.input = self.input.take();
         next.midi = self.midi.take();
         next.link = self.link.take();
-        next.clock = std::mem::take(&mut self.clock);
+        // One of its own is kept here: it ends with this patch, as ending is
+        // waited for.
+        std::mem::swap(&mut next.clock, &mut self.clock);
+        self.clock.leave();
         // What this patch held on a machine is let go of there.
         let before = &mut self.player.sandbox.outbox;
         next.player.sandbox.outbox.follow(before);
@@ -551,21 +554,16 @@ impl Stage {
         self.printed.extend(named);
     }
 
-    /// How many blocks a recorder still hears of a pass that ended, and the
-    /// one it hears the end in.
-    pub fn blocks_after(&self) -> usize {
-        1 + (self.trip.ceil() as usize).div_ceil(BLOCK)
-    }
-
     /// Follow how long a sound takes from being heard to the patch, where
     /// what is played to it comes in: the block made next is heard then, and
     /// what comes in with it was taken before.
     fn follow_trip(&mut self, frames: usize) {
-        let taken = (self.sound.is_some())
-            .then(|| self.input.as_ref()?.taken_at(frames))
-            .flatten();
-        let Some(taken) = taken else {
+        let (Some(_), Some(input)) = (&self.sound, &self.input) else {
             self.trip = 0.0;
+            return;
+        };
+        // One that gives nothing for a moment is as far away as before.
+        let Some(taken) = input.taken_at(frames) else {
             return;
         };
         let trip = self.next_at().saturating_duration_since(taken);
