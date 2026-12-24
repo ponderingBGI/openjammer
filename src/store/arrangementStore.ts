@@ -142,8 +142,8 @@ export interface BeatGoingOn {
     late: boolean;
 }
 
-/** The tracks that come in (`true`) or go out on a tick, by their ids. */
-export interface ComesIn { atTick: number; tracks: Record<string, boolean> }
+/** What waits for a tick, by the ids of its tracks: those that come in (`true`), go out, or play something else from there on. */
+export interface ComesIn { atTick: number; tracks: Record<string, boolean | 'anew'> }
 
 export interface SongTransportDriver {
     /** The song being read for the first time: what is done to it before that is lost. Whether it was read, or `null` when it is not under way. */
@@ -156,8 +156,10 @@ export interface SongTransportDriver {
     seek: (arr: Arrangement, tick: number) => void;
     /** Go to `toTick` once the playhead gets to `atTick`; `null` calls it off. Absent: it goes there at once. */
     goOn?: (arr: Arrangement, toTick: number | null, atTick: number) => void;
-    /** Have tracks heard or silent from a tick on, in place of what waited, or nothing wait. Absent: they are at once. */
-    cue?: (arr: Arrangement, next: ComesIn | null) => void;
+    /** Do this to the song on a tick, beside what waits already, or call off all that waits. Why not, if not. Absent: it is done at once. */
+    later?: (arr: Arrangement, atTick: number, verbs: readonly Verb[] | null) => Promise<string[]>;
+    /** The song as it will be from a tick on, with what waits for it and for those before it. */
+    songAt?: (atTick: number) => Arrangement;
     /** The song's loop was switched on or off (`loopEnabled`). */
     loop: () => void;
     /** Be in the loop, as far into a round as it is now (`comeRound`). Absent: it plays on. */
@@ -461,7 +463,8 @@ interface ArrangementStore {
     /** Where the song goes next, and the tick it goes there on: another part of it, asked for while it plays. */
     comesNext: { toTick: number; atTick: number } | null;
     /** The tracks that come in or go out on a bar line to come. */
-    comesIn: ComesIn | null;
+    /** What waits for its place in the song, the nearest first. */
+    comesIn: readonly ComesIn[];
     loopOn: boolean;
     loopEnabled: boolean;
     armedTrackIds: string[];
@@ -541,8 +544,10 @@ interface ArrangementStore {
     seek: (tick: number) => void;
     /** Go to `toTick` once the song gets to `atTick`; `null` calls that off. The engine says so (`comesNext`). */
     goOn: (toTick: number | null, atTick?: number) => void;
-    /** Have tracks heard or silent from a tick on (`comesIn`); `null` calls that off. */
-    cue: (next: ComesIn | null) => void;
+    /** Do this to the song once it gets to a tick (`comesIn`), on that very frame; `null` calls off all that waits. Why not, if not. */
+    later: (atTick: number, verbs: readonly Verb[] | null) => Promise<string[]>;
+    /** The song as it will be from a tick on. */
+    songAt: (atTick: number) => Arrangement | null;
     returnToStart: () => void;
     setTempo: (tempoBpm: number) => void;
     setLoopEnabled: (on: boolean) => void;
@@ -675,7 +680,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         pendingSeekSample: null,
         playOriginTick: 0,
         comesNext: null,
-        comesIn: null,
+        comesIn: [],
         loopOn: false,
         loopEnabled: false,
         armedTrackIds: [],
@@ -720,7 +725,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 docVersion: get().docVersion + 1,
                 arrangement: normalized,
                 selectedClipId: null,
-                ...(goesOn ? {} : { isPlaying: false, playheadTick: 0, transportSample: 0, transportMotion: 0, transportFrameAtMs: null, playOriginTick: 0, comesIn: null, comesNext: null }),
+                ...(goesOn ? {} : { isPlaying: false, playheadTick: 0, transportSample: 0, transportMotion: 0, transportFrameAtMs: null, playOriginTick: 0, comesIn: [], comesNext: null }),
                 transportPending: null,
                 transportError: null,
                 transportAwaitedCommand: null,
@@ -1017,17 +1022,26 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             if (songTransport?.goOn) songTransport.goOn(arrangement, toTick, atTick);
             else if (toTick !== null) seek(toTick);
         },
-        cue: (next) => {
-            const { arrangement, apply } = get();
-            if (!arrangement) return;
-            if (!songTransport?.cue) {
-                if (next) apply(Object.entries(next.tracks).map(([trackId, heard]) => ({ kind: 'setTrackMute', trackId, mute: !heard })));
-                return;
+        later: async (atTick, verbs) => {
+            const { arrangement, apply, comesIn } = get();
+            if (!arrangement) return [];
+            if (!songTransport?.later) {
+                if (verbs) apply([...verbs]);
+                return [];
             }
             // Shown at once, and pressed twice in a hurry the second press knows of the first.
-            set({ comesIn: next });
-            songTransport.cue(arrangement, next);
+            const tracks = { ...comesIn.find((waits) => waits.atTick === atTick)?.tracks };
+            for (const verb of verbs ?? []) {
+                if (verb.kind !== 'setTrackMute') continue;
+                const track = arrangement.tracks.find((one) => (one.id ?? one.ref) === verb.trackId);
+                if (Boolean(track?.mute) === verb.mute) delete tracks[verb.trackId];
+                else tracks[verb.trackId] = !verb.mute;
+            }
+            const others = verbs ? comesIn.filter((waits) => waits.atTick !== atTick) : [];
+            set({ comesIn: verbs && Object.keys(tracks).length ? [...others, { atTick, tracks }].sort((a, b) => a.atTick - b.atTick) : others });
+            return songTransport.later(arrangement, atTick, verbs);
         },
+        songAt: (atTick) => songTransport?.songAt?.(atTick) ?? get().arrangement,
         returnToStart: () => get().seek(0),
         setTempo: (tempoBpm) => {
             if (!Number.isFinite(tempoBpm)) return;

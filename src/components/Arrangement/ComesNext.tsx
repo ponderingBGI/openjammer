@@ -9,11 +9,12 @@ export function ComesNext({ startTick }: { startTick: number }) {
     return at === null ? null : <Filling key={at} until={at} className="arrangement-comes-next" />;
 }
 
-/** Under a track's name: its colour comes over the whole head until the track comes in, or leaves it until the track goes out. */
+/** Under a track's name: its colour comes over the whole head until the track comes in or plays something else, or leaves it until the track goes out. */
 export function ComesIn({ trackId }: { trackId: string }) {
-    const at = useArrangementStore(({ comesIn }) => (comesIn?.tracks[trackId] === undefined ? null : comesIn.atTick));
-    const heard = useArrangementStore(({ comesIn }) => comesIn?.tracks[trackId]);
-    return at === null ? null : <Filling key={`${at} ${heard}`} until={at} className={`arrangement-comes-in${heard ? '' : ' is-going'}`} />;
+    const waits = useArrangementStore(({ comesIn }) => comesIn.find(({ tracks }) => tracks[trackId] !== undefined));
+    if (!waits) return null;
+    const { atTick, tracks } = waits;
+    return <Filling key={`${atTick} ${tracks[trackId]}`} until={atTick} className={`arrangement-comes-in${tracks[trackId] ? '' : ' is-going'}`} />;
 }
 
 function Filling({ until, className }: { until: number; className: string }) {

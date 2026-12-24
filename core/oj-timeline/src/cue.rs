@@ -1,81 +1,116 @@
-//! Tracks that come in and go out on a beat to come: what waits, in the words
-//! of the `cue` request, the song it makes, and the ops that keep it.
+//! Edits of the song that wait for a beat: tracks that come in and go out
+//! together, or music written anew while it plays. What waits, in the words
+//! of the `cue` request, and the song it makes.
 
-use crate::host::change_known;
+use crate::host::{change_known, parse_ops};
 use crate::song::Song;
 use oj_core::{Op, Patch};
 use std::fmt;
 
 /// What a `cue` request looks like.
-const USAGE: &str = "cue [<beat> <track>.mute=0|1 [<track>.solo=0|1 ...]|off]";
+const USAGE: &str = "cue [<beat> [<op>; <op>; ...]|off]";
 
-/// What waits for one beat: which tracks are muted or soloed from then on.
+/// How many beats can have something wait for them.
+const MOST: usize = 64;
+
+/// The edit that waits for one beat.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waits {
     /// The beat it waits for.
     pub beat: f64,
-    /// Each track with its `mute` or `solo`, and what that is from then on.
-    sets: Vec<(String, &'static str, bool)>,
+    /// Ops of the song as it is then.
+    pub ops: Vec<Op>,
+}
+
+/// All that waits, the nearest beat first: each edit is one of the song that
+/// those before it made.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cue(Vec<Waits>);
+
+impl Cue {
+    /// What waits after the request with the words `asked` after `cue`: an edit
+    /// takes the place of what waited for its beat, and no ops leave none there.
+    pub fn after(&self, asked: &str) -> Result<Cue, Vec<String>> {
+        let asked = asked.trim();
+        if asked == "off" {
+            return Ok(Cue::default());
+        }
+        let (beat, ops) = asked.split_once(char::is_whitespace).unwrap_or((asked, ""));
+        let at = beat.parse::<f64>().ok();
+        let beat = at
+            .filter(|beat| beat.is_finite() && *beat >= 0.0)
+            .ok_or_else(|| vec![format!("expected {USAGE}, not '{beat}'")])?;
+        let mut all = self.0.clone();
+        all.retain(|waits| waits.beat != beat);
+        if !ops.trim().is_empty() {
+            let ops = parse_ops(ops)?;
+            if all.len() == MOST {
+                return Err(vec![format!("edits wait for {MOST} beats already")]);
+            }
+            let at = all.partition_point(|waits| waits.beat < beat);
+            all.insert(at, Waits { beat, ops });
+        }
+        Ok(Cue(all))
+    }
+
+    /// The edit that comes next.
+    pub fn next(&self) -> Option<&Waits> {
+        self.0.first()
+    }
+
+    /// Take the edit that came.
+    pub fn take_next(&mut self) -> Option<Waits> {
+        (!self.0.is_empty()).then(|| self.0.remove(0))
+    }
+
+    /// All of it moves along with the song.
+    pub fn along(&mut self, beats: f64) {
+        for waits in &mut self.0 {
+            waits.beat += beats;
+        }
+    }
+
+    /// Whether nothing waits.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The edits that can still be made of `patch`, a sound song, each once
+    /// those before it are, and why the others cannot.
+    pub fn fitting(&self, patch: &Patch) -> (Cue, Vec<String>) {
+        let (mut then, mut problems) = (patch.clone(), Vec::new());
+        let mut fits = |waits: &&Waits| match change_known(&mut then, &waits.ops, true) {
+            Ok(_) => true,
+            Err(mut why) => {
+                problems.append(&mut why);
+                false
+            }
+        };
+        let all = self.0.iter().filter(|waits| fits(waits)).cloned().collect();
+        (Cue(all), problems)
+    }
+
+    /// What waits, as every client is told it: `cue off`, for what was said
+    /// before no longer holds, and then a line for each beat.
+    pub fn lines(&self) -> Vec<String> {
+        let all = self.0.iter().map(Waits::to_string);
+        std::iter::once("cue off".to_string()).chain(all).collect()
+    }
 }
 
 impl Waits {
-    /// Read the words after `cue`: nothing waits after `off`.
-    pub fn parse(words: &[&str]) -> Result<Option<Waits>, Vec<String>> {
-        let wrong = |word: &str| vec![format!("expected {USAGE}, not '{word}'")];
-        let (beat, tracks) = match words {
-            ["off"] => return Ok(None),
-            [beat, tracks @ ..] if !tracks.is_empty() => (beat, tracks),
-            _ => return Err(wrong(&words.join(" "))),
-        };
-        let at = beat.parse::<f64>().ok();
-        let at = at.filter(|beat| beat.is_finite() && *beat >= 0.0);
-        let set = |word: &&str| {
-            let (port, on) = word.rsplit_once('=')?;
-            let (track, port) = port
-                .rsplit_once('.')
-                .filter(|(track, _)| !track.is_empty())?;
-            let port = ["mute", "solo"].into_iter().find(|name| *name == port)?;
-            let on = [("0", false), ("1", true)]
-                .into_iter()
-                .find(|(is, _)| *is == on)?;
-            Some((track.to_string(), port, on.1))
-        };
-        let sets = (tracks.iter()).map(|word| set(word).ok_or_else(|| wrong(word)));
-        Ok(Some(Waits {
-            beat: at.ok_or_else(|| wrong(beat))?,
-            sets: sets.collect::<Result<_, _>>()?,
-        }))
-    }
-
-    /// The ops that make the song `patch` so. What is off is not set at all, as
-    /// a page writes it.
-    pub fn ops(&self, patch: &Patch) -> Vec<Op> {
-        let is = |track: &str, port: &str| {
-            let node = patch.nodes.iter().find(|n| n.id == track);
-            node.is_some_and(|n| n.sets.iter().any(|(name, _)| name == port))
-        };
-        let line = |(track, port, on): &(String, &str, bool)| match on {
-            true => Some(format!("set {track}.{port} 1")),
-            false => is(track, port).then(|| format!("unset {track}.{port}")),
-        };
-        let lines = self.sets.iter().filter_map(line);
-        lines.filter_map(|line| Op::parse(&line).ok()?).collect()
-    }
-
-    /// The song from that beat on: `playing`, which plays the sound song
-    /// `patch`, with these tracks as they are then. `patch` stays as it was.
+    /// The song from its beat on: `playing`, which plays the sound song
+    /// `patch`, with this edit made. `patch` stays as it was.
     pub fn song(&self, patch: &mut Patch, playing: &Song) -> Result<Song, Vec<String>> {
-        for (track, ..) in &self.sets {
-            if !(patch.nodes.iter()).any(|n| n.kind == "track" && n.id == *track) {
-                return Err(vec![format!("the song has no track '{track}'")]);
+        let changed = change_known(patch, &self.ops, true)?;
+        let song = match &changed.touched {
+            Some((before, after)) => {
+                let mut song = playing.clone();
+                song.update(patch, before, after);
+                song
             }
-        }
-        let changed = change_known(patch, &self.ops(patch), true)?;
-        let mut song = playing.clone();
-        match &changed.touched {
-            Some((before, after)) => song.update(patch, before, after),
-            None => song = Song::from_patch(patch),
-        }
+            None => Song::from_patch(patch),
+        };
         let back = patch.apply_all(&changed.undo);
         back.map_err(|(_, why)| vec![why.to_string()])?;
         Ok(song)
@@ -85,12 +120,7 @@ impl Waits {
 impl fmt::Display for Waits {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "cue {}", self.beat)?;
-        (self.sets.iter())
-            .try_for_each(|(track, port, on)| write!(f, " {track}.{port}={}", *on as u8))
+        (self.ops.iter().enumerate())
+            .try_for_each(|(n, op)| write!(f, "{} {op}", if n > 0 { ";" } else { "" }))
     }
-}
-
-/// What waits, as every client is told it.
-pub fn line(waits: Option<&Waits>) -> String {
-    waits.map_or_else(|| "cue off".to_string(), Waits::to_string)
 }

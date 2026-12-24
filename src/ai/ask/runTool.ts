@@ -39,7 +39,7 @@ import type { Arrangement } from '../../song/types';
 import { heldOf } from './chosen';
 import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './music';
 import { printPlayed, takePlayed } from './played';
-import { EDIT_SONG, editSong, readSong, whyNoMusic, writeMusic } from './song';
+import { EDIT_SONG, editSong, printWaits, readSong, waitUntil, whyNoMusic, writeMusic } from './song';
 import { isAskToolName } from './toolbox';
 import { WRITE, writeNode } from './writeNode';
 
@@ -275,7 +275,7 @@ export function printAll(binding: CoreGraphBinding): string {
     const model = binding.model();
     const { arrangement, loopEnabled } = useArrangementStore.getState();
     const music = arrangement?.tracks.length ? printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind, sendsOf(model.patch)) : '';
-    return [printLevels(model, binding.session.insides), music].filter(Boolean).join('\n');
+    return [printLevels(model, binding.session.insides), music, printWaits()].filter(Boolean).join('\n');
 }
 
 /** What they have chosen on the timeline, in words: what `chosen` lines work on. */
@@ -360,6 +360,9 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
     }
 }
 
+/** How long one call waits for a place in the song: other programs give up on a tool after a minute. */
+const WAITS_MS = 45_000;
+
 async function transport(binding: CoreGraphBinding, args: Record<string, unknown>): Promise<ToolAnswer> {
     const view = useCoreTransport.getState();
     const session = binding.session;
@@ -378,6 +381,8 @@ async function transport(binding: CoreGraphBinding, args: Record<string, unknown
             const answer = await session.transport(`seek ${at}`, view.node);
             return answer.ok ? { ok: true, text: `At ${bar}.${beat}.` } : no(answer.reasons.join('; '));
         }
+        case 'wait':
+            return said(await waitUntil(String(args.at ?? 'next').trim(), WAITS_MS));
         case 'tempo': {
             const bpm = Number(args.bpm);
             if (!(bpm > 0)) return no('tempo: bpm is a number over 0.');
@@ -399,7 +404,7 @@ async function transport(binding: CoreGraphBinding, args: Record<string, unknown
             return { ok: true, text: `Pressed ${input}. ${await saysNow(binding, node)}`.trim(), touched: [node] };
         }
         default:
-            return no('transport: do is play, pause, seek, tempo or press.');
+            return no('transport: do is play, pause, seek, wait, tempo or press.');
     }
 }
 

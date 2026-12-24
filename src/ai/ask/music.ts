@@ -75,6 +75,10 @@ export const MUSIC_LINES = [
     'stay',
     'bring <track> <track> ...',
     'drop <track> <track> ...',
+    'at next',
+    'at <bar>',
+    'at <section>',
+    'at off',
     'record <track> [<bars of count-in>] [from <bar>] [ready]',
     'take <track> <number> [<first bar> <last bar>]',
     'automate <node>.<input> <bar.beat>=<value> <bar.beat>=<value> ...',
@@ -121,6 +125,7 @@ export type MusicOp =
     | { op: 'go'; section: string; now: boolean }
     | { op: 'stay' }
     | { op: 'bring' | 'drop'; tracks: string[] }
+    | { op: 'at'; when: number | string }
     | { op: 'record'; track: string; countIn: 0 | 1 | 2; bar?: number; ready?: true }
     | { op: 'take'; track: string; take: number; bars?: [number, number] }
     | { op: 'click'; on: boolean }
@@ -133,7 +138,7 @@ export type MusicOp =
     | { op: 'name'; track: string; name: string }
     | ChosenOp;
 
-const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'bring', 'drop', 'share']);
+const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'take', 'click', 'keys', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'bring', 'drop', 'share', 'at']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
 export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
@@ -195,7 +200,11 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     });
     // What moves over time needs its track, which may be made further down.
     const turn = ({ op }: MusicOp) => (op === 'automate' || op === 'level' || op === 'heard' ? 2 : op === 'share' ? 1 : 0);
-    return { ops: [...ops.sort((a, b) => turn(a) - turn(b)), ...still, ...names], rest: rest.join('\n') };
+    const inTurn = byWhen(ops).flatMap(({ when, ops }) => {
+        const mine = names.filter((name) => ops.some((op) => op.op === 'track' && name.op === 'name' && op.id === name.track));
+        return [...(when === null ? [] : [{ op: 'at' as const, when }]), ...ops.sort((a, b) => turn(a) - turn(b)), ...(when === null ? still : []), ...mine];
+    });
+    return { ops: inTurn, rest: rest.join('\n') };
 }
 
 /** A track's own loudness or side, and whether it is heard. */
@@ -317,6 +326,8 @@ export function parseMusic(line: string): MusicOp | string {
         case 'bring':
         case 'drop':
             return words.length ? { op, tracks: words } : shape;
+        case 'at':
+            return words.length ? { op, when: (words.length === 1 && bar(words[0])) || words.join(' ') } : shape;
         case 'go': {
             const now = words.length > 1 && words.at(-1) === 'now';
             const section = (now ? words.slice(0, -1) : words).join(' ');
@@ -439,6 +450,8 @@ export interface Players {
 
 export interface PlannedMusic {
     verbs: Verb[];
+    /** The song with them done. */
+    after: Arrangement;
     /** The loop switched on or off, when it was asked for. */
     loop?: boolean;
     /** The tracks that come in or go out on the next bar line. */
@@ -480,10 +493,29 @@ function outOfRange(track: string, port: 'gain' | 'pan', values: readonly number
     return values.some((value) => value < least || value > most) ? `${track}.${port} goes from ${least} to ${most}${port === 'gain' ? ' dB, 0 as it is played' : ', left to right'}` : null;
 }
 
-/** The verbs for the music of an edit, or why it cannot be done. Nothing is changed here. */
-export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: Players, mint: (prefix: string) => string): PlannedMusic | { refused: string } {
+/** The music of an edit by when it is to be so: at first what is so at once, and then what comes `at` a place in the song. */
+export function byWhen(ops: readonly MusicOp[]): { when: number | string | null; ops: MusicOp[] }[] {
+    const groups: { when: number | string | null; ops: MusicOp[] }[] = [{ when: null, ops: [] }];
+    for (const op of ops) {
+        if (op.op === 'at') groups.push({ when: op.when, ops: [] });
+        else groups.at(-1)!.ops.push(op);
+    }
+    return groups;
+}
+
+/** What can wait for a place in the song, for the rest is about the whole of it, or done by who plays it. */
+const CAN_WAIT = new Set<MusicOp['op']>(['track', 'notes', 'clear', 'automate', 'level', 'heard', 'name', 'take', 'chosen', 'section', 'bring', 'drop']);
+const INSTEAD: Partial<Record<MusicOp['op'], string>> = {
+    tempo: 'a tempo that changes on the way is said by its bars: tempo 1=120 17=140 steps',
+    del: 'drop the track there, and take it out later',
+};
+
+/** The verbs for the music of an edit, or why it cannot be done; with `waits` it is for a place in the song to come. Nothing is changed here. */
+export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: Players, mint: (prefix: string) => string, waits = false): PlannedMusic | { refused: string } {
+    const early = waits && ops.find(({ op }) => !CAN_WAIT.has(op));
+    if (early) return { refused: `${early.op} is said before the line \`at\`, for it cannot wait${INSTEAD[early.op] ? `; ${INSTEAD[early.op]}` : ''}` };
     let now = song;
-    const plan: PlannedMusic = { verbs: [], lanes: new Map(), gone: [], tracks: new Map(), sends: [], moves: [], said: [] };
+    const plan: PlannedMusic = { verbs: [], after: song, lanes: new Map(), gone: [], tracks: new Map(), sends: [], moves: [], said: [] };
     const put = (...verbs: Verb[]) => {
         now = applyVerbs(now, verbs).next;
         plan.verbs.push(...verbs);
@@ -597,7 +629,8 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             case 'drop': {
                 const lost = op.tracks.find((word) => !find(word));
                 if (lost) return lacks(lost);
-                (plan.brings ??= []).push({ trackIds: op.tracks.map((word) => nameOf(find(word)!)), heard: op.op === 'bring' });
+                if (waits) put(...op.tracks.map((word): Verb => ({ kind: 'setTrackMute', trackId: nameOf(find(word)!), mute: op.op === 'drop' })));
+                else (plan.brings ??= []).push({ trackIds: op.tracks.map((word) => nameOf(find(word)!)), heard: op.op === 'bring' });
                 break;
             }
             case 'record': {
@@ -725,6 +758,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
     }
     const tb = timebase(now);
     for (const [id, end] of written) plan.said.push(`${id} is written up to the end of bar ${barOf(tb, end - 1)}.`);
+    plan.after = now;
     return plan;
 
     /** A new last track that plays `ref`, called what `word` says. Its id is free. */

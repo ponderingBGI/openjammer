@@ -1235,7 +1235,7 @@ struct Service {
     /// The transports that edit moves along with the song.
     owed_along: Vec<(String, crate::transport::Command)>,
     /// The tracks that come in and go out on a beat to come (`cue`).
-    cue: Option<oj_timeline::cue::Waits>,
+    cue: oj_timeline::cue::Cue,
     /// Whether the song changed under what waits: it is made ready again.
     cue_due: bool,
     /// Where a thread that worked for a client off the engine's thread
@@ -1880,7 +1880,7 @@ fn serve_one(
         owed: false,
         owed_song: None,
         owed_along: Vec::new(),
-        cue: None,
+        cue: oj_timeline::cue::Cue::default(),
         cue_due: false,
         unsaid: Vec::new(),
         back,
@@ -6364,64 +6364,76 @@ impl Service {
         self.owed_song = None;
         self.stage.player.sandbox.set_song(song);
         self.sounds_due = true;
-        self.cue_due = self.cue.is_some();
+        self.cue_due = !self.cue.is_empty();
     }
 
-    /// `cue ...`: what waits for a beat, or have this wait in its place.
-    fn cue(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
-        if words.is_empty() {
-            return Ok(vec![oj_timeline::cue::line(self.cue.as_ref())]);
-        }
+    /// `cue ...`: what waits for its beat, or have this wait too.
+    fn cue(&mut self, asked: &str) -> Result<Vec<String>, Vec<String>> {
         // What came a moment ago is in the song first.
         self.see_to_cue();
-        let waits = oj_timeline::cue::Waits::parse(words)?;
-        self.wait_for(waits)?;
-        Ok(Vec::new())
+        if asked.is_empty() {
+            return Ok(self.cue.lines());
+        }
+        let cue = self.cue.after(asked)?;
+        match self.wait_for(cue)? {
+            problems if problems.is_empty() => Ok(Vec::new()),
+            problems => Err(problems),
+        }
     }
 
-    /// Have the song ready that `waits` makes, and tell everyone.
-    fn wait_for(&mut self, waits: Option<oj_timeline::cue::Waits>) -> Result<(), Vec<String>> {
-        let next = match &waits {
-            None => None,
-            Some(waits) => {
-                let (_, mut song) = crate::timeline::read_file(&crate::timeline::file(&self.path))?;
-                let playing = self.stage.player.sandbox.song();
-                Some((waits.beat, waits.song(&mut song, playing)?))
-            }
-        };
-        self.stage.player.sandbox.timeline.cue(next);
+    /// Have what fits of `cue` wait for its beats, the song that its first edit
+    /// makes ready, and tell everyone. Why the rest does not fit; when some of
+    /// what was asked for now does not, what waited goes on waiting.
+    fn wait_for(&mut self, cue: oj_timeline::cue::Cue) -> Result<Vec<String>, Vec<String>> {
+        let (_, mut song) = crate::timeline::read_file(&crate::timeline::file(&self.path))?;
+        let (fits, problems) = cue.fitting(&song);
+        if !problems.is_empty() && cue != self.cue {
+            return Ok(problems);
+        }
+        let playing = self.stage.player.sandbox.song();
+        let next = (fits.next())
+            .map(|waits| Ok::<_, Vec<String>>((waits.beat, waits.song(&mut song, playing)?)))
+            .transpose()?;
+        self.stage.player.sandbox.cue(next);
         self.sounds_due = true;
         self.cue_due = false;
-        if self.cue != waits {
-            self.cue = waits;
-            self.tell_all(&oj_timeline::cue::line(self.cue.as_ref()));
+        if self.cue != fits {
+            self.cue = fits;
+            self.tell_cue();
         }
-        Ok(())
+        Ok(problems)
     }
 
-    /// The tracks that waited came in or went out: that goes into the song. Or
-    /// the song changed meanwhile, and they wait on as it is now.
+    fn tell_cue(&mut self) {
+        for line in self.cue.lines() {
+            self.tell_all(&line);
+        }
+    }
+
+    /// The edit that waited came: that goes into the song. Or the song changed
+    /// meanwhile, and what waits goes on in the song as it is now.
     fn see_to_cue(&mut self) {
-        let said = if self.stage.player.sandbox.timeline.came() {
-            self.stage.player.sandbox.timeline.cue(None);
-            let waits = self.cue.take();
-            let file = crate::timeline::file(&self.path);
-            let went = crate::timeline::read_file(&file).and_then(|(_, song)| {
-                let ops = waits.map_or(Vec::new(), |waits| waits.ops(&song));
-                self.change_song(None, &ops).map(|_| ())
-            });
-            self.tell_all("cue off");
-            went
-        } else if std::mem::take(&mut self.cue_due) {
-            let again = self.wait_for(self.cue.clone());
-            if again.is_err() {
-                let _ = self.wait_for(None);
+        let mut said = Vec::new();
+        if self.stage.player.sandbox.timeline.came() {
+            self.stage.player.sandbox.cue(None);
+            if let Some(waits) = self.cue.take_next() {
+                said.extend(self.change_song(None, &waits.ops).err());
             }
-            again
-        } else {
-            return;
-        };
-        for why in said.err().into_iter().flatten() {
+            self.tell_cue();
+            self.cue_due = !self.cue.is_empty();
+        }
+        if std::mem::take(&mut self.cue_due) {
+            match self.wait_for(self.cue.clone()) {
+                Ok(problems) => said.push(problems),
+                Err(problems) => {
+                    said.push(problems);
+                    self.cue = oj_timeline::cue::Cue::default();
+                    self.stage.player.sandbox.cue(None);
+                    self.tell_cue();
+                }
+            }
+        }
+        for why in said.into_iter().flatten() {
             self.tell_all(&format!("problem {why}"));
         }
     }
@@ -6430,7 +6442,9 @@ impl Service {
     /// that is gone, or has no room for it, stays where it is.
     fn go_along(&mut self) {
         for (node, command) in std::mem::take(&mut self.owed_along) {
-            let _ = self.stage.player.sandbox.along(&node, command);
+            if let Ok(beats) = self.stage.player.sandbox.along(&node, command) {
+                self.cue.along(beats);
+            }
         }
     }
 
@@ -8064,7 +8078,7 @@ impl Service {
             }
             ["go"] => self.go(client).map(|()| Vec::new()),
             ["next", ask @ ..] => self.next(ask, rest_of(line, 1)),
-            ["cue", ask @ ..] => self.cue(ask),
+            ["cue", ..] => self.cue(line.trim_start().trim_start_matches("cue").trim()),
             ["learn", node] => match self.stage.player.sandbox.plugins.plugin_of(node) {
                 Some(_) => {
                     self.learning.insert(node.to_string());

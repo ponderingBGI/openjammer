@@ -15,7 +15,7 @@ export function MuteButton({ trackId, name, mute }: { trackId: string; name: str
         const held = event.timeStamp - down.current > HELD_MS;
         down.current = Infinity;
         const state = useArrangementStore.getState();
-        if (event.shiftKey || held || state.comesIn?.tracks[trackId] !== undefined) bringInOrOut(trackId);
+        if (event.shiftKey || held || state.comesIn.some(({ tracks }) => typeof tracks[trackId] === 'boolean')) bringInOrOut(trackId);
         else state.apply({ kind: 'setTrackMute', trackId, mute: !mute });
     };
     return (

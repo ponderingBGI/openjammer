@@ -621,6 +621,52 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         useDevices.setState({ here: [], learned: {}, drawn: {} });
     });
 
+    it('writes a part anew while it goes round, and it comes on the bar', async () => {
+        const song = useArrangementStore.getState;
+        const keysOf = (name: string) => song().arrangement!.tracks.find((track) => track.id === name || track.name === name)?.clips.flatMap((clip) => {
+            const source = song().arrangement!.sources?.[clip.sourceId];
+            return source?.kind === 'midi' ? source.notes.map(({ pitch }) => pitch) : [];
+        }) ?? [];
+        await given(['node anew audio.synth']);
+        const made = await edit('track anew-lead -> anew', 'tempo 240', 'clear anew-lead', 'notes anew-lead 1 C4 D4 E4 F4 C4 D4 E4 F4', 'loop 1 2', 'play 1');
+        expect(made, made.text).toMatchObject({ ok: true });
+        await until('the song to play', () => song().isPlaying);
+        const lead = song().arrangement!.tracks.find((track) => track.id === 'anew-lead' || track.name === 'Anew lead')!.id!;
+
+        // Nothing of what waits is in the song yet, and an agent and the person see that it waits.
+        const next = await edit('at 2', 'clear anew-lead 1 2', 'notes anew-lead 1 x2 G5 A5 B5 C6', 'set anew-lead.gain -6');
+        expect(next, next.text).toMatchObject({ ok: true });
+        expect(next.text).toMatch(/That comes at bar \d/);
+        const later = await edit('at 3', 'drop anew-lead');
+        expect(later.ok, later.text).toBe(true);
+        const patch = await tool('look', { what: 'patch' });
+        expect(patch.text).toMatch(/# at bar \d: anew-lead plays what was written for it/);
+
+        await until('the new part', () => keysOf(lead).includes(79));
+        expect(keysOf(lead)).not.toContain(60);
+        expect(song().arrangement!.tracks.find((track) => track.id === lead)?.gainDb).toBeCloseTo(-6);
+        await until('the lead to go', () => song().arrangement!.tracks.find((track) => track.id === lead)?.mute);
+        await until('nothing to wait any more', () => song().comesIn.length === 0);
+        await until('the file', () => [...songFile()!.nodes.values()].some((node) => node.kind === 'track' && node.sets.get('mute') === '1'));
+
+        // Called off, it stays as it is.
+        expect((await edit('at next', 'bring anew-lead')).ok).toBe(true);
+        expect(await edit('at off')).toMatchObject({ ok: true, text: expect.stringContaining('Nothing waits') as string });
+        expect((await tool('transport', { do: 'wait', at: 'next' })).text).toContain('It is there: bar');
+        expect((await tool('transport', { do: 'wait', at: 'next' })).text).toContain('It is there: bar');
+        expect(song().arrangement!.tracks.find((track) => track.id === lead)?.mute).toBe(true);
+
+        // What is about the whole song is said before the line.
+        expect((await edit('at next', 'tempo 90')).text).toContain('tempo 1=120 17=140 steps');
+        expect((await edit('at Nowhere', 'bring anew-lead')).text).toContain('there is no section Nowhere');
+        await edit('stop');
+        expect((await tool('transport', { do: 'wait' })).text).toContain('stands');
+        await until('the song to stand', () => !song().isPlaying);
+        expect((await edit('at 5', 'bring anew-lead')).text).toContain('The song stands');
+        expect(song().arrangement!.tracks.find((track) => track.id === lead)?.mute).toBeFalsy();
+        await edit('loop off', 'del anew-lead', 'del anew');
+    });
+
     describe('write_node', () => {
         /** What the fake app was asked, command by command. */
         let asked: Array<{ command: string; args?: Record<string, unknown> }> = [];

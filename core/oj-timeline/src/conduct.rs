@@ -764,11 +764,24 @@ struct Cue {
     /// The one that comes, and once it came the one that went, for the host
     /// to free where it likes.
     song: Song,
+    /// Its lanes that mix, as [`Conductor::mixing`] has them.
+    mixing: HashMap<String, Vec<usize>>,
     /// Where the playhead was before the last block, once it rolled.
     last: Option<f64>,
     /// Whether its beat is near enough for the tracks that come in to open.
     opens: bool,
     came: bool,
+}
+
+/// The lanes of each track of `song` that play and move its gain or its pan.
+fn mixing(song: &Song) -> HashMap<String, Vec<usize>> {
+    let mut mixing: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, lane) in song.lanes.iter().enumerate() {
+        if lane.playing && matches!(lane.target, Target::Gain | Target::Pan) {
+            mixing.entry(lane.track.clone()).or_default().push(i);
+        }
+    }
+    mixing
 }
 
 /// What a velocity on a note event is, from 0 to 1.
@@ -1330,17 +1343,22 @@ impl Conductor {
     }
 
     /// Have `song` come in place of the one that plays on `beat`, in place of
-    /// what waited, or have nothing come. It is the same song with other
-    /// tracks heard: what its lanes move is the same. Not called while a block
-    /// runs.
+    /// what waited, or have nothing come. Not called while a block runs.
     pub fn cue(&mut self, next: Option<(f64, Song)>) {
         self.cue = next.map(|(beat, song)| Cue {
             beat,
+            mixing: mixing(&song),
             song,
             last: None,
             opens: false,
             came: false,
         });
+    }
+
+    /// The lanes of the song that waits, while it does.
+    pub fn coming(&self) -> Option<&[Lane]> {
+        let cue = self.cue.as_ref().filter(|cue| !cue.came)?;
+        Some(&cue.song.lanes)
     }
 
     /// Whether the song that waited came. The host then says so, and lets go
@@ -1353,10 +1371,11 @@ impl Conductor {
     /// that waits comes with the block that holds its beat, so that its notes
     /// begin on their own frames. At the end of a loop and where the transport
     /// goes elsewhere before that beat it comes there, and at once when the
-    /// transport stands or was moved back. Nothing is made or freed here.
-    pub fn comes(&mut self, transport: Option<&Transport>, seconds: f64) {
+    /// transport stands or was moved back. Whether it comes now; nothing is
+    /// made or freed here.
+    pub fn comes(&mut self, transport: Option<&Transport>, seconds: f64) -> bool {
         let Some(cue) = self.cue.as_mut().filter(|cue| !cue.came) else {
-            return;
+            return false;
         };
         if let Some(transport) = transport.filter(|t| t.motion().rolls()) {
             let here = transport.position();
@@ -1367,12 +1386,14 @@ impl Conductor {
             cue.opens = here + beats(seconds + OPENS) > line;
             // A tempo that glides may be faster within the block.
             if !back && here + beats(seconds) * 1.01 <= line {
-                return;
+                return false;
             }
         }
         cue.came = true;
         std::mem::swap(&mut self.song, &mut cue.song);
+        std::mem::swap(&mut self.mixing, &mut cue.mixing);
         self.keep_sounding();
+        true
     }
 
     /// Play another song from the next block on. A note that is on and is
@@ -1380,14 +1401,9 @@ impl Conductor {
     /// muted, it was moved) is let go on the first frame of the next block;
     /// one whose end moved ends at its new end. Not called while a block runs.
     pub fn set_song(&mut self, song: Song) {
+        self.mixing = mixing(&song);
         self.song = song;
         self.keep_sounding();
-        self.mixing.clear();
-        for (i, lane) in self.song.lanes.iter().enumerate() {
-            if lane.playing && matches!(lane.target, Target::Gain | Target::Pan) {
-                self.mixing.entry(lane.track.clone()).or_default().push(i);
-            }
-        }
     }
 
     /// The song is another one: let go of the notes that are on and not in it.

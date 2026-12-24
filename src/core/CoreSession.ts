@@ -167,7 +167,7 @@ export interface CoreSessionEvents {
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
     problem: (reason: string) => void;
-    /** The tracks that come in or go out on a beat to come: `off`, or `<beat> <track>.mute=0 ...`. */
+    /** What of the song waits for a beat: `off`, and then `<beat> <op>; <op>` for each. */
     cue: (rest: string) => void;
     /** What comes after this patch: `off`, `opens|ready|waits "<patch>"`, `on "<patch>" <door>` or `failed "<patch>" "<why>"`. */
     next: (rest: string) => void;
@@ -1687,8 +1687,8 @@ export class CoreSession {
     }
 
     /** Have tracks come in or go out on a beat, in place of what waited: `16 beat.mute=0`, or `off`. */
-    cue(words: string): Promise<CoreAnswer> {
-        return this.request(`cue ${words}`);
+    cue(words = ''): Promise<CoreAnswer> {
+        return this.request(`cue ${words}`.trim());
     }
 
     /**

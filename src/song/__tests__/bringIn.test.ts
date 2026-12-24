@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { setSongTransportDriver, useArrangementStore, type ComesIn } from '../../store/arrangementStore';
+import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import { bringIn, bringInOrOut } from '../bringIn';
 import type { Arrangement } from '../types';
+import type { Verb } from '../verbs';
 
 const BAR = 3840;
-const asked: (ComesIn | null)[] = [];
+const asked: [number, readonly Verb[] | null][] = [];
 const song = () => useArrangementStore.getState();
 const muted = () => song().arrangement!.tracks.filter(({ mute }) => mute).map(({ id }) => id);
 const track = (id: string, mute?: true) => ({ id, ref: id, name: id, clips: [], ...(mute && { mute }) });
 
 beforeEach(() => {
     asked.length = 0;
-    setSongTransportDriver({ play() {}, pause() {}, seek() {}, loop() {}, lacks: () => '', cue: (_, next) => asked.push(next) });
+    setSongTransportDriver({ play() {}, pause() {}, seek() {}, loop() {}, lacks: () => '', later: async (_, atTick, verbs) => { asked.push([atTick, verbs]); return []; } });
     song().setArrangement({
         title: 'Live', tempoBpm: 120, timeSignature: [4, 4], ppq: 960, graph: { nodes: [], edges: [] },
         tracks: [track('beat', true), track('low', true), track('lead')],
@@ -26,9 +27,10 @@ it('comes in on the next bar line while the song plays, together with what waits
     expect(bringIn(['beat'], true)).toBe(3 * BAR);
     expect(bringIn(['lead', 'gone'], false)).toBe(3 * BAR);
     expect(asked).toEqual([
-        { atTick: 3 * BAR, tracks: { beat: true } },
-        { atTick: 3 * BAR, tracks: { beat: true, lead: false } },
+        [3 * BAR, [{ kind: 'setTrackMute', trackId: 'beat', mute: false }]],
+        [3 * BAR, [{ kind: 'setTrackMute', trackId: 'lead', mute: true }]],
     ]);
+    expect(song().comesIn).toEqual([{ atTick: 3 * BAR, tracks: { beat: true, lead: false } }]);
     // It is the engine that writes it into the song, on that line.
     expect(muted()).toEqual(['beat', 'low']);
 });
@@ -45,8 +47,7 @@ it('stays as it is when it is pressed again before the line', () => {
     bringInOrOut('beat');
     bringInOrOut('low');
     bringInOrOut('beat');
-    expect(asked.at(-1)).toEqual({ atTick: BAR, tracks: { low: true } });
+    expect(song().comesIn).toEqual([{ atTick: BAR, tracks: { low: true } }]);
     bringInOrOut('low');
-    expect(asked.at(-1)).toBeNull();
-    expect(song().comesIn).toBeNull();
+    expect(song().comesIn).toEqual([]);
 });

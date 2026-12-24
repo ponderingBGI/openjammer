@@ -1483,7 +1483,8 @@ impl Sandbox {
         self.timeline.prepare(&followed);
         let lanes = self.timeline.lanes();
         let spec = |kind: &str| library.kinds.get(kind).map(|found| &found.spec);
-        self.aims.prepare(program, spec, lanes);
+        self.aims
+            .prepare(program, spec, lanes, self.timeline.coming());
         let plugged: Vec<_> = program
             .all_steps()
             .filter(|step| matches!(targets[step.kind as usize], Target::Plugin))
@@ -1895,27 +1896,37 @@ impl Sandbox {
     /// The song moves along under the transport `node`, and what plays goes
     /// on where `command` has it: said before that song is given. Not
     /// called while a block runs.
-    pub fn along(&mut self, node: &str, command: crate::transport::Command) -> Result<(), String> {
+    pub fn along(&mut self, node: &str, command: crate::transport::Command) -> Result<f64, String> {
         let found = self.transports.get(node);
-        if let Some(beats) = found.and_then(|transport| transport.along(command)) {
-            self.transports
-                .ask(node, crate::transport::Command::Along(beats))?;
-            self.timeline.along(node, beats);
-        }
-        Ok(())
+        let Some(beats) = found.and_then(|transport| transport.along(command)) else {
+            return Ok(0.0);
+        };
+        self.transports
+            .ask(node, crate::transport::Command::Along(beats))?;
+        self.timeline.along(node, beats);
+        Ok(beats)
     }
 
     /// Play another song from the next block on, its lanes moving the
     /// inputs they name. Not called while a block runs.
     pub fn set_song(&mut self, song: crate::timeline::Song) {
         self.timeline.set_song(song);
-        self.aims.aim(self.timeline.lanes());
+        self.aims.aim(self.timeline.lanes(), self.timeline.coming());
+    }
+
+    /// Have `song` come in place of the one that plays on a beat, or nothing.
+    /// Not called while a block runs.
+    pub fn cue(&mut self, next: Option<(f64, crate::timeline::Song)>) {
+        self.timeline.cue(next);
+        self.aims.wait(self.timeline.coming());
     }
 
     /// A block of `seconds` is next: the song that waits for a beat in it comes.
-    pub fn lanes_come(&mut self, seconds: f64) {
+    pub fn song_comes(&mut self, seconds: f64) {
         let transport = self.transports.first();
-        self.timeline.comes(transport.as_deref(), seconds);
+        if self.timeline.comes(transport.as_deref(), seconds) {
+            self.aims.comes();
+        }
     }
 
     /// The song it plays.

@@ -4,7 +4,7 @@
 
 use oj_core::{Blob, Event};
 use oj_timeline::conduct::Sound;
-use oj_timeline::cue::Waits;
+use oj_timeline::cue::Cue;
 use oj_timeline::song::{read, Song};
 use oj_timeline::{Conductor, Mark};
 use oj_transport::tempo::Map;
@@ -406,10 +406,15 @@ fn another_part_of_the_song_begins_on_the_line_and_owes_nothing() {
 
 /// The song `text` with its track muted or not, to come on `beat`.
 fn cued(text: &str, beat: f64, mute: u8) -> Option<(f64, Song)> {
-    let waits = Waits::parse(&[&beat.to_string(), &format!("t.mute={mute}")]);
+    edited(text, beat, &format!("set t.mute {mute}"))
+}
+
+/// The song `text` with `ops` done, to come on `beat`.
+fn edited(text: &str, beat: f64, ops: &str) -> Option<(f64, Song)> {
+    let cue = Cue::default().after(&format!("{beat} {ops}")).unwrap();
     let mut patch = read("song", text).unwrap();
     let playing = Song::from_patch(&patch);
-    let song = waits.unwrap().unwrap().song(&mut patch, &playing).unwrap();
+    let song = cue.next().unwrap().song(&mut patch, &playing).unwrap();
     assert_eq!(patch, read("song", text).unwrap());
     Some((beat, song))
 }
@@ -503,33 +508,74 @@ fn a_track_that_waits_comes_at_once_when_the_song_stops_or_goes_back() {
 }
 
 #[test]
-fn what_waits_is_read_as_it_is_said() {
-    let said = "cue 16 beat.mute=0 low.end.solo=1";
-    let words: Vec<&str> = said.split(' ').skip(1).collect();
-    let waits = Waits::parse(&words).unwrap().unwrap();
-    assert_eq!(waits.to_string(), said);
-    let ops = |song: &str| -> Vec<String> {
-        let ops = waits.ops(&read("song", song).unwrap());
-        ops.iter().map(|op| op.to_string()).collect()
+fn a_part_written_anew_comes_on_its_beat_and_lets_go_of_what_it_replaces() {
+    // A riff that goes round, and a long note over the line.
+    let old = song(&[(0, 240, 36), (960, 240, 37), (2880, 4000, 50)]);
+    let new = song(&[(0, 240, 60), (3840, 240, 61), (4800, 240, 62)]);
+    let notes = |text: &str| -> String {
+        let of = |line: &&str| line.contains("note") || line.contains("clip");
+        text.lines().filter(of).collect::<Vec<_>>().join("\n")
     };
-    assert_eq!(
-        ops("node beat track mute=1"),
-        ["unset beat.mute", "set low.end.solo 1"]
-    );
-    assert_eq!(ops("node beat track"), ["set low.end.solo 1"]);
-    assert_eq!(Waits::parse(&["off"]), Ok(None));
-    for wrong in [
-        "",
-        "16",
-        "-1 a.mute=1",
-        "x a.mute=1",
-        "4 a.gain=1",
-        "4 a.mute=2",
-        "4 .mute=1",
-    ] {
-        let words: Vec<&str> = wrong.split_whitespace().collect();
-        assert!(Waits::parse(&words).is_err(), "{wrong}");
+    assert_ne!(notes(&old), notes(&new));
+    let ops = oj_core::diff(&read("song", &old).unwrap(), &read("song", &new).unwrap());
+    let ops: Vec<String> = ops.iter().map(|op| op.to_string()).collect();
+    for block in [64, 1000] {
+        let mut run = Run::new(&old, settings(120.0));
+        run.play(48_000, block);
+        run.conductor.cue(edited(&old, 4.0, &ops.join("; ")));
+        run.play(96_000, block);
+        assert!(run.conductor.came());
+        assert_eq!(
+            run.ons(),
+            [
+                (0, 36),
+                (24_000, 37),
+                (72_000, 50),
+                (96_000, 61),
+                (120_000, 62)
+            ]
+        );
+        // The long one ends with the part it is in, at most a block early.
+        let end = run.offs().iter().find(|(_, key)| *key == 50).unwrap().0;
+        assert!((96_000 - block as u64..=96_000).contains(&end), "{end}");
     }
+}
+
+#[test]
+fn what_waits_is_read_as_it_is_said() {
+    let cue = Cue::default().after("16 set beat.mute 1; set low.end.solo 1");
+    let cue = cue
+        .unwrap()
+        .after(" 8 node pad track name=\"a; b\" ")
+        .unwrap();
+    let lines = [
+        "cue off",
+        "cue 8 node pad track name=\"a; b\"",
+        "cue 16 set beat.mute 1; set low.end.solo 1",
+    ];
+    assert_eq!(cue.lines(), lines);
+    // One edit a beat, and none where nothing is asked for.
+    let other = cue.after("8 set low.solo 1").unwrap();
+    assert_eq!(other.lines()[1], "cue 8 set low.solo 1");
+    assert_eq!(cue.after("8").unwrap().lines(), [lines[0], lines[2]]);
+    assert!(cue.after("off").unwrap().is_empty());
+    for wrong in ["x set a.mute 1", "-1 set a.mute 1", "nan", "8 sing"] {
+        assert!(cue.after(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn an_edit_that_no_longer_fits_is_left_out_and_the_others_wait_on() {
+    let patch = read("song", "node beat track\n").unwrap();
+    let cue = Cue::default().after("4 node pad track").unwrap();
+    let cue = cue.after("8 set gone.mute 1").unwrap();
+    let cue = cue.after("12 set pad.mute 1").unwrap();
+    let (fits, problems) = cue.fitting(&patch);
+    assert_eq!(
+        fits.lines()[1..],
+        ["cue 4 node pad track", "cue 12 set pad.mute 1"]
+    );
+    assert_eq!(problems.len(), 1);
 }
 
 #[test]
