@@ -20,7 +20,7 @@ import { unboundTracks } from '../song/trackBinding';
 import type { Arrangement, ArrangementClip, AudioSource } from '../song/types';
 import type { TakenNote } from '../song/takenNotes';
 import type { TempoMap } from '../core/wire';
-import { framesPerTick } from '../song/loopTempo';
+import { framesPerTick, playedTo } from '../song/loopTempo';
 import { logger } from '../utils/log';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb, type TransportSnapshot } from './historyStore';
 
@@ -184,6 +184,8 @@ export interface SongTransportDriver {
     bringSound?: (what: SoundDrop) => Promise<AudioSource | string>;
     /** The beats a minute of a sound that is a loop, 0 for any other. */
     soundBpm?: (source: AudioSource) => Promise<number>;
+    /** Whether something beside the song keeps its beat for who plays: the click, or a node that goes with the transport. */
+    beatHeard?: () => boolean;
     /**
      * Sound a key on the instrument a track plays, or let it go: the piano
      * roll's audition of a drawn or clicked note. Not recorded, not an edit.
@@ -240,9 +242,9 @@ export async function gestureOver(): Promise<void> {
 /**
  * A sound of the library, or a part of one `from` a second on and `ticks` long, which follows the song from its own
  * `bpm`, goes round as a clip does and fades in and out over so many ticks, at equal power; or a file, which may begin with a `lead`
- * of that many frames that is not heard until its edge is pulled out.
+ * of that many frames that is not heard until its edge is pulled out, and was played to a song of that `bpm`.
  */
-export type SoundDrop = { blob: string; name?: string; from?: number; ticks?: number; gain?: number; bpm?: number; round?: number; into?: number; fades?: readonly [into: number, out: number] } | { file: File; name?: string; lead?: number; layer?: number };
+export type SoundDrop = { blob: string; name?: string; from?: number; ticks?: number; gain?: number; bpm?: number; round?: number; into?: number; fades?: readonly [into: number, out: number] } | { file: File; name?: string; lead?: number; layer?: number; bpm?: number };
 
 /** What a sound let go on the timeline is called before it is in the song. */
 export const soundName = (sound: SoundDrop): string => (sound.name ?? ('file' in sound ? sound.file.name : 'the sound'));
@@ -261,6 +263,12 @@ export async function bringSound(sound: SoundDrop): Promise<AudioSource | string
 /** The tempo of a sound that is a loop, 0 for any other or when nothing here can say. */
 export async function loopTempo(source: AudioSource): Promise<number> {
     return (await songTransport?.soundBpm?.(source).catch(() => 0)) ?? 0;
+}
+
+/** The tempo what was played from `from` to `to` for the track `on` was played to, 0 where nothing kept time. */
+export function tempoPlayedTo(from: number, to: number, on?: string): number {
+    const { arrangement } = useArrangementStore.getState();
+    return arrangement ? playedTo(arrangement, from, to, songTransport?.beatHeard?.() ?? false, on) : 0;
 }
 
 /** A loop's length in ticks: its last beat ends where the next begins, whatever rings on. */
@@ -299,16 +307,16 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     if (!songTakesSounds()) return { clipIds: [], problems: [NO_SOUNDS] };
     const sources: AudioSource[] = [];
     /** How much of each stays unheard at its start, on which layer it goes, how long at most and how loud. */
-    const cuts: Array<{ lead: number; layer: number; ticks?: number; gain?: number; bpm?: number; round?: number; into?: number; fades?: readonly [into: number, out: number] }> = [];
+    const cuts: Array<{ lead: number; layer: number; ticks?: number; gain?: number; bpm?: number; round?: number; into?: number; fades?: readonly [into: number, out: number]; played?: boolean }> = [];
     const problems: string[] = [];
     for (const sound of sounds) {
         const source = await bringSound(sound);
         if (typeof source === 'string') problems.push(`${soundName(sound)} could not go into the song: ${source}`);
         else {
-            // What was sung or played here is as it was played; a loop goes with the song, and a part of one as it is told.
+            // What was sung or played here is no loop, whatever is heard in it; a loop goes with the song, and they as they are told.
             const bpm = 'lead' in sound || 'from' in sound ? ('bpm' in sound && sound.bpm) || 0 : await loopTempo(source);
             sources.push(bpm ? { ...source, naturalBpm: bpm } : source);
-            cuts.push({ lead: 'from' in sound ? Math.round((sound.from ?? 0) * source.sampleRate) : 0, layer: 0, ...sound });
+            cuts.push({ lead: 'from' in sound ? Math.round((sound.from ?? 0) * source.sampleRate) : 0, layer: 0, ...sound, played: 'lead' in sound });
         }
     }
     if (!sources.length) return { clipIds: [], problems };
@@ -321,7 +329,7 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     const arr = store.arrangement;
     if (!arr || (typeof on === 'string' && !arr.tracks.some((item) => (item.id ?? item.ref) === on))) return { clipIds: [], problems: [...problems, 'That track is gone.'] };
     // A song with nothing in it yet goes as its first loop does.
-    const first = arr.tracks.some((track) => track.clips.length) ? undefined : sources.find((source) => source.naturalBpm)?.naturalBpm;
+    const first = arr.tracks.some((track) => track.clips.length) ? undefined : sources.find((source, at) => source.naturalBpm && !cuts[at]!.played)?.naturalBpm;
     if (first) verbs.push({ kind: 'setTempo', tempoBpm: first });
     const map = buildTempoMap(first ? { ...arr, tempoBpm: first } : arr);
     const known = new Set(Object.keys(arr.sources ?? {}));

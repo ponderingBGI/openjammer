@@ -176,6 +176,8 @@ pub(crate) struct Voice {
     /// should move on by: others where it is stretched.
     pace: f64,
     pub(crate) moves: f64,
+    /// It is not stretched: what is left to its goal is mended by the pace alone.
+    plain: bool,
     /// The splice it is stretched by that is looked for, and that is heard.
     plan: Option<Plan>,
     splice: Option<Splice>,
@@ -206,6 +208,7 @@ impl Voice {
             goal: at,
             pace: 1.0,
             moves: 1.0,
+            plain: false,
             plan: None,
             splice: None,
             follow: None,
@@ -310,7 +313,8 @@ impl Voice {
     /// in each block. It goes round at `edge`.
     pub(crate) fn look(&mut self, search: &mut Search, song: &Song, edge: Option<f64>) {
         let off = (self.goal - self.at).abs() > NEAR * song.rate();
-        if self.splice.is_some() || self.moves == self.pace && !off && self.plan.is_none() {
+        let there = self.moves == self.pace && !off && self.plan.is_none();
+        if self.splice.is_some() || self.plain || there {
             return;
         }
         let place = Place {
@@ -356,7 +360,8 @@ impl Voice {
         }
         // What is left of a tempo that was changed is spliced away too.
         let spliced = self.plan.is_some() || self.splice.is_some();
-        if lock && (!plain || off.abs() > NEAR * song.rate() || spliced) {
+        self.plain = !(lock && (!plain || off.abs() > NEAR * song.rate() || spliced));
+        if !self.plain {
             self.pace = same;
             return None;
         }

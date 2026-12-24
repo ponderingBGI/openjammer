@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { strToU8, zipSync } from 'fflate';
+import { gzipSync, strToU8, zipSync } from 'fflate';
 import { writeWav } from '../src/core/coreSamples';
 import { midiBytes, track } from '../src/song/__tests__/midiBytes';
 import { keyboardOn } from './helpers/keyboardOn';
@@ -192,6 +192,25 @@ test('a project of another program opens as the song, at its tempo, and one undo
     await expect(page.locator('.arrangement-clip')).toHaveCount(0);
     // The speaker stays, as after any first sound.
     await expect.poll(kinds).toEqual(['audio.out']);
+});
+
+test('a zip of an Ableton Live project opens as the song, a group in a group too', async ({ page }) => {
+    await activateCore(page);
+    const tone = writeWav([Float32Array.from({ length: 96_000 }, (_, n) => Math.sin(n / 20) / 2)], 48_000);
+    const track = (kind: string, id: number, name: string, into: number, clip = '') => `<${kind}Track Id="${id}"><Name><EffectiveName Value="${name}"/></Name><Color Value="${id}"/><TrackGroupId Value="${into}"/>
+        <DeviceChain><Mixer><Volume><Manual Value="0.5"/></Volume></Mixer><MainSequencer><Sample><ArrangerAutomation><Events>${clip}</Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain></${kind}Track>`;
+    const sound = `<AudioClip Time="0"><CurrentStart Value="0"/><CurrentEnd Value="4"/><Loop><LoopStart Value="0"/><LoopEnd Value="4"/><StartRelative Value="0"/><LoopOn Value="false"/></Loop>
+        <SampleRef><FileRef><RelativePath Value="Samples/tone.wav"/></FileRef><DefaultDuration Value="96000"/><DefaultSampleRate Value="48000"/></SampleRef>
+        <IsWarped Value="true"/><WarpMarkers><WarpMarker SecTime="0" BeatTime="0"/><WarpMarker SecTime="2" BeatTime="4"/></WarpMarkers></AudioClip>`;
+    const set = `<Ableton><LiveSet><Tracks>${track('Group', 1, 'All', -1)}${track('Group', 2, 'Low', 1)}${track('Audio', 3, 'Tone', 2, sound)}</Tracks>
+        <MainTrack><DeviceChain><Mixer><Tempo><Manual Value="133"/></Tempo><TimeSignature><Manual Value="201"/></TimeSignature></Mixer></DeviceChain></MainTrack></LiveSet></Ableton>`;
+    const zip = Buffer.from(zipSync({ 'Song Project/Song.als': gzipSync(strToU8(set)), 'Song Project/Samples/tone.wav': tone })).toString('base64');
+    await drop(page, 'Song Project.zip', { x: 420, y: 200 }, zip);
+    await expect(page.locator('.arrangement-clip')).toHaveCount(1);
+    await expect(page.locator('.addon-ask')).toHaveCount(0);
+    await expect(page.locator('.oj-transport__tempo')).toContainText('133');
+    // Each goes through the one it is in, and the outer one to the speaker.
+    await expect.poll(() => page.evaluate(() => [...window.__ojCore!.session.patch.wires.keys()].filter((to) => /^track-\d+\.sound$/.test(to)).length)).toBeGreaterThanOrEqual(2);
 });
 
 test('a WebP is a picture like any other, and one the browser cannot read says so', async ({ page }) => {

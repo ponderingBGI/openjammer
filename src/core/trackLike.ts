@@ -2,7 +2,7 @@
  * Another track like one of the song: for clips that are let go below them all,
  * or with the same clips, to give it another sound. Each sounds as the one its
  * clips come from: notes bring a copy of the instrument as it is set now, and
- * it is heard behind the same effects, as loud and as far to a side.
+ * it is heard behind effects of its own like that one's, as loud and as far to a side.
  */
 
 import { newTints } from '../components/Arrangement/trackTint';
