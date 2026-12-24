@@ -10,6 +10,7 @@
  */
 
 import { faceForKind } from './faces';
+import { dialOf, holdOf } from './joins';
 import { MORPH_PLACES } from './liveFaces';
 import { isNumberInput, numberOf, type CoreModel } from './projection';
 import { formatNumber, parseConst, parseOp, splitRef, type KindPort } from './protocol';
@@ -118,7 +119,7 @@ export function morphWire(model: CoreModel, from: string, to: string): { from: s
     const [node] = splitRef(from);
     const dial = morphAt(model, from) && dialAt(model, to);
     if (!dial) return { from, lines: [] };
-    const joined = model.patch.wires.get(to);
+    const joined = model.patch.wires.get(holdOf(model.patch, to));
     if (joined && morphAt(model, joined)?.node === node) return { from: joined, lines: [] };
     const place = freePlace(model, node);
     if (!place) return FULL;
@@ -129,8 +130,9 @@ export function morphWire(model: CoreModel, from: string, to: string): { from: s
 export function asHeld(model: CoreModel, id: string, now: (node: string) => number): CoreModel {
     const node = model.patch.nodes.get(id);
     const held = node && [...model.patch.wires].flatMap(([to, from]) => {
-        const [target, input] = splitRef(to);
-        const by = target === id ? morphAt(model, from) : null;
+        const by = morphAt(model, from);
+        const [target, input] = by ? splitRef(dialOf(model.patch, to)) : ['', ''];
+        if (target !== id) return [];
         return by ? [[input, formatNumber(heldAt(model, by.node, by.place, now(by.node)))] as const] : [];
     });
     if (!node || !held?.length) return model;
@@ -154,7 +156,9 @@ export function morphLines(model: CoreModel, lines: readonly string[], listening
     return all;
 
     function turn(to: string, value: number): string[] | { refused: string } | null {
-        const from = model.patch.wires.get(to);
+        // One that something moves joins as what the movement goes around.
+        const hold = holdOf(model.patch, to);
+        const from = model.patch.wires.get(hold);
         const by = morphAt(model, from);
         if (by) {
             const listens = listening?.node === by.node ? listening.end : null;
@@ -175,7 +179,7 @@ export function morphLines(model: CoreModel, lines: readonly string[], listening
         const ends = listening.end === 'a' ? { a: value, b: dial.now } : { a: dial.now, b: value };
         const laid = placeLines(logs, listening.node, place, dial, ends);
         logs = laid.logs;
-        return [...laid.lines, `wire ${listening.node}.v${place} -> ${to}`];
+        return [...laid.lines, `wire ${listening.node}.v${place} -> ${hold}`];
     }
 }
 
@@ -190,9 +194,10 @@ export interface Joined {
 /** The dials a fader turns, each once, in the order they joined. */
 export function joinedTo(model: CoreModel, node: string): Joined[] {
     const found = new Map<number, Joined>();
-    for (const [to, from] of model.patch.wires) {
+    for (const [end, from] of model.patch.wires) {
         const by = morphAt(model, from);
         if (by?.node !== node || found.has(by.place)) continue;
+        const to = dialOf(model.patch, end);
         const [a, b] = (['a', 'b'] as const).map((end) => numberOf(model, undefined, node, `${end}${by.place}`)) as [number, number];
         const dial = dialAt(model, to);
         // What has no ends of its own goes from the lower of the two to the higher.

@@ -68,6 +68,9 @@ fn port(p: &PortSpec, output: bool) -> String {
         if let Some(step) = p.step {
             let _ = write!(s, ",\"step\":{step}");
         }
+        if p.own {
+            s.push_str(",\"own\":true");
+        }
         if p.offset {
             s.push_str(",\"offset\":true");
         }

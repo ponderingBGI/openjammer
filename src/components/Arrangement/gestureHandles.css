@@ -60,13 +60,14 @@
 }
 .arrangement-lane__resize:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* The edge of the header column is the width grip. It keeps off the field: what begins at bar 1 is taken by its very edge. */
+/* The seam between the header column and the field is the width grip. */
 .arrangement-header-resize {
     position: absolute;
     top: var(--arrangement-ruler-height);
     bottom: 0;
     z-index: 20;
     width: 6px;
+    /* All of it on the heads: what begins at the song's first bar is held by its very edge. */
     transform: translateX(-100%);
     cursor: col-resize;
 }

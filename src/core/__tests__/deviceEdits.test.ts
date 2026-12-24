@@ -181,6 +181,15 @@ describe('a control found on a device nobody drew', () => {
     });
 });
 
+describe('a dial that something moves', () => {
+    const at = model(['node m midi.in name="Box"', 'node synth audio.poly', 'node lfo ctl.lfo', 'node s ctl.sway', 'wire m.notes -> synth.notes', 'wire lfo.value -> s.by', 'wire s.move -> synth.level']);
+    it('is one a device\'s control can take, and is moved around where that stands', () => {
+        expect(takeDials(at, 'm', { controls: [['fader', '', '20']] })).toEqual([expect.stringContaining('set m.map'), 'wire m.f1 -> s.at']);
+        const lines = joinLines(at, 'm', controls, [{ control: 'knob 1', to: 'synth.level' }, { control: 'fader 1', to: 'synth.level' }]) as string[];
+        expect(lines.filter((line) => !line.startsWith('set'))).toEqual(['wire m.k1 -> s.at', 'unwire s.at', 'wire m.f1 -> s.at']);
+    });
+});
+
 describe('controls an agent joins', () => {
     const patch = ['node m midi.in name="Box"', 'node f audio.filter', 'node out audio.out', 'node lfo ctl.lfo', 'wire lfo.value -> f.cutoff'];
     it('are called by name or by what they send, and take the place of what was there', () => {

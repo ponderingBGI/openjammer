@@ -37,6 +37,7 @@ import { showPlayed } from './coreLiveStore';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
 import { arriveLines, takeDials, textOf } from './deviceEdits';
+import { dialOf, holdOf } from './joins';
 import { morphAt } from './morph';
 import { emptyOverlay, type CoreModel } from './projection';
 import { formatNumber, quoteText, type CoreDoc } from './protocol';
@@ -110,7 +111,7 @@ export async function openWebMidi(ask = true): Promise<void> {
 function tellTurned(binding: CoreGraphBinding, node: string, output: string, value: number, before: number): void {
     const { holder, local } = splitStoreId(node);
     const level = scopeOf(binding.model(), binding.session.insides, holder);
-    const refs = [...level?.model.patch.wires ?? []].flatMap(([to, from]) => (from === `${local}.${output}` ? [`${level!.prefix}${to}`] : []));
+    const refs = [...level?.model.patch.wires ?? []].flatMap(([to, from]) => (from === `${local}.${output}` ? [`${level!.prefix}${dialOf(level!.model.patch, to)}`] : []));
     if (refs.length) knobTurned(`${node}.${output}`, refs, value, before);
 }
 
@@ -305,7 +306,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         moved = moved.dial === dial && moved.control === control ? { ...moved, times: moved.times + 1 } : { dial, control, times: 1 };
         if (moved.times !== 3) return;
         const outputs = outputsOf(controls, readMap(map), control)[control]!;
-        const now = level.model.patch.wires.get(`${splitStoreId(dial.node).local}.${dial.port}`);
+        const now = level.model.patch.wires.get(holdOf(level.model.patch, `${splitStoreId(dial.node).local}.${dial.port}`));
         if (!outputs.length || outputs.some((output) => now === `${local}.${output}`)) return;
         useDevices.setState((state) => ({ first: { ...state.first, [id]: control } }));
         useGraphStore.getState().addConnection(id, outputs[0]!, dial.node, dial.port);
