@@ -385,7 +385,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         },
         bytes: async (hash) => (await desk.bytes(hash)) ?? shipped.bytes(hash),
     });
-    setPageSound({ context, bytes: (hash) => desk.bytes(hash) });
+    setPageSound({ context, bytes: async (hash) => (await desk.bytes(hash)) ?? shipped.kept(hash) });
     // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
     void keeper
         ?.opened(project.firstSummary)
