@@ -77,6 +77,26 @@ describe('a card, by its name', () => {
         expect(fitting('mute piano')).toEqual([]);
     });
 
+    it('is off or on, said before or behind its name: an effect leaves the sound, and what makes one is muted', () => {
+        const switched = (...ins: object[]) => ({ switched: true, in: ins, out: [{ name: 'audio', flow: 'stream', type: 'audio' }] });
+        const kinds = new Map([['audio.reverb', switched({ name: 'audio', flow: 'stream', type: 'audio' })], ['instrument.drums', switched()]]);
+        useCoreRuntime.setState({ binding: { session: { kinds }, model: () => undefined } as never });
+        const show = (on: number, driven = {}) => useGraphStore.setState({ nodes: new Map([card('verb', 'audio.reverb', 'Reverb', { on, ...driven }), card('drums', 'instrument.drums', 'Drums', { on })]), getNodesAtLevel: () => [...useGraphStore.getState().nodes.values()] });
+        show(1);
+        for (const words of ['reverb off', 'turn the reverb off', 'turn off the reverb', 'bypass reverb', 'no reverb']) expect(fitting(words)[0], words).toEqual(['Switch off Reverb', true]);
+        for (const words of ['drums off', 'drums out', 'turn off the drums']) expect(fitting(words)[0], words).toEqual(['Mute Drums', true]);
+        expect(fitting('reverb on')).toEqual([]);
+        say('reverb off');
+        expect(updated).toHaveBeenLastCalledWith('verb', { on: 0 });
+        show(0);
+        for (const words of ['reverb on', 'turn the reverb back on', 'bring back the reverb']) expect(fitting(words)[0], words).toEqual(['Switch on Reverb', true]);
+        for (const words of ['drums in', 'bring the drums back']) expect(fitting(words)[0], words).toEqual(['Unmute Drums', true]);
+        // A cable turns it.
+        show(1, { coreDriven: { on: 'pad.value' } });
+        expect(fitting('reverb off')).toEqual([]);
+        useCoreRuntime.setState({ binding: null });
+    });
+
     it('is every speaker, when everything is muted or heard again', () => {
         registerAll(songCommands());
         expect(fitting('mute everything')).toEqual([]);

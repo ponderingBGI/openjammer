@@ -1,5 +1,5 @@
 /**
- * What a player at the keys asks for by name: two sounds at once ("layer
+ * What a player at the keys asks for by name: the keyboard on or off, two sounds at once ("layer
  * strings"), one for each hand ("split keyboard", "bass left hand"), one again,
  * and an octave up or down.
  */
@@ -7,6 +7,7 @@
 import { toast } from 'sonner';
 import { nodeName } from '../../engine/registry';
 import type { NodeData } from '../../engine/types';
+import { modeNode, setKeysMode, useCoreKeys } from '../../core/coreKeys';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { isInstrument, playerOf } from '../../core/keyboardInHand';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
@@ -99,8 +100,17 @@ const octaves = (id: string | undefined, by: number): (() => void) | undefined =
     return () => useGraphStore.getState().updateNodeData<NodeData>(id!, { transpose: to } as Partial<NodeData>);
 };
 
+/** The number of the keyboard that is chosen, else the first: the computer's keys play it. */
+const keyboardMeant = (): number | undefined => {
+    const { modes } = useCoreKeys.getState();
+    const chosen = [...useGraphStore.getState().selectedNodeIds].flatMap((id) => modes.get(id) ?? []);
+    return chosen[0] ?? (modes.size ? Math.min(...modes.values()) : undefined);
+};
+
 export function keysCommands(): Action[] {
     return [
+        command('on', 'Keyboard on', () => setKeysMode(keyboardMeant()!), { aka: ['keys on', 'turn on the keyboard', 'turn on the keys', 'turn the keyboard on', 'play the keys', 'play with the keyboard', 'type to play', 'computer keyboard'], enabled: () => modeNode() === null && keyboardMeant() !== undefined }),
+        command('off', 'Keyboard off', () => setKeysMode(1), { aka: ['keys off', 'turn off the keyboard', 'turn off the keys', 'turn the keyboard off', 'stop the keys'], enabled: () => modeNode() !== null }),
         command('layer', 'Layer two sounds', () => layer(pair('instrument.strings')), { aka: ['layer', 'layer sounds', 'both', 'play both', 'two sounds at once', 'stack sounds'], enabled: () => canShare() && !(underNow() > 1) }),
         command('split', 'Split keyboard', () => split(byHand(pair('instrument.bass'))), { aka: ['split', 'split keys', 'split the keys', 'split the keyboard', 'keyboard split', 'left hand', 'two hands'], enabled: canShare }),
         command('one', 'One sound on all keys', () => layer(playedNow().slice(-1)), { aka: ['unsplit', 'no split', 'stop split', 'remove split', 'unlayer', 'stop layering', 'one sound'], enabled: () => underNow() > 1 }),
