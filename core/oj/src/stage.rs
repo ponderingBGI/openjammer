@@ -806,6 +806,8 @@ impl Stage {
             }
             if matches!(play, Play::On(..) | Play::Off(..) | Play::Control(_, 64, _)) {
                 self.played = Some(at);
+            }
+            if play.is_told() {
                 let n = listed.iter().position(|d| *d == message.device);
                 let n = n.map_or(0, |n| n + 1);
                 self.said.push(format!("played midi:{n} {}", play.words()));

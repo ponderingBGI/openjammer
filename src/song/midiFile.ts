@@ -6,10 +6,11 @@
  * What the song has no place for is heard as well as notes can say it: a note
  * the pedal holds is as long as it sounded. How loud a part is in the mix and
  * where it stands are taken as they are when it begins, and one that fades in
- * from nothing is there from the start. Bends, other
- * controllers and later meters are left out. A file cut short gives what is there.
+ * from nothing is there from the start. Bends and the
+ * modulation wheel stay with the notes; other controllers are left out. A file cut short gives what is there.
  */
 
+import { pushed, type Strip, type StripLines } from './strips';
 import { tidyMeters, tidyTempos } from './tempoMap';
 import type { ArrangementNote, SongMeter, SongTempo } from './types';
 
@@ -25,6 +26,8 @@ export interface MidiPart {
     /** Where it stands, where the file says it: -1 is left, 1 is right. */
     pan?: number;
     notes: ArrangementNote[];
+    /** Where its bend and its modulation wheel go, in ticks as its notes are. */
+    strips?: StripLines;
 }
 
 export interface MidiFile {
@@ -39,6 +42,14 @@ export interface MidiFile {
 
 const DRUM_CHANNEL = 9;
 const PEDAL = 64;
+const WHEEL = 1;
+/** The number a file sets with controller 6: its two halves, and which of them is how far the bend goes. */
+const SETS = 6;
+const [WHICH_LOW, WHICH_HIGH] = [100, 101];
+const BEND_RANGE = 0;
+const NOTHING = 127;
+/** How many semitones the instruments here bend, and every other when a file does not say. */
+const BENDS = 2;
 const VOLUME = 7;
 const PAN = 10;
 const EXPRESSION = 11;
@@ -94,6 +105,9 @@ interface Channel {
     pedal: boolean;
     /** The mix controllers the file set before the first note. */
     mix: Map<number, number>;
+    /** What controller 6 sets, the high half and the low, and how many semitones its bend goes. */
+    sets: [number, number];
+    bends: number;
 }
 
 /** The mix controllers of a channel as a track's: the two that are loudness multiply, each as its square (General MIDI's 40 log). */
@@ -131,7 +145,7 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
         const now = () => Math.round((ticks * ppq) / perBeat);
         const channelOf = (number: number): Channel => {
             let channel = channels.get(number);
-            if (!channel) channels.set(number, channel = { part: { program: 0, drums: number === DRUM_CHANNEL, notes: [] }, sounding: new Map(), pedal: false, mix: new Map() });
+            if (!channel) channels.set(number, channel = { part: { program: 0, drums: number === DRUM_CHANNEL, notes: [] }, sounding: new Map(), pedal: false, mix: new Map(), sets: [NOTHING, NOTHING], bends: BENDS });
             return channel;
         };
         const end = (channel: Channel, pitch: number) => {
@@ -163,6 +177,10 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
             const two = status >= 0xc0 && status < 0xe0 ? 0 : track.byte();
             const channel = channelOf(status & 15);
             const does = status & 0xf0;
+            const push = (strip: Strip, value: number) => {
+                const { part } = channel;
+                if (value || part.strips?.[strip]) part.strips = { ...part.strips, [strip]: pushed(part.strips?.[strip], now(), value) };
+            };
             if (does === 0x90 && two) {
                 // A key sounds once at a time.
                 end(channel, one);
@@ -176,6 +194,12 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
             } else if (does === 0xb0 && one === PEDAL) {
                 channel.pedal = two >= 64;
                 if (!channel.pedal) for (const [pitch, held] of [...channel.sounding]) if (held.let) end(channel, pitch);
+            } else if (does === 0xe0) push('bend', Math.max(-1, Math.min(1, ((one + two * 128 - 8192) / 8191) * (channel.bends / BENDS))));
+            else if (does === 0xb0 && one === WHEEL) push('wheel', two / 127);
+            else if (does === 0xb0 && one === WHICH_HIGH) channel.sets[0] = two;
+            else if (does === 0xb0 && one === WHICH_LOW) channel.sets[1] = two;
+            else if (does === 0xb0 && one === SETS) {
+                if (channel.sets.every((half) => half === BEND_RANGE)) channel.bends = two;
             } else if (does === 0xb0 && !channel.part.notes.length && (one === PAN || (two && (one === VOLUME || one === EXPRESSION)))) channel.mix.set(one, two);
             else if (does === 0xc0 && !channel.part.notes.length) channel.part.program = one;
         }

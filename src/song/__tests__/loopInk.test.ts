@@ -21,7 +21,7 @@ import { useInk } from '../ink';
 import { barsPlayed, beatHeard, beatLength, oneRound, roundByHand, tempoOf } from '../loopInk';
 import { buildTempoMap, tickToSample } from '../tempoMap';
 import { timebase } from '../time';
-import type { Arrangement, ArrangementClip } from '../types';
+import type { Arrangement, ArrangementClip, MidiSource } from '../types';
 
 /** 120 bpm at 960 ticks a beat: 1.92 ticks a millisecond, a bar in 2 s. */
 const BAR = 3840;
@@ -402,6 +402,27 @@ describe('L after the first beat of all', () => {
         expect(driver.play).toHaveBeenCalledOnce();
         expect(vi.mocked(driver.play).mock.calls[0]!.slice(1)).toEqual([0, { since: now, late: true }]);
         expect(useHistoryStore.getState().entries, 'one step back').toHaveLength(1);
+    });
+
+    it('keeps a bend where it was played, at the tempo it has now', () => {
+        const bend = { id: 'synth.bend', sourceNodeId: 'keys', sourcePortId: 'bend', targetNodeId: 'synth', targetPortId: 'bend', type: 'control' } as Connection;
+        useGraphStore.setState(({ connections }) => ({ connections: new Map(connections).set(bend.id, bend) }));
+        const zero = now;
+        beat([[0, 36], [500, 38], [1300, 36], [2000, 38]]);
+        said.get('noted')!('note keys bend 1');
+        now += 200;
+        said.get('noted')!('note keys bend 0');
+        now = zero + 2667;
+        beat([[0, 36], [633, 38], [1933, 38]]);
+        now = zero + 5333;
+        expect(loopFromSelection(now)).toBe(true);
+        const kept = notes();
+        const source = Object.values(store().arrangement!.sources!).find((one) => one.kind === 'midi' && one.bend);
+        const top = (source as MidiSource).bend!.find(({ value }) => value === 1)!;
+        // It was pushed as the fourth note ended, 20 ms after that began.
+        expect(top.tick - kept[3]![1]!).toBeGreaterThan(0);
+        expect(top.tick - kept[3]![1]!).toBeLessThan(40);
+        expect((source as MidiSource).bend!.at(-1)!.value).toBe(0);
     });
 
     it('goes on behind the first beat when the hand struck that with the key', () => {
