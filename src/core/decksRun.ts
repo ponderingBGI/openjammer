@@ -275,14 +275,16 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
 
         private settle(): void {
             clearTimeout(this.quiet);
+            // The next time the project is opened it begins as it is now, and so does a redo, however soon an undo came.
+            const { front, coming, waiting } = this.said!;
+            const first = Number(session.patch.nodes.get(this.id)?.sets.get('first') ?? 1);
+            if (front && !coming && !waiting && front !== first) void binding.applyEdit(({ patch }) => (patch.nodes.has(this.id) ? [`set ${this.id}.first ${front}`] : null), '', { record: false, aside: true });
             this.quiet = setTimeout(() => {
                 const { front, coming, waiting } = this.said!;
                 if (coming || waiting) return;
                 if (this.later?.row === front) this.later.go();
                 [this.later, this.before] = [null, 0];
                 const sets = session.patch.nodes.get(this.id)?.sets;
-                // The next time the project is opened it begins as it is now.
-                if (front && front !== Number(sets?.get('first') ?? 1)) void binding.applyEdit(({ patch }) => (patch.nodes.has(this.id) ? [`set ${this.id}.first ${front}`] : null), '', { record: false, aside: true });
                 // What a loop was kept from goes on under it, to come back to.
                 if (playersIn(session.patch, this.id, front).some((player) => isKept(session.patch, player))) return;
                 const heard = new Set<string>();

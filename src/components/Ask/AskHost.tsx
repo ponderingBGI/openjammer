@@ -76,6 +76,8 @@ function besideNode(id: string, node: DOMRect, width: number, height: number): {
     const { y } = within(0, node.top, width);
     const sides = [
         { x, y: node.bottom + BESIDE, room: canvas.y + canvas.height - node.bottom - BESIDE },
+        // Under its other end, where the card to the right of it reaches further down.
+        { x: within(node.right - width, 0, width).x, y: node.bottom + BESIDE, room: canvas.y + canvas.height - node.bottom - BESIDE },
         { x, y: node.top - BESIDE - height, room: node.top - BESIDE - canvas.y },
         { x: node.right + BESIDE, y, room: node.right + BESIDE + width <= canvas.x + canvas.width ? ROOM : 0 },
         { x: node.left - BESIDE - width, y, room: node.left - BESIDE - width >= canvas.x ? ROOM : 0 },
