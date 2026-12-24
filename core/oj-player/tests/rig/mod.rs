@@ -160,6 +160,14 @@ impl Rig {
         self.engine.put(slot, &[bars]);
     }
 
+    /// The transport goes round between two of its beats.
+    pub fn round(&mut self, from: f32, to: f32) {
+        for (input, value) in [(9, 1.0), (10, from), (11, to)] {
+            let slot = self.step(0).ins[input].slot;
+            self.engine.put(slot, &[value]);
+        }
+    }
+
     pub fn fire(&mut self, input: &str, value: f32) {
         let node = self.step(OUTS).node;
         assert!(self.engine.fire(node, self.inputs[input], value));
