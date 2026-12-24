@@ -20,6 +20,8 @@ import { SOUND_FILE } from '../../core/coreSamples';
 import { keyAsked } from '../../core/songKeys';
 import type { FreeSong } from '../../songs/freeSongs';
 import { readLicence, type Licence } from '../../songs/licence';
+import type { ListedSong, SongList } from '../../songs/listed';
+import { OwnSongs } from '../../songs/sameSong';
 import { soundId, useFolderStore, type Folder, type FolderSound, type Said } from '../../store/folderStore';
 
 /** One row of the shelf: a sound of the project, of a folder, or of both, or a song on the web. */
@@ -42,6 +44,8 @@ export interface ShelfRow {
     kept?: CoreLibraryRow;
     file?: { folder: string; sound: FolderSound };
     web?: FreeSong;
+    /** A song of a list that is not here. */
+    lacks?: ListedSong;
     /** Of a song that was found here. Of the person's own files nothing is asked or said. */
     licence?: Licence;
 }
@@ -105,6 +109,21 @@ export function rowOfWeb(song: FreeSong): ShelfRow {
     const row = rowOf(from, title, [], [], { artist: artist || undefined, seconds, licence, web: song });
     found.set(song, row);
     return row;
+}
+
+/** What the person has, to be asked for the songs of a list. */
+export const ownSongs = (all: readonly ShelfRow[]): OwnSongs<ShelfRow> =>
+    new OwnSongs(all, ({ file, kept }) => (file ? file.sound.path.split('/').at(-1) : kept && fileOf(kept.blob) || undefined));
+
+/** A list as rows, in its order: the sounds that are here, each once, and the songs that are not. */
+export function rowsOfList(list: SongList & { id: string }, own: OwnSongs<ShelfRow>): ShelfRow[] {
+    const rows = new Map<string, ShelfRow>();
+    for (const song of list.songs) {
+        const here = own.find(song);
+        const id = here?.id ?? `${list.id}/${song.artist}/${song.title}`;
+        if (!rows.has(id)) rows.set(id, here ?? rowOf(id, song.title, [], [], { artist: song.artist || undefined, seconds: song.seconds, lacks: song }));
+    }
+    return [...rows.values()];
 }
 
 /** The person's own rows, and under them the songs on the web they have not. One that was just kept (`kept`) stays where it was found. */

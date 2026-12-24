@@ -322,6 +322,22 @@ same key closes it.
   `SongSource`, if it lets an app search and keep: Jamendo's terms forbid keeping songs offline, the Free Music Archive
   has no door for programs, and Freesound asks for a key.
 
+### Lists of songs
+
+A playlist or a set list names songs and holds none (`src/songs/lists.ts`, kept by `src/store/listStore.ts`). Let go on
+the shelf or the canvas, chosen with +, or pasted onto the shelf as lines of `Artist - Title`, it stands among the tags.
+Pressed, it shows its songs in their order: those that are here, and those that are not, with the shops that sell them
+(`src/songs/shops.ts`: their own search, Bandcamp first). `not here` leaves only these. A file that comes into a folder
+takes its place in the list by itself.
+
+- **Read are** M3U, PLS, XSPF, tables as services and DJ programs write them (CSV, or with tabs), and plain lines.
+- **A person's own export of YouTube Music** (Google Takeout, the zip or its files, in any language) gives lists only:
+  the songs heard most, the library, and the playlists. These say no names, only ids: a song is named by the history or
+  the library, and the ones neither names are counted in a message.
+- **A song is the same** (`src/songs/sameSong.ts`) when its title and one of its artists are, however they are written.
+  A remaster, a radio edit or an extended mix is the same song, a remix or a live take is another. The name of its file
+  counts too, where the list says it.
+
 ### The person's own folders
 
 The folder button adds one, and so does a folder let go on the shelf. Its files are listed, not copied. The names of

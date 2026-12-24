@@ -38,7 +38,7 @@ interface SoundRowProps {
 }
 
 export const SoundRow = memo(function SoundRow({ session, row, current, chosen, said, style, onPress, onUse, onHold, onKeep }: SoundRowProps) {
-    const { kept, file, web, licence } = row;
+    const { kept, file, web, licence, lacks } = row;
     const missing = kept?.blob.where === 'missing';
     const hash = missing ? undefined : kept?.blob.hash;
     const ref = useRef<HTMLDivElement>(null);
@@ -74,17 +74,17 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
 
     const d = shape ? wavePath(shape.peaks, WAVE, 0, 1) : FLAT;
     const not = licence && mayNot(licence);
-    const hint = missing ? HINTS.soundMissing : web ? HINTS.freeSong : kept && inUse(kept.blob) ? { ...HINTS.librarySound, hint: placesOf(kept.blob) } : HINTS.librarySound;
+    const hint = missing ? HINTS.soundMissing : web ? HINTS.freeSong : lacks ? HINTS.songLacking : kept && inUse(kept.blob) ? { ...HINTS.librarySound, hint: placesOf(kept.blob) } : HINTS.librarySound;
     return <ListRow
         ref={ref}
         role="option"
         tabIndex={current ? 0 : -1}
         selected={chosen}
-        className={`sound-row${missing ? ' is-missing' : ''}${heard ? ' is-heard' : ''}`}
+        className={`sound-row${missing ? ' is-missing' : ''}${lacks ? ' is-lacking' : ''}${heard ? ' is-heard' : ''}`}
         style={style}
         data-sound={row.id}
         aria-label={row.artist ? `${row.name}, ${row.artist}` : row.name}
-        draggable={!missing}
+        draggable={!missing && !lacks}
         onPointerEnter={() => { if (!missing) ready(); }}
         onClick={(event) => onPress(row, event, partOf(event))}
         onDoubleClick={() => onUse(row)}
@@ -96,13 +96,14 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
             {here !== undefined && <path className="sound-row__heard" d={FLAT} style={{ clipPath: `inset(0 ${(1 - here) * 100}% 0 0)` }} />}
             {(shape || web) && heard && here === undefined && <HeardPart d={d} />}
         </svg></span></Hint>
-        {web || licence
+        {row.artist || web
             ? <span className="sound-row__name is-two"><span className="sound-row__title">{row.name}</span><span className="sound-row__under"><span className="sound-row__by">{row.artist}</span>{not && <span className="sound-row__not">{not}</span>}</span></span>
-            : <span className="sound-row__name">{row.name}{row.artist && <span className="sound-row__artist">{row.artist}</span>}</span>}
+            : <span className="sound-row__name">{row.name}</span>}
         {said
             ? <span className="sound-row__said" role="status">{said}</span>
             : missing ? <span className="sound-row__said"><IconWarning size={14} /></span>
                 : <>
+                    {lacks?.times && <span className="sound-row__tempo" aria-label={`Heard ${lacks.times} times`}>{lacks.times}×</span>}
                     {web && web.grade !== 'MP3' && <span className="sound-row__tempo">{web.grade}</span>}
                     {row.bpm && <span className="sound-row__tempo" aria-label={`${Math.round(row.bpm)} BPM`}>{Math.round(row.bpm)}</span>}
                     {row.key && <span className="sound-row__key">{row.key}</span>}

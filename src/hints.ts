@@ -182,6 +182,10 @@ export const HINTS = {
     freeSong: { hint: 'Hear it', explain: 'It plays from the web. Enter, a double press or a drag keeps it offline and puts it to use.' },
     freeSongKeep: { hint: 'Keep offline', explain: 'The best file there is of it goes into your folder Songs, with its licence in it.' },
     licence: { hint: 'Read the licence', explain: 'What the artist allows. It is written into the file too.' },
+    songLacking: { hint: 'Not here yet', explain: 'The list names it, and none of your folders has it. Press it to see where to buy it.' },
+    songList: { hint: 'Show this list', explain: 'Its songs in their order: those you have, and those you do not have yet.' },
+    songsLacking: { hint: 'Only what is not here' },
+    shop: { hint: 'Look for it there', explain: 'Once the file is in one of your folders, it stands here by itself.' },
     soundMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
     libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 
