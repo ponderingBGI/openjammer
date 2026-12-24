@@ -128,6 +128,11 @@ export function landings(node: GraphNode, portId?: string): Array<{ held: Held; 
     });
 }
 
+/** Where a cable pulled from this socket would go, let go on `node`. */
+export function landsFrom(end: End, node: GraphNode): string | null {
+    return landOne(portAt(end).port?.direction === 'input' ? { to: end } : { from: end }, node, undefined, new Set());
+}
+
 /** The sockets of a card that the cable in the hand could go into. */
 export interface Fitting {
     /** Those that speak what it carries. */

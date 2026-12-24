@@ -51,34 +51,6 @@
     color: var(--text-secondary);
 }
 
-.oj-help__list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.oj-help__list li {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-sm);
-}
-
-.oj-help__keys {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 3px;
-    flex: none;
-}
-
-.oj-help__label {
-    margin-left: auto;
-    text-align: right;
-    color: var(--text-secondary);
-}
-
 /*
  * Explain mode: the words of the control under the pointer, in one fixed place.
  * Two lines are reserved, so pointing from one control to the next rarely
@@ -105,13 +77,8 @@
     color: var(--text-secondary);
 }
 
-/* The one row that opens the general list of keys. */
-.oj-help__fold {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-    margin-top: var(--space-xs, 4px);
+/* To the drawn keyboard in the settings. */
+.oj-help__shortcuts {
     padding: 4px 0;
     border: 0;
     background: none;
@@ -122,18 +89,14 @@
     cursor: pointer;
 }
 
-.oj-help__fold:hover {
+.oj-help__shortcuts:hover {
     color: var(--text-primary);
 }
 
-.oj-help__fold:focus-visible {
+.oj-help__shortcuts:focus-visible {
     border-radius: var(--radius-sm);
     box-shadow: var(--focus-ring);
     outline: none;
-}
-
-.oj-help__fold-mark {
-    font-family: var(--font-mono);
 }
 
 /* The engine in a page: what it cannot do is in this chip's hint. */

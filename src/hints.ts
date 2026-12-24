@@ -25,6 +25,21 @@ export const HINTS = {
     setNext: { hint: 'Next song', keys: 'PageDown', explain: 'Starts where this part of the song or its next eight bars end, or at once while nothing plays. What you hold rings on. Press again to call it off.' },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 
+    // ── What the hand in explain mode does (components/Show) ────────────────
+    shownWire: { hint: 'Pull a cable' },
+    shownOut: { hint: 'Pull it out' },
+    shownTurn: { hint: 'Pull to turn' },
+    shownMove: { hint: 'Move it' },
+    shownInside: { hint: 'Go inside' },
+    shownAdd: { hint: 'Add something here' },
+    shownPlay: { hint: 'Play' },
+    shownSwitch: { hint: 'Play it with your computer\'s keys' },
+    shownLevel: { hint: 'Louder, softer' },
+    shownRepeat: { hint: 'Pull to repeat' },
+    shownJump: { hint: 'Play from here' },
+    shownRoom: { hint: 'Hold, then pull: room in the song' },
+    shownDock: { hint: 'Timeline' },
+
     // ── The dock below the canvas ───────────────────────────────────────────
     dock: { hint: 'Timeline', keys: 'Tab', explain: 'Pull it up or push it down. A quick throw opens or shuts it.' },
 
