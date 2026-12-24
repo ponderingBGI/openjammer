@@ -44,16 +44,20 @@ const into = (from: number, to: number, low: number, high: number) => (from < lo
  */
 export function showFocused(canvas: HTMLElement, control: Element): void {
     if (!control.matches(':focus-visible')) return;
-    const box = canvas.getBoundingClientRect();
-    const covered = canvasCovered();
-    const [top, bottom] = [box.top + covered.top, box.bottom - covered.bottom];
-    const goes = (one: Element) => {
-        const { left, right, top: from, bottom: to } = one.getBoundingClientRect();
-        return { x: into(left, right, box.left, box.right), y: into(from, to, top, bottom), fits: right - left + 2 * MARGIN <= box.width && to - from + 2 * MARGIN <= bottom - top };
-    };
-    const { x, y } = goes(control);
-    if (!x && !y) return;
-    const card = control.closest('.oj-node');
-    const whole = card && goes(card);
-    useCanvasStore.getState().panBy(whole?.fits ? { x: whole.x, y: whole.y } : { x, y });
+    // A field that opens has the focus before it has its place.
+    requestAnimationFrame(() => {
+        if (document.activeElement !== control) return;
+        const box = canvas.getBoundingClientRect();
+        const covered = canvasCovered();
+        const [top, bottom] = [box.top + covered.top, box.bottom - covered.bottom];
+        const goes = (one: Element) => {
+            const { left, right, top: from, bottom: to } = one.getBoundingClientRect();
+            return { x: into(left, right, box.left, box.right), y: into(from, to, top, bottom), fits: right - left + 2 * MARGIN <= box.width && to - from + 2 * MARGIN <= bottom - top };
+        };
+        const { x, y } = goes(control);
+        if (!x && !y) return;
+        const card = control.closest('.oj-node');
+        const whole = card && goes(card);
+        useCanvasStore.getState().panBy(whole?.fits ? { x: whole.x, y: whole.y } : { x, y });
+    });
 }
