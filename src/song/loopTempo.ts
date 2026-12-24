@@ -1,6 +1,6 @@
-/** Sounds that keep to a beat: how fast a loop goes, and a sound told to follow the song's tempo. */
+/** Sounds that keep to a beat: how fast a loop goes, a sound told to follow the song's tempo, and one played to it. */
 
-import type { AudioSource } from './types';
+import type { Arrangement, AudioSource } from './types';
 
 /** Longer than this, in seconds, a sound is a song, and keeps its own speed. */
 export const LONGEST_LOOP = 60;
@@ -28,6 +28,25 @@ export function loopBpm(source: Pick<AudioSource, 'name' | 'frames' | 'sampleRat
         if (beats > whole && beats - whole < 0.15) return bpm;
     }
     return 0;
+}
+
+/** The tempo the song goes at all the way between two places; 0 where it changes on the way. */
+function steadyTempo({ tempoBpm, tempos }: Pick<Arrangement, 'tempoBpm' | 'tempos'>, from: number, to: number): number {
+    if (!tempos) return tempoBpm;
+    const here = tempos.filter(({ tick }) => tick <= from).at(-1);
+    const turns = tempos.some(({ tick }) => tick > from && tick < to);
+    return here && !here.glide && !turns ? here.bpm : 0;
+}
+
+/**
+ * The tempo a take was played to between two places of the song: with it the
+ * take goes along when the song gets another. 0 where nothing kept time for
+ * who played, neither a `beat` (the click, a sequencer) nor another clip: what
+ * is played freely stays as it is, and the song's tempo can be set to it.
+ */
+export function playedTo(song: Pick<Arrangement, 'tempoBpm' | 'tempos' | 'tracks'>, from: number, to: number, beat: boolean, take?: string): number {
+    const heard = beat || song.tracks.some((track) => !track.mute && track.clips.some((clip) => clip.id !== take && !clip.mute && clip.startTick < to && clip.startTick + clip.lengthTick > from));
+    return heard ? steadyTempo(song, from, to) : 0;
 }
 
 /** Frames of a sound that go by in a tick of a song at `tempoBpm`, or at its own tempo where it follows the song's. */

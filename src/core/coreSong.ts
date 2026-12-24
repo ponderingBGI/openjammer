@@ -46,7 +46,7 @@
  * What an older engine lacks is said in words: see `CORE_SONG_LACKS`.
  */
 
-import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver, type SoundDrop } from '../store/arrangementStore';
+import { setSongTransportDriver, songTransportDriven, tempoPlayedTo, useArrangementStore, type SongTransportDriver, type SoundDrop } from '../store/arrangementStore';
 import type { Verb } from '../song/verbs';
 import { buildTempoMap, mapText, readMap, tempoAt, tickToSample, tidyMeters, tidyTempos } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, SongMeter, SongTempo, Source } from '../song/types';
@@ -1346,6 +1346,14 @@ async function soundBpm(session: CoreSession, source: AudioSource): Promise<numb
     return loopBpm(source, 0) || loopBpm(source, (await findSong(session, source.assetId, 3000))?.bpm ?? 0);
 }
 
+/** Whether the click is on, or a node of the canvas goes with the transport: a sequencer, an arpeggiator. */
+function beatHeard(patch: CoreDoc, transport: string | null): boolean {
+    return clickOn(patch, transport) || [...patch.wires].some(([to, from]) => {
+        const kind = patch.nodes.get(splitRef(to)[0])?.kind;
+        return splitRef(from)[0] === transport && kind !== TRACK_KIND && kind !== 'audio.click';
+    });
+}
+
 // ---- following the engine ------------------------------------------------------------
 
 /** A transport's position in beats as the sample the arrangement's own tempo map puts it on. */
@@ -1891,16 +1899,21 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             // A sound is one source however many takes recorded the same bytes: undo keeps it while another clip
             // plays it, and keeps one that was in the song before the take.
             const shared = !take.made || arr.tracks.some((item) => item.clips.some((other) => other.sourceId === sourceId && other.id !== clipId));
-            useHistoryStore.getState().record(
+            // A sound sung or played to the song goes along with its tempo from now on.
+            const bpm = !shared && source.kind === 'audio' && !source.naturalBpm ? tempoPlayedTo(clip.startTick, clip.startTick + clip.lengthTick, clipId) : 0;
+            const history = useHistoryStore.getState();
+            history.begin(`Record ${clip.name ?? 'take'}`, 'arrangement');
+            history.record(
                 shared
                     ? [{ domain: 'arrangement', verb: { kind: 'addClip', trackId, clip } }]
                     : [{ domain: 'arrangement', verb: { kind: 'addSource', source } }, { domain: 'arrangement', verb: { kind: 'addClip', trackId, clip } }],
                 shared
                     ? [{ domain: 'arrangement', verb: { kind: 'removeClip', clipId } }]
                     : [{ domain: 'arrangement', verb: { kind: 'removeClip', clipId } }, { domain: 'arrangement', verb: { kind: 'removeSource', sourceId } }],
-                `Record ${clip.name ?? 'take'}`,
-                'arrangement',
+                undefined, 'arrangement',
             );
+            if (bpm) store.getState().apply({ kind: 'setSourceBpm', sourceId, bpm });
+            history.commit();
             return false;
         });
     };
@@ -2096,6 +2109,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         lacks: (feature) => CORE_SONG_LACKS[feature],
         bringSound: (what) => bringSound(session, what),
         soundBpm: (source) => soundBpm(session, source),
+        beatHeard: () => beatHeard(session.patch, transportNode()),
         // The track's own node sounds the key on whatever it plays: the
         // engine never records it, and it is no edit.
         audition: (trackId, pitch, velocity, on) => {

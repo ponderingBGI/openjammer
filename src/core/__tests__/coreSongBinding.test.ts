@@ -1063,6 +1063,24 @@ describe('recording on a core session', () => {
         expect(Object.keys(arr.sources ?? {}).some((id) => id.startsWith('src:audio:'))).toBe(true);
     });
 
+    it('lets a take played to the song go along with its tempo, in the same step of undo', async () => {
+        const session = armed();
+        const hex = 'ef'.repeat(32);
+        const sound = `src_3aaudio_3a${hex}`;
+        const sources = () => Object.values(useArrangementStore.getState().arrangement?.sources ?? {}).filter((source) => source.kind === 'audio');
+        await opened(session);
+        session.tell(`node ${sound} audio name="New" sound=blob:${hex}:rec.wav frames=4800 rate=48000 channels=1`);
+        session.tell(`node take.sound clip track="t" source="${sound}" at=960 len=960`);
+        session.emit('took', 't', 'take.sound', sound);
+        await flush();
+        const { tempoBpm } = useArrangementStore.getState().arrangement!;
+        expect(sources().map((source) => source.naturalBpm)).toEqual([tempoBpm]);
+        useArrangementStore.getState().undo();
+        expect(sources()).toEqual([]);
+        useArrangementStore.getState().redo();
+        expect(sources().map((source) => source.naturalBpm)).toEqual([tempoBpm]);
+    });
+
     it('takes away the sound a take made when the take is undone', async () => {
         const session = armed();
         const hex = 'cd'.repeat(32);

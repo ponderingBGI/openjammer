@@ -103,8 +103,13 @@ begins the song, and a file that is no sound goes to the canvas as its card.
 **A loop goes with the song** (`src/song/loopTempo.ts`). A sound of up to a minute that is whole bars
 long, at the tempo in its name or the one the engine hears in it, lands on its bars and follows the
 song's tempo in its own key; in a song with nothing in it yet, the song takes the loop's tempo. The ring
-on a clip gives any sound its own speed back, or lets it follow: a take from the tempo it was played
-to. What was sung or played here is as it was played until then.
+on a clip gives any sound its own speed back, or lets it follow, from the tempo the song has now.
+
+**A take goes with the song too**, when it was played to something: the click, a sequencer on the
+canvas, or another clip that sounds there (`playedTo` in the same file). It remembers the tempo of that
+moment, sounds exactly as it was played at it, and keeps its place on the beat when the song gets
+another. What was played with nothing to keep time, or across a change of tempo, keeps its own speed, so
+that a free first take can be given its tempo afterwards.
 
 **A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
 go like a sound, on a bar line unless another grid was chosen; a file of several parts let go on

@@ -395,7 +395,7 @@ async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | und
     const { clipIds, problems } = await dropSounds(() => {
         const { trackId, verbs } = laneTrack(on, mintId);
         return { trackIds: [trackId], verbs };
-    }, from, [{ file, name, lead: take.lead, layer: track ? heardLayer(track, from, to) : 0 }]);
+    }, from, [{ file, name, lead: take.lead, layer: track ? heardLayer(track, from, to) : 0, along: phrase.along }]);
     if (clipIds.length) {
         setKept(phrase.id, true, { made: clipIds, lies: [from, to] });
         if (choose) chooseKept(phrase, clipIds);

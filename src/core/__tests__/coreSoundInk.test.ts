@@ -164,10 +164,10 @@ describe('what a microphone hears', () => {
         expect(useInk.getState().phrases.map((phrase) => seconds(phrase.take))).toEqual([2.8]);
     });
 
-    it('goes into the song with a press, on the lane of the microphone, from its first sound on', async () => {
-        const files: File[] = [];
+    /** The song takes the sounds that are kept, and a click is heard or not. */
+    const taking = (files: File[], beatHeard = false) => {
         setSongTransportDriver({
-            play: vi.fn(), pause: vi.fn(), seek: vi.fn(), loop: vi.fn(), lacks: () => '',
+            play: vi.fn(), pause: vi.fn(), seek: vi.fn(), loop: vi.fn(), lacks: () => '', beatHeard: () => beatHeard,
             bringSound: async (what) => {
                 if (!('file' in what)) return 'no file';
                 files.push(what.file);
@@ -176,11 +176,16 @@ describe('what a microphone hears', () => {
                 return { id: 'src:audio:sung', kind: 'audio', name: what.name!, assetId: 'sung', frames: wav.frames, sampleRate: wav.rate, channels: wav.channels };
             },
         });
+    };
+    const lane = { keys: 'mic', instrument: 'mic', also: [], name: 'Mic' };
+
+    it('goes into the song with a press, on the lane of the microphone, from its first sound on', async () => {
+        const files: File[] = [];
+        taking(files, true);
         const { session, done } = engine(sing(7, [2, 3.5]));
         detach = attachSoundInk(session, 0);
         await done();
         const [phrase] = useInk.getState().phrases;
-        const lane = { keys: 'mic', instrument: 'mic', also: [], name: 'Mic' };
         // A second press while it is on its way does nothing.
         void keepPhrase(phrase!, lane);
         void keepPhrase(useInk.getState().phrases[0]!, lane);
@@ -191,7 +196,22 @@ describe('what a microphone hears', () => {
         const { lead, frames } = phrase!.take!;
         expect(track).toMatchObject({ name: 'Mic', clips: [{ sourceId: 'src:audio:sung', startTick: 0, sourceStart: lead }] });
         expect(track.clips[0]!.lengthTick).toBe(Math.round(((frames - lead) / RATE) * 1920));
+        // Sung while the song stood still, it is as long as it was, whatever the song's tempo.
+        expect(Object.values(useArrangementStore.getState().arrangement!.sources!)).toMatchObject([{ id: 'src:audio:sung' }]);
+        expect(useArrangementStore.getState().arrangement!.sources!['src:audio:sung']).not.toHaveProperty('naturalBpm');
         useHistoryStore.getState().undo();
         expect(useArrangementStore.getState().arrangement!.tracks.some((item) => item.ref === 'mic')).toBe(false);
+    });
+
+    it.each([[true, 120], [false, undefined]])('sung to the rolling song with a click (%p), it goes along with the tempo from then on', async (click, bpm) => {
+        taking([], click);
+        const { session, done } = engine(sing(7, [2, 3.5]), [[0, line('playing', 0, 0)]]);
+        detach = attachSoundInk(session, 0);
+        await done();
+        void keepPhrase(useInk.getState().phrases[0]!, lane);
+        await vi.waitFor(() => expect(useInk.getState().phrases[0]).toMatchObject({ kept: true, keeping: false }));
+        const { sources } = useArrangementStore.getState().arrangement!;
+        expect(sources!['src:audio:sung']).toMatchObject({ kind: 'audio' });
+        expect((sources!['src:audio:sung'] as { naturalBpm?: number }).naturalBpm).toBe(bpm);
     });
 });

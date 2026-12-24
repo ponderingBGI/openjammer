@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { framesPerTick, loopBpm } from '../loopTempo';
+import { framesPerTick, loopBpm, playedTo } from '../loopTempo';
 import { emptySong } from '../emptySong';
 import { sourceDelta } from '../time';
 import type { Arrangement, AudioSource } from '../types';
@@ -30,6 +30,31 @@ describe('the tempo of a loop', () => {
     it('is none for a hit and none for a song', () => {
         expect(loopBpm(sound(0.4), 120)).toBe(0);
         expect(loopBpm(sound(180), 120)).toBe(0);
+    });
+});
+
+describe('the tempo a take was played to', () => {
+    const clip = (id: string, startTick: number, more = {}) => ({ id, sourceId: 's', startTick, lengthTick: 3840, ...more });
+    const song = (clips: ReturnType<typeof clip>[], more: Partial<Arrangement> = {}, mute = false): Arrangement => ({ ...emptySong(), tempoBpm: 98, tracks: [{ id: 't', ref: 't', name: 'T', mute, clips }], ...more });
+
+    it('is the song\'s where something kept time, and none where it was played freely', () => {
+        expect(playedTo(song([]), 0, 3840, true)).toBe(98);
+        expect(playedTo(song([clip('drums', 0)]), 1920, 5760, false)).toBe(98);
+        expect(playedTo(song([]), 0, 3840, false)).toBe(0);
+        // The take itself, what is silent and what lies elsewhere keep no time.
+        expect(playedTo(song([clip('take', 0)]), 0, 3840, false, 'take')).toBe(0);
+        expect(playedTo(song([clip('drums', 0, { mute: true })]), 0, 3840, false)).toBe(0);
+        expect(playedTo(song([clip('drums', 0)], {}, true), 0, 3840, false)).toBe(0);
+        expect(playedTo(song([clip('drums', 0)]), 3840, 7680, false)).toBe(0);
+    });
+
+    it('is the one there, and none where the song changes its tempo meanwhile', () => {
+        const turns = song([], { tempos: [{ tick: 0, bpm: 98 }, { tick: 3840, bpm: 120 }, { tick: 7680, bpm: 90, glide: true }, { tick: 11_520, bpm: 100 }] });
+        expect(playedTo(turns, 0, 3840, true)).toBe(98);
+        expect(playedTo(turns, 3840, 7680, true)).toBe(120);
+        expect(playedTo(turns, 1920, 5760, true)).toBe(0);
+        expect(playedTo(turns, 8000, 9000, true)).toBe(0);
+        expect(playedTo(turns, 11_520, 20_000, true)).toBe(100);
     });
 });
 
