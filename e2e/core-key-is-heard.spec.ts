@@ -43,7 +43,9 @@ test('a song with nothing free for it gives the keyboard a synth of its own, and
 test('a keyboard with no cable in it shows where one is missing while it is played, and leaves nothing on the timeline', async ({ page }) => {
     const midi = new VirtualMidiInput(page);
     await heard(page, midi);
-    expect(await edit(page, ['del synth'])).toBe(true);
+    await page.locator('[data-canvas-node-root="synth"]').click({ position: { x: 20, y: 10 } });
+    await page.keyboard.press('Delete');
+    await expect.poll(() => kinds(page)).toEqual(['audio.out', 'midi.in']);
     const socket = page.locator('[data-canvas-node-root="keys"] [data-port-id="notes"]');
     await expect(socket).not.toHaveAttribute('data-port-unheard');
     const key = midi.note(64, 110, 1200);

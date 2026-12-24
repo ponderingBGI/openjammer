@@ -583,6 +583,20 @@ describe('the arrangement following a core session', () => {
         expect(backstage(session.patch).has('transport')).toBe(true);
     });
 
+    it('asks a transport that was just made again until it runs, and only then to play', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node t audio.poly']);
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().play();
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ["'transport' is neither a request nor a node of the kind ctl.transport"] });
+        await vi.waitFor(() => expect(session.transports).toHaveLength(2));
+        session.transports[1]!.answer({ ok: true, lines: [], reasons: [] });
+        await vi.waitFor(() => expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'seek 0', 'play']));
+    });
+
     it('makes that transport at the tempo the song has by then', async () => {
         const session = new HeldSession();
         session.patch = docFromLines(['node t audio.poly']);

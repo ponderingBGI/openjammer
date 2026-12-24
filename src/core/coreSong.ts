@@ -97,6 +97,8 @@ export const begunTracks = new Set<string>();
 /** The host kind that plays one track of the song. */
 export { TRACK_KIND };
 
+/** How long a transport that was just made may take until it runs. */
+const STARTS_MS = 2000;
 /** The voice and the output a track added on the core gets. */
 const TRACK_VOICE_KIND = 'instrument.synth';
 const TRACK_OUT_KIND = 'audio.out';
@@ -1694,6 +1696,11 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         }, () => transportCame(made));
     };
 
+    /** Tell a transport that was just made: it is in the patch a block or two before it runs, and until then it refuses what it is told. */
+    const tellNew = async (words: string, node: string, cancelled: () => boolean): Promise<void> => {
+        for (const until = performance.now() + STARTS_MS; !(await session.transport(words, node)).ok && !cancelled() && performance.now() < until;) await new Promise((resolve) => { setTimeout(resolve, 5); });
+    };
+
     /** A transport made here started at the tempo and meter of `arr`. */
     const transportCame = (arr: Arrangement) => {
         const node = transportNode();
@@ -2107,7 +2114,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             const beats = formatNumber(Math.round(tick) / (arr.ppq ?? PPQ));
             const generation = ++playGeneration;
             const cancelled = () => disposed || generation !== playGeneration;
-            const go = async (node: string) => {
+            const go = async (node: string, fresh = false) => {
                 const loop = loopNow();
                 if (beat && loop && !store.getState().countInBars) {
                     // As far into a round as the hand is, however long the edits before this took: it was there without a gap.
@@ -2119,7 +2126,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                     });
                     return;
                 }
-                await session.transport(`seek ${beats}`, node);
+                if (fresh) await tellNew(`seek ${beats}`, node, cancelled);
+                else await session.transport(`seek ${beats}`, node);
                 if (!cancelled()) await session.transport('play', node);
             };
             const node = transportNode();
@@ -2132,7 +2140,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             queue = queue.then(async () => {
                 if (cancelled()) return;
                 const made = transportNode();
-                if (made) await go(made);
+                if (made) await go(made, !node);
                 else store.setState({ isPlaying: false, transportPending: null, transportError: 'Playback could not start: the patch took no transport' });
             });
         },
