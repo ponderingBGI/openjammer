@@ -125,7 +125,7 @@ export const HINTS = {
     loopStop: { hint: 'Stop the loop' },
     loopLength: { hint: 'How long a loop is', explain: 'Drag, scroll or type the seconds. Past 60 a loop is as long as what you play first.' },
     loopLengthSet: { hint: 'How long the loop is', explain: 'Every layer is as long as the first one. Clear the loop to choose another length.' },
-    loopMute: { hint: 'Press to silence' },
+    loopMute: { hint: 'Press to silence', explain: 'Drag it onto the canvas, a sampler or a track to play it there. The library has it too.' },
     loopUnmute: { hint: 'Press to hear' },
     loopDrop: { hint: 'Take this layer away' },
     loopClear: { hint: 'Clear' },

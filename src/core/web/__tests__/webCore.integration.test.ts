@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CoreSession } from '../../CoreSession';
 import { sha256Hex } from '../../coreLive';
-import { fetchBlob, writeWav } from '../../coreSamples';
+import { fetchBlob, readWav, writeWav } from '../../coreSamples';
 import { skipWithoutOj } from '../../__tests__/ojBinary';
 import { PortSocket } from '../portSocket';
 import { loadBundle, loadExample, type Fetcher } from '../webAssets';
@@ -23,6 +23,7 @@ import { importOldSong, importReportFor } from '../webImportOld';
 import { BLOCK, WebEngine, kindsAnswer } from '../webEngine';
 import { engineKinds } from '../webDecode';
 import { logText, readLog, type Stamped } from '../webLog';
+import { MadeSounds, type MadeSound } from '../webMade';
 import { chooseProject } from '../webProjects';
 import { memory } from './memoryStorage';
 import { TAKE_ASSET } from '../../__tests__/fixtures/old/songFixture';
@@ -304,6 +305,62 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(took[0]).toMatch(/^bass take\d+-1\.clip$/);
         expect(snapshotOf(engine).song).toMatch(/node take\d+-1\.n0 note /);
         expect(kept.flatMap((k) => k.song ?? []).some((op) => / clip track="bass"/.test(op))).toBe(true);
+    });
+
+    it('hands over a layer of a looper as a file, and another engine plays it from that file', async () => {
+        const patch = 'node osc audio.saw freq=333\nnode loop audio.looper dry=0 wet=1\nnode out audio.out\nwire osc.audio -> loop.audio\nwire loop.audio -> out.audio\n';
+        const { engine, hub, session } = await start({ patch });
+        const heard = (of: WebEngine, blocks: number) => Array.from({ length: blocks }, () => {
+            const { samples, channels } = of.block(128);
+            return Array.from({ length: 128 }, (_, i) => samples[i * channels]!);
+        }).flat();
+        // Three pieces and a bit.
+        const blocks = 200;
+        heard(engine, 4);
+        expect((await session.request('take loop 1')).reasons).toEqual(["node 'loop' holds no sound 1"]);
+        expect((await session.fire('loop.press')).ok).toBe(true);
+        heard(engine, blocks);
+        expect((await session.fire('loop.press')).ok).toBe(true);
+        const loop = heard(engine, blocks);
+
+        const whole: MadeSound[] = [];
+        const made = new MadeSounds(async (sound) => void whole.push(sound));
+        const collect = (count: number) => {
+            for (let i = 0; i < count; i++) {
+                engine.block(128);
+                for (let piece = engine.made(); piece; piece = engine.made()) made.take(piece);
+            }
+        };
+        // Asked for twice, it comes once; one taken away on its way does not come.
+        expect((await session.request('take loop 1')).ok).toBe(true);
+        expect((await session.request('take loop 1')).ok).toBe(true);
+        collect(8);
+        await expect.poll(() => whole.length).toBe(1);
+        expect((await session.request('take loop 1')).ok).toBe(true);
+        collect(1);
+        await session.fire('loop.drop', 1);
+        collect(8);
+        expect(whole).toHaveLength(1);
+        const { node, held, seconds, bytes } = whole[0]!;
+        expect([node, held, seconds]).toEqual(['loop', 1, (blocks * 128) / RATE]);
+        const wav = readWav(bytes);
+        if (typeof wav === 'string') throw new Error(wav);
+        // The loop as it was heard, but for the fades at its seam.
+        const worst = loop.reduce((most, sample, i) => (i < 400 || i > loop.length - 400 ? most : Math.max(most, Math.abs(sample - wav.at(i)))), 0);
+        expect(worst).toBeLessThan(1e-6);
+
+        const told: unknown[] = [];
+        session.on('taken', (...said) => told.push(said));
+        const hash = createHash('sha256').update(bytes).digest('hex');
+        hub.made('loop', hash, seconds, held);
+        await expect.poll(() => told).toEqual([['loop', 1, `blob:${hash}:loop-1.wav`, Number(seconds.toFixed(6))]]);
+
+        const { engine: again } = await bootEngine({ patch: patch.replace('wet=1', `wet=1 layer1=blob:${hash}:loop-1.wav`) });
+        expect(again.give(hash, bytes)).toBe('ok');
+        expect(Math.max(...heard(again, 40).map(Math.abs))).toBe(0);
+        expect(again.say('fire loop.play')).toBe('ok');
+        const second = heard(again, blocks);
+        expect(second.reduce((most, sample, i) => (i < 400 || i > loop.length - 400 ? most : Math.max(most, Math.abs(sample - loop[i]!))), 0)).toBeLessThan(1e-6);
     });
 
     it('reads a kept song that does not load whole in requests of many, leaving out only the op it refuses', async () => {

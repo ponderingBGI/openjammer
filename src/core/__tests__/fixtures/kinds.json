@@ -938,6 +938,36 @@
         "from": "ctl.transport.beat"
       },
       {
+        "name": "playing",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "from": "ctl.transport.playing",
+        "unless": "beat"
+      },
+      {
+        "name": "position",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "unit": "beats",
+        "from": "ctl.transport.position",
+        "unless": "beat"
+      },
+      {
+        "name": "bpm",
+        "flow": "value",
+        "type": "number",
+        "default": 120,
+        "min": 10,
+        "max": 999,
+        "unit": "BPM",
+        "from": "ctl.transport.bpm",
+        "unless": "beat"
+      },
+      {
         "name": "length",
         "flow": "value",
         "type": "number",
@@ -1057,6 +1087,54 @@
           "off",
           "on"
         ]
+      },
+      {
+        "name": "layer1",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "layer2",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "layer3",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "layer4",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "layer5",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "layer6",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "layer7",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "layer8",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
       }
     ],
     "out": [

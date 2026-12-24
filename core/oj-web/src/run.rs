@@ -765,6 +765,14 @@ impl Stage {
         self.want_takes();
     }
 
+    /// The module a node runs in and the address of its state there, once it
+    /// has run.
+    pub fn state_of(&self, node: &str) -> Option<(usize, usize)> {
+        let state = self.states.get(node)?;
+        let module = self.modules.held.get(&state.module)?;
+        (!module.unclean.contains(&state.at)).then_some((state.module, state.at))
+    }
+
     /// The address of a node's state, or nothing when it does not fit.
     fn state_for(&mut self, node: &str, k: usize) -> Option<usize> {
         if let Some(state) = self.states.get(node) {
@@ -1089,6 +1097,9 @@ impl Stage {
             self.fresh = true;
         }
         let fresh = self.fresh;
+        // Where the sound waits, a large blob comes over several runs; a
+        // render and the engine of the pictures wait for all of it.
+        let hurry = self.half == Half::Sound && !fresh;
         let module = &mut self.modules[k];
         let table = module.layout.table;
         // Blobs go after the last node state, and stay there while
@@ -1101,13 +1112,13 @@ impl Stage {
                 .iter()
                 .filter(|i| matches!(i.slot, Slot::Blob(_)))
                 .map(|i| io.blob(i));
+            // What it makes lies over what it read, so it reads it whole.
+            let hurry = hurry && !module.layout.publishes_blobs;
             if module.layout.publishes_blobs {
                 module.shelf.clear();
             }
-            if !module
-                .shelf
-                .place(arena, blobs, module.room, &mut module.placed)
-            {
+            let (room, placed) = (module.room, &mut module.placed);
+            if !(module.shelf).place(arena, blobs, room, hurry, placed) {
                 let reason = format!(
                     "it was given more than the {} MiB its kind may use",
                     module.mebibytes
@@ -1147,10 +1158,14 @@ impl Stage {
             let all = place(table, layout.end - table);
             queue.push_back(order(WRITE, k, all, 0));
         }
-        // A blob goes over from where it lies, with no copy between: it is
-        // held in `placed` until the module's next run.
-        for (to, blob) in &module.placed.copy {
-            let bytes = [*to as u32, blob.as_ptr() as u32, blob.len() as u32];
+        // A blob goes over from where it lies, with no copy between: the
+        // shelf holds it until the page has copied it.
+        for (to, blob, part) in &module.placed.copy {
+            let bytes = [
+                *to as u32,
+                blob[part.clone()].as_ptr() as u32,
+                part.len() as u32,
+            ];
             queue.push_back(order(WRITE, k, bytes, 0));
         }
         let call = [planned.state as u32, table as u32, io.frames as u32];

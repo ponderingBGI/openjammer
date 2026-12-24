@@ -47,6 +47,7 @@
 //! | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is the one of that number |
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
 //! | `blob <hash> <size> <offset>` with some of the bytes as its body | the same a piece at a time, in order from 0: a page that sounds gives one after each block. `missing` names no blob that is on its way |
+//! | `holds <node>` | `holds <module> <state> <rate>`: where the state of a node of a module lies, which the page asks the module for sounds of (`oj_sound`) |
 //! | `made <node> <hash>` | the sound the node handed over ([`oj_made`]) is kept under this hash. `told` says `missing take:<hash>` once something reads it from the node, and `blob` gives it |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 //! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
@@ -595,6 +596,10 @@ impl Session {
                 self.stage.kept(node, hash);
                 Ok(Vec::new())
             }
+            ["holds", node] if !layout => match self.stage.state_of(node) {
+                Some((k, at)) => Ok(vec![format!("holds {k} {at} {}", self.stage.sample_rate())]),
+                None => Err(vec![format!("node '{node}' holds no sound")]),
+            },
             ["cameras"] if !layout => {
                 self.settle();
                 Ok(self.stage.cameras())

@@ -1,8 +1,8 @@
 /**
  * What a looper's rows show: how loud each layer was along the loop, as it was
  * heard coming in while the layer was recorded. The engine keeps the sound and
- * does not say its shape, so a layer nobody watched being recorded (after a
- * reload) is known only as a layer.
+ * does not say its shape, so one nobody watched being recorded (after a reload,
+ * or a file) is drawn from its file once that is read ({@link alongLoop}).
  */
 
 import { LOOPER_LAYERS } from './liveFaces';
@@ -101,6 +101,12 @@ export class LoopMemory {
         this.last = part;
     }
 
+    /** Show a layer as its file says it is. */
+    draw(n: number, loudness: Loudness): void {
+        this.layers.set(n, loudness);
+        this.version++;
+    }
+
     /** The first take so far, along `span` seconds; `NaN` where it has not got to. */
     along(span: number): Float32Array {
         const parts = new Float32Array(PARTS).fill(Number.NaN);
@@ -115,6 +121,36 @@ export class LoopMemory {
         }
         return parts;
     }
+}
+
+/** How near a file's length is to a part of the loop's for it to go round (`NEARLY` in the kind). */
+const NEARLY = 0.02;
+
+/**
+ * How loud a file is along a loop of `seconds`, laid in it as the looper lays
+ * it (`read_on` in `audio.looper`): round again where it fits a whole number of
+ * times, cut where the loop ends, and nothing after its end.
+ */
+export function alongLoop(file: { frames: number; rate: number; at(frame: number): number }, seconds: number, loud: (level: number) => number): Float32Array {
+    const parts = new Float32Array(PARTS).fill(Number.NaN);
+    const lasts = file.frames / file.rate;
+    if (!(lasts > 0) || !(seconds > 0)) return parts;
+    const times = Math.max(1, Math.round(seconds / lasts));
+    const every = seconds / times;
+    const round = times > 1 && Math.abs(every / lasts - 1) < NEARLY;
+    const frames = (seconds / PARTS) * file.rate;
+    // At most 256 looks a part: it is drawn, not read whole.
+    const step = Math.max(1, Math.floor(frames / 256));
+    for (let i = 0; i < PARTS; i++) {
+        const at = (i / PARTS) * seconds;
+        const from = Math.floor((round ? at % every : at) * file.rate);
+        if (from >= file.frames) continue;
+        let most = 0;
+        for (let frame = from; frame < Math.min(file.frames, from + Math.max(1, frames)); frame += step) most = Math.max(most, Math.abs(file.at(frame)));
+        // Silence in a layer is no part of it.
+        parts[i] = most === 0 ? Number.NaN : loud(most);
+    }
+    return parts;
 }
 
 /** A quiet part is still a mark this high, of 1. */

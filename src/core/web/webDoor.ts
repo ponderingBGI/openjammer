@@ -29,6 +29,8 @@ export interface Engine {
     say(text: string): string;
     /** Bytes for a `blob:` constant, checked against the hash: `ok`, or `why` lines and `refused`. */
     give?(hash: string, bytes: Uint8Array): string;
+    /** Hand over a sound a node holds, counted from 1, to be kept: `ok`, or `why` lines and `refused`. */
+    takeSound?(node: string, number: number): string;
     /** A sound the song plays, decoded off the audio thread: `ok`, or `why` lines and `refused`. */
     giveSound?(hash: string, sound: DecodedSound): string;
     /** The pixels of the picture the last `pixels` request held (`oj_pixels`): good until the next request. */
@@ -508,6 +510,13 @@ export class WebHub {
             case 'fire':
                 // Playing is not editing: a note or a trigger goes in, in a tab that only reads too.
                 return this.engine.say(line);
+            case 'take': {
+                // Keeping what is there is not an edit, but a tab that only reads writes no files.
+                if (this.options.readOnly) return refusal(READ_ONLY);
+                const number = Number(words[2]);
+                if (words.length !== 3 || !Number.isInteger(number) || number < 1) return refusal('expected: take <node> <number>, counted from 1');
+                return this.engine.takeSound?.(words[1]!, number) ?? refusal('this engine hands over no sounds');
+            }
             case 'pixels':
                 if (words.length === 2 || words.length === 3) return pixelsAnswer({ say: (text) => this.engine.say(text), pixels: () => this.engine.pixels?.() ?? new Uint8Array(0) }, line);
                 break;
@@ -834,9 +843,14 @@ export class WebHub {
     }
 
     /** The project keeps the sound a node made (`webMade.ts`): the engine and every client are told, as a served engine tells them. */
-    made(node: string, hash: string, seconds: number): void {
+    made(node: string, hash: string, seconds: number, held?: number): void {
+        const own = node.split('/').pop();
+        if (held) {
+            this.tellAll(`taken ${node} ${held} blob:${hash}:${own}-${held}.wav ${seconds.toFixed(6)}`);
+            return;
+        }
         this.engine.say(`made ${node} ${hash}`);
-        this.tellAll(`recorded ${node} blob:${hash}:${node.split('/').pop()}.wav ${seconds.toFixed(3)}`);
+        this.tellAll(`recorded ${node} blob:${hash}:${own}.wav ${seconds.toFixed(3)}`);
     }
 
     /** The page's sound started or stopped: every client reads `audio` again. */

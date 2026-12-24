@@ -1859,9 +1859,28 @@ impl Sandbox {
         self.timeline.song()
     }
 
+    /// Where a sound a node holds lies, such as a layer of a looper,
+    /// counted from 0.
+    pub fn sound(&mut self, node: &str, number: usize) -> Option<crate::wasm::Held> {
+        self.wasm.sound(node, number)
+    }
+
+    /// Read on in it (see [`crate::wasm::Wasm::read_sound`]).
+    pub fn read_sound(
+        &mut self,
+        of: (&str, usize),
+        held: &crate::wasm::Held,
+        most: usize,
+        samples: &mut Vec<f32>,
+    ) -> bool {
+        self.wasm.read_sound(of, held, most, samples)
+    }
+
     /// Run one node of a loaded kind, and silence it when it fails.
     fn run_wasm(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
-        if let Err(reason) = self.wasm.run((k, plan.state), self.fresh, step, io) {
+        // A job is a function of its inputs: it waits for all of them.
+        let hurry = self.live && !self.fresh;
+        if let Err(reason) = (self.wasm).run((k, plan.state), (self.fresh, hurry), step, io) {
             self.fault(step, io, &reason);
         }
     }

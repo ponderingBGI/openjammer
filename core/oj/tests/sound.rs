@@ -1209,6 +1209,41 @@ fn a_served_recorder_keeps_each_take_beside_the_patch_and_says_its_name() {
     assert!(found, "the take is a piece of the input, sample for sample");
 }
 
+#[test]
+fn a_served_looper_gives_a_layer_as_a_file_and_takes_it_back() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("take-serve");
+    let patch = scratch.write(
+        "p.oj",
+        "node tone audio.sine freq=220\nnode loop audio.looper length=1.5 dry=0\nnode out audio.out\n\
+         wire tone.audio -> loop.audio\nwire loop.audio -> out.audio\n",
+    );
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    let (ok, said) = oj(&["tell", &patch, "take loop 1"]);
+    assert!(!ok && said.contains("holds no sound 1"), "{said}");
+    let (ok, said) = oj(&["tell", &patch, "fire loop.record", "--listen", "2"]);
+    assert!(ok, "{said}");
+    let (ok, said) = oj(&["tell", &patch, "take loop 1", "--listen", "1.5"]);
+    assert!(ok, "{said}");
+    let took = said.lines().find(|l| l.starts_with("taken loop 1 blob:"));
+    let words: Vec<&str> = took.expect(&said).split_whitespace().collect();
+    assert_eq!(words[4], "1.500000");
+    assert!(words[3].ends_with(":loop-1.wav"), "{said}");
+    let hash = &words[3]["blob:".len().."blob:".len() + 64];
+    let bytes = std::fs::read(Path::new(&format!("{patch}.blobs")).join(hash)).unwrap();
+    let take = oj::wav::parse(&bytes).unwrap().samples;
+    assert_eq!(take.len(), 72_000);
+    assert!((tone(&take, 220.0) - 1.0).abs() < 0.2 || take.iter().any(|s| s.abs() > 0.1));
+    // Set as the layer it is, it stays; in a new engine it is there again.
+    let (ok, said) = oj(&["tell", &patch, &format!("set loop.layer1 {}", words[3])]);
+    assert!(ok, "{said}");
+    serving.stop(&patch);
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    let (ok, said) = oj(&["tell", &patch, "watch loop.kept", "--listen", "1"]);
+    assert!(ok && said.contains("value loop.kept 1"), "{said}");
+    serving.stop(&patch);
+}
+
 /// The `field=value` words of the line of `said` that starts with `head`.
 fn fields(said: &str, head: &str) -> std::collections::HashMap<String, String> {
     let line = said

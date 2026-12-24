@@ -97,6 +97,9 @@ export const LOOPER_LAYERS = 8;
 /** The input that mutes layer `n` (from 1) of an `audio.looper`. */
 export const looperMute = (n: number) => `mute${n}`;
 
+/** The input that holds the sound of layer `n` (from 1) of an `audio.looper`, as a stored file. */
+export const looperLayer = (n: number) => `layer${n}`;
+
 /** The input that holds the key of step `n` (from 1) of a `note.steps`. */
 export const stepInput = (n: number) => `s${n}`;
 const STEP_INPUTS = Array.from({ length: 8 }, (_, i) => stepInput(i + 1));
@@ -121,7 +124,7 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * face below gives them no dial, well or button of their own: a voice's
  * family by name, a sampler's zones, roots, gain and
  * envelope as the old Sampler card drew them, a recorder's start and stop
- * and its gate by its Record button, a microphone's mute by its button, a looper's pedals, mutes and length by its tape, a
+ * and its gate by its Record button, a microphone's mute by its button, a looper's pedals, mutes, layers and length by its tape, a
  * sample's crop by the handles on its waveform, a device's map by the cables
  * from its controls, a sequencer's steps by their columns.
  */
@@ -130,7 +133,7 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.voice': new Set(['family']),
     'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
-    'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))]),
+    'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', 'playing', 'position', 'bpm', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), looperLayer(i + 1)]).flat()]),
     'audio.in': new Set(['mute']),
     'audio.sample': new Set(['sample', 'start', 'end']),
     'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),

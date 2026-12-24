@@ -332,6 +332,22 @@ pub fn smoothing(seconds: f32, sample_rate: f32) -> f32 {
     1.0 / (1.0 + seconds * sample_rate)
 }
 
+/// A sound a kind holds in its state, such as a loop. A kind that has a
+/// `pub fn sound(state: &State, number: usize) -> Option<Sound<'_>>` gives
+/// its sounds, counted from 0, to whoever asks to keep one: the host reads
+/// the samples between blocks, a piece at a time.
+pub struct Sound<'a> {
+    /// For each frame one sample per channel.
+    pub samples: &'a [f32],
+    pub channels: usize,
+    /// The frame it starts at and how many it holds, round the end. The
+    /// others are read as silence, whatever `samples` has there.
+    pub from: usize,
+    pub held: usize,
+    /// Another number whenever it is another sound than before.
+    pub mark: u32,
+}
+
 /// Something that happens at an exact frame of a block.
 #[derive(Clone, Copy)]
 #[repr(C)]

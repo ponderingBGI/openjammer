@@ -1579,7 +1579,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     });
 
     const hub = new CoreValueHub(session);
-    const loopers = attachLooperTakes(session, hub);
+    const loopers = attachLooperTakes(session, hub, (build, label, options) => binding.applyEdit(build, label, options));
     const binding: CoreGraphBinding = {
         session,
         model,

@@ -167,9 +167,9 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         }
     };
     // What the patch records is put together and kept here, off the audio thread.
-    const made = new MadeSounds(async ({ node: by, bytes, seconds }) => {
+    const made = new MadeSounds(async ({ node: by, bytes, seconds, held }) => {
         const hash = await desk.make(bytes);
-        node.port.postMessage({ type: 'kept', node: by, hash, seconds });
+        node.port.postMessage({ type: 'kept', node: by, hash, seconds, held });
     });
     // The patch's pictures are made in a worker of their own, once it has any.
     const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
