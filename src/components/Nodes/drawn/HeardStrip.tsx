@@ -72,7 +72,7 @@ export function HeardStrip({ node }: { node: string }) {
         tabIndex={0}
         aria-label={what}
         data-heard={shown ? shown.bars : ''}
-        draggable={Boolean(chosen)}
+        draggable={Boolean(lastOf(heard, 8))}
         onPointerMove={(event) => {
             const box = event.currentTarget.getBoundingClientRect();
             setNear({ at: (event.clientX - box.left) / (box.width || 1) });
