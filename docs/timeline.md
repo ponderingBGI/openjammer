@@ -1037,7 +1037,16 @@ else: as one zip in a page, into a new folder on the desktop. A track's file is 
 song, through its effects, its level and its groups, and without the master. All files begin at bar 1
 and are as long as the song's, so they line up wherever they are put, and laid on each other they are
 the song before its master. A track that is not heard, a group (its tracks have files) and a finished
-song to compare with have none (`src/components/Export/trackFiles.ts`).
+song to compare with have none (`src/components/Export/trackFiles.ts`). A MIDI file with the notes, the
+tempo, the meter and the marks lies beside them (`src/song/files/writeMidi.ts`): Pro Tools, Ableton Live
+and any other program take the song from these.
+
+**For another program** writes one file, a DAWproject, which Bitwig Studio, Studio One and Cubase open as
+a project of their own (`src/song/files/writeDawproject.ts`, `src/components/Export/otherPrograms.ts`).
+Those have none of the instruments and effects here, so each track plays its file, and its notes or clips
+lie on a muted track under it, to go on with. The groups are there at 0 dB, for the files went through
+them. A track that is not heard has its clips and no file. The desktop app makes the zip itself, from the
+files beside the patch (`core_save_packed`).
 
 Export does not yet freeze a track. A hosted plugin's latency is made up
 for, so tracks stay in time with each other. What a plugin that stops does to the sound is in

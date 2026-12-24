@@ -73,9 +73,10 @@ function clock(song: Arrangement): Event[] {
     ];
 }
 
-/** The song as a MIDI file. */
-export function writeMidiFile(song: Arrangement, isDrums: IsDrums = () => false): Uint8Array<ArrayBuffer> {
+/** The song as a MIDI file, or undefined when nothing in it plays a note. */
+export function writeMidiFile(song: Arrangement, isDrums: IsDrums = () => false): Uint8Array<ArrayBuffer> | undefined {
     const played = song.tracks.map((track) => ({ track, notes: oneAtATime(notesAsHeard(song, track)) })).filter(({ notes }) => notes.length);
+    if (!played.length) return undefined;
     let next = 0;
     const tracks = played.map(({ track, notes }) => {
         const channel = isDrums(track) ? DRUM_CHANNEL : [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15][next++ % 15]!;

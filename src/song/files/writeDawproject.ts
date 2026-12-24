@@ -11,7 +11,7 @@
  * `readDawproject.ts` reads one, ours or another program's.
  */
 
-import { groupsOf } from '../groups';
+import { groupsOf, isAlone } from '../groups';
 import { outputStageRefs, gainFromDb } from '../automation';
 import { timebase } from '../time';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, MidiSource } from '../types';
@@ -19,23 +19,26 @@ import { clipsAsHeard, velocityWith } from './asHeard';
 import { gainsOf } from './level';
 
 /** A track's sound as it is heard before the master, with its effects, its level and place, and those of every group it is in, from the first bar on. */
-export interface Stem {
+export interface Stem<T> {
     /** The WAV file. */
-    bytes: Uint8Array;
+    file: T;
     frames: number;
     sampleRate: number;
     channels: number;
 }
 
-/** What goes into the file beside the song. */
-export interface SongFiles {
+/** What goes into the file beside the song. `T` is what a sound is at hand as: its bytes, or where it lies. */
+export interface SongFiles<T> {
     /** The WAV file of each sound the song plays, by the id of its source. */
-    sounds: ReadonlyMap<string, Uint8Array>;
+    sounds: ReadonlyMap<string, T>;
     /** The sound of a track, by the track's id. */
-    stems?: ReadonlyMap<string, Stem>;
+    stems?: ReadonlyMap<string, Stem<T>>;
     /** The version of Openjammer that writes it. */
     version: string;
 }
+
+/** One file in it: the words of one, or a sound as it was given. A DAWproject is a zip of them. */
+export type Packed<T> = { path: string; words: string } | { path: string; sound: T };
 
 type Said = string | number | boolean | undefined;
 
@@ -65,28 +68,28 @@ function fileNames(): (name: string) => string {
     };
 }
 
-/** The song as a DAWproject. */
-export async function writeDawproject(song: Arrangement, { sounds, stems, version }: SongFiles): Promise<Uint8Array> {
+/** The song as a DAWproject: what is in it, by its path there. */
+export function writeDawproject<T>(song: Arrangement, { sounds, stems, version }: SongFiles<T>): Packed<T>[] {
     const { ppq } = timebase(song);
     const beats = (ticks: number) => ticks / ppq;
     const seconds = (ticks: number) => (beats(ticks) * 60) / song.tempoBpm;
     const [numerator, denominator] = song.timeSignature ?? [4, 4];
 
-    const files: Record<string, Uint8Array> = {};
+    const files: Packed<T>[] = [];
     const nameFile = fileNames();
     const paths = new Map<string, string>();
-    const keep = (key: string, name: string, bytes: Uint8Array): string => {
+    const keep = (key: string, name: string, sound: T): string => {
         let path = paths.get(key);
         if (path === undefined) {
             paths.set(key, path = nameFile(name));
-            files[path] = bytes;
+            files.push({ path, sound });
         }
         return path;
     };
 
     let ids = 0;
     const newId = () => `id${ids++}`;
-    const audio = (path: string, sound: Pick<Stem, 'frames' | 'sampleRate' | 'channels'>) =>
+    const audio = (path: string, sound: Pick<Stem<T>, 'frames' | 'sampleRate' | 'channels'>) =>
         tag('Audio', { duration: sound.frames / sound.sampleRate, sampleRate: sound.sampleRate, channels: sound.channels, id: newId() }, tag('File', { path }));
 
     /** What a clip and its rounds say of time, in the unit its content counts in. */
@@ -98,11 +101,11 @@ export async function writeDawproject(song: Arrangement, { sounds, stems, versio
     /** What says that a clip is not heard, for one that is not. */
     const silent = (clip: ArrangementClip) => (clip.mute || clip.gain === 0 ? false : undefined);
 
-    const soundClip = (clip: ArrangementClip, source: AudioSource, bytes: Uint8Array, name: string): string => {
+    const soundClip = (clip: ArrangementClip, source: AudioSource, sound: T, name: string): string => {
         // At its own speed whatever the tempo, as it plays here: its content is in seconds.
         const window = windowOf(clip, (clip.sourceStart ?? 0) / source.sampleRate, seconds);
         const fades = clip.fadeIn || clip.fadeOut ? { fadeTimeUnit: 'beats', fadeInTime: beats(clip.fadeIn?.lengthTick ?? 0), fadeOutTime: beats(clip.fadeOut?.lengthTick ?? 0) } : {};
-        const file = audio(keep(source.id, source.name, bytes), source);
+        const file = audio(keep(source.id, source.name, sound), source);
         const content = clip.gain === undefined || clip.gain === 1 ? file : tag('Lanes', { id: newId() }, file,
             tag('Points', { unit: 'linear', id: newId() }, tag('Target', { expression: 'gain' }), tag('RealPoint', { time: 0, value: clip.gain, interpolation: 'hold' })));
         return tag('Clip', { ...window, contentTimeUnit: 'seconds', ...fades, enable: silent(clip), name }, content);
@@ -122,8 +125,8 @@ export async function writeDawproject(song: Arrangement, { sounds, stems, versio
         const source = song.sources?.[clip.sourceId];
         const name = clip.name ?? source?.name ?? track.name ?? '';
         if (source?.kind === 'midi') return [noteClip(clip, source, name)];
-        const bytes = source && sounds.get(source.id);
-        return source && bytes ? [soundClip(clip, source, bytes, name)] : [];
+        const sound = source && sounds.get(source.id);
+        return source && sound !== undefined ? [soundClip(clip, source, sound, name)] : [];
     });
 
     const lanes: string[] = [];
@@ -149,7 +152,8 @@ export async function writeDawproject(song: Arrangement, { sounds, stems, versio
     const channel = () => ({ id: newId(), volume: newId(), pan: newId() });
 
     const master = channel();
-    const inside = (group: string | undefined) => song.tracks.filter((track) => groupsOf(song.tracks, idOf(track))[0] === group);
+    // A finished song to compare with is no part of this one, and an effect the tracks share is no track there: the sound of each has what it sent to it.
+    const inside = (group: string | undefined) => song.tracks.filter((track) => !isAlone(song.tracks, idOf(track)) && groupsOf(song.tracks, idOf(track))[0] === group);
 
     const trackOf = (track: ArrangementTrack, destination: string): string[] => {
         const members = inside(idOf(track));
@@ -174,7 +178,7 @@ export async function writeDawproject(song: Arrangement, { sounds, stems, versio
             return [tag('Track', { contentType, ...look, id }, strip(at, 'regular', destination, level))];
         }
         // Its level is in the sound already: the track that plays it stands where a fader does before it is touched.
-        const sound = tag('Clip', { time: 0, duration: (stem.frames / stem.sampleRate) * (song.tempoBpm / 60), playStart: 0, contentTimeUnit: 'seconds', name: look.name }, audio(keep(`stem ${idOf(track)}`, look.name, stem.bytes), stem));
+        const sound = tag('Clip', { time: 0, duration: (stem.frames / stem.sampleRate) * (song.tempoBpm / 60), playStart: 0, contentTimeUnit: 'seconds', name: look.name }, audio(keep(`stem ${idOf(track)}`, look.name, stem.file), stem));
         laneOf(id, clipsOf([sound]));
         const heard = tag('Track', { contentType: 'audio', ...look, id }, strip(at, 'regular', destination, { mute: track.mute, solo: track.solo }));
         if (!parts.length) return [heard];
@@ -196,12 +200,10 @@ export async function writeDawproject(song: Arrangement, { sounds, stems, versio
             marks.length ? tag('Markers', { timeUnit: 'beats', id: newId() }, ...marks.map(({ name, startTick }) => tag('Marker', { time: beats(startTick), name }))) : undefined),
         tag('Scenes', {}));
 
-    const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-    const words = (xml: string) => new TextEncoder().encode(`${HEAD}${xml}\n`);
-    const { zip } = await import('fflate');
-    return new Promise((done, failed) => {
-        // Sound packs badly: it goes in as it is, which is quick.
-        zip({ 'metadata.xml': words(tag('MetaData', {}, tag('Title', {}, escaped(song.name)))), 'project.xml': words(project), ...Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, [bytes, { level: 0 as const }]])) },
-            (error, made) => (error ? failed(error) : done(made)));
-    });
+    const xml = (root: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${root}\n`;
+    return [
+        { path: 'metadata.xml', words: xml(tag('MetaData', {}, tag('Title', {}, escaped(song.name)))) },
+        { path: 'project.xml', words: xml(project) },
+        ...files,
+    ];
 }

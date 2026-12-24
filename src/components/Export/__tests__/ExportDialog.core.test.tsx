@@ -212,9 +212,44 @@ describe('Export on the core, in the desktop app', () => {
         await vi.waitFor(() => expect(asked()).toContain('render song tail=0.5 rate=48000 bits=24 format=wav only=keys name=01_Keys.wav'));
         await say(rendered());
         await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('core_save_renders', {
-            files: [{ file: PATH, name: 'Test song.wav' }, { file: PATH, name: '01 Keys.wav' }], folder: 'Test song',
+            files: [{ file: PATH, name: 'Test song.wav' }, { file: PATH, name: '01 Keys.wav' }], written: [], folder: 'Test song',
         }));
         expect(await screen.findByText('/home/me/Music/Test song')).toBeInTheDocument();
+    });
+
+    it('saves a project for another program as one file, with the sounds the engine keeps and the notes', async () => {
+        await onEngine('/?core=1&desktop=1');
+        const LOOP = 'ef'.repeat(32);
+        const before = engine.reply;
+        engine.reply = (line) => (line === 'blobs' ? [`stored ${LOOP} 4 here "loop.wav" -`] : before!(line));
+        const invoke = desktop(() => null);
+        invoke.mockImplementation(async (command: string) => (command === 'core_save_packed' ? '/home/me/Music/Test song.dawproject' : null));
+        const song = {
+            ...arrangement,
+            tracks: [{ id: 'keys', ref: 'keys', name: 'Keys', clips: [{ id: 'c1', sourceId: 'loop', startTick: 0, lengthTick: 960 }, { id: 'c2', sourceId: 'riff', startTick: 960, lengthTick: 960 }, { id: 'c3', sourceId: 'lost', startTick: 1920, lengthTick: 960 }] }],
+            sources: {
+                loop: { id: 'loop', kind: 'audio', name: 'Loop', assetId: 'a', frames: 48000, sampleRate: 48000, channels: 1, blob: `blob:${LOOP}:loop.wav` },
+                lost: { id: 'lost', kind: 'audio', name: 'Lost', assetId: 'b', frames: 48000, sampleRate: 48000, channels: 1, blob: `blob:${'ab'.repeat(32)}:lost.wav` },
+                riff: { id: 'riff', kind: 'midi', name: 'Riff', lengthTick: 960, notes: [{ tick: 0, durTick: 960, pitch: 60, vel: 100 }] },
+            },
+        } as unknown as Arrangement;
+        render(<ExportDialog open arrangement={song} onClose={vi.fn()} />);
+        fireEvent.click(within(screen.getByRole('tablist', { name: 'Export format' })).getByRole('tab', { name: 'FLAC' }));
+        fireEvent.click(within(screen.getByRole('tablist', { name: 'Files to export' })).getByRole('tab', { name: 'For another program' }));
+        expect(within(screen.getByRole('tablist', { name: 'Export format' })).queryByRole('tab', { name: 'FLAC' })).toBeNull();
+        await exportNow();
+        await say(rendered());
+        await vi.waitFor(() => expect(asked()).toContain('render song tail=0.5 rate=48000 bits=24 format=wav only=keys name=01_Keys.wav'));
+        await say(rendered());
+        await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('core_save_packed', {
+            files: [{ file: PATH.replace(HASH, LOOP), name: 'audio/Loop.wav' }, { file: PATH, name: 'audio/Keys.wav' }],
+            written: [{ name: 'metadata.xml', base64: expect.any(String) }, { name: 'project.xml', base64: expect.any(String) }],
+            name: 'Test song.dawproject',
+        }));
+        const { written } = invoke.mock.calls.at(-1)![1] as { written: { base64: string }[] };
+        expect(atob(written[1]!.base64)).toContain('<Note time="0" duration="1" channel="0" key="60"');
+        expect(await screen.findByText('/home/me/Music/Test song.dawproject')).toBeInTheDocument();
+        expect(screen.getByText('The project is without the sound of Lost, which is not here. The tracks have it.')).toBeInTheDocument();
     });
 
     it('keeps the file beside the patch when the person cancels the save, and offers to save it again', async () => {
