@@ -154,6 +154,33 @@ describe.skipIf(skip)('the engine in a page, on its audio thread', () => {
         expect(page.heard.filter((m) => (m as { type: string }).type === 'failed')).toEqual([]);
     });
 
+    it('says once why a sound of the song was refused, as it does of one that could not be decoded', async () => {
+        const processor = new Made!() as Processor & { far: MessagePort };
+        const page = listen(processor.far);
+        processor.far.postMessage({ type: 'boot', engine: bundle.engine.slice(0), addons: bundle.addons, chosen: '', kinds: bundle.kinds, start: { patch: bundle.patch }, peer: 'page-test', readOnly: false, word: 'w', latencyMs: 0 });
+        await page.next<{ type: string }>((m) => m.type === 'booted');
+        const channel = new MessageChannel();
+        ends.push(channel.port1, channel.port2);
+        processor.far.postMessage({ type: 'connect', port: channel.port2 }, [channel.port2]);
+        const client = listen(channel.port1);
+        channel.port1.postMessage('hello oj 1 w');
+        expect(await client.next<string>(() => true)).toBe('ok oj 1');
+
+        // No sound has zero channels: refused, as one with no room for it is.
+        const hash = 'ab'.repeat(32);
+        const refused = { type: 'decoded', hash, sound: { rate: 48000, channels: 0, samples: new Float32Array(8) } };
+        processor.far.postMessage(refused);
+        processor.far.postMessage(refused);
+        processor.far.postMessage({ type: 'decoded', hash: 'cd'.repeat(32), why: 'it is empty' });
+        const said: string[] = [];
+        while (!said.some((line) => line.includes('it is empty'))) {
+            await new Promise((later) => setTimeout(later, 1));
+            processor.process([], block());
+            said.push(...client.heard.splice(0).filter((line): line is string => typeof line === 'string' && line.includes('cannot be played')));
+        }
+        expect(said.filter((line) => line.includes(hash))).toHaveLength(1);
+    });
+
     it('gives a player its song a part a block, asked for as the patch names it, and never its file', async () => {
         const wav = writeWav([Float32Array.from({ length: 150_000 }, (_, i) => 0.5 * Math.sin(i * 0.05))], 48000);
         const hash = createHash('sha256').update(wav).digest('hex');
