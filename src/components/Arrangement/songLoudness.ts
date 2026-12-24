@@ -6,6 +6,7 @@
  */
 
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { tempoAt } from '../../song/tempoMap';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 
@@ -87,7 +88,7 @@ export function listenToSong(node: string, loudness: Loudness, setting: () => Se
             last = undefined;
             return;
         }
-        const at = currentTick() - (LATE_MS / 60_000) * arrangement.tempoBpm * loudness.ticks * PARTS;
+        const at = currentTick() - (LATE_MS / 60_000) * tempoAt(arrangement, currentTick()) * loudness.ticks * PARTS;
         hearAt(loudness, last, at, { lufs: Number(lufs), peak: Number(peak), ...setting() });
         last = at;
         changed();

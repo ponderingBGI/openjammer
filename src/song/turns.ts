@@ -17,7 +17,7 @@ import { useArrangementStore } from '../store/arrangementStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { addressableTrackParams, dialAt, evaluateAutomation, goesInSteps, placeOnDial, trackParamsRevision, type AddressableParam } from './automation';
-import { DEFAULT_PPQ } from './time';
+import { ticksPerMsAt } from './tempoMap';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from './types';
 import type { Verb } from './verbs';
 
@@ -40,7 +40,7 @@ const PLAYED_MS = 250;
 /** A move that nobody takes goes away. */
 const WAITS_MS = 9000;
 
-const ticksPerMs = (arrangement: Arrangement) => ((arrangement.ppq ?? DEFAULT_PPQ) * arrangement.tempoBpm) / 60_000;
+const ticksPerMs = (arrangement: Arrangement) => ticksPerMsAt(arrangement, useArrangementStore.getState().currentTick());
 
 const loop = () => {
     const { arrangement, loopOn } = useArrangementStore.getState();

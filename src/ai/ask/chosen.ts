@@ -7,6 +7,7 @@
  */
 
 import type { ChosenInSong } from '../../song/chosen';
+import { ticksPerMsAt } from '../../song/tempoMap';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { loosened, swung } from '../../song/feel';
 import { barStart, barToTick, type Timebase } from '../../song/time';
@@ -91,7 +92,7 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
     const by = !to ? 0 : barToTick(tb, to.bar) + (to.beat === undefined ? first - barStart(tb, first) : (to.beat - 1) * tb.ticksPerBeat) - first;
     const grid = snap === undefined ? 0 : snap * tb.ticksPerBeat;
     const swings = (tick: number) => (swing ? swung(tick, swing.step * tb.ticksPerBeat, swing.share) : tick);
-    const drift = (loose * tb.tempoBpm * tb.ppq) / 60_000;
+    const drift = loose * ticksPerMsAt(song, first);
 
     for (const { track, clip, whole, notes } of held) {
         const copy = to?.copy ?? false;

@@ -1,16 +1,17 @@
 /**
  * A standard MIDI file, read into the parts a song takes: the notes of each
  * instrument, what the file calls it and what General MIDI says it is. The
- * file's first tempo and meter come with it.
+ * file's tempos and its first meter come with it.
  *
  * What the song has no place for is heard as well as notes can say it: a note
  * the pedal holds is as long as it sounded. How loud a part is in the mix and
  * where it stands are taken as they are when it begins, and one that fades in
  * from nothing is there from the start. Bends, other
- * controllers and later tempos are left out. A file cut short gives what is there.
+ * controllers and later meters are left out. A file cut short gives what is there.
  */
 
-import type { ArrangementNote } from './types';
+import { tidyTempos } from './tempoMap';
+import type { ArrangementNote, SongTempo } from './types';
 
 export interface MidiPart {
     /** What the file calls it, or nothing. */
@@ -29,6 +30,8 @@ export interface MidiPart {
 export interface MidiFile {
     parts: MidiPart[];
     tempoBpm?: number;
+    /** Its tempos, where they change. */
+    tempos?: SongTempo[];
     timeSignature?: [number, number];
 }
 
@@ -112,7 +115,7 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
     if (!perBeat) throw new Error('it does not say how long a beat is');
 
     const parts: MidiPart[] = [];
-    let tempoBpm: number | undefined;
+    const said: SongTempo[] = [];
     let timeSignature: [number, number] | undefined;
 
     while (chunks.more) {
@@ -139,11 +142,11 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
             const first = track.byte();
             if (first === 0xff) {
                 const what = track.byte();
-                const said = track.take(track.varied());
+                const data = track.take(track.varied());
                 if (what === 0x2f) break;
-                if (what === 0x03) called ??= text(said) || undefined;
-                else if (what === 0x51 && said.length >= 3) tempoBpm ??= Math.round(6e9 / Math.max(1, new Reader(said).whole(3))) / 100;
-                else if (what === 0x58 && said.length >= 2) timeSignature ??= [said[0]! || 4, 2 ** Math.min(5, said[1]!)];
+                if (what === 0x03) called ??= text(data) || undefined;
+                else if (what === 0x51 && data.length >= 3) said.push({ tick: now(), bpm: Math.round(6e9 / Math.max(1, new Reader(data).whole(3))) / 100 });
+                else if (what === 0x58 && data.length >= 2) timeSignature ??= [data[0]! || 4, 2 ** Math.min(5, data[1]!)];
                 continue;
             }
             if (first >= 0xf0) {
@@ -182,5 +185,7 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
         parts.push(...played);
     }
     if (!parts.length) throw new Error('there are no notes in it');
-    return { parts, ...(tempoBpm ? { tempoBpm } : {}), ...(timeSignature ? { timeSignature } : {}) };
+    const tempos = tidyTempos(said);
+    const tempoBpm = (tempos ?? said)[0]?.bpm;
+    return { parts, ...(tempoBpm ? { tempoBpm } : {}), ...(tempos ? { tempos } : {}), ...(timeSignature ? { timeSignature } : {}) };
 }
