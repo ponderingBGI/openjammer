@@ -179,10 +179,14 @@ fn wait(ms: u64) {
 
 /// The left channel of a WAV the null device kept.
 fn left(path: &str) -> Vec<f32> {
+    channel(path, 0)
+}
+
+fn channel(path: &str, which: usize) -> Vec<f32> {
     let bytes = std::fs::read(path).unwrap();
     let samples = bytes[44..].as_chunks::<4>().0.iter();
     let samples: Vec<f32> = samples.map(|b| f32::from_le_bytes(*b)).collect();
-    samples.iter().step_by(2).copied().collect()
+    samples.iter().skip(which).step_by(2).copied().collect()
 }
 
 /// How loud `hz` is in each 20 ms of `sound`.
@@ -337,6 +341,11 @@ fn a_patch_that_cannot_be_played_leaves_the_one_that_plays_alone() {
     client.does("transport play");
     client.does("next go at 1");
     client.does("next stay");
+    // The name says which one is meant: another client may have changed it.
+    let (ok, why) = client.ask(&format!("next go \"{broken}\" play"));
+    assert!(!ok && why[0].contains("comes next"), "{why:?}");
+    client.does(&format!("next go \"{other}\" play at 400"));
+    client.does("next stay");
     wait(800);
     client.told.clear();
     let said = client.does("next");
@@ -347,6 +356,57 @@ fn a_patch_that_cannot_be_played_leaves_the_one_that_plays_alone() {
     client.does("stop");
     served.join().unwrap().unwrap();
     assert!(!Path::new(&door).exists());
+}
+
+#[test]
+fn what_rings_out_keeps_its_two_sides_behind_a_patch_with_one() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("sides");
+    let aside = "node tone audio.sine freq=440\nnode pan audio.pan pan=-1\n\
+                 node out audio.out\nwire tone.audio -> pan.audio\n\
+                 wire pan.audio -> out.audio\n";
+    let (first, second) = (scratch.write("a.oj", aside), scratch.write("b.oj", CLICKS));
+    let capture = scratch.path("heard.wav");
+    let served = serve_here(&first, &oj::midi::Virtual::default(), &capture);
+    let mut client = Client::new(&first);
+    client.readies(&second);
+    wait(200);
+    client.does("next go");
+    let mut next = Client::new(&second);
+    wait(600);
+    next.does("stop");
+    served.join().unwrap().unwrap();
+    let most = |which| {
+        let sound = channel(&capture, which);
+        sound.iter().fold(0.0f32, |most, s| most.max(s.abs()))
+    };
+    let (left, right) = (most(0), most(1));
+    assert!(left > 0.05 && right < 1e-4, "{left} and {right}");
+}
+
+#[test]
+fn a_device_that_lets_all_its_keys_go_does_so_in_what_rings_out_too() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("all-off");
+    let (first, second) = (scratch.write("a.oj", KEYS), scratch.write("b.oj", KEYS));
+    let devices = oj::midi::Virtual::default();
+    devices.plug("Keys");
+    let served = serve_here(&first, &devices, &scratch.path("heard.wav"));
+    until("the keys are opened", || devices.is_open("Keys"));
+    wait(100);
+    let mut client = Client::new(&first);
+    client.readies(&second);
+    devices.send("Keys", &[0x90, 69, 100]);
+    wait(200);
+    client.does("next go");
+    wait(200);
+    devices.send("Keys", &[0xb0, 123, 0]);
+    // It would ring on for a minute with the key held.
+    until("the first patch ends", || {
+        !Path::new(&format!("{first}.sock")).exists()
+    });
+    Client::new(&second).does("stop");
+    served.join().unwrap().unwrap();
 }
 
 #[test]
@@ -610,7 +670,8 @@ fn after_a_crash_the_song_that_was_heard_goes_on_and_no_other() {
     let scratch = Scratch::new("crash");
     let (first, second) = (scratch.write("a.oj", CLICKS), scratch.write("b.oj", CLICKS));
     let left = |patch: &str| std::fs::read_to_string(format!("{patch}.left")).unwrap_or_default();
-    // An engine that crashed in it before is no reason to begin in the middle.
+    // An engine that crashed in it before is no reason to begin in the middle,
+    // but where it was is kept until it plays: it may be called off.
     scratch.write(
         "b.oj.left",
         &format!("{} 0\nt playing 64 0\n", u64::MAX / 2),
@@ -622,9 +683,12 @@ fn after_a_crash_the_song_that_was_heard_goes_on_and_no_other() {
     until("where it is, is written", || {
         left(&first).contains("t playing")
     });
-    assert_eq!(left(&second), "");
+    assert!(left(&second).contains("t playing 64"));
     client.does("next go play");
-    until("the next one's is", || left(&second).contains("t playing"));
+    until("the next one's is", || {
+        let left = left(&second);
+        left.contains("t playing") && !left.contains("t playing 64")
+    });
     assert_eq!(left(&first), "");
     // Killed right after, with the first one ringing out.
     drop(serving);

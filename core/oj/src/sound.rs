@@ -1502,13 +1502,13 @@ impl Sound {
     }
 
     /// [`Sound::push`], with what other outputs of the same card play: the
-    /// first of each two, from 0, and their sound, laid out as `from` is.
+    /// first of each two, from 0, their sound and its channels.
     pub fn push_all<'a>(
         &mut self,
         from: &[f32],
         channels: usize,
         frames: usize,
-        others: impl Iterator<Item = (usize, &'a [f32])>,
+        others: impl Iterator<Item = (usize, &'a [f32], usize)>,
     ) {
         let frames = frames.min(crate::BLOCK);
         let block = &mut self.block[..frames * self.format.channels];
@@ -1517,7 +1517,7 @@ impl Sound {
         if self.level > 0.0 || to > 0.0 {
             let device = self.format.channels;
             lay_out_at(from, channels, block, device, self.sink.first());
-            for (first, bus) in others.filter(|(first, _)| first + 1 < device) {
+            for (first, bus, channels) in others.filter(|(first, ..)| first + 1 < device) {
                 lay_out_at(bus, channels, block, device, first);
             }
         }

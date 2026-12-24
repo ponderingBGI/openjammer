@@ -51,7 +51,6 @@
 .oj-set__next.is-ready,
 .oj-set__next.is-waits,
 .oj-set__next.is-pressed { color: var(--text-primary); }
-.oj-set__next.is-opens { opacity: 0.6; }
 .oj-set__next.is-failed { background: color-mix(in oklab, var(--accent-warning) 20%, transparent); color: var(--warning-ink); }
 .oj-set__next.is-waits,
 .oj-set__next.is-pressed { background: var(--bg-tertiary); }

@@ -838,7 +838,8 @@ impl Inbox {
     /// Whether a key or the pedal is down anywhere.
     pub fn any_held(&self) -> bool {
         (self.held.values()).any(|held| {
-            held.pedal.is_some() || !held.carry.is_empty() || held.keys.iter().any(|k| *k != 0)
+            let pedal = held.pedal.is_some() || held.controls[SUSTAIN] >= 0.5;
+            pedal || !held.carry.is_empty() || held.keys.iter().any(|k| *k != 0)
         })
     }
 
@@ -1398,6 +1399,19 @@ mod tests {
             None,
             "pressure is not played"
         );
+    }
+
+    #[test]
+    fn a_pedal_that_a_client_holds_is_held_as_one_of_a_device_is() {
+        let mut inbox = Inbox::default();
+        inbox.prepare(["keys"].into_iter());
+        assert!(!inbox.any_held());
+        for (value, held) in [(1.0, true), (0.0, false)] {
+            for keys in inbox.held.values_mut() {
+                keys.controls[SUSTAIN] = value;
+            }
+            assert_eq!(inbox.any_held(), held);
+        }
     }
 
     #[test]

@@ -146,7 +146,9 @@ fn program(oj: &Path) -> Option<String> {
 /// Say `keeper` to the engine serving `patch` and stay in the conversation.
 fn ask(patch: &Path, again: bool, went_on: &WentOn) -> Result<Kept, String> {
     let again = if again { "again " } else { "" };
-    let request = format!("keeper {again}{STAYS} {}", std::process::id());
+    // What comes next is asked too, and read once this is answered: the engine
+    // may have gone on again before this conversation began.
+    let request = format!("keeper {again}{STAYS} {}\nnext", std::process::id());
     let said = |e: std::io::Error| e.to_string();
     let stream = UnixStream::connect(beside(patch, ".sock")).map_err(said)?;
     stream.set_read_timeout(Some(PATIENCE)).map_err(said)?;

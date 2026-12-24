@@ -116,6 +116,8 @@ export function moveSong(id: string, to: number): void {
 /** The engine's conversation, and what it was last asked to make ready: it answers with the whole path of it. */
 let session: CoreSession | null = null;
 let asked: { id: string; path: string | null } | null = null;
+/** The engine's last word on what comes next. */
+let said: { is: string; path: string; why: string } | null = null;
 /** The change was asked for: the engine's word is waited for. */
 let going = false;
 
@@ -137,11 +139,37 @@ function prepare(): void {
         if (pressed && ready && !ready.opens) void go(session, wanted);
         return;
     }
-    asked = { id: wanted.id, path: null };
+    const mine = { id: wanted.id, path: null as string | null };
+    asked = mine;
     useSetList.setState({ ready: { id: wanted.id, opens: true } });
     void session.request(`next ${quoteText(wanted.id)}`).then(({ ok, reasons, gone }) => {
-        if (!ok && !gone && asked?.id === wanted.id) fails(wanted.id, reasons.join('; '));
+        if (gone || asked !== mine) return;
+        if (!ok) return fails(mine.id, reasons.join('; '));
+        // It names the patch right before its `ok`: a word on one asked for before is not mistaken for it.
+        if (!said) return;
+        mine.path = said.path;
+        const { songs } = useSetList.getState();
+        const other = songs.find((song) => song.id === mine.id && !isPatch(song, mine.path));
+        if (other) useSetList.setState({ songs: songs.map((song) => (song === other ? { ...song, path: said!.path } : song)) });
+        hear();
     });
+}
+
+/** Take in what the engine said of the song that was asked for. */
+function hear(): void {
+    if (!asked?.path || !said || said.is === 'on') return;
+    const { id } = asked;
+    if (said.path !== asked.path) {
+        // Another page or program chose what comes next. It is asked for again when it is
+        // pressed, and not by itself: two pages would take the place from each other for ever.
+        asked = null;
+        going = false;
+        useSetList.setState({ ready: null, pressed: null, waits: null });
+        return;
+    }
+    if (said.is === 'failed') return fails(id, said.why);
+    useSetList.setState({ ready: { id, opens: said.is === 'opens' } });
+    if (said.is === 'ready') prepare();
 }
 
 function fails(id: string, why: string): void {
@@ -160,7 +188,9 @@ async function line(on: CoreSession): Promise<{ beat: number; ms: number } | nul
     const said = lines.find(({ head }) => head === 'transport');
     const status = said && parseTransportLine(said.rest);
     if (status?.state !== 'playing') return null;
-    const beat = nextPhrase(status.position, status.meter[0]);
+    // Beats are quarter notes: a bar of 6/8 has three.
+    const [perBar, unit] = status.meter;
+    const beat = nextPhrase(status.position, (perBar * 4) / unit);
     return { beat, ms: ((beat - status.position) * 60_000) / status.bpm };
 }
 
@@ -176,13 +206,13 @@ async function go(on: CoreSession, song: SetSong): Promise<void> {
         prepare();
         return;
     }
-    if (inSet) useSetList.setState({ last: song.id });
     if (at) {
         const from = performance.now();
         useSetList.setState({ waits: { from, until: from + at.ms } });
     }
-    const { ok, reasons, gone } = await on.request(at ? `next go play at ${formatNumber(at.beat)}` : 'next go');
-    if (!ok && !gone) fails(song.id, reasons.join('; '));
+    // It says which one is meant: another program may have changed what comes next.
+    const { ok, reasons, gone } = await on.request(`next go ${quoteText(asked?.path ?? song.id)}${at ? ` play at ${formatNumber(at.beat)}` : ''}`);
+    if (!ok && !gone && useSetList.getState().pressed?.id === song.id) fails(song.id, reasons.join('; '));
 }
 
 /** Play another project: as soon as it is ready, a song of the set on the next line. Pressed again before then, it is called off. */
@@ -235,37 +265,34 @@ function onKey(event: KeyboardEvent): void {
 /** Whether the engine that is served can change to another project by itself. */
 export const goesOnAlone = (): boolean => session?.status === 'live' && playsNow() !== null;
 
+/** The set goes on after the song that plays, whichever way it came. */
+function remember(): void {
+    const plays = useSetList.getState().songs.find((song) => isPatch(song, playsNow()));
+    if (plays) useSetList.setState({ last: plays.id });
+}
+
 /** Hear the engine, and have the next song ready from now on. Returns the way to stop. */
 export function attachSetList(on: CoreSession): () => void {
     session = on;
-    [asked, going] = [null, false];
+    [asked, said, going] = [null, null, false];
     const offs = [
         on.on('loaded', () => {
             // Another conversation: what was asked in the one before is asked again, and a song
             // that was pressed meanwhile is still wanted.
-            [asked, going] = [null, false];
+            [asked, said, going] = [null, null, false];
             useSetList.setState({ ready: null, waits: null });
+            remember();
             prepare();
         }),
         on.on('next', (rest) => {
             const [, is, path = '', why = ''] = /^(\w+) ?("(?:[^"\\]|\\.)*")? ?(.*)$/.exec(rest) ?? [];
-            const named = unquoteText(path);
-            // `off` is only ever the answer to this page, which knows.
-            if (!asked || !path || is === 'on') return;
-            if (asked.path === null) {
-                asked.path = named;
-                const { songs } = useSetList.getState();
-                const other = songs.find((song) => song.id === asked!.id && song.id !== named && song.path !== named);
-                if (other) useSetList.setState({ songs: songs.map((song) => (song === other ? { ...song, path: named } : song)) });
-            }
-            if (asked.path !== named) return;
-            const { id } = asked;
-            if (is === 'failed') return fails(id, unquoteText(why));
-            useSetList.setState({ ready: { id, opens: is === 'opens' } });
-            if (is === 'ready') prepare();
+            said = { is, path: path && unquoteText(path), why: unquoteText(why) };
+            hear();
         }),
         useCoreRuntime.subscribe((now, before) => {
-            if (now.engine?.patch !== before.engine?.patch) prepare();
+            if (now.engine?.patch === before.engine?.patch) return;
+            remember();
+            prepare();
         }),
         useSetList.subscribe((now, before) => {
             if (now.songs !== before.songs) prepare();

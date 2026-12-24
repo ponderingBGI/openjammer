@@ -129,6 +129,21 @@ pub fn wait_for(threads: &Threads, first: Outcome) -> Outcome {
     }
 }
 
+/// The name in quotes that `text` begins with, if it does, and the rest.
+fn named_first(text: &str) -> (Option<String>, &str) {
+    let mut escaped = false;
+    let ends = |(_, c): &(usize, char)| {
+        let ends = *c == '"' && !escaped;
+        escaped = *c == '\\' && !escaped;
+        ends
+    };
+    let end = text.char_indices().skip(1).find(ends);
+    match end.filter(|_| text.starts_with('"')) {
+        Some((end, _)) => (Some(sound::unquote(&text[..=end])), &text[end + 1..]),
+        None => (None, text),
+    }
+}
+
 impl Service {
     /// Refuse what only the patch that plays is asked: this one is made ready
     /// to come next, or another came after it.
@@ -165,24 +180,53 @@ impl Service {
                     next.waits = false;
                 }
             }
-            ["go"] => return self.go_next(false, None),
-            ["go", "play"] => return self.go_next(true, None),
-            ["go", "at", beat] | ["go", "play", "at", beat] => {
-                let beat = beat.parse::<f64>().ok().filter(|beat| beat.is_finite());
-                let Some(beat) = beat else {
-                    return Err(vec!["next go at takes a beat of the song".to_string()]);
+            ["go", ..] => {
+                let (named, how) = named_first(rest.trim_start()[2..].trim());
+                if let Some(named) = named {
+                    self.comes_next(&named)?;
+                }
+                let how: Vec<&str> = how.split_whitespace().collect();
+                let (play, at) = match how[..] {
+                    [] => (false, None),
+                    ["play"] => (true, None),
+                    ["at", beat] => (false, Some(beat)),
+                    ["play", "at", beat] => (true, Some(beat)),
+                    _ => return Err(vec!["next go [\"<patch>\"] [play] [at <beat>]".to_string()]),
                 };
-                return self.go_next(words[1] == "play", Some(beat));
+                let beat = at.map(|beat| beat.parse::<f64>().ok().filter(|beat| beat.is_finite()));
+                if beat == Some(None) {
+                    return Err(vec!["next go at takes a beat of the song".to_string()]);
+                }
+                return self.go_next(play, beat.flatten());
             }
             _ => {
-                let named = PathBuf::from(sound::unquote(rest));
-                let beside = self.path.parent().unwrap_or(Path::new("")).join(named);
-                return self.make_ready(beside);
+                return self.make_ready(self.beside(&sound::unquote(rest)));
             }
         }
         let line = self.next_line();
         self.tell_all(&line);
         Ok(Vec::new())
+    }
+
+    /// The patch of this name: a whole path, or one beside this patch.
+    fn beside(&self, named: &str) -> PathBuf {
+        let folder = self.path.parent().unwrap_or(Path::new(""));
+        folder.join(named)
+    }
+
+    /// Refuse to go on when the patch that comes next is not the one that is
+    /// meant: another client had another one made ready meanwhile.
+    fn comes_next(&self, named: &str) -> Result<(), Vec<String>> {
+        let meant = self.beside(named);
+        let meant = std::fs::canonicalize(&meant).unwrap_or(meant);
+        match &self.next {
+            Some(next) if next.patch != meant => Err(vec![format!(
+                "{} comes next, not {}",
+                next.patch.display(),
+                meant.display()
+            )]),
+            _ => Ok(()),
+        }
     }
 
     /// What comes next, as every client is told it.
@@ -417,6 +461,10 @@ impl Service {
         };
         let _ = ready.tell.send(Said::Go(Box::new(handed)));
         self.went_to = Some((next.patch.clone(), ready.door.clone()));
+        // Said before anything that takes a while: an app that hears it starts
+        // the patch that plays again after a crash, and not this one.
+        let line = self.next_line();
+        self.tell_all(&line);
         // The devices of its own nodes are the next patch's to open. They fade
         // out while this one rings on.
         let sides = self.stage.sides.quit();
@@ -424,8 +472,6 @@ impl Service {
         for side in sides {
             let _ = side.join();
         }
-        let line = self.next_line();
-        self.tell_all(&line);
     }
 
     /// This patch has the card now.
@@ -448,6 +494,7 @@ impl Service {
         if self.stage.sides.in_use() {
             self.follow_main();
         }
+        self.left_off.begins();
         let (player, kinds) = (&self.stage.player, &self.running);
         (self.left_off).keep(&self.path, player, kinds, &mut self.journal, true);
         self.tell_all("audio changed");

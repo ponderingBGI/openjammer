@@ -258,7 +258,12 @@ impl Engine {
             }
         }
         let _ = again;
-        match talk(&self.patch, None) {
+        // It may have gone on again before this conversation began: asked once.
+        let talk = talk(&self.patch, None).and_then(|mut talk| {
+            let asked = writeln!(talk.write, "next");
+            asked.map(|()| talk).map_err(|e| e.to_string())
+        });
+        match talk {
             Ok(talk) => {
                 let went_on = self.went_on.clone();
                 let _ = std::thread::Builder::new()
@@ -276,25 +281,39 @@ impl Engine {
     }
 
     /// The patch the engine went on to since this was asked last. The engine
-    /// is that patch's from then on, at its door.
+    /// is that patch's from then on, at its door. While the door cannot be
+    /// read there is none yet: nobody is sent to the door before.
     pub fn went_on(&mut self) -> Option<PathBuf> {
-        let mut went_on = self.went_on.lock().unwrap_or_else(|p| p.into_inner());
-        self.patch = went_on.take()?;
-        drop(went_on);
-        let door = std::fs::read_to_string(beside(&self.patch, ".ws"))
+        let heard = self.went_on.lock().unwrap_or_else(|p| p.into_inner());
+        let patch = heard.clone()?;
+        drop(heard);
+        let door = std::fs::read_to_string(beside(&patch, ".ws"))
             .map_err(|e| e.to_string())
             .and_then(|text| parse_door(&text));
         match door {
-            Ok(door) => {
-                self.door = door;
-                self.stay_in_touch(true);
-            }
-            // It is gone already, and is started again with this patch.
+            Ok(door) => self.door = door,
             Err(e) => {
-                tracing::warn!(target: "core", "the door of the next patch cannot be read: {e}");
+                tracing::debug!(target: "core", "the door of the next patch cannot be read yet: {e}");
+                return None;
             }
         }
-        Some(self.patch.clone())
+        // One it went on to meanwhile is followed the next time.
+        let mut went_on = self.went_on.lock().unwrap_or_else(|p| p.into_inner());
+        went_on.take_if(|heard| *heard == patch);
+        drop(went_on);
+        self.patch.clone_from(&patch);
+        self.stay_in_touch(true);
+        Some(patch)
+    }
+
+    /// The patch it plays, or played last: also one that was not followed yet.
+    /// It only looks at what was heard, so it never waits.
+    pub fn plays(&mut self) -> &Path {
+        let mut went_on = self.went_on.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(patch) = went_on.take() {
+            self.patch = patch;
+        }
+        &self.patch
     }
 
     /// The engine's process id.
@@ -345,28 +364,34 @@ impl Engine {
 
     /// Ask the engine to stop through its meeting point, as `oj tell <patch>
     /// stop` does, so it removes its files; kill it when it has not gone
-    /// within `patience`. Says how it ended.
-    pub fn stop(mut self, patience: Duration) -> String {
+    /// within `patience`. Says how it ended. What it played is asked of
+    /// [`Engine::plays`] after it.
+    pub fn stop(&mut self, patience: Duration) -> String {
         let deadline = Instant::now() + patience;
-        self.went_on();
-        if let Some(how) = self.exited() {
-            return how;
-        }
-        // Said on a thread of its own: reading the meeting point or
-        // connecting to it can block (a FIFO, a hung network folder, a full
-        // backlog), and the engine is killed at the deadline whatever happens
-        // to the asking.
-        let patch = self.patch.clone();
-        let _ = std::thread::Builder::new()
-            .name("oj-stop".into())
-            .spawn(move || {
-                if let Err(e) = say_stop(&patch) {
-                    tracing::warn!(target: "core", "could not ask the engine to stop: {e}");
-                }
-            });
-        while Instant::now() < deadline {
+        let mut told: Option<PathBuf> = None;
+        loop {
             if let Some(how) = self.exited() {
                 return how;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            // The word that it went on to another patch may come only now:
+            // the one before was asked then, which ends only what rings out.
+            let patch = self.plays().to_path_buf();
+            if told.as_ref() != Some(&patch) {
+                told = Some(patch.clone());
+                // Said on a thread of its own: reading the meeting point or
+                // connecting to it can block (a FIFO, a hung network folder, a
+                // full backlog), and the engine is killed at the deadline
+                // whatever happens to the asking.
+                let _ = std::thread::Builder::new()
+                    .name("oj-stop".into())
+                    .spawn(move || {
+                        if let Err(e) = say_stop(&patch) {
+                            tracing::warn!(target: "core", "could not ask the engine to stop: {e}");
+                        }
+                    });
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -709,7 +734,7 @@ pub(crate) mod tests {
         std::fs::write(&patch, "").unwrap();
         // A door file left by an engine that was killed is not taken for the new one.
         std::fs::write(beside(&patch, ".ws"), "ws://127.0.0.1:9 stale\n").unwrap();
-        let engine = Engine::start(&spec(oj, patch.clone()), &|| false).unwrap();
+        let mut engine = Engine::start(&spec(oj, patch.clone()), &|| false).unwrap();
         assert_ne!(engine.door.word, "stale");
         assert!(engine.door.url.starts_with("ws://127.0.0.1:"));
         let written = std::fs::read_to_string(beside(&patch, ".ws")).unwrap();
@@ -799,7 +824,7 @@ pub(crate) mod tests {
         std::fs::write(dir.join("song.oj"), "").unwrap();
         let relative = PathBuf::from(&name).join("song.oj");
         let started = Engine::start(&spec(oj, relative), &|| false);
-        let result = started.map(|engine| {
+        let result = started.map(|mut engine| {
             let patch = engine.patch.clone();
             engine.stop(Duration::from_secs(5));
             patch
@@ -822,7 +847,7 @@ pub(crate) mod tests {
         );
         let patch = dir.join("song.oj");
         std::fs::write(&patch, "").unwrap();
-        let engine = Engine::start(&spec(fake, patch.clone()), &|| false).unwrap();
+        let mut engine = Engine::start(&spec(fake, patch.clone()), &|| false).unwrap();
         let fifo = beside(&patch, ".sock");
         let made = std::process::Command::new("mkfifo")
             .arg(&fifo)

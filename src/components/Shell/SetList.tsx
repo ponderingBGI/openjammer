@@ -6,13 +6,12 @@
  * Without a set only the project's name is there, when a hand comes near.
  */
 
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Hint, IconButton, List, ListRow, Surface } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { inDesktopCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { addSong, goToSong, isPatch, moveSong, removeSong, songBeside, useSetList, type SetSong } from '../../core/setList';
-import { notOpened } from './newProjectDialog';
 import { useOtherProjects } from './otherProjects';
 import './SetList.css';
 
@@ -67,17 +66,31 @@ function NextSong({ song }: { song: SetSong }) {
     );
 }
 
+/** Whether a key presses the row it is on, as it does a button; the song does not begin or stop with it. */
+function presses(event: ReactKeyboardEvent): boolean {
+    if (event.key !== 'Enter' && event.key !== ' ') return false;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+}
+
 /** The songs in their order, which a drag changes, and what else could join them. */
 function Songs({ now, done }: { now: SetSong; done: () => void }) {
     const songs = useSetList((s) => s.songs);
     const others = useOtherProjects().filter(({ id }) => !songs.some((song) => song.id === id));
     const [carried, setCarried] = useState<string | null>(null);
     const rows = useRef<HTMLDivElement | null>(null);
+    // The hand that is down on a row: let go of when the songs close under it.
+    const hand = useRef<AbortController | null>(null);
+    useEffect(() => () => hand.current?.abort(), []);
 
     const press = (event: ReactPointerEvent<HTMLElement>, song: SetSong) => {
         if (event.button !== 0 || (event.target as Element).closest('button')) return;
         const from = event.clientY;
         let moved = false;
+        hand.current?.abort();
+        const down = new AbortController();
+        hand.current = down;
         const move = (e: PointerEvent) => {
             if (!moved && Math.abs(e.clientY - from) < CARRIES) return;
             moved = true;
@@ -88,17 +101,16 @@ function Songs({ now, done }: { now: SetSong; done: () => void }) {
             moveSong(song.id, over < 0 ? list.length - 1 : over);
         };
         const up = (e: PointerEvent) => {
-            window.removeEventListener('pointermove', move);
-            window.removeEventListener('pointerup', up);
-            window.removeEventListener('pointercancel', up);
+            down.abort();
             setCarried(null);
             if (moved || e.type === 'pointercancel') return;
             goToSong(song);
             done();
         };
-        window.addEventListener('pointermove', move);
-        window.addEventListener('pointerup', up);
-        window.addEventListener('pointercancel', up);
+        const { signal } = down;
+        window.addEventListener('pointermove', move, { signal });
+        window.addEventListener('pointerup', up, { signal });
+        window.addEventListener('pointercancel', up, { signal });
     };
 
     return (
@@ -116,7 +128,7 @@ function Songs({ now, done }: { now: SetSong; done: () => void }) {
                             onPointerDown={(event) => press(event, song)}
                             onKeyDown={(event) => {
                                 if (event.target !== event.currentTarget) return;
-                                if (event.key === 'Enter') {
+                                if (presses(event)) {
                                     goToSong(song);
                                     done();
                                 } else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
@@ -145,7 +157,7 @@ function Songs({ now, done }: { now: SetSong; done: () => void }) {
                             data-testid="set-add"
                             aria-label={`Add ${name} to the set`}
                             onClick={() => addSong({ id, name }, now)}
-                            onKeyDown={(event) => { if (event.key === 'Enter') addSong({ id, name }, now); }}
+                            onKeyDown={(event) => { if (presses(event)) addSong({ id, name }, now); }}
                             actions={<Plus />}
                         >
                             {name}
@@ -162,7 +174,6 @@ export function SetList() {
     const songs = useSetList((s) => s.songs);
     const last = useSetList((s) => s.last);
     const pressed = useSetList((s) => s.pressed);
-    const failed = useSetList((s) => s.failed);
     const [open, setOpen] = useState(false);
     const wrap = useRef<HTMLDivElement | null>(null);
 
@@ -177,8 +188,6 @@ export function SetList() {
             document.removeEventListener('keydown', escape);
         };
     }, [open]);
-    // One that was only made ready says it on its button.
-    useEffect(() => { if (failed?.pressed) notOpened(new Error(failed.why)); }, [failed]);
 
     if (!inDesktopCore() || !patch) return null;
     const now = songs.find((song) => isPatch(song, patch)) ?? { id: patch, name: nameOf(patch) };

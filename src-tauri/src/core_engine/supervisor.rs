@@ -403,10 +403,10 @@ fn run(
             }
             let started = Engine::start(&now, &called_off);
             match started {
-                Ok(started) if called_off() => {
+                Ok(mut started) if called_off() => {
                     started.stop(policy.stop_patience);
                 }
-                Ok(started) => {
+                Ok(mut started) => {
                     started_at = Instant::now();
                     let running = EngineStatus::Running {
                         patch: patch_of(&spec),
@@ -438,9 +438,10 @@ fn run(
         }
         match rx.recv_timeout(TICK) {
             Ok(Ctl::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                if let Some(running) = engine.take() {
+                if let Some(mut running) = engine.take() {
                     let how = running.stop(policy.stop_patience);
                     tracing::info!(target: "core", "the engine stopped: {how}");
+                    spec.patch = running.plays().to_path_buf();
                 }
                 shared.set(EngineStatus::Stopped {
                     patch: patch_of(&spec),
@@ -450,16 +451,20 @@ fn run(
             Ok(Ctl::Restart(number, in_safe_mode)) => {
                 heard = number;
                 safe = in_safe_mode;
-                if let Some(running) = engine.take() {
+                if let Some(mut running) = engine.take() {
                     running.stop(policy.stop_patience);
+                    // It may have gone on to another just now.
+                    spec.patch = running.plays().to_path_buf();
                 }
                 backoff.reset();
                 next_start = Some(Instant::now());
             }
             Ok(Ctl::Renew(env, number)) => {
                 heard = number;
-                if let Some(running) = engine.take() {
+                if let Some(mut running) = engine.take() {
                     running.stop(policy.stop_patience);
+                    // It may have gone on to another just now.
+                    spec.patch = running.plays().to_path_buf();
                 }
                 spec.env = env;
                 backoff.reset();
@@ -467,7 +472,7 @@ fn run(
             }
             Ok(Ctl::Switch(patch, number)) => {
                 heard = number;
-                if let Some(running) = engine.take() {
+                if let Some(mut running) = engine.take() {
                     running.stop(policy.stop_patience);
                 }
                 spec.patch = patch;
@@ -495,6 +500,7 @@ fn run(
                 let ran_for = started_at.elapsed();
                 let reason = format!("the engine stopped ({how}){}", running.last_words());
                 tracing::warn!(target: "core", "{reason}");
+                spec.patch = running.plays().to_path_buf();
                 engine = None;
                 next_start = failed(&mut backoff, &policy, shared, &spec, reason, ran_for, safe);
             }
@@ -829,6 +835,13 @@ mod tests {
         // One that crashes comes back with the patch that played.
         unsafe_kill(first);
         let second = on(&supervisor, &three, first);
+        // Started again right after a change, before the app looked: with the
+        // patch that plays, too.
+        go(&three, &two);
+        supervisor.restart();
+        let second = on(&supervisor, &two, second);
+        go(&two, &three);
+        assert_eq!(on(&supervisor, &three, 0), second);
         // Closed right after a change, before the app looked: the song that
         // rings out holds nothing up, and nothing is left.
         go(&three, &one);

@@ -8,6 +8,7 @@ use crate::link::Link;
 use crate::midi::{Midi, Seen};
 use crate::notes::{Play, To};
 use crate::play::Player;
+use crate::sandbox::Sandbox;
 use crate::side::Sides;
 use crate::sound::{Bell, Sound};
 use crate::transport::Command;
@@ -89,6 +90,9 @@ pub struct Stage {
     pub tail: Option<Tail>,
     /// One that has: the service lets it go, for that takes a while.
     pub spent: Option<Tail>,
+    /// The block with what the patch before rings out with, where that has
+    /// more channels than this patch; empty otherwise. Made once.
+    mixed: Vec<f32>,
     /// It has rung out, or nobody hears it any more, or it ends. Beside the
     /// stage, so that the sound never waits for a patch that is ending.
     pub over: Arc<AtomicBool>,
@@ -170,13 +174,15 @@ impl Tail {
         self.over.store(true, Ordering::SeqCst);
     }
 
-    /// Make a block and lay it over `into`, which has `channels` a frame.
-    fn ring(
+    /// Make a block and lay it over `into`, which has `channels` a frame. One
+    /// with more channels keeps them: then both are in `mixed`.
+    fn ring<'a>(
         &mut self,
         frames: usize,
         until: Option<Instant>,
-        into: &mut Vec<f32>,
-        channels: usize,
+        mut into: &'a mut Vec<f32>,
+        mut channels: usize,
+        mixed: &'a mut Vec<f32>,
     ) -> Rings {
         if self.over.load(Ordering::SeqCst) {
             return Rings::Cut;
@@ -191,15 +197,19 @@ impl Tail {
         let from = level(self.free);
         self.free = if held { self.free } else { self.free + frames };
         let to = level(self.free);
-        let (sound, wide) = (&stage.player.sandbox.output, stage.player.sandbox.channels);
-        let wide = wide.max(1);
+        let (sound, wide) = stage.sound();
         let loud = sound.iter().any(|sample| sample.abs() > SILENT);
         self.quiet = if loud || held { 0 } else { self.quiet + frames };
         if loud {
             into.resize(into.len().max(frames * channels), 0.0);
+            if wide > channels {
+                let own = into.chunks_exact(channels);
+                mixed.extend(own.flat_map(|own| (0..wide).map(|n| own[n.min(channels - 1)])));
+                (into, channels) = (mixed, wide);
+            }
         }
         let step = (to - from) / frames as f32;
-        let both = into.chunks_exact_mut(channels.max(1));
+        let both = into.chunks_exact_mut(channels);
         for (n, (into, frame)) in both.zip(sound.chunks_exact(wide)).enumerate() {
             let level = from + step * (n + 1) as f32;
             let left = frame[0];
@@ -274,6 +284,16 @@ impl Playing {
     }
 }
 
+/// What is heard of a block: `mixed` where the patch before is in it with more
+/// channels than this one has.
+fn heard<'a>(sandbox: &'a Sandbox, mixed: &'a [f32]) -> (&'a [f32], usize) {
+    let channels = sandbox.channels.max(1);
+    if mixed.is_empty() {
+        return (&sandbox.output, channels);
+    }
+    (mixed, 2)
+}
+
 fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
     // What a card with no callback is waited for by.
     let mut bell: Option<Bell> = None;
@@ -343,6 +363,7 @@ impl Stage {
             goes_on: None,
             tail: None,
             spent: None,
+            mixed: Vec::with_capacity(BLOCK * 2),
             over: Arc::default(),
         }
     }
@@ -385,7 +406,7 @@ impl Stage {
             return false;
         }
         self.player.sandbox.timeline.record(false, None);
-        self.player.sandbox.transports.ask_all(Command::Stop);
+        self.player.sandbox.transports.stop_all();
         let next = &mut *to;
         next.sound = self.sound.take();
         next.input = self.input.take();
@@ -403,9 +424,9 @@ impl Stage {
         next.waits = false;
         if let Some(song) = next.player.sandbox.transports.first() {
             // Whoever plays along follows this song's tempo now.
-            let _ = song.ask(Command::Retune);
+            song.insist(Command::Retune);
             if play {
-                let _ = song.ask(Command::Play);
+                song.insist(Command::Play);
             }
         }
         let sounds = next.sound.is_some();
@@ -428,7 +449,9 @@ impl Stage {
         self.block(frames);
         let Some(tail) = &mut self.tail else { return };
         let sandbox = &mut self.player.sandbox;
-        let rings = tail.ring(frames, until, &mut sandbox.output, sandbox.channels);
+        let channels = sandbox.channels.max(1);
+        let output = &mut sandbox.output;
+        let rings = tail.ring(frames, until, output, channels, &mut self.mixed);
         // The service lets one go at a time: another waits, silent.
         if rings == Rings::On || self.spent.is_some() {
             return;
@@ -517,10 +540,11 @@ impl Stage {
         self.player.sandbox.plugins.until = until;
         self.take_midi();
         self.make(frames, until);
-        let sandbox = &mut self.player.sandbox;
+        let sandbox = &self.player.sandbox;
+        let (made, channels) = heard(sandbox, &self.mixed);
         if let Some(sound) = &mut self.sound {
-            let others = self.sides.on_main(&sandbox.buses);
-            sound.push_all(&sandbox.output, sandbox.channels, frames, others);
+            let others = self.sides.on_main(&sandbox.buses, sandbox.channels);
+            sound.push_all(made, channels, frames, others);
             sound.give();
             BLOCKS.fetch_add(1, Ordering::Relaxed);
             // The nodes routed to a device of their own, after the main
@@ -576,7 +600,13 @@ impl Stage {
         }
     }
 
+    /// The block that was made, and how many channels a frame of it has.
+    fn sound(&self) -> (&[f32], usize) {
+        heard(&self.player.sandbox, &self.mixed)
+    }
+
     fn let_go(&mut self) {
+        self.mixed.clear();
         self.player.sandbox.output.clear();
         self.player.sandbox.buses.iter_mut().for_each(Vec::clear);
     }
@@ -694,8 +724,9 @@ impl Stage {
             }
             let frame = self.due(at);
             // A key that was held as the patch before was left is let go
-            // there, and the pedal too.
-            if matches!(play, Play::Off(..))
+            // there, and the pedal too, and all of them by a device that says
+            // so.
+            if matches!(play, Play::Off(..) | Play::Control(_, 120 | 123, _))
                 || matches!(play, Play::Control(_, 64, down) if down < 0.5)
             {
                 self.tail_hears(frame, message.device, play);

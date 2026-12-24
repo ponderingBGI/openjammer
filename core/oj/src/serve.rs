@@ -1889,7 +1889,6 @@ fn serve_one(
         service.stage.sides.set(&node, Some(device));
     }
     if service.wings.is_some() {
-        crate::left_off::forget(path);
         // They have no device until this patch has the card: they are silent
         // then, and not in its first moments on the main output.
         let nodes = service.stage.sides.routes().keys();

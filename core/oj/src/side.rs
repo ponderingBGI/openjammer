@@ -737,13 +737,14 @@ impl Sides {
     }
 
     /// What nodes play on other outputs of the main card, of all `buses`: the
-    /// first of each two outputs, from 0, and the bus.
+    /// first of each two outputs, from 0, and the bus with its `channels`.
     pub fn on_main<'a>(
         &'a self,
         buses: &'a [Vec<f32>],
-    ) -> impl Iterator<Item = (usize, &'a [f32])> + 'a {
+        channels: usize,
+    ) -> impl Iterator<Item = (usize, &'a [f32], usize)> + 'a {
         let own = buses.iter().skip(self.sides.len());
-        (self.own.iter().zip(own)).map(|((_, first), bus)| (*first, bus.as_slice()))
+        (self.own.iter().zip(own)).map(move |((_, first), bus)| (*first, bus.as_slice(), channels))
     }
 
     /// Whether which nodes go to which bus changed since this was asked.
@@ -1214,8 +1215,8 @@ mod tests {
         assert_eq!((routes["drums"], routes["bass"], buses), (0, 0, 1));
         assert!(!routes.contains_key("main"));
         let bus = vec![vec![0.5, 0.25]];
-        let on: Vec<_> = sides.on_main(&bus).collect();
-        assert_eq!(on, [(2, &[0.5, 0.25][..])]);
+        let on: Vec<_> = sides.on_main(&bus, 2).collect();
+        assert_eq!(on, [(2, &[0.5, 0.25][..], 2)]);
         assert_eq!(
             sides.describe()[1],
             "route drums device=\"M4 (USB) 3+4\" state=playing"

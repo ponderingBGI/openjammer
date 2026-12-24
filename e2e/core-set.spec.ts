@@ -103,13 +103,13 @@ test('a set', async ({ page }, testInfo) => {
     await expect(page.getByRole('button', { name: 'Pause' }).or(page.getByRole('button', { name: 'Stop', exact: true })).first()).toBeVisible();
     await page.keyboard.press('PageDown');
     await expect(next(page)).toHaveClass(/is-waits/);
-    await page.waitForTimeout(1_500);
-    await page.screenshot({ path: testInfo.outputPath('set-waits.png') });
     await page.keyboard.press('PageDown');
     await expect(next(page)).toHaveClass(/is-ready/);
     await page.waitForTimeout(4_500);
     await expect(name(page)).toHaveText('Noon');
     await next(page).click();
+    await expect(next(page)).toHaveClass(/is-waits/);
+    await page.screenshot({ path: testInfo.outputPath('set-waits.png') });
     await expect(name(page)).toHaveText('Dusk', { timeout: 15_000 });
     await expect(next(page)).toHaveCount(0);
 

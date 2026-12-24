@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { DESKTOP_STARTERS, desktopProjects, newDesktopStarter, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
-import { goesOnAlone, goToSong, type SetSong } from '../../core/setList';
+import { goesOnAlone, goToSong, useSetList, type SetSong } from '../../core/setList';
 import { exampleTitle, useWebProject } from '../../core/web/webProjectStore';
 import { notOpened } from './newProjectDialog';
 
@@ -34,6 +34,12 @@ export function useDesktopProjects(): DesktopProjects | null {
     }, [desktop, served, state]);
     return list;
 }
+
+// A project that was pressed and cannot be played says so, from whichever door it was opened: also
+// where the top bar with its set is not shown. One that was only made ready says it on its button.
+useSetList.subscribe(({ failed }, before) => {
+    if (failed?.pressed && failed !== before.failed) notOpened(new Error(failed.why));
+});
 
 /** Open a project of this computer: without a silence, where an engine runs that can go on to it. */
 function openProject(project: SetSong): void {
