@@ -7501,6 +7501,105 @@
         ]
       },
       {
+        "name": "d16",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d16"
+        ]
+      },
+      {
+        "name": "d513",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d513"
+        ]
+      },
+      {
+        "name": "d8",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d8"
+        ]
+      },
+      {
+        "name": "d4",
+        "flow": "value",
+        "type": "number",
+        "default": 3,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d4"
+        ]
+      },
+      {
+        "name": "d223",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d223"
+        ]
+      },
+      {
+        "name": "d2",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d2"
+        ]
+      },
+      {
+        "name": "d135",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d135"
+        ]
+      },
+      {
+        "name": "d113",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d113"
+        ]
+      },
+      {
+        "name": "d1",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 8,
+        "inside": [
+          "organ.d1"
+        ]
+      },
+      {
         "name": "rotor",
         "flow": "value",
         "type": "number",
