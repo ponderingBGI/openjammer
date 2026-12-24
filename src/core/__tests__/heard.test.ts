@@ -39,6 +39,16 @@ describe('what a speaker played', () => {
         expect(heard.peak(0, 4 * POINT)).toBe(0.2);
     });
 
+    test('is something from the first sound on, and stays so when a minute of silence went by', () => {
+        const heard = new Heard();
+        heard.take(said({ points: `0:${points(0, 0)}` }), 0);
+        expect(heard.sounded).toBe(false);
+        heard.take(said({ to: '96000', points: `2:${points(1)}` }), 400);
+        expect(heard.sounded).toBe(true);
+        heard.take(said({ from: '96000', to: '9000000', points: `3:${points(0)}` }), 800);
+        expect(heard.sounded).toBe(true);
+    });
+
     test('goes on between two answers, and stands when the sound does', () => {
         const heard = new Heard();
         heard.take(said({ to: '48000' }), 1000);

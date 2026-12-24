@@ -198,7 +198,7 @@ export type { CableProps, CableKind } from './components/Cable/Cable';
 export type { CableHandle, CableLook } from './components/Cable/cableLook';
 export { CableBundle } from './components/Cable/CableBundle';
 export type { CableBundleProps, CableBundleWire } from './components/Cable/CableBundle';
-export { bundleGeometry, cableHang, cablePath, cablePoint } from './components/Cable/cablePath';
+export { bundleGeometry, cableAlong, cableHang, cablePath, cablePoint, sameWay, smoothPath } from './components/Cable/cablePath';
 export type { CableHang, CablePoint } from './components/Cable/cablePath';
 
 export { Waveform } from './components/Waveform/Waveform';

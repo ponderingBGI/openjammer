@@ -292,7 +292,7 @@ function connect(port: number): void {
             version: DOOR_VERSION,
             nonce,
             page: { title: document.title, desktop: isDesktopCore(window.location) },
-            tools: work.ASK_TOOLS,
+            tools: work.ASK_TOOLS.filter((tool) => !tool.desktop || isDesktopCore(window.location)),
         });
     };
     socket.onmessage = ({ data }) => hear(link, readFrame(data));

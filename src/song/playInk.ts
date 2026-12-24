@@ -11,7 +11,7 @@
  * puts it into the song.
  */
 
-import { useArrangementStore, type BeatGoingOn } from '../store/arrangementStore';
+import { songOpening, useArrangementStore, type BeatGoingOn } from '../store/arrangementStore';
 import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { beginSong, laneOf, type OpenLane } from './beginSong';
 import { songsComing } from '../core/songsAlong';
@@ -53,6 +53,8 @@ function shownInk(at: number): Shown[] {
 
 /** Put all that the lanes show into the song: notes at once, a sound in a moment. */
 export async function keepShown(): Promise<void> {
+    const opening = songOpening();
+    if (opening && !await opening) return;
     const at = performance.now();
     await Promise.all(shownInk(at).map(({ phrase, on }) => keepPhrase(phrase, on, { at, choose: false })));
 }

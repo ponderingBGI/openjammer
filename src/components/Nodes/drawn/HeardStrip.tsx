@@ -2,16 +2,20 @@
  * What a speaker played last, as a strip that moves by with its bars. A place on
  * it takes the last bar, or two, four, eight: whichever hold it. One press and
  * they stand on the canvas as a loop; dragged, they are a sound like any other.
- * When no bars go by it is the last phrase.
+ * When no bars go by it is the last phrase. A speaker that has played nothing yet
+ * has no strip on its card at rest.
  */
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { NodeFold } from '@openjammer/oj-ui';
 import { useHeard } from '../../../core/useHeard';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { coreParts } from '../../../core/coreParts';
+import type { Heard } from '../../../core/heard';
 import { carryKept } from '../../../core/keptDrag';
 import { BLOB_DRAG_TYPE } from '../../../core/nodeKeys';
 import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
+import { useSocket } from '../sockets';
 import { BARS, lastOf, spanOf, stretchAt, wave, wordsOf, type Stretch } from './strip';
 import './HeardStrip.css';
 
@@ -28,8 +32,16 @@ function placeOf(event: PointerEvent<HTMLElement>): number {
     return (event.clientX - box.left) / (box.width || 1);
 }
 
-export function HeardStrip({ node }: { node: string }) {
+/** The strip on the card of a speaker, behind the socket that keeps from it. */
+export function SpeakerHeard({ node }: { node: string }) {
     const heard = useHeard(node);
+    const socket = useSocket('keep');
+    return <NodeFold shown={heard.sounded}>
+        <div className="speaker-heard" onMouseDown={(event) => event.stopPropagation()}>{socket}<HeardStrip node={node} heard={heard} /></div>
+    </NodeFold>;
+}
+
+function HeardStrip({ node, heard }: { node: string; heard: Heard }) {
     const clip = useId();
     const moving = useRef<SVGGElement>(null);
     /** Where the pointer is, 0 to 1, or how many bars the keys have chosen. */

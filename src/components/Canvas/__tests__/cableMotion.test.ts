@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cablePath, type CableLook } from '@openjammer/oj-ui';
+import { cableHang, cablePath, type CableLook } from '@openjammer/oj-ui';
 import { CableMotion } from '../cableMotion';
 import type { CableFeed, CableReading } from '../cableSignal';
 
@@ -164,5 +164,34 @@ describe('CableMotion', () => {
         run(1000);
         expect(looks.every((one) => one.wire === cablePath(A, B) || one.wire === cablePath(A, FAR))).toBe(true);
         expect(look().signal).toBeGreaterThan(0.5);
+    });
+
+    it('swings into another way when a card comes to stand before it, and does not jump', () => {
+        const { motion, looks, look } = cable();
+        motion.to(A, B);
+        run(100);
+        const before = look().line;
+        const way = [{ x: 100, y: 90 }, { x: 200, y: 90 }];
+        motion.to(A, B, true, way);
+        run(16);
+        const first = look().line;
+        expect(first).not.toBe(cablePath(A, B, cableHang(A, B, way)));
+        run(3000);
+        expect(look().line).toBe(cablePath(A, B, cableHang(A, B, way)));
+        expect(looks.length).toBeGreaterThan(5);
+        motion.to(A, B, true);
+        run(3000);
+        expect(look().line).toBe(before);
+        expect(run(500), 'at rest').toBe(0);
+    });
+
+    it('is on its way at once where less motion is asked for', () => {
+        reduced = true;
+        const { motion, look } = cable();
+        motion.to(A, B);
+        const way = [{ x: 100, y: 90 }, { x: 200, y: 90 }];
+        motion.to(A, B, true, way);
+        run(32);
+        expect(look().line).toBe(cablePath(A, B, cableHang(A, B, way)));
     });
 });

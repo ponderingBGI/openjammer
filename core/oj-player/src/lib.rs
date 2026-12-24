@@ -174,7 +174,7 @@ impl Players {
     }
 
     /// Its next part. Parts of a song let go of meanwhile are left out.
-    pub fn part(&mut self, key: &Key, part: std::sync::Arc<[f32]>) {
+    pub fn part(&mut self, key: &Key, part: std::sync::Arc<Vec<f32>>) {
         if let Some(song) = self.songs.get_mut(key) {
             song.add(part);
         }

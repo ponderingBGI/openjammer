@@ -43,9 +43,7 @@ import { beginSong } from '../../song/beginSong';
 import { emptySong } from '../../song/emptySong';
 import { recordNow } from '../../song/recordNow';
 import { releaseChromeFocus } from './chromeFocus';
-import { useShallow } from 'zustand/react/shallow';
-import { pressedBy, useDevices } from '../../midi/deviceStore';
-import { useGraphStore } from '../../store/graphStore';
+import { usePressedBy } from './usePressedBy';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { toggleTransport } from '../../core/toggleTransport';
 import { coreParts } from '../../core/coreParts';
@@ -108,9 +106,7 @@ export function TransportPillHost() {
     const alone = usePatchAlone();
 
     // The pad that presses a button is named with its key.
-    const devices = useDevices();
-    const cards = useGraphStore(useShallow((state) => [...state.nodes.values()].flatMap(({ data }) => ('does' in data ? [data as { name?: unknown; does?: unknown }] : []))));
-    const by = useMemo(() => pressedBy(devices, cards), [devices, cards]);
+    const by = usePressedBy();
     const words = useMemo(() => Object.fromEntries(Object.entries(TRANSPORT_WORDS).map(([part, hint]) => {
         const keys = [hint?.keys, by[part === 'tempo' ? 'tap' : part]].filter(Boolean).join(' · ');
         return [part, keys ? { ...hint, keys } : hint];
@@ -255,8 +251,10 @@ export function TransportPillHost() {
             window.removeEventListener('openjammer:tap', tapped);
         };
     }, [setTempo, shownTempo]);
+    // Put somewhere while nothing plays, it is there: the engine's own number follows when it answers.
+    const placed = useArrangementStore((state) => !state.isPlaying && (state.transportPending ?? state.transportAwaitedCommand) === 'seek');
     // A place typed here is put there by hand, so it is the song's: Stop returns to it.
-    const position = (coreClock && songPosition ? { ...coreClock.position, onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
+    const position = (coreClock && songPosition ? { ...coreClock.position, ...(placed && { display: songPosition.display }), onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
     const looped = arrangement?.locations?.some((location) => location.kind === 'loop' && location.endTick !== undefined);
     // There is something to go round: in the song, or played just now.
     const played = useInk((state) => state.phrases.some((phrase) => !phrase.kept && !phrase.wiped && !phrase.looped));

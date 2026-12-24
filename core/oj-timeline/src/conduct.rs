@@ -96,7 +96,7 @@ struct Stand {
 #[derive(Debug, Clone)]
 pub struct Sound {
     /// For each frame one sample per channel.
-    pub samples: Arc<[f32]>,
+    pub samples: Arc<Vec<f32>>,
     /// Samples a frame: 1 or 2.
     pub channels: usize,
     /// Frames a second.
@@ -111,7 +111,23 @@ pub struct Sound {
 #[derive(Debug)]
 struct Held {
     sound: Sound,
-    song: oj_player::Song,
+    /// None while its samples still come.
+    song: Option<oj_player::Song>,
+}
+
+impl Held {
+    fn whole(sound: Sound) -> Held {
+        let song = oj_player::Song::whole_of(
+            sound.rate as u32,
+            sound.channels,
+            sound.samples.clone(),
+            sound.attacks.clone(),
+        );
+        Held {
+            sound,
+            song: Some(song),
+        }
+    }
 }
 
 /// Where a sound that follows the song's tempo is by the song's beats.
@@ -946,17 +962,56 @@ impl Conductor {
             .collect()
     }
 
-    /// A sound its song plays, decoded, by the hash of its bytes. Not
-    /// called while a block runs.
+    /// Whether it holds nothing of this sound.
+    pub fn lacks_sound(&self, hash: &[u8; 32]) -> bool {
+        !self.sounds.contains_key(hash)
+    }
+
+    /// A sound its song plays, decoded, by the hash of its bytes. One with no
+    /// samples yet gets them with [`Conductor::more_sound`]. Not called while
+    /// a block runs.
     pub fn give_sound(&mut self, hash: [u8; 32], sound: Sound) {
         self.stretcher.get_or_insert_default();
-        let song = oj_player::Song::whole_of(
-            sound.rate as u32,
-            sound.channels,
-            sound.samples.clone(),
-            sound.attacks.clone(),
-        );
-        self.sounds.insert(hash, Held { sound, song });
+        let held = match sound.samples.is_empty() {
+            true => Held { sound, song: None },
+            false => Held::whole(sound),
+        };
+        self.sounds.insert(hash, held);
+    }
+
+    /// More of a sound it was given the beginning of: the samples from the
+    /// one at `from` on, for each frame one per channel. It plays what is
+    /// here, and what is here already is not taken again. How many are here
+    /// now, or none when it plays no such sound, or lacks what comes before.
+    /// Not called while a block runs.
+    pub fn more_sound(
+        &mut self,
+        hash: &[u8; 32],
+        from: usize,
+        samples: impl ExactSizeIterator<Item = f32>,
+    ) -> Option<usize> {
+        let here = &mut self.sounds.get_mut(hash)?.sound.samples;
+        let there = here.len().checked_sub(from)?;
+        if there < samples.len() {
+            Arc::get_mut(here)?.extend(samples.skip(there));
+        }
+        Some(here.len())
+    }
+
+    /// All samples of a sound that came in pieces are here, and its strong
+    /// attacks begin on these frames: a clip of it can follow the song's tempo
+    /// from the next block on. False when it plays no such sound. Not called
+    /// while a block runs.
+    pub fn end_sound(&mut self, hash: &[u8; 32], attacks: Vec<u32>) -> bool {
+        let Some(mut held) = self.sounds.remove(hash) else {
+            return false;
+        };
+        if held.song.is_none() {
+            held.sound.attacks = attacks;
+            held = Held::whole(held.sound);
+        }
+        self.sounds.insert(*hash, held);
+        true
     }
 
     /// Let go of the sounds its song no longer plays, and give them, so
@@ -1014,6 +1069,12 @@ impl Conductor {
             let Some(Held { sound, song }) = self.sounds.get(&segment.sound) else {
                 continue;
             };
+            // One that follows the song's tempo is heard once all of it is here.
+            let course = match (segment.course, song) {
+                (None, _) => None,
+                (Some(course), Some(song)) => Some((course, song)),
+                (Some(_), None) => continue,
+            };
             let level = match levels.iter().position(|l| l.clip == segment.clip) {
                 Some(i) => i,
                 None if levels.len() < SEGMENTS => {
@@ -1031,7 +1092,7 @@ impl Conductor {
             level.heard = true;
             let ratio = sound.rate as f64 / rate.max(1.0) as f64;
             let end = (segment.at as usize + segment.frames as usize).min(block);
-            if let (Some(course), Some(with)) = (segment.course, &mut self.stretcher) {
+            if let (Some((course, song)), Some(with)) = (course, &mut self.stretcher) {
                 let from = segment.at as usize;
                 let sides = (&mut left[from..end], &mut right[from..end]);
                 let edges = segment.follow(course, song, level, with, rate as f64, sides);

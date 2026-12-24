@@ -79,6 +79,19 @@ export function closed(position: number, beats: number): number {
 /** The first beat of the phrase a transport is in: the song and the beat begin there together. */
 export const phraseBegins = (position: number, perBar: number) => Math.floor(position / (perBar * PHRASE_BARS) + 1e-6) * perBar * PHRASE_BARS;
 
+/**
+ * The line that what comes next waits for: where the part of the song it is in
+ * ends, or its next phrase before that. A phrase is counted from where its part
+ * begins. With `now` it is the next bar line. `position`, `bar` (how long one is)
+ * and the parts are in the same unit, beats or ticks.
+ */
+export function nextLine(position: number, bar: number, parts: readonly { from: number; to: number }[], now = false): number {
+    const inside = parts.filter(({ from, to }) => from <= position && position < to);
+    const from = Math.max(0, ...inside.map((part) => part.from));
+    const long = now ? bar : bar * PHRASE_BARS;
+    return Math.min(from + (Math.floor((position - from) / long + 1e-6) + 1) * long, ...inside.map((part) => part.to));
+}
+
 /** Whether a sound is a loop: as long as a whole number of beats, a bar of them at least. */
 export function isLoop(seconds: number, bpm: number): boolean {
     const beats = (seconds * bpm) / 60;

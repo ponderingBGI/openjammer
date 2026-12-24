@@ -52,6 +52,26 @@ oj tell song.oj audio input default          # or off
 - **The null device** is a device like any other here: `audio device null` plays nothing at the rate the patch runs at, and a patch on it can move to a card. What `--capture` took is written when the null device it was named for is let go, and a device chosen later captures nothing.
 - **Not allowed.** A service without `--play` or `--device` has no card to move, and says so. The card's callback is not changed by any of this: it still takes no lock, makes no memory and waits for nothing, and a new ring is made on the engine's thread before the new card starts.
 
+## From one song to the next
+
+A set is played without a hole in it. `next "<patch>"` makes another patch ready while this one plays, and `next go` changes to it between two blocks (`oj/src/serve/next.rs`, `Stage::go` in `oj/src/stage.rs`).
+
+```bash
+oj tell first.oj 'next "second.oj"'
+oj tell first.oj next              # next ready "second.oj"
+oj tell first.oj next go play
+```
+
+- **Made ready beside what plays.** The same engine serves the next patch on a thread of its own, with all it needs but the sound card: its kinds are compiled, its plugins open, its sounds read, and its door is open. It makes no block until it plays, so its song begins at the beginning. One that cannot be played is said (`next failed`), and what plays is not touched. A process of its own could not do this: a card that is played directly has room for one.
+- **The card changes hands.** The card, its input, the MIDI devices, the Link session, the MIDI clock and the app that keeps the engine go to the patch that comes. The card is never closed, so nothing is silent while it opens again.
+- **What was held rings on.** The transports of the patch before stop, and a pass that is being recorded ends and is kept. Its keys that are held, and its pedal, sound until they are let go, for a minute at most; from then on it is heard for five seconds more, quieter and quieter, a loop that goes round by itself too. New keys play the new patch only. Then the patch before ends as `stop` ends it, and with it its door; `stop` said to it ends it earlier, and the patch that plays is not held up.
+- **On the beat.** `next go at 32` waits for beat 32 of the patch's first transport, and changes on the block that beat falls in, at most 0.7 ms off. It changes at once when the transport stops, or jumps back before that beat, as at the end of a loop. The tempo of a Link session follows the new song.
+- **After a crash** the patch that was heard goes on: `<patch>.left` is written for it alone. That of a patch that is made ready is kept until it plays, for it may be called off.
+- **The desktop app follows** by itself, whoever said `next go`: it hears `next on` in the conversation in which it keeps the engine, says `keeper again` at the new door, has its page go there, and remembers the new project. An engine that crashes after that is started again with the patch that played.
+- **In the desktop app** the top bar names the song that plays and the next one of the set, whose order is kept on this computer (`src/core/setList.ts`). The next song is made ready as soon as this one plays. A press on it, or Page Down, which a pedal for turning pages sends, changes to it: at once while nothing plays, else where the part of the song it is in ends, or its next eight bars before that (`nextLine` in `src/core/songGrid.ts`), and a second press calls it off. It calls off a jump to another part that waits, and such a jump calls off the next song. Page Up goes back. A pad does it as well: hold the next song's name and hit one, and it does so in the rest of the set. A project opened from the menu or the command bar comes the same way, at once. The browser version still loads the page for another project, with a silence.
+- **Not carried over.** A node on a device of its own (see below) opens it as its patch comes, which takes a moment, and that of the patch before fades out at once. Both patches are worked out while the first rings out, so the processor needs room for both.
+- Measured on a cloud machine with four processors and the null device, 10 ms ahead: a set of five shipped examples, the recorded instruments among them, was ready in 150 to 410 ms a song, and the card was never given silence. No sound card was tried yet.
+
 ## In time with other programs
 
 `link on` joins the Ableton Link session of this computer and its network: Live and [many other programs](https://www.ableton.com/en/link/products/) share a tempo, a beat, and, where they are told to, play and stop. In the page it is a press on the tempo in the transport's pill.

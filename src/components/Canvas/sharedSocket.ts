@@ -13,6 +13,8 @@ const WIDEST = 14;
 interface CableEnds {
     key: string;
     wires: ReadonlyArray<{ start: Position; end: Position }>;
+    /** Where it comes from, seen from the socket, when that is not its start: it goes around something. */
+    past?: Position | undefined;
 }
 
 const spot = ({ x, y }: Position) => `${Math.round(x)}:${Math.round(y)}`;
@@ -20,11 +22,11 @@ const spot = ({ x, y }: Position) => `${Math.round(x)}:${Math.round(y)}`;
 /** The sockets with more than one cable in them: how far below the middle each cable ends there, by its key. */
 export function shareSockets(cables: Iterable<CableEnds>): Map<string, Map<string, number>> {
     const sockets = new Map<string, Map<string, Position>>();
-    for (const { key, wires } of cables) {
+    for (const { key, wires, past } of cables) {
         for (const { start, end } of wires) {
             const at = spot(end);
             const there = sockets.get(at) ?? new Map<string, Position>();
-            if (!there.has(key)) there.set(key, start);
+            if (!there.has(key)) there.set(key, past ?? start);
             sockets.set(at, there);
         }
     }

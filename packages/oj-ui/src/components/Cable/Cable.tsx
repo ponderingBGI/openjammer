@@ -1,6 +1,6 @@
 import { forwardRef, memo, useImperativeHandle, useRef } from 'react';
 import type { MouseEvent as ReactMouseEvent, SVGProps } from 'react';
-import { cablePath } from './cablePath';
+import { cableHang, cablePath, sameWay } from './cablePath';
 import type { CablePoint } from './cablePath';
 import { drawCable } from './cableLook';
 import type { CableHandle } from './cableLook';
@@ -14,6 +14,8 @@ export interface CableProps
     start: CablePoint;
     /** Where the cable enters the target socket (canvas coords). */
     end: CablePoint;
+    /** The points it is laid through, around what stands before it. */
+    way?: readonly CablePoint[];
     /** What travels the cable: `audio` (teal), `control` (grey), `universal`
      *  (violet). Stroke color follows the type — Port-Color-Is-Meaning. */
     kind: CableKind;
@@ -39,6 +41,7 @@ export interface CableProps
 const CableBase = forwardRef<CableHandle, CableProps>(function Cable({
     start,
     end,
+    way,
     kind,
     selected = false,
     temp = false,
@@ -58,7 +61,7 @@ const CableBase = forwardRef<CableHandle, CableProps>(function Cable({
         temp && 'is-temp',
     ].filter(Boolean) as string[];
 
-    const d = cablePath(start, end);
+    const d = cablePath(start, end, cableHang(start, end, way));
     const handleSelect = onSelect
         ? (e: ReactMouseEvent<SVGPathElement>) => {
               e.stopPropagation();
@@ -83,6 +86,7 @@ function areEqual(prev: CableProps, next: CableProps): boolean {
         prev.start.y === next.start.y &&
         prev.end.x === next.end.x &&
         prev.end.y === next.end.y &&
+        sameWay(prev.way, next.way) &&
         prev.kind === next.kind &&
         prev.selected === next.selected &&
         prev.temp === next.temp &&

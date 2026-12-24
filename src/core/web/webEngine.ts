@@ -53,15 +53,12 @@ export type SongNews =
     | { why: string }
     | { lost: true };
 
-/**
- * A sound of the song, decoded: for each frame one `f32` per channel, and after
- * them the `u32` frames its attacks begin on, the bytes as the engine writes them.
- */
+/** A sound of the song, decoded: for each frame one sample per channel, and the frames its strong attacks begin on. */
 export interface DecodedSound {
     rate: number;
     channels: number;
-    frames: number;
-    body: Uint8Array<ArrayBuffer>;
+    samples: Float32Array<ArrayBuffer>;
+    attacks: Uint32Array<ArrayBuffer>;
 }
 
 /** What a kind's module exports. */
@@ -178,7 +175,7 @@ export class WebEngine {
     /**
      * Decode a sound of the song from its file's bytes (`sound <hash>`): the
      * line the engine says of it (`sound <hash> frames=... peaks=...`) and
-     * what is in it, or why not. Done off the audio thread, in an engine of
+     * its samples and attacks, or why not. Done off the audio thread, in an engine of
      * its own.
      */
     decode(hash: string, bytes: Uint8Array): { line: string; sound: DecodedSound } | { why: string } {
@@ -188,12 +185,23 @@ export class WebEngine {
         const rate = Number(/ rate=(\d+)/.exec(line)?.[1]);
         const channels = Number(/ channels=(\d+)/.exec(line)?.[1]);
         const frames = Number(/ frames=(\d+)/.exec(line)?.[1]);
-        return { line, sound: { rate, channels, frames, body: new Uint8Array(this.bytesView()) } };
+        const raw = new Uint8Array(this.bytesView()).buffer;
+        const size = frames * channels * 4;
+        return { line, sound: { rate, channels, samples: new Float32Array(raw.slice(0, size)), attacks: new Uint32Array(raw.slice(size)) } };
     }
 
-    /** Give the song a sound decoded elsewhere (`sound <hash> <rate> <channels> <frames>`): `ok`, or `why` lines and `refused`. */
-    giveSound(hash: string, sound: DecodedSound): string {
-        return this.askWithBody(`sound ${hash} ${sound.rate} ${sound.channels} ${sound.frames}`, sound.body);
+    /**
+     * Give the song a sound decoded elsewhere, from the byte `offset` of its
+     * samples on, `length` of them, in order (`sound <hash> <rate> <channels>
+     * <size> <offset>`), and with the last of them its attacks (`sound <hash>
+     * attacks`): `ok`, or `why` lines and `refused`.
+     */
+    giveSound(hash: string, sound: DecodedSound, offset = 0, length = Infinity): string {
+        const size = sound.samples.byteLength;
+        const bytes = new Uint8Array(sound.samples.buffer, sound.samples.byteOffset + offset, Math.min(length, size - offset));
+        const said = this.askWithBody(`sound ${hash} ${sound.rate} ${sound.channels} ${size} ${offset}`, bytes);
+        if (said !== 'ok' || offset + bytes.length < size) return said;
+        return this.askWithBody(`sound ${hash} attacks`, new Uint8Array(sound.attacks.buffer));
     }
 
     /** A sound of the song that could not be decoded: said once as a problem, not asked for again. */
@@ -677,7 +685,7 @@ export interface RunsBlocks {
     say(text: string): string;
     give(hash: string, bytes: Uint8Array): string;
     givePiece(hash: string, size: number, offset: number, piece: Uint8Array): string;
-    giveSound(hash: string, sound: DecodedSound): string;
+    giveSound(hash: string, sound: DecodedSound, offset?: number, length?: number): string;
     unplayable(hash: string, why: string): string;
     giveSong(hash: string, news: SongNews): string;
     pixels(): Uint8Array;
@@ -721,9 +729,9 @@ export class GuardedEngine implements Required<Engine> {
         return this.guard(() => this.engine.givePiece(hash, size, offset, piece));
     }
 
-    /** A sound of the song, decoded off the audio thread (`sound <hash> <rate> <channels> <frames>`). */
-    giveSound(hash: string, sound: DecodedSound): string {
-        return this.guard(() => this.engine.giveSound(hash, sound));
+    /** A sound of the song, decoded off the audio thread (`sound <hash> <rate> <channels> <size> <offset>`). */
+    giveSound(hash: string, sound: DecodedSound, offset?: number, length?: number): string {
+        return this.guard(() => this.engine.giveSound(hash, sound, offset, length));
     }
 
     /** A sound of the song that could not be decoded, said once. */

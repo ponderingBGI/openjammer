@@ -4,6 +4,7 @@
  * between two answers.
  */
 
+import { fromBase64 } from './base64';
 import type { CoreSession } from './CoreSession';
 
 /** Frames one point is the peak of, as the engine says them. */
@@ -43,7 +44,7 @@ export function parseHeard(words: string): HeardPart | null {
         whole: whole!,
         lines: lines === '-' ? [] : lines.split(',').map(Number),
         first: Number(points[1]),
-        peaks: Uint8Array.from(atob(points[2]!), (c) => c.charCodeAt(0)),
+        peaks: fromBase64(points[2]!),
     };
 }
 
@@ -59,6 +60,8 @@ export class Heard {
     private peaks = new Map<number, number>();
     private at = 0;
     private moves = false;
+    /** It played something: until then there is nothing to keep, or to show. */
+    sounded = false;
 
     /** Take an answer in, heard at `now` milliseconds. */
     take(part: HeardPart, now: number): void {
@@ -73,6 +76,7 @@ export class Heard {
         this.from = part.from;
         this.to = part.to;
         this.phrase = part.phrase;
+        this.sounded ||= part.phrase !== null || part.peaks.some((peak) => peak > 0);
         this.whole = part.whole;
         this.lines = [...this.lines.filter((line) => line >= part.from && !part.lines.includes(line)), ...part.lines].sort((a, b) => a - b);
         part.peaks.forEach((peak, i) => this.peaks.set(part.first + i, peak / 255));

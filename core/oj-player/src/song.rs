@@ -33,7 +33,7 @@ pub struct Grid {
 #[derive(Debug)]
 pub struct Song {
     head: Head,
-    parts: Vec<Arc<[f32]>>,
+    parts: Vec<Arc<Vec<f32>>>,
     /// Frames in each part but the last.
     part: usize,
     frames: usize,
@@ -62,7 +62,7 @@ impl Song {
 
     /// A song that is here as a whole, in one part, with the frames its
     /// attacks begin on.
-    pub fn whole_of(rate: u32, channels: usize, samples: Arc<[f32]>, onsets: Vec<u32>) -> Song {
+    pub fn whole_of(rate: u32, channels: usize, samples: Arc<Vec<f32>>, onsets: Vec<u32>) -> Song {
         let frames = samples.len() / channels.max(1);
         let mut song = Song::new(Head {
             rate,
@@ -76,7 +76,7 @@ impl Song {
     }
 
     /// The next part: for each frame one sample per channel.
-    pub fn add(&mut self, part: Arc<[f32]>) {
+    pub fn add(&mut self, part: Arc<Vec<f32>>) {
         self.frames += part.len() / self.head.channels;
         self.parts.push(part);
     }

@@ -8,7 +8,8 @@ import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoi
 import { removeTracks } from '../../song/groups';
 import { playedOn, useInk } from '../../song/ink';
 import { addMarker } from '../../song/ops';
-import { keepShown, shownNotes, showsInk } from '../../song/playInk';
+import { goTo, plainName, sectionNamed, stayHere, staying } from '../../song/goTo';
+import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
 import { barToTick, tickToBarBeat, timebase } from '../../song/time';
@@ -21,6 +22,7 @@ import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
 import { turnUp } from '../Arrangement/laneLevel';
+import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
 import { nameCard } from '../Nodes/naming';
 import { openAsk } from './openAsk';
 import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
@@ -82,7 +84,11 @@ export function songCommands(): Action[] {
             // The key turns a loop off that is on already; the word never does.
             if (!song().loopEnabled) song().setLoopEnabled(true);
         }, { aka: ['loop what i played', 'loop what i just played', 'make a loop'], enabled: loops }),
-        command('transport.loop-off', 'Loop off', () => song().setLoopEnabled(false), { aka: ['stop looping', 'stop the loop', 'stop loop', 'no loop', 'end the loop', 'unloop'], enabled: () => song().loopEnabled }),
+        command('transport.loop-off', 'Loop off', () => song().setLoopEnabled(false), { aka: ['stop looping', 'stop the loop', 'stop loop', 'no loop', 'end the loop', 'unloop', 'go on', 'move on', 'carry on'], enabled: () => song().loopEnabled }),
+        command('song.stay', 'Stay here', () => { if (!staying()) stayHere(); }, {
+            aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part'],
+            enabled: () => song().arrangement?.locations?.some(({ kind }) => kind === 'section') ?? false,
+        }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up'] }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
@@ -102,6 +108,11 @@ export function songCommands(): Action[] {
         command('view.show-all', 'Show everything', showAll, { aka: ['zoom to fit', 'zoom out', 'fit', 'reset view', 'show all'], keywords: ['lost', 'where'] }),
         command('view.zoom-in', 'Zoom in', () => zoomBy(1.5), { aka: ['closer', 'bigger', 'nearer'] }),
         command('view.full-screen', 'Full screen', () => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}), { aka: ['fullscreen'], enabled: () => document.fullscreenEnabled }),
+        // For a dark stage, or a bright day.
+        ...themes.map((theme) => command(`view.theme.${theme.id}`, theme.name, () => {
+            applyTheme(theme);
+            saveThemeId(theme.id);
+        }, { aka: [`${theme.name} mode`, `${theme.name} theme`], enabled: () => getSavedThemeId() !== theme.id })),
         ...([
             ['duplicate', 'Duplicate', duplicateSelection, duplicateNotes, ['copy', 'repeat', 'twice']],
             ['remove', 'Remove', deleteSelection, deleteSelection, ['delete', 'erase']],
@@ -151,10 +162,22 @@ export function trackCommands(tracks: Arrangement['tracks']): Action[] {
             command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute'] : ['silence'] }),
             ...(track.shared ? [] : [command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })), { aka: track.solo ? ['solo'] : ['only', 'alone'] })]),
             ...([['Turn up', LOUDER_DB, 'louder'], ['Turn down', -LOUDER_DB, 'quieter']] as const).map(([does, by, word]) =>
-                command(`track.${word}.${trackId}`, `${does} ${track.name}`, on((trackId) => turnUp(trackId, by)), { aka: [word, `${word} ${track.name}`, `${track.name} ${word}`] })),
+                command(`track.${word}.${trackId}`, `${does} ${track.name}`, on((trackId) => turnUp(trackId, by)), { aka: [word, `${word} ${track.name}`, `${track.name} ${word}`, `${by > 0 ? 'more' : 'less'} ${track.name}`] })),
             command(`track.remove.${trackId}`, `Remove track ${track.name}`, on((trackId) => song().apply(removeTracks(song().arrangement!, [trackId]))), { aka: ['delete track', `delete track ${track.name}`, `delete ${track.name} track`] }),
         ];
     });
+}
+
+/** The parts of the song by their names: "go to the chorus" waits for the next line of the song, "chorus now" for the next bar. */
+export function sectionCommands(locations: Arrangement['locations']): Action[] {
+    const names = (locations ?? []).filter(({ kind }) => kind === 'section').flatMap(({ name }) => [name, plainName(name)]);
+    const go = (name: string, now = false) => { const id = sectionNamed(name); if (id) goTo(id, now); };
+    const ways = (name: string) => ['', 'jump to ', 'back to ', 'skip to '].map((how) => how + name);
+    return [...new Set(names)].flatMap((name) => [
+        command(`section.go.${name}`, `Go to ${name}`, () => go(name), { aka: ways(name) }),
+        command(`section.now.${name}`, `Go to ${name} now`, () => go(name, true), { aka: ways(`${name} now`), enabled: () => song().isPlaying }),
+        command(`section.play.${name}`, `Play ${name}`, () => { go(name); if (!song().isPlaying) playSong(); }, { aka: [`play from ${name}`] }),
+    ]);
 }
 
 /** The same for the lanes of what was just played, that are no track yet, while the timeline shows them. */

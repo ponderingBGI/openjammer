@@ -73,4 +73,4 @@ pub use offset::Offset;
 pub use patch::{fit, Node, Op, Patch, PortRef, Wire};
 pub use sync::{diff, diff_with, Clock, Doc, Stamp, Stamped};
 pub use tap::{Piece, Tap};
-pub use text::{Const, Error};
+pub use text::{words, Const, Error};

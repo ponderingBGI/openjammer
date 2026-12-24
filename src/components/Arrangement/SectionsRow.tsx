@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { Hint } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { carryPart, chooseSection } from '../../song/editingActions';
+import { goWhilePlaying } from '../../song/goTo';
 import { beginsAt, placesFor, sectionSpans, type SectionSpan } from '../../song/sections';
 import type { Arrangement, Location } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
+import { ComesNext } from './ComesNext';
 import { scrollAtEdge } from './edgeScroll';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 
@@ -31,14 +33,16 @@ interface Held {
 
 /**
  * The names of a song's parts, over its bars. A press on one chooses all that
- * sounds in it. Pulled along, it takes its music to another place and the rest
- * closes up; with Ctrl it leaves a copy. A mark is a point in time and only
- * moves itself.
+ * sounds in it, and while the song plays it goes there in time. Pulled along,
+ * it takes its music to another place and the rest closes up; with Ctrl it
+ * leaves a copy. A mark is a point in time and only moves itself.
  */
 export function SectionsRow({ locations, songEnd, ticksPerBar, pxPerTick, tickUnder, tickOnGrid, clearGuide }: SectionsRowProps) {
     const [held, setHeld] = useState<Held | null>(null);
     const chosen = useEditingContextStore((state) => state.viewports.arrangement.selection.sectionIds);
     const naming = useEditingContextStore((state) => state.namingLocationId);
+    /** A name that was pulled along is let go with a click, which is no press on it. */
+    const pulled = useRef(false);
 
     const pullMark = (event: ReactPointerEvent<HTMLElement>, { id, startTick, endTick }: Location) => {
         const element = event.currentTarget;
@@ -48,6 +52,7 @@ export function SectionsRow({ locations, songEnd, ticksPerBar, pxPerTick, tickUn
         const cleanup = ownPointerGesture(event.pointerId, {
             move(native) {
                 if (gesture === null && Math.abs(native.clientX - down) < POINTER_DRAG_THRESHOLD_PX) return;
+                pulled.current = true;
                 gesture ??= store.beginGesture('Move marker');
                 const tick = tickOnGrid(native, element);
                 store.previewGesture({ kind: 'moveLocation', locationId: id!, startTick: tick, ...(endTick !== undefined && { endTick: tick + endTick - startTick }) });
@@ -90,6 +95,7 @@ export function SectionsRow({ locations, songEnd, ticksPerBar, pxPerTick, tickUn
                 if (span.location.locked) return;
                 if (gesture === null) {
                     if (Math.abs(native.clientX - down) < POINTER_DRAG_THRESHOLD_PX || store.isGestureOpen()) return;
+                    pulled.current = true;
                     chooseSection(id);
                     gesture = store.beginGesture(`Move ${span.location.name}`);
                 }
@@ -114,6 +120,7 @@ export function SectionsRow({ locations, songEnd, ticksPerBar, pxPerTick, tickUn
     const press = (event: ReactPointerEvent<HTMLElement>, location: Location) => {
         event.stopPropagation();
         if (!location.id || event.button !== 0) return;
+        pulled.current = false;
         if (location.kind === 'section') pullSection(event, location.id);
         else pullMark(event, location);
         try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
@@ -133,12 +140,16 @@ export function SectionsRow({ locations, songEnd, ticksPerBar, pxPerTick, tickUn
                 const isChosen = Boolean(id && chosen.includes(id));
                 return (
                     <button
-                        type="button" key={id ?? name} data-location-id={id} style={where}
+                        type="button" key={id ?? name} data-location-id={id} data-press={isMark ? undefined : `section.${id}`} style={where}
                         className={`arrangement-section-chip${isMark ? ' arrangement-section-chip--mark' : ''}${isChosen ? ' is-selected' : ''}${isChosen && held ? ' is-landing' : ''}`}
                         onPointerDown={(event) => press(event, location)}
-                        // From the keys: a hand has chosen it when it let go.
-                        onClick={(event) => { if (id && event.detail === 0) chooseSection(id); }}
-                    ><span className="arrangement-section-chip__label">{name}</span></button>
+                        onClick={(event) => {
+                            if (!id) return;
+                            if (!pulled.current && !event.ctrlKey && !event.metaKey && !event.shiftKey) goWhilePlaying(id);
+                            // From the keys: a hand has chosen it when it let go.
+                            if (event.detail === 0) chooseSection(id, event.ctrlKey || event.metaKey, event.shiftKey);
+                        }}
+                    ><ComesNext startTick={startTick} /><span className="arrangement-section-chip__label">{name}</span></button>
                 );
             })}
             {held && <div className="arrangement-section-chip arrangement-section-chip--held" aria-hidden="true" style={place(held.left, held.width)}><span className="arrangement-section-chip__label">{held.name}</span></div>}

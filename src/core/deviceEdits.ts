@@ -27,7 +27,7 @@ const KEYS = 'keys.in';
 const TYPES: Readonly<Record<string, ControlType>> = { k: 'knob', f: 'fader', p: 'pad', b: 'button' };
 
 /** The text an input of a node holds, or `''`. */
-export function textOf(model: CoreModel, id: string, port: string): string {
+export function textOf(model: Pick<CoreModel, 'patch'>, id: string, port: string): string {
     const written = model.patch.nodes.get(id)?.sets.get(port);
     if (!written) return '';
     try {
@@ -36,6 +36,27 @@ export function textOf(model: CoreModel, id: string, port: string): string {
     } catch {
         return '';
     }
+}
+
+/** How deep groups inside groups are looked into for a `midi.in`. */
+const MOST_DEPTH = 8;
+
+/** Every `midi.in` of the patch, inside the groups that are read too, by store id. */
+export function midiNodes({ patch, insides }: { patch: CoreDoc; insides: ReadonlyMap<string, { patch: CoreDoc }> }): Array<{ id: string; name: string; map: string; does: string | null; any: boolean }> {
+    const found: Array<{ id: string; name: string; map: string; does: string | null; any: boolean }> = [];
+    const look = (doc: CoreDoc, prefix: string, depth: number) => {
+        for (const [local, node] of doc.nodes) {
+            if (node.kind === MIDI) {
+                const model = { patch: doc };
+                const name = textOf(model, local, 'name');
+                found.push({ id: `${prefix}${local}`, name, map: textOf(model, local, 'map'), does: node.sets.has('does') ? textOf(model, local, 'does') : null, any: name === '' && !node.sets.has('device') });
+            }
+            const inside = depth < MOST_DEPTH ? insides.get(node.kind) : undefined;
+            if (inside) look(inside.patch, `${prefix}${local}/`, depth + 1);
+        }
+    };
+    look(patch, '', 0);
+    return found;
 }
 
 /** An instrument's level goes up to this (12 dB over what it was made for). */

@@ -55,6 +55,17 @@ describe('music lines', () => {
         expect([loop, then]).toEqual([true, { play: true }]);
     });
 
+    it('gives the song its parts, and goes from one to another by name', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x8 kick\nsection 1 4 Verse\nsection 5 8 Last Chorus');
+        expect(print(song).filter((line) => line.startsWith('section'))).toEqual(['section 1 4 Verse', 'section 5 8 Last Chorus']);
+        const said = (lines: string) => plan(lines, song);
+        expect(said('go chorus now')).toMatchObject({ verbs: [], then: { go: 'chorus', now: true } });
+        expect(said('stay')).toMatchObject({ then: { stay: true } });
+        expect(said('go bridge')).toEqual({ refused: 'there is no section bridge; there are Verse, Last Chorus; make one with: section <first bar> <last bar> <Name>' });
+        // Named anew over what was there, the old one ends where the new begins.
+        expect(said('section 3 8 Bridge\nsection verse off')).toMatchObject({ verbs: expect.arrayContaining([expect.objectContaining({ kind: 'removeLocation' })]) });
+    });
+
     it('are read back as the lines that write the same notes', () => {
         const { song } = write('track beat -> drums\nnotes beat 1 x2 kick snare kick snare\nnotes beat 1 x4 hat:0.5!70 hat!50\ntrack lead -> bass\nnotes lead 3.2 E2:1.5 -:0.5 G2+B2:4\nloop 1 4');
         const lines = print(song, true);

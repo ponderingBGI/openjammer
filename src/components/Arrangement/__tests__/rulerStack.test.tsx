@@ -369,6 +369,21 @@ describe('section chip: rename vs marker', () => {
         expect(SURFACE_CSS).toMatch(/\.arrangement-section-chip__label\s*{[^}]*display:\s*block;/);
     });
 
+    it('a press on a name goes there while the song plays, and one with Ctrl only chooses it as well', () => {
+        const { container } = mount();
+        const [first, second] = container.querySelectorAll<HTMLElement>('.arrangement-section-chip');
+        const goOn = vi.fn();
+        const before = useArrangementStore.getState().goOn;
+        onTestFinished(() => useArrangementStore.setState({ goOn: before, isPlaying: false }));
+        act(() => useArrangementStore.setState({ goOn, isPlaying: true }));
+        fireEvent.click(first!, { ctrlKey: true });
+        fireEvent.click(second!, { metaKey: true });
+        expect(goOn).not.toHaveBeenCalled();
+        expect(useEditingContextStore.getState().viewports.arrangement.selection.sectionIds).toHaveLength(2);
+        fireEvent.click(second!);
+        expect(goOn).toHaveBeenCalledTimes(1);
+    });
+
     it('ALT + double-clicking a chip LABEL drops a marker and opens no rename', () => {
         const { container } = mount();
         const chip = container.querySelector<HTMLElement>('.arrangement-section-chip')!;

@@ -86,6 +86,23 @@ test('a layer is silenced, taken away and brought back, and one button plays and
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
 });
 
+test('two quick presses of the one button stop the loop and leave no layer behind', async ({ page }) => {
+    await withLooper(page, 'length=0');
+    const press = page.locator('[data-looper-press]');
+    await press.click();
+    await state(page, '2');
+    await page.waitForTimeout(1500);
+    await press.click();
+    await state(page, '3');
+    // Past the half second in which one more press would stop it already.
+    await page.waitForTimeout(700);
+    await press.dblclick({ delay: 20 });
+    await state(page, '5');
+    await expect(layer(page, 1)).toBeVisible();
+    await expect(layer(page, 2)).toHaveCount(0);
+    await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+});
+
 test('Space stops the loop with the song, and begins it again with the song', async ({ page }) => {
     await withLooper(page, 'length=1');
     expect(await edit(page, 'node clock ctl.transport autoplay=0 bpm=240')).toBe(true);

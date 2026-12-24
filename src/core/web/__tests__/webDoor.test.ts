@@ -815,11 +815,11 @@ describe('WebHub', () => {
         const given: string[] = [];
         const table: Engine & { asked: string[] } = {
             ...engine({ patch: 'ok', layout: 'ok', song: 'ok', missing: 'ok' }),
-            giveSound: (h, sound) => (given.push(`${h} ${sound.rate} ${sound.channels} ${sound.frames}`), 'ok'),
+            giveSound: (h, sound) => (given.push(`${h} ${sound.rate} ${sound.channels} ${sound.samples.length}`), 'ok'),
         };
         const line = `sound ${hash} frames=2 rate=44100 channels=1 peaks="00"`;
         const hub = new WebHub(table, 'w', () => SOUND, {
-            aside: async () => ({ text: `${line}\nok`, sound: { hash, sound: { rate: 44100, channels: 1, frames: 2, body: new Uint8Array(8) } } }),
+            aside: async () => ({ text: `${line}\nok`, sound: { hash, sound: { rate: 44100, channels: 1, samples: new Float32Array(2), attacks: new Uint32Array(0) } } }),
         });
         const a = client(hub);
         a.say(`song sound ${hash}`);

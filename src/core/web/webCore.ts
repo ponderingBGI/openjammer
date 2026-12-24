@@ -219,7 +219,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                 const bytes = await desk.bytes(hash);
                 const decoded = bytes ? await decoder.decode(hash, bytes) : { why: 'this page does not hold its bytes' };
                 if ('why' in decoded) node.port.postMessage({ type: 'decoded', hash, why: decoded.why });
-                else node.port.postMessage({ type: 'decoded', hash, sound: decoded.sound }, [decoded.sound.body.buffer]);
+                else node.port.postMessage({ type: 'decoded', hash, sound: decoded.sound }, [decoded.sound.samples.buffer]);
             } finally {
                 decoding.delete(hash);
             }
@@ -294,7 +294,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                     const bytes = answer.give?.bytes.slice();
                     const sent = answer.give && bytes ? { ...answer, give: { hash: answer.give.hash, bytes } } : answer;
                     // A decoded sound is the desk's no longer: it goes, not a copy.
-                    const moved = [...(bytes ? [bytes.buffer] : []), ...(answer.sound ? [answer.sound.sound.body.buffer] : [])];
+                    const moved = [...(bytes ? [bytes.buffer] : []), ...(answer.sound ? [answer.sound.sound.samples.buffer] : [])];
                     node.port.postMessage({ type: 'answered', ask: id, answer: sent }, moved);
                 };
                 const quoted = INPUT.exec(said.line)?.[1];

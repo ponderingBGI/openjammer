@@ -172,8 +172,9 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
         } else if (data.type === 'kept') this.hub?.made(data);
         else if (data.type === 'decoded') {
-            if (data.sound) this.engine?.giveSound(data.hash, data.sound);
-            else this.engine?.unplayable(data.hash, data.why ?? 'it could not be decoded');
+            const given = data.sound && this.pictures ? this.pictures.giveSound(data.hash, data.sound) : `why ${data.why ?? 'it could not be decoded'}`;
+            // Refused (no room for it): said, and not decoded again at every edit.
+            if (given !== 'ok') this.engine?.unplayable(data.hash, given.replace(/^why |\nrefused$/g, ''));
         } else if (data.type === 'song') this.song(data.hash, data.news);
         else if (data.type === 'waved') this.hub?.said([data.line]);
         else if (data.type === 'pictures') {

@@ -13,7 +13,7 @@ import { channelOf, decodeCode, encodeCode, RtcLink, type PeerChannel } from '..
 import { createCoreRemoteStore, droppedCount, readRemoteSettings, REMOTE_SETTINGS_KEY } from '../coreRemoteStore';
 import { createCorePresenceStore } from '../corePresenceStore';
 import { CoreSession } from '../CoreSession';
-import { toBase64 } from '../coreRemoteRelay';
+import { toBase64 } from '../base64';
 import { FakeEngine, LFO as LFO_LINE } from './fakeEngine';
 
 const HASH = 'e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c';

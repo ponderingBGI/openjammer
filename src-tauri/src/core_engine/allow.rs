@@ -1223,7 +1223,7 @@ pub(crate) mod tests {
         };
         let mut spec = super::super::process::tests::spec(scene.oj.clone(), scene.patch.clone());
         spec.env = scene.env.clone();
-        let engine = super::super::process::Engine::start(&spec, &|| false).unwrap();
+        let mut engine = super::super::process::Engine::start(&spec, &|| false).unwrap();
         let ask = |line: &str| super::super::audio::ask(&scene.patch, line);
         // Not allowed: the press is refused, and says how to allow it.
         let refused = format!("{:?}", ask("make w"));

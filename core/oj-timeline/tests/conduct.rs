@@ -373,6 +373,33 @@ fn a_loop_closed_after_its_end_goes_on_in_time_with_what_it_owes() {
 }
 
 #[test]
+fn another_part_of_the_song_begins_on_the_line_and_owes_nothing() {
+    // The part that comes next by itself, and at beat 8 the one to go to.
+    let parts = song(&[
+        (2880, 1920, 36),
+        (3840, 960, 50),
+        (7680, 480, 40),
+        (8640, 240, 42),
+    ]);
+    let mut run = Run::new(&parts, settings(120.0));
+    run.play(48_000, 64);
+    run.block(64, &[(0, Command::SeekAt(8.0, 4.0))]);
+    run.play(96_000, 64);
+    assert_eq!(run.ons(), [(72_000, 36), (96_000, 40), (120_000, 42)]);
+    // What reaches over the line is let go on it.
+    assert_eq!(run.offs()[0], (96_000, 36));
+
+    // Asked 100 ms after the line, the first note sounds at once, and the
+    // rest where a jump in time has it.
+    let mut run = Run::new(&parts, settings(120.0));
+    run.play(100_800, 64);
+    let at = run.start;
+    run.block(64, &[(0, Command::SeekAt(8.0, 4.0))]);
+    run.play(48_000, 64);
+    assert_eq!(run.ons()[2..], [(at, 40), (120_000, 42)]);
+}
+
+#[test]
 fn a_stop_and_a_pause_leave_nothing_on() {
     let mut run = Run::new(&song(&[(0, 7680, 50), (0, 7680, 52)]), settings(120.0));
     run.play(24_000, 64);
@@ -1201,6 +1228,28 @@ fn a_clip_that_follows_the_tempo_keeps_its_key_and_its_beats() {
 }
 
 #[test]
+fn a_clip_that_follows_the_tempo_waits_for_all_of_a_sound_that_comes_in_pieces() {
+    let whole = tone(10);
+    let mut run = following(Vec::new(), "at=0 len=7680", settings(90.0));
+    let hash = [0xef; 32];
+    for (at, piece) in whole.chunks(200_000).enumerate() {
+        run.play(4_800, 64);
+        assert!(run.sound.iter().all(|s| *s == (0.0, 0.0)), "piece {at}");
+        let given = run
+            .conductor
+            .more_sound(&hash, at * 200_000, piece.iter().copied());
+        assert_eq!(given, Some(at * 200_000 + piece.len()));
+    }
+    let attacks = oj_player::attacks(RATE as u32, 1, &whole);
+    assert!(run.conductor.end_sound(&hash, attacks));
+    assert!(!run.conductor.end_sound(&[1; 32], Vec::new()), "not played");
+    let before = run.sound.len();
+    run.play(100_000, 64);
+    let heard = pitch(&run.sound[before + 4_800..before + 90_000]);
+    assert!((heard - 440.0).abs() < 1.5, "{heard} Hz");
+}
+
+#[test]
 fn a_clip_that_follows_the_tempo_ends_with_its_sound_and_does_not_click() {
     // Two seconds at 120 BPM are four beats, and at 90 a third longer.
     let mut run = following(tone(2), "at=0 len=7680 gain=0.5", settings(90.0));
@@ -1693,7 +1742,8 @@ fn wave_run(clips: &str, settings: Settings) -> Run {
     let sound = Sound {
         samples: (0..200_000u32)
             .map(|n| libm::cosf((n % 480) as f32 * turn))
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
         channels: 1,
         rate: RATE as f32,
         attacks: Vec::new(),
@@ -1772,7 +1822,10 @@ fn a_loop_is_laid_out_in_the_song_under_the_playhead_and_nobody_hears_it() {
     let start = |song: &str, beats: f64| {
         let mut run = Run::new(song, looped(beats));
         let sound = Sound {
-            samples: (0..200_000u32).map(|n| (n % 977) as f32 / 977.0).collect(),
+            samples: (0..200_000u32)
+                .map(|n| (n % 977) as f32 / 977.0)
+                .collect::<Vec<_>>()
+                .into(),
             channels: 1,
             rate: RATE as f32,
             attacks: Vec::new(),
