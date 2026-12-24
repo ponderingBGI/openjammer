@@ -2,6 +2,8 @@ kind audio.slicer
 in  notes  event note
 in  sample value bytes
 in  slices value default=8 min=1 max=64 step=1
+in  hits   value text
+in  even   value default=0 min=0 max=1 choices=off,on
 in  start  value default=0 min=0 max=1
 in  end    value default=1 min=0 max=1
 in  first  value default=36 min=0 max=127 step=1

@@ -58,13 +58,14 @@ import { VoicePicker } from './CoreVoicePicker';
 import { playedBy, playedName } from './playedBy';
 import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
+import { cutAtHits, SLICER } from '../../core/sampleHits';
+import { cutsOf } from '../../core/slices';
 import { PictureOutPanel } from './CorePicture';
 import { FACES } from './faces';
 import { Drawbars } from './drawn/Drawbars';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopTape } from './drawn/LoopTape';
 import { SampleSlices } from './drawn/SampleSlices';
-import { pieces } from './drawn/slices';
 import { MorphFader } from './drawn/MorphFader';
 import { SongDeck } from './drawn/SongDeck';
 import { StepGrid } from './drawn/StepGrid';
@@ -446,7 +447,6 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
     const binding = useCoreRuntime((state) => state.binding);
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const crop: Crop = { start: numberOf(node, 'start', 0), end: numberOf(node, 'end', 1) };
-    const count = pieces(numberOf(node, 'slices', 8));
     const driven = ((node.data as Record<string, unknown>).coreDriven ?? {}) as Record<string, string>;
     // The edges that moved, in one edit, so one undo puts the crop back.
     const setCrop = (next: Crop) => updateNodeData<NodeData>(node.id, {
@@ -479,7 +479,7 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
     const take = (file: File | undefined) => {
         if (!file || !binding) return;
         setLoad({ stage: 'reading', name: file.name });
-        void loadSample(binding, node.id, file, setLoad);
+        void loadSample(binding, node.id, file, setLoad).then(() => cutAtHits(binding, node.id));
     };
     const drop = (event: DragEvent) => {
         setOver(false);
@@ -489,10 +489,15 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
         event.stopPropagation();
         if ('file' in sound) return void sound.file().then(take, () => undefined);
         // A row of the library: its bytes are beside the patch already. One that loads clears what a file that did not load left said.
-        if (binding) whenKept(sound.constant, (kept) => void asSample(binding.session, kept).then((constant) => binding.setInput(node.id, 'sample', constant, 'Load sample'))
-            .then((ok) => ok && setLoad(null), (error: Error) => setLoad({ stage: 'refused', name: '', reason: error.message })));
+        if (binding) whenKept(sound.constant, (kept) => void asSample(binding.session, kept).then((constant) => binding.setInput(node.id, 'sample', constant, 'Load sample')).then((ok) => {
+            if (!ok) return;
+            setLoad(null);
+            void cutAtHits(binding, node.id);
+        }, (error: Error) => setLoad({ stage: 'refused', name: '', reason: error.message })));
     };
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
+    const said = (node.data as Record<string, unknown>).hits;
+    const hits = numberOf(node, 'even', 0) >= 0.5 || typeof said !== 'string' ? [] : said.split(' ').filter(Boolean).map(Number);
     const problem = load?.stage === 'refused' ? load.reason : null;
     return <div className="core-sample sampler-body" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         <div
@@ -512,18 +517,17 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
                     <Hint {...HINTS.samplerDrop} describe={false}><WaveformView
                         className={`sampler-clip${isCropped(crop) ? ' core-sample__clip--cropped' : ''}`}
                         // Its pieces are what is played: tall enough for a hand.
-                        height={kind === 'audio.slicer' ? 76 : undefined}
+                        height={kind === SLICER ? 76 : undefined}
                         peaks={shown.peaks}
                         durationLabel={`${(shown.seconds * Math.max(0, crop.end - crop.start)).toFixed(2)} s`}
                         name={ref?.name || 'sample'}
                         dropTarget={over}
                         overlay={<>
-                            {kind === 'audio.slicer' && <SampleSlices
+                            {kind === SLICER && <SampleSlices
                                 node={node.id}
-                                crop={crop}
-                                count={count}
+                                cuts={cutsOf(crop, numberOf(node, 'slices', 8), hits, shown.seconds)}
                                 first={numberOf(node, 'first', 36)}
-                                seconds={(shown.seconds * Math.max(0, crop.end - crop.start)) / count / numberOf(node, 'speed', 1)}
+                                seconds={shown.seconds / numberOf(node, 'speed', 1)}
                                 from={driven.notes}
                             />}
                             <SampleCrop crop={crop} onCrop={setCrop} label={node.id} driven={{ start: driven.start, end: driven.end }} />

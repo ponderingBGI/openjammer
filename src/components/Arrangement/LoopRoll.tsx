@@ -31,7 +31,7 @@ export function LoopRoll({ loop, pxPerTick, onOut }: {
     if (!show || (!isHere && out === null)) return null;
 
     const all = () => {
-        keepShown();
+        void keepShown();
         const { arrangement, apply } = useArrangementStore.getState();
         const verbs = arrangement ? pullOut(arrangement) : [];
         if (!verbs.length) return;
@@ -44,7 +44,7 @@ export function LoopRoll({ loop, pxPerTick, onOut }: {
     const pull = (event: ReactPointerEvent<HTMLElement>) => {
         event.stopPropagation();
         if (event.button !== 0 || useArrangementStore.getState().isGestureOpen()) return;
-        keepShown();
+        void keepShown();
         const { arrangement } = useArrangementStore.getState();
         if (!arrangement) return;
         const roll = event.currentTarget;

@@ -6,6 +6,7 @@ import { _resetForTests, register, registerAll } from '../../../store/commandReg
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
 import { buildAppCommands, projectCommands } from '../useCommandSources';
+import { useInk } from '../../../song/ink';
 import { songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
 import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
@@ -108,6 +109,25 @@ describe('the commands that fit', () => {
         expect(told.mock.calls).toEqual([[60], [240]]);
         useArrangementStore.getState().apply({ kind: 'setTempo', tempoBpm: 170 });
         expect(commandNamed('double time', ctx)).toBeUndefined();
+    });
+
+    it('loop when it is said, and only the word for it ends the loop', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        useInk.setState({ phrases: [], looked: {} });
+        useArrangementStore.getState().setArrangement(null);
+        // With no song and nothing played there is nothing to loop: it is an ask.
+        expect(commandNamed('loop this', ctx)).toBeUndefined();
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        useArrangementStore.setState({ loopEnabled: false });
+        const on = () => useArrangementStore.getState().loopEnabled;
+        for (const words of ['loop this', 'loop']) {
+            commandNamed(words, ctx)!.run(ctx);
+            expect(on(), words).toBe(true);
+        }
+        commandNamed('stop looping', ctx)!.run(ctx);
+        expect(on()).toBe(false);
+        expect(commandNamed('loop off', ctx)).toBeUndefined();
     });
 
     it('let a chosen sound come in and go out, for a bar or half of a shorter one', () => {
