@@ -24,6 +24,12 @@ function along(points: readonly AutomationPoint[], ways: (a: AutomationPoint, b:
     });
 }
 
+/** Points in decibels as gains; `steps` when each holds until the next. */
+export function gainsOf(points: readonly AutomationPoint[], steps: boolean): AutomationPoint[] {
+    const all = steps ? points : along(points, (a, b) => between(a.value, b.value).map((value) => ({ tick: Math.round(a.tick + ((b.tick - a.tick) * (value - a.value)) / (b.value - a.value)), value })));
+    return all.map(({ tick, value }) => ({ tick, value: gainFromDb(value) }));
+}
+
 /** Points in gains as decibels, silence at the bottom of the fader. */
 export function levelsOf(points: readonly AutomationPoint[], steps: boolean): AutomationPoint[] {
     const all = steps ? points : along(points, (a, b) => between(dbFromGain(a.value), dbFromGain(b.value)).map((db) => {
