@@ -1,12 +1,15 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { useTells } from './useTells';
 
 /**
  * The part of a card that shows only once the card is opened. It unfolds in
  * place. `shown` keeps it unfolded on a resting card, while what is in it is in use.
  */
 export function NodeFold({ children, shown = false }: { children: ReactNode; shown?: boolean }) {
+    const fold = useRef<HTMLDivElement>(null);
+    useTells(fold, '.oj-node__content', 'data-folds');
     return (
-        <div className={`oj-node__fold${shown ? ' is-shown' : ''}`}>
+        <div ref={fold} className={`oj-node__fold${shown ? ' is-shown' : ''}`}>
             <div className="oj-node__folded">{children}</div>
         </div>
     );

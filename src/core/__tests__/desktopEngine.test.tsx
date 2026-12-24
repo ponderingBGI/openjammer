@@ -175,11 +175,11 @@ describe('the desktop switch and bridge', () => {
 
     it('finds the app’s invoke and listen, and asks it for a project without naming one', async () => {
         expect(tauriBridge()).toBeNull();
-        await expect(askDesktopProject()).rejects.toThrow(/desktop app only/);
+        await expect(askDesktopProject(true)).rejects.toThrow(/desktop app only/);
         const invoke = vi.fn(async () => '/music/set/set.oj');
         (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: vi.fn(async () => () => {}) } };
-        expect(await askDesktopProject()).toBe('/music/set/set.oj');
-        expect(invoke).toHaveBeenCalledWith('core_project', undefined);
+        expect(await askDesktopProject(true)).toBe('/music/set/set.oj');
+        expect(invoke).toHaveBeenCalledWith('core_project', { serve: true });
     });
 
     it('lets the cards allow a generator through the app, naming only the kind and the patch', async () => {

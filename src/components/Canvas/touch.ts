@@ -1,6 +1,7 @@
 import { useCanvasStore } from '../../store/canvasStore';
 import type { Position } from '../../engine/types';
 import { pinchThrough } from './flight';
+import { zoomBy } from './zoomBy';
 
 /** How far a finger goes before it is a pull and no tap. */
 const SLOP = 8;
@@ -83,7 +84,7 @@ export function attachTouch(canvas: HTMLElement, held: (target: Element, at: Pos
         const last = fingers.get(event.pointerId);
         if (!last) return;
         const at = { x: event.clientX, y: event.clientY };
-        const { panBy, zoomTo } = useCanvasStore.getState();
+        const { panBy } = useCanvasStore.getState();
         if (fingers.size === 2) {
             const before = spread();
             fingers.set(event.pointerId, at);
@@ -92,7 +93,7 @@ export function attachTouch(canvas: HTMLElement, held: (target: Element, at: Pos
             const factor = now.apart / before.apart;
             if (pinchThrough(factor, document.elementFromPoint(now.x, now.y))) return;
             const { left, top } = canvas.getBoundingClientRect();
-            zoomTo(useCanvasStore.getState().zoom * factor, { x: now.x - left, y: now.y - top });
+            zoomBy(factor, { x: now.x - left, y: now.y - top });
             return;
         }
         if (pull?.id !== event.pointerId) return;

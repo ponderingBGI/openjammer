@@ -12,6 +12,8 @@ import { sectionCommands, songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
 import { useSettingsPanel } from '../../Settings/settingsOpen';
 import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
+import { useCoreRuntime } from '../../../core/coreRuntime';
+import { useSetList } from '../../../core/setList';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
@@ -111,6 +113,19 @@ describe('the commands that fit', () => {
         expect(fitting('example')).toEqual([['New from Loop station', false]]);
         commandNamed('Open Late Train.', buildPaletteCtx())!.run(buildPaletteCtx());
         expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('go on in the set or back, where it has such a song', () => {
+        registerAll(projectCommands([], []));
+        expect(fitting('next song')).toEqual([]);
+        useSetList.setState({ songs: [{ id: 'a.oj', name: 'A' }, { id: 'b.oj', name: 'B' }] });
+        useCoreRuntime.setState({ engine: { state: 'starting', patch: 'b.oj', attempt: 1 } });
+        expect(fitting('next song')).toEqual([]);
+        expect(fitting('previous song')).toEqual([['Previous song', true]]);
+        useCoreRuntime.setState({ engine: { state: 'starting', patch: 'a.oj', attempt: 1 } });
+        expect(fitting('skip')).toEqual([['Next song', true]]);
+        useCoreRuntime.setState({ engine: undefined });
+        useSetList.setState({ songs: [] });
     });
 
     it('bring back a song that was thrown away', () => {
@@ -277,6 +292,34 @@ describe('the commands that fit', () => {
             expect(useArrangementStore.getState().arrangement!.timeSignature).toEqual(meter);
         }
         expect(commandNamed('0/4', ctx)).toBeUndefined();
+    });
+
+    it('say what key the song is in, and move its tunes to another', () => {
+        registerAll(songCommands());
+        const pitches = () => Object.values(useArrangementStore.getState().arrangement!.sources!).flatMap((source) => (source.kind === 'midi' && source.id === 'line' ? source.notes.map(({ pitch }) => pitch) : []));
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const were = pitches();
+        for (const [said, key] of [['a minor', 'A minor'], ['key of e flat major', 'E♭ major'], ['in bb min', 'B♭ minor'], ['f# dorian', 'F♯ dorian']] as const) {
+            expect(fitting(said)).toEqual([[`Key ${key}`, true]]);
+            commandNamed(said, buildPaletteCtx())!.run(buildPaletteCtx());
+            expect(useArrangementStore.getState().arrangement!.key).toBe(key);
+        }
+        expect(pitches()).toEqual(were);
+        commandNamed('c major', buildPaletteCtx())!.run(buildPaletteCtx());
+
+        // The shorter way: B is one below C. The same mode is meant where none is said.
+        expect(fitting('change key to b')).toEqual([['Move the song to B major', true]]);
+        commandNamed('change key to b', buildPaletteCtx())!.run(buildPaletteCtx());
+        expect(pitches()).toEqual(were.map((pitch) => pitch - 1));
+        expect(useArrangementStore.getState().arrangement!.key).toBe('B major');
+        // The key goes along with every semitone.
+        commandNamed('semitone up', buildPaletteCtx())!.run(buildPaletteCtx());
+        expect(pitches()).toEqual(were);
+        expect(useArrangementStore.getState().arrangement!.key).toBe('C major');
+        // The same notes under another name do not move, and minor is not made by moving major.
+        expect(fitting('change key to a minor')).toEqual([['Key A minor', true]]);
+        expect(fitting('change key to c minor')).toEqual([]);
+        expect(fitting('a')).not.toContainEqual([expect.stringMatching(/^Key/), true]);
     });
 
     it('go back to the start of the song, and turn the click on or off, by either word', () => {

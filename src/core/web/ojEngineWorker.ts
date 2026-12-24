@@ -15,6 +15,7 @@
  *
  * Messages, from the main thread:
  *   { type: 'decode', id, files, hash, bytes }     `files`, what reads them, only with the first
+ *   { type: 'read', id, files, bytes }             read any sound file (`readSound.ts`), `files` only with the first
  *   { type: 'render', engine, files, job }         one render per worker, `files` when it reads any; ended by terminate()
  *   WaveJob (`webWaves.ts`)                        read a song; `files` only with the first
  *   { type: 'kinds', engine, kinds }               what the kinds are, before a project opens (`engineKinds`)
@@ -22,12 +23,13 @@
  *                                                  then PageAsks (`pictureEngine.ts`)
  * and to it:
  *   { type: 'decoded', id, line, sound } | { type: 'decoded', id, why }
+ *   { type: 'read', id, read } | { type: 'read', id, why }
  *   WaveSaid (`webWaves.ts`), several for one job
  *   { type: 'kinds', answer } | { type: 'kinds', why }
  *   RenderNews (`webRenderJob.ts`), PageHears (`pictureEngine.ts`)
  */
 
-import { SoundFiles } from './soundFiles';
+import { SoundFiles, type FileRead } from './soundFiles';
 import { WebEngine, kindsAnswer, type DecodedSound, type WebKind } from './webEngine';
 import { PictureEngine, cameraPixels, decodePhoto, type PageAsks } from './pictureEngine';
 import type { WaveJob, WaveSaid } from './webWaves';
@@ -51,11 +53,15 @@ for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'WebSocketStream', '
 type Message =
     | WaveJob
     | { type: 'decode'; id: number; files?: ArrayBuffer; hash: string; bytes: Uint8Array }
+    | { type: 'read'; id: number; files?: ArrayBuffer; bytes: Uint8Array }
     | { type: 'render'; engine: ArrayBuffer; files?: ArrayBuffer; job: RenderJob }
     | { type: 'kinds'; engine: ArrayBuffer; kinds: WebKind[] }
     | { type: 'pictures'; engine: ArrayBuffer; kinds: WebKind[]; port: MessagePort };
 
 export type Decoded = { type: 'decoded'; id: number; line: string; sound: DecodedSound } | { type: 'decoded'; id: number; why: string };
+
+/** A sound file read, or why it cannot be. */
+export type ReadSaid = { type: 'read'; id: number; read: FileRead } | { type: 'read'; id: number; why: string };
 
 /** The engine's `kinds` answer, or why there is none. */
 export type KindsSaid = { type: 'kinds'; answer: string } | { type: 'kinds'; why: string };
@@ -89,6 +95,10 @@ scope.onmessage = async (event) => {
             const decoded = filesOf(data.files).decode(data.hash, data.bytes);
             if ('why' in decoded) scope.postMessage({ type: 'decoded', id: data.id, why: decoded.why } satisfies Decoded);
             else scope.postMessage({ type: 'decoded', id: data.id, ...decoded } satisfies Decoded, [decoded.sound.samples.buffer]);
+        } else if (data.type === 'read') {
+            const read = filesOf(data.files).read(data.bytes);
+            if ('why' in read) scope.postMessage({ type: 'read', id: data.id, why: read.why } satisfies ReadSaid);
+            else scope.postMessage({ type: 'read', id: data.id, read } satisfies ReadSaid, read.channels[0] ? [read.channels[0].buffer] : []);
         } else if (data.type === 'wave') {
             for (const { news, lines } of filesOf(data.files).readSong(data.hash, data.bytes)) {
                 const part = 'part' in news ? news.part : null;
@@ -104,6 +114,7 @@ scope.onmessage = async (event) => {
         // A trap is most often memory the engine could not grow: a song's sounds, decoded, past what a page holds.
         const why = error instanceof WebAssembly.RuntimeError ? `the engine stopped (${error.message}); a long song's sounds may need more memory than a page has` : error instanceof Error ? error.message : String(error);
         if (data.type === 'decode') scope.postMessage({ type: 'decoded', id: data.id, why } satisfies Decoded);
+        else if (data.type === 'read') scope.postMessage({ type: 'read', id: data.id, why } satisfies ReadSaid);
         else if (data.type === 'wave') scope.postMessage({ type: 'wave', news: { why } } satisfies WaveSaid);
         else if (data.type === 'kinds') scope.postMessage({ type: 'kinds', why } satisfies KindsSaid);
         else scope.postMessage({ type: 'failed', why, notes: [] } satisfies RenderNews);

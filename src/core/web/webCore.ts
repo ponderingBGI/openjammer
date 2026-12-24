@@ -31,6 +31,7 @@ import { songEditsSent } from '../coreSongQueue';
 import { setPageSound } from '../audition';
 import { waveOf } from '../coreSongs';
 import { setSongLook } from '../songLook';
+import { setSoundFiles } from '../readSound';
 import { insidesOf, setRenderSource } from './webRender';
 import { ShippedSounds } from './shippedSounds';
 import { soundIs, useSoundsComing } from './soundsComing';
@@ -144,6 +145,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         for (const hash of decoding) node.port.postMessage({ type: 'decoded', hash, why: 'what reads it could not be fetched yet, and is tried again', absent: true });
     });
     const decoder = soundDecoder(reader.files);
+    setSoundFiles(bundle.files);
     const context = new AudioContext({ latencyHint: 'interactive' });
     await context.audioWorklet.addModule(processorUrl);
     const node = new AudioWorkletNode(context, 'oj-web', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCountMode: 'max', channelInterpretation: 'discrete' });
@@ -443,6 +445,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             setPageSound(null);
             reader.close();
             decoder.close();
+            setSoundFiles(null);
             songs.close();
             shipped.close();
             pictures.close();
@@ -601,6 +604,7 @@ export function showProject(project: ProjectChoice, writers: Writers, examples: 
         useWebProject.setState({ recent: listed(await storage!.list()), thrown: listed(await storage!.thrown()) });
     };
     useWebProject.setState({
+        id: meta?.id ?? null,
         name: meta?.name ?? null,
         recent: listed(project.recent),
         actions: storage

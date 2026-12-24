@@ -24,7 +24,7 @@ import { useCoreValue } from '../../../core/useCoreValue';
 import { HINTS } from '../../../hints';
 import { carriesFiles } from '../../../utils/droppedFiles';
 import { useScrollCapture } from '../../../hooks/useScrollCapture';
-import { everyFrame } from '../../../motion/spring';
+import { everyLiveInCard } from '../../../motion/live';
 import { useGraphStore } from '../../../store/graphStore';
 import { TakesPad } from '../TakesPad';
 import { atOnce, useGestureBracket } from '../nodeControls';
@@ -96,7 +96,7 @@ export function LoopTape({ node }: { node: GraphNode }) {
             if (clockRef.current) clockRef.current.textContent = (first ? seconds : along * span).toFixed(1);
         };
         move();
-        const stop = rolling ? everyFrame(() => { move(); return false; }) : undefined;
+        const stop = rolling ? everyLiveInCard(() => { move(); return false; }) : undefined;
         return () => { stop?.(); off(); };
     }, [hub, node.id, state, first, wanted, kept]);
 

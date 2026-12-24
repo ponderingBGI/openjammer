@@ -1,5 +1,7 @@
 # An electric bass, played with fingers, in a room.
 node player audio.multisample sound=blob:55c343c0354d3dc5b6243b56166f225ff4a51e7027d00213be66ed7fe880fb25:bass
 node space  audio.reverb size=0.4 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio

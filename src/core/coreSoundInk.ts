@@ -6,12 +6,16 @@
  * records none: a take there is this ink, `playInk.ts`), and neither is
  * what two microphones hear of one input: it goes to the one that was chosen last.
  *
+ * With loudspeakers a microphone hears the song too. Of each phrase it can be
+ * asked whether that is all there is in it (`song/songAgain.ts`).
+ *
  * A voice comes later into the engine than the song it is sung to: by as much
  * as the song is on its way to the ear, and the voice on its way in. Both are
  * taken off.
  */
 
 import { Ear, type Take } from '../song/soundInk';
+import { Slowly, SongAgain } from '../song/songAgain';
 import { tempoSungTo, useInk } from '../song/ink';
 import { playsTrack } from '../song/beginSong';
 import { DEFAULT_PPQ as PPQ } from '../song/time';
@@ -24,6 +28,7 @@ import type { CoreSession } from './CoreSession';
 import { heardOf } from './coreSong';
 import { goesIntoLoop } from './looperTakes';
 import { splitRef, type CoreDoc } from './protocol';
+import { SongBeside } from './songBeside';
 import { firstTransport, parseTransportLine, type CoreTransportState } from './coreTransport';
 
 const INPUT_KIND = 'audio.in';
@@ -32,6 +37,8 @@ const MEASURES = new Set(['audio.tuner', 'audio.level', 'audio.envelope']);
 /** How often it listens, and how often it asks how far the engine is ahead of the ear, in ms. */
 const LISTENS = 50;
 const ASKS = 1000;
+/** How often it hears what the song played, in ms: the engine keeps two seconds of it. */
+const HEARS_SONG = 400;
 /** As far as this from where the song would have gone on to, in seconds, it is another pass of a loop, or somewhere else. */
 const LOST = 0.4;
 /** Nearer than this to an edge of the punch, in beats, it is on it. */
@@ -90,6 +97,9 @@ interface Hearing {
     /** The frame to ask for next. */
     next?: number;
     ear: Ear | null;
+    /** What it heard last, to be compared with the song, and what that says of its phrase. */
+    heard?: Slowly;
+    again?: SongAgain;
     /** Its phrase in the ink, by how many frames it came in late, whether the song rolled as it began, and whether it goes on from the one before without a gap. */
     phrase?: { id: number; take: Take; late: number; rolling: boolean; goesOn: boolean };
     /** The frame the last phrase ended at. */
@@ -126,6 +136,8 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
     /** The microphone that was chosen last. */
     let chosen: string | undefined;
     let gone = false;
+    const beside = new SongBeside(session);
+    let heardSong = -Infinity;
 
     const ticksPerBeat = () => useArrangementStore.getState().arrangement?.ppq ?? PPQ;
     /** Where a take of what is sung begins and ends inside the song, in beats. */
@@ -159,6 +171,15 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             beats = 0;
         }
         const ppq = ticksPerBeat();
+        const again = (hearing.again = new SongAgain(hearing.heard!, goesOn ? take.at + take.lead : take.at));
+        let only: Promise<boolean> | undefined;
+        take.onlySong = () => (only ??= (async () => {
+            const { ear } = hearing;
+            take.stop();
+            await beside.hear([...hearings.keys()]);
+            again.look(beside.beside(node), ear!.quiet, take.at + take.frames);
+            return again.only;
+        })());
         const place = {
             rolling: beats !== null,
             tick: beats === null ? (transportPending === 'seek' ? playOriginTick : playheadTick) : beats * ppq,
@@ -231,6 +252,7 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             hearing.next = piece.frame + piece.samples.length / piece.channels;
             if (!piece.samples.length) return;
             hearing.ear ??= new Ear(piece.rate, piece.channels, (take) => told(node, hearing, take));
+            (hearing.heard ??= new Slowly(piece.rate)).hear(piece.frame, piece.samples, piece.channels);
             hearing.ear.hear(piece.frame, piece.samples);
             record(node, hearing, piece.rate);
             follow(hearing);
@@ -254,6 +276,12 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             asked = performance.now();
             const time = await session.time();
             if (time) ahead = Math.max(0, time.made - time.heard);
+        }
+        if (performance.now() - heardSong > HEARS_SONG) {
+            heardSong = performance.now();
+            void beside.hear(mics).then(() => {
+                for (const [node, { again, ear, phrase }] of hearings) if (phrase) again?.look(beside.beside(node), ear!.quiet);
+            });
         }
         await Promise.all([...hearings].map(([node, hearing]) => listen(node, hearing)));
     };

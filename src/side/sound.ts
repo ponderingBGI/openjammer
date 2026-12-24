@@ -83,13 +83,15 @@ export class SideSound {
     /** All of it as one file, to be heard. */
     whole(): File {
         if (this.file) return this.file;
-        const width = this.takes[0]!.bits;
+        const { bits: width, format: first } = this.takes[0]!;
         const sizes = this.takes.map(({ frames, bits, channels }) => frames * channels * (bits / 8));
-        const same = this.takes.every(({ bits, format }) => bits === width && format === this.takes[0]!.format);
+        const same = this.takes.every(({ bits, format }) => bits === width && format === first);
         if (!same) throw new Error('The takes do not fit together');
+        const length = sizes.reduce((sum, size) => sum + size, 0);
         return this.file = new File([
-            wavHead(sizes.reduce((sum, size) => sum + size, 0), this.channels, this.rate, width) as Bytes,
+            wavHead(length, this.channels, this.rate, width / 8 as 2 | 3 | 4) as Bytes,
             ...this.takes.map(({ bytes, body }, n) => bytes.subarray(body, body + sizes[n]!) as Bytes),
+            new Uint8Array(length & 1),
         ], 'side.wav', { type: 'audio/wav' });
     }
 
@@ -157,8 +159,9 @@ export class SideSound {
         let loud = false;
         await pieces((samples) => { loud ||= samples.some((sample) => sample > 0x7f_ffff / 0x80_0000 || sample < -1); });
         const width = loud ? 4 : 3;
-        const bytes = new Uint8Array(44 + count * channels * width);
-        bytes.set(wavHead(bytes.length - 44, channels, rate, loud ? 32 : 24));
+        const length = count * channels * width;
+        const bytes = new Uint8Array(44 + length + (length & 1));
+        bytes.set(wavHead(length, channels, rate, width));
         const view = new DataView(bytes.buffer);
         await pieces((samples, frame) => {
             for (let n = 0, at = 44 + frame * channels * width; n < samples.length; n++, at += width) {

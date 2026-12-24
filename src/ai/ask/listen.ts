@@ -40,13 +40,13 @@ function coreLogs(mentioning?: string) {
     return entries.slice(-PROBLEM_LOGS).reverse().map((e) => ({ ts: e.ts, level: e.level, message: e.message }));
 }
 
-/** Whether the letters of the computer play a keyboard: until its number is pressed they are the shortcuts of the app, and only the person can press it. */
+/** Whether the letters of the computer play a keyboard: until it is switched on they are the shortcuts of the app. */
 function lettersPlay(id?: string): string | undefined {
     const { modes } = useCoreKeys.getState();
     const on = modeNode();
     const [first] = id === undefined ? modes : [...modes].filter(([node]) => node === id);
     if (on !== null && (id === undefined || on === id)) return `The letters of the computer play ${on}.`;
-    return first && `The letters of the computer are shortcuts now and play nothing: to play ${first[0]} the person presses ${first[1]}, its number.`;
+    return first && `The letters of the computer are shortcuts now and play nothing: \`keys on ${first[0]}\` lets them play ${first[0]}, and so does ${first[1]}, its number, when the person presses it.`;
 }
 
 export async function lookAtSound(binding: CoreGraphBinding): Promise<Found> {

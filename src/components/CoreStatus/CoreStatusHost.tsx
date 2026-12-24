@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Banner, Button, Hint, Input } from '@openjammer/oj-ui';
+import { changeAudio, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { describeLosses } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -37,6 +38,7 @@ export function CoreStatusHost() {
     const status = useCoreRuntime((state) => state.status);
     const detail = useCoreRuntime((state) => state.detail);
     const engine = useCoreRuntime((state) => state.engine);
+    const leaving = useCoreRuntime((state) => state.leaving);
     const [door, setDoor] = useState('');
     const [wrongDoor, setWrongDoor] = useState(false);
 
@@ -85,12 +87,44 @@ export function CoreStatusHost() {
         // eslint-disable-next-line react-hooks/exhaustive-deps -- said once a change, not on every reading of its time
     }, [known, count, away]);
 
+    // The sound was moved elsewhere because this card was gone. Nothing goes back by itself, in the middle of a song.
+    const back = useCoreLive((state) => state.audio?.back);
+    useEffect(() => {
+        if (!back) return undefined;
+        let over = false;
+        const offer = (title: string, description: string) => toast(title, {
+            id: 'core-card-back',
+            description,
+            duration: Infinity,
+            action: {
+                label: `Play on ${back}`,
+                onClick: (event) => {
+                    // It stays until the card plays, or says why it does not.
+                    event.preventDefault();
+                    void goBack();
+                },
+            },
+        });
+        const goBack = async () => {
+            const moved = await changeAudio(useCoreRuntime.getState().binding?.session ?? null, 'device', back);
+            // Said with the press again: during a take it may have to wait.
+            if (!moved && !over) offer(`${back} can't play yet`, useCoreAudioSettings.getState().refused ?? 'The engine did not answer.');
+        };
+        offer(`${back} is back`, 'Going back to it pauses the sound for a moment.');
+        return () => {
+            over = true;
+            toast.dismiss('core-card-back');
+        };
+    }, [back]);
+
     const start = (safe: boolean) => {
         restartDesktopEngine(undefined, safe).catch((error: unknown) => {
             toast.error('The engine could not be started', { description: error instanceof Error ? error.message : String(error) });
         });
     };
 
+    // This page's engine is gone because another song plays, on a page that is on its way.
+    if (leaving) return null;
     // In the desktop app the app runs the engine: its state comes first, and the
     // app brings each new door itself, so nobody is asked to paste one.
     // While the engine runs but this page has lost it, the connection's

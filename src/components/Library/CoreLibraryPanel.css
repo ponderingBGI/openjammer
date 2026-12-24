@@ -123,6 +123,8 @@
 .sound-row__title, .sound-row__by { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sound-row__not { flex: none; color: var(--warning-ink); }
 .sound-row__keep.oj-btn { flex: none; width: 28px; height: 28px; min-height: 0; padding: 0; color: var(--text-secondary); }
+.sound-row__into.oj-btn { flex: none; width: 28px; height: 28px; min-height: 0; padding: 0; border-radius: var(--radius-sm); background: var(--text-primary); color: var(--bg-primary); animation: sound-row-into var(--motion-spring); }
+@keyframes sound-row-into { from { opacity: 0; transform: scale(0.6); } }
 .sound-shelf__more { display: flex; justify-content: center; width: calc(100% - 2 * var(--space-sm)); margin: 0 var(--space-sm) var(--space-sm); padding-block: var(--space-xs); }
 .sound-shelf__licence {
     display: flex;

@@ -5,7 +5,9 @@ node tail   ctl.multiply b=0.18
 node echo   audio.delay time=0.32 feedback=0.32 mix=0.14
 node space  audio.reverb size=0.6 damping=0.5
 node loud   audio.gain glide=0.02
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire late.value   -> player.attack
 wire tail.value   -> player.release
 wire player.audio -> echo.audio

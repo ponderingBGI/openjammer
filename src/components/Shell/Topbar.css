@@ -90,14 +90,6 @@
     white-space: nowrap;
 }
 
-/*
- * NOTE — do not re-add a `.oj-topbar .collab-control` override here. P9 restyled
- * the control to `position: relative` so its popover anchors to the TRIGGER;
- * forcing `position: static` from the topbar sends the popover's `absolute`
- * anchor up to `.oj-topbar` (full window width) and pins it flush to the window
- * edge with no gap under the button. The control owns its own placement now.
- */
-
 @media (max-width: 900px) {
     .oj-topbar__project {
         display: none;

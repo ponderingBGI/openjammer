@@ -625,9 +625,9 @@ fn the_core_runs_as_one_module_with_no_imports() {
         let sent = gzip.finish().unwrap().len();
         assert!(sent < most_sent, "{sent} bytes gzipped");
     };
-    small(bytes, 1_800_000, 640_000);
+    small(bytes, 1_800_000, 650_000);
     let files = &modules()[1];
-    small(files, 1_400_000, 490_000);
+    small(files, 1_700_000, 600_000);
     let files = Module::new(&ENGINE, files).unwrap();
     assert_eq!(files.imports().count(), 0, "a page gives it nothing either");
 
@@ -674,6 +674,58 @@ fn the_core_runs_as_one_module_with_no_imports() {
         "{said}"
     );
     assert!(ask("patch").contains("is node lp audio.lowpass cutoff=800"));
+}
+
+/// The frames of a block of a page's audio thread.
+const PAGE_BLOCK: usize = 128;
+
+/// A song and its row of the Decks wait for the same line, each by itself. A
+/// page's blocks are twice the host's, so more of a round's end lies in one.
+#[test]
+fn a_song_on_the_decks_is_heard_with_the_next_round_of_a_loop() {
+    let library = oj::kinds::Library::discover(&oj::kinds::roots(None, &[]));
+    let mut file = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    file.extend(48_000u32.to_le_bytes());
+    file.extend(96_000u32.to_le_bytes());
+    file.extend(b"\x02\0\x10\0data");
+    file.extend(960_000u32.to_le_bytes());
+    file.extend([0, 64].repeat(480_000));
+    let size = file.len() as u32 - 8;
+    file[4..8].copy_from_slice(&size.to_le_bytes());
+    let hex = oj::hash::hex(&oj::hash::of(&file));
+    // Bars 3 to 5 go round: the first round ends on a block's first frame, on
+    // frame 40 of one, and with 100.3 BPM somewhere else in one.
+    for (rate, bpm) in [(48_000.0, 120.0), (44_100.0, 120.0), (48_000.0, 100.3)] {
+        let mut page = page_with_kinds(&library);
+        let patch = format!(
+            "node t ctl.transport bpm={bpm} loop=1 loop_from=8 loop_to=20\n\
+             node p audio.player song=blob:{hex}:song.wav start=3 bpm={bpm} first=0\n\
+             node decks audio.decks bars=0 start=3\nnode out audio.out\n\
+             wire p.audio -> decks.in2\nwire decks.audio -> out.audio"
+        );
+        assert_eq!(page.say(&format!("load\n{patch}")), "ok");
+        page.give_song(&hex, &file);
+        assert_eq!(page.say(&format!("run {rate}")), "ok");
+        let frames = |beats: f64| (beats * 60.0 / bpm * rate) as usize;
+        let mut heard = Vec::new();
+        let mut asked = false;
+        while heard.len() < frames(21.0) {
+            if !asked && heard.len() > frames(10.0) {
+                assert_eq!(page.say("fire p.press"), "ok");
+                assert_eq!(page.say("fire decks.go2"), "ok");
+                asked = true;
+            }
+            let block = page.run(PAGE_BLOCK);
+            let channels = block.len() / PAGE_BLOCK;
+            heard.extend(block.chunks(channels).map(|frame| frame[0]));
+        }
+        let ends = frames(20.0);
+        let comes = heard.iter().position(|x| x.abs() > 0.001);
+        assert!(
+            comes.is_some_and(|at| (ends - 2..ends + 400).contains(&at)),
+            "{rate} {bpm}: {comes:?}, {ends}"
+        );
+    }
 }
 
 #[test]

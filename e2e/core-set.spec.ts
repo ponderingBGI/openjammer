@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
@@ -73,26 +73,29 @@ async function open(page: Page, dir: string, more: (song: string) => string = ()
 
 const name = (page: Page) => page.getByTestId('set-name');
 const next = (page: Page) => page.getByTestId('set-next');
+/** One step back to the songs, where these are put in the set in this order, and into the song again. */
+async function setOf(page: Page, songs: string[], there: () => Promise<void> = async () => {}): Promise<void> {
+    await name(page).click();
+    for (const song of songs) await page.getByRole('button', { name: `Put ${song} in the set` }).click();
+    await there();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.songs')).toHaveCount(0);
+}
 
 // A short name: a socket's path has room for a hundred letters.
 test('a set', async ({ page }, testInfo) => {
     await open(page, testInfo.outputPath('s'));
-    await name(page).click();
     await expect(next(page)).toHaveCount(0);
-    for (const song of ['Dusk', 'Noon']) await page.getByTestId('set-add').filter({ hasText: song }).click();
-    const songs = page.getByTestId('set-song');
-    await expect(songs).toHaveText(['Dawn', 'Dusk', 'Noon']);
-    // Dragged into order: the last one goes before the one in the middle.
-    const [from, to] = [await songs.nth(2).boundingBox(), await songs.nth(1).boundingBox()];
-    await page.mouse.move(from!.x + 40, from!.y + from!.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(to!.x + 40, to!.y + to!.height / 2, { steps: 6 });
-    await page.mouse.up();
-    await expect(songs).toHaveText(['Dawn', 'Noon', 'Dusk']);
+    await setOf(page, ['Dusk', 'Noon'], async () => {
+        const songs = () => page.locator('.songs__all .song-sheet').evaluateAll((sheets) => sheets.map((sheet) => sheet.getAttribute('aria-label')));
+        await expect.poll(songs).toEqual(['Dawn', 'Dusk', 'Noon']);
+        await page.locator('.song-sheet[aria-label="Noon"]').press('Alt+ArrowLeft');
+        await expect.poll(songs).toEqual(['Dawn', 'Noon', 'Dusk']);
+        await expect(page.locator('.set-cable')).toHaveCount(2);
+        await page.screenshot({ path: testInfo.outputPath('set-open.png') });
+    });
     await expect(next(page)).toHaveText('Noon');
     await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
-    await page.screenshot({ path: testInfo.outputPath('set-open.png') });
-    await page.keyboard.press('Escape');
 
     // Nothing plays: a pedal's key goes on at once.
     await page.keyboard.press('PageDown');
@@ -123,9 +126,7 @@ test('a set', async ({ page }, testInfo) => {
 // Pressed again as a song comes, which is as its page takes the place of the one before.
 test('a skip', async ({ page }, testInfo) => {
     await open(page, testInfo.outputPath('q'));
-    await name(page).click();
-    for (const song of ['Noon', 'Dusk']) await page.getByTestId('set-add').filter({ hasText: song }).click();
-    await page.keyboard.press('Escape');
+    await setOf(page, ['Noon', 'Dusk']);
     await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
     // As the name changes, the page of the song before is still there.
     await page.evaluate(() => new MutationObserver((_, seen) => {
@@ -140,15 +141,21 @@ test('a skip', async ({ page }, testInfo) => {
     expect(await page.evaluate(() => (window as unknown as { __held?: boolean }).__held)).toBe(true);
     await expect(page.locator('[data-canvas-node-root="click"]')).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.getAnimations().some(({ effect }) => (effect as KeyframeEffect).pseudoElement?.startsWith('::view-transition'))), { timeout: 2000 }).toBe(false);
+
+    // Where the desktop app says that its window can hold none, none is asked for.
+    await page.addInitScript(() => Object.assign(window, { __ojHoldsNoPicture: true }));
+    await page.reload();
+    await expect(name(page)).toHaveText('Dusk', { timeout: 20_000 });
+    await page.keyboard.press('PageUp');
+    await expect(name(page)).toHaveText('Noon', { timeout: 20_000 });
+    expect(await page.evaluate(() => (window as unknown as { __held?: boolean }).__held)).toBe(false);
 });
 
 // Noon has no words: the canvas is seen there, and the words again in the song after it.
 test('words', async ({ page }, testInfo) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await open(page, testInfo.outputPath('w'), (song) => (song === 'Noon' ? '' : `node words text.lyrics lyrics="${song} is here\\nand it stays a while"\n`));
-    await name(page).click();
-    for (const song of ['Noon', 'Dusk']) await page.getByTestId('set-add').filter({ hasText: song }).click();
-    await page.keyboard.press('Escape');
+    await setOf(page, ['Noon', 'Dusk']);
     await page.locator('[data-canvas-node-root="words"]').hover();
     await page.keyboard.press('e');
     await expect(page.locator('.words__line[data-lit]')).toHaveText('Dawn is here');
@@ -174,6 +181,57 @@ test('words', async ({ page }, testInfo) => {
     await expect(page.locator('.words')).toHaveCount(0);
 });
 
+// The camera's way to a song is the engine's: it goes there as the song comes, and back when it does not.
+test('a table', async ({ page }, testInfo) => {
+    const patches = await open(page, testInfo.outputPath('t'));
+    const sheet = (song: string) => page.locator('.songs__all .song-sheet').and(page.getByRole('button', { name: song, exact: true }));
+    const lie = () => page.locator('.songs__all .song-sheet').evaluateAll((sheets) => sheets.map((one) => one.getAttribute('aria-label')).join(' '));
+    /** How near the camera is: 1 before the table, much more inside a sheet. */
+    const near = () => page.locator('.songs__world').evaluate((world) => new DOMMatrix(getComputedStyle(world).transform).a);
+    await setOf(page, ['Noon']);
+    await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
+    await page.keyboard.press('q');
+    await expect(sheet('Dusk')).toBeVisible();
+    await expect.poll(near).toBe(1);
+
+    // Its folder is gone: that is said, and the table is there again.
+    unlinkSync(patches[2]!);
+    await sheet('Dusk').click();
+    await expect(page.getByText('The project could not be opened')).toBeVisible({ timeout: 10_000 });
+    await expect.poll(near).toBe(1);
+    await expect(page.locator('.song-sheet.is-held')).toHaveCount(0);
+
+    // While the song plays the one of the set waits for its line, before the table; a second press calls it off.
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(300);
+    await sheet('Noon').click();
+    await expect(sheet('Noon')).toHaveClass(/is-held/);
+    await expect.poll(() => page.evaluate(() => document.querySelector('[data-testid="set-next"]')?.className ?? '')).toMatch(/is-waits/);
+    expect(await near()).toBe(1);
+    await page.waitForTimeout(600);
+    await sheet('Noon').click();
+    await expect(page.locator('.song-sheet.is-held')).toHaveCount(0);
+    await page.waitForTimeout(4_500);
+    expect([await near(), await lie()]).toEqual([1, 'Dawn Noon Dusk']);
+
+    // Then it comes: the way into it is one zoom, and the sheets lie still under it.
+    await page.exposeFunction('__saw', (was: { near: number; lie: string }) => { saw.push(was); });
+    const saw: { near: number; lie: string }[] = [];
+    await page.evaluate(() => {
+        const look = () => {
+            const world = document.querySelector('.songs__world');
+            if (world) void (window as unknown as { __saw(was: unknown): Promise<void> }).__saw({ near: new DOMMatrix(getComputedStyle(world).transform).a, lie: [...document.querySelectorAll('.songs__all .song-sheet')].map((one) => one.getAttribute('aria-label')).join(' ') });
+            requestAnimationFrame(look);
+        };
+        look();
+    });
+    await sheet('Noon').click();
+    await expect(name(page)).toHaveText('Noon', { timeout: 15_000 });
+    await expect(page.locator('.songs')).toHaveCount(0);
+    expect(new Set(saw.map((was) => was.lie))).toEqual(new Set(['Dawn Noon Dusk']));
+    expect(Math.max(...saw.map((was) => was.near))).toBeGreaterThan(2);
+});
+
 test('a pad', async ({ page }, testInfo) => {
     await open(page, testInfo.outputPath('p'));
     // What the engine would say of a controller: there is none here.
@@ -183,9 +241,7 @@ test('a pad', async ({ page }, testInfo) => {
     };
     // Hit and let go of in one go: the hit may bring the next song.
     const pad = () => says('heard "Minilab3 MIDI" 99 28 5a', 'heard "Minilab3 MIDI" 89 28 00');
-    await name(page).click();
-    for (const song of ['Noon', 'Dusk']) await page.getByTestId('set-add').filter({ hasText: song }).click();
-    await page.keyboard.press('Escape');
+    await setOf(page, ['Noon', 'Dusk']);
     await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
     await says('midi opened 1 "Minilab3 MIDI"');
     await expect(page.getByRole('group', { name: 'Arturia MiniLab 3' })).toBeVisible({ timeout: 10_000 });
@@ -219,8 +275,11 @@ test('a pad', async ({ page }, testInfo) => {
         const hint = page.getByRole('tooltip', { includeHidden: true });
         await (has ? expect(hint).toContainText('Pad 5') : expect(hint).not.toContainText('Pad 5'));
     };
-    await says('midi opened 1 "Minilab3 MIDI"');
-    await expect(page.getByRole('group', { name: 'Arturia MiniLab 3' })).toBeVisible({ timeout: 10_000 });
+    // Said again until it is heard: the engine, which has no controller, may say so after it.
+    await expect(async () => {
+        await says('midi opened 1 "Minilab3 MIDI"');
+        await expect(page.getByRole('group', { name: 'Arturia MiniLab 3', exact: true })).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 15_000 });
     await named(true);
     await page.mouse.down();
     await pad();

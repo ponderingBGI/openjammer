@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { useCoreKeys } from '../../../core/coreKeys';
+import { useCanvasStore } from '../../../store/canvasStore';
 import { shownOn } from '../shown';
 
 const AT = { x: 100, y: 60 };
@@ -22,6 +23,7 @@ const slider = (says: string, box = '80 40 40 40') => {
 
 afterEach(() => {
     document.body.innerHTML = '';
+    useCanvasStore.getState().resetView();
     useCoreKeys.setState({ modes: new Map() });
 });
 
@@ -44,6 +46,17 @@ describe('what the hand shows', () => {
         stand('<div class="node-canvas"><button id="it">Undo</button></div>');
         expect(shows('#it')).toEqual([]);
         expect(shownOn(document.body, AT)).toBeNull();
+    });
+
+    it('pulls what a key does onto the nearest that does nothing, and leaves Escape alone', () => {
+        stand(`<div class="keyboard-picture">
+            <button id="it" class="keyboard-picture__key does" data-key="l" data-box="90 50 20 20"></button>
+            <button class="keyboard-picture__key does" data-key="k" data-box="140 50 20 20"></button>
+            <button class="keyboard-picture__key" data-key=";" data-box="190 50 20 20"></button>
+            <button id="esc" class="keyboard-picture__key does" data-key="Escape" data-box="0 0 20 20"></button>
+        </div>`);
+        expect(shows('#it')).toMatchObject([{ says: 'shownKey', at: { x: 100, y: 60 }, to: { x: 200, y: 60 } }]);
+        expect(shows('#esc')).toEqual([]);
     });
 
     it('shows a card going into the room it fills, then moved by its head', () => {
@@ -78,13 +91,19 @@ describe('what the hand shows', () => {
         stand('<svg><g data-cable="out.audio" id="it"><path class="oj-cable__hit"></path><path class="oj-cable oj-cable--audio"></path></g></svg><div data-canvas-node-root="out"></div>');
         const line = document.querySelector('.oj-cable__hit')!;
         // On the screen it is twice as large as in the canvas.
-        const point = (x: number) => ({ matrixTransform: () => ({ x: x * 2, y: 40 }) });
-        Object.assign(line, { getScreenCTM: () => ({}), getTotalLength: () => 100, getPointAtLength: (along: number) => point(along) });
+        useCanvasStore.setState({ zoom: 2, pan: { x: 0, y: 0 } });
+        Object.assign(line, { getTotalLength: () => 100, getPointAtLength: (along: number) => ({ x: along, y: 20 }) });
         document.elementFromPoint = (x) => document.querySelector(x > 100 ? '[data-canvas-node-root]' : 'svg');
         const [out] = shows('#it');
         expect(out).toMatchObject({ says: 'shownOut', at: AT, to: { x: 76, y: 132 }, loose: { cable: 'audio' } });
         const ends = [out!.loose!.plugged, out!.loose!.taken, out!.loose!.pulled].map((way) => [/^M 0 40 C /.test(way), way.split(', ').at(-1)]);
         expect(ends).toEqual([[true, '200 40'], [true, '100 60'], [true, '76 132']]);
+    });
+
+    it('pulls the metronome back, one bar', () => {
+        stand('<button class="oj-transport__click" id="it" data-box="86 46 28 28"></button><button id="other"></button>');
+        expect(shows('#it')).toEqual([{ says: 'shownCount', at: AT, to: { x: 76, y: 60 } }]);
+        expect(shows('#other')).toEqual([]);
     });
 
     it('shows on empty paper that two presses bring something', () => {

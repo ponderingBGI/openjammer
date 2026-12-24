@@ -44,6 +44,8 @@ export class Take {
     over = false;
     /** End it here. */
     stop: () => void = () => {};
+    /** End it here, and say whether it is only the song again, out of the loudspeakers. */
+    onlySong?: () => Promise<boolean>;
     private pieces: Float32Array[] = [];
     private readonly peaks: number[] = [];
 
@@ -156,6 +158,11 @@ export class Ear {
         this.hop = Math.round(rate * HOP);
         this.last = Array.from({ length: channels }, () => 0);
         this.above = Array.from({ length: channels }, () => 0);
+    }
+
+    /** The power of the quiet room, in that of a sample. */
+    get quiet(): number {
+        return 10 ** ((this.room ?? FAINT) / 10);
     }
 
     /** What came in from the frame `at` on, its sides beside each other. */

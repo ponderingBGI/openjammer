@@ -23,13 +23,15 @@ Each control has its input's socket beside it. An input with no control, such as
 
 So good ports make a good card. Give each input a range, a unit and a default that sounds right, and name it in one plain word. The card shows the name as words (`src/core/portWords.ts`: `loop_start` is "Loop start") and the value in the unit it reads best in ("5 ms", "+7 st").
 
-An effect has a button beside its name that takes it out of the sound and puts it back (`EffectSwitch.tsx`), and `0` does it for all the chosen ones. It is there for every kind the engine calls `switched`, so an effect needs nothing for it ([Taking an effect out](../core/docs/kinds.md#taking-an-effect-out)).
+An effect has a button beside its name that takes it out of the sound and puts it back (`EffectSwitch.tsx`), and `0` does it for all the chosen ones. What makes a sound of its own has the same button with a speaker on it, a mute. It is there for every kind the engine calls `switched`, so an effect needs nothing for it ([Taking an effect out](../core/docs/kinds.md#taking-an-effect-out)).
 
 Under the controls an open card reads out the number, text and colour outputs. An output called `said` is a sentence there, only while the kind's first output holds nothing: say in it what is missing. How far a job is (`busy`, `progress`) is no row, and a socket only while a cable is in hand.
 
 ## When the general card is not enough
 
 What the interface knows of a kind beyond its ports is in one file, `src/core/cards/<kind>.ts`, and a panel of its own is the default export of `src/components/Nodes/faces/<kind>.tsx`. Both are found by their names, so a new kind adds its files and touches no list that others are working on. `src/core/cards/card.ts` says all that a card can hold; `text.lyrics` and `audio.tuner` are examples.
+
+A sound that people know by a name of its own, and that is only a setting of a kind, is no kind: it goes under `ready` on the card of that kind. "Telephone" is an `audio.filter`, "Hall" an `audio.reverb`. It is found by its name, and the card is called so.
 
 `liveFaces.ts`, `kindWords.ts`, `shownInputs.ts` and `shownOutputs.ts` gather the cards, and hold what all the recorded instruments share: they name no single kind. Ports that come in rows (steps, drawbars, a looper's layers) have their names in `src/core/kindPorts.ts`.
 
@@ -59,6 +61,9 @@ Then run `bun run kinds`: it writes the kind's ports, as the engine says them, i
 5. **Errors stay on the node**, in a tinted pill. No dialog, no stolen focus.
 6. **Quiet at rest.** A node that passes sound through does not change it until it is turned.
 7. **Everything works from the keyboard.**
+- **No `:has()` over a whole card.** The browser then works out the look of the whole canvas again whenever anything on
+  it comes or goes: a tenth of a second with 150 cards. What lies in a card tells it so with `useTells`, and a rule asks
+  for that attribute (`data-off`, `data-folds`).
 
 ## Drawing
 

@@ -178,8 +178,9 @@ There are no menus. One step further out than the top of a song lie all the song
 - **Going in is one zoom into a sheet**, with a press, `E` or `Enter`, or a pinch into it; back into the open one
   with `Escape`. A page opens another song with a reload: the picture that filled the window stays until the
   song's own canvas is drawn (`nextPage.ts`). One that does not open says why, and you are back among them.
+  In the app a song of the set comes on its line: the table stays until then, and another press calls it off.
 - **At the foot lies what a new one begins from**: an empty one and the starter sets, and on the desktop a folder
-  of your own. None of it asks anything first.
+  of your own. None of it asks anything first, and what plays is not cut: it rings out.
 - **The open song's name is changed where it stands**, and beside it are its export and a copy.
 - **A song is thrown off the table**: pull its sheet and let go in a flick, or over the edge of the window; `Delete`
   and the bin beside its name do the same. Let go with a still hand it lies back. Nothing asks first: its place
@@ -187,6 +188,15 @@ There are no menus. One step further out than the top of a song lie all the song
   "Bring back" and its name in the field do. In the page a thrown song is kept for 30 days
   ([browser-core.md](browser-core.md)). On the desktop only its sheet goes (`src/core/putAway.ts`): the folder is
   yours and stays, and opening it puts the song on the table again.
+  Songs on a drive that is not plugged in are not on the table, and are there again with it.
+- **The set lies on this table** (`setCables.ts`, `glide.ts`): the songs played one after another come first, in
+  their order, with a cable from each to the next. Carry a sheet beside another one and they are a set; carry it
+  beside one of the set and it comes in there, or changes its place. The place is free, and the others have made
+  room, before the hand lets go. Shake a sheet and it is out. `Alt` and an arrow do the same, and so does the
+  button left of the name. While a song that was pressed waits for its line, the edge of its sheet fills up, and the
+  cable to it when it is the next. The top bar names the song that plays, whose name leads
+  back here, and the next one (`src/components/Shell/SetList.tsx`,
+  [live.md](../core/docs/live.md)).
 - **A new song that was only looked at is gone once you leave it** (the page): it was never changed, named, played
   in or put in the set.
 - What the menus held besides is a word in the field: "Save a copy", "Empty the canvas", "Bring in an old project",
@@ -268,6 +278,10 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
+- "A minor" says what key the song is in. "Change key to d minor" moves its tunes there, the shorter way, never its drums; a
+  song in major is not moved to a minor key, for that is another tune. The key goes along with "octave up" and "semitone up".
+- "Mute everything" mutes the speakers, "unmute everything" lets them and every track be heard, and "master volume" brings the
+  speaker close. "Clear everything" begins a new project: the one before is kept.
 - In a set, a track and a part of the song answer too: "only drums" (and no other), "drums off", "drums on", "unmute
   everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
   name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).
@@ -409,10 +423,15 @@ off the shelf; what was said of its sounds is there again when it comes back.
   kept. A file over 256 MiB, the most a project keeps of one, has none.
 - **A sound of the project is kept in a folder** by letting it go on that folder: with the name it has on the
   shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
+- **A card that takes a sound opens this shelf** ("Library…" on a sampler, or a press on its empty pad while nothing was
+  heard that it could take) and has no list of its own. Its slot shows
+  that it waits (`waits` in `core/coreLibraryPanel.ts`), and the chosen row has an arrow into it; `Enter` and a double
+  click do the same. The canvas moves so that the card is in sight beside the shelf. A shelf that was opened for the card
+  closes again.
 
 ## Beside the canvas
 
-The library and the settings stand beside the canvas (`src/components/Beside/`), one at a time, under the top bar and
+The library, the settings and Share stand beside the canvas (`src/components/Beside/`), one at a time, under the top bar and
 above the dock. Nothing behind them is dimmed or blocked: the music goes on, and what is changed is seen and heard at
 once. New cards and messages keep clear of them. `Escape` closes them, and the keys go back to where they were.
 
@@ -423,6 +442,10 @@ version. `settingsOpen.ts` opens them, at a part when one is asked for by its na
 - **The shortcuts are the computer's keyboard, drawn** (`KeyboardPicture.tsx`). Keys that do something stand up from it.
   Hold `Ctrl`, `Alt` or `Shift`, on it or for real, and others do. Point at one and the field under it says what it does;
   press it and its shortcuts stand below, each with a keycap that takes other keys. The field finds the rest by name.
+- **A shortcut is pulled from key to key.** What the key does comes off it, with its name, and goes onto the key where it
+  is let go, with `Ctrl`, `Alt` or `Shift` held there if one likes. Whatever was there gets the key that became free
+  (`setBinding`), and flies over to it (`keyFlight.ts`). Nothing asks first: `Ctrl+Z` in there takes it back, a reset of
+  all of them too. `Escape` always leads out, so it stays where it is, and so do the letters that lay down notes.
 - **A warning is said while it matters**: that another output pauses the sound shows on screen while the song plays, and
   in the hint of the row always.
 
@@ -527,12 +550,32 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 (`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
 same name. Never another number, because that is somebody's dial.
 
+**An effect is shaken out of its cable, and laid on another.** Carry one and turn round three times
+with real strokes (`Canvas/shake.ts`): it comes loose, and the cable closes behind it, so what is held
+sounds on. What turns its dials stays with it. Carried over a cable, that parts and is seen to run
+through the card; let go, it is in there. The one that fits is the nearest under the card's middle: sound
+for an effect on sound, notes for a chord or an arpeggio. Only an effect with neither end in a cable goes
+into one, and one that was shaken out goes nowhere until it was carried a bit away. Where the two cards
+stand too close they make room (`roomOnCable`). The move and all of the cables are one `Ctrl+Z`
+(`Canvas/intoCable.ts`, `core/takeOut.ts`).
+
 **One keyboard plays the whole song.** Its cable goes to the instrument in hand: the one just added,
 or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). A lane that has no
 track yet stands for its card. So each part is
 played alone and kept in its own lane, and what was played before stays with its instrument. Undo
-passes over that move, and where it takes the instrument in hand away, the keyboard goes on to the last one that stays. A layer, a split, a cable pulled out or a second keyboard is somebody's own
+passes over that move, and where it takes the instrument in hand away, the keyboard goes on to the last one that stays.
+The knobs and faders the app gave a controller go along with its keys, to the loudness and the dials
+of the instrument in hand, and what they leave stays as the hand had it. A knob somebody gave to a
+dial by hand stays on that dial, whatever the keys play. A layer, a split, a cable pulled out or a second keyboard is somebody's own
 patch, and stays; so does the keyboard while a take is recorded.
+
+**One keyboard plays two sounds, by name** (`src/core/sharedKeys.ts`, `src/components/Ask/keysCommands.ts`). "Layer strings" puts
+strings under what the keys play, "split keyboard" a bass under the left hand, "piano left hand" or "split bass and
+piano" what is named, "split at c3" where it is said, and "unsplit" makes it one sound again. "Piano octave up" moves
+one of them. It is no mode: the cables and the two Key range cards are those a hand would lay, to be turned and pulled
+apart. What sounds at once is chosen from the cards that are there, and comes along where it is not. An instrument that
+something else plays, a sequencer or an arpeggiator, is left alone. Each hand has a lane of its own, whose track stands
+behind its card and holds only what that hand played ([timeline.md](timeline.md)).
 
 **The letters stand on what they strike.** Drums and pads need no piano. While the keys of the
 computer play only such a card, a column of letters is one drum, the kick first, and each drum wears
@@ -548,8 +591,11 @@ stay. One `Ctrl+Z` brings all of it back.
 an instrument takes the keyboard and goes to the speaker beside what is there, or into the looper that
 loops an instrument already, so that what is played next is laid over the loop. A sequencer plays
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
-and the instrument, and a recorder listens beside the speaker
-(`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
+and the instrument, and a recorder hears all that the speaker does, with no cable, also what comes
+later ("record my set" adds one and begins; behind a chosen card it hears that card)
+(`src/core/playsAtOnce.ts`). The first sound on a canvas somebody emptied brings a speaker, a keyboard
+plays the instrument nothing plays yet, and the first speaker hears what is there: they join in whatever
+order they come. The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
 because it would howl. A looper added behind such a microphone does go to the speaker, but only with
 what it recorded (`dry=0`): the voice as it is sung stays out. An input
@@ -569,13 +615,20 @@ that has nothing before it hangs. One that has to go back, to a card further lef
 leaves to the right and comes in from the left all the same, in a loop with round corners.
 
 **A new card stands in line.** It takes the free place nearest to what it is wired to, and rather goes
-a little further to stand in a row or a column that is there (`freePlace`). Where one more row would
+a little further to stand in a row or a column that is there (`freePlace`). It rather goes a little out of sight,
+where the canvas steps back to show it, than far from its own or to where the sound would go back to the left. Where one more row would
 push the canvas further away than one more column does, it begins a column, and what it feeds moves on
 to the right (`nextColumn`). So eight instruments are not one long column that is seen from far away.
 
 **From far away a card says its name louder.** As on a map, the names grow while the cards get smaller,
-in three steps (`farness.ts`), and the cables get wider with them. No card changes its size, so nothing
+in steps (`farness.ts`), and the cables get wider with them. No card changes its size, so nothing
 moves. What could not be read any more, the names of the dials, goes.
+
+**From further away it is a tile** (`FarCards.tsx`, below a zoom of 0.22): the picture of what it is, in the
+colour of its lane, and its name wherever that lies on nothing else, those with a lane first
+(`farNames.ts`). The one pointed at always says its name, and its picture moves. Any part of it is its
+handle, and pressed the canvas flies to it. The card itself is still there, only not seen, so a cable
+finds it. A device drawn by hand, a picture and a video are seen as they are.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
@@ -598,7 +651,7 @@ way up. It shows only what is **true**:
 | Record | a track is armed, or a take runs | What is played is heard with Play, without it ([timeline.md](timeline.md)). |
 | `bar.beat` | always, but in a patch that only sounds by itself | Click to type a position. Muted while a transport command is unconfirmed. |
 | Loop | the song has a loop | |
-| Click | there is a song | Hold or right-click for the count-in. |
+| Metronome | there is a song | Its rod swings with the beat that is heard, in a count-in too. Pulled back, it counts one or two bars in: the further it leans, the more. |
 | Tempo | with `bar.beat` | Drag `Δx/3` per BPM, `Shift` fine, `Alt` coarse, clamped 20–300, ONE `setTempo` on release. |
 
 **One gesture.** The pill's play button and `Space` make the same call (`toggleTransport`), so they
@@ -607,14 +660,20 @@ can never disagree.
 **Tap tempo.** `T` in time, four times, and the song has that tempo; each tap after that makes it truer
 (`src/song/tapTempo.ts`). The number beats with the hand, so one sees that it is heard.
 
-**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`). A
+**All of it.** However large a song is, it can be seen whole, over the timeline and beside an open panel. How far
+out the canvas goes comes from its cards, not from a number (`zoomBy.ts`), and every way to zoom goes through there:
+the wheel, a pinch, fingers, the keys and words.
+
+**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`), and
+pressed again there, back to that place. A
 control reached with `Tab` off the screen or under the dock is panned to, card and all (`showFocused`).
 
 **Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
 every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls
 out mid-chord leaves its notes on. It is not an edit, and the next key plays.
 
-**Nothing here goes through React state per frame.** The `bar.beat` readout is written straight
+**Nothing here goes through React state per frame.** The canvas is moved and zoomed by one style on
+`.node-canvas-content`; a cable is drawn again only when it comes into sight or leaves it. The `bar.beat` readout is written straight
 onto the DOM from the app's ONE shared animation frame (`Arrangement/sharedAnimationFrame`). A
 rolling transport costs zero renders.
 

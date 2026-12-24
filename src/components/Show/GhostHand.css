@@ -93,6 +93,13 @@
     animation-name: oj-shown-carry;
 }
 
+/* Shaken, it goes along the hand's own way. */
+[data-press='shake'] > .oj-shown__carries {
+    offset-anchor: 0 0;
+    offset-rotate: 0deg;
+    animation-name: oj-shown-there, oj-shown-pull;
+}
+
 /* A line that is pulled is lit, as under the person's own hand. */
 .oj-shown__carries .arrangement-clip__level::before {
     background: var(--timeline-selection);

@@ -98,6 +98,27 @@ fn uses_a_worker(patch: &Path) -> bool {
 const TONE: &str = "node osc audio.sine freq=440\nnode amp audio.gain\nnode out audio.out\n\
                     wire osc.audio -> amp.audio\nwire amp.audio -> out.audio\n";
 
+#[cfg(unix)]
+#[test]
+fn a_list_that_is_cut_off_ends_without_a_word() {
+    use std::io::Read;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["kinds", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The reader leaves, as `head` does.
+    drop(child.stdout.take());
+    let mut said = String::new();
+    let mut err = child.stderr.take().unwrap();
+    err.read_to_string(&mut said).unwrap();
+    assert_eq!(
+        (child.wait().unwrap().code(), said.as_str()),
+        (Some(141), "")
+    );
+}
+
 #[test]
 fn every_example_checks_and_renders_the_same_audio_twice() {
     let scratch = Scratch::new("examples");
@@ -855,6 +876,21 @@ fn one_finger_plays_a_chord_of_the_key() {
     assert_eq!(play(61, 72, "")[0], [60, 64, 67]);
     assert_eq!(play(62, 72, "key=2 size=1")[0], [62, 66, 69, 73]);
     assert_eq!(play(60, 72, "size=2")[0], [60, 64, 67, 71, 74]);
+    // Strummed, one note after another, each chord at its own time.
+    assert_eq!(
+        play(60, 72, "strum=0.03"),
+        [
+            vec![60, 64],
+            vec![60, 64, 67, 72, 76],
+            vec![72, 76, 79],
+            vec![]
+        ]
+    );
+    // Let go before the hand is through, the rest is not played.
+    assert_eq!(
+        play(60, 72, "strum=0.12"),
+        [vec![60], vec![60, 64, 72], vec![72, 76], vec![]]
+    );
 }
 
 #[test]

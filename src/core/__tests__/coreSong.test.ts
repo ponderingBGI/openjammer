@@ -479,6 +479,19 @@ describe('recorded sound on the core', () => {
         expect(arrangementFromSong(apply(follows, lines(next)), { patch: PATCH })).toEqual(arrangementFromSong(SOUNDED, { patch: PATCH }));
     });
 
+    it('keeps where the strips went as the notes were played', () => {
+        const bent = apply(SOUNDED, ['node riff midi', 'set riff.name "Riff"', 'set riff.len 3840', 'set riff.bend "0:0 480:-0.5 960:1"']);
+        const arr = arrangementFromSong(bent, { patch: PATCH });
+        const source = Object.values(arr.sources!).find((one) => one.kind === 'midi')!;
+        expect(source).toMatchObject({ bend: [{ tick: 0, value: 0 }, { tick: 480, value: -0.5 }, { tick: 960, value: 1 }] });
+        expect(source).not.toHaveProperty('wheel');
+        const lines = (next: typeof arr) => songOps(bent, keepHidden(songFromArrangement(next, undefined, 'song'), bent));
+        expect(lines(arr)).toEqual([]);
+        const { next, inverse } = applyVerb(arr, { kind: 'setSourceStrip', sourceId: source.id, strip: 'bend' });
+        expect(lines(next)).toEqual(['unset riff.bend']);
+        expect(applyVerb(next, inverse).next).toEqual(arr);
+    });
+
     it('keeps the round of a clip that repeats, and takes it away with the repeats', () => {
         const loop = apply(SOUNDED, ['set t1.sound.round 480', 'set t1.sound.into 120']);
         const arr = arrangementFromSong(loop, { patch: PATCH });
@@ -533,7 +546,7 @@ describe('recorded sound on the core', () => {
     it('gives a microphone one track', () => {
         const mic = apply(PATCH, ['node mic audio.in']);
         expect(whyNoTrack(mic, 'mic', new Map())).toBeNull();
-        expect(whyNoTrack(apply(mic, ['wire mic.audio -> bass_5f1.sound']), 'mic', new Map())).toBe('mic goes through a track already');
+        expect(whyNoTrack(apply(mic, ['wire mic.audio -> bass_5f1.sound']), 'mic', new Map())).toBe('mic is recorded by the track bass_5f1 already, one take over the other');
     });
 
     it('shows a track that records sound as an audio track, whatever it plays', () => {

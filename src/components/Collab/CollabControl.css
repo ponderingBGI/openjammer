@@ -11,12 +11,6 @@
  * a name and draws its hairline; the name itself stays in a text token.
  */
 
-.collab-control {
-    position: relative;
-    display: inline-flex;
-    font-family: var(--font-sans);
-}
-
 /* ── Trigger ───────────────────────────────────────────────────────────── */
 
 .collab-toggle {
@@ -53,22 +47,13 @@
     padding: 3px;
 }
 
-/* ── Popover ───────────────────────────────────────────────────────────── */
+/* ── The panel beside the canvas ───────────────────────────────────────── */
 
 .collab-panel {
-    position: absolute;
-    top: calc(100% + var(--space-sm));
-    right: 0;
-    z-index: var(--z-popover);
     display: flex;
     flex-direction: column;
-    gap: var(--space-sm);
-    width: 300px;
-    /* The section for other computers makes it tall: it scrolls rather than leave the window. */
-    max-height: calc(100vh - 96px);
-    overflow-y: auto;
+    gap: var(--space-md);
     padding: var(--space-md);
-    color: var(--text-primary);
 }
 
 /* ── Join ──────────────────────────────────────────────────────────────── */

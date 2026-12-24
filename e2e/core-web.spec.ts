@@ -524,12 +524,16 @@ test('a keyboard plugged into an empty project is heard at the first key', async
     await send([0x90, 60, 100]);
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
     await send([0x80, 60, 0]);
-    // One undo takes all of it away again, and it stays away.
+    // One undo takes all of it away again. A knob leaves it at that, and who plays on is heard.
     await page.keyboard.press('Control+z');
     await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
-    await send([0x90, 60, 100], [0x80, 60, 0]);
+    await send([0xb0, 74, 80]);
     await page.waitForTimeout(500);
     await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
+    await send([0x90, 60, 100]);
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
+    await send([0x80, 60, 0]);
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(3);
 });
 
 test('the pads of a controller play the drums, and its keys the instrument', async ({ page }) => {
@@ -878,7 +882,8 @@ test('the song and each of its tracks are one download, all files as long as the
     await quieten(page);
     await paperSketch(page);
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / clip /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
-    await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-as')));
+    // Held, the button offers what else there is, and writes nothing yet.
+    await page.getByRole('button', { name: 'Export song', exact: true }).click({ delay: 700 });
     const dialog = page.getByRole('region', { name: 'Export song as' });
     await dialog.getByRole('tab', { name: 'Each track' }).click();
     const download = page.waitForEvent('download', { timeout: 60_000 });

@@ -34,7 +34,7 @@
     will-change: transform;
 }
 
-.songs ul { margin: 0; padding: 0; list-style: none; }
+:where(.songs) ul { margin: 0; padding: 0; list-style: none; }
 
 .songs__all {
     position: relative;
@@ -129,6 +129,21 @@ button.songs__name:is(:hover, :focus-visible) { background: var(--bg-hover); }
 .songs__out { position: absolute; right: 0; display: inline-flex; }
 .songs__away { opacity: 0; transition: opacity var(--motion-fast); }
 li:is(:hover, :focus-within) > .songs__row > .songs__away { opacity: 1; }
+/* The set is on the one side of the name, the table on the other. */
+.songs__in-set { right: auto; left: 0; opacity: 0; transition: opacity var(--motion-fast); }
+li:is(:hover, :focus-within) > .songs__row > .songs__in-set { opacity: 1; }
+
+/* The set: a cable from each song to the one that comes after it, under the sheets. */
+.songs__all > .songs__set { position: absolute; top: 0; left: 0; display: block; pointer-events: none; }
+.songs__set svg { display: block; width: 1px; height: 1px; overflow: visible; }
+.set-cable, .set-fills { fill: none; stroke: var(--control-connection); stroke-width: 3; stroke-linecap: round; }
+.songs__set circle { fill: var(--bg-node); stroke: var(--control-connection); stroke-width: 2.5; }
+/* It fills up until the line on which the next song begins. */
+.set-fills { stroke: var(--accent-primary); stroke-width: 5; stroke-dasharray: 1; animation: set-fills var(--set-wait) linear both; }
+@keyframes set-fills { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+/* The same around the sheet that was pressed: it is seen wherever that one lies. */
+.song-comes { position: absolute; top: 0; left: 0; }
+.song-comes .set-fills { stroke-width: 4; stroke-linecap: butt; rx: calc(var(--radius-lg) - 2px); }
 
 /* ---- what is on a sheet ------------------------------------------------- */
 

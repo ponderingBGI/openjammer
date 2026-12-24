@@ -5,7 +5,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { hearTake } from '../editingActions';
 import { moveClips } from '../ops';
-import { heardOfTakes, isCovered, keepHeard, picksOf, pickTake, stepTake, takeHeard, takeRows, takesIn, withTakes } from '../takes';
+import { heardOfTakes, isCovered, keepHeard, picksOf, pickTake, stepTake, stretchOf, takeHeard, takeRows, takesIn, withTakes } from '../takes';
 import type { Arrangement, ArrangementClip } from '../types';
 import { applyVerbs, type Verb } from '../verbs';
 
@@ -64,6 +64,45 @@ describe('takes over each other', () => {
         expect([1, 1, 1, -1, -1].map((way) => at(now = step(now, way as 1 | -1)))).toEqual([0, 1, 2, 1, 0]);
         expect(heard(now)).toBe('c0-960 a960-1920 c1920-3840');
         expect(stepTake(song(clip('a', 0, 3840)), ['t'], 0, 3840, 1, mint)).toEqual([]);
+    });
+
+    it('of which the last was stopped early stay as long as they are', () => {
+        for (const last of [3700, 1500]) {
+            const early = song(clip('a', 0, 3840), clip('b', 0, 3840, 1), clip('c', 0, last, 2));
+            const { from, to } = stretchOf(early, [early.tracks[0]!.clips[2]!]);
+            expect([from, to]).toEqual([0, 3840]);
+            const step = (arr: Arrangement, way: 1 | -1 = 1) => after(arr, stepTake(arr, ['t'], from, to, way, mint));
+            const one = step(early);
+            expect(heard(one)).toBe('a0-3840');
+            const two = step(one);
+            expect(heard(two)).toBe('b0-3840');
+            expect(heard(step(two))).toBe(`c0-${last} b${last}-3840`);
+            expect(heard(step(step(two), -1))).toBe('b0-3840');
+        }
+    });
+
+    it('reach no further than to what else was played or chosen there', () => {
+        const reach = (arr: Arrangement, id: string) => stretchOf(arr, arr.tracks[0]!.clips.filter((one) => one.id === id));
+        const over = song(clip('a', 0, 3840), clip('b', 960, 480, 1), clip('c', 2880, 480, 1));
+        expect(reach(over, 'b')).toEqual({ from: 960, to: 1440 });
+        expect(reach(song(clip('a', 0, 3840), clip('b', 0, 480, 1), clip('c', 2880, 480, 1)), 'b')).toEqual({ from: 0, to: 2880 });
+        // Over its end, or its beginning, lies another.
+        expect(reach(song(clip('a', 0, 3840), clip('b', 0, 1500, 1), clip('c', 1400, 1600, 2)), 'b')).toEqual({ from: 0, to: 1500 });
+        expect(reach(song(clip('a', 0, 3840), clip('b', 2880, 960, 1), clip('c', 500, 2500, 2)), 'b')).toEqual({ from: 2880, to: 3840 });
+        // What was chosen further on stays, all the way round.
+        const early = song(clip('a', 0, 3840), clip('b', 0, 3840, 1), clip('c', 0, 960, 2));
+        let now = pick(early, 'a', 1920, 2880);
+        const { from, to } = reach(now, 'c');
+        expect([from, to]).toEqual([0, 1920]);
+        for (let round = 0; round < 3; round++) now = after(now, stepTake(now, ['t'], from, to, 1, mint));
+        expect(heard(now)).toBe('c0-960 b960-1920 a1920-2880 b2880-3840');
+    });
+
+    it('go together on every track, as far as they can on each', () => {
+        const one = song(clip('a', 0, 3840), clip('c', 0, 1500, 1)).tracks[0]!;
+        const two = { ...one, id: 'u', ref: 'u', clips: [clip('a2', 0, 3840), clip('c2', 0, 1500, 1), clip('d', 2000, 1000, 2)] };
+        const kit = { ...song(), tracks: [one, two, { ...one, id: 'v', ref: 'v', clips: [clip('alone', 0, 1500)] }] };
+        expect(stretchOf(kit, [one.clips[1]!, two.clips[1]!, kit.tracks[2]!.clips[0]!])).toEqual({ from: 0, to: 2000 });
     });
 
     it('may be sounds that were heard at once: then one of them is', () => {
@@ -129,6 +168,15 @@ describe('going from take to take by key', () => {
     const choose = (selection: Parameters<ReturnType<typeof useEditingContextStore.getState>['setSelection']>[1]) => useEditingContextStore.getState().setSelection('arrangement', selection);
 
     it('leaves a clip chosen where one was: the one that is heard, for as long as it began', () => {
+        // The last was stopped early, and the others are as long as they were.
+        useArrangementStore.setState({ arrangement: song(clip('a', 0, 3840), clip('b', 0, 3840, 1), clip('c', 0, 1500, 2)) });
+        for (const chosen of ['c', 'c']) {
+            choose({ clipIds: [chosen] });
+            for (const [take, sounds] of [[1, 'a0-3840'], [2, 'b0-3840'], [3, 'c0-1500 b1500-3840']] as const) {
+                expect(hearTake(1)).toEqual({ take, of: 3 });
+                expect(heard(now())).toBe(sounds);
+            }
+        }
         // The middle one is shorter than the others: behind it, what was heard is.
         useArrangementStore.setState({ arrangement: song(clip('a', 0, 3840), clip('b', 0, 2880, 1), clip('c', 0, 3840, 2)) });
         choose({ clipIds: ['c'] });

@@ -4,7 +4,7 @@ import type { Control } from '../../midi/devices';
 import { arriveLines, controlWire, joinLines, takeDials, takenTo, type Known } from '../deviceEdits';
 import { patchAfter, wiresInto } from '../joins';
 import { emptyOverlay, type CoreModel } from '../projection';
-import { docFromLines, type Kind } from '../protocol';
+import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
 const model = (patch: string[], layout: string[] = []): CoreModel => ({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines(layout) });
@@ -68,7 +68,7 @@ describe('a device that is plugged in', () => {
         expect(takeDials(model([...track('one'), 'node m midi.in name="Box"', 'wire m.notes -> one.input']), 'm', FACE)).toContain('wire m.f1 -> one-voice.level');
     });
 
-    it('brings a synth and a speaker to an empty canvas, and nothing where there is something', () => {
+    it('brings a synth and a speaker to an empty canvas, and nothing where nothing makes a sound', () => {
         const { node, lines } = arrive(model([]))!;
         const patch = patchAfter(model([]).patch, lines);
         const [synth, out] = ['instrument.synth', 'audio.out'].map((kind) => [...patch.nodes].find(([, one]) => one.kind === kind)?.[0]);
@@ -85,6 +85,51 @@ describe('a device that is plugged in', () => {
         const made = (at: CoreModel, face = FACE) => arrive(at, [], face)!.lines.filter((line) => line.startsWith('node '));
         expect(made(model([]), { ...FACE, controls: controls.slice(0, 3) })).toHaveLength(1);
         expect(made(model(['node f audio.filter']))).toHaveLength(1);
+    });
+
+    it('bends and holds beside a device that plays the same instrument, and leaves another hand on the wheel alone', () => {
+        const patch = ['node m midi.in name="Other"', 'node synth instrument.synth', 'node out audio.out', 'wire m.notes -> synth.notes', 'wire m.bend -> synth.bend', 'wire m.sustain -> synth.pedal', 'wire m.wheel -> synth.wheel', 'wire synth.audio -> out.audio'];
+        const at = model(patch, PLACES);
+        const { node, lines } = arrive(at)!;
+        const now = patchAfter(at.patch, lines);
+        for (const [input, output] of [['notes', 'notes'], ['bend', 'bend'], ['pedal', 'sustain'], ['wheel', 'wheel']]) expect(wiresInto(now, `synth.${input}`).map(({ from }) => from).sort()).toEqual([`${node}.${output}`, `m.${output}`].sort());
+        // A wheel of the second that is given to a dial, and then back, leaves the first one's as it is.
+        const wheel: Control = ['wheel', 'Mod', '1'];
+        const given = (patchNow: CoreDoc, to: string) => patchAfter(patchNow, takenTo({ ...at, patch: patchNow }, node, [wheel], wheel, to) as string[]);
+        const moved = given(now, 'synth.tone');
+        expect(moved.wires.get('synth.wheel')).toBe('m.wheel');
+        expect(wiresInto(given(moved, 'synth.wheel'), 'synth.wheel').map(({ from }) => from)).toEqual(['m.wheel', `${node}.wheel`]);
+        const wave = model([...patch.filter((line) => !line.includes('.bend')), 'node lfo ctl.lfo', 'wire lfo.value -> synth.bend'], PLACES);
+        expect(arrive(wave)!.lines.some((line) => /\.bend ->/.test(line))).toBe(false);
+    });
+
+    it('brings a synth of its own where all there is has something else to play it', () => {
+        const patch = ['node steps note.steps', 'node kit audio.drums', 'node out audio.out', 'wire steps.notes -> kit.notes', 'wire kit.audio -> out.audio'];
+        const at = model(patch, ['node steps place x=0 y=0', 'node kit place x=400 y=0', 'node out place x=800 y=0']);
+        const { node, lines } = arrive(at)!;
+        const now = patchAfter(at.patch, lines);
+        const synth = [...now.nodes].find(([, { kind }]) => kind === 'instrument.synth')![0];
+        expect(now.wires.get(`${synth}.notes`)).toBe(`${node}.notes`);
+        // Both are heard at the speaker that is there, and what plays the kit is left alone.
+        expect(wiresInto(now, 'out.audio').map(({ from }) => from).sort()).toEqual(['kit.audio', `${synth}.audio`]);
+        expect(now.wires.get('kit.notes')).toBe('steps.notes');
+        // A keyboard card whose cable was taken out is left as it is.
+        const loose = arrive(model(['node keys keys.in', 'node out audio.out']))!;
+        expect(loose.node).not.toBe('keys');
+        expect(loose.lines.some((line) => line.startsWith('node synth '))).toBe(true);
+    });
+
+    it('gives each card one place, also in a patch that has none', () => {
+        const { lines } = arrive(model(['node clock ctl.transport', 'node out audio.out']))!;
+        const placed = lines.flatMap((line) => /^layout node (\S+) /.exec(line)?.[1] ?? []);
+        expect(new Set(placed).size).toBe(placed.length);
+        expect(placed).toContain('out');
+    });
+
+    it('is a keyboard when a key brought it, though nobody knows it', () => {
+        const kinds = (byKey: boolean) => arriveLines(model([]), emptyOverlay(), 'Box', null, new Set(), new Set(), new Map(), byKey)!.lines.filter((line) => line.startsWith('node ')).map((line) => line.split(' ')[2]);
+        expect(kinds(true)).toContain('instrument.synth');
+        expect(kinds(false)).toEqual(['midi.in']);
     });
 
     it('plays the drum kit nothing plays with its pads, and the instrument with its keys', () => {
@@ -153,7 +198,7 @@ describe('a device that is plugged in', () => {
         const { node, lines } = arrive(model(patch, ['node m place x=0 y=0', 'node synth place x=400 y=0', 'node out place x=800 y=0']))!;
         expect(node).not.toBe('m');
         expect(lines).toEqual(expect.arrayContaining(['unwire synth.notes', 'node mix note.mix', 'wire m.notes -> mix.a', `wire ${node}.notes -> mix.b`, 'wire mix.notes -> synth.notes', `wire ${node}.f1 -> synth.level`]));
-        expect(lines.some((line) => / -> synth\.(attack|bend)$/.test(line))).toBe(false);
+        expect(lines.some((line) => / -> synth\.attack$/.test(line))).toBe(false);
         // Its card stands right under the other one, as tall as that is drawn.
         const under = arriveLines(model(patch, ['node m place x=0 y=0', 'node synth place x=400 y=0']), emptyOverlay(), 'Box MIDI', FACE, new Set(), new Set(), new Map([['m', { face: FACE, gone: false }]]))!;
         expect(under.node).toBe(node);
@@ -177,8 +222,8 @@ describe('a device that is plugged in', () => {
 describe('a cable from a control', () => {
     it('writes the range of the input, and as far as the dial of a face goes', () => {
         const at = model(['node m midi.in name="Box"', 'node f audio.filter', 'node out audio.out']);
-        expect(controlWire(at, controls, -1, 'm.k1', 'f.cutoff')).toEqual({ from: 'm.k1', lines: ['set m.map "k1=74:20..20000x~1000"'] });
-        expect(controlWire(at, controls, -1, 'm.k1', 'out.volume').lines).toEqual(['set m.map "k1=74~1"']);
+        expect(controlWire(at, controls, -1, 'm.k1', 'f.cutoff')).toEqual({ from: 'm.k1', lines: ['set m.map "k1=74:20..20000x~1000 k1!"'] });
+        expect(controlWire(at, controls, -1, 'm.k1', 'out.volume').lines).toEqual(['set m.map "k1=74~1 k1!"']);
         // What is made for the input needs no map.
         expect(controlWire(at, controls, -1, 'm.notes', 'f.cutoff')).toEqual({ from: 'm.notes', lines: [] });
     });
@@ -208,7 +253,7 @@ describe('controls an agent joins', () => {
     const patch = ['node m midi.in name="Box"', 'node f audio.filter', 'node out audio.out', 'node lfo ctl.lfo', 'wire lfo.value -> f.cutoff'];
     it('are called by name or by what they send, and take the place of what was there', () => {
         const lines = joinLines(model(patch), 'm', controls, [{ control: 'knob 1', to: 'f.cutoff' }, { control: controls[1]![2], to: 'out.volume' }]);
-        expect(lines).toEqual(['unwire f.cutoff', 'set m.map "k1=74:20..20000x~1000"', 'wire m.k1 -> f.cutoff', expect.stringMatching(/^set m\.map "k1=74:20\.\.20000x~1000 \w\d=\S+"$/), expect.stringMatching(/ -> out\.volume$/)]);
+        expect(lines).toEqual(['unwire f.cutoff', 'set m.map "k1=74:20..20000x~1000 k1!"', 'wire m.k1 -> f.cutoff', expect.stringMatching(/^set m\.map "k1=74:20\.\.20000x~1000 k1! (\w\d)=\S+ \1!"$/), expect.stringMatching(/ -> out\.volume$/)]);
     });
     it('are refused where there is no such control or input', () => {
         expect(joinLines(model(patch), 'm', controls, [{ control: 'Knob 99', to: 'f.cutoff' }])).toEqual({ refused: 'm has no control Knob 99 to join' });
@@ -223,7 +268,17 @@ describe('a control taken to another dial', () => {
         expect([...after.wires]).toEqual([['synth.level', 'm.k2'], ['f.cutoff', 'm.k1']]);
         expect(after.nodes.get('synth')?.sets.get('attack')).toBe('0.005');
         expect(after.nodes.get('f')?.sets.get('resonance')).toBe('0.3');
-        expect(after.nodes.get('m')?.sets.get('map')).toMatch(/^"k1=74:20\.\.20000x~\d+ k2=71~0\.5"$/);
+        expect(after.nodes.get('m')?.sets.get('map')).toMatch(/^"k1=74:20\.\.20000x~\d+ k1! k2=71~0\.5"$/);
+    });
+    it('no longer moves what is played, when it is a wheel', () => {
+        const wheels: Control[] = [['wheel', 'Pitch', 'bend'], ['wheel', 'Mod', '1']];
+        const played = [...patch, 'wire m.bend -> synth.bend', 'node lead instrument.synth', 'wire m.wheel -> lead.wheel'];
+        const given = (control: Control, to: string) => [...patchAfter(model(played).patch, takenTo(model(played), 'm', wheels, control, to) as string[]).wires];
+        const before = [...model(played).patch.wires];
+        expect(given(wheels[1]!, 'f.cutoff')).toEqual([...before.filter(([to]) => to !== 'lead.wheel'), ['f.cutoff', expect.stringMatching(/^m\.k\d$/)]]);
+        expect(given(wheels[0]!, 'f.cutoff').map(([to]) => to)).not.toContain('synth.bend');
+        // Given back to what it is made for, it is as it was.
+        expect(given(wheels[1]!, 'lead.wheel')).toEqual(before);
     });
     it('takes out what stood between it and a button it pressed', () => {
         const pressing = [...patch.filter((line) => !line.includes('m.k3 ->')), 'node p audio.player', 'node t ctl.trigger', 'wire m.k3 -> t.value', 'wire t.trigger -> p.play'];

@@ -5,7 +5,9 @@
  * pad takes its place.
  *
  * After them lies an empty one, with the wave of the last phrase that was heard:
- * a press takes it. Held, it fills with what sounds until it is let go.
+ * a press takes it. Held, it fills with what sounds until it is let go. Where
+ * nothing was heard yet there is nothing to take, and a press asks for a sound
+ * from the library.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type SyntheticEvent } from 'react';
@@ -16,7 +18,8 @@ import type { Zone } from '../../../core/coreSampler';
 import { useHeard } from '../../../core/useHeard';
 import { useStruckBy } from '../../../core/keysOnDrums';
 import { useStruck } from '../../../core/useStruck';
-import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
+import { everyLiveInCard } from '../../../motion/live';
+import { prefersReducedMotion } from '../../../motion/spring';
 import type { HeardWhat } from '../../../core/CoreSession';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { heldSounds } from '../../../utils/droppedFiles';
@@ -42,15 +45,21 @@ interface SamplePadsProps {
     /** Keep what was heard on a new pad; answers when it is there. */
     onKeep: (what: HeardWhat) => Promise<boolean>;
     onNew: (sound: SoundLetGo) => void;
+    /** Ask for a sound from the library. */
+    onAsk: () => void;
+    /** The library is open for it. */
+    waits: boolean;
 }
 
 /** Held longer than this, a pad takes what sounds while it is held, in milliseconds. */
 const HELD = 280;
+/** A peak of 255, rounded up: the tail of a sound that fades is no more, and nobody played it (`QUIET` in `past.rs`). */
+const QUIET = 1;
 
-export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carries, onSound, speaker, onKeep, onNew }: SamplePadsProps) {
+export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carries, onSound, speaker, onKeep, onNew, onAsk, waits }: SamplePadsProps) {
     const count = zones.length + (speaker ? 1 : 0);
     const { pads, height } = useMemo(() => padsLaid(count), [count]);
-    const fill = useFill(speaker, onKeep);
+    const fill = useFill(speaker, onKeep, onAsk, waits);
     const sounds = zones.map(({ constant }) => {
         const ref = parseBlobRef(constant);
         return { name: ref?.name.replace(/\.[^.]*$/, '') ?? '', shape: ref ? infos.get(ref.hash)?.shape : undefined };
@@ -67,7 +76,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
     const strike = useCallback((pad: number, velocity: number) => {
         motion.current.hit(pad, velocity, seconds.current[pad] ?? 0);
         draw(svgRef.current, motion.current);
-        stop.current ??= everyFrame((passed) => {
+        stop.current ??= everyLiveInCard((passed) => {
             const moving = motion.current.step(passed);
             draw(svgRef.current, motion.current);
             if (!moving) stop.current = null;
@@ -150,12 +159,12 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
                 {letter !== undefined && <Letter letter={letter} at={i} x={pad.x + 13} y={pad.y + 13} />}
             </g>;
         })}
-        {speaker && <EmptyPad pad={pads[zones.length]!} fill={fill} near={near?.pad === zones.length} over={over === zones.length} />}
+        {speaker && <EmptyPad pad={pads[zones.length]!} fill={fill} near={near?.pad === zones.length} over={waits || over === zones.length} />}
     </svg>;
 }
 
 /** An empty pad as it is filled: pressed or held by a finger, or its sound on the way. */
-function useFill(speaker: string | null, onKeep: (what: HeardWhat) => Promise<boolean>) {
+function useFill(speaker: string | null, onKeep: (what: HeardWhat) => Promise<boolean>, onAsk: () => void, waits: boolean) {
     const heard = useHeard(speaker);
     const session = useCoreRuntime((state) => state.binding?.session);
     const finger = useRef<{ pointer: number; at: number; from: Promise<number | null> } | null>(null);
@@ -175,9 +184,13 @@ function useFill(speaker: string | null, onKeep: (what: HeardWhat) => Promise<bo
         const held = performance.now() - by.at > HELD;
         setFilling((was) => (held && was ? { ...was, until: heard.frameAt(performance.now()) } : { since: 0, until: 0 }));
         void (async () => {
-            const [from, to] = held ? [await by.from, await frame()] : [];
-            if (!held) await onKeep('phrase');
-            else if (typeof from === 'number' && typeof to === 'number' && to > from) await onKeep({ from, to });
+            const from = held ? await by.from : null;
+            const since = from !== null && session && speaker ? await session.past(speaker, from) : null;
+            // Held while nothing sounded, it was only a slow press.
+            const live = since && since.to > from! && since.peaks.some((peak) => peak > QUIET);
+            const kept = await onKeep(live ? { from: from!, to: since.to } : 'phrase');
+            // With nothing to take it asks once, however often it is pressed; one that has its sound asks for none.
+            if (kept ? waits : !waits && !live && !heard.phrase) onAsk();
         })().finally(() => setFilling(null));
     };
     return { heard, filling, press, release };
@@ -190,7 +203,7 @@ function EmptyPad({ pad, fill: { heard, filling, press, release }, near, over }:
     const wave = useRef<SVGPathElement>(null);
     const held = filling?.until === null ? filling.since : null;
     // What is heard while it is held is drawn as it comes.
-    useEffect(() => held === null ? undefined : everyFrame(() => {
+    useEffect(() => held === null ? undefined : everyLiveInCard(() => {
         const to = heard.frameAt(performance.now());
         const seconds = (to - held) / heard.rate;
         const width = 18 + (pad.width - 18) * filled(Math.max(0, seconds));
@@ -212,7 +225,7 @@ function EmptyPad({ pad, fill: { heard, filling, press, release }, near, over }:
     return <g
         data-empty-pad={held !== null ? 'held' : filling ? 'filling' : ''}
         role="button"
-        aria-label="Keep what was just heard on this pad"
+        aria-label={heard.phrase ? 'Keep what was just heard on this pad' : 'Choose a sound for this pad'}
         className={`pads__pad is-empty${near ? ' is-near' : ''}${over ? ' is-drop-target' : ''}${held !== null ? ' is-held' : filling ? ' is-filling' : ''}`}
         onPointerDown={down}
         onPointerUp={up}

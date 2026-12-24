@@ -1309,6 +1309,40 @@ fn every_hit_of_a_beat_at_another_tempo_is_heard_once_and_on_its_time() {
 }
 
 #[test]
+fn a_hat_between_kicks_that_still_ring_keeps_its_time_at_another_tempo() {
+    // At 120 BPM a kick on each beat, and a hat exactly between them.
+    let kick = |t: f32| 0.8 * libm::expf(-6.0 * t) * libm::sinf(345.6 * t);
+    let hat = |t: f32| 0.4 * libm::expf(-40.0 * t) * libm::sinf(5_529.0 * t);
+    let beat: Vec<f32> = (0..24_000 * 16)
+        .map(|n| {
+            let low = kick((n % 24_000) as f32 / RATE as f32);
+            match (n + 12_000) % 24_000 {
+                at if n >= 12_000 => low + hat(at as f32 / RATE as f32),
+                _ => low,
+            }
+        })
+        .collect();
+    let alone: Vec<f32> = (0..1_000).map(|n| hat(n as f32 / RATE as f32)).collect();
+    for bpm in [60.0, 90.0, 105.0, 135.0, 180.0] {
+        let mut run = following(beat.clone(), "at=0 len=7680", settings(bpm));
+        let step = 60.0 / bpm as f64 * RATE;
+        run.play((step * 7.0) as u64, 64);
+        for n in 0..6 {
+            let due = ((n as f64 + 0.5) * step) as usize;
+            // Where what is heard is most like the hat.
+            let like = |at: &usize| -> f32 {
+                let heard = run.sound[*at..*at + alone.len()].iter();
+                heard.zip(&alone).map(|(h, s)| h.0 * s).sum()
+            };
+            let at = (due - 1_200..due + 1_200).max_by(|a, b| like(a).total_cmp(&like(b)));
+            let off = at.unwrap() as f64 - due as f64;
+            println!("{bpm}: hat {n} is {:.2} ms off", off / RATE * 1000.0);
+            assert!(off.abs() < 48.0, "{bpm}: hat {n} is {off} frames off");
+        }
+    }
+}
+
+#[test]
 fn a_clip_that_follows_the_tempo_waits_for_all_of_a_sound_that_comes_in_pieces() {
     let whole = tone(10);
     let mut run = following(Vec::new(), "at=0 len=7680", settings(90.0));
@@ -1975,4 +2009,80 @@ fn a_loop_is_laid_out_in_the_song_under_the_playhead_and_nobody_hears_it() {
     assert_eq!(laid.heard, goes.heard);
     assert_eq!(laid.sound, goes.sound);
     assert!(goes.heard.len() > 50, "{}", goes.heard.len());
+}
+
+/// What the lane of the first strip a hand bends gives on `frame`.
+fn bent(run: &Run, frame: u64) -> Option<f32> {
+    lanes_at(run, frame).after
+}
+
+#[test]
+fn a_bend_played_lies_in_its_clip_and_comes_again_with_every_round() {
+    // The clip shows its source from beat 1 on, a beat at a time, for two
+    // and a half beats: the bend goes up over that beat and is cut in the
+    // third round, half way.
+    let song = "node song song ppq=960\nnode t track\n\
+        node s midi len=1920 bend=\"960:0 1920:1\"\n\
+        node c clip track=\"t\" source=\"s\" at=960 len=2400 start=960 round=960";
+    let mut run = Run::new(song, settings(120.0));
+    run.play(120_000, 1);
+    let near = |at: Option<f32>, wanted: f32| (at.unwrap() - wanted).abs() < 1e-3;
+    // Before the clip the strip is the hand's.
+    assert_eq!(bent(&run, 23_990), None);
+    for round in 0..2 {
+        let from = 24_000 * (round + 1);
+        assert!(near(bent(&run, from + 6_000), 0.25), "{round}");
+        assert!(near(bent(&run, from + 23_990), 1.0), "{round}");
+        // A round begins where the source does, not where the last one ended.
+        assert!(near(bent(&run, from + 24_010), 0.0), "{round}");
+    }
+    assert!(near(bent(&run, 83_990), 0.5));
+    // The clip is over, in the middle of its bend: nothing is left bent.
+    assert_eq!(bent(&run, 84_010), None);
+}
+
+#[test]
+fn a_song_that_stands_or_is_not_heard_bends_nothing() {
+    let song = |track: &str, over: &str| {
+        format!(
+            "node song song ppq=960\nnode t track {track}\nnode s midi wheel=\"0:0.5\"\n\
+             node c clip track=\"t\" source=\"s\" at=0 len=3840\n{over}"
+        )
+    };
+    let mut run = Run::new(&song("", ""), settings(120.0));
+    run.play(6_400, 64);
+    assert_eq!(bent(&run, 3_200), Some(0.5));
+    run.block(64, &[(0, Command::Pause)]);
+    run.play(640, 64);
+    // Whoever plays now is in tune, wherever the playhead stands.
+    assert_eq!(run.lanes.last().unwrap().after, None);
+    // Not of a muted track, nor under a clip of a higher layer.
+    let quiet = Run::new(&song("mute=1", ""), settings(120.0));
+    assert!(quiet.conductor.lanes().is_empty());
+    let over = "node m midi\nnode d clip track=\"t\" source=\"m\" at=1920 len=960 layer=1";
+    let mut run = Run::new(&song("", over), settings(120.0));
+    run.play(96_000, 64);
+    assert_eq!(bent(&run, 44_800), Some(0.5));
+    assert_eq!(bent(&run, 64_000), None);
+    assert_eq!(bent(&run, 76_800), Some(0.5));
+}
+
+#[test]
+fn a_bend_is_from_one_end_of_the_strip_to_the_other() {
+    for (line, why) in [
+        (
+            "bend=\"0:1.5\"",
+            "s.bend: the point 0:1.5 is not from -1 to 1",
+        ),
+        (
+            "wheel=\"0:-0.5\"",
+            "s.wheel: the point 0:-0.5 is not from 0 to 1",
+        ),
+        ("bend=\"up\"", "s.bend: "),
+    ] {
+        let said = read("song", &format!("node s midi {line}"))
+            .unwrap_err()
+            .join("\n");
+        assert!(said.contains(why), "{said}");
+    }
 }

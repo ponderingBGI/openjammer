@@ -73,8 +73,8 @@ import { installCoreKeys, setKeysDrums, setKeysModes, setKeysRows, useCoreKeys }
 import { drumsUnder } from './keysOnDrums';
 import { KEYS_KIND, keptMode, keysModes, newKeysMode, rowsOf, rowsWith } from './keysModes';
 import { CoreValueHub } from './coreValues';
-import { attachDevices, controlsOf } from './coreDevices';
-import { controlWire } from './deviceEdits';
+import { attachDevices, controlsOf, settleKnobs } from './coreDevices';
+import { controlWire, mapsBack } from './deviceEdits';
 import { useDevices } from '../midi/deviceStore';
 import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
@@ -93,8 +93,10 @@ import { songId } from './coreSongNotes';
 import { addTrack } from '../song/beginSong';
 import { chosenClipIds, chosenLane } from '../song/chosen';
 import { effectOnClips, namesTaken, sameClipsAs, type OnClips } from './clipEffects';
-import { closedLines, effectOf } from './passes';
-import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
+import { closedLines, effectOf, isSource } from './passes';
+import { sharedLines, type Part } from './sharedKeys';
+import { copyBehind, firstSets, heardToo, playsAtOnce, playsOnCanvas } from './playsAtOnce';
+import { inSongKey } from './inSongKey';
 import { corePortName } from './nodeKeys';
 import {
     addNodeLines,
@@ -105,6 +107,7 @@ import {
     dataLines,
     deleteLines,
     emptyOverlay,
+    freeId,
     freeName,
     genericDefinition,
     hasPlace,
@@ -113,6 +116,7 @@ import {
     moveLines,
     nodeSize,
     numberOf,
+    positionOf,
     restingSize,
     swapLines,
     takeCopy,
@@ -120,9 +124,11 @@ import {
     type CoreClip,
     type CoreModel,
     type CoreOverlay,
+    type GraphSlice,
     type Refusal,
 } from './projection';
 import { recordedOf, written, type Choice } from './recorded';
+import type { Ready } from './kindWords';
 import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, holdOf, leftToDo, patchAfter, swingsOn, tidyLines, withJoints } from './joins';
@@ -263,6 +269,8 @@ export interface PluginStep {
     bare: string[];
     /** The state it left the plugin in is not in the patch yet. */
     owes: boolean;
+    /** What it is called; without, what the one it is part of is. */
+    label?: string;
 }
 
 export interface CoreGraphBinding {
@@ -272,31 +280,40 @@ export interface CoreGraphBinding {
     /**
      * Add a node of any core kind, at a position or (without one) under
      * everything, at the level the canvas shows. `constants` are inputs set
-     * as written (`sample` to `blob:<hash>:kick.wav`). Resolves to its store
+     * as written (`sample` to `blob:<hash>:kick.wav`). Its id, which names it, is
+     * the last word of `called`, else of the kind. Resolves to its store
      * id (`g/sample` inside a group), or null when refused.
      */
-    addKind(kind: string, position?: Position, sets?: ReadonlyMap<string, number>, constants?: ReadonlyMap<string, string>): Promise<string | null>;
+    addKind(kind: string, position?: Position, sets?: ReadonlyMap<string, number>, constants?: ReadonlyMap<string, string>, called?: string): Promise<string | null>;
     /**
      * Put a node of a kind on a sound wire (named by the input it leads to),
      * between its two nodes, as one edit and one undo step: the wire goes, the
      * node comes, and its sound input and output take the wire's two ends.
      * Resolves to its id, or null when refused.
      */
-    insertKind(kind: string, wire: string, position?: Position): Promise<string | null>;
+    insertKind(kind: string, wire: string, position?: Position, sets?: ReadonlyMap<string, number>, called?: string): Promise<string | null>;
     /**
      * Add a node of a kind as the field does: on the cable that is chosen,
      * else joined to what is there, and choose it. Resolves to its id, or
      * null when refused.
      */
     addWanted(kind: string, ctx?: ActionCtx): Promise<string | null>;
+    /** The keyboard plays these and nothing else, at once or each a part of the keys ({@link sharedLines}), as one step of undo. Resolves to whether it does. */
+    shareKeys(parts: readonly Part[], label: string): Promise<boolean>;
     /**
      * What a plugin changed by itself after this page asked something of it,
      * and what takes it back: one step of undo called `label`,
      * or with none part of the steps before it, which do not stop at it.
      */
-    changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string): void;
-    /** What a person did in a plugin's own window, as a step: part of `onto` while that is the newest. */
-    recordPluginStep(step: PluginStep, onto?: HistoryEntry): HistoryEntry;
+    changedByPlugin(lines: readonly string[], undo: readonly string[]): void;
+    /**
+     * What a person did in a plugin's own window, or a sound they had it load,
+     * as a step: part of `onto` while that is the newest. `also` does what
+     * belongs to it beyond the patch.
+     */
+    recordPluginStep(step: PluginStep, onto?: HistoryEntry, also?: () => void): HistoryEntry;
+    /** Take back what came of a step that was undone before it was told: no step of its own. */
+    takeBack(undo: readonly string[]): void;
     /**
      * The engine put what a plugin holds into the patch (`line`): no step
      * stops at that, and `step`, the plugin's last, can be done again once it
@@ -305,6 +322,10 @@ export interface CoreGraphBinding {
      * and still stops at that.
      */
     pluginStateNamed(line: string, was: { value: string | undefined } | undefined, step?: HistoryEntry): void;
+    /** What a plugin did to its node with no step of undo for it (`line`), told as it comes: it goes with the step before it. */
+    onPluginAlone(listener: (line: string) => void): () => void;
+    /** Whether a step of undo is what a plugin did: a knob turned in its window, a sound it loaded. */
+    byPlugin(entry: HistoryEntry): boolean;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /** Whether an edit waits for its answer, or a gesture is under way. */
@@ -488,6 +509,32 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     let echoed: ReturnType<typeof setTimeout> | null = null;
     /** The nodes there were before an edit under way whose cards are to be in the hand (see `chooseNew`). */
     let choosing: ReadonlySet<string> | null = null;
+    /** What is to be drawn again: the top's cards that are only elsewhere, by their ids, or everything. */
+    let stale: Set<string> | null = null;
+    const isStale = (moved?: Iterable<string>) => {
+        if (!moved) stale = null;
+        else for (const id of moved) stale?.add(id);
+    };
+    /** The cards as they are drawn, with these where they are now. A hand that carries one works out none of the others again. */
+    const elsewhere = (drawn: GraphSlice, moved: ReadonlySet<string>): GraphSlice => {
+        const cards = [...moved].flatMap((id) => {
+            const [card, position] = [drawn.nodes.get(id), positionOf(model(), overlay, id)];
+            return card && (card.position.x !== position.x || card.position.y !== position.y) ? [[id, { ...card, position }] as const] : [];
+        });
+        const { nodes, connections, rootNodeIds } = drawn;
+        return { nodes: cards.length ? new Map([...nodes, ...cards]) : nodes, connections, rootNodeIds };
+    };
+    /** The number keys follow the keyboards, inside groups too (`keysModes.ts`). */
+    const followKeyboards = (slice: GraphSlice) => {
+        const keyboards = [...slice.nodes.values()].flatMap(({ id, pluginId }) => {
+            const { holder, local } = splitStoreId(id);
+            const level = pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}` ? scope(holder) : null;
+            return level ? [{ id, holder, rows: rowsOf(level, local), drums: drumsUnder(level.model, local), beside: id.slice(0, -local.length), kept: keptMode(level.model, local) }] : [];
+        });
+        setKeysModes(keysModes(model(), keyboards.filter(({ holder }) => holder !== null)));
+        setKeysRows(new Map(keyboards.flatMap(({ id, rows }) => (rows ? [[id, rows] as const] : []))));
+        setKeysDrums(new Map(keyboards.flatMap(({ id, drums, beside }) => (drums ? [[id, { ...drums, card: `${beside}${drums.card}` }] as const] : []))));
+    };
     const reproject = () => {
         scheduled = false;
         // What waited for the end of an edit is drawn now too.
@@ -498,16 +545,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (detached) return;
         const started = performance.now();
         const state = store.getState();
-        const slice = keepUnchanged(state, projectAll(model(), view));
-        // The number keys follow the keyboards, inside groups too (`keysModes.ts`).
-        const keyboards = [...slice.nodes.values()].flatMap(({ id, pluginId }) => {
-            const { holder, local } = splitStoreId(id);
-            const level = pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}` ? scope(holder) : null;
-            return level ? [{ id, holder, rows: rowsOf(level, local), drums: drumsUnder(level.model, local), beside: id.slice(0, -local.length), kept: keptMode(level.model, local) }] : [];
-        });
-        setKeysModes(keysModes(model(), keyboards.filter(({ holder }) => holder !== null)));
-        setKeysRows(new Map(keyboards.flatMap(({ id, rows }) => (rows ? [[id, rows] as const] : []))));
-        setKeysDrums(new Map(keyboards.flatMap(({ id, drums, beside }) => (drums ? [[id, { ...drums, card: `${beside}${drums.card}` }] as const] : []))));
+        const slice = stale ? elsewhere(state, stale) : keepUnchanged(state, projectAll(model(), view));
+        if (!stale) followKeyboards(slice);
+        stale = new Set();
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const come = choosing ? [...slice.nodes.keys()].filter((id) => splitStoreId(id).holder === null && !choosing!.has(id)) : [];
@@ -536,7 +576,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             for (const done of waiters) done();
         }
     };
-    const schedule = () => {
+    /** Draw what the engine and the edits on their way say, all of it, or where the cards `moved` are. */
+    const schedule = (moved?: Iterable<string>) => {
+        isStale(moved);
         if (scheduled || detached) return;
         scheduled = true;
         queueMicrotask(reproject);
@@ -549,7 +591,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * proportion to the square of its size. A long edit is still drawn at
      * least every {@link ECHOES_DRAWN_EVERY_MS}.
      */
-    const echo = () => {
+    const echo = (moved?: Iterable<string>) => {
+        isStale(moved);
         if (echoed !== null || detached) return;
         echoed = setTimeout(drawEchoes, ECHOES_DRAWN_EVERY_MS);
     };
@@ -557,7 +600,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (echoed === null) return;
         clearTimeout(echoed);
         echoed = null;
-        schedule();
+        schedule([]);
+    };
+    /** The cards an edit only moved, where that is all it does and they are at the top. */
+    const onlyMoves = ({ positions, sets }: Item): string[] | undefined => {
+        const moved = !sets?.length && positions?.map(fromEntry);
+        return moved && moved.every(([level]) => level === '') ? moved.map(([, id]) => id) : undefined;
     };
 
     /** Whether a kind is on by itself or by its add-on. */
@@ -577,7 +625,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // One action per kind, offered on the canvas and found by name.
-        registered.push(registerAll(kindActions([...session.kinds.values()].filter(works), (kind, ctx) => void addAndChoose(kind, ctx), isOn, knownFor(useMorePlugins.getState().offered))));
+        registered.push(registerAll(kindActions([...session.kinds.values()].filter(works), (kind, ctx, ready) => void addAndChoose(kind, ctx, ready), isOn, knownFor(useMorePlugins.getState().offered))));
         registered.push(registerAll([...groupActions(), ...inputActions()]));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
         if (!app) return;
@@ -705,11 +753,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * new": on the sound cable that is chosen, else joined to what is there
      * where that is plain ({@link playsAtOnce}).
      */
-    const addAndChoose = async (kind: string, ctx?: ActionCtx): Promise<string | null> => {
-        const own = recordedOf(kind)?.sets;
-        const sets = own && new Map(Object.entries(own));
+    const addAndChoose = async (kind: string, ctx?: ActionCtx, ready?: Ready): Promise<string | null> => {
+        const own = ready?.sets ?? recordedOf(kind)?.sets;
         const holder = viewed();
         const spec = session.kinds.get(kind);
+        const tuned = inSongKey(spec);
+        const sets = own || tuned ? new Map(Object.entries({ ...tuned, ...own })) : undefined;
         if (ctx?.ownTrack && spec && isInstrument(spec)) {
             bring(kind);
             addTrack({ name: kindTitle(spec), voice: written({ kind, sets: own ?? Object.fromEntries(firstSets(kind) ?? []) }) });
@@ -719,18 +768,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const wire = ctx?.ownTrack ? null : chosenWire(kind);
         if (wire) {
             const into = store.getState().connections.get(wire)?.targetNodeId ?? '';
-            const on = await binding.insertKind(kind, wire);
+            const on = await binding.insertKind(kind, wire, undefined, sets, ready?.id);
             if (!on || detached) return null;
             store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
             // What moved on to make room stays in sight, unless they went elsewhere meanwhile.
             if (viewed() === holder) stepBackForCards([on, into]);
             return on;
         }
-        const joined = await addJoined(kind, holder, ctx, sets);
+        const joined = await addJoined(kind, holder, ctx, sets, ready?.id);
         const level = joined ? null : scope(holder);
         const size = level && nodeSize(level.model, kind);
         const place = size ? placeInSight(size, holder, ctx?.point) : ctx?.point;
-        const id = joined ?? await binding.addKind(kind, place, sets ?? firstSets(kind));
+        const id = joined ?? await binding.addKind(kind, place, sets ?? firstSets(kind), undefined, ready?.id);
         if (!joined && id && size && place && viewed() === holder) stepBackFor({ ...place, ...size });
         if (!id || detached) return null;
         store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
@@ -740,7 +789,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         return id;
     };
     /** Add it with its cables in one step; null when it has none to be given. */
-    const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
+    const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>, called = kind): Promise<string | null> => {
         const pointed = ctx?.node?.id ?? (ctx?.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
         // An effect goes on the track that is chosen, a group too, which has no card to point at.
         const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : chosenLane();
@@ -749,9 +798,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             // One that goes on clips, or behind an effect of clips alone, is on for those only.
             const song = useArrangementStore.getState().arrangement;
             const mine = !ctx?.node && !holder ? chosenClipIds() : [];
-            const clips = holder || !session.kinds.get(kind)?.switched ? [] : mine.length ? mine : sameClipsAs(model, song, beside);
+            const clips = holder || isSource(session.kinds.get(kind)) || !session.kinds.get(kind)?.switched ? [] : mine.length ? mine : sameClipsAs(model, song, beside);
             const onClips = song && clips.length ? effectOnClips(model, claimed, kind, sets, song, clips, mine.length ? undefined : beside) : null;
-            return onClips ?? playsAtOnce(model, namesTaken(song, claimed), kind, sets, beside);
+            const taken = namesTaken(song, claimed);
+            return onClips ?? (holder ? playsAtOnce : playsOnCanvas)(model, taken, kind, sets, beside, freeId(model, called, taken));
         }, holder, `Add ${kind}`, ctx?.point);
         if (id) bring(kind);
         return id;
@@ -768,7 +818,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }, label, { holder });
         if (!planned || !answer.ok) return null;
         if (planned.room && viewed() === holder) stepBackFor(planned.room);
-        return holder ? `${holder}/${planned.added[0]}` : planned.added[0]!;
+        return holder ? `${holder}/${planned.added[0]}` : planned.added[0] ?? '';
     };
 
     const offs = [
@@ -787,11 +837,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachPluginSounds(session),
         attachPluginEdits(session, {
             recordPluginStep: (...step) => binding.recordPluginStep(...step),
+            takeBack: (...undo) => binding.takeBack(...undo),
             pluginStateNamed: (...named) => binding.pluginStateNamed(...named),
+            changedByPlugin: (...changed) => binding.changedByPlugin(...changed),
+            rename: (...to) => binding.rename(...to),
         }),
         attachCoreWritten(session),
         attachCoreTransport(session),
-        ...(inDesktopCore() ? [attachSetList(session)] : []),
+        ...(inDesktopCore() || inWebCore() ? [attachSetList(session)] : []),
         attachKeep(session),
         attachCoreLink(session),
         attachCoreClock(session),
@@ -817,7 +870,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }),
         session.on('settled', drawEchoes),
         // A track's card is called what the song calls it.
-        session.on('songRead', schedule),
+        session.on('songRead', () => schedule()),
         session.on('song', (op) => { if (op.op === 'set' ? op.ref.endsWith('.name') : op.op === 'node' && op.kind === 'track') schedule(); }),
         session.on('inside', (_kind, line) => {
             if (/^(node|kind) /.test(line)) readGroups();
@@ -833,7 +886,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         useCanvasNavigationStore.subscribe((state, before) => {
             if (state.currentViewNodeId !== before.currentViewNodeId && state.currentViewNodeId) void readDownTo(state.currentViewNodeId);
         }),
-        session.on('layout', (_op, _line, echoOfEdit) => (echoOfEdit ? echo() : schedule())),
+        session.on('layout', (op, _line, echoOfEdit) => {
+            const [, moved] = (op.op === 'set' && op.ref.match(/^([^.]+)\.[xy]$/)) || [];
+            (echoOfEdit ? echo : schedule)(moved === undefined ? undefined : [moved]);
+        }),
         // A node inside a group is named as it is on the canvas (`g/gen`), as the engine says it.
         session.on('failed', (text) => notice({ level: 'failed', text, node: text.split(/[\s:']/).find((word) => word !== '' && isNodeHere(word)) })),
         session.on('problem', (text) => notice({ level: 'problem', text })),
@@ -911,6 +967,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     /** What is known of the steps made in plugins' own windows. */
     const pluginSteps = new WeakMap<HistoryEntry, { bare: Set<string>; owes: boolean }>();
+    /** What plugins did, of the steps of undo: a step may have more in it, the name of a track. */
+    const pluginVerbs = new WeakSet<EditVerb>();
+    const aloneListeners = new Set<(line: string) => void>();
+    const alone = (line: string) => { for (const listener of aloneListeners) listener(line); };
     const linesOf = (verbs: readonly EditVerb[] = []): string[] => coreVerbs(verbs).flatMap((verb) => verb.lines);
     /**
      * The steps that meet the input `line` sets as it is now: back to the last
@@ -927,8 +987,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         return [...upTo(entries.slice(0, cursor).reverse(), 'inverse'), ...upTo(entries.slice(cursor), 'verbs')];
     };
 
-    const recordEntry = (doLines: string[], undoLines: string[], label: string, noted?: Map<string, string>) => {
+    const recordEntry = (doLines: string[], undoLines: string[], label: string, noted?: Map<string, string>, byPlugin = false) => {
         const verbs: EditVerb[] = [{ domain: 'core', verb: { lines: doLines } }];
+        if (byPlugin) pluginVerbs.add(verbs[0]!);
         const inverse: EditVerb[] = [{ domain: 'core', verb: { lines: undoLines } }];
         expect(inverse, noted ?? noteHolds(guardModel(), touchedBy([...doLines, ...undoLines])));
         useHistoryStore.getState().record(verbs, inverse, label, 'graph');
@@ -1024,11 +1085,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     if (!queue.some((q) => q.sets?.includes(key))) overlayOf(level).sets.delete(ref);
                 }
                 moveHistoryWhenRecorded();
-                schedule();
+                schedule(onlyMoves(item));
             }
         } finally {
             running = false;
-            schedule();
+            schedule([]);
         }
     };
 
@@ -1110,6 +1171,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             item.answered?.({ ok: false, undo: [], reasons: ['the patch was let go before the edit was asked for'], gone: true }, []);
             return;
         }
+        if (item.record || item.aside || item.history) settleKnobs(binding);
         const owner = item.record ? (item.batch !== undefined ? item.batch : batch) : null;
         const last = queue[queue.length - 1];
         if (item.key && last && !last.started && last.key === item.key && last.batch === owner && last.record === item.record) {
@@ -1120,7 +1182,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (owner) owner.pending++;
             queue.push({ ...item, batch: owner });
         }
-        schedule();
+        schedule(onlyMoves({ ...item, batch: owner }));
         void pump();
     };
 
@@ -1330,7 +1392,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     ...edit,
                     build: () => {
                         choosing = there ??= new Set(session.patch.nodes.keys());
-                        return leftToDo(session.patch, lines);
+                        return leftToDo(session.patch, mapsBack(session.patch, lines, back.length === asked.length ? back[n]!.lines : []));
                     },
                     answered: (result) => {
                         if (result.ok && back.length === asked.length) back[n]!.lines = result.undo;
@@ -1840,7 +1902,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         model,
         hub,
         stats,
-        async addKind(kind, position, sets = new Map(), constants = new Map()) {
+        async addKind(kind, position, sets = new Map(), constants = new Map(), called = kind) {
             if (!session.kinds.has(kind)) {
                 refuse(`the engine does not know the kind '${kind}'`);
                 return null;
@@ -1857,7 +1919,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return null;
             }
             const claimed = reservedOf(levelOf(level));
-            const { id, lines } = addNodeLines(level.model, kind, position, sets, claimed);
+            const { id, lines } = addNodeLines(level.model, kind, position, sets, claimed, undefined, called);
             for (const [port, constant] of constants) lines[0] += ` ${port}=${constant}`;
             claimed.add(id);
             bring(kind);
@@ -1874,14 +1936,28 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
         addWanted: addAndChoose,
-        changedByPlugin(lines, undo, label) {
-            if (label) recordEntry([...lines], [...undo], label);
-            else for (const line of lines) passOver(line, undo);
+        async shareKeys(parts, label) {
+            const taken = await addPlanned((model, claimed) => sharedLines(model, claimed, parts), viewed(), label);
+            for (const { on } of parts) if (typeof on !== 'string') bring(on.kind);
+            return taken !== null;
         },
-        recordPluginStep({ lines, undo, bare, owes }, onto) {
+        changedByPlugin(lines, undo) {
+            for (const line of lines) {
+                passOver(line, undo);
+                alone(line);
+            }
+        },
+        recordPluginStep({ lines, undo, bare, owes, label }, onto, also) {
             const into = onto && useHistoryStore.getState().takeOut(onto) ? onto : undefined;
             const had = into && pluginSteps.get(into);
-            recordEntry(lastPerInput([...linesOf(into?.verbs), ...lines]), lastPerInput([...undo, ...linesOf(into?.inverse)]), 'Change the plugin');
+            const history = useHistoryStore.getState();
+            const called = label ?? into?.label ?? 'Change the plugin';
+            history.begin(called, into?.scope ?? 'graph');
+            const beyond = (verbs: readonly EditVerb[] = []) => verbs.filter(({ domain }) => domain !== 'core');
+            if (into) history.record(beyond(into.verbs), beyond(into.inverse), called, into.scope);
+            recordEntry(lastPerInput([...linesOf(into?.verbs), ...lines]), lastPerInput([...undo, ...linesOf(into?.inverse)]), called, undefined, true);
+            also?.();
+            history.commit();
             const { entries, cursor } = useHistoryStore.getState();
             const entry = entries[cursor - 1]!;
             // What the step it goes into gave first is not bare for being given again.
@@ -1889,12 +1965,21 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             pluginSteps.set(entry, { bare: new Set([...(had?.bare ?? []), ...bare.filter((ref) => !given.has(ref))]), owes: owes || !!had?.owes });
             return entry;
         },
+        takeBack(undo) {
+            enqueue({ build: () => [...undo], record: false, label: 'Undo' });
+        },
         pluginStateNamed(line, was, step) {
             passOver(line, [], false, stepsOn(line), (noted) => !was || expects(noted, line, was.value));
             const plugin = step && pluginSteps.get(step);
             if (plugin) plugin.owes = false;
+            alone(line);
         },
-        async insertKind(kind, wire, position) {
+        onPluginAlone(listener) {
+            aloneListeners.add(listener);
+            return () => aloneListeners.delete(listener);
+        },
+        byPlugin: (entry) => entry.verbs.some((verb) => pluginVerbs.has(verb)),
+        async insertKind(kind, wire, position, sets = new Map(), called = kind) {
             // A wire at the level it is on: `g/lp.audio` is the wire into lp.audio inside g.
             const lead = parseLeadConnection(wire);
             const { holder, local } = splitStoreId(wire);
@@ -1916,7 +2001,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return null;
             }
             const claimed = reservedOf(levelOf(level));
-            const { id, lines } = addNodeLines(level.model, kind, position, new Map(), claimed);
+            const { id, lines } = addNodeLines(level.model, kind, position, sets, claimed, undefined, called);
             claimed.add(id);
             bring(kind);
             enqueue({

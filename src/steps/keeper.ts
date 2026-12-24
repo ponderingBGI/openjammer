@@ -8,6 +8,10 @@
  * and quiet ones for what the app does by itself. So whatever changes the
  * project, the steps always lead to it as it is.
  *
+ * What a person does in a plugin's own window comes in parts: the values as
+ * they are set, the step of undo a moment later, what the plugin holds then
+ * after that. All of it is one step in the end.
+ *
  * Undo and redo turn steps off and on. Going back, turning an old step off
  * and changing what it did are one edit each: the difference between the
  * project as it is and as the steps then make it, so nothing else moves and
@@ -15,11 +19,12 @@
  */
 
 import { describeHistoryEntry } from '../a11y/historyPhrase';
+import { TRANSPORT_KIND } from '../core/backstage';
 import type { CoreGraphBinding } from '../core/coreGraph';
 import { keepFree } from '../core/keptFree';
 import { kindAfter, portLine } from '../core/coreGroups';
 import { songEditsSent, songEditsWait } from '../core/coreSongQueue';
-import { cloneDoc, emptyDoc, words, type CoreDoc, type Kind } from '../core/protocol';
+import { cloneDoc, emptyDoc, splitRef, words, type CoreDoc, type Kind } from '../core/protocol';
 import { nodeName } from '../engine/registry';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
@@ -28,13 +33,15 @@ import { songWords } from './about';
 import { bring, type Wanted } from './bring';
 import { StepLog } from './log';
 import { Recipe, type Note, type Step } from './recipe';
-import { differs, emptyState, fork, insideLines, linesOf, stateNow, take, withLoose, type State } from './state';
+import { differs, emptyState, fork, insideLines, levelOf, linesOf, stateNow, take, withLoose, type State } from './state';
 import { useSteps } from './view';
 
 /** What was not a step of undo is written down once nothing changed for so long, in milliseconds. */
 const CALM = 400;
 /** How long what was recorded takes to be in the song after the recording stops, in milliseconds. */
 const LANDS = 600;
+/** What a plugin does by itself so long after a step about its card, in milliseconds, is part of that step: a large sound takes its time. */
+const FOLLOWS = 30_000;
 /** The steps of undo that a project opened again still has. */
 const KEPT_UNDO = 30;
 
@@ -49,6 +56,24 @@ const inWords = (lines: string[]) => songWords(lines) ?? describeHistoryEntry({ 
 
 /** What a line is about: the input it sets, or all of it. Two that set the same input are about one thing. */
 const aimOf = (line: string): string => /^((?:inside \S+ |song |layout )?)(?:un)?set (\S+)/.exec(line)?.slice(1).join('') ?? line;
+
+/** The card at the top of the patch that a line gives a value, a kind or a name, or makes. */
+const cardOf = (line: string): string | undefined => /^(?:layout )?(?:(?:un)?set ([^\s.]+)\.|(?:node|kind) (\S+))/.exec(line)?.slice(1).find(Boolean);
+
+/** Lines, and more that came after them: of two that set the same input the later one holds. */
+const joined = (lines: readonly string[], more: readonly string[]): string[] => {
+    const again = new Set(more.map(aimOf));
+    return [...lines.filter((line) => !again.has(aimOf(line))), ...more];
+};
+
+/** What the input that a line sets was set to in a state. */
+function heldBy(state: State, line: string): string | undefined {
+    const { level, op } = levelOf(line);
+    const ref = /^(?:un)?set (\S+)/.exec(op)?.[1];
+    if (!ref || level === 'song') return undefined;
+    const [id, port] = splitRef(ref);
+    return state[level].nodes.get(id)?.sets.get(port);
+}
 
 /** A port line as this page writes it, whoever wrote it. */
 function portAs(line: string): string {
@@ -67,6 +92,14 @@ export class StepKeeper {
     private readonly touched = { patch: false, layout: false, song: new Set<string>(), wholeSong: false, insides: new Set<string>(), byOthers: false };
     /** What somebody else, or the engine, asked for since, as lines of a step. */
     private readonly theirs: string[] = [];
+    /** Of that, what a plugin did by itself (`aimOf`): no step of its own. */
+    private readonly alone = new Set<string>();
+    /** The steps about one card alone that somebody else did: a plugin's step of undo that comes yet has what they did in it. */
+    private readonly early = new Map<string, number[]>();
+    /** The steps in which another program set nothing but the tempo. */
+    private readonly conducted = new Set<number>();
+    /** A step of undo of a plugin that a fuller one takes the place of now. */
+    private replaced: HistoryEntry | null = null;
     /** The ports of each group, kept current line by line: the kinds are read again only a moment later. */
     private readonly ports = new Map<string, Map<string, string>>();
     private moves = new WeakMap<HistoryEntry, Moves>();
@@ -139,6 +172,10 @@ export class StepKeeper {
                 else this.changed(true);
             }),
             session.on('stepsFree', () => void this.askPen()),
+            binding.onPluginAlone((line) => {
+                this.alone.add(aimOf(line));
+                this.changed(false);
+            }),
             useHistoryStore.subscribe((now, before) => this.followHistory(now, before)),
             useArrangementStore.subscribe((now, before) => { if (before.isRecording && !now.isRecording) this.recorded = Date.now(); }),
         ];
@@ -202,6 +239,7 @@ export class StepKeeper {
         for (const line of lines) take(was, line);
         this.meetNew(now);
         this.theirs.length = 0;
+        this.alone.clear();
         Object.assign(touched, { patch: false, layout: false, wholeSong: false, byOthers: false });
         touched.song.clear();
         touched.insides.clear();
@@ -285,10 +323,84 @@ export class StepKeeper {
         useSteps.setState((view) => ({ turn: view.turn + 1 }));
     }
 
-    private step(says: string, lines: string[], quiet = false): number {
+    private step(says: string, lines: string[], quiet = false, instead: number[] = []): number {
         const id = this.recipe.nextId;
         const { at } = this.recipe;
-        this.write({ k: 'step', id, t: Date.now(), says, lines, ...(at !== null ? { after: at } : {}), ...(quiet ? { quiet } : {}) });
+        this.write({ k: 'step', id, t: Date.now(), says, lines, ...(at !== null ? { after: at } : {}), ...(quiet ? { quiet } : {}), ...(instead.length ? { for: instead } : {}) });
+        return id;
+    }
+
+    /** The steps the project has in it now, without those that wait. */
+    private get done(): Step[] {
+        const { steps, at } = this.recipe;
+        return at === null ? steps : steps.slice(0, this.recipe.place(at) + 1);
+    }
+
+    /** What plugins did by themselves: part of the step that had them do it, or quiet. With `before`, it is what they held all along until those steps. */
+    private follow(lines: string[], before?: Step[]): void {
+        for (const card of new Set(lines.map(cardOf))) {
+            const its = lines.filter((line) => cardOf(line) === card);
+            const step = this.done.filter((one) => !one.off && !before?.includes(one) && one.lines.some((line) => cardOf(line) === card)).at(-1);
+            if (step && (before || (!step.quiet && Date.now() - step.t < FOLLOWS))) this.write({ k: 'edit', id: step.id, lines: joined(step.lines, its) });
+            else this.step(inWords(its), its, true);
+        }
+    }
+
+    private isTempo(line: string): boolean {
+        const [, id, port] = /^(?:un)?set (\S+)\.(\S+)/.exec(line) ?? [];
+        return id !== undefined && (port === 'bpm' || port === 'map') && this.session.patch.nodes.get(id)?.kind === TRANSPORT_KIND;
+    }
+
+    /** What came with no step of undo. Of a plugin's card alone, it may be the beginning of one. */
+    private others(lines: string[], quiet = false): void {
+        if (!lines.length) return;
+        const conducts = !quiet && lines.every((line) => this.isTempo(line));
+        // One that conducts sets the tempo anew at every scene: the first time is a step, and the others go on with it.
+        const goesOn = conducts && lines.every((line) => this.conducted.has(this.done.filter((step) => !step.off && step.lines.some((one) => aimOf(one) === aimOf(line))).at(-1)?.id ?? 0));
+        const id = this.step(inWords(lines), lines, quiet || goesOn);
+        if (conducts) this.conducted.add(id);
+        const card = cardOf(lines[0]!);
+        if (card !== undefined && lines.every((line) => cardOf(line) === card)) this.early.set(card, [...(this.early.get(card) ?? []), id]);
+    }
+
+    /** What a plugin did, as one step: with what of it was written down before, and what the step of undo it takes the place of did. */
+    private plugins(entry: HistoryEntry, replaced: HistoryEntry | null, lines: string[]): number | null {
+        const linesOf = (verbs: HistoryEntry['verbs']) => verbs.flatMap((verb) => (verb.domain === 'core' ? verb.verb.lines : []));
+        const back = new Map(linesOf(entry.inverse).map((line) => [aimOf(line), line]));
+        const cards = new Set(linesOf(entry.verbs).map(cardOf));
+        const before = [...cards].flatMap((card) => (card === undefined ? [] : this.early.get(card) ?? []));
+        for (const card of cards) if (card !== undefined) this.early.delete(card);
+        const had = replaced && this.moves.get(replaced)?.undo.flatMap((note) => (note.k === 'off' ? note.ids : []))[0];
+        const { done } = this;
+        const begun = new Set<string>();
+        const instead = done.filter((step) => {
+            if (step.off || step.name || (step.id !== had && !before.includes(step.id))) return false;
+            // Another client's is no part of it: what takes this back leads to that, and not to what was before.
+            const found = this.recipe.before(step.id);
+            const part = step.id === had || step.lines.every((line) => {
+                const [aim, was] = [aimOf(line), heldBy(found, line)];
+                return begun.has(aim) || (back.has(aim) && back.get(aim) !== line && (was === undefined || back.get(aim)!.endsWith(` ${was}`)));
+            });
+            if (part) for (const line of step.lines) begun.add(aimOf(line));
+            return part;
+        });
+        // What another step set anew since then stays as that left it.
+        const since = (step: Step) => new Set(done.slice(done.indexOf(step) + 1).flatMap((later) => (later.off || instead.includes(later) ? [] : later.lines.map(aimOf))));
+        const all = instead.reduceRight((more, step) => {
+            const anew = since(step);
+            return joined(step.lines.filter((line) => !anew.has(aimOf(line))), more);
+        }, lines);
+        if (!all.length) return null;
+        // What it held before, where nothing said so yet: or nothing could bring that back.
+        const found = [...back].flatMap(([aim, was]) => {
+            const first = instead.find((step) => step.lines.some((line) => aimOf(line) === aim));
+            const then = first ? this.recipe.before(first.id) : this.recipe.now();
+            return was.startsWith('set ') && heldBy(then, was) === undefined ? [was] : [];
+        });
+        this.follow(found, instead);
+        const ids = instead.map((step) => step.id);
+        const id = this.step(describeHistoryEntry(entry, nameOf).name, all, false, ids);
+        useSteps.setState((view) => (view.chosen !== null && ids.includes(view.chosen) ? { chosen: id } : {}));
         return id;
     }
 
@@ -318,8 +430,16 @@ export class StepKeeper {
     private rest(): void {
         if (!this.whole) return;
         const { byOthers } = this.touched;
-        const lines = this.diff();
-        if (lines.length) this.step(inWords(lines), lines, !byOthers && !lines.some((line) => /^(?:(?:song )?del |song node \S+ (?:track|clip)\b)/.test(line)));
+        const [alone, lines] = this.parted(() => this.diff());
+        this.others(lines, !byOthers && !lines.some((line) => /^(?:(?:song )?del |song node \S+ (?:track|clip)\b)/.test(line)));
+        this.follow(alone);
+    }
+
+    /** Lines, and before them those of them that a plugin did by itself. */
+    private parted(work: () => string[]): [alone: string[], rest: string[]] {
+        const by = new Set(this.alone);
+        const lines = work();
+        return [lines.filter((line) => by.has(aimOf(line))), lines.filter((line) => !by.has(aimOf(line)))];
     }
 
     private async settle(): Promise<void> {
@@ -332,13 +452,16 @@ export class StepKeeper {
         if (!this.started || (now.entries === before.entries && now.cursor === before.cursor)) return;
         const newest = now.entries[now.cursor - 1];
         if (now.entries !== before.entries && newest && !before.entries.includes(newest)) return this.came(newest);
+        // Taken out for one with more in it, which comes next.
+        const last = before.entries.at(-1);
+        this.replaced = last && before.cursor === before.entries.length && now.cursor === before.cursor - 1 && now.entries.length === now.cursor && this.binding.byPlugin(last) ? last : null;
         const moved = (from: number, to: number) => before.entries.slice(from, to).filter((entry) => now.entries.includes(entry));
         const [undone, redone] = [moved(now.cursor, before.cursor).reverse(), moved(before.cursor, now.cursor)];
         if (!undone.length && !redone.length) return;
         void this.run(async () => {
             await this.binding.idle();
             await songEditsSent();
-            this.stepApart(this.apart());
+            this.stepApart(this.parted(() => this.apart()));
             this.diff();
             for (const entry of undone) this.move(entry, 'undo', 'redo');
             for (const entry of redone) this.move(entry, 'redo', 'undo');
@@ -362,17 +485,18 @@ export class StepKeeper {
             this.moves.set(entry, this.acting.moves);
             return;
         }
+        const { replaced } = this;
+        this.replaced = null;
         const says = describeHistoryEntry(entry, nameOf).name;
         const down = (lines: string[]) => {
-            if (!lines.length) return;
+            const id = this.binding.byPlugin(entry) ? this.plugins(entry, replaced, lines) : lines.length ? this.step(says, lines) : null;
             // Another page writes the steps down, this one's too, under numbers of its own.
-            if (!this.mine) return void this.step(says, lines);
-            const id = this.step(says, lines);
+            if (id === null || !this.mine) return;
             this.moves.set(entry, { undo: [{ k: 'off', ids: [id] }], redo: [{ k: 'on', ids: [id] }] });
         };
         // The patch holds it already. What the song's edits lead to is there once the engine took them.
         if (ofPatch && !songEditsWait() && !this.queued) {
-            const [theirs, lines] = [this.apart(entry), this.diff()];
+            const [theirs, lines] = [this.parted(() => this.apart(entry)), this.diff()];
             void this.run(async () => {
                 this.stepApart(theirs);
                 down(lines);
@@ -380,14 +504,15 @@ export class StepKeeper {
         } else {
             void this.run(async () => {
                 await songEditsSent();
-                this.stepApart(this.apart(entry));
+                this.stepApart(this.parted(() => this.apart(entry)));
                 down(this.diff());
             });
         }
     }
 
-    private stepApart(lines: string[]): void {
-        if (lines.length) this.step(inWords(lines), lines);
+    private stepApart([alone, lines]: [alone: string[], rest: string[]]): void {
+        this.follow(alone);
+        this.others(lines);
     }
 
     /** Whether the steps lead to the project as it is, a moment from now: what they miss is a quiet step. */
@@ -426,6 +551,8 @@ export class StepKeeper {
             for (const note of notes) this.recipe.add(note);
             // Steps by the same numbers may be other ones now.
             this.moves = new WeakMap();
+            this.early.clear();
+            this.conducted.clear();
             const still = !looked || this.has(looked);
             useSteps.setState((view) => ({ turn: view.turn + 1, chosen: still ? view.chosen : null }));
             if (this.mine) this.check();

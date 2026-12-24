@@ -1,5 +1,5 @@
 import type { Card } from './card';
 
 export default {
-    words: 'auto wah',
+    words: 'auto wah, filter sweep, sweep',
 } satisfies Card;

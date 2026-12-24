@@ -52,10 +52,10 @@ describe('whether the letters of the computer play', () => {
 
     it('is said of each keyboard, with the number that switches it on', async () => {
         setKeysModes(new Map([['keys', 2], ['pads', 3]]));
-        expect(await says('pads')).toBe('The letters of the computer are shortcuts now and play nothing: to play pads the person presses 3, its number.');
+        expect(await says('pads')).toBe('The letters of the computer are shortcuts now and play nothing: `keys on pads` lets them play pads, and so does 3, its number, when the person presses it.');
         setKeysMode(3);
         expect(await says('pads')).toBe('The letters of the computer play pads.');
-        expect(await says('keys')).toContain('the person presses 2');
+        expect(await says('keys')).toContain('`keys on keys`');
     });
 });
 

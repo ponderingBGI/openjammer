@@ -86,6 +86,8 @@ export async function chooseProject(options: ChooseOptions): Promise<ProjectChoi
         options.remember(meta.id);
         const mine = await options.lock(meta.id);
         if (mine) meta = await storage.touch(meta);
+        // What it began as says whether it was only looked at, and draws its sheet.
+        if (fresh && mine) await storage.writeNote(meta.id, 'start.json', startText({ patch: options.example.patch, layout: '', example: true }));
         if (fresh) return { storage, meta, start: { patch: options.example.patch }, readOnly: !mine, recent, steps: '' };
         let log = await storage.read(meta.id);
         const whole = wholeLog(log);

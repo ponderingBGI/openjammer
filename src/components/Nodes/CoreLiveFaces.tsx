@@ -435,7 +435,7 @@ function RecorderPanel({ node }: { node: GraphNode }) {
                 className="recorder-arm"
                 aria-pressed={recording}
                 disabled={!session}
-                title={recording ? 'End the take' : fed ? `Record what reaches ${node.id} until Stop, or until its seconds run out` : 'Wire sound into its audio input, then Record'}
+                title={recording ? 'End the take' : fed ? `Record what reaches ${node.id} until Stop, or until its seconds run out` : 'Record all you hear until Stop. With a cable, only what comes through it'}
                 onClick={() => void press()}
             >
                 {recording ? 'Stop' : 'Record'}

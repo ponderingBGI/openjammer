@@ -87,12 +87,16 @@ export interface DawProject {
     sounds: Map<string, DawSound>;
     /** The beats a minute each of them was made at that goes with the song's tempo. The others play at their own speed. */
     paces: Map<string, number>;
-    /** What it has that a song has no place for, or that is missing from it, in words for the player. */
+    /** What it has that a song has no place for, in words for the player. */
     lost: string[];
+    /** The sounds its clips play that are not there, by the names of their files. */
+    missing: string[];
 }
 
 type Unit = 'beats' | 'seconds';
 
+/** What a program calls a track that nobody named. */
+const UNNAMED = /^(\d+[- ])?(audio|midi|inst|instrument|track|group)?[- ]?\d*$/i;
 /** Rounds of a loop laid out one by one: the most a clip has. */
 const MOST_ROUNDS = 4096;
 /** Beats closer than this are the same. */
@@ -400,7 +404,6 @@ class Layout {
     }
 }
 
-const listed = (names: readonly string[]): string => (names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(' and '));
 
 /** The meters a line of them says, from the one the project begins in on. */
 function metersOf(line: Element | undefined, begins: Element | undefined, layout: Layout, ppq: number): SongMeter[] {
@@ -620,8 +623,6 @@ export function readProject(project: Element, files: FileSet, ppq = 960): DawPro
     const markers = childOf(arrangement, 'Markers') ?? childOf(lanes, 'markers') ?? childOf(lanes, 'Markers');
     const marks = markers ? childrenOf(markers, 'Marker').map((mark) => ({ tick: Math.max(0, ticks(layout.beats(numberOf(mark, 'time') ?? 0, unitOf(markers, 'timeUnit', lanes?.contains(markers) ? unitOf(lanes, 'timeUnit', 'beats') : 'beats')))), name: mark.getAttribute('name') ?? '' })) : [];
 
-    const gone = [...new Set([...layout.outside, ...missing])].map((path) => path.split(/[\\/]/).at(-1)!);
-    if (gone.length) lost.push(`${listed(gone)} ${gone.length === 1 ? 'is' : 'are'} not in the file.`);
     // A sound of the song has one tempo of its own: the one most of it is played at.
     const bpms = new Map<string, number>();
     let others = 0;
@@ -635,11 +636,17 @@ export function readProject(project: Element, files: FileSet, ppq = 960): DawPro
     }
     if (others) lost.push(`${others === 1 ? 'A clip plays its sound' : `${others} clips play their sound`} faster or slower there than most of that sound, and like the rest of it here.`);
     if (uneven) lost.push(`${uneven === 1 ? 'A sound was' : `${uneven} sounds were`} stretched more in one place than in another there, and ${uneven === 1 ? 'is' : 'are'} evenly here.`);
+    /** Those that played something, and nothing that is here. */
+    const silenced = new Set(tracks.filter(({ clips }) => clips.length).map(({ id }) => id));
     for (const track of tracks) track.clips = track.clips.filter(({ plays }) => !('sound' in plays) || sounds.has(plays.sound));
 
     // Tracks with nothing on them stay behind, and groups with nothing in them.
     const kept = new Set<string>();
     for (const track of [...tracks].reverse()) if (track.clips.length || kept.has(track.id)) for (const id of [track.id, track.into]) if (id !== undefined) kept.add(id);
+
+    const holders = new Set([...known].filter(([el]) => childOf(el, 'Track')).map(([, { id }]) => id));
+    const bare = tracks.filter(({ id, name }) => !holders.has(id) && !kept.has(id) && !silenced.has(id) && !UNNAMED.test(name)).map(({ name }) => name);
+    if (bare.length) lost.push(`${bare.join(', ')}: nothing is on ${bare.length === 1 ? 'it, so it' : 'them, so they'} stayed behind.`);
 
     return {
         ...(tempoBpm ? { tempoBpm } : {}),
@@ -651,5 +658,6 @@ export function readProject(project: Element, files: FileSet, ppq = 960): DawPro
         sounds,
         paces: bpms,
         lost,
+        missing: [...new Set([...layout.outside, ...missing])].map((path) => path.split(/[\\/]/).at(-1)!),
     };
 }

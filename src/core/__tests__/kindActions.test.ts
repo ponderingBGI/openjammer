@@ -2,8 +2,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { firstCommands } from '../../components/Ask/commands';
-import { buildMenuCtx } from '../../store/actionContext';
+import { firstCommands, fittingCommands } from '../../components/Ask/commands';
+import { buildMenuCtx, buildPaletteCtx } from '../../store/actionContext';
 import { _resetForTests, registerAll, searchCommands } from '../../store/commandRegistry';
 import { JOINT_KINDS } from '../joins';
 import { goesOnAWire, kindActionId, kindActions, kindGroup } from '../kindActions';
@@ -20,12 +20,12 @@ describe('kind actions', () => {
     it('groups by the id prefix, in a fixed order, sorted by name within a group', () => {
         const actions = kindActions(kinds, () => {});
         // What stands on a cable is no card to pick, nor a track, which the timeline makes, and one that another replaced, or an instrument that ships, only runs where a patch has it.
-        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.drums', 'audio.level', 'audio.mix', 'audio.poly', 'audio.send', 'audio.voice', 'ctl.sway', 'ctl.trigger', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui', 'timeline.track'].map(kindActionId));
+        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.drums', 'audio.level', 'audio.mix', 'audio.poly', 'audio.send', 'audio.voice', 'ctl.sway', 'ctl.trigger', 'ctl.vibrato', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui', 'timeline.track'].map(kindActionId));
         const groups = [...new Set(actions.map((a) => a.group))];
         // Families the table does not know come last, their prefix title-cased.
-        expect(groups).toEqual(['Sound', 'Instruments', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Caption', 'Dataset', 'Lora']);
+        expect(groups).toEqual(['Sound', 'Instruments', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Light', 'Caption', 'Dataset', 'Lora']);
         expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys', 'Add MIDI in', 'Add MIDI out']);
-        const sound = actions.filter((a) => a.group === 'Sound').map((a) => a.title);
+        const sound = actions.filter((a) => a.group === 'Sound' && !a.from).map((a) => a.title);
         expect(sound).toEqual([...sound].sort((a, b) => a.localeCompare(b)));
         expect(actions.find((a) => a.id === kindActionId('audio.filter'))).toMatchObject({ title: 'Add Filter', surfaces: ['palette', 'menu'] });
         expect(kindGroup('synth.fm')).toBe('Synth');
@@ -42,6 +42,18 @@ describe('kind actions', () => {
         registerAll(actions);
         expect(searchCommands('acme').map((a) => a.title)).toEqual(['Add Mid', 'Add Mid']);
         expect(searchCommands('reverb').map((a) => a.id)).toContain(kindActionId('clap.com.acme.mid'));
+    });
+
+    it('has what comes ready set by its own name, and says what it is one of', () => {
+        const add = vi.fn();
+        registerAll(kindActions(kinds, add));
+        const first = (words: string) => fittingCommands(words, buildPaletteCtx())[0]?.action;
+        expect(first('telephone')).toMatchObject({ title: 'Add Telephone', from: 'Filter', kind: 'audio.filter' });
+        expect(first('cut the lows')?.title).toBe('Add Low cut');
+        expect(first('radio voice')?.title).toBe('Add Telephone');
+        expect(first('filter')?.title).toBe('Add Filter');
+        void first('low cut')?.run({ targetKinds: [], selectedIds: [] });
+        expect(add).toHaveBeenCalledExactlyOnceWith('audio.filter', expect.anything(), expect.objectContaining({ id: 'x.low-cut', sets: { mode: 1, cutoff: 100 } }));
     });
 
     it('says which kinds go on a sound wire', () => {
@@ -63,7 +75,7 @@ describe('kind actions', () => {
         const ctx = buildMenuCtx({ point: { x: 120, y: 80 } });
         const offered = firstCommands(ctx).map(({ action }) => action);
         // Not one that another replaced, nor the parts every patch is made of, but for those on the shelf, nor the timeline's own tracks.
-        expect(kinds.map(({ id }) => id).filter((id) => !JOINT_KINDS.has(id) && !offered.some((action) => action.id === kindActionId(id)))).toEqual(['audio.drums', 'audio.gain', 'audio.mono', 'audio.out', 'audio.poly', 'audio.switch', 'audio.voice', 'audio.widen', 'ctl.print', 'ctl.probe', 'ctl.transport', 'picture.comfyui', 'timeline.track']);
+        expect(kinds.map(({ id }) => id).filter((id) => !JOINT_KINDS.has(id) && !offered.some((action) => action.id === kindActionId(id)))).toEqual(['audio.drums', 'audio.gain', 'audio.mono', 'audio.out', 'audio.poly', 'audio.switch', 'audio.voice', 'audio.widen', 'ctl.print', 'ctl.probe', 'ctl.transport', 'ctl.vibrato', 'picture.comfyui', 'timeline.track']);
         for (const title of ['Add Print', 'Add Probe', 'Add Mono', 'Add Widen']) {
             expect(searchCommands(title.slice(4)).some((action) => action.title === title), title).toBe(true);
         }

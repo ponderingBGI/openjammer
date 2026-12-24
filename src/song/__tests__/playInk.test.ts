@@ -36,7 +36,7 @@ const wire = (from: string, to: string): [string, Connection] => [`${to}.notes`,
 
 const said = new Map<string, (...words: string[]) => void>();
 const session = {
-    patch: docFromLines(['node keys keys.in', 'node pads keys.in', 'node synth audio.poly', 'node drums audio.poly']),
+    patch: docFromLines(['node keys keys.in', 'node pads keys.in', 'node synth audio.poly', 'node drums audio.poly', 'wire keys.notes -> synth.notes', 'wire pads.notes -> drums.notes']),
     on: (event: string, hear: (...words: string[]) => void) => { said.set(event, hear); return () => said.delete(event); },
 } as unknown as CoreSession;
 
@@ -407,6 +407,46 @@ describe('a take of a microphone in a page', () => {
         sing(BAR);
         useArrangementStore.setState({ isRecording: false });
         expect(kept()).toEqual([false, true, false, false]);
+    });
+});
+
+describe('what an open microphone heard', () => {
+    const hear = (only: Promise<boolean>) => {
+        const take = new Take(48000, 1, 0, 0);
+        take.add(new Float32Array(48000));
+        take.over = true;
+        take.onlySong = vi.fn(() => only);
+        useInk.getState().sound('synth', take, now, { tick: 0, rolling: false, ticksPerMs: PER_MS });
+        return { id: useInk.getState().phrases.at(-1)!.id, asked: take.onlySong };
+    };
+    const phrase = (id: number) => useInk.getState().phrases.find((one) => one.id === id)!;
+    const isKept = (id: number) => Boolean(phrase(id).keeping || phrase(id).kept);
+    beforeEach(() => store().setArrangement(songWith()));
+
+    it('does not go into the song with Play where it is only the song again', async () => {
+        const { id, asked } = hear(Promise.resolve(true));
+        playSong();
+        await vi.waitFor(() => expect(driver.play).toHaveBeenCalledOnce());
+        expect(asked).toHaveBeenCalledOnce();
+        expect(isKept(id)).toBe(false);
+    });
+    it('goes into it where somebody sang, and once', async () => {
+        const { id, asked } = hear(new Promise((told) => setTimeout(told, 20, false)));
+        // With no engine there is no place for the sound, so it is counted as it goes there.
+        let times = 0;
+        const end = useInk.subscribe((ink, before) => { if (ink.phrases.some((one) => one.id === id && one.keeping) && !before.phrases.some((one) => one.id === id && one.keeping)) times++; });
+        playSong();
+        playSong();
+        expect(times).toBe(0);
+        await vi.waitFor(() => expect(times).toBe(1));
+        end();
+        expect(asked).toHaveBeenCalledOnce();
+    });
+    it('is kept by a press, whatever it is', () => {
+        const { id, asked } = hear(Promise.resolve(true));
+        void keepPhrase(phrase(id), 'track-1');
+        expect(asked).not.toHaveBeenCalled();
+        expect(isKept(id)).toBe(true);
     });
 });
 

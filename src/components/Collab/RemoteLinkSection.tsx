@@ -158,7 +158,7 @@ export function RemoteLinkSection() {
             {heldTotal > 0 && (
                 <Callout variant="warning" title={`${heldTotal} ${heldTotal === 1 ? 'edit' : 'edits'} from ${who} held back`}>
                     <p className="collab-remote-held">
-                        Not pinned here: letting {heldTotal === 1 ? 'it' : 'them'} through runs {heldTotal === 1 ? 'its' : 'their'} code on this computer.
+                        {held.length === 1 ? 'It brings a plugin' : 'They bring plugins'} you don’t have. Let through, {held.length === 1 ? 'it runs' : 'they run'} on this computer.
                     </p>
                     <div className="collab-remote-kinds">
                         {held.map((h) => (
@@ -230,14 +230,14 @@ export function RemoteLinkSection() {
             <Toggle
                 checked={settings.holdUnpinnedKinds}
                 onChange={setHoldUnpinnedKinds}
-                label="Hold unpinned kinds"
+                label="Ask before their plugins run here"
                 hint={HINTS.remoteHold}
             />
 
             {beforeLinking && (
-                <Hint {...HINTS.remoteTravels} explain={`${HINTS.remoteTravels.explain} STUN: ${STUN_SERVER}.`}>
+                <Hint {...HINTS.remoteTravels} explain={`${HINTS.remoteTravels.explain} The server that helps is ${STUN_SERVER}.`}>
                     <p className="collab-warn">
-                        They can only edit this patch: not your engine, sound devices or files. They and Google’s STUN server see your IP address.
+                        They can change this song, not your files or sound devices. They and Google, whose server connects you, see your IP address.
                     </p>
                 </Hint>
             )}

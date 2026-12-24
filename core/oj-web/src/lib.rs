@@ -1490,7 +1490,9 @@ mod tests {
             lines[1],
             "kind {\"id\":\"audio.out\",\"dir\":null,\"in\":[{\"name\":\"audio\",\"flow\":\"stream\",\"type\":\"audio\",\"formats\":[\"1\"]}],\"out\":[]}"
         );
-        assert!(lines[2].starts_with("kind {\"id\":\"audio.saw\",\"dir\":null,\"in\":[{\"name\":\"freq\",\"flow\":\"value\",\"type\":\"number\",\"default\":220,\"min\":20,\"max\":20000}]"));
+        assert!(lines[2].starts_with("kind {\"id\":\"audio.saw\",\"dir\":null,\"in\":[{\"name\":\"freq\",\"flow\":\"value\",\"type\":\"number\",\"default\":220,\"min\":20,\"max\":20000},"));
+        // What makes a sound has a switch, its mute.
+        assert!(lines[2].contains("{\"name\":\"on\",") && lines[2].contains("\"switched\":true"));
         // Only the patch's own kinds are kinds: the layout has none to list.
         assert!(s.say("layout kinds", 0).ends_with("refused"));
     }
@@ -2689,6 +2691,30 @@ mod tests {
         assert!(s.say("node other keys.in", 0).ends_with("ok"));
         assert_eq!(tempo(&mut s, 2), "value clock.bpm 120\nok");
         assert_eq!(tempo(&mut s, 48_000 / BLOCK), "value clock.bpm 90\nok");
+    }
+
+    #[test]
+    fn the_hit_that_puts_a_pad_on_a_switch_does_not_press_it() {
+        let mut s = song_session();
+        let midi = include_str!("../../oj/host/midi.in/kind.oj");
+        assert_eq!(s.say(&format!("kind\n{midi}"), 0), "ok");
+        assert!(s.say("node m midi.in", 0).ends_with("ok"));
+        block(&mut s);
+        let gives = |s: &mut Session| {
+            block(s);
+            s.say("watch m.p1", 0)
+        };
+        // The hit and the job it brings come within one block.
+        assert_eq!(s.say("note m midi 99 26 5a", 0), "ok");
+        assert!(s.say("set m.map \"p1=n38@10t~1\"", 0).ends_with("ok"));
+        assert_eq!(gives(&mut s), "value m.p1 1\nok");
+        assert_eq!(s.say("note m midi 89 26 00", 0), "ok");
+        assert_eq!(gives(&mut s), "value m.p1 1\nok");
+        for now in [0, 1] {
+            assert_eq!(s.say("note m midi 99 26 5a", 0), "ok");
+            assert_eq!(gives(&mut s), format!("value m.p1 {now}\nok"));
+            assert_eq!(s.say("note m midi 89 26 00", 0), "ok");
+        }
     }
 
     #[test]

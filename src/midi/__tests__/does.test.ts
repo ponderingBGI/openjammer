@@ -37,9 +37,9 @@ describe('a pad on a switch', () => {
     const join = (output: string, flips: boolean) => writeMap(joined({ controls, map: new Map(), output, first: -1, input: { name: 'mute', min: 0, max: 1, now: 0, flips }, read: () => false })!.map);
 
     it('changes it with each press, and a knob or what a pedal does stays as it is held', () => {
-        expect(join('p1', true)).toBe('p1=n36|44@10t~0');
-        expect(join('p1', false)).toBe('p1=n36|44@10~0');
-        expect(join('k1', true)).toBe('k1=74~0');
+        expect(join('p1', true)).toBe('p1=n36|44@10t~0 p1!');
+        expect(join('p1', false)).toBe('p1=n36|44@10~0 p1!');
+        expect(join('k1', true)).toBe('k1=74~0 k1!');
         expect(writeMap(readMap('p1=n36|44@10t:1..0~1 b1=20t'))).toBe('p1=n36|44@10t:1..0~1 b1=20t');
     });
 });

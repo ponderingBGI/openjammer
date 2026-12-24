@@ -71,7 +71,7 @@
 
 mod next;
 
-use crate::card_watch::{Losses, Watch};
+use crate::card_watch::{Left, Losses, Watch};
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::input::Input;
@@ -717,6 +717,8 @@ struct Taking {
     /// Which of the node's sounds, counted from 1.
     number: usize,
     held: crate::wasm::Held,
+    /// How many beats it has, 0 when that is not known.
+    beats: f32,
     samples: Vec<f32>,
 }
 
@@ -1153,9 +1155,13 @@ struct Service {
     /// had its turn.
     unnamed: Vec<crate::states::Kept>,
     unkept_said: HashMap<String, String>,
+    /// What one client, or every one, hears right before the ops of the edit
+    /// that is being made, once it is.
+    with_edit: Option<(Option<u64>, String)>,
     /// The sounds that plugins are to load once they have the state the patch
-    /// names, by node: each its file and key.
-    to_load: BTreeMap<String, [String; 2]>,
+    /// names, and what was picked in them before is named, by node: the client
+    /// that asked and when, and each its file and key.
+    to_load: BTreeMap<String, (u64, Instant, [String; 2])>,
     /// What the editors gave the parameters of nodes inside groups, not set
     /// there yet, and when each node was last given one.
     inner_values: HashMap<String, (Instant, BTreeMap<crate::plugins::Param, f32>)>,
@@ -1237,6 +1243,10 @@ struct Service {
     gave_way: Vec<String>,
     /// How often the card went away while the patch played on it.
     losses: Losses,
+    /// The card that was away when somebody chose another device.
+    left: Option<Left>,
+    /// Which of the computer's own jobs ran when the sound had a gap.
+    timers: crate::timers::Timers,
     /// Whether the sound itself says that its card is away.
     card_away: bool,
     /// Hears of a card that goes away behind PipeWire.
@@ -1840,6 +1850,7 @@ fn serve_one(
         keeper: None,
         unnamed: Vec::new(),
         unkept_said: HashMap::new(),
+        with_edit: None,
         to_load: BTreeMap::new(),
         inner_values: HashMap::new(),
         states_made: BTreeSet::new(),
@@ -1872,6 +1883,8 @@ fn serve_one(
         back,
         gave_way,
         losses: Losses::default(),
+        left: None,
+        timers: Default::default(),
         card_away: false,
         watch,
         nowhere,
@@ -2810,11 +2823,27 @@ struct Editing {
     /// A person holds the control, and whether one let go of it.
     held: bool,
     let_go: bool,
+    /// It comes with a sound the plugin was told to load, and since when.
+    sound: Option<Instant>,
     /// An op was made for it.
     made_one: bool,
     /// When the last op for it was made, and when the editor last changed it.
     made: Instant,
     changed: Instant,
+}
+
+impl Editing {
+    /// Whether it is no op yet because its sound still moves it: some say
+    /// values on the way that are none. It becomes one together with what
+    /// takes it back. One that is never still is not waited for.
+    fn moves(&self, now: Instant) -> bool {
+        self.sound.is_some_and(|since| {
+            !self.held
+                && !self.let_go
+                && now.duration_since(self.changed) < EDIT_SETTLES
+                && now.duration_since(since) < 4 * EDIT_SETTLES
+        })
+    }
 }
 
 /// A `more` text with one parameter of a plugin given a value: its pair
@@ -2863,6 +2892,26 @@ const EDIT_EVERY: Duration = Duration::from_millis(100);
 /// this long.
 const EDIT_SETTLES: Duration = Duration::from_millis(500);
 
+/// Whether a node's plugin has the state the patch names for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    /// It has: what it holds is that, or newer.
+    Has,
+    /// It is still to be given it, or taking it.
+    Waits,
+    /// It plays without it: its bytes are not here, or it did not take them.
+    /// What it holds is its default, or what a person made of that.
+    Without,
+}
+
+/// Why what a plugin holds is not kept when it is [`Stands::Without`].
+const WITHOUT: &str = "it plays without the state the patch names for it, \
+                       which stays until another sound is picked";
+
+/// How long a sound waits at most for what the pick before it left to be
+/// named, so that each is a step of its own.
+const LEFT_PATIENCE: Duration = Duration::from_millis(400);
+
 impl Service {
     /// Make what the plugins' editors did into ops: one `set` for each
     /// parameter that changed, at most every [`EDIT_EVERY`], all in one
@@ -2877,10 +2926,14 @@ impl Service {
         for edit in self.stage.player.sandbox.plugins.take_edits() {
             let mut was = None;
             let (param, value, held) = match edit.what {
-                Edited::Owed | Edited::Sound(Ok(())) => {
-                    if edit.what != Edited::Owed {
-                        self.tell_all(&format!("sounded {}", edit.node));
-                        self.unkept.loaded(&edit.node, true);
+                // Its state was given since, and comes after it.
+                Edited::Sound(_) if self.unkept.is_void(&edit.node) => continue,
+                Edited::Owed | Edited::Sound(Ok(_)) => {
+                    if let Edited::Sound(Ok(sound)) = edit.what {
+                        let [file, key] = sound.map(Const::Text);
+                        let said = format!("sounded {} {file} {key}", edit.node);
+                        self.picked(&edit.node);
+                        self.unkept.loaded(&edit.node, Some(said));
                     }
                     if let Some(instance) = self.stage.player.sandbox.plugins.instance(&edit.node) {
                         self.unkept.owed(&edit.node, instance, now);
@@ -2896,10 +2949,14 @@ impl Service {
                 }
                 Edited::Perhaps => {
                     self.unkept.perhaps(&edit.node, now);
+                    // It has no state to speak late of.
+                    if self.stands(&edit.node) == Stands::Without {
+                        self.picked(&edit.node);
+                    }
                     continue;
                 }
                 Edited::Sound(Err(why)) => {
-                    self.unkept.loaded(&edit.node, false);
+                    self.unkept.loaded(&edit.node, None);
                     self.tell_all(&format!("problem node '{}': {why}", edit.node));
                     continue;
                 }
@@ -2969,15 +3026,21 @@ impl Service {
                 Param::Port(port) => port.clone(),
                 Param::Index(_) => "more".to_string(),
             };
-            let has_port = self
-                .specs
-                .get(self.kind_of(&edit.node).unwrap_or_default())
-                .is_some_and(|spec| spec.ins.iter().any(|p| p.name == port));
+            let spec = self.specs.get(self.kind_of(&edit.node).unwrap_or_default());
+            let range = spec.and_then(|spec| {
+                let port = spec.ins.iter().find(|p| p.name == port)?;
+                Some(port.min..=port.max)
+            });
+            // Some say values of a parameter outside the range they gave it.
+            // No input takes those: the plugin's state alone holds them.
+            let outside = matches!(param, Param::Port(_))
+                && (range.as_ref().zip(value)).is_some_and(|(r, v)| !r.contains(&(v as f32)));
             let wired = self.held_by_wire(&edit.node, &port);
             // A plugin may load a preset and say no more of it than the
             // values that moved.
             let keeps = !wired && self.unkept.changed(&edit.node, now);
-            if let (true, true, Some(value)) = (keeps, edit.node.contains('/'), value) {
+            let inside = edit.node.contains('/') && !outside;
+            if let (true, true, Some(value)) = (keeps, inside, value) {
                 let fresh = || (now, BTreeMap::new());
                 let given = self
                     .inner_values
@@ -2986,17 +3049,20 @@ impl Service {
                 given.0 = now;
                 given.1.insert(param.clone(), value as f32);
             }
-            if wired || !has_port {
+            if wired || range.is_none() {
                 continue;
             }
-            // Some plugins say values of their own as they start. With no
-            // editor opened and no control held, nobody changed anything.
+            // Some plugins say values of their own as they start, or a while
+            // after they were given a state. With no editor opened, no sound
+            // asked for and no control held, nobody changed anything.
             let of = (edit.node.clone(), param.clone());
-            if value.is_some() && !keeps && !self.editing.get(&of).is_some_and(|e| e.held) {
+            let attended = keeps && self.unkept.attended(&edit.node);
+            if value.is_some() && !attended && !self.editing.get(&of).is_some_and(|e| e.held) {
                 continue;
             }
             let gesture = held.is_some() || self.editing.get(&of).is_some_and(|e| e.held);
-            if !gesture {
+            let sounds = !gesture && self.unkept.sounds(&edit.node);
+            if (!gesture || outside) && !sounds {
                 self.picked(&edit.node);
             }
             let before = self.constant(&edit.node, &port);
@@ -3006,6 +3072,7 @@ impl Service {
                 pending: None,
                 held: false,
                 let_go: false,
+                sound: None,
                 made_one: false,
                 made: now - EDIT_EVERY,
                 changed: now,
@@ -3014,8 +3081,11 @@ impl Service {
                 entry.held = held;
                 entry.let_go |= !held;
             }
+            if sounds {
+                entry.sound.get_or_insert(now);
+            }
             if let Some(value) = value {
-                entry.pending = Some(value as f32);
+                entry.pending = (!outside).then_some(value as f32);
                 entry.changed = now;
                 entry.was = entry.was.or(was.map(|was| was as f32));
             }
@@ -3024,7 +3094,8 @@ impl Service {
         self.finish_edits(now);
     }
 
-    /// In a node's window a person picked something, a preset say.
+    /// In a node's window a person picked something, a preset say, or it was
+    /// told to load a sound.
     fn picked(&mut self, node: &str) {
         let named = self.constant(node, "state");
         self.unkept.picked(node, || named);
@@ -3044,6 +3115,25 @@ impl Service {
                     && self.constant(node, port).as_ref() == Some(value)
                 {
                     self.stage.player.sandbox.plugins.give_again(node);
+                }
+            }
+        }
+        // Another state takes the place of what a sound was still moving.
+        let given = |node: &str| {
+            ops.iter().any(|op| {
+                let (Op::Set { port, .. } | Op::Unset { port }) = op else {
+                    return false;
+                };
+                port.node == node && port.port == "state"
+            })
+        };
+        self.editing
+            .retain(|(node, _), e| e.held || e.made_one || e.sound.is_none() || !given(node));
+        for op in ops {
+            if let Op::Set { port, .. } | Op::Unset { port } = op {
+                if port.port == "state" {
+                    self.unkept.gives(&port.node);
+                    self.to_load.remove(&port.node);
                 }
             }
         }
@@ -3096,6 +3186,9 @@ impl Service {
         let mut due = Vec::new();
         let mut done = Vec::new();
         for ((node, param), e) in self.editing.iter_mut() {
+            if e.moves(now) {
+                continue;
+            }
             let letting_go = !e.held;
             if let Some(value) = e.pending {
                 // Only a control let go of skips the wait: values that come
@@ -3106,7 +3199,7 @@ impl Service {
                     e.made = now;
                 }
             }
-            let settled = now.duration_since(e.changed) >= EDIT_SETTLES;
+            let settled = now.duration_since(e.changed) >= EDIT_SETTLES || e.sound.is_some();
             if e.pending.is_none() && letting_go && (settled || e.let_go) {
                 done.push((node.clone(), param.clone()));
             }
@@ -3184,7 +3277,7 @@ impl Service {
                 let idle = e.held
                     && e.pending.is_none()
                     && now.duration_since(e.changed) >= 4 * EDIT_SETTLES;
-                key.0 == node && !idle && !done.contains(key)
+                key.0 == node && !idle && !e.moves(now) && !done.contains(key)
             };
             if self.editing.iter().any(busy) || self.unkept.pick_waits(&node) {
                 continue;
@@ -3202,10 +3295,7 @@ impl Service {
     /// and to the one whose window it is as one step.
     fn tell_step(&mut self, node: &str, turned: Vec<(crate::plugins::Param, Editing)>) {
         use crate::plugins::Param;
-        // The client that asked for a sound knows what comes with it.
-        if self.unkept.loads(node) {
-            return;
-        }
+        let sounds = turned.iter().any(|(_, e)| e.sound.is_some());
         let mut undo = Vec::new();
         // The inputs the patch gave nothing before, which it is given now.
         let mut bare = BTreeSet::new();
@@ -3256,7 +3346,13 @@ impl Service {
             });
         }
         let mut said = String::new();
-        if let Some((pick, with, owes)) = self.unkept.told(node) {
+        let mut hand = self.hand(node);
+        let picker = self.picker(node);
+        if let Some((pick, with, owes)) = self.unkept.told(node, picker) {
+            hand = picker;
+            for sound in &pick.sounds {
+                self.tell_all(sound);
+            }
             if pick.named.is_none() {
                 bare.insert("state".to_string());
             }
@@ -3272,6 +3368,11 @@ impl Service {
                 said.push_str(if with { " more" } else { "" });
                 said.push_str(if owes { " owes" } else { "" });
             }
+        } else if sounds {
+            // The sound itself was told: these go with it.
+            hand = self.picker(node);
+            said.push_str(" more");
+            said.push_str(if self.unkept.owes(node) { " owes" } else { "" });
         }
         if undo.is_empty() {
             return;
@@ -3282,7 +3383,6 @@ impl Service {
         }
         let mut lines = vec![format!("step {node} {}{said}", undo.len())];
         lines.extend(undo.iter().map(|op| format!("edited {node} {op}")));
-        let hand = self.hand(node);
         if let Some(hand) = hand {
             self.say(hand, Message::all(&lines));
         }
@@ -3292,9 +3392,22 @@ impl Service {
     /// The client whose doing it is what happens in a node's window: the last
     /// that asked for it, or, once that is gone, the only one there.
     fn hand(&self, node: &str) -> Option<u64> {
+        self.one_of(self.hands.get(node).copied())
+    }
+
+    /// The client whose doing a node's last pick is: the one that asked for
+    /// the sound, or the one with the window.
+    fn picker(&self, node: &str) -> Option<u64> {
+        match self.unkept.by(node) {
+            None => self.hand(node),
+            by => self.one_of(by),
+        }
+    }
+
+    /// This client, or, once it is gone, the only one there.
+    fn one_of(&self, client: Option<u64>) -> Option<u64> {
         let greeted = |id: &u64| self.clients.get(id).is_some_and(|c| c.greeted);
-        let last = self.hands.get(node).copied().filter(greeted);
-        last.or_else(|| {
+        client.filter(greeted).or_else(|| {
             let mut all = self.clients.keys().copied().filter(greeted);
             all.next().filter(|_| all.next().is_none())
         })
@@ -3302,11 +3415,12 @@ impl Service {
 
     /// Have a node's plugin load one of its sounds, in place of one it was to
     /// load before: at once, or when it has the state the patch names, which
-    /// would else go over the sound.
-    fn load_sound(&mut self, node: &str, file: &str, key: &str) -> Result<(), String> {
+    /// would else go over the sound. `client` hears what takes it back.
+    fn load_sound(&mut self, client: u64, node: &str, file: &str, key: &str) -> Result<(), String> {
         self.stage.player.sandbox.plugins.running(node)?;
         let sound = [file, key].map(String::from);
-        self.to_load.insert(node.to_string(), sound);
+        let asked = (client, Instant::now(), sound);
+        self.to_load.insert(node.to_string(), asked);
         self.load_sounds(Some(node))
     }
 
@@ -3314,18 +3428,30 @@ impl Service {
     /// all.
     fn load_sounds(&mut self, only: Option<&str>) -> Result<(), String> {
         let mut result = Ok(());
-        for (node, [file, key]) in std::mem::take(&mut self.to_load) {
+        for (node, (client, since, [file, key])) in std::mem::take(&mut self.to_load) {
             let running = self.stage.player.sandbox.plugins.running(&node).is_ok();
-            if only.is_some_and(|only| only != node) || (running && !self.has_its_state(&node)) {
-                self.to_load.insert(node, [file, key]);
+            // While the patch does not play as it is written, nothing comes.
+            let waits = running && !self.broken && self.stands(&node) == Stands::Waits;
+            if only.is_some_and(|only| only != node) || waits {
+                self.to_load.insert(node, (client, since, [file, key]));
+                continue;
+            }
+            // What the sound before it moved is part of that one.
+            for ((of, _), e) in self.editing.iter_mut() {
+                e.let_go |= *of == node && e.sound.is_some() && !e.held;
+            }
+            self.finish_edits(Instant::now());
+            // A step of its own goes back to what that one left.
+            if running && since.elapsed() < LEFT_PATIENCE && self.unkept.leaves(&node) {
+                self.to_load.insert(node, (client, since, [file, key]));
                 continue;
             }
             let mut ask = || {
-                self.name_first(&node)?;
+                self.ask_before(&node);
                 let plugins = &mut self.stage.player.sandbox.plugins;
                 plugins.ask_sound(&node, &file, &key)?;
                 if let Some(instance) = plugins.instance(&node) {
-                    self.unkept.load(&node, instance);
+                    self.unkept.load(&node, instance, client);
                 }
                 Ok(())
             };
@@ -3336,31 +3462,27 @@ impl Service {
         result
     }
 
-    /// Whether a node's plugin was given what the patch names for it, so that
-    /// what it holds is that, or newer.
-    fn has_its_state(&self, node: &str) -> bool {
-        let hash = self.given(node).named;
+    /// How a node's plugin stands to the state that the patch names for it.
+    fn stands(&self, node: &str) -> Stands {
+        let plugins = &self.stage.player.sandbox.plugins;
+        // One that something drives has what comes from there.
+        let hash = (self.given(node).named).filter(|_| self.fed(node, "state").is_none());
         let named = hash.and_then(|hash| self.store.held(&hash));
-        let coming = hash.is_some_and(|hash| self.stocking.contains(&hash));
-        !coming && (self.stage.player.sandbox.plugins).settled(node, named.as_ref())
-    }
-
-    /// Before a node's plugin changes by more than its values: what it holds
-    /// is asked for when the patch names nothing, so that it can come back.
-    fn name_first(&mut self, node: &str) -> Result<(), String> {
-        let given = self.given(node);
-        let plugins = &mut self.stage.player.sandbox.plugins;
-        if given.named.is_none() && plugins.settled(node, None) {
-            let instance = plugins.ask_state(node)?;
-            self.unkept.owed(node, instance, Instant::now());
-            self.unkept.asked(node, instance, given);
+        let lacks = |hash: [u8; 32]| self.lacking.contains_key(&hash);
+        if !plugins.settled(node, named.as_ref()) {
+            return Stands::Waits;
         }
-        Ok(())
+        match (hash, named) {
+            (Some(hash), None) if !lacks(hash) => Stands::Waits,
+            (Some(_), None) => Stands::Without,
+            (Some(_), Some(_)) if plugins.refused(node) => Stands::Without,
+            _ => Stands::Has,
+        }
     }
 
-    /// Before a node's editor opens: what its plugin holds is asked for when the
-    /// patch names nothing, and kept beside it, so that what a person picks
-    /// first can be taken back. The patch stays as it is.
+    /// Before a node's editor opens or it loads a sound: what its plugin
+    /// holds is asked for when the patch names nothing, and kept beside it, so
+    /// that what is picked first can be taken back. The patch stays as it is.
     fn ask_before(&mut self, node: &str) {
         let given = self.given(node);
         let plugins = &mut self.stage.player.sandbox.plugins;
@@ -3377,6 +3499,7 @@ impl Service {
         // First, so that nothing done in the window is in it.
         if open {
             self.ask_before(node);
+            self.unkept.opens(node);
         }
         let instance = self.stage.player.sandbox.plugins.ask_editor(node, open)?;
         if open {
@@ -3450,10 +3573,22 @@ impl Service {
         for node in self.unkept.due(Instant::now()) {
             let given = self.given(&node);
             // What it had before, or its default, is not to take the place
-            // of what the patch names.
-            if !self.has_its_state(&node) {
-                self.unkept.holds_nothing(&node);
-                continue;
+            // of what the patch names. A sound picked since is.
+            match self.stands(&node) {
+                Stands::Has => {}
+                // The patch is in the middle of an edit, or to be mended.
+                Stands::Waits if self.owed || self.broken => {
+                    self.unkept.later(&node);
+                    continue;
+                }
+                Stands::Without if self.unkept.is_pick(&node) => {}
+                stands => {
+                    self.unkept.holds_nothing(&node);
+                    if stands == Stands::Without {
+                        self.say_not_kept(&node, WITHOUT);
+                    }
+                    continue;
+                }
             }
             // One that cannot be asked has ended, which is said on its own.
             if let Ok(instance) = self.stage.player.sandbox.plugins.ask_state(&node) {
@@ -3504,23 +3639,33 @@ impl Service {
                 continue;
             };
             // A pick that left the state it found is whole too.
+            let picker = self.picker(&node);
             if self.unkept.answered(&node) {
-                if let Some(hand) = self.hand(&node) {
+                if let Some(hand) = picker {
                     self.say(hand, Message::one(format!("named {node}")));
+                }
+                // It is still a pick when it is tried again.
+                if kept.is_err() {
+                    self.unkept.still_owes(&node);
                 }
             }
             match kept {
                 Ok(()) => drop(self.unkept_said.remove(&node)),
-                // Said once, not after every change.
-                Err(why) if self.unkept_said.get(&node) != Some(&why) => {
-                    self.tell_all(&format!(
-                        "problem what the plugin of {node} holds is not kept: {why}"
-                    ));
-                    self.unkept_said.insert(node, why);
-                }
-                Err(_) => {}
+                Err(why) => self.say_not_kept(&node, &why),
             }
         }
+    }
+
+    /// Say why what a node's plugin holds is not kept: once, not after every
+    /// change.
+    fn say_not_kept(&mut self, node: &str, why: &str) {
+        if self.unkept_said.get(node).is_some_and(|said| said == why) {
+            return;
+        }
+        self.tell_all(&format!(
+            "problem what the plugin of {node} holds is not kept: {why}"
+        ));
+        self.unkept_said.insert(node.to_string(), why.to_string());
     }
 
     /// What a node's plugin has been given so far: by the patch, and by the
@@ -3567,6 +3712,14 @@ impl Service {
         let Some(_turn) = turn else {
             return Ok(Some(kept));
         };
+        // The file may hold an edit that this has not heard of.
+        if kind.is_none() {
+            self.catch_up("the state was not kept")?;
+            let there = self.written(&node).is_some() && self.fed(&node, "state").is_none();
+            if !there || self.given(&node) != asked {
+                return Ok(None);
+            }
+        }
         if self.store.locate(&kept.hash).is_none() {
             self.store.put(&kept.bytes).map_err(|e| vec![e])?;
         }
@@ -3579,20 +3732,33 @@ impl Service {
         // Before the op, as in `save_plugin`.
         let plugins = &mut self.stage.player.sandbox.plugins;
         plugins.holds(&node, kept.instance, kept.bytes);
-        match kind {
-            None => self.ops_in_turn(&op)?,
-            Some(kind) => self.change_inside(&kind, &op)?,
-        };
         // Nobody set that: what a person picked is their doing, and theirs
         // alone; a sound, of the client that asked for it.
-        let named = Message::one(format!("named {node}"));
-        if self.unkept.named(&node) {
-            if let Some(hand) = self.hand(&node) {
-                self.say(hand, named);
+        let picker = self.picker(&node);
+        let named = match self.unkept.is_pick(&node) {
+            true => picker.map(Some),
+            false => Some(None),
+        };
+        let named = named.map(|client| (client, format!("named {node}")));
+        match kind {
+            None => {
+                // Said before the op, so that a client never takes it for
+                // somebody's, however soon it looks at it.
+                self.with_edit = named.map(|(client, line)| (client, line + " next"));
+                let made = self.ops_in_turn(&op);
+                self.with_edit = None;
+                made?;
             }
-        } else if !self.unkept.loads(&node) {
-            self.tell_all_but(None, &named);
+            Some(kind) => {
+                self.change_inside(&kind, &op)?;
+                match named {
+                    Some((Some(client), line)) => self.say(client, Message::one(line)),
+                    Some((None, line)) => self.tell_all(&line),
+                    None => {}
+                }
+            }
         }
+        self.unkept.named(&node);
         Ok(None)
     }
 
@@ -4093,7 +4259,8 @@ impl Service {
             library,
             path: self.path.clone(),
         };
-        let song = song_now(&self.song_text).map_err(|why| vec![why])?;
+        let song = song_now(&self.song_text);
+        let song_text = self.song_text.clone();
         self.renders += 1;
         let id = self.renders;
         let fate = Arc::new(Fate::default());
@@ -4104,6 +4271,10 @@ impl Service {
             .name(format!("oj-render-{id}"))
             .spawn(move || {
                 crate::background::give_way();
+                let song = song.unwrap_or_else(|| {
+                    let known = song_text.lock().unwrap_or_else(|e| e.into_inner());
+                    known.clone()
+                });
                 let news = render_off_the_engine(&loaded, settings, &song, name, &stop, &said, id);
                 let _ = said.send(Said::Render(id, Box::new(news)));
             })
@@ -4127,12 +4298,14 @@ impl Service {
         if self.taking.iter().any(|t| same(t) && t.held == held) {
             return Ok(Vec::new());
         }
+        let beats = self.stage.player.sandbox.beats(node, number - 1);
         self.taking.retain(|t| !same(t));
         self.stage.leave();
         self.taking.push_back(Taking {
             node: node.to_string(),
             number,
             held,
+            beats,
             samples: Vec::with_capacity(held.frames * held.channels),
         });
         Ok(Vec::new())
@@ -4158,6 +4331,7 @@ impl Service {
             node,
             number,
             held,
+            beats,
             samples,
         } = taking;
         if !same {
@@ -4173,6 +4347,7 @@ impl Service {
                 crate::background::give_way();
                 let kept = crate::wav::bytes(&samples, held.channels as u16, rate)
                     .map_err(|e| e.to_string())
+                    .map(|bytes| crate::wav::with_beats(bytes, beats, held.frames, rate))
                     .and_then(|bytes| crate::blobs::put_in(&dir, &bytes))
                     .map(|hash| (hash, held.frames as f64 / rate as f64));
                 let _ = said.send(Said::Taken(of, number, kept));
@@ -4505,7 +4680,15 @@ impl Service {
             let (said, sides) = self.stage.sides.news();
             news.extend(said);
             let losses = self.follow_losses();
-            if output || input || sides || losses {
+            let gap = self.stage.sound.as_ref().and_then(Sound::take_dropped);
+            if let Some(at) = gap {
+                self.timers.gap(at);
+                // Asking starts a thread, and the sound does not wait for that.
+                self.stage.leave();
+            }
+            let job = self.timers.news();
+            let back = self.left.as_mut().is_some_and(Left::take_changed);
+            if output || input || sides || losses || job || back {
                 news.push("audio changed".to_string());
             }
             for line in news {
@@ -4835,10 +5018,7 @@ impl Service {
                 _ => {}
             }
         }
-        if matches!(
-            play,
-            Play::On(..) | Play::Off(..) | Play::Control(_, 64, _) | Play::Release
-        ) {
+        if play.is_told() {
             // The row goes with the note, so another canvas lights that row.
             let row = match (row, play) {
                 (1.., Play::On(..) | Play::Off(..)) => format!(" row={row}"),
@@ -6362,17 +6542,31 @@ impl Service {
     /// set the node's `state` to it with an op, which can be undone and is
     /// merged like any other.
     fn save_plugin(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
+        // What was named in the file a moment ago counts.
+        let turn = |service: &mut Service| {
+            let turn = crate::turn(&service.path)
+                .map_err(|e| vec![format!("{}: {e}", service.path.display())])?;
+            service.catch_up("the state was not kept")?;
+            Ok::<_, Vec<String>>(turn)
+        };
+        drop(turn(self)?);
         // What it holds before it was given what the patch names is not to
         // take that one's place.
-        let named = self.given(node).named;
-        let coming = named.is_some_and(|hash| self.stocking.contains(&hash));
-        let named = named.and_then(|hash| self.store.held(&hash));
-        let plugins = &self.stage.player.sandbox.plugins;
-        if plugins.instance(node).is_some() && (coming || !plugins.settled(node, named.as_ref())) {
-            return Err(vec![format!(
-                "node '{node}' is still taking its state: ask again"
-            )]);
+        if self.stage.player.sandbox.plugins.instance(node).is_some() {
+            let why = match self.stands(node) {
+                Stands::Has => None,
+                Stands::Waits => Some("is still taking its state: ask again"),
+                Stands::Without if self.unkept.is_pick(node) => None,
+                Stands::Without => Some(
+                    "plays without the state the patch names for it, which stays: \
+                     `unset` that first to keep what the plugin holds now",
+                ),
+            };
+            if let Some(why) = why {
+                return Err(vec![format!("node '{node}' {why}")]);
+            }
         }
+        let given = self.given(node);
         let bytes = self
             .stage
             .player
@@ -6382,8 +6576,12 @@ impl Service {
             .map_err(|e| vec![e])?;
         // One turn for the bytes and the op that names them, so that a
         // `blob gc` between the two cannot take the bytes away.
-        let _turn =
-            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        let _turn = turn(self)?;
+        if self.given(node) != given {
+            return Err(vec![format!(
+                "node '{node}' was given another state meanwhile: ask again"
+            )]);
+        }
         let hash = self.store.put(&bytes).map_err(|e| vec![e])?;
         let constant = Const::Blob {
             hash,
@@ -6872,7 +7070,14 @@ impl Service {
     /// ([`oj_wire::first`]).
     fn audio_line(&self) -> String {
         let said = match &self.stage.sound {
-            Some(sound) => format!("{} {}", sound.describe(), self.losses.describe()),
+            Some(sound) => format!(
+                "{} {}{}{}",
+                sound.describe(),
+                self.losses.describe(),
+                self.timers.describe(),
+                (self.left.as_ref().filter(|left| left.is_there()))
+                    .map_or(String::new(), |left| format!(" back={:?}", left.card())),
+            ),
             None => "audio off".to_string(),
         };
         format!(
@@ -7159,7 +7364,12 @@ impl Service {
         settings.rate = Some(asked_rate.unwrap_or(rate));
         // While nothing is heard the device is tried first, off this thread:
         // the sound system may be what is stuck.
-        let open = match sound.standing_in() {
+        // So is a card somebody goes back to: it was gone a moment ago, and
+        // may be listed and not play.
+        let returns = what == "device"
+            && (self.left.as_ref())
+                .is_some_and(|left| settings.device.as_deref() == Some(left.card()));
+        let open = match sound.standing_in() || returns {
             true => crate::sound::open_tried,
             false => crate::sound::open,
         };
@@ -7358,6 +7568,31 @@ impl Service {
             None => self.losses.back(),
         }
         true
+    }
+
+    /// The card chosen by its name that is away now, or was at the start.
+    fn card_missed(&self) -> Option<String> {
+        let named = |device: &Option<String>| device.as_deref().is_some_and(|d| d != "default");
+        let sound = self.stage.sound.as_ref();
+        let lost = sound.filter(|sound| named(&sound.settings().device));
+        let lost = lost.and_then(Sound::lost).map(str::to_string);
+        lost.or_else(|| self.chosen.as_ref()?.device.clone())
+    }
+
+    /// Somebody chose another device. A card that was `away` then is looked
+    /// for from now on, as is one they left before that is still away; none
+    /// is that they play on now.
+    fn leave_card(&mut self, away: Option<String>) {
+        let sound = self.stage.sound.as_ref();
+        let plays = sound.map(Sound::name).unwrap_or_default();
+        // Starting a thread is nothing the sound waits for.
+        self.stage.leave();
+        let other = |card: &str| sound::pair(card).0 != sound::pair(&plays).0;
+        let before = self.left.take();
+        self.left = match away {
+            Some(card) => Some(card).filter(|c| other(c)).and_then(Left::look_for),
+            None => before.filter(|left| !left.is_there() && other(left.card())),
+        };
     }
 
     /// The device chosen for this service is there: play on it. When it
@@ -7800,11 +8035,15 @@ impl Service {
             ["audio", what @ ("device" | "input" | "rate" | "latency"), _, ..] => {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();
                 let value = rest.trim_start_matches(what).trim();
-                let done = self.change_audio(what, value);
-                if done.is_ok() && *what == "device" {
-                    self.chosen = None;
+                let away = self.card_missed();
+                match self.change_audio(what, value) {
+                    Ok(_) if *what == "device" => {
+                        self.chosen = None;
+                        self.leave_card(away);
+                        Ok(self.audio_lines())
+                    }
+                    done => done,
                 }
-                done
             }
             ["audio", "route", node, ..] => {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();
@@ -7864,7 +8103,7 @@ impl Service {
                 .collect()),
             ["sound", node, ..] => match texts(rest_of(line, 2)).as_deref() {
                 Some([file, key]) => self
-                    .load_sound(node, file, key)
+                    .load_sound(client, node, file, key)
                     .map(|()| Vec::new())
                     .map_err(|e| vec![e]),
                 _ => Err(vec![
@@ -8686,8 +8925,20 @@ impl Service {
         // told after it, and not written.
         let told = (ops.iter().zip(&made))
             .flat_map(|(op, (dropped, _))| std::iter::once(op).chain(dropped));
-        let told: Vec<String> = told.map(|op| format!("op {op}")).collect();
-        self.tell_all_but(None, &Message::all(&told));
+        let mut told: Vec<String> = told.map(|op| format!("op {op}")).collect();
+        let mut heard = None;
+        if let Some((client, line)) = self.with_edit.take() {
+            let ops = Message::all(&told);
+            told.insert(0, line);
+            if let Some(client) = client {
+                self.say(client, Message::all(&told));
+                heard = Some((client, ops));
+            }
+        }
+        match heard {
+            None => self.tell_all_but(None, &Message::all(&told)),
+            Some((client, ops)) => self.tell_all_but(Some(client), &ops),
+        }
         for problem in still {
             self.tell_all(&format!("problem {problem}"));
         }
@@ -9923,17 +10174,14 @@ pub fn output_slot(
 }
 
 /// The song's text as the engine knows it, for a render to take, without
-/// waiting: the thread that looks at files holds it while it reads a save
-/// that may still be being written, sleeping between reads, and the engine
-/// never waits on that. A render asked for meanwhile is refused.
-fn song_now(known: &Mutex<String>) -> Result<String, String> {
+/// waiting: the thread that looks at files holds it at each look, for longer
+/// while a save may still be being written, and the engine never waits on
+/// that. `None` while it is held: the render's own thread waits for it.
+fn song_now(known: &Mutex<String>) -> Option<String> {
     match known.try_lock() {
-        Ok(text) => Ok(text.clone()),
-        Err(std::sync::TryLockError::Poisoned(e)) => Ok(e.into_inner().clone()),
-        Err(std::sync::TryLockError::WouldBlock) => Err(
-            "the song file is being saved and read again: ask for the render again in a moment"
-                .to_string(),
-        ),
+        Ok(text) => Some(text.clone()),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner().clone()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
     }
 }
 
@@ -10294,12 +10542,11 @@ mod tests {
             let _ = released.recv();
         });
         wait.recv().unwrap();
-        // Not waited for: refused at once, while it is still held.
-        let refused = song_now(&known).unwrap_err();
-        assert!(refused.contains("being saved"), "{refused}");
+        // Not waited for: said at once, while it is still held.
+        assert_eq!(song_now(&known), None);
         release.send(()).unwrap();
         looker.join().unwrap();
-        assert!(song_now(&known).is_ok());
+        assert_eq!(song_now(&known).unwrap(), "node song song\n");
     }
 
     #[test]

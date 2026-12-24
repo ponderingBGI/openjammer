@@ -10,6 +10,8 @@ import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { makeRoomFor, stepBack } from '../Canvas/cardRoom';
 import { goInside } from '../Canvas/goInside';
+import { isFar } from '../Canvas/farness';
+import { flyTo } from '../Canvas/showWhole';
 import { asideOf } from '../Canvas/stepAside';
 import { useIsAgentPending } from '../../store/askStore';
 import { beginConnectionFrom, completeConnectionAt } from './connectionVerbs';
@@ -58,6 +60,7 @@ import { portWords, refWords } from '../../core/portWords';
 import { panelShows } from '../../core/liveFaces';
 import { restSockets, sidePort } from '../../core/restSockets';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { isSource } from '../../core/passes';
 import { coreParts } from '../../core/coreParts';
 import { useCoreWritten } from '../../core/coreWritten';
 import { inputShown } from '../../core/shownInputs';
@@ -72,6 +75,8 @@ const VIDEO_KINDS: ReadonlySet<string> = new Set(['video.in', 'video.out']);
 const TRACK_KIND = 'timeline.track';
 import { faceInputs, groupDials } from '../../core/faceInputs';
 import { useCoreLive } from '../../core/coreLiveStore';
+import { NOTE_OUTPUTS } from '../../core/keysModes';
+import { usePlayedForNobody } from '../../core/useHeldKeys';
 import { focusEditor, isPluginParam, PLUGIN_OWN, toggleEditor, useCorePlugins } from '../../core/corePlugins';
 
 interface NodeWrapperProps {
@@ -195,6 +200,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         return connectedPorts.has(portId);
     }, [connectedPorts]);
 
+    /** A keyboard is played and no cable takes it anywhere: its socket shows why nothing is heard. */
+    const forNobody = usePlayedForNobody(node.id, (coreKindId === 'midi.in' || coreKindId === 'keys.in') && !NOTE_OUTPUTS.some(hasConnection));
+
     // At rest a card shows one socket for each place a cable goes; a cable of several wires ends in one of them.
     const { tucked, goesIn } = useMemo(() => {
         const ends = { in: new Map<string, Set<string>>(), out: new Map<string, Set<string>>() };
@@ -232,6 +240,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if ((e.target as Element).closest('button, input, select, textarea, a, label, [role="slider"], [role="button"], [data-port-id], [contenteditable]')) return;
         if (!useGraphStore.getState().selectedNodeIds.has(node.id)) selectNode(node.id);
         const canvas = useCanvasStore.getState();
+        // From far away nothing on it could be read: first you go there.
+        if (isFar(canvas.zoom)) return flyTo(node.id);
         const inside = canvas.roomNodeId === node.id;
         // Twice goes inside, and out again; in there one press beside a dial closes nothing. Twice on its name renames it.
         const twice = e.detail === 2 && !(e.target as Element).closest('.name-field');
@@ -316,6 +326,10 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         window.addEventListener('mouseup', handleMouseUp);
         window.addEventListener('blur', cleanup);
     }, [beginGesture, endGesture, moveNodes, node.id, selectNode, setCanvasDragging]);
+    /** Seen from far away, all of a card is its handle. */
+    const handleCardMouseDown = useCallback((e: React.MouseEvent) => {
+        if (isFar(useCanvasStore.getState().zoom)) handleHeaderMouseDown(e);
+    }, [handleHeaderMouseDown]);
 
     /*
      * The port handlers are now two lines of EVENT PLUMBING over the shared
@@ -432,6 +446,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             'data-node-id': node.id,
             'data-port-id': port.id,
             'data-port-type': port.type,
+            'data-port-unheard': (forNobody && port.id === 'notes') || undefined,
             onMouseDown: (e: React.MouseEvent) => handlePortMouseDown(port.id, e),
             onMouseUp: (e: React.MouseEvent) => handlePortMouseUp(port.id, e),
             onMouseEnter: () => handlePortMouseEnter(port.id),
@@ -460,7 +475,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     if (isSchematic) {
         const nodeRoot = (child: ReactNode) => (
             <NodeRestContext value={rest}><SocketContext value={socketAt}>
-                <div data-canvas-node-root={node.id} style={{ display: 'contents' }} onClick={handleCardClick} onMouseUp={handleCardMouseUp}>{child}</div>
+                <div data-canvas-node-root={node.id} style={{ display: 'contents' }} onMouseDown={handleCardMouseDown} onClick={handleCardClick} onMouseUp={handleCardMouseUp}>{child}</div>
             </SocketContext></NodeRestContext>
         );
         switch (node.type) {
@@ -726,7 +741,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             data-canvas-node-root={node.id}
             position={node.position}
             dragging={isDragging}
-            className={`node ${node.type}${coreStopped ? ' is-watchdog-bypassed' : ''}${corePlugin?.editor ? ' is-window-open' : ''}`}
+            className={`node ${node.type}${isSelected || isOpen ? ' is-in-hand' : ''}${coreStopped ? ' is-watchdog-bypassed' : ''}${corePlugin?.editor ? ' is-window-open' : ''}`}
             data-plugin-state={corePlugin?.state}
             onDoubleClick={hosted ? (event) => {
                 // A double-click on the card opens the plugin's own editor, or brings it
@@ -735,6 +750,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 event.stopPropagation();
                 void focusEditor(node.id);
             } : undefined}
+            // What is a picture itself is seen from far away as it is.
+            data-as-drawn={device?.look || pictureGenerator || photo || video ? '' : undefined}
+            onMouseDown={handleCardMouseDown}
             onClick={handleCardClick}
             onMouseUp={handleCardMouseUp}
             onMouseEnter={handleNodeMouseEnter}
@@ -751,7 +769,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                         Picture card has its own Make. */}
                     {nodePill}
                     {downstreamMake}
-                    {coreKind?.switched && <EffectSwitch node={node} />}
+                    {coreKind?.switched && <EffectSwitch node={node} mutes={isSource(coreKind)} />}
                     {hosted ? <Hint {...HINTS.pluginWindow} hint={corePlugin?.editor ? 'Close plugin window' : 'Open plugin window'}><button
                     type="button"
                     className="oj-node__window"

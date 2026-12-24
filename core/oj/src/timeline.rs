@@ -180,10 +180,10 @@ pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<St
         for effect in through.split_whitespace() {
             let node = patch.nodes.iter().find(|n| n.id == effect);
             let set = node.and_then(|n| n.sets.iter().rev().find(|(port, _)| port == oj_core::ON));
-            let switched = node
+            let is_effect = node
                 .and_then(|n| kinds.get(&n.kind))
-                .is_some_and(|k| k.switched);
-            if !switched {
+                .is_some_and(|k| k.is_effect());
+            if !is_effect {
                 notes.push(format!(
                     "note: clip {} goes through {effect}, which is no effect of the patch",
                     clip.id

@@ -34,7 +34,9 @@ export const HINTS = {
     stepName: { hint: 'Name this moment' },
     settings: { hint: 'Settings', explain: 'Light or dark, sound, shortcuts and updates.' },
     project: { hint: 'Project', explain: 'The project this patch is saved in.' },
-    set: { hint: 'Set', explain: 'The songs you play one after another. Drag them into order.' },
+    setIn: { hint: 'Put in the set', keys: 'Alt+→', explain: 'Or carry its sheet beside a song of the set. They are played one after another.' },
+    setOut: { hint: 'Take out of the set', explain: 'Or shake its sheet.' },
+    setNextPage: { hint: 'Next song', keys: 'PageDown', explain: 'Opens the next song of the set.' },
     setNext: { hint: 'Next song', keys: 'PageDown', explain: 'Starts where this part of the song or its next eight bars end, or at once while nothing plays. What you hold rings on. Press again to call it off.' },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 
@@ -43,6 +45,8 @@ export const HINTS = {
     shownOut: { hint: 'Pull it out' },
     shownTurn: { hint: 'Pull to turn' },
     shownMove: { hint: 'Move it' },
+    shownShake: { hint: 'Shake it out of its cable' },
+    shownLay: { hint: 'Lay it on a cable' },
     shownInside: { hint: 'Go inside' },
     shownAdd: { hint: 'Add something here' },
     shownPlay: { hint: 'Play' },
@@ -52,6 +56,8 @@ export const HINTS = {
     shownJump: { hint: 'Play from here' },
     shownRoom: { hint: 'Hold, then pull: room in the song' },
     shownDock: { hint: 'Timeline' },
+    shownCount: { hint: 'Pull it back: count in' },
+    shownKey: { hint: 'Pull it onto another key' },
 
     // ── The dock below the canvas ───────────────────────────────────────────
     dock: { hint: 'Timeline', keys: 'Tab', explain: 'Pull it up or push it down. A quick throw opens or shuts it.' },
@@ -60,7 +66,7 @@ export const HINTS = {
     transportPlay: { hint: 'Play', explain: 'Starts and stops the transport. Hold it and hit a pad, and that pad presses it from then on.' },
     transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
     transportLoop: { hint: 'Loop', keys: 'L', explain: 'Plays what you just played over and over, or the chosen clips, or the whole song.' },
-    transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
+    transportClick: { hint: 'Click', explain: 'The metronome. Pull it back to count one or two bars in before the song.' },
     transportTempo: { hint: 'Tempo', explain: 'Drag sideways to change it, click to type, or tap T in time.' },
     transportLink: { hint: 'Play in time with other programs', explain: 'Shares tempo, beat, play and stop with every program on this network that has Ableton Link on, such as Live.' },
     transportLeads: { hint: 'Play to its clock', explain: 'Its tempo is the song\'s, and its start and stop play and stop the song. Press again to have it play to the song instead.' },
@@ -68,7 +74,7 @@ export const HINTS = {
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
-    exportSong: { hint: 'Export' },
+    exportSong: { hint: 'Export', explain: 'Writes the song as one file. Hold or right-click it for another format, or a file for each track.' },
     master: { hint: 'Master', explain: 'One level for the whole song, and a ceiling it never gets past. Press again to go without.' },
     shareEffect: { hint: 'Reverb for all', explain: 'One effect that the chosen tracks share, or all of them. Choose its lane and drag the heads of the others for how much of each goes there.' },
     compare: { hint: 'Compare', explain: 'Hear the finished song in place of yours, as loud as yours. Press again for your own.', keys: 'C' },
@@ -98,6 +104,8 @@ export const HINTS = {
     cardAsk: { hint: 'Ask about it', explain: 'Type or say what it should do.' },
     effectOnClips: { hint: 'On for all of the track', keys: '0', explain: 'Now only the clips that name it go through it.' },
     effectSwitch: { hint: 'Switch it off or on', keys: '0', explain: 'Off, the sound goes past it.' },
+    soundMute: { hint: 'Mute', keys: '0', explain: 'It plays on, unheard.' },
+    soundUnmute: { hint: 'Let it be heard', keys: '0' },
     cardDuplicate: { hint: 'Duplicate' },
     cardRemove: { hint: 'Remove', explain: 'Undo brings it back.' },
     cardUnplug: { hint: 'Unplug', explain: 'Pulls all of its cables out.' },
@@ -137,6 +145,9 @@ export const HINTS = {
     notesJoin: { hint: 'Join', explain: 'The same note again and again becomes one. A tune is held from note to note.' },
     notesStretch: { hint: 'Slower or faster' },
     notesStrum: { hint: 'Strum', explain: 'Right begins with the lowest note, left with the highest.' },
+    stripVelocity: { hint: 'How hard', explain: 'Draw how hard the notes are played. Press here for bends.' },
+    stripBend: { hint: 'Bend', explain: 'Draw how far the notes are bent. Alt draws straight, double-click takes it away. Press here for vibrato.' },
+    stripVibrato: { hint: 'Vibrato', explain: 'Draw how much the notes quiver. Alt draws straight, double-click takes it away.' },
     songKey: { hint: 'The song’s key', explain: 'Found from its notes until you set it.' },
     stayInKey: { hint: 'Only notes of the key' },
     findKey: { hint: 'Find it from the notes' },
@@ -165,7 +176,6 @@ export const HINTS = {
     cropWired: { hint: 'Wired', explain: 'A wire sets this edge. Unwire it to drag it.' },
     samplerEmpty: { hint: 'Choose or drop', explain: 'Choose a file, or drop a file, a take or a library sample here.' },
     samplerMissing: { hint: 'Not on this computer', explain: 'Its bytes are not here: drop the file or choose it.' },
-    samplerNoSamples: { hint: 'No samples yet', explain: 'Add sounds in the library, or drop a file on the sampler.' },
     inputOpen: { hint: 'Listen' },
     inputRoute: { hint: 'Engine input', explain: 'The one input the engine hears, for the whole patch.' },
     inputLive: { hint: 'Hear what you sing while you sing it', explain: 'For headphones: a microphone that hears its own speakers howls.' },
@@ -259,6 +269,7 @@ export const HINTS = {
     // Rust for nodes the assistant writes in Rust: the assistant's message while it waits, and the Settings row (`CoreRustRow.tsx`).
     rustInstalling: { hint: 'Installing Rust', explain: 'The assistant waits for it, then writes its node.' },
     setRust: { hint: 'Rust compiler', explain: 'For nodes the assistant writes in Rust. It lives in the app’s own folder.' },
+    keysReset: { hint: 'All shortcuts as they came', explain: 'Ctrl+Z here brings yours back.' },
     setRustUnfenced: { hint: 'Not fenced in', explain: 'On this computer the Rust compiler runs with your rights. Allow only nodes you trust.' },
     setRustInstall: { hint: 'Install Rust', explain: 'About 700 MB, from rust-lang.org.' },
     setRustCancel: { hint: 'Cancel', explain: 'Stops the install and removes what it fetched.' },
@@ -290,6 +301,9 @@ export const HINTS = {
     lyrics: { hint: 'The words of the song', explain: '[5] before a line is the bar it starts in, [5.3] its third beat, [0:12.5] a time. Lines without one follow on.' },
     wordsTap: { hint: 'Tap along', explain: 'Press Enter, a pad or anywhere as each line begins, and it has its time. Hold this button and hit a pad, and that pad does it from then on.' },
     wordsNext: { hint: 'Next line', explain: 'The down arrow does it too. Hold this button and hit a pad, and that pad does it from then on.' },
+    lightLook: { hint: 'How the lamps move', explain: 'Press one while the song plays, and it can stay in the song from there on.' },
+    lampsNone: { hint: 'Nothing to send', explain: 'Wire a light show or any picture into it.' },
+    lampsPage: { hint: 'In the desktop app', explain: 'A page reaches no lamps. It shows what they would do.' },
     videoName: { hint: 'Its name in other programs' },
     videoSeen: { hint: 'Another program shows it' },
     // Reference slots, above the words: each is the input socket of one reference.
@@ -359,8 +373,8 @@ export const HINTS = {
     remoteLinked: { hint: 'Linked', explain: 'Edits of the patch and its layout go both ways. Notes you play stay on your computer.' },
     remoteLost: { hint: 'Link lost', explain: 'The other page left or the connection dropped. Invite again to relink.' },
     remoteHold: {
-        hint: 'Hold unpinned kinds',
-        explain: 'Keeps the other computer from running plugin code on yours until you let that kind through.',
+        hint: 'Ask before their plugins run here',
+        explain: 'What they add with a plugin you don’t have waits until you let it through: it would run on your computer.',
     },
     remoteTravels: {
         hint: 'What travels',

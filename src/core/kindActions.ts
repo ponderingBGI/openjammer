@@ -13,7 +13,7 @@ import type { Action, ActionCtx } from '../store/commandRegistry';
 import { REPLACED_KINDS } from './corePictures';
 import { JOINT_KINDS } from './joins';
 import { isInstrument } from './keyboardInHand';
-import { wordsForKind } from './kindWords';
+import { readyOf, wordsForKind, type Ready } from './kindWords';
 import { kindTitle } from './projection';
 import type { Kind, KindPlugin } from './protocol';
 import { OLDER_KINDS, recordedOf } from './recorded';
@@ -30,6 +30,7 @@ const KIND_GROUPS: Readonly<Record<string, string>> = {
     colour: 'Colour',
     picture: 'Picture',
     video: 'Video',
+    light: 'Light',
     comfy: 'ComfyUI',
     clap: 'CLAP',
     vst3: 'VST3',
@@ -60,6 +61,9 @@ const rank = (kind: string) => {
 /** The timeline makes its own tracks: one alone would play nothing. */
 const TRACK = 'timeline.track';
 
+/** The two wheels of a keyboard as one: it is inside the instruments, and does nothing to a sound. */
+const WHEELS = 'ctl.vibrato';
+
 /** Whether a kind can go on a sound wire: it takes a sound in and gives one out, and is no instrument. */
 export const goesOnAWire = (kind: Kind): boolean => !kind.plugin?.instrument && [kind.in, kind.out].every((ports) => ports.some((port) => port.flow === 'stream'));
 
@@ -73,12 +77,13 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
  * A kind of an add-on that is not on (`on`) is found by searching and is in no
  * menu: choosing it adds it. So are the parts every patch is made of, which
  * come with the app: few people look for a gain. `known` has more words for a
- * plugin than it says itself.
+ * plugin than it says itself. A kind that comes ready set too (`Card.ready`) has
+ * an action for each, which is only found by its name.
  */
-export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true, known: (plugin: KindPlugin) => Pick<Action, 'keywords' | 'goodFor'> | undefined = () => undefined): Action[] {
+export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx, ready?: Ready) => void, on: (kind: Kind) => boolean = () => true, known: (plugin: KindPlugin) => Pick<Action, 'keywords' | 'goodFor'> | undefined = () => undefined): Action[] {
     // Two cables in one socket add up by themselves: what does it is no card to pick.
-    const sorted = [...kinds].filter(({ id }) => id !== TRACK && !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id) && !OLDER_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
-    return sorted.map((kind): Action => {
+    const sorted = [...kinds].filter(({ id }) => id !== TRACK && id !== WHEELS && !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id) && !OLDER_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
+    const plain = sorted.map((kind): Action => {
         const group = kindGroup(kind.id);
         // Every instrument has the same inputs: their names find what is made for them.
         const more = kind.plugin && known(kind.plugin);
@@ -97,4 +102,8 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
             run: (ctx) => add(kind.id, ctx),
         };
     });
+    const ready = sorted.flatMap((kind, at) => readyOf(kind.id).map((one): Action => ({
+        ...plain[at]!, id: `${kindActionId(kind.id)}.${one.name}`, title: `Add ${one.name}`, from: kindTitle(kind), keywords: [], aka: one.words, surfaces: ['palette'], run: (ctx) => add(kind.id, ctx, one),
+    })));
+    return [...plain, ...ready];
 }

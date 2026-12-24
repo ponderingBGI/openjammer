@@ -1,0 +1,46 @@
+.light-show {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    width: 100%;
+}
+
+.light-show__row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.light-show__looks {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3px;
+}
+
+.light-show__looks button {
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--text-sm);
+    cursor: pointer;
+    transition: background var(--motion-fast), color var(--motion-fast);
+}
+
+.light-show__looks button:hover {
+    color: var(--text-primary);
+}
+
+.light-show__looks button[aria-pressed='true'] {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+.light-show__looks button:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}

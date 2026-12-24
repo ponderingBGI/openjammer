@@ -36,6 +36,11 @@ All of these are ordinary edits: the sound goes on, only what differs changes, a
   leniently: one about a card that is not there does nothing, and does what it did again once the card is back. A step
   none of whose lines find anything rests. How far a note, a clip or a card was moved is kept as a distance, so it moves on
   from wherever an earlier step leaves it.
+- **What is done in a plugin's own window is one step**, though it comes in parts: the values as they are set, the step of
+  undo a moment later, what the plugin holds then after that. A step written down for the first parts gives way to the whole
+  one, and what a plugin does by itself soon after a step about its card is part of that step.
+- **A program that conducts shows once.** One that sets the tempo anew at every scene has one step for it; the later ones
+  are quiet, until a hand sets the tempo. Every moment still has the tempo it had.
 - **Undo turns a step off, redo turns it on.** After a project is opened again the last 30 can still be undone.
 - **Going back, taking out and changing** write a note down and make one edit of the difference between the project as it
   is and as the steps then make it. Neither can be done while the song records.
@@ -56,7 +61,7 @@ is itself a step, and what was there before it is still in the line.
 |---|---|
 | `{"k":"base","t","lines"}` | what the project was when its first step was written down |
 | `{"k":"kind","kind","lines"}` | the inside of a group, when it was first read |
-| `{"k":"step","id","t","says","lines"}` | a step; `after` when it was put in further back, `quiet` when the app did it by itself |
+| `{"k":"step","id","t","says","lines"}` | a step; `after` when it was put in further back, `quiet` when the app did it by itself; `for` names steps whose doings are in it now, and which do nothing any more |
 | `{"k":"more","part","lines"}` | more lines of the one before, which says `of` how many parts it is: a line of the file is at most 64 KiB. With `on`, its first line goes on from the last one before |
 | `{"k":"off","ids"}`, `{"k":"on","ids"}` | these steps are taken out, or done again |
 | `{"k":"at","id"}` | the project stands at this step; `null`: at the last |

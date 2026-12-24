@@ -3,13 +3,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GraphNode } from '../../../engine/types';
 import { buildPaletteCtx } from '../../../store/actionContext';
-import { _resetForTests, register } from '../../../store/commandRegistry';
+import { _resetForTests, register, registerAll } from '../../../store/commandRegistry';
 import { useGraphStore } from '../../../store/graphStore';
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { LOOPING } from '../../../core/loopMemory';
 import { cardsTaking } from '../cardCommands';
 import { commandNamed, fittingCommands } from '../commands';
+import { songCommands } from '../songCommands';
 
 const card = (id: string, coreKind: string, name: string, data = {}): [string, GraphNode] =>
     [id, { id, type: 'container', name, category: 'routing', position: { x: 0, y: 0 }, data: { coreKind, ...data }, ports: [], parentId: null, childIds: [] } as unknown as GraphNode];
@@ -75,11 +76,21 @@ describe('a card, by its name', () => {
         expect(fitting('mute piano')).toEqual([]);
     });
 
+    it('is every speaker, when everything is muted or heard again', () => {
+        registerAll(songCommands());
+        expect(fitting('mute everything')).toEqual([]);
+        say('unmute everything');
+        expect(updated.mock.calls).toEqual([['out', { isMuted: false }]]);
+        useGraphStore.setState({ getNodesAtLevel: () => [...nodes.values(), card('two', 'audio.out', 'Speaker')[1], card('three', 'audio.out', 'Speaker')[1]] });
+        say('mute all');
+        expect(updated.mock.calls.slice(1)).toEqual([['out', { isMuted: true }], ['two', { isMuted: true }], ['three', { isMuted: true }]]);
+    });
+
     it('is a looper or a recorder: recorded on, stopped, played and cleared as its own buttons do, when they would do something', async () => {
         const said = new Map<string, string>();
         const fire = vi.fn(async (_ref: string) => ({ ok: true, lines: [], reasons: [] }));
         const session = { kinds: new Map(), patch: { nodes: new Map(), wires: new Map() }, fire };
-        useCoreRuntime.setState({ hub: { get: (ref: string) => said.get(ref) } as never, binding: { session } as never });
+        useCoreRuntime.setState({ hub: { get: (ref: string) => said.get(ref) } as never, binding: { session, model: () => undefined } as never });
         useGraphStore.setState({ getNodesAtLevel: () => [...nodes.values(), card('loop', 'audio.looper', 'Looper')[1], card('tape', 'audio.recorder', 'Recorder')[1]] });
         const done = async (words: string) => {
             fire.mockClear();
@@ -98,6 +109,40 @@ describe('a card, by its name', () => {
             expect(await done('start looper')).toEqual(['loop.play']);
             expect(await done('overdub looper')).toEqual(['loop.play', 'loop.press']);
             expect(cardsTaking().map(({ id }) => id)).toEqual(['tape']);
+        } finally {
+            useCoreRuntime.setState({ hub: null, binding: null });
+        }
+    });
+
+    it('records all that is heard, with a recorder that hears the speaker, or with a new one', async () => {
+        registerAll(songCommands());
+        const said = new Map<string, string>();
+        const fire = vi.fn((_ref: string) => Promise.resolve({ ok: true, lines: [], reasons: [] }));
+        const tape = (id: string) => {
+            const [key, node] = card(id, 'audio.recorder', 'Recorder');
+            return [key, { ...node, ports: [{ id: 'audio', follows: 'out.audio' }] } as unknown as GraphNode] as const;
+        };
+        const wires = new Map<string, string>();
+        const addWanted = vi.fn(() => {
+            useGraphStore.setState({ nodes: new Map([...nodes, tape('new')]), getNodesAtLevel: () => [...nodes.values(), tape('new')[1]] });
+            return Promise.resolve('new');
+        });
+        useCoreRuntime.setState({ hub: { get: (ref: string) => said.get(ref) } as never, binding: { session: { patch: { nodes: new Map(), wires }, fire, kinds: new Map() }, model: () => undefined, addWanted } as never });
+        const recorded = async () => {
+            say('record my set');
+            await vi.waitFor(() => expect(fire).toHaveBeenCalled());
+            return fire.mock.calls.splice(0).map(([ref]) => ref);
+        };
+        try {
+            expect(await recorded()).toEqual(['new.start']);
+            expect(await recorded()).toEqual(['new.start']);
+            expect(addWanted).toHaveBeenCalledOnce();
+            said.set('new.recording', '1');
+            expect(fitting('record my set')).toEqual([]);
+            // One with a cable takes only what comes through that.
+            wires.set('new.audio', 'piano.audio');
+            expect(await recorded()).toEqual(['new.start']);
+            expect(addWanted).toHaveBeenCalledTimes(2);
         } finally {
             useCoreRuntime.setState({ hub: null, binding: null });
         }

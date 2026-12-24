@@ -34,6 +34,7 @@ import { useCoreLive } from "../../core/coreLiveStore";
 import { heldLoopers, loopersIn, toggleLoopers } from "../../core/coreLoopers";
 import { useCoreRuntime } from "../../core/coreRuntime";
 import { inDesktopCore } from "../../core/coreSwitch";
+import { besideNow, stepSong } from "../../core/setList";
 import { useCanvasStore } from "../../store/canvasStore";
 import { useCoreRelink } from "../Dialogs/coreRelinkStore";
 import { useSettingsPanel, type SettingsPart } from "../Settings/settingsOpen";
@@ -42,6 +43,7 @@ import { openAsk } from "./openAsk";
 import { useArrangementStore } from "../../store/arrangementStore";
 import { playedOn, useInk } from "../../song/ink";
 import { laneCommands, sectionCommands, songCommands, trackCommands } from "./songCommands";
+import { keysCommands } from './keysCommands';
 
 /** A page of the settings, by its name. */
 const settings = (title: string, page: SettingsPart, keywords: string[], aka: string[] = []): Action => ({
@@ -251,6 +253,9 @@ export function buildAppCommands(): Array<Command | Action> {
       title: "New Project",
       group: "App",
       keywords: ["new", "project", "song", "new song", "create", "file"],
+      // The one before is kept.
+      aka: ["clear everything", "delete everything", "remove everything", "clear the canvas", "clear canvas", "empty canvas", "start fresh", "new song"],
+      targets: ["global"],
       // A direct call, not an event: `openjammer:new-project` had no listener
       // anywhere in the app, so this entry did nothing at all (UX-INV Q4).
       run: () => void requestNewProject(),
@@ -296,6 +301,8 @@ export function projectCommands(others: OtherProject[], examples: OtherProject[]
     command("clear", "Empty the canvas", ["remove everything", "blank"], newCanvas, { aka: ["new canvas", "clear", "clear the canvas", "start over"] }),
     command("old", "Bring in an old project…", ["import", "workflow", "json", "load"], pickOldProject, { aka: ["old project", "import old project", "import an old project", "import workflow"] }),
     command("old-song", "Bring in your old song", ["import", "last"], () => void bringDesktopSong(), { aka: ["old song", "import old song"], enabled: () => useDesktopOldSong.getState().waiting }),
+    command("next", "Next song", ["set list", "setlist"], () => void stepSong(1), { aka: ["next track", "skip"], enabled: () => !!besideNow(1) }),
+    command("before", "Previous song", ["set list", "setlist"], () => void stepSong(-1), { aka: ["song before", "last song", "previous track"], enabled: () => !!besideNow(-1) }),
     ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "next song", "set list", "setlist", "load"], () => void open())),
     ...examples.map(({ id, name, open }) => command(`example.${id}`, `New from ${name}`, ["example", "demo", "template", "start", "new", "project"], () => void open())),
     ...thrown.map(({ id, name, bringBack }) => command(`back.${id}`, `Bring back ${name}`, ["restore", "thrown away", "deleted", "bin", "trash", "song", "project"], bringBack)),
@@ -315,6 +322,7 @@ export function useCommandSources(): void {
     return registerAll([
       ...buildAppCommands(),
       ...songCommands(),
+      ...keysCommands(),
     ]);
   }, []);
   const others = useOtherProjects();

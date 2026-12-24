@@ -14,13 +14,14 @@ const KEY_PREFIX = 'openjammer:ink:';
 const REST_MS = 1000;
 
 /** A phrase as it is written: when it was played means nothing to the next page. */
-type Left = Pick<Phrase, 'node' | 'on' | 'startTick' | 'along' | 'inside' | 'looped' | 'ticksPerMs' | 'notes'>;
+type Left = Pick<Phrase, 'node' | 'on' | 'startTick' | 'along' | 'inside' | 'looped' | 'ticksPerMs' | 'notes' | 'strips'>;
 
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isNote = (note: InkNote | null): boolean => isNumber(note?.tick) && isNumber(note?.durTick) && isNumber(note?.pitch) && isNumber(note?.vel);
 const isLeft = (left: Left | null): left is Left =>
     typeof left?.node === 'string' && typeof left.on === 'string' && isNumber(left.startTick) && isNumber(left.ticksPerMs) && left.ticksPerMs > 0
-    && Array.isArray(left.notes) && left.notes.length > 0 && left.notes.every(isNote);
+    && Array.isArray(left.notes) && left.notes.length > 0 && left.notes.every(isNote)
+    && Object.values(left.strips ?? {}).every((line) => Array.isArray(line) && line.every((point) => isNumber(point?.tick) && isNumber(point?.value)));
 
 /** What the lanes show, a note still held as long as it is held until `at`. */
 function leftNow(at: number): Left[] {
@@ -28,10 +29,10 @@ function leftNow(at: number): Left[] {
     return [...new Set(ink.phrases.map((phrase) => phrase.on))].flatMap((lane) => {
         const phrase = shownPhrase(ink, lane);
         if (!phrase?.notes.length || phrase.keeping) return [];
-        const { node, on, startTick, along, inside, looped, startedAt, ticksPerMs } = phrase;
+        const { node, on, startTick, along, inside, looped, startedAt, ticksPerMs, strips } = phrase;
         const until = Math.round((at - startedAt) * ticksPerMs);
         const notes = phrase.notes.map(({ tick, durTick, pitch, vel, down }) => ({ tick, durTick: down ? Math.max(1, until - tick) : durTick, pitch, vel }));
-        return [{ node, on, startTick, along, inside, looped, ticksPerMs, notes }];
+        return [{ node, on, startTick, along, inside, looped, ticksPerMs, notes, strips }];
     });
 }
 

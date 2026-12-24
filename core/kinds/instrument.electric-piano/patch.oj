@@ -1,5 +1,7 @@
 # An electric piano, a Wurlitzer EP200, in a room.
 node player audio.multisample sound=blob:b4da83d3e24087a694f4785caeef68c2163086dc5ef8edaffb96c274621249b7:wurlitzer
 node space  audio.reverb size=0.45 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio

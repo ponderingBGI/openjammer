@@ -26,6 +26,7 @@ export type { PortProps, PortKind, PortDirection } from './components/Port/Port'
 export { NodeShell } from './components/NodeShell/NodeShell';
 export type { NodeShellProps } from './components/NodeShell/NodeShell';
 export { NodeFold } from './components/NodeShell/NodeFold';
+export { useTells } from './components/NodeShell/useTells';
 export { NodeRestContext, useNodeRest } from './components/NodeShell/nodeRest';
 export type { NodeRest } from './components/NodeShell/nodeRest';
 
@@ -153,6 +154,9 @@ export {
     IconOwnSpeed,
     IconTakes,
     IconMaster,
+    IconVelocity,
+    IconBend,
+    IconVibrato,
     IconShare,
     IconBolt,
     IconCheck,
@@ -170,14 +174,6 @@ export type { IconButtonProps, IconButtonVariant } from './components/IconButton
 
 export { PanelHeader } from './components/PanelHeader/PanelHeader';
 export type { PanelHeaderProps } from './components/PanelHeader/PanelHeader';
-
-export { Menu, MenuItem, MenuCategory, MenuSeparator } from './components/Menu/Menu';
-export type {
-    MenuProps,
-    MenuItemProps,
-    MenuCategoryProps,
-    MenuSeparatorProps,
-} from './components/Menu/Menu';
 
 export { PortRow } from './components/PortRow/PortRow';
 export type { PortRowProps } from './components/PortRow/PortRow';
@@ -225,6 +221,7 @@ export { Meter } from './components/Meter/Meter';
 export type { MeterProps, MeterHandle } from './components/Meter/Meter';
 
 export { TransportPill } from './components/TransportPill/TransportPill';
+export { swingRod } from './components/TransportPill/swingRod';
 export { TRANSPORT_HINTS, type TransportHints } from './components/TransportPill/transportHints';
 export type {
     TransportPillProps,

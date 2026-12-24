@@ -15,6 +15,7 @@ mod core_engine;
 mod folder_watch;
 mod folders;
 mod fs;
+mod held_jobs;
 mod logging;
 mod paper;
 mod update_gate;
@@ -173,6 +174,7 @@ pub fn run() {
         })
         .manage(chatgpt::ChatGpt::default())
         .manage(awake::Awake::default())
+        .manage(held_jobs::HeldJobs::default())
         .manage(std::sync::Arc::new(
             core_engine::fetch_plugin::Fetches::default(),
         ))
@@ -187,6 +189,8 @@ pub fn run() {
             agent_program::agent_program,
             agent_program::agent_extension_open,
             awake::core_playing,
+            held_jobs::job_hold,
+            held_jobs::jobs_held,
             folders::folder_pick,
             folders::folder_songs,
             folders::folder_list,
@@ -277,11 +281,29 @@ fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
         .cloned()
         .ok_or("tauri.conf.json names no main window")?;
     config.url = WebviewUrl::App(core_engine::CORE_PAGE.into());
-    let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
-        .background_color(paper::last(app.handle()))
-        .build()?;
+    let mut window = WebviewWindowBuilder::from_config(app.handle(), &config)?
+        .background_color(paper::last(app.handle()));
+    if holds_no_picture(|name| std::env::var_os(name)) {
+        // `index.html` reads it.
+        window = window.initialization_script("window.__ojHoldsNoPicture = true;");
+    }
+    let window = window.build()?;
     load_again_after_a_crash(&window)?;
     Ok(())
+}
+
+/// Whether the last page cannot stay in sight while the next song loads.
+/// WebKitGTK (2.52.6) ends the app, not only the page, when it is to hold a
+/// picture and draws without DMA-BUF or without compositing. People set these
+/// where a graphics driver shows an empty window otherwise.
+fn holds_no_picture(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    cfg!(target_os = "linux")
+        && [
+            "WEBKIT_DISABLE_DMABUF_RENDERER",
+            "WEBKIT_DISABLE_COMPOSITING_MODE",
+        ]
+        .iter()
+        .any(|name| var(name).is_some_and(|value| value != "0"))
 }
 
 /// The page runs in a process of its own. When that ends the engine plays on,
@@ -315,4 +337,27 @@ fn load_again_after_a_crash(window: &tauri::WebviewWindow) -> tauri::Result<()> 
 #[cfg(not(target_os = "linux"))]
 fn load_again_after_a_crash(_: &tauri::WebviewWindow) -> tauri::Result<()> {
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::holds_no_picture;
+
+    #[test]
+    fn a_window_that_draws_another_way_holds_no_picture() {
+        let set = |set: &'static str, to: &'static str| {
+            move |name: &str| (name == set).then(|| std::ffi::OsString::from(to))
+        };
+        assert!(!holds_no_picture(|_| None));
+        assert!(holds_no_picture(set("WEBKIT_DISABLE_DMABUF_RENDERER", "1")));
+        assert!(holds_no_picture(set(
+            "WEBKIT_DISABLE_COMPOSITING_MODE",
+            "1"
+        )));
+        // To WebKit this is not set.
+        assert!(!holds_no_picture(set(
+            "WEBKIT_DISABLE_DMABUF_RENDERER",
+            "0"
+        )));
+    }
 }

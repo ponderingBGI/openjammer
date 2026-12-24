@@ -127,7 +127,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         const under = verticalAllowed ? (document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-track-id]') as HTMLElement | null)?.dataset.trackId : trackId;
         // A group has no clips of its own, nor has an effect that tracks share: over it a clip stays where it is.
         const hoveredTrackId = under && hearsOthers(g.previewBase.tracks, under) ? trackId : under;
-        const below = !under && !g.edge && !g.slip && context.editMode !== 'ripple' && isBelow(g.scroll, event);
+        const below = !under && !g.edge && !g.slip && isBelow(g.scroll, event);
         if (below && !g.below) {
             const from = g.previewBase.tracks.filter((track) => track.clips.some((item) => item.id && !item.locked && g.selectedIds.includes(item.id)));
             const made = tracksLike(g.previewBase, from, useArrangementStore.getState().mintId);
@@ -175,13 +175,13 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
             }));
         } else {
             const ripple = context.editMode === 'ripple';
-            const moved = moveClips(g.previewBase, g.selectedIds, rawDelta, { ripple, toTrackId: ripple ? undefined : below ? trackId : hoveredTrackId }).verbs;
+            const moved = moveClips(g.previewBase, g.selectedIds, rawDelta, { ripple, toTrackId: below ? trackId : hoveredTrackId }).verbs;
             const finalVerbs = below ? [...added, ...moved.map((verb) => (verb.kind === 'moveClip' && verb.trackId ? { ...verb, trackId: trackOf(g.below!.get(verb.trackId)!) } : verb))] : moved;
             g.finalVerbs = finalVerbs;
             // Keep the dragged ClipView mounted while crossing lanes. The final
             // track reassignment is applied atomically on pointer-up.
             useArrangementStore.getState().previewGesture(below || (hoveredTrackId && hoveredTrackId !== trackId)
-                ? moveClips(g.previewBase, g.selectedIds, rawDelta, { ripple, toTrackId: ripple ? undefined : trackId }).verbs
+                ? moveClips(g.previewBase, g.selectedIds, rawDelta, { ripple, toTrackId: trackId }).verbs
                 : finalVerbs);
         }
         if (!g.edge && !g.slip) {

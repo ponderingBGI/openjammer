@@ -30,8 +30,13 @@ class Source {
 class Decoder {
     decodeAudioData = async (bytes: ArrayBuffer) => {
         if (new Uint8Array(bytes)[0] === 0) throw new Error('no sound');
-        return { duration: 2 };
+        return { sampleRate: 1, numberOfChannels: 1, getChannelData: () => new Float32Array(2) };
     };
+}
+class Buffer {
+    duration: number;
+    copyToChannel() {}
+    constructor({ length, sampleRate }: { length: number; sampleRate: number }) { this.duration = length / sampleRate; }
 }
 let gains: Gain[] = [];
 let sources: Source[] = [];
@@ -42,7 +47,9 @@ beforeEach(() => {
     sources = [];
     vi.stubGlobal('GainNode', Gain);
     vi.stubGlobal('AudioBufferSourceNode', Source);
+    // What reads a file here is not in a test: the browser is asked.
     vi.stubGlobal('OfflineAudioContext', Decoder);
+    vi.stubGlobal('AudioBuffer', Buffer);
     setPageSound({ context: { state: 'running', currentTime: 0, sampleRate: 48_000, destination: {} } as unknown as AudioContext, bytes: async (hash) => Uint8Array.of(hash === A || hash === B ? 1 : 0) });
 });
 afterEach(() => {
@@ -125,6 +132,18 @@ describe('hearing a file', () => {
         vi.runAllTimers();
         vi.useRealTimers();
         expect(song.pause).toHaveBeenCalled();
+    });
+
+    it('reads a song whole when the system plays none of its kind', async () => {
+        vi.stubGlobal('Audio', function () {
+            const song = { onerror: () => undefined };
+            setTimeout(() => song.onerror());
+            return song;
+        });
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:song');
+        vi.stubGlobal('fetch', async () => new Response(Uint8Array.of(1)));
+        expect(await hearFile('f/song.opus', false, kick, 0.5)).toBe(true);
+        expect(sources[0]!.start).toHaveBeenCalledWith(0, 1);
     });
 
     it('says why it was not had, and only that it is no sound', async () => {

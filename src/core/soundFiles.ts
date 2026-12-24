@@ -300,15 +300,15 @@ export async function readDetails(read: ReadPart, size: number): Promise<SoundDe
 
 const letters = (bytes: Uint8Array, at: number, length: number) => String.fromCharCode(...bytes.subarray(at, at + length));
 
-/** Whether an `audio.player` plays these bytes as they are: WAV, AIFF, FLAC, MP3, Ogg Vorbis, and AAC or Apple Lossless in M4A. Opus it does not. */
+/** Whether the core reads these bytes as they are (`core/oj-sound`): WAV, AIFF, FLAC, MP3, AAC, M4A, CAF, Ogg Vorbis and Opus. */
 export function playerReads(bytes: Uint8Array): boolean {
     const tag = letters(bytes, 0, 4);
     if (tag === 'RIFF') return letters(bytes, 8, 4) === 'WAVE';
     if (tag === 'FORM') return /^AIF[FC]$/.test(letters(bytes, 8, 4));
-    if (tag === 'OggS') return letters(bytes, 0, 128).includes('\x01vorbis');
-    if (tag === 'fLaC' || tag.startsWith('ID3') || letters(bytes, 4, 4) === 'ftyp') return true;
-    // A frame of an MP3: eleven bits that are set, and layer 3.
-    return bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe6) === 0xe2;
+    if (tag === 'OggS') return ['\x01vorbis', 'OpusHead'].some((head) => letters(bytes, 0, 128).includes(head));
+    if (tag === 'fLaC' || tag === 'caff' || tag.startsWith('ID3') || letters(bytes, 4, 4) === 'ftyp') return true;
+    // A frame of an MP3: eleven bits that are set, and layer 3; one of bare AAC: twelve, and layer 0.
+    return bytes[0] === 0xff && (((bytes[1] ?? 0) & 0xe6) === 0xe2 || ((bytes[1] ?? 0) & 0xf6) === 0xf0);
 }
 
 /** How long the browser is asked for the length of a file, in milliseconds. */

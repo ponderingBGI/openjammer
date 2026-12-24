@@ -1,0 +1,5 @@
+addon light
+title Light
+says  Lamps that move with the song, on the stage and on the screen
+kind  light.show
+kind  light.out

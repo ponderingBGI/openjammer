@@ -88,6 +88,8 @@ export function installOutsideDrops(): () => void {
         // The input has its files a moment after the drop. An address that is no file never comes.
         input.addEventListener('drop', (event) => {
             event.stopPropagation();
+            // It gets them all the same. Under the pointer, WebKitGTK would say "no files selected" over the page.
+            input.style.pointerEvents = 'none';
             setTimeout(end, 1000);
         });
         input.addEventListener('change', () => {
