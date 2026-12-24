@@ -8,6 +8,7 @@ import { chosenClips, chosenSounds, chosenTracks, deleteSelection, duplicateSele
 import { removeTracks } from '../../song/groups';
 import { playedOn, useInk } from '../../song/ink';
 import { addMarker, duplicateClips } from '../../song/ops';
+import { fadedOut } from '../../song/fadeOut';
 import { goTo, plainName, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
@@ -97,6 +98,16 @@ const zoomBy = (times: number) => {
     zoomTo(zoom * times, { x: canvasRect.width / 2, y: canvasRect.height / 2 });
 };
 
+/** The song fades out, and the lines that make it are shown: there it is made longer or shorter. */
+const fadeOut = () => {
+    const verbs = fadedOut(song().arrangement!, song().mintId);
+    song().apply(verbs);
+    const lanes = new Set(verbs.flatMap((verb) => (verb.kind === 'addAutomationLane' ? [verb.lane.id] : 'laneId' in verb ? [verb.laneId] : [])));
+    for (const track of song().arrangement!.tracks) {
+        const lane = track.automation?.find(({ id }) => lanes.has(id));
+        if (lane?.id) useTrackLaneViewStore.getState().showAutomationLane(track.id ?? track.ref, lane.id);
+    }
+};
 const command = (id: string, title: string, run: () => void, more: Pick<Action, 'aka' | 'enabled' | 'keywords'> = {}): Action =>
     ({ id, title, group: 'Song', targets: ['global'], surfaces: ['palette'], run, ...more });
 
@@ -137,6 +148,9 @@ export function songCommands(): Action[] {
         command('song.slow-end', 'Slow down at the end', () => {
             song().apply(slowedAtEnd(song().arrangement!));
         }, { aka: ['ritardando', 'rit', 'slow the end down', 'slow down to the end', 'slower at the end', 'slow ending'], enabled: () => song().arrangement?.tracks.some(({ clips }) => clips.length) ?? false }),
+        command('song.fade-out', 'Fade the song out', fadeOut, {
+            aka: ['fade out at the end', 'fade the end', 'fade ending', 'end with a fade'], enabled: () => clipsOfSong().length > 0,
+        }),
         command('song.steady', 'One tempo all through', () => song().apply(steady(song().arrangement!)), { aka: ['steady tempo', 'same tempo', 'no tempo changes', 'one tempo', 'keep the tempo'], enabled: () => song().arrangement?.tempos !== undefined }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),

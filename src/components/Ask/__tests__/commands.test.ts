@@ -179,6 +179,21 @@ describe('the commands that fit', () => {
         expect(commandNamed('drums from here', ctx)).toBeUndefined();
     });
 
+    it('let the song fade out, as one step, and show how', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        const store = () => useArrangementStore.getState();
+        store().setArrangement(structuredClone(SONG));
+        const lines = () => store().arrangement!.tracks.map((track) => track.automation?.length ?? 0);
+        const before = lines();
+        commandNamed('fade out at the end', ctx)!.run(ctx);
+        const played = store().arrangement!.tracks.filter(({ clips }) => clips.length);
+        expect(played.length).toBeGreaterThan(0);
+        for (const track of played) expect(useTrackLaneViewStore.getState().automationLaneByTrack[track.id ?? track.ref]).toBe(track.automation!.at(-1)!.id!);
+        store().undo();
+        expect(lines()).toEqual(before);
+    });
+
     it('change the meter along the song, for one bar, and make it one again', () => {
         registerAll(songCommands());
         const ctx = buildPaletteCtx();
