@@ -12,8 +12,10 @@
 
 import { applyVerb, applyVerbs, type Verb } from '../../song/verbs';
 import { plainName } from '../../song/goTo';
-import { addSection, drawNotes, writtenOut } from '../../song/ops';
+import { addSection, drawNotes, splitAt, writtenOut } from '../../song/ops';
 import { sectionSpans } from '../../song/sections';
+import { soundsIn } from '../../song/soundsIn';
+import { isCovered } from '../../song/takes';
 import { tickInSource } from '../../song/rounds';
 import { arrangementLengthTicks, barEnd, barOf, barStart, barToTick, meterAt, timebase, type Timebase } from '../../song/time';
 import { linePoints, tempoLine } from '../../song/tempoChanges';
@@ -28,7 +30,7 @@ import { isKeptFree } from '../../core/keptFree';
 import { DRUM_KITS } from '../../core/recorded';
 import type { ChosenInSong } from '../../song/chosen';
 import { NAME_LINE, withoutRemark } from './patchText';
-import { BARS_LINE, CHOSEN_LINE, heldOf, planChosen, type ChosenOp, type Held } from './chosen';
+import { BARS_LINE, CHOSEN_LINE, heldOf, planChosen, STRETCH_LINE, wayTo, type ChosenOp, type Held, type Place } from './chosen';
 
 /** The keys of the drums, as General MIDI and `instrument.drums` have them. */
 const DRUMS: Record<string, number> = {
@@ -45,6 +47,8 @@ const MOST_NOTES = 4000;
 const MOST_SHOWN = 240;
 /** Of what the song moves an input by: a movement drawn or recorded has hundreds of points. */
 const MOST_POINTS = 48;
+/** Of the lines somebody sang in one recording. */
+const MOST_LINES = 24;
 /** Of the notes they have chosen, for they are in what an agent is shown already. */
 const MOST_CHOSEN = 48;
 /** How many bars a part that comes again may be long. */
@@ -55,6 +59,7 @@ export const MUSIC_LINES = [
     'track <id> -> <node>',
     'notes <track> <bar.beat> [x<times>] <note> <note> ...',
     'clear <track> [<first bar> <last bar>]',
+    'clear <track> from <bar.beat> to <bar.beat>',
     'tempo <bpm>',
     'tempo <bar.beat>=<bpm> <bar.beat>=<bpm> ... [steps]',
     'meter <beats>/<unit>',
@@ -79,6 +84,7 @@ export const MUSIC_LINES = [
     'del <track>',
     CHOSEN_LINE,
     BARS_LINE,
+    STRETCH_LINE,
 ];
 
 /** One or more keys struck together, or a rest, for so many beats. */
@@ -89,16 +95,14 @@ interface Struck {
 }
 
 /** A number at a place in the song. */
-interface Placed {
-    bar: number;
-    beat: number;
+interface Placed extends Place {
     value: number;
 }
 
 export type MusicOp =
     | { op: 'track'; id: string; to: string }
     | { op: 'notes'; track: string; bar: number; beat: number; times: number; struck: Struck[] }
-    | { op: 'clear'; track: string; from?: number; to?: number }
+    | { op: 'clear'; track: string; from?: Place; to?: Place }
     | { op: 'tempo'; bpm: number }
     | { op: 'tempos'; steps: boolean; points: Placed[] }
     | { op: 'meters'; points: { bar: number; meter: [number, number] }[] }
@@ -206,6 +210,19 @@ function struckOf(word: string, before: number): Struck | string {
 /** `5`, `5.3` or `5.3.5`: a bar, and a beat in it. */
 const PLACE = /^([1-9]\d{0,4})(?:\.(\d+(?:\.\d+)?))?$/;
 
+/** The stretch that words begin with, whole bars as `5 8` or `from 5.2 to 6.1`, and what follows it. */
+function spanOf(words: readonly string[]): { from: Place; to: Place; rest: string[] } | null {
+    const exact = words[0] === 'from';
+    if (exact && words[2] !== 'to') return null;
+    const [from, to] = (exact ? [words[1], words[3]] : words.slice(0, 2)).map((word) => {
+        const at = PLACE.exec(word ?? '');
+        return at && (exact || !at[2]) ? { bar: Number(at[1]), beat: Number(at[2] ?? 1) } : null;
+    });
+    if (!from || !to || from.beat < 1 || to.beat < 1) return null;
+    if (!exact) to.bar++;
+    return from.bar < to.bar || (from.bar === to.bar && from.beat < to.beat) ? { from, to, rest: words.slice(exact ? 4 : 2) } : null;
+}
+
 /** Read one line, or say why it is none. */
 export function parseMusic(line: string): MusicOp | string {
     const [op, ...words] = line.trim().split(/\s+/);
@@ -232,9 +249,10 @@ export function parseMusic(line: string): MusicOp | string {
             return { op, track, bar: Number(place[1]), beat, times: times[0] ?? 1, struck };
         }
         case 'clear': {
-            if (words.length === 1) return { op, track: words[0]! };
-            const [from, to] = [bar(words[1]), bar(words[2] ?? words[1])];
-            return words[0] && words.length <= 3 && from && to && from <= to ? { op, track: words[0], from, to } : shape;
+            const track = words[0]!;
+            if (words.length === 1) return { op, track };
+            const span = spanOf(words.length === 2 ? [words[1]!, words[1]!] : words.slice(1));
+            return span && !span.rest.length ? { op, track, from: span.from, to: span.to } : shape;
         }
         case 'tempo': {
             const isTempo = (bpm: number) => bpm >= 10 && bpm <= 999;
@@ -302,12 +320,14 @@ export function parseMusic(line: string): MusicOp | string {
         case 'chosen':
             return chosenOf(words) ?? shape;
         case 'bars': {
-            const [first, last] = [bar(words[0]), bar(words[1])];
-            if (!first || !last || first > last) return shape;
-            const told = words.slice(2);
+            const span = spanOf(words);
+            if (!span) return shape;
+            const told = span.rest;
             const from = told.findIndex((word) => /^(copy|move|del|snap|swing|loose|[+-]\d+|!.*)$/.test(word));
             const made = from < 0 ? null : chosenOf(told.slice(from));
-            return !made ? shape : typeof made === 'string' ? made : { ...made, bars: { first, last, tracks: told.slice(0, from) } };
+            if (!made || typeof made === 'string') return made ?? shape;
+            // Bars go to where a bar begins; so does a stretch from the middle of one, as `clear` counts.
+            return { ...made, ...(made.to && { to: { beat: 1, ...made.to } }), bars: { from: span.from, to: span.to, tracks: told.slice(0, from) } };
         }
         default:
             return shape;
@@ -476,8 +496,10 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             case 'clear': {
                 const track = find(op.track);
                 if (!track) return lacks(op.track);
-                const [from, to] = [op.from === undefined ? 0 : barToTick(tb, op.from), op.to === undefined ? Infinity : barToTick(tb, op.to + 1)];
+                const [from, to] = [op.from ? tickOf(tb, op.from) : 0, op.to ? tickOf(tb, op.to) : Infinity];
                 sayEach(partly(track.clips, from, to));
+                // What is left of a recording stays where it is.
+                put(...cutSounds(now, [nameOf(track)], [from, to], mint));
                 put(...clearing(now, find(op.track)!, from, to));
                 break;
             }
@@ -586,20 +608,26 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             case 'chosen': {
                 let { chosen } = players;
                 if (op.bars) {
-                    const { first, last, tracks } = op.bars;
+                    const { from, to, tracks } = op.bars;
                     const lost = tracks.find((word) => !find(word));
                     if (lost) return lacks(lost);
                     // The keys of a drum kit are its drums: a song that goes up a step keeps its beat.
                     const pitched = (track: ArrangementTrack) => !op.semitones || !DRUM_KINDS.has(players.kindOf(track.ref) ?? '');
                     const theirs = tracks.length ? tracks.map((word) => find(word)!) : now.tracks.filter(pitched);
-                    chosen = { range: { trackIds: theirs.map(nameOf), fromTick: barToTick(tb, first), toTick: barToTick(tb, last + 1) } };
+                    chosen = { range: { trackIds: theirs.map(nameOf), fromTick: tickOf(tb, from), toTick: tickOf(tb, to) } };
                 }
                 if (chosen && 'range' in chosen) {
                     const { trackIds, fromTick, toTick } = chosen.range;
                     sayEach(partly(now.tracks.filter((track) => trackIds.includes(nameOf(track))).flatMap((track) => track.clips), fromTick, toTick));
                 }
-                const done = planChosen(now, chosen, op, tb, mint);
+                const goes = chosen && 'range' in chosen && (op.to || op.del) ? chosen.range : null;
+                const cuts = goes ? cutSounds(now, goes.trackIds, [goes.fromTick, goes.toTick], mint) : [];
+                // What is copied is cut out of the copy alone.
+                const pieces = applyVerbs(now, cuts).next;
+                if (!op.to?.copy) put(...cuts);
+                const done = planChosen(pieces, chosen, op, tb, mint);
                 if ('refused' in done) return done;
+                if (goes && op.to) giveWay(goes, wayTo(op.to, goes.fromTick, tb), pieces, op.to.copy);
                 put(...done.verbs);
                 for (const { track, notes } of done.written) {
                     const span = { from: barStart(tb, Math.min(...notes.map(({ tick }) => tick))), to: barEnd(tb, Math.max(...notes.map(({ tick, durTick }) => tick + durTick))) };
@@ -666,6 +694,18 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         return null;
     }
 
+    /** A recording that goes somewhere is heard there alone: what a track had recorded there goes. */
+    function giveWay({ trackIds, fromTick, toTick }: { trackIds: readonly string[]; fromTick: number; toTick: number }, way: number, pieces: Arrangement, copy: boolean) {
+        const within = (song: Arrangement, from: number, to: number) => (one: string) => soundsOf(song, [one]).filter((clip) => clip.startTick >= from && clip.startTick + clip.lengthTick <= to);
+        for (const one of trackIds) {
+            const going = within(pieces, fromTick, toTick)(one);
+            if (!going.length) continue;
+            const stay = new Set(copy ? [] : going.map(({ id }) => id));
+            put(...cutSounds(now, [one], [fromTick + way, toTick + way], mint, stay));
+            put(...within(now, fromTick + way, toTick + way)(one).flatMap(({ id }): Verb[] => (stay.has(id) ? [] : [{ kind: 'removeClip', clipId: id! }])));
+        }
+    }
+
     /** Put notes on a track: in the clip that is there, else in a new one over the free bars of `span`. */
     function write(track: ArrangementTrack, notes: readonly ArrangementNote[], span: { from: number; to: number }): string | null {
         const inside = new Map<string, ArrangementNote[]>();
@@ -721,6 +761,20 @@ function laidOut(tb: Timebase, op: Extract<MusicOp, { op: 'notes' }>): { notes: 
 /** The clips one can write in that reach into a stretch of the song and out of it. */
 const partly = (clips: readonly ArrangementClip[], from: number, to: number) => clips.filter(({ startTick, lengthTick, locked }) => !locked && startTick < to && startTick + lengthTick > from && (startTick < from || startTick + lengthTick > to));
 
+/** The recordings of some tracks, but for locked ones. */
+const soundsOf = (song: Arrangement, trackIds: readonly string[]) =>
+    song.tracks.filter((track) => trackIds.includes(nameOf(track))).flatMap(({ clips }) => clips.filter((clip) => !clip.locked && song.sources?.[clip.sourceId]?.kind === 'audio'));
+
+/** The verbs that cut the recordings of some tracks at each of the edges, but for those in `whole`. */
+function cutSounds(song: Arrangement, trackIds: readonly string[], edges: readonly number[], mint: (prefix: string) => string, whole: ReadonlySet<string | undefined> = new Set()): Verb[] {
+    const verbs: Verb[] = [];
+    for (const edge of edges) {
+        const now = applyVerbs(song, verbs).next;
+        verbs.push(...splitAt(now, soundsOf(now, trackIds).flatMap(({ id }) => (id && !whole.has(id) ? [id] : [])), edge, mint).verbs);
+    }
+    return verbs;
+}
+
 /** The verbs that empty a part of a track: a clip that lies in it goes, one that reaches out of it loses its notes there. */
 function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: number): Verb[] {
     const verbs: Verb[] = [];
@@ -741,7 +795,7 @@ function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: 
     return verbs;
 }
 
-const tickOf = (tb: Timebase, { bar, beat }: Placed) => {
+const tickOf = (tb: Timebase, { bar, beat }: Place) => {
     const line = barToTick(tb, bar);
     return Math.round(line + (beat - 1) * meterAt(tb, line).ticksPerBeat);
 };
@@ -778,8 +832,9 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
         const heard = track.clips.flatMap((clip) => (clip.mute ? [] : heldOf(song, { clipIds: [clip.id!] }, true)));
         lines.push(...noteLines(tb, id, heard, drums, MOST_SHOWN));
         for (const clip of track.clips) {
-            if (song.sources?.[clip.sourceId]?.kind !== 'audio') continue;
-            lines.push(`# ${id} has the recording ${clip.name ?? clip.id} from ${placeOf(tb, clip.startTick)} to ${placeOf(tb, clip.startTick + clip.lengthTick)}`);
+            const source = song.sources?.[clip.sourceId];
+            if (source?.kind !== 'audio') continue;
+            lines.push(`# ${id} has the recording ${clip.name ?? clip.id} from ${near(tb, clip.startTick)} to ${near(tb, clip.startTick + clip.lengthTick)}${isCovered(track, clip) ? ', a take under another that is not heard' : clip.mute ? ', muted' : printSounds(tb, clip, soundsIn(source, clip, song, tb.ppq))}`);
         }
     }
     // After all the tracks, for one of them may play what another moves.
@@ -835,6 +890,22 @@ const placeOf = (tb: Timebase, tick: number) => {
     const beat = (tick - barStart(tb, tick)) / meterAt(tb, tick).ticksPerBeat + 1;
     return `${barOf(tb, tick)}${beat === 1 ? '' : `.${short(beat)}`}`;
 };
+
+/** A place in a recording, to a tenth of a beat. */
+const near = (tb: Timebase, tick: number, round = Math.round) => {
+    const tenth = meterAt(tb, tick).ticksPerBeat / 10;
+    const start = barStart(tb, tick);
+    return placeOf(tb, start + round((tick - start) / tenth) * tenth);
+};
+
+/** Where a recording sounds, when that is not all along: rather too long than a word cut off. */
+function printSounds(tb: Timebase, clip: ArrangementClip, found: ReturnType<typeof soundsIn>): string {
+    if (!found) return '';
+    if (!found.length) return ', and nothing sounds in it';
+    const quarter = tb.ppq;
+    if (found.length === 1 && found[0]!.from - clip.startTick < quarter && clip.startTick + clip.lengthTick - found[0]!.to < quarter) return '';
+    return `; it sounds from ${found.slice(0, MOST_LINES).map(({ from, to }) => `${near(tb, from, (tenths) => Math.floor(tenths + 0.01))} to ${near(tb, to, (tenths) => Math.ceil(tenths - 0.01))}`).join(', ')}${found.length > MOST_LINES ? ' and so on' : ''}`;
+}
 
 interface Chord {
     tick: number;

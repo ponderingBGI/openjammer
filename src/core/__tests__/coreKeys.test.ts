@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreSession } from '../CoreSession';
-import { registerBindingSet } from '../../keymap/registry';
 import { installCoreKeys, KEYS_GONE_MS, keyForCode, keysNow, labelForKey, modeNode, pressPedal, releasePedal, rowKeyForCode, setKeysDrums, setKeysMode, setKeysModes, setKeysRows, toggleKeys, useCoreKeys } from '../coreKeys';
 import { useAudioStore } from '../../store/audioStore';
 
@@ -66,7 +65,7 @@ describe('the keys of the computer', () => {
         expect(press('KeyX').defaultPrevented).toBe(false);
     });
 
-    it('leaves a focused chooser and an open picker their keys, and still lets a held note go', () => {
+    it('leaves a focused chooser its keys', () => {
         const sent: string[] = [];
         play(sent, { keys: 2 }, 2);
         // A device list's typeahead: B finds a device, it plays no note.
@@ -77,14 +76,7 @@ describe('the keys of the computer', () => {
         combo.dispatchEvent(typed);
         expect(typed.defaultPrevented).toBe(false);
         combo.remove();
-        // A note held, then a picker opens (a modal set): no new note, and the held one is let go.
-        press('KeyZ');
-        const closePicker = registerBindingSet({ id: 'picker', scope: 'modal', entries: [] });
-        expect(press('KeyX').defaultPrevented).toBe(false);
-        expect(press('Escape').defaultPrevented).toBe(false);
-        press('KeyZ', 'keyup');
-        closePicker();
-        expect(sent).toEqual(['note keys on 48 0.8', 'note keys off 48']);
+        expect(sent).toEqual([]);
     });
 
     it('plays on while the other hand has a card’s ring open', () => {

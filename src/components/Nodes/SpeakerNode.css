@@ -11,6 +11,9 @@
 .oj-node.speaker-node {
     width: 232px;
 }
+.oj-node.speaker-node.is-room { width: auto; }
+/* What was heard has the room it needs to be aimed at. */
+.is-room .speaker-heard { width: 340px; }
 
 /* ---- The instrument half ------------------------------------------------
  * Dial left, meter right, baselines aligned on the label row so the knob's

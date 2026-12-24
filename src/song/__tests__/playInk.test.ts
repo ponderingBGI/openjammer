@@ -24,6 +24,9 @@ import { Take } from '../soundInk';
 import { buildTempoMap, tickToSample } from '../tempoMap';
 import type { Arrangement, ArrangementClip } from '../types';
 
+const inPage = vi.hoisted(() => vi.fn(() => false));
+vi.mock('../../core/coreSwitch', async (actual) => ({ ...(await actual<typeof import('../../core/coreSwitch')>()), inWebCore: inPage }));
+
 /** 120 bpm at 960 ticks a beat: 1.92 ticks a millisecond, a bar in 2 s. */
 const BAR = 3840;
 const PER_MS = 1.92;
@@ -356,6 +359,54 @@ describe('a loop', () => {
         useInk.getState().turned(useInk.getState().phrases[0]!.id);
         expect(useInk.getState().phrases[0]!.keeping).toBe(true);
         await vi.waitFor(() => expect(useInk.getState().phrases[0]!.keeping).toBe(false));
+    });
+});
+
+describe('a take of a microphone in a page', () => {
+    const sing = (tick: number, over = true) => {
+        const take = new Take(48000, 1, 0, 0);
+        take.add(new Float32Array(24000));
+        take.over = over;
+        useInk.getState().sound('synth', take, now, { tick, rolling: true, ticksPerMs: PER_MS });
+        return useInk.getState().phrases.at(-1)!;
+    };
+    const kept = () => useInk.getState().phrases.map((phrase) => Boolean(phrase.keeping || phrase.kept));
+    beforeEach(() => {
+        inPage.mockReturnValue(true);
+        store().setArrangement(songWith([], { locations: [{ id: 'p', name: 'Punch', kind: 'punch', startTick: BAR, endTick: 2 * BAR }] }));
+        useArrangementStore.setState({ armedTrackIds: ['track-1'] });
+    });
+    afterEach(() => {
+        inPage.mockReturnValue(false);
+        useArrangementStore.setState({ isRecording: false, armedTrackIds: [], punchEnabled: false });
+    });
+
+    it('is kept as it ends, and what still sounds once that is over', () => {
+        sing(0);
+        now += 10;
+        useArrangementStore.setState({ isRecording: true });
+        sing(BAR);
+        const long = sing(2 * BAR, false);
+        expect(kept()).toEqual([false, false, false]);
+        useArrangementStore.setState({ isRecording: false });
+        // Sung before Record, it is no part of the take.
+        expect(kept()).toEqual([false, true, false]);
+        long.take!.over = true;
+        useInk.getState().turned(long.id);
+        expect(kept()).toEqual([false, true, true]);
+    });
+
+    it('is only what was sung inside the punch, and into a track that is armed', () => {
+        useArrangementStore.setState({ isRecording: true, punchEnabled: true });
+        sing(0);
+        sing(BAR);
+        sing(2 * BAR);
+        useArrangementStore.setState({ isRecording: false });
+        expect(kept()).toEqual([false, true, false]);
+        useArrangementStore.setState({ isRecording: true, punchEnabled: false, armedTrackIds: ['other'] });
+        sing(BAR);
+        useArrangementStore.setState({ isRecording: false });
+        expect(kept()).toEqual([false, true, false, false]);
     });
 });
 

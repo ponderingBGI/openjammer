@@ -14,7 +14,7 @@ import { LOOPER_KIND } from '../../../core/coreLoopers';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { soundLetGo } from '../../../core/coreSamples';
-import { LOOPER_LAYERS, LOOPER_STATES, looperLayer, looperMute } from '../../../core/liveFaces';
+import { LOOPER_LAYERS, LOOPER_STATES, looperLayer, looperMute } from '../../../core/kindPorts';
 import { loadLayer } from '../../../core/looperFiles';
 import { barsPath, layersIn, LoopMemory, LOOPING, PARTS, spanOf } from '../../../core/loopMemory';
 import { looperNow, looperSeen } from '../../../core/looperTakes';
@@ -26,6 +26,7 @@ import { carriesFiles } from '../../../utils/droppedFiles';
 import { useScrollCapture } from '../../../hooks/useScrollCapture';
 import { everyFrame } from '../../../motion/spring';
 import { useGraphStore } from '../../../store/graphStore';
+import { TakesPad } from '../TakesPad';
 import { atOnce, useGestureBracket } from '../nodeControls';
 import { useSocket } from '../sockets';
 import { useDialled } from '../useDialled';
@@ -169,24 +170,28 @@ export function LoopTape({ node }: { node: GraphNode }) {
             {(kept > 0 || first) && <span ref={lineRef} className="loop-tape__line" />}
         </div>
         <div className="loop-tape__keys">
-            <Hint {...says}>
-                <button type="button" className="loop-tape__record" aria-label={`${node.id}: ${says.hint}`} aria-pressed={busy} disabled={full} data-looper-press="" {...atOnce(() => void (busy ? fire('press') : record()))}>
-                    <span className="loop-tape__mark" />
-                </button>
-            </Hint>
-            <Hint {...(sounds ? HINTS.loopStop : HINTS.loopPlay)}>
-                <button
-                    type="button"
-                    className="loop-tape__play"
-                    aria-label={`${node.id}: ${sounds ? HINTS.loopStop.hint : HINTS.loopPlay.hint}`}
-                    disabled={state === LOOPING.empty || busy}
-                    {...atOnce(() => void (sounds ? fire('stop') : fire('play')))}
-                >
-                    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-                        {sounds ? <rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor" /> : <path d="M4 2.4 13.2 8 4 13.6Z" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />}
-                    </svg>
-                </button>
-            </Hint>
+            <TakesPad node={node.id} port="press">
+                <Hint {...says}>
+                    <button type="button" className="loop-tape__record" aria-label={`${node.id}: ${says.hint}`} aria-pressed={busy} disabled={full} data-looper-press="" {...atOnce(() => void (busy ? fire('press') : record()))}>
+                        <span className="loop-tape__mark" />
+                    </button>
+                </Hint>
+            </TakesPad>
+            <TakesPad node={node.id} port={sounds ? 'stop' : 'play'}>
+                <Hint {...(sounds ? HINTS.loopStop : HINTS.loopPlay)}>
+                    <button
+                        type="button"
+                        className="loop-tape__play"
+                        aria-label={`${node.id}: ${sounds ? HINTS.loopStop.hint : HINTS.loopPlay.hint}`}
+                        disabled={state === LOOPING.empty || busy}
+                        {...atOnce(() => void (sounds ? fire('stop') : fire('play')))}
+                    >
+                        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                            {sounds ? <rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor" /> : <path d="M4 2.4 13.2 8 4 13.6Z" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />}
+                        </svg>
+                    </button>
+                </Hint>
+            </TakesPad>
         </div>
         <span className="loop-tape__says" role="status">{LOOPER_STATES[state]}</span>
         {(problem || (closed && !hears)) && <p className="loop-tape__problem" role="alert">{problem || closed}</p>}

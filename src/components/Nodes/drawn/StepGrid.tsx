@@ -10,7 +10,7 @@ import { useContext, useRef, useState, type KeyboardEvent, type MouseEvent, type
 import { NodeFold, useNodeRest } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
-import { stepInput } from '../../../core/liveFaces';
+import { stepInput } from '../../../core/kindPorts';
 import { useCoreValue } from '../../../core/useCoreValue';
 import { useGraphStore } from '../../../store/graphStore';
 import { isBlackKey, noteLabel } from '../../controls/noteNames';

@@ -33,6 +33,8 @@ import { useSteps } from './view';
 
 /** What was not a step of undo is written down once nothing changed for so long, in milliseconds. */
 const CALM = 400;
+/** How long what was recorded takes to be in the song after the recording stops, in milliseconds. */
+const LANDS = 600;
 /** The steps of undo that a project opened again still has. */
 const KEPT_UNDO = 30;
 
@@ -74,6 +76,8 @@ export class StepKeeper {
     private acting: { label: string; moves: Moves } | null = null;
     /** The engine did not take all of the last one: what differs since is shown among the steps. */
     private missed = false;
+    /** When a recording last stopped. */
+    private recorded = 0;
     private loaded = false;
     /** Whether the project is read whole: an engine that begins, or a song whose file was changed, holds less for a moment than there is. */
     private whole = false;
@@ -120,6 +124,7 @@ export class StepKeeper {
             }),
             session.on('stepsFree', () => void this.askPen()),
             useHistoryStore.subscribe((now, before) => this.followHistory(now, before)),
+            useArrangementStore.subscribe((now, before) => { if (before.isRecording && !now.isRecording) this.recorded = Date.now(); }),
         ];
     }
 
@@ -413,6 +418,9 @@ export class StepKeeper {
         return this.run(async () => {
             const barred = () => !this.mine || useArrangementStore.getState().isRecording;
             if (barred()) return false;
+            // The last take comes in on its track before that may go.
+            const lands = this.recorded + LANDS - Date.now();
+            if (lands > 0) await new Promise((resolve) => setTimeout(resolve, lands));
             await this.settle();
             // A recording may have begun meanwhile.
             if (barred()) return false;

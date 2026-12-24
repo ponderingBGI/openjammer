@@ -59,6 +59,8 @@ import { goneTo } from '../song/shiftTime';
 import { LONGEST_LOOP, loopBpm } from '../song/loopTempo';
 import { findSong } from './coreSongs';
 import { isGroup, removeTracks } from '../song/groups';
+import { openInputFor } from './coreInput';
+import { inWebCore } from './coreSwitch';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
 import { unkeptMode } from './keysModes';
@@ -78,7 +80,7 @@ import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type Cor
 import { effectsNamed, rootOf } from '../song/through';
 import { COUNTING_IN } from '../song/transportFrame';
 import { useCoreRuntime } from './coreRuntime';
-import { EditLog, setSongQueue } from './coreSongQueue';
+import { EditLog, setSongQueue, songEditsSent } from './coreSongQueue';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
 import { addToLibrary } from './coreLibrary';
@@ -674,10 +676,14 @@ function inputLines(patch: CoreDoc, id: string, input: string, taken: Set<string
     return [...lines, ...mix.lines, ...heard.flatMap((to) => [`unwire ${to}`, `wire ${mix.after} -> ${to}`])];
 }
 
-/** Why no new track can play the node `ref`, or null when one can. */
+/** Whether a track takes the sound of the microphone `input` already. */
+const inTrack = (patch: CoreDoc, input: string): boolean => [...patch.wires].some(([to, from]) => to.endsWith('.sound') && splitRef(from)[0] === input);
+
+/** Why no new track can play the node `ref`, or keep what the microphone `ref` hears, or null when one can. */
 export function whyNoTrack(patch: CoreDoc, ref: string, kinds: ReadonlyMap<string, Kind>): string | null {
     const node = patch.nodes.get(ref);
     if (!node) return `there is no node ${ref} for a track to play`;
+    if (node.kind === AUDIO_IN_KIND) return inTrack(patch, ref) ? `${ref} goes through a track already` : null;
     if (playedInstrument(patch, ref, kinds)) return null;
     return patch.wires.has(`${ref}.notes`) ? `${ref} is played by a track already` : `${ref} takes no notes: a track plays an instrument, such as instrument.piano or instrument.drums`;
 }
@@ -725,7 +731,7 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             tracks.push(id);
             continue;
         }
-        if (patch.nodes.get(track.ref)?.kind === AUDIO_IN_KIND && ![...patch.wires].some(([to, from]) => to.endsWith('.sound') && splitRef(from)[0] === track.ref) && !joined.has(track.ref)) {
+        if (patch.nodes.get(track.ref)?.kind === AUDIO_IN_KIND && !inTrack(patch, track.ref) && !joined.has(track.ref)) {
             joined.add(track.ref);
             const made = [`node ${id} ${TRACK_KIND}`, `wire ${transport}.beat -> ${id}.clock`];
             lines.push(...made, ...inputLines(patchAfter(patch, made), id, track.ref, taken, kinds ?? new Map()));
@@ -886,13 +892,15 @@ export function trackRecorder(patch: CoreDoc, node: string): string | null {
  * the patch's first `audio.in` (one is made when there is none), and the
  * track's own sound is heard
  * ({@link soundLines}); what is there already is kept. A recorder
- * holds ten minutes, the longest pass it records.
+ * holds ten minutes, the longest pass it records. A page's engine leaves the
+ * sound of a pass out: a track that takes a microphone there needs no recorder
+ * (`recorder` false), for what it hears is kept from the ink (`song/playInk.ts`).
  */
-export function armAudioLines(patch: CoreDoc, node: string, on: boolean, kinds: ReadonlyMap<string, Kind> = new Map()): string[] {
+export function armAudioLines(patch: CoreDoc, node: string, on: boolean, kinds: ReadonlyMap<string, Kind> = new Map(), recorder = true): string[] {
     if (!on) return [`set ${node}.arm 0`];
     const lines: string[] = [];
     const taken = new Set<string>();
-    if (!trackRecorder(patch, node)) {
+    if (!trackRecorder(patch, node) && (recorder || !patch.wires.has(`${node}.sound`))) {
         const first = [...patch.nodes].find(([, n]) => n.kind === AUDIO_IN_KIND)?.[0];
         const mic = first ?? freeId(patch, 'mic', taken);
         if (!first) lines.push(`node ${mic} ${AUDIO_IN_KIND}`);
@@ -1150,7 +1158,7 @@ export function soundCardLines(patch: CoreDoc, layout: CoreDoc, tracks: Readonly
 
 /** {@link armAudioLines} with the track's card on the canvas. */
 function recordCardLines(session: CoreSession, node: string, on: boolean): string[] {
-    const lines = armAudioLines(session.patch, node, on, session.kinds);
+    const lines = armAudioLines(session.patch, node, on, session.kinds, !inWebCore());
     return [...lines, ...cardPlaces(patchAfter(session.patch, lines), session.layout, [node])];
 }
 
@@ -2142,25 +2150,35 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             if (session.patch.nodes.get(node)?.kind !== TRACK_KIND) return;
             void session.note(noteLine(node, on ? { what: 'on', key: pitch, velocity: velocity / 127 } : { what: 'off', key: pitch }));
         },
-        arm: (_arr, trackId, on, as) => {
+        arm: (arr, trackId, on, as) => {
             const node = songId(trackId);
             const there = session.patch.nodes.get(node);
             if (there && there.kind !== TRACK_KIND) return `The node ${node} is not this track's timeline.track, so this track cannot record. ${CORE_SONG_LACKS.instrument}`;
             // A track just added has its node on the way: it is armed once the node is there.
             if (!there) {
                 if (!asked.has(node)) return `This track has no timeline.track node yet. ${CORE_SONG_LACKS.instrument}`;
-                if (on) armWhenMade.set(node, as ?? 'midi');
+                const { ref } = arr.tracks.find((track) => (track.id ?? track.ref) === trackId) ?? {};
+                if (on) armWhenMade.set(node, as ?? (session.patch.nodes.get(ref ?? '')?.kind === AUDIO_IN_KIND ? 'audio' : 'midi'));
                 else armWhenMade.delete(node);
                 return null;
             }
             // What is asked now is what counts, not an arm that waited for the node.
             armWhenMade.delete(node);
-            // A track that records sound is armed for it: by its recorder, or as asked.
+            // A track that records sound is armed for it: by its recorder or its microphone, or as asked.
             patchEdit(() => {
-                const audio = as === 'audio' || (as === undefined && trackRecorder(session.patch, node) !== null);
+                const audio = as === 'audio' || (as === undefined && (trackRecorder(session.patch, node) !== null || session.patch.wires.has(`${node}.sound`)));
                 return audio ? recordCardLines(session, node, on) : armLines(session.patch, node, on);
             });
             return null;
+        },
+        listen: (trackIds) => {
+            const open = () => {
+                const opening = trackIds.flatMap((id) => (session.patch.wires.has(`${songId(id)}.sound`) ? openInputFor(session, songId(id)) ?? [] : []));
+                return opening.length ? Promise.all(opening).then((shut) => shut.find((one) => one !== null)?.why ?? null) : null;
+            };
+            // The microphone of a track that was only just added is wired once the track is there.
+            const toSing = trackIds.some((id) => armWhenMade.get(songId(id)) === 'audio');
+            return toSing ? songEditsSent().then(open) : open();
         },
         record: (arr, tick, punch) => {
             if (!transportNode()) makeTransport(arr);

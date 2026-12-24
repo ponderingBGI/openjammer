@@ -53,10 +53,11 @@ export function NodeShell({
     children,
     ...rest
 }: NodeShellProps) {
-    const { open } = useNodeRest();
+    const { open, room } = useNodeRest();
     const classes = [
         'oj-node',
         open && 'is-open',
+        room && 'is-room',
         selected && 'is-selected',
         dragging && 'is-dragging',
         agentPending && 'is-agent-pending',

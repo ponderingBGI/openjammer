@@ -40,9 +40,9 @@ type Row = readonly [id: string, name: string, keys: readonly [number, number], 
 const ALL: readonly [number, number] = [0, 127];
 
 /** By family, as a player looks for them. */
-const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row[] }> = [
+const FAMILIES: ReadonlyArray<{ dies: boolean; rows: readonly Row[] }> = [
     {
-        label: 'Keys', dies: true, rows: [
+        dies: true, rows: [
             ['piano', 'Piano', [21, 108], 1, 'grand piano, upright piano, instrument'],
             ['electric-piano', 'Electric piano', [28, 103], 2, 'e-piano, ep, rhodes, wurlitzer, wurli, suitcase'],
             ['electric-grand', 'Electric grand', [21, 108], 1, 'cp80, cp-80'],
@@ -52,7 +52,7 @@ const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row
         ],
     },
     {
-        label: 'Guitar and bass', dies: true, rows: [
+        dies: true, rows: [
             ['acoustic-guitar', 'Acoustic guitar', [38, 90], 6, 'steel guitar, folk guitar, plucked, mandolin'],
             ['nylon-guitar', 'Nylon guitar', [38, 90], 6, 'classical guitar, spanish guitar, ukulele'],
             ['guitar', 'Electric guitar', [36, 90], 6, 'clean guitar, strat, telecaster'],
@@ -61,7 +61,7 @@ const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row
         ],
     },
     {
-        label: 'Strings', dies: false, rows: [
+        dies: false, rows: [
             ['strings', 'Strings', [26, 100], 8, 'orchestra, string section, ensemble, celli'],
             ['violin', 'Violin', [52, 100], 8, 'fiddle'],
             ['pizzicato', 'Pizzicato', [26, 100], 6, 'pizz, plucked strings'],
@@ -69,14 +69,14 @@ const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row
         ],
     },
     {
-        label: 'Brass', dies: false, rows: [
+        dies: false, rows: [
             ['brass', 'Brass', [28, 90], 9, 'horns, horn section'],
             ['trumpet', 'Trumpet', [50, 87], 9, 'cornet, flugelhorn, bugle'],
             ['french-horn', 'French horn', [30, 80], 9, 'horn'],
         ],
     },
     {
-        label: 'Winds', dies: false, rows: [
+        dies: false, rows: [
             ['flute', 'Flute', [57, 98], 11, 'woodwinds'],
             ['clarinet', 'Clarinet', [47, 93], 10, 'woodwinds, winds'],
             ['oboe', 'Oboe', [55, 92], 10, 'woodwinds'],
@@ -85,7 +85,7 @@ const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row
         ],
     },
     {
-        label: 'Mallets', dies: true, rows: [
+        dies: true, rows: [
             ['vibraphone', 'Vibraphone', [48, 96], 4, 'vibes, mallets'],
             ['marimba', 'Marimba', [36, 96], 4, 'mallets'],
             // It sounds two octaves above what is written for it: the middle of a keyboard plays it.
@@ -95,7 +95,7 @@ const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row
         ],
     },
     {
-        label: 'Synths', dies: false, rows: [
+        dies: false, rows: [
             ['synth', 'Synth', ALL, 0, 'synthesizer, synthesiser, analog synth, poly synth'],
             ['synth-bass', 'Synth bass', ALL, 7, 'acid bass, sub bass, 808 bass, bassline, bass line, moog'],
             ['synth-lead', 'Lead', ALL, 12, 'synth lead'],
@@ -106,7 +106,7 @@ const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row
         ],
     },
     {
-        label: 'Drums', dies: true, rows: [
+        dies: true, rows: [
             ['drums', 'Drums', [22, 81], 14, 'drum kit, drum rack, kit, acoustic drums, kick, snare, hi hat, hihat, beat, drum loop, percussion, perc, hat, tom, ride, crash, cymbal, congas, bongos'],
             ['drum-machine', 'Drum machine', ALL, 14, '808, 909, beat maker, make a beat, electronic drums, synth drums, clap, techno, trap'],
         ],
@@ -116,13 +116,9 @@ const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row
 /** Those that are held by their key though the others of their family are not, or the other way round. */
 const APART: Readonly<Record<string, boolean>> = { organ: false, 'pipe-organ': false, pizzicato: true, harp: true, 'synth-pluck': true };
 
-/** The instruments, grouped as a player looks for them. */
-export const RECORDED_FAMILIES: ReadonlyArray<{ label: string; choices: readonly Recorded[] }> = FAMILIES.map(({ label, dies, rows }) => ({
-    label,
-    choices: rows.map(([id, name, keys, family, words, sets = {}]) => ({ kind: `instrument.${id}`, name, sets, keys, family, dies: APART[id] ?? dies, words })),
-}));
-
-export const RECORDED: readonly Recorded[] = RECORDED_FAMILIES.flatMap(({ choices }) => choices);
+/** The instruments, in the order a player looks for them. */
+export const RECORDED: readonly Recorded[] = FAMILIES.flatMap(({ dies, rows }) =>
+    rows.map(([id, name, keys, family, words, sets = {}]) => ({ kind: `instrument.${id}`, name, sets, keys, family, dies: APART[id] ?? dies, words })));
 
 const BY_KIND = new Map(RECORDED.map((one) => [one.kind, one]));
 

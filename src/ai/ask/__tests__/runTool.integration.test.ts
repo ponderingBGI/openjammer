@@ -143,7 +143,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     it('makes an edit whole, as one step of the person\'s undo, and shows it on the canvas', async () => {
         const { useGraphStore } = await import('../../../store/graphStore');
         const made = await edit('node lp audio.lowpass cutoff=700', 'wire osc.audio -> lp.audio', 'wire lp.audio -> out.audio', 'set osc.freq 330');
-        expect(made).toMatchObject({ ok: true, text: 'Done.', changed: true });
+        expect(made).toMatchObject({ ok: true, text: 'Done. osc.audio no longer goes straight to out.audio, only through what you put there. To hear it as it is too: wire osc.audio -> out.audio.', changed: true });
         expect(patchNow().nodes.get('lp')?.sets.get('cutoff')).toBe('700');
         expect(patchNow().wires.get('out.audio')).toBe('lp.audio');
         expect(history().entries.map((e) => e.label)).toEqual(['Ask']);
@@ -157,6 +157,20 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await until('the edit taken back again', () => !patchNow().nodes.has('lp'));
         await binding.idle();
     }, 30_000);
+
+    it('puts the dry sound back beside its echo with the line it gave, and says no more then', async () => {
+        const made = await edit('node send audio.gain', 'node echo audio.delay', 'wire osc.audio -> send.audio', 'wire send.audio -> echo.audio', 'wire echo.audio -> out.audio');
+        const line = /To hear it as it is too: (wire .+)\.$/.exec(made.text)?.[1];
+        expect(line).toBe('wire osc.audio -> out.audio');
+        expect(await edit(line!)).toMatchObject({ ok: true, text: 'Done.' });
+        await binding.idle();
+        const patch = (await tool('look', { what: 'patch' })).text;
+        for (const wire of ['wire osc.audio -> out.audio', 'wire echo.audio -> out.audio']) expect(patch).toContain(wire);
+        history().undo();
+        history().undo();
+        await until('both taken back', () => !patchNow().nodes.has('echo') && patchNow().wires.get('out.audio') === 'osc.audio');
+        await binding.idle();
+    });
 
     it('changes nothing when a line cannot be done or the engine refuses the whole, and says why', async () => {
         const wrong = await edit('node x1 audio.saw', 'wire x1.audio -> out.nope');

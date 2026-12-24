@@ -1384,8 +1384,8 @@ fn a_clip_that_follows_the_tempo_is_on_the_beat_all_through_a_glide() {
         let near = &run.sound[due - 2_400..due + 2_400];
         let at = near.iter().position(|s| s.0.abs() > 0.2);
         let off = at.expect("a click near its beat") as i64 - 2_400;
-        // A hit may come twice where two pieces of the sound meet.
-        assert!(off.abs() < 300, "beat {n} is {off} frames off");
+        // Two milliseconds, where two pieces of the sound meet.
+        assert!(off.abs() < 100, "beat {n} is {off} frames off");
     }
 }
 

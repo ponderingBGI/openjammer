@@ -270,8 +270,8 @@ a bass can be written without a keyboard or a cable, and its track begins with t
 a sequencer or an arpeggiator plays has none. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
 
 On the canvas `E` goes into the one chosen node that can be entered (a Song opens the timeline)
-and `Q` comes out. A card with nothing inside, such as a MIDI device, comes close instead and fills
-the canvas, until `Q` (`cardRoom.ts`).
+and `Q` comes out. A card with nothing inside spreads out over the canvas instead, with all its
+dials, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
@@ -996,11 +996,10 @@ out from the song as the gesture found it, so what a drag only passes over is wh
 ### Key resolution and the `inherit` allowlist
 
 Resolution is inside-out and, in order: an editable target or a native text copy yields
-outright; a live pointer drag consumes everything except Escape; the top-most modal is
-exclusive; then the focused binding set, each enclosing DOM surface outward, the active app
-surface if it is not already in that ancestry, and finally the global sets. The first entry
-whose combo matches, whose `guard` does not return `false`, and whose `run` returns `true`
-wins and calls `preventDefault`.
+outright; a live pointer drag consumes everything except Escape; then the focused binding
+set, each enclosing DOM surface outward, the active app surface if it is not already in that
+ancestry, and finally the global sets. The first entry whose combo matches, whose `guard`
+does not return `false`, and whose `run` returns `true` wins and calls `preventDefault`.
 
 **Fall-through is allowlisted, not blanket.** Only the innermost surface runs its whole set.
 An enclosing surface contributes just the entries flagged `inherit: true` on the
@@ -1043,7 +1042,7 @@ follow BC-39/40, including collision stops and commit-time thinning.
 
 ## Recording
 
-Tracks can be armed for MIDI everywhere and for audio in the desktop app. Count-in and click
+Tracks can be armed for MIDI and for sound, in the desktop app and in the browser. Count-in and click
 belong to the transport timeline. A recording pass commits clips and sources through the
 same reversible arrangement verbs as manual editing. Loop recording stacks takes with
 increasing `layerIndex`; the highest layer is the current take.
@@ -1075,9 +1074,16 @@ MIDI take. The track's `audio` output plays the audio clips through the transpor
 map, at the sound's own speed; sounds are read and decoded off the audio thread. While a
 pass records, what the recorder holds is kept beside the journal
 (`<patch>.song.take.<pass>.f32`), so a killed engine's take is recovered on the next start.
-There is no input latency compensation and no input chooser per track yet (the
-first `audio.in` is used); taking the recorder away on the canvas makes it a MIDI track
-again.
+There is no input latency compensation for a recorder yet; taking it away on the canvas
+makes its track a MIDI track again.
+
+**A voice.** Record (or "record mic") is enough: a microphone that is chosen, was sung into last,
+or is all there is on the canvas gets a track of its own, and its sound goes through that, ahead of
+its effects, so the take is dry. Record opens the microphone first and says why where it stays shut;
+one that would come out of the speaker as it is sung is not opened by it. In the browser version the
+take is what the ink heard (`docs/browser-core.md`, "Recording"): it is on the beat it was sung on,
+with the way through the sound card taken off, and a breath or a pickup before the first beat is in
+its lead, where the clip's edge finds it. All of it is kept from there to Stop, however quiet.
 
 ### Choosing the best take
 

@@ -1,7 +1,7 @@
 /**
  * The files `cards/<kind>.ts`, found by their names: a new kind adds its own
- * and touches no other. The tables that came before (`liveFaces.ts`,
- * `kindWords.ts`, `KIND_NAMES` in `projection.ts` and others) read them too.
+ * and touches no other. `liveFaces.ts`, `kindWords.ts`, `KIND_NAMES` in
+ * `projection.ts` and others gather them by what is asked.
  */
 
 import type { Card } from './card';

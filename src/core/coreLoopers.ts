@@ -18,7 +18,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import type { CoreDoc } from './protocol';
 import { useCoreRuntime } from './coreRuntime';
-import { LOOPER_HELD } from './liveFaces';
+import { LOOPER_HELD } from './kindPorts';
 import { useGraphStore } from '../store/graphStore';
 
 /** The kind that loops. */

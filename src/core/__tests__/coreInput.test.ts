@@ -58,3 +58,11 @@ it('opens none that would howl: one that comes out of the speaker as it is sung'
     expect(await openInputFor(session(heard(['set mic.mute 1']), asked), 'loop')).toBeNull();
     expect(asked).toEqual(['input default', 'input default']);
 });
+
+it('opens one whose track lets nothing through but what it recorded', async () => {
+    const track = ['node mic audio.in', 'node voice timeline.track', 'node out audio.out', 'wire mic.audio -> voice.sound', 'wire voice.audio -> out.audio'];
+    const asked: string[] = [];
+    expect((await openInputFor(session(track, asked), 'voice'))?.why).toContain('closed');
+    expect(await openInputFor(session([...track, 'set voice.monitor 0'], asked), 'voice')).toBeNull();
+    expect(asked).toEqual(['input default']);
+});

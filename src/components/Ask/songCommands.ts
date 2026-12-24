@@ -7,7 +7,7 @@ import { chosenInSong } from '../../song/chosen';
 import { carryPart, chosenClips, chosenSounds, chosenTracks, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
 import { playedOn, useInk } from '../../song/ink';
-import { addMarker, deleteTime, duplicateClips } from '../../song/ops';
+import { addMarker, deleteTime, moveTime } from '../../song/ops';
 import { fadedOut } from '../../song/fadeOut';
 import { goBySections, goTo, plainName, sectionMeant, sectionNamed, stayHere, stayIn, staying } from '../../song/goTo';
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
@@ -32,9 +32,11 @@ import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
 import { nameCard, nameTrack } from '../Nodes/naming';
 import { isAddonOn } from '../../core/addons';
+import { useDevices } from '../../midi/deviceStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { cardsTaking, endTakes } from './cardCommands';
+import { endMidiLearn, midiLearn } from './midiLearn';
 import { openAsk } from './openAsk';
 import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
 
@@ -62,16 +64,17 @@ const barNow = () => tickToBarBeat(timebase(song().arrangement ?? { tempoBpm: bp
 /** The clips of the song itself, without the finished one it is compared with. */
 const clipsOfSong = () => (song().arrangement?.tracks ?? []).filter((track) => !track.aside).flatMap((track) => track.clips);
 const endOfSong = () => Math.max(0, ...clipsOfSong().map((clip) => clip.startTick + clip.lengthTick));
-/** All of the song once more behind it, from the next bar line on: the copy is chosen, so that the next word is about it. */
+/** All of the song once more behind it, from the next bar line on, with its tempos, its meters and what it moves: the clips of the copy are chosen, so that the next word is about them. */
 const repeatSong = () => {
-    const { arrangement, mintId, apply } = song();
+    const { arrangement, apply } = song();
     const clips = clipsOfSong();
-    if (!arrangement || !clips.length) return;
+    const there = new Set(clips.map(({ id }) => id));
+    if (!arrangement || !there.size) return;
     const tb = timebase(arrangement);
-    const from = barStart(tb, Math.min(...clips.map((clip) => clip.startTick)));
-    const result = duplicateClips(arrangement, clips.flatMap(({ id }) => id ?? []), barEnd(tb, endOfSong()) - from, mintId);
-    apply(result.verbs);
-    useEditingContextStore.getState().setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+    const from = barStart(tb, Math.min(...clips.map(({ startTick }) => startTick)));
+    const to = barEnd(tb, endOfSong());
+    apply(moveTime(arrangement, from, to, to, true).verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds: clipsOfSong().flatMap(({ id }) => (id === undefined || there.has(id) ? [] : id)) });
 };
 /** The clip whose notes are meant: the chosen one, else the one under the playhead, else the first, of the chosen track if there is one. */
 const clipToOpen = () => {
@@ -142,7 +145,7 @@ export function songCommands(): Action[] {
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
             song().setClick(true);
-        }, { aka: ['click track', 'metronome on', 'click on', 'count in'], enabled: () => !song().clickEnabled }),
+        }, { aka: ['click track', 'metronome on', 'click on', 'count in', 'count me in'], enabled: () => !song().clickEnabled }),
         command('transport.metronome-off', 'Metronome off', () => song().setClick(false), { aka: ['metronome', 'click off', 'click track', 'no click'], enabled: () => song().clickEnabled }),
         command('transport.loop', 'Loop', () => {
             const now = performance.now();
@@ -161,7 +164,7 @@ export function songCommands(): Action[] {
             aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part'],
             enabled: hasSections,
         }),
-        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'a bit slower', 'a bit faster', 'tempo up', 'tempo down', 'slow down', 'speed up', 'play slower', 'play faster'] }),
+        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'a bit slower', 'a bit faster', 'slower tempo', 'faster tempo', 'tempo up', 'tempo down', 'slow down', 'speed up', 'play slower', 'play faster'] }),
         command('song.slow-end', 'Slow down at the end', () => {
             song().apply(slowedAtEnd(song().arrangement!));
         }, { aka: ['ritardando', 'rit', 'slow the end down', 'slow down to the end', 'slower at the end', 'slow ending'], enabled: () => song().arrangement?.tracks.some(({ clips }) => clips.length) ?? false }),
@@ -181,6 +184,11 @@ export function songCommands(): Action[] {
             apply(addMarker(arrangement ?? beginSong(), currentTick(), mintId).verbs);
         }, { aka: ['marker', 'mark this', 'cue point', 'mark here'], keywords: ['cue', 'section', 'verse', 'chorus part'] }),
         ...[[4, 4], [3, 4], [6, 8], [5, 4], [7, 8]].map(([beats, unit]) => meter(beats!, unit!)),
+        command('midi.learn', 'MIDI learn', () => void midiLearn(), {
+            aka: ['midi map', 'midi mapping', 'map midi', 'learn midi', 'map a knob', 'assign a knob', 'assign a pad', 'map a pad', 'map controller', 'control mapping'],
+            keywords: ['controller', 'bind'], enabled: () => !useDevices.getState().learning,
+        }),
+        command('midi.learn-off', 'MIDI learn off', endMidiLearn, { aka: ['midi learn', 'midi map', 'stop learning', 'done'], enabled: () => useDevices.getState().learning }),
         command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load', 'import midi', 'import audio', 'import a song'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
         command('card.rename', 'Rename', () => nameCard([...useGraphStore.getState().selectedNodeIds][0]!), { aka: ['name'], enabled: oneCard }),

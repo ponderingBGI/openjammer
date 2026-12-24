@@ -41,7 +41,7 @@ import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import { cardsDrawn, waysAround, type CableRun, type CableWay, type WaysFound } from './cableWays';
 import type { CableFeed } from './cableSignal';
-import { comeClose, stepBack } from './cardRoom';
+import { stepBack } from './cardRoom';
 import { leanWhileCarried, tilt, useLean } from './leanIn';
 import { feelPresses } from './pressed';
 import { stepAside } from './stepAside';
@@ -774,12 +774,7 @@ export function NodeCanvas() {
                 const selectedIds = Array.from(useGraphStore.getState().selectedNodeIds);
                 // Use fresh state to avoid stale closure issues.
                 const selectedNode = selectedIds.length === 1 ? useGraphStore.getState().nodes.get(selectedIds[0]) : undefined;
-                if (selectedNode && goInside(selectedNode)) {
-                    e.preventDefault();
-                    return;
-                }
-                // Nothing in there: the card itself, as large as it fits.
-                if (selectedNode) comeClose(selectedNode.id);
+                if (selectedNode) goInside(selectedNode);
                 e.preventDefault();
                 return;
             }
