@@ -15,7 +15,7 @@ import { timebase } from '../../../song/time';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { ClipShapeView } from '../ClipShapeView';
 import { ClipView } from '../ClipView';
-import { dbToGain, fadeGain, fadeLabel, fadeLine, fadePath, FADE_SHAPES, gainAt, gainHeight, gainLabel, nextShape } from '../clipShape';
+import { dbToGain, fadeGain, fadeLabel, fadeLine, fadePath, FADE_SHAPES, gainAt, gainHeight, gainLabel, levelPath, nextShape } from '../clipShape';
 
 const HEX = 'ab'.repeat(32);
 const SOUND: AudioSource = { id: `src:audio:${HEX}`, kind: 'audio', name: 'Loop', assetId: HEX, frames: 48_000, sampleRate: 48_000, channels: 1, blob: `blob:${HEX}:loop.wav`, peaks: 'ff' };
@@ -428,5 +428,47 @@ describe('a sound dropped on a track', () => {
         expect(arr.tracks[1]!.clips.map((clip) => clip.id)).toEqual(made);
         expect(Object.keys(arr.sources!)).toEqual([SOUND.id, other.id]);
         expect(arr.tracks[0]!.clips[0]!.gain).toBe(0.5);
+    });
+});
+
+describe('the points on the line of a clip\'s gain', () => {
+    const bent = (...points: Array<[number, number]>) => ({ ...clipNow(), envelope: points.map(([tick, gain]) => ({ tick, gain })) });
+    const bend = (clip: ArrangementClip) => {
+        useArrangementStore.getState().apply({ kind: 'setClipEnvelope', clipId: 'clip-1', envelope: clip.envelope });
+        shape(clipNow());
+        return screen.getAllByRole('slider', { name: /^Point/ });
+    };
+    const pull = (handle: HTMLElement, x: number, y: number) => {
+        fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 100, clientY: 40 });
+        fireEvent.pointerMove(window, { pointerId: 1, clientX: 100 + x, clientY: 40 + y });
+        fireEvent.pointerUp(window, { pointerId: 1, clientX: 100 + x, clientY: 40 + y });
+    };
+
+    it('draws straight from point to point, where each is heard', () => {
+        expect(levelPath(bent([480, 1], [960, 0]), 100, 0.1)).toBe('M0.00,36.90 L48.00,36.90 L96.00,100.00 L192.00,100.00');
+    });
+
+    it('goes up and down with the hand and stays on its beat, or along and no further than the next', () => {
+        const [first] = bend(bent([480, 1], [960, 1]));
+        pull(first!, 3, 46);
+        expect(clipNow().envelope).toEqual([{ tick: 480, gain: 0 }, { tick: 960, gain: 1 }]);
+        act(() => { useHistoryStore.getState().undo(); });
+        expect(clipNow().envelope).toEqual([{ tick: 480, gain: 1 }, { tick: 960, gain: 1 }]);
+        pull(first!, 90, 1);
+        expect(clipNow().envelope).toEqual([{ tick: 960, gain: 1 }, { tick: 960, gain: 1 }]);
+    });
+
+    it('goes with a double-click or Delete, and the clip stays', () => {
+        const outside = vi.fn();
+        window.addEventListener('keydown', outside);
+        const [first, second] = bend(bent([480, 0.5], [960, 1]));
+        fireEvent.keyDown(second!, { key: 'Delete' });
+        window.removeEventListener('keydown', outside);
+        expect(outside).not.toHaveBeenCalled();
+        expect(clipNow().envelope).toEqual([{ tick: 480, gain: 0.5 }]);
+        cleanup();
+        fireEvent.doubleClick(bend(clipNow())[0]!);
+        expect(first).toBeDefined();
+        expect(clipNow()).not.toHaveProperty('envelope');
     });
 });

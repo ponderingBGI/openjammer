@@ -101,12 +101,7 @@ export function pickTake(arr: Arrangement, track: ArrangementTrack, take: Arrang
     const picks = picksOf(arr, track);
     const verbs: Verb[] = [];
     const put = (of: ArrangementClip, partFrom: number, partTo: number, layerIndex: number) => {
-        const { fadeIn, fadeOut, ...part } = partOf(arr, of, partFrom, partTo);
-        // The fades of a take are at its own ends.
-        verbs.push({ kind: 'addClip', trackId, clip: {
-            ...part, id: mintId('clip'), layerIndex,
-            ...(fadeIn && partFrom === of.startTick ? { fadeIn } : {}), ...(fadeOut && partTo === endOf(of) ? { fadeOut } : {}),
-        } });
+        verbs.push({ kind: 'addClip', trackId, clip: { ...partOf(arr, of, partFrom, partTo), id: mintId('clip'), layerIndex } });
     };
     const left: Array<() => void> = [];
     for (const [pick, of] of picks) {
@@ -179,10 +174,10 @@ export function keepHeard(arr: Arrangement, track: ArrangementTrack, clip: Arran
     const [from, to] = [Math.min(...stack.map((one) => one.startTick)), Math.max(...stack.map(endOf))];
     const clipIds: string[] = [];
     const kept = heardOfTakes(arr, track, from, to).map(({ take, ...at }): Verb => {
-        const { fadeIn, fadeOut, layerIndex: _, ...part } = partOf(arr, take, at.from, at.to);
+        const { layerIndex: _, ...part } = partOf(arr, take, at.from, at.to);
         const id = mintId('clip');
         clipIds.push(id);
-        return { kind: 'addClip', trackId: track.id ?? track.ref, clip: { ...part, id, ...(fadeIn && at.from === take.startTick ? { fadeIn } : {}), ...(fadeOut && at.to === endOf(take) ? { fadeOut } : {}) } };
+        return { kind: 'addClip', trackId: track.id ?? track.ref, clip: { ...part, id } };
     });
     return { verbs: [...stack.filter((one) => !one.mute).map((one): Verb => ({ kind: 'removeClip', clipId: one.id! })), ...kept], clipIds };
 }

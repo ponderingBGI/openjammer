@@ -1,6 +1,7 @@
 /** The picture of a clip of sound, and a track of them as one wave, for its card on the canvas. */
 
 import { hexPeaksWindow } from '../utils/audioMetadata';
+import { swellAt } from './envelope';
 import { framesPerTick } from './loopTempo';
 import { lengthOfRound, wrap } from './rounds';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource } from './types';
@@ -47,7 +48,7 @@ export function trackPeaks({ sources, tempoBpm, ppq }: Pick<Arrangement, 'source
         const width = (clip.lengthTick / (end - start)) * columns;
         for (let x = Math.floor(from); x < Math.min(columns, from + width); x++) {
             const part = Math.min(parts - 1, Math.max(0, Math.floor(((x - from) / width) * parts)));
-            const most = Math.max(out[x * 2 + 1]!, wave[part * 2 + 1]! * (clip.gain ?? 1));
+            const most = Math.max(out[x * 2 + 1]!, wave[part * 2 + 1]! * (clip.gain ?? 1) * swellAt(clip.envelope, ((x - from) / width) * clip.lengthTick));
             out[x * 2] = -most;
             out[x * 2 + 1] = most;
         }

@@ -18,9 +18,7 @@ count-in work on the core (see "Recording" below), and recorded audio clips play
 drawn with their waveform. A clip of sound has its gain and fades on the core (see "Clip
 gain and fades" below), a sound file dropped on a track goes into the song, and each
 lane's head is its strip of the mixer (see "How loud, and where" below), and so do exporting the song as
-sound and automation lanes (see "Automation (on the core)" below). What this page says about
-a gain envelope drawn inside a clip is not on the core yet: that control is hidden there and
-says so.
+sound and automation lanes (see "Automation (on the core)" below).
 
 "On the core" below means in the engine that plays, on the desktop and in a page alike. There is
 no other.
@@ -84,8 +82,16 @@ next curve: Linear, Constant power, Fast, Slow and S-curve, the same curves the 
 drag runs, a pill in the clip's top right corner says the value. Each drag is one step of undo; the
 grips are sliders for the keyboard too. The part a fade takes away is veiled, so the clip looks as it
 sounds. A locked clip shows its line and fades and keeps them. A clip of notes keeps its fades (a split
-gives both halves a one-millisecond fade, as before) and plays its notes without them. The gain
-envelope drawn inside a clip is not on the core yet.
+gives both halves a one-millisecond fade, as before) and plays its notes without them.
+
+**The line bends** (`src/song/envelope.ts`, `levelPoint.ts`). Alt+click puts a point on the line of a clip's
+gain, where it is and on the grid; the clip sounds as before until the point is pulled. Up and down it
+stays on its beat, sideways it keeps its level, and it never passes the next. A double-click or Delete
+takes it off. The rest of the line is still pulled as a whole, and the points keep their shape. The line
+is straight as it is drawn and as it is heard, for a held chord as for a sound, and the wave is drawn as
+loud as it plays. Pulling the line of a marked part does not cut the clip: the line steps down where the
+part begins and back up where it ends, over a hundredth of a second before each edge, so a beat on it
+is as loud as it should be from its start. A trim, a split or a move takes the line along with the music.
 
 **Sound files into the song.** Hold rows of the library, or sound files from the computer, over
 the timeline: the lanes part and a ghost lies where each will be. Over a track of sound they go
@@ -987,7 +993,8 @@ pick is seen from that, not written down, so every other edit goes on working, a
 nothing new.
 
 - **`.` and `,`** go to the next take and to the one before, for the stretch of time that is chosen, or
-  for where the chosen clips lie; it stays chosen, so the keys go on while a loop plays. Chosen
+  for where the chosen clips lie. A stretch stays chosen, and in place of a clip the one that is
+  heard now is, so the keys go on while a loop plays and the ring is that of a clip. Chosen
   tracks go together: the microphones of one drum kit. Sounds that are heard at once become takes
   this way, one heard after the other.
 - **The badge** at the end of a clip says which take of how many it is. Press it (or the ring, down and left) and

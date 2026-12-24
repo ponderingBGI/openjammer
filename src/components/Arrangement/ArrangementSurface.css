@@ -786,6 +786,18 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip.is-locked > .arrangement-clip__level { pointer-events: none; }
 .arrangement-clip.is-dragging > .arrangement-clip__level,
 .arrangement-surface:is([data-tool="erase"], [data-tool="knife"]) .arrangement-clip__level { visibility: hidden; }
+/* Where it has points it bends: the line is drawn, and the hand takes hold of it wherever it goes. */
+.arrangement-clip__level.is-bent { right: 0; left: 0; transform: none; pointer-events: none; }
+.arrangement-clip__level.is-bent::before { content: none; }
+.arrangement-clip__level.is-bent::after { top: var(--level); margin-top: -2.5px; }
+.arrangement-clip__level.is-bent > b { bottom: calc(100% - var(--level) + 8px); }
+.arrangement-clip__level > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.arrangement-clip__level path { fill: none; stroke: var(--text-primary); stroke-width: 1.25px; stroke-linejoin: round; opacity: .45; transition: opacity var(--motion-fast); }
+.arrangement-clip:hover > .arrangement-clip__level path { opacity: .7; }
+.arrangement-clip__level:hover path,
+.arrangement-clip.is-levelling > .arrangement-clip__level path { stroke: var(--timeline-selection); opacity: 1; }
+.arrangement-clip > .arrangement-clip__level > svg > .arrangement-clip__level-hold { stroke: transparent; stroke-width: 11px; pointer-events: stroke; }
+.arrangement-clip.is-locked > .arrangement-clip__level > svg > .arrangement-clip__level-hold { pointer-events: none; }
 @media (pointer: coarse) { .arrangement-clip__level { height: 21px; } .arrangement-clip__level::before { top: 10px; } .arrangement-clip__level::after { top: 8px; } }
 
 /*
@@ -833,12 +845,24 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip:hover + .arrangement-clip-shape:not(.is-locked) > .arrangement-clip-shape__fade,
 .arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__fade,
 .arrangement-surface:not([data-several]) .arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__fade,
-.arrangement-clip-shape__fade:focus-visible { opacity: 1; pointer-events: auto; }
+.arrangement-clip-shape__fade:focus-visible,
+.arrangement-clip:hover + .arrangement-clip-shape:not(.is-locked) > .arrangement-clip-shape__point,
+.arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__point,
+.arrangement-surface:not([data-several]) .arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__point,
+.arrangement-clip-shape__point:is(:focus-visible, .is-held) { opacity: 1; pointer-events: auto; }
 .arrangement-clip-shape__gain:focus-visible { opacity: 1; }
 /* A fade grip: a 7px square on the top of the sound, centred on where the fade ends. */
 .arrangement-clip-shape__fade { width: 7px; height: 7px; margin-top: 1px; border: 1px solid var(--timeline-clip-bg); border-radius: 2px; background: var(--timeline-selection); cursor: ew-resize; }
 .arrangement-clip-shape__fade.is-in { transform: translateX(-50%); }
 .arrangement-clip-shape__fade.is-out { transform: translateX(50%); }
+/* A point of the line, a grip as a fade's is. How loud it is there stands over it while a hand is on it. */
+.arrangement-clip-shape__point { position: absolute; z-index: 1; box-sizing: border-box; width: 9px; height: 9px; border: 1px solid var(--timeline-clip-bg); border-radius: 2px; background: var(--timeline-selection); transform: translate(-50%, -50%); opacity: 0; cursor: grab; pointer-events: none; transition: opacity var(--motion-fast); touch-action: none; }
+/* The hand finds it a little beside it too. */
+.arrangement-clip-shape__point::before { position: absolute; inset: -5px; content: ''; }
+.arrangement-clip-shape__point.is-held { cursor: grabbing; }
+.arrangement-clip-shape__point:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.arrangement-clip-shape__point > b { position: absolute; bottom: 12px; left: 50%; padding: 0 6px; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--timeline-selection) 16%, var(--bg-tertiary)); color: var(--text-primary); font: 500 var(--text-xs)/16px var(--font-mono); white-space: nowrap; pointer-events: none; opacity: 0; transform: translateX(-50%); }
+.arrangement-clip-shape__point:is(:hover, :focus-visible, .is-held) > b { opacity: 1; }
 /* The line of the level, for the keys: only its focus shows. */
 .arrangement-clip-shape__gain { right: 8px; left: 8px; height: 7px; border-radius: 3px; transform: translateY(-50%); }
 .arrangement-clip-shape__fade:focus-visible,

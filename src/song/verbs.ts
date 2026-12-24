@@ -15,7 +15,7 @@ import type {
 import { descriptorForLane, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from './automation';
 import type { SpecConn, SpecNode } from './spec';
 import { groupsOf } from './groups';
-import { partOf } from './rounds';
+import { partOf, shorter } from './rounds';
 import { moveTime, type MoveTime } from './moveTime';
 import { markShift, movedIn, shiftTime, undone, type Moved } from './shiftTime';
 
@@ -391,10 +391,9 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             const lengthTick = clip.lengthTick - delta;
             const changed = partOf(arr, clip, verb.startTick, clip.startTick + clip.lengthTick);
             if ((changed.sourceStart ?? 0) < 0 || !(lengthTick > 0)) fail('invalid front trim');
-            const envelope = clip.envelope?.filter((point) => point.tick >= delta).map((point) => ({ ...point, tick: point.tick - delta }));
-            if (envelope?.length) changed.envelope = envelope; else delete changed.envelope;
-            if (changed.fadeIn && changed.fadeIn.lengthTick > lengthTick) changed.fadeIn = { ...changed.fadeIn, lengthTick };
-            if (changed.fadeOut && changed.fadeOut.lengthTick > lengthTick) changed.fadeOut = { ...changed.fadeOut, lengthTick };
+            // The fades go with the edges.
+            if (clip.fadeIn) changed.fadeIn = shorter(clip.fadeIn, lengthTick);
+            if (clip.fadeOut) changed.fadeOut = shorter(clip.fadeOut, lengthTick);
             return { next: updateClip(arr, verb.clipId, () => changed), inverse: { kind: 'compound', verbs: [{ kind: 'removeClip', clipId: verb.clipId }, { kind: 'addClip', trackId: locateClip(arr, verb.clipId).track.id!, clip }] } };
         }
         case 'trimClipEnd': {
@@ -402,10 +401,9 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             const lengthTick = verb.endTick - clip.startTick;
             if (!(lengthTick > 0)) fail('invalid end trim');
             const changed = partOf(arr, clip, clip.startTick, verb.endTick);
-            const envelope = clip.envelope?.filter((point) => point.tick <= lengthTick);
-            if (envelope?.length) changed.envelope = envelope; else delete changed.envelope;
-            if (changed.fadeIn && changed.fadeIn.lengthTick > lengthTick) changed.fadeIn = { ...changed.fadeIn, lengthTick };
-            if (changed.fadeOut && changed.fadeOut.lengthTick > lengthTick) changed.fadeOut = { ...changed.fadeOut, lengthTick };
+            // The fades go with the edges.
+            if (clip.fadeIn) changed.fadeIn = shorter(clip.fadeIn, lengthTick);
+            if (clip.fadeOut) changed.fadeOut = shorter(clip.fadeOut, lengthTick);
             return { next: updateClip(arr, verb.clipId, () => changed), inverse: { kind: 'compound', verbs: [{ kind: 'removeClip', clipId: verb.clipId }, { kind: 'addClip', trackId: track.id!, clip }] } };
         }
         case 'slipClip': {
@@ -438,7 +436,7 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
         }
         case 'setClipEnvelope': {
             const { clip } = locateClip(arr, verb.clipId);
-            const envelope = verb.envelope?.length ? verb.envelope : undefined;
+            const envelope = verb.envelope?.length ? [...verb.envelope].sort((a, b) => a.tick - b.tick) : undefined;
             if (envelope?.some((point) => point.tick < 0 || point.tick > clip.lengthTick || point.gain < 0)) fail('invalid clip envelope');
             return { next: updateClip(arr, verb.clipId, (item) => withOptional(item, 'envelope', envelope)), inverse: { kind: 'setClipEnvelope', clipId: verb.clipId, envelope: clip.envelope } };
         }

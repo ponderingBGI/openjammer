@@ -345,8 +345,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         const { timeRange } = viewport.selection;
                         // On the line of a marked part that was turned up or down: back to 0 dB.
                         if (song && timeRange && under?.closest('.arrangement-marked__level')) {
-                            const verbs = levelled(song, timeRange, () => 1, useArrangementStore.getState().mintId);
-                            if (verbs.some(({ kind }) => kind === 'setClipGain')) useArrangementStore.getState().apply(verbs);
+                            const verbs = levelled(song, timeRange, () => 1);
+                            if (verbs.length) useArrangementStore.getState().apply(verbs);
                             return;
                         }
                         const trackId = under?.closest('.arrangement-clip, .piano-roll') ? undefined : under?.closest('.arrangement-lane')?.closest<HTMLElement>('[data-track-id]')?.dataset.trackId;

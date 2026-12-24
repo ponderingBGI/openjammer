@@ -15,7 +15,8 @@ import { ClipRoll } from './ClipRoll';
 import { ClipSeams } from './ClipSeams';
 import { ClipShapeView } from './ClipShapeView';
 import { gainHeight } from './clipShape';
-import { LevelLine } from './LevelLine';
+import { LevelCurve, LevelLine } from './LevelLine';
+import { pullPoint } from './levelPoint';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 
@@ -87,6 +88,9 @@ export function ClipView({
     const levelled = !beside && geometry.levelled;
     // Asked at the press: the clip holds the pointer after it, so a click is the clip's own wherever it was.
     const pressedLevel = useRef(false);
+    /** The point of its line that the hand has. */
+    const [heldPoint, setHeldPoint] = useState<number | null>(null);
+    const bends = (event: React.PointerEvent) => pressedLevel.current && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && useEditingContextStore.getState().viewports.arrangement.tool === 'select';
     /** The hand that marks a stretch of time is the surface's: it goes on over other lanes. With Ctrl or Alt a press is for the clip wherever it is. */
     const marksTime = (event: React.PointerEvent) => {
         const { tool, selection } = useEditingContextStore.getState().viewports.arrangement;
@@ -105,7 +109,11 @@ export function ClipView({
             data-shares={share?.of}
             onPointerDown={(event) => {
                 pressedLevel.current = (event.target as Element).closest('.arrangement-clip__level') !== null;
-                if (beside) event.stopPropagation(); else if (!marksTime(event)) gesture.onPointerDown(event);
+                if (beside) event.stopPropagation();
+                else if (bends(event)) {
+                    const tick = gesture.tickUnderPointer({ clientX: event.clientX, ctrlKey: false, metaKey: false }, event.currentTarget) - clip.startTick;
+                    pullPoint(event, clip, { added: Math.max(0, Math.min(clip.lengthTick, tick)) }, height - strip, pxPerTick, setHeldPoint);
+                } else if (!marksTime(event)) gesture.onPointerDown(event);
             }}
             onPointerCancel={gesture.onPointerCancel}
             onClick={(event) => {
@@ -133,10 +141,11 @@ export function ClipView({
                 const at = (gesture.tickUnderPointer(event, event.currentTarget.parentElement!) - clip.startTick) * pxPerTick;
                 event.currentTarget.style.setProperty('--at', `${at}px`);
             }} />}
-            {levelled && <LevelLine gain={clip.gain} style={{ top: strip + (height - strip) * (1 - gainHeight(clip.gain)) }} />}
+            {levelled && clip.envelope && <LevelCurve clip={clip} top={strip} height={height - strip} pxPerTick={pxPerTick} />}
+            {levelled && !clip.envelope && <LevelLine gain={clip.gain} style={{ top: strip + (height - strip) * (1 - gainHeight(clip.gain)) }} />}
             {!clip.locked && !beside && <><span className="arrangement-clip__edge is-left" style={{ width: zone }} /><span className="arrangement-clip__edge is-right" style={{ width: zone }} /></>}
         </button>
-        {(shaped || levelled) && gesture.dragging !== 'move' && <ClipShapeView fades={shaped} levelled={levelled} clip={clip} left={geometry.left} width={geometry.width} height={height} y={top} top={strip} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} />}
+        {(shaped || levelled) && gesture.dragging !== 'move' && <ClipShapeView fades={shaped} levelled={levelled} clip={clip} left={geometry.left} width={geometry.width} height={height} y={top} top={strip} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} heldPoint={heldPoint} onHoldPoint={setHeldPoint} />}
         {take && !beside && gesture.dragging !== 'move' && <Hint {...HINTS.clipTakes}>
             <button
                 type="button" className="arrangement-clip-take" style={{ left: geometry.left + geometry.width, top: top + height }}

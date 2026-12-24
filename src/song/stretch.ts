@@ -5,6 +5,7 @@
 
 import { captureCutBuffer } from '../store/clipboardStore';
 import { emptySelection, type ObjectSelection } from '../store/editingContextStore';
+import { levelledPart } from './envelope';
 import { insertTime, deleteRange, pasteCutBuffer, splitRange, wholeSong } from './ops';
 import { isGroup } from './groups';
 import type { Arrangement } from './types';
@@ -73,11 +74,9 @@ export function silenced(song: Arrangement, stretch: Stretch, mint: Mint): Verb[
     return [...verbs, ...clips.flatMap((clip): Verb[] => (clip.id && Boolean(clip.mute) !== mute ? [{ kind: 'setClipMute', clipId: clip.id, mute }] : []))];
 }
 
-/** What plays in the stretch, as loud as `gainOf` says of the gain each clip has now. The rest of the clip stays as it is. */
-export function levelled(song: Arrangement, stretch: Stretch, gainOf: (gain: number) => number, mint: Mint): Verb[] {
-    const { verbs, clips } = cutOut(song, stretch, mint);
-    return [...verbs, ...clips.flatMap(({ id, gain = 1, locked }): Verb[] => {
-        const next = gainOf(gain);
-        return id && !locked && next !== gain ? [{ kind: 'setClipGain', clipId: id, gain: next === 1 ? undefined : next }] : [];
-    })];
+/** What plays in the stretch, as loud as `gainOf` says of the gain it has now. The rest of each clip stays as it is, and in one piece. */
+export function levelled(song: Arrangement, { fromTick, toTick, trackIds }: Stretch, gainOf: (gain: number) => number): Verb[] {
+    return song.tracks.filter((track) => trackIds.includes(idOf(track))).flatMap((track) => track.clips)
+        .filter((clip) => clip.id && !clip.locked && clip.startTick < toTick && clip.startTick + clip.lengthTick > fromTick)
+        .flatMap((clip) => levelledPart(song, clip, fromTick, toTick, gainOf));
 }

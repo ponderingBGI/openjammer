@@ -25,8 +25,8 @@
  * `took` line, which gets one undo step here. The click and the count-in are
  * the transport's, heard through `audio.click` nodes this page makes once.
  *
- * A clip's gain and fades are the song's (`gain`, `fade_in`, `fade_out` and
- * their curves), which the engine plays on a clip of sound. A sound file
+ * A clip's gain, the line it follows (`gain_points`) and its fades are the
+ * song's (`fade_in`, `fade_out` and their curves), which the engine plays. A sound file
  * dropped on a track is kept beside the patch as the library keeps one, read
  * by the engine for its length and picture (`song sound <hash>`), and put in
  * the song as an `audio` source and a clip of it: one step of undo.
@@ -43,8 +43,7 @@
  * Linear, and choosing what it moves are the arrangement's verbs, one step of
  * undo per gesture, sent once the gesture is let go.
  *
- * What the song does not hold yet is not offered on the core (a gain
- * envelope in a clip): see `CORE_SONG_LACKS`.
+ * What an older engine lacks is said in words: see `CORE_SONG_LACKS`.
  */
 
 import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver, type SoundDrop } from '../store/arrangementStore';
@@ -84,7 +83,7 @@ import { addToLibrary } from './coreLibrary';
 import { asSample } from './playerSongs';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, busLines, mixChanged, mixLines, onlyLevelsMoved, soundOutFrom, stripLines, STRIP_PAN_KIND } from './coreMixer';
-import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
+import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints, writePoints } from './coreAutomation';
 import { dbFromGain, gainFromDb, setTrackParamSource, trackParamsChanged } from '../song/automation';
 import { settledOps } from './settledOps';
 
@@ -145,9 +144,9 @@ export function songHeader(song: CoreDoc): string | undefined {
  * named (`audio`, with their `blob:` constant), clips with their gain and
  * fades, locations, and each track's lanes of automation. A track's mix is
  * written as its `gain` (linear) and `pan`, beside its `mute` and `solo`. An
- * audio source the core has no bytes of (no `blob`), and clips of it, a lane
- * whose target the song cannot name, and a clip's gain envelope are not
- * written: the song does not hold them.
+ * audio source the core has no bytes of (no `blob`), and clips of it, and a
+ * lane whose target the song cannot name are not written: the song does not
+ * hold them.
  *
  * `names` are the names the engine's song gives nodes otherwise than
  * {@link songId} would write them, and `header` the id of its `song` node:
@@ -260,7 +259,8 @@ function clipShape(clip: ArrangementClip): Array<[string, string | null]> {
         const shape = edge?.shape && edge.shape !== 'linear' && FADE_SHAPES.has(edge.shape) ? quoteText(edge.shape) : null;
         return [[port, int(ticks)], [`${port}_curve`, shape]];
     };
-    return [['gain', gain !== 1 ? formatNumber(gain) : null], ...fade(clip.fadeIn, 'fade_in'), ...fade(clip.fadeOut, 'fade_out')];
+    const line = clip.envelope?.length ? writePoints(clip.envelope.map(({ tick, gain: by }) => ({ tick: Math.min(length, tick), value: Math.max(0, Math.min(CLIP_GAIN_MAX, by)) }))) : '';
+    return [['gain', gain !== 1 ? formatNumber(gain) : null], ['gain_points', line ? quoteText(line) : null], ...fade(clip.fadeIn, 'fade_in'), ...fade(clip.fadeOut, 'fade_out')];
 }
 
 /** A fade as the song's clip `n` says it, if it has one. */
@@ -400,6 +400,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         if (through.length) clip.through = through;
         const gain = num(n, 'gain', 1);
         if (gain !== 1) clip.gain = gain;
+        const line = readPoints(text(n, 'gain_points'));
+        if (line?.length) clip.envelope = line.map(({ tick, value }) => ({ tick, gain: value }));
         const fadeIn = fadeOf(n, 'fade_in');
         if (fadeIn) clip.fadeIn = fadeIn;
         const fadeOut = fadeOf(n, 'fade_out');

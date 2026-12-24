@@ -566,6 +566,10 @@ describe('clip gain, fades and sound files on the core', () => {
         expect(ops(edit(() => ({ fadeIn: { lengthTick: 480, shape: 'slow' } })))).toEqual(['set c1.fade_in 480', 'set c1.fade_in_curve "slow"']);
         expect(ops(edit(() => ({ fadeOut: undefined })))).toEqual(['unset c1.fade_out', 'unset c1.fade_out_curve']);
         expect(ops(edit(() => ({ fadeOut: { lengthTick: 480, shape: 'linear' } })))).toEqual(['unset c1.fade_out_curve']);
+        const line = [{ tick: 0, gain: 0 }, { tick: 960, gain: 1 }, { tick: 960, gain: 0.25 }];
+        expect(ops(edit(() => ({ envelope: line })))).toEqual(['set c1.gain_points "0:0 960:1 960:0.25"']);
+        const bent = songFromArrangement(edit(() => ({ envelope: line })), undefined, 'song');
+        expect(arrangementFromSong(bent, { patch: docFromLines([]) }).tracks[0]!.clips[0]!.envelope).toEqual(line);
         // What the song cannot hold is held to it: a gain past four times, a fade past its clip.
         expect(ops(edit(() => ({ gain: 9 })))).toEqual(['set c1.gain 4']);
         expect(ops(edit(() => ({ fadeIn: { lengthTick: 99999 } })))).toEqual(['set c1.fade_in 1920']);

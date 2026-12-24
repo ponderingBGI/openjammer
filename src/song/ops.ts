@@ -380,6 +380,12 @@ export function moveClips(arrangement: Arrangement, clipIds: readonly string[], 
     return { verbs, skipped: found.filter(({ clip }) => clip.locked).map(({ clip }) => clip.id!) };
 }
 
+/** What makes `part` of a clip: its window, and the line of its gain with it. */
+export function windowed(clip: ArrangementClip, part: ArrangementClip): Verb[] {
+    const window: Verb = { kind: 'setClipWindow', clipId: clip.id!, ...windowOf(part) };
+    return clip.envelope ? [window, { kind: 'setClipEnvelope', clipId: clip.id!, envelope: part.envelope }] : [window];
+}
+
 export function trimClip(arrangement: Arrangement, clipIds: readonly string[], edge: 'start' | 'end', atTick: number): OpResult {
     const verbs: Verb[] = [];
     const skipped: string[] = [];
@@ -396,12 +402,12 @@ export function trimClip(arrangement: Arrangement, clipIds: readonly string[], e
                 const perTick = (sourceAt(clip.startTick) - sourceAt(startTick)) / (clip.startTick - startTick);
                 startTick = Math.ceil(clip.startTick - (clip.sourceStart ?? 0) / perTick);
             }
-            const part = windowOf(partOf(arrangement, clip, startTick, end));
-            verbs.push({ kind: 'setClipWindow', clipId: id, ...part, sourceStart: Math.max(0, part.sourceStart ?? 0) });
+            const part = partOf(arrangement, clip, startTick, end);
+            verbs.push(...windowed(clip, { ...part, sourceStart: Math.max(0, part.sourceStart ?? 0) }));
         } else {
             // Past its last note there is room for more.
             const endTick = Math.max(clip.startTick + 1, atTick);
-            verbs.push({ kind: 'setClipWindow', clipId: id, ...windowOf(partOf(arrangement, clip, clip.startTick, endTick)) });
+            verbs.push(...windowed(clip, partOf(arrangement, clip, clip.startTick, endTick)));
         }
     }
     return { verbs, skipped };
@@ -423,8 +429,9 @@ export function splitAt(arrangement: Arrangement, clipIds: readonly string[], at
         if (!found || found.clip.locked) continue;
         const { clip } = found;
         if (!(atTick > clip.startTick && atTick < clip.startTick + clip.lengthTick)) continue;
-        const left: ArrangementClip = { ...clip, id: mintId('clip') };
-        const right: ArrangementClip = { ...clip, id: mintId('clip') };
+        // A fade is at the clip's own end: at the cut each half gets a new one.
+        const left: ArrangementClip = { ...clip, id: mintId('clip'), fadeOut: undefined };
+        const right: ArrangementClip = { ...clip, id: mintId('clip'), fadeIn: undefined };
         verbs.push({ kind: 'splitClip', clipId: id, atTick, left, right });
         verbs.push(...ownIfLoop(arrangement, clip, { ...partOf(arrangement, clip, atTick, clip.startTick + clip.lengthTick), id: right.id }, mintId));
         // Behind the cut alone: what is done next is for one of the halves, not for both again.
