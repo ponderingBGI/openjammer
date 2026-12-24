@@ -362,6 +362,13 @@ export function loadSample(binding: CoreGraphBinding, nodeId: string, file: File
     return loadBlob(binding, nodeId, 'sample', file, report, 'wav');
 }
 
+/** Give an input a sound whose bytes are here. The same bytes as it names already were only missing: they keep their name. */
+export function setSound(binding: CoreGraphBinding, nodeId: string, port: string, constant: string, more?: Readonly<Record<string, string>>): Promise<boolean> {
+    const named = parseBlobRef(binding.session.patch.nodes.get(nodeId)?.sets.get(port) ?? '');
+    if (named && named.hash === parseBlobRef(constant)?.hash) return Promise.resolve(true);
+    return binding.setInput(nodeId, port, constant, 'Load sample', ...(more ? [more] : []));
+}
+
 /**
  * Load a file into any `bytes` input: `wav` converts what is not a WAV the
  * kinds read (a sampler's zone, an impulse response), `picture` what the

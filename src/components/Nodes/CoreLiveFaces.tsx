@@ -18,7 +18,6 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
 import { Button, Callout, Chip, DeviceSelect, IconChevronRight, KeyTile, List, NodeFold, StatusPill, WaveformView, Toggle, Hint, type DeviceSelectItem } from '@openjammer/oj-ui';
 import { nodeName } from '../../engine/registry';
@@ -34,12 +33,13 @@ import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pr
 import { capOf, useKeyCaps } from '../../core/keyCaps';
 import { sentShare, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { parseBlobRef } from '../../core/coreLive';
+import { parseBlobRef, soundCalled } from '../../core/coreLive';
 import { whenKept } from '../../core/keptDrag';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { formatClock } from '../../utils/audioMetadata';
 import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, CORE_MIC_UNHEARD_KEY, type MicTrack } from '../../core/nodeKeys';
-import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
+import { loadSample, peaksOf, sampleProblem, setSound, soundLetGo, type SampleLoad, type SoundLetGo } from '../../core/coreSamples';
+import { keepInCard, speakerFor } from '../../core/keepHeard';
 import { asSample } from '../../core/playerSongs';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
@@ -61,6 +61,7 @@ import { useDevices } from '../../midi/deviceStore';
 import { stopHearing } from '../../core/audition';
 import { TakeRow } from './TakeRow';
 import { SamplerPanel } from './CoreSamplerPanel';
+import { useFromLibrary } from './useFromLibrary';
 import { VoicePicker } from './CoreVoicePicker';
 import { playedBy, playedName } from './playedBy';
 import { SampleCrop } from './CoreSampleCrop';
@@ -79,6 +80,7 @@ import { StepGrid } from './drawn/StepGrid';
 import { BODIES } from './drawn/bodies';
 import { PlayedBody } from './drawn/PlayedBody';
 import { SoundPicture } from './drawn/SoundPicture';
+import { SoundWell } from './drawn/SoundWell';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
 import { TakesPad } from './TakesPad';
 import './RecorderNode.css';
@@ -485,7 +487,8 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
     const [load, setLoad] = useState<SampleLoad | null>(null);
     const [over, setOver] = useState(false);
     const [peaks, setPeaks] = useState<{ hash: string; peaks: number[]; seconds: number } | null>(null);
-    const fileRef = useRef<HTMLInputElement>(null);
+    const empty = !ref && !driven.sample;
+    const speaker = useCoreRuntime((state) => (empty && state.binding ? speakerFor(state.binding, node.id) : null));
 
     // The shape of the sample, from the bytes the engine holds (once per hash).
     useEffect(() => {
@@ -510,21 +513,26 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
         if (!sound) return;
         event.preventDefault();
         event.stopPropagation();
+        takeSound(sound);
+    };
+    const takeSound = (sound: SoundLetGo) => {
         if ('file' in sound) return void sound.file().then(take, () => undefined);
         // A row of the library: its bytes are beside the patch already. One that loads clears what a file that did not load left said.
-        if (binding) whenKept(sound.constant, (kept) => void asSample(binding.session, kept).then((constant) => binding.setInput(node.id, 'sample', constant, 'Load sample')).then((ok) => {
+        if (binding) whenKept(sound.constant, (kept) => void asSample(binding.session, kept).then((constant) => setSound(binding, node.id, 'sample', constant)).then((ok) => {
             if (!ok) return;
             setLoad(null);
             void cutAtHits(binding, node.id);
         }, (error: Error) => setLoad({ stage: 'refused', name: '', reason: error.message })));
     };
+    const library = useFromLibrary(node, (_: 'sample', sound) => takeSound(sound));
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
     const said = (node.data as Record<string, unknown>).hits;
     const hits = numberOf(node, 'even', 0) >= 0.5 || typeof said !== 'string' ? [] : said.split(' ').filter(Boolean).map(Number);
     const problem = load?.stage === 'refused' ? load.reason : null;
+    const wanted = over || library.waits !== null;
     return <div className="core-sample sampler-body" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         <div
-            className={`sampler-slot${over ? ' is-drop-target' : ''}${shown && !missing ? ' has-sample' : ''}`}
+            className={`sampler-slot${wanted ? ' is-drop-target' : ''}${empty || (shown && !missing) ? ' has-sample' : ''}`}
             onDragOver={(event) => {
                 if (!carriesFiles(event.dataTransfer) && !event.dataTransfer.types.includes(BLOB_DRAG_TYPE)) return;
                 event.preventDefault();
@@ -536,59 +544,44 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
             data-sample-state={missing ? 'missing' : ref ? 'loaded' : 'empty'}
         >
             {shown && !missing ? (
-                <>
-                    <Hint {...HINTS.samplerDrop} describe={false}><WaveformView
-                        className={`sampler-clip${isCropped(crop) ? ' core-sample__clip--cropped' : ''}`}
-                        // Its pieces are what is played: tall enough for a hand.
-                        height={kind === SLICER ? 76 : undefined}
-                        peaks={shown.peaks}
-                        durationLabel={`${(shown.seconds * Math.max(0, crop.end - crop.start)).toFixed(2)} s`}
-                        name={ref?.name || 'sample'}
-                        dropTarget={over}
-                        overlay={<>
-                            {kind === SLICER && <SampleSlices
-                                node={node.id}
-                                cuts={cutsOf(crop, numberOf(node, 'slices', 8), hits, shown.seconds)}
-                                first={numberOf(node, 'first', 36)}
-                                seconds={shown.seconds / numberOf(node, 'speed', 1)}
-                                from={driven.notes}
-                            />}
-                            <SampleCrop crop={crop} onCrop={setCrop} label={node.id} driven={{ start: driven.start, end: driven.end }} />
-                        </>}
-                    /></Hint>
-                    {/* Dropping is not the only way: a key reaches the picker too. */}
-                    {!driven.sample && <Button variant="ghost" className="core-sample__replace" onClick={() => fileRef.current?.click()}>
-                        {`Replace ${ref?.name || 'the sample'}…`}
-                    </Button>}
-                </>
+                <Hint {...HINTS.samplerDrop} describe={false}><WaveformView
+                    className={`sampler-clip${isCropped(crop) ? ' core-sample__clip--cropped' : ''}`}
+                    // Its pieces are what is played: tall enough for a hand.
+                    height={kind === SLICER ? 76 : undefined}
+                    peaks={shown.peaks}
+                    durationLabel={`${(shown.seconds * Math.max(0, crop.end - crop.start)).toFixed(2)} s`}
+                    name={soundCalled(ref!)}
+                    dropTarget={wanted}
+                    overlay={<>
+                        {kind === SLICER && <SampleSlices
+                            node={node.id}
+                            cuts={cutsOf(crop, numberOf(node, 'slices', 8), hits, shown.seconds)}
+                            first={numberOf(node, 'first', 36)}
+                            seconds={shown.seconds / numberOf(node, 'speed', 1)}
+                            from={driven.notes}
+                        />}
+                        <SampleCrop crop={crop} onCrop={setCrop} label={node.id} driven={{ start: driven.start, end: driven.end }} />
+                    </>}
+                /></Hint>
             ) : driven.sample ? (
-                <div className="sampler-empty"><p className="sampler-empty__hint">{`← ${driven.sample}`}</p></div>
+                <p className="sampler-empty__hint">{`← ${driven.sample}`}</p>
+            ) : missing ? (
+                <Hint {...HINTS.samplerMissing} describe={false}>
+                    <Button variant="secondary" className="sampler-load" onClick={() => library.press('sample')}>{`Supply ${soundCalled(ref!)}…`}</Button>
+                </Hint>
+            ) : ref ? (
+                <p className="sampler-empty__hint" role="status">{`${soundCalled(ref)}…`}</p>
             ) : (
-                <div className="sampler-empty">
-                    <Button variant="secondary" className="sampler-load" onClick={() => fileRef.current?.click()}>
-                        {missing ? `Supply ${ref?.name || 'the sample'}…` : ref ? 'Replace…' : 'Load audio…'}
-                    </Button>
-                    {missing || ref ? (
-                        <p className="sampler-empty__hint">
-                            {missing ? 'Its bytes are not on this computer. Drop the file or choose it.' : `${ref!.name || 'a sample'} is loading`}
-                        </p>
-                    ) : (
-                        <EmptyCue className="sampler-empty__hint" glyph="⤓" words={HINTS.emptySampler} withControl>or drop</EmptyCue>
-                    )}
-                </div>
+                <SoundWell
+                    node={node.id}
+                    speaker={speaker}
+                    onKeep={async (what) => Boolean(binding && await keepInCard(binding, node.id, what))}
+                    onAsk={() => library.press('sample')}
+                    waits={library.waits !== null}
+                    over={over}
+                />
             )}
         </div>
-        <input
-            ref={fileRef}
-            type="file"
-            accept={SOUND_ACCEPT}
-            className="sampler-file-input"
-            data-core-sample-input={node.id}
-            onChange={(event) => {
-                take(event.target.files?.[0]);
-                event.target.value = '';
-            }}
-        />
         {missing && (
             <Callout variant="warning" title="Sample missing" aria-label={`${node.id} sample missing`}>
                 {sampleProblem(missing)}
@@ -597,6 +590,7 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
                 </Button>
             </Callout>
         )}
+        {shown && !missing && !driven.sample && <NodeFold><Button variant="ghost" className="core-sample__replace" aria-label={`Replace ${soundCalled(ref!)}`} onClick={() => library.press('sample')}>Replace…</Button></NodeFold>}
         {sending !== null && <p className="core-sample__progress" role="status">Sending {sending}%</p>}
         {problem && <p className="core-sample__problem" role="alert">{problem}</p>}
     </div>;

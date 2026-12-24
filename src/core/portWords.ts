@@ -15,7 +15,7 @@ export function portWords(name: string): string {
 }
 
 /** What a dial is called where its port's name says too little, by `<kind>.<input>`. */
-const DIALS: Readonly<Record<string, string>> = { 'ctl.morph.at': 'Fader', 'light.out.makes': 'Channels', 'light.out.first': 'Address', 'light.out.over': 'As', 'light.show.change': 'New colours' };
+const DIALS: Readonly<Record<string, string>> = { 'audio.synth.range': 'Bend range', 'ctl.morph.at': 'Fader', 'light.out.makes': 'Channels', 'light.out.first': 'Address', 'light.out.over': 'As', 'light.show.change': 'New colours' };
 export const dialWords = (kind: string, port: string): string => DIALS[`${kind}.${port}`] ?? portWords(port);
 
 /** What the least value of an input stands for, by `<kind>.<input>`, where its README gives that a meaning of its own. */

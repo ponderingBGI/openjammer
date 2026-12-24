@@ -11,8 +11,8 @@ const nowhere = () => null;
  * away (and in the page for a screen reader). Faults and confirmations are
  * not empty states and never use this: they stay said in full.
  *
- * `withControl` is for a cue that sits beside the control it is about (the
- * sampler's "Load audio…"): keyboard focus on that control says the sentence,
+ * `withControl` is for a cue that sits beside the control it is about (a deck's
+ * song that is not here): keyboard focus on that control says the sentence,
  * as hovering the cue does.
  */
 export function EmptyCue({ glyph, children, words, className, withControl = false }: { glyph: ReactNode; children: ReactNode; words: HintEntry; className?: string; withControl?: boolean }) {

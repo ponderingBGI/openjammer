@@ -45,12 +45,6 @@
     border-top: 1px solid var(--border-subtle);
 }
 
-/* The parameter table bleeds to the card's edges; above the plugin's own bar it stops at its bottom. */
-.core-face:has(.core-plugin-face) > .auto-param-panel--table {
-    margin-bottom: 0;
-    border-bottom: 1px solid var(--border-subtle);
-}
-
 /* The footer sits on the card's bottom edge, as on the old hosted node. */
 .core-plugin-face__footer {
     /* The node body's own padding (12px 14px in NodeShell.css), undone. */

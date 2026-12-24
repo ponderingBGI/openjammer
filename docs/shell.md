@@ -152,6 +152,9 @@ over the paper, until a word is typed.
   the canvas goes back to where it stood (`cardRoom.ts`). `.is-room` in `NodeShell.css` lays out any
   card made of a face and a fold; a kind does nothing for it. A MIDI device keeps its own drawing and
   only comes close.
+- **Very many dials stand in groups in there**, as on the front of a synthesizer (`groups` in
+  `src/core/cards/audio.synth.ts`). On the card are the few a hand goes to first, and under them the tops
+  of the next ones, cut off by its edge: a press on those leads in. No card shows a list of numbers.
 - **Another instrument is chosen in there, by its picture.** A press on the name brings the card close,
   and small pictures of all it could be take the place of the dials (`CoreVoicePicker.tsx`). One that is
   pressed says how it sounds with a short note (`src/core/tryOut.ts`), which is not kept in the timeline;
@@ -442,11 +445,12 @@ off the shelf; what was said of its sounds is there again when it comes back.
   kept. A file over 256 MiB, the most a project keeps of one, has none.
 - **A sound of the project is kept in a folder** by letting it go on that folder: with the name it has on the
   shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
-- **A card that takes a sound opens this shelf** ("Library…" on a sampler, or a press on its empty pad while nothing was
-  heard that it could take) and has no list of its own. Its slot shows
-  that it waits (`waits` in `core/coreLibraryPanel.ts`), and the chosen row has an arrow into it; `Enter` and a double
-  click do the same. The canvas moves so that the card is in sight beside the shelf. A shelf that was opened for the card
-  closes again.
+- **A card that takes a sound opens this shelf** and has no list of its own. A sampler, a sample or a slicer without a
+  sound is one dashed place with a plus and nothing else, a cable's end apart (`core/emptyCard.ts`): the plus opens the
+  shelf, a file added there goes into the card, and once something was heard the place shows its wave, which a press
+  keeps. The place shows that it waits (`waits` in `core/coreLibraryPanel.ts`), and the chosen row has an arrow into it;
+  `Enter` and a double click do the same. The canvas moves so that the card is in sight beside the shelf. A shelf that
+  was opened for the card closes again.
 
 ## Beside the canvas
 

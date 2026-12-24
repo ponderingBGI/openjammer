@@ -102,8 +102,7 @@ test('a sampler comes before the Speaker, and stays in sight beside the library 
     await expect.poll(async () => await ends('sampler') < (await box('out')).x).toBe(true);
     expect((await box('sampler')).x).toBeGreaterThan(await ends('keys'));
 
-    await page.locator('[data-canvas-node-root="sampler"] .oj-node__header').click({ position: { x: 50, y: 10 } });
-    await page.locator('[data-canvas-node-root="sampler"]').getByRole('button', { name: 'Library…' }).click();
+    await page.locator('[data-canvas-node-root="sampler"]').getByRole('button', { name: 'Choose a sound for this pad' }).click();
     const library = page.getByRole('region', { name: 'Library' });
     await expect(library).toBeVisible();
     await expect.poll(async () => await ends('sampler') < (await library.boundingBox())!.x).toBe(true);

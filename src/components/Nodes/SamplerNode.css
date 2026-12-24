@@ -65,14 +65,6 @@
     cursor: grabbing;
 }
 
-.sampler-empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--space-xs);
-    padding: var(--space-xs) 0;
-}
-
 .sampler-load.oj-btn {
     width: 100%;
 }
@@ -84,10 +76,6 @@
     line-height: 1.35;
     color: var(--text-secondary);
     text-align: center;
-}
-
-.sampler-file-input {
-    display: none;
 }
 
 /* ---- The slot's one exact fact ---------------------------------------- */

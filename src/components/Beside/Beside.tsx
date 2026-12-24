@@ -65,7 +65,8 @@ export function Beside({ label, size = 'list', onClose, ref, className, ...rest 
     // A card that is made meanwhile does not go under it; where it is most of the window, there is nowhere else.
     useEffect(() => {
         if (!shows) return;
-        const width = window.innerWidth - (panel.current?.getBoundingClientRect().left ?? window.innerWidth);
+        // Where it will lie: it unfolds still, and is smaller on the screen until then.
+        const width = window.innerWidth - (panel.current?.offsetLeft ?? window.innerWidth);
         setCanvasCovered({ right: width * 2 < window.innerWidth ? width : 0 });
         return () => { if (!usePlaces.getState().places.length) setCanvasCovered({ right: 0 }); };
     }, [shows]);

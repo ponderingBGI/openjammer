@@ -2,15 +2,8 @@ import type { ParamDecl } from '../../engine/manifest';
 import { choiceAt, portWords } from '../../core/portWords';
 import { noteLabel } from '../controls/noteNames';
 
-const MAX_PINNED_PARAMS = 8;
-/** Up to this many parameters a panel is a face of knobs; above it, a table of rows. */
-export const KNOB_LIMIT = 9;
 /** Up to this many knobs stand in one row on a card at rest; more stand three to a row. */
 export const KNOBS_IN_A_ROW = 6;
-/** Above this many parameters a table is long: it has a filter, pins, and scrolls. */
-export const LONG_TABLE = 24;
-export function togglePinnedParam(current: readonly number[], id: number): number[] { return current.includes(id) ? current.filter((value) => value !== id) : [...current, id].slice(-MAX_PINNED_PARAMS); }
-export function seededParamIds(pinned: readonly number[], touched: readonly number[]): number[] { return pinned.length > 0 ? [...pinned] : [...new Set(touched)].slice(-4); }
 
 /** How far one move of a parameter's slider goes: its own step, else about a hundredth of its range, rounded to a power of ten. */
 export function stepFor(param: ParamDecl): number {
@@ -36,9 +29,7 @@ export function isWholeParam(param: ParamDecl): boolean {
 
 /** What a parameter is called on a face. */
 export function displayName(param: ParamDecl): string {
-    if (param.shownAs) return param.shownAs;
-    const parts = param.module?.split('/').filter(Boolean) ?? [];
-    return parts.length > 1 ? `${parts.slice(1).join(' › ')} › ${param.name}` : param.name || `Parameter ${param.id + 1}`;
+    return param.shownAs || param.name || `Parameter ${param.id + 1}`;
 }
 
 /** Units a kind spells out, as a dial has room for them. */

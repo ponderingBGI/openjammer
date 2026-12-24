@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { loadSound } from './helpers/loadSound';
 import { loudness } from './journeys/coreSupport';
 
 /** Chopping a sample and a DJ's three knobs, with a real mouse on the page's own engine. */
@@ -44,7 +45,7 @@ test.beforeEach(async ({ page }) => {
 test('a piece of a chopped sample sounds under the hand, and only its own part', async ({ page }) => {
     expect(await edit(page, 'node chop audio.slicer slices=4\nwire chop.audio -> out.audio')).toBe('');
     const card = page.locator('[data-canvas-node-root="chop"]');
-    await card.locator('input[type="file"]').setInputFiles({ name: 'break.wav', mimeType: 'audio/wav', buffer: halfATone() });
+    await loadSound(page, 'chop', { name: 'break.wav', mimeType: 'audio/wav', buffer: halfATone() });
     const pieces = card.locator('[data-piece]');
     await expect(pieces).toHaveCount(4);
     // As it is laid out, whatever the canvas does.
@@ -73,7 +74,7 @@ test('a piece of a chopped sample sounds under the hand, and only its own part',
 test('a beat is cut at its hits, from the first one on', async ({ page }) => {
     expect(await edit(page, 'node chop audio.slicer\nwire chop.audio -> out.audio')).toBe('');
     const card = page.locator('[data-canvas-node-root="chop"]');
-    await card.locator('input[type="file"]').setInputFiles({ name: 'knocks.wav', mimeType: 'audio/wav', buffer: knocks() });
+    await loadSound(page, 'chop', { name: 'knocks.wav', mimeType: 'audio/wav', buffer: knocks() });
     const pieces = card.locator('[data-piece]');
     await expect(pieces).toHaveCount(KNOCKS.length);
     const starts = await pieces.evaluateAll((all) => all.map((one) => (parseFloat((one as HTMLElement).style.left) / 100) * 3));

@@ -308,11 +308,12 @@ export const PLUGIN_OWN: ReadonlySet<string> = new Set(['ramp', 'more', 'state',
 
 /** What a keyboard brings to an instrument beside its notes: no dials of its own. */
 export const HANDS: ReadonlySet<string> = new Set(['pedal', 'bend', 'wheel']);
+/** The same on any card: a synthesizer on a MIDI cable calls its pedal `sustain`. */
+export const PLAYED_ALONG: ReadonlySet<string> = new Set([...HANDS, 'sustain']);
 
 /**
  * How many of a plugin's parameters its face shows before any is chosen: few
- * enough to be dials (`KNOB_LIMIT` in AutoParamPanel), so a plugin first shows
- * as something played, not a table.
+ * enough for a card, so a plugin first shows as something played.
  */
 export const FACE_FIRST = 6;
 

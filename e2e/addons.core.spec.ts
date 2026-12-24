@@ -4,6 +4,7 @@ import { gzipSync, strToU8, zipSync } from 'fflate';
 import { writeWav } from '../src/core/coreSamples';
 import { midiBytes, track } from '../src/song/__tests__/midiBytes';
 import { keyboardOn } from './helpers/keyboardOn';
+import { loadSound } from './helpers/loadSound';
 import { activateCore, loudness, needsPageCore } from './journeys/coreSupport';
 
 /**
@@ -288,7 +289,7 @@ test('short sounds dropped together are pads to hit, and the letters of the comp
     await page.keyboard.press('Escape');
 
     // One more is a pad of its own.
-    await card.locator('.core-sampler__add + input, .core-sampler__zones input[data-core-blob-input$="zone6"]').first().setInputFiles({ name: 'cowbell.wav', mimeType: 'audio/wav', buffer: Buffer.from(hit(0.2, 560, 0.1), 'base64') });
+    await loadSound(page, (await card.getAttribute('data-canvas-node-root'))!, { name: 'cowbell.wav', mimeType: 'audio/wav', buffer: Buffer.from(hit(0.2, 560, 0.1), 'base64') });
     await expect(pads).toHaveCount(6);
     await expect(pads.nth(5)).toHaveAttribute('aria-label', 'cowbell');
 

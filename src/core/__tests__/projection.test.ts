@@ -203,18 +203,15 @@ describe('the face table', () => {
         expect(genericDefinition(looper).dimensions!.height).toBeGreaterThan(genericDefinition(without).dimensions!.height);
     });
 
-    it('makes room for every parameter as the panel lays it out: knobs up to nine, a row each above, a scroller past 24', () => {
+    it('makes room for every parameter as the panel lays it out: dials, three to a row', () => {
         expect(paramsHeight(0)).toBe(0);
         expect(paramsHeight(3)).toBe(paramsHeight(1));
         expect(paramsHeight(9)).toBe(3 * paramsHeight(3));
-        // A table row is a label over a slider, about 41 px drawn: no card ends inside one.
-        expect(paramsHeight(10)).toBeGreaterThanOrEqual(10 * 41);
-        expect(paramsHeight(24)).toBeGreaterThan(paramsHeight(23));
-        expect(paramsHeight(60)).toBe(paramsHeight(25));
-        // Ten values are a table, and the card holds all of it.
+        expect(paramsHeight(10)).toBe(4 * paramsHeight(3));
+        // The card holds all of them.
         const numbers = 10;
         const steps: Kind = { id: 'made.ten', dir: null, in: [{ name: 'step', flow: 'event', type: 'trigger' }, ...Array.from({ length: numbers }, (_, i) => ({ name: `v${i}`, flow: 'value' as const, type: 'number', default: 0, min: 0, max: 1 }))], out: [] };
-        expect(genericDefinition(steps).dimensions!.height).toBeGreaterThanOrEqual(40 + 32 * (steps.in.length - numbers) + 41 * numbers);
+        expect(genericDefinition(steps).dimensions!.height).toBeGreaterThanOrEqual(40 + 32 * (steps.in.length - numbers) + paramsHeight(numbers));
     });
 
     it('names followed outputs and trigger inputs by the core\'s port names when an output shares an input\'s name', () => {

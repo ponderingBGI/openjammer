@@ -33,6 +33,31 @@
 .pads__pad.is-empty.is-held .pads__wave { fill: var(--accent-danger); }
 .pads__pad.is-filling .pads__face { stroke-dasharray: none; }
 .pads__pad.is-empty.is-filling .pads__wave { fill: color-mix(in oklab, var(--text-primary) 42%, transparent); }
+/* The way to the library, where a hand would put a sound. */
+.pads__plus {
+    fill: none;
+    stroke: var(--text-secondary);
+    stroke-width: 2;
+    stroke-linecap: round;
+    pointer-events: none;
+}
+.pads__choose { cursor: pointer; }
+.pads__choose circle { fill: color-mix(in oklab, var(--text-primary) 8%, var(--bg-node)); }
+.pads__choose:hover circle { fill: color-mix(in oklab, var(--text-primary) 16%, var(--bg-node)); }
+.pads__pad.is-empty:hover .pads__plus,
+.pads__choose:hover .pads__plus { stroke: var(--text-primary); }
+.pads__pad:focus-visible,
+.pads__choose:focus-visible { outline: none; }
+.pads__pad:focus-visible .pads__face,
+.pads__choose:focus-visible circle {
+    stroke: var(--accent-primary);
+    stroke-width: 2;
+}
+
+/* The only one on its card: as wide as that is. */
+.sound-well { width: 100%; }
+.sound-well .is-empty:hover .pads__face { fill: color-mix(in oklab, var(--text-primary) 6%, transparent); }
+
 .pads__pad.is-drop-target .pads__face {
     stroke: var(--accent-primary);
     stroke-dasharray: 5 4;

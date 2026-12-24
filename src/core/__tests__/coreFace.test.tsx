@@ -10,6 +10,7 @@ import { CoreFace } from '../../components/Nodes/CoreFace';
 import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
+import { useCoreLibraryPanel } from '../coreLibraryPanel';
 import { useCoreRuntime } from '../coreRuntime';
 import { useCoreAudioSettings } from '../coreAudioSettings';
 import { CoreValueHub } from '../coreValues';
@@ -39,6 +40,12 @@ const PATCH = [
     `node smp audio.sample sample=blob:${'c'.repeat(64)}:kick.wav`,
     'wire lfo.value -> sweep.value',
     'wire sweep.value -> lp.cutoff',
+    'node keys midi.in',
+    'node organ audio.organ',
+    'wire keys.notes -> organ.notes',
+    'wire keys.sustain -> organ.pedal',
+    'wire keys.bend -> organ.bend',
+    'wire lfo.value -> organ.transpose',
 ];
 const model: CoreModel = { kinds: KINDS, patch: docFromLines(PATCH), layout: docFromLines([]) };
 const nodes = projectGraph(model, emptyOverlay()).nodes;
@@ -151,6 +158,11 @@ describe('CoreFace', () => {
         expect(screen.queryByRole('list', { name: 'Driven inputs' })).toBeNull();
     });
 
+    it('does not read out what a keyboard brings along with its notes, only what else has no dial', () => {
+        face('organ');
+        expect(within(screen.getByRole('list', { name: 'Driven inputs' })).getAllByRole('listitem').map((row) => row.textContent)).toEqual([expect.stringMatching(/^transpose/i)]);
+    });
+
     it('draws a number of a hand and one of a cable as the same dials', () => {
         face('sweep');
         const dials = screen.getAllByRole('slider');
@@ -184,20 +196,16 @@ describe('CoreFace', () => {
         // A sampler's zones are drawn by its live panel (the Sampler card), not as wells below it.
         face('sp');
         expect(document.querySelectorAll('[data-core-blob]')).toHaveLength(0);
-        cleanup();
-        render(<CoreLivePanel kind="audio.sampler" node={nodes.get('sp')!} />);
-        expect(document.querySelector('[data-core-blob-input="sp.zone1"]')).not.toBeNull();
     });
 
     it('keeps a control to replace a loaded sample from the keyboard', async () => {
         render(<CoreLivePanel kind="audio.sample" node={nodes.get('smp')!} />);
-        const replace = await screen.findByRole('button', { name: 'Replace kick.wav…' });
-        const input = document.querySelector('[data-core-sample-input="smp"]') as HTMLInputElement;
-        const chosen = vi.spyOn(input, 'click');
+        const replace = await screen.findByRole('button', { name: 'Replace kick.wav' });
         replace.focus();
         expect(document.activeElement).toBe(replace);
         fireEvent.click(replace);
-        expect(chosen).toHaveBeenCalled();
+        expect(useCoreLibraryPanel.getState()).toMatchObject({ open: true, waits: { node: 'smp' } });
+        act(() => useCoreLibraryPanel.getState().close());
     });
 
     it('lets a singer hear themselves, once the microphone has a track', () => {

@@ -14,11 +14,9 @@ export interface ParamRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onC
     step?: number;
     readOnly?: boolean;
     driven?: boolean;
-    pinned?: boolean;
     onChange?: (value: number) => void;
     onGestureStart?: () => void;
     onGestureEnd?: () => void;
-    onLabelClick?: () => void;
     control?: ReactNode;
     /** What the parameter is, shown on hover of its name; without it the name shows its whole self. */
     hint?: HintEntry;
@@ -28,7 +26,7 @@ export interface ParamRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onC
     swing?: Swing;
 }
 
-export function ParamRow({ label, value, valueText, min, max, step, readOnly, driven, pinned, onChange, onGestureStart, onGestureEnd, onLabelClick, control, hint, socket, swing, className, ...rest }: ParamRowProps) {
+export function ParamRow({ label, value, valueText, min, max, step, readOnly, driven, onChange, onGestureStart, onGestureEnd, control, hint, socket, swing, className, ...rest }: ParamRowProps) {
     const gestureOpenRef = useRef(false);
     const startGesture = useCallback(() => {
         if (gestureOpenRef.current) return;
@@ -50,7 +48,7 @@ export function ParamRow({ label, value, valueText, min, max, step, readOnly, dr
 
     return <div className={['oj-param-row', className].filter(Boolean).join(' ')} {...rest}>
         <div className="oj-param-row__line">
-            <span className="oj-param-row__name">{socket}<Hint {...(hint ?? { hint: label })} describe={hint !== undefined}><button type="button" className="oj-param-row__label" aria-pressed={pinned} onClick={onLabelClick}>{label}</button></Hint></span>
+            <span className="oj-param-row__name">{socket}<Hint {...(hint ?? { hint: label })} describe={hint !== undefined}><span className="oj-param-row__label">{label}</span></Hint></span>
             <span className={`oj-param-row__value${driven ? ' is-driven' : ''}`}>{valueText}</span>
         </div>
         {!readOnly && (control ?? <Slider disabled={driven} aria-label={label} aria-valuetext={valueText} min={min} max={max} step={step ?? 1} value={value} onChange={onChange ?? (() => {})} onPointerDown={startGesture} onPointerUp={closeGesture} onPointerCancel={closeGesture} onBlur={closeGesture} onMouseDown={(event) => event.stopPropagation()} />)}

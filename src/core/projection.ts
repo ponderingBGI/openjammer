@@ -20,6 +20,7 @@
 import { fromCards } from './cards';
 import { isKeptFree } from './keptFree';
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
+import { emptyCard } from './emptyCard';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
 import { isMappedOutput } from '../midi/controls';
@@ -30,9 +31,9 @@ import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { LAMPS } from './lamps';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
-import { isPluginParam, paramLabel, pluginFaceParams } from './corePlugins';
+import { isPluginParam, paramLabel, PLAYED_ALONG, pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
-import { KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE } from '../components/params/paramModel';
+import { KNOBS_IN_A_ROW } from '../components/params/paramModel';
 import { useLibraryStore } from '../store/libraryStore';
 import type { ParamDecl } from '../engine/manifest';
 import { getNodeDefinition } from '../engine/registry';
@@ -387,22 +388,9 @@ const SOCKET_ROW = 32;
 const DIAL_SOCKET = 10;
 /** How tall a row of knobs is, three to a row of a 200 px card. */
 const KNOB_ROW = 95;
-/** How tall one row of the parameter table is (`ParamRow`: label and value over a slider). */
-const TABLE_ROW = 42;
-/** A long table: its filter, its pinned section and its 320 px scroller. */
-const LONG_TABLE_HEIGHT = 36 + 62 + 320;
 
-/**
- * How tall the generic panel draws `count` parameters, by its own rule
- * (`AutoParamPanel`): up to KNOB_LIMIT they are knobs, above it a table of a
- * row each, and above LONG_TABLE a table that scrolls.
- */
-export function paramsHeight(count: number): number {
-    if (count <= 0) return 0;
-    if (count <= KNOB_LIMIT) return KNOB_ROW * Math.ceil(count / 3);
-    if (count <= LONG_TABLE) return TABLE_ROW * count + 4;
-    return LONG_TABLE_HEIGHT;
-}
+/** How tall the generic panel draws `count` dials (`AutoParamPanel`). */
+export const paramsHeight = (count: number): number => KNOB_ROW * Math.ceil(count / 3);
 
 /** The height of the live outputs list under a face (`CoreOutputs`). */
 function outputsHeight(kind: Kind | undefined): number {
@@ -483,6 +471,9 @@ const TALL_AT_REST: Record<string, number> = { ...fromCards((card) => card.tallA
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { ...fromCards((card) => card.wideAtRest) };
 
+/** How tall a card is that has no sound yet: its sockets and the place for one. */
+const EMPTY_CARD_HEIGHT = 171;
+
 /** The card of a track of sound: its wave, and one socket. */
 export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
 
@@ -494,6 +485,7 @@ export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
  */
 export function restingSize(model: CoreModel, kindId: string, id?: string, shown?: { in: ReadonlySet<string>; out: ReadonlySet<string> }): { width: number; height: number } {
     const { width, height } = nodeSize(model, kindId, id);
+    if (height === EMPTY_CARD_HEIGHT) return { width, height };
     const kind = model.kinds.get(kindId);
     if (kind?.patch && kindId.startsWith('group.') && shown) {
         const wired = id ? (drivenByNode(model).get(id) ?? {}) : {};
@@ -518,7 +510,7 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
 
 /**
  * A card at rest with no face of its own, as drawn: a row of sockets, the
- * picture it may have, its dials in one row or, when they are many, in a table, under each other what chooses and
+ * picture it may have, its dials in one row or, when they are many, three to a row, under each other what chooses and
  * the numbers with no ends, and what it reads.
  */
 function plainAtRest(kind: Kind, dials: number): { width: number; height: number } {
@@ -527,9 +519,6 @@ function plainAtRest(kind: Kind, dials: number): { width: number; height: number
     return { width: picture?.width ?? (dials > KNOBS_IN_A_ROW ? 258 : 200), height: 93 + (picture ? PICTURE_HEIGHT - 4 : 0) + (dials > KNOBS_IN_A_ROW ? paramsHeight(dials) : dials ? 83 : 0) + 38 * others + outputsHeight(kind) };
 }
 
-/** What a keyboard brings along beside its notes. */
-const PLAYED_ALONG = new Set(['bend', 'pedal', 'sustain', 'wheel']);
-
 /** The numbers a group's card has a dial for, as far as they can be told without reading what is inside (`groupDials`). */
 const dialsOutside = (kind: Kind, wired: Readonly<Record<string, string>>): string[] =>
     kind.in.filter((port) => isNumberInput(port) && !(port.name in wired && (port.inside ?? [port.name]).every((lead) => PLAYED_ALONG.has(lead.split('.').at(-1)!)))).map(({ name }) => name);
@@ -537,11 +526,11 @@ const dialsOutside = (kind: Kind, wired: Readonly<Record<string, string>>): stri
 /**
  * A group's card (`ContainerNode.css`), as drawn: its window, a row for each
  * socket past the first and one for every two dials, taller where a cable
- * turns one (`turned`). Too many for dials are a table.
+ * turns one (`turned`).
  */
 const groupCard = (dials: number, sockets: number, turned: boolean) => ({
     width: 220,
-    height: 215 + SOCKET_ROW * Math.max(0, sockets - 1) + (dials <= KNOB_LIMIT ? (88 + (turned ? DIAL_SOCKET : 0)) * Math.ceil(dials / 2) : paramsHeight(dials)),
+    height: 215 + SOCKET_ROW * Math.max(0, sockets - 1) + (88 + (turned ? DIAL_SOCKET : 0)) * Math.ceil(dials / 2),
 });
 
 /** How wide the generic face is with four dials in one row. */
@@ -569,10 +558,13 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
     if (kindId === TRACK_KIND && id && isSoundTrack(model.patch, id)) return { ...SOUND_TRACK_CARD };
-    const wired = id ? Object.keys((driven ?? drivenByNode(model)).get(id) ?? {}) : [];
+    const live = liveFaceOf(kind, kindId);
+    const wiredInto = () => (id ? Object.keys((driven ?? drivenByNode(model)).get(id) ?? {}) : []);
+    const node = id ? model.patch.nodes.get(id) : undefined;
+    if (node && emptyCard(kindId, (port) => Boolean(node.sets.get(port)), wiredInto)) return { width: live?.width ?? 200, height: EMPTY_CARD_HEIGHT };
+    const wired = wiredInto();
     if (generatorOf(kind)) return pictureCardSize(kind!, wired);
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
-    const live = liveFaceOf(kind, kindId);
     // The dial panel lays its dials in rows of three, about 78 px each; four stand in one row.
     const dials = kind?.plugin ? pluginFaceParams(kind, [], {}).size : kind ? kind.in.filter((port) => isDial(port) && !isSocketOnly(kindId, port.name)).length : 0;
     // A plugin's few stand in one row.

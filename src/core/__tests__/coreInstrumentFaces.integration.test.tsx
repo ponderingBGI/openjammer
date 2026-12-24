@@ -23,6 +23,7 @@ import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
+import { useCoreLibraryPanel } from '../coreLibraryPanel';
 import { attachCoreLive, useCoreLive } from '../coreLiveStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { writeWav } from '../coreSamples';
@@ -134,9 +135,12 @@ describe.skipIf(SKIP)('the instrument cards on a served patch', () => {
         await wait(400);
         expect(level()).toBeLessThan(0.001);
         render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
-        const field = document.querySelector('[data-core-blob-input="smp.zone1"]') as HTMLInputElement;
+        fireEvent.click(screen.getByRole('button', { name: 'Choose a sound for this pad' }));
         const file = new File([sineWav() as BlobPart], 'sine.wav', { type: 'audio/wav' });
-        fireEvent.change(field, { target: { files: [file] } });
+        const library = useCoreLibraryPanel.getState;
+        // Nothing was heard that the pad could keep, so it asks the library.
+        await until('the library waits', () => library().waits);
+        act(() => library().waits!.take({ name: 'a.wav', file: async () => file }));
         const constant = await until('zone1 in the patch', () => setIn('smp', 'zone1'));
         expect(constant).toMatch(/^blob:[0-9a-f]{64}:sine\.wav$/);
         const hash = constant.split(':')[1]!;

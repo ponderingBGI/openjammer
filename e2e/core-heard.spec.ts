@@ -78,7 +78,7 @@ test('the last phrase goes onto an empty pad with one press, and the pad plays i
     await page.keyboard.press('Control+z');
 });
 
-test('an empty pad with nothing to take opens the library, and a sound chosen there goes on it', async ({ page }) => {
+test('an empty pad with nothing to take opens the library, and a sound added there goes on it', async ({ page }) => {
     await page.goto('/');
     await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
     expect(await edit(page, 'node pads audio.sampler', 'unwire out.audio', 'wire pads.audio -> out.audio', 'layout node pads place x=420 y=420')).toBe('ok');
@@ -97,7 +97,6 @@ test('an empty pad with nothing to take opens the library, and a sound chosen th
     expect((await sets(page, 'pads')).zone1).toBeUndefined();
 
     await page.locator('[data-core-library-files]').setInputFiles({ name: 'Clap.wav', mimeType: 'audio/wav', buffer: tone(300, 0.3) });
-    await shelf.getByRole('option', { name: /Clap/ }).dblclick();
     await expect.poll(async () => (await sets(page, 'pads')).zone1).toMatch(/^blob:[0-9a-f]{64}:Clap\.wav$/);
     await expect(shelf).toHaveCount(0);
     await card(page, 'pads').locator('[data-pad="1"]').click();

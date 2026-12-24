@@ -99,6 +99,7 @@ export const HINTS = {
 
     // ── Canvas ──────────────────────────────────────────────────────────────
     goInside: { hint: 'Go inside', keys: 'E', explain: 'Press the window or pinch into it. Pinch out, or press Q, to come back.' },
+    allDials: { hint: 'All its dials', keys: 'E' },
     addNode: { hint: 'Add a node', keys: 'Right click', explain: 'Right click anywhere on the canvas adds one there.' },
     cardName: { hint: 'Rename', explain: 'Double-click it.' },
     cardAsk: { hint: 'Ask about it', explain: 'Type or say what it should do.' },
@@ -252,7 +253,6 @@ export const HINTS = {
     decksBack: { hint: 'Call it off' },
     decksBars: { hint: 'How long a change takes' },
     decksLevel: { hint: 'What stays under the one in front', explain: 'Without its lows, which the one in front has.' },
-    emptySampler: { hint: 'Drop a sample', explain: 'Drop a file, a clip or a library sample here.' },
 
     // ── The Picture card (generator kinds) ──────────────────────────────────
     pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },

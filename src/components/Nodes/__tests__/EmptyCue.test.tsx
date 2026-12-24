@@ -15,12 +15,12 @@ describe('words moved into hints stay reachable', () => {
     beforeEach(() => resetHints());
 
     it('an empty card says two words on sight, the sentence on hover and to a screen reader', () => {
-        render(<EmptyCue glyph="⤓" words={HINTS.emptySampler}>Drop audio</EmptyCue>);
+        render(<EmptyCue glyph="⤓" words={HINTS.songSupply}>Drop audio</EmptyCue>);
         const cue = screen.getByText('Drop audio', { exact: false });
-        expect(cue.textContent).toContain(HINTS.emptySampler.explain);
-        expect(cue.querySelector('.sr-only')?.textContent?.trim()).toBe(HINTS.emptySampler.explain);
+        expect(cue.textContent).toContain(HINTS.songSupply.explain);
+        expect(cue.querySelector('.sr-only')?.textContent?.trim()).toBe(HINTS.songSupply.explain);
         fireEvent.pointerEnter(cue, { pointerType: 'mouse' });
-        expect(getHintState().target?.explain).toBe(HINTS.emptySampler.explain);
+        expect(getHintState().target?.explain).toBe(HINTS.songSupply.explain);
     });
 
     it('a settings row keeps its label on sight and its explanation one hover away', () => {
@@ -76,16 +76,16 @@ describe('words moved into hints stay reachable', () => {
         expect(getHintState().target?.hint).toBe(HINTS.setOutput.hint);
     });
 
-    it('the sampler cue speaks when the keyboard reaches the load button beside it', () => {
+    it('a cue speaks when the keyboard reaches the button beside it', () => {
         render(
-            <div className="sampler-empty">
-                <button type="button">Load audio…</button>
-                <EmptyCue glyph="⤓" words={HINTS.emptySampler} withControl>or drop</EmptyCue>
+            <div>
+                <button type="button">Supply…</button>
+                <EmptyCue glyph="⤓" words={HINTS.songSupply} withControl>or drop</EmptyCue>
             </div>,
         );
-        const load = screen.getByRole('button', { name: 'Load audio…' });
+        const load = screen.getByRole('button', { name: 'Supply…' });
         tabTo(load);
         expect(getHintState().target?.element).toBe(load);
-        expect(getHintState().target?.explain).toBe(HINTS.emptySampler.explain);
+        expect(getHintState().target?.explain).toBe(HINTS.songSupply.explain);
     });
 });

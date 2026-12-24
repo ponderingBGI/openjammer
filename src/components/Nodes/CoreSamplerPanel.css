@@ -1,6 +1,6 @@
 /* The Sampler card on the core (CoreSamplerPanel.tsx). The slot, the root row
    and the empty well are the old card's (SamplerNode.css); this sheet adds
-   its zones, its key map and its row of dials. */
+   its zones and its key map. */
 
 .core-sampler.sampler-body {
     gap: var(--space-sm);
@@ -29,14 +29,6 @@
 }
 
 /* ---- Zones past the first ---------------------------------------------- */
-.core-sampler__zones {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-xs);
-    padding-top: var(--space-sm);
-    border-top: 1px solid var(--border-subtle);
-}
-
 .core-sampler__zone-list {
     gap: 2px;
 }
@@ -59,7 +51,8 @@
     min-width: 0;
 }
 
-.core-sampler__zone.is-drop-target {
+.core-sampler__zone.is-drop-target,
+.core-sampler__add.is-drop-target {
     outline: 1.5px dashed var(--accent-primary);
     outline-offset: -1.5px;
 }
@@ -196,13 +189,3 @@
     color: var(--text-muted);
 }
 
-/* ---- The dials --------------------------------------------------------- */
-.core-sampler__dials {
-    display: grid;
-    /* Five dials in two rows: a dial's label and value need about 76 px. */
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--space-sm) var(--space-xs);
-    justify-items: center;
-    padding-top: var(--space-sm);
-    border-top: 1px solid var(--border-subtle);
-}

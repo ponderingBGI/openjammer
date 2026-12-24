@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from './helpers/coreTest';
 import { keyboardOn } from './helpers/keyboardOn';
+import { loadSound } from './helpers/loadSound';
 import { heard, hearThePage, patch, row, tone } from './helpers/shelf';
 
 /**
@@ -78,17 +79,32 @@ test('a sampler opens the shelf, and the sound chosen there goes into it', async
     await expect(library).toHaveCount(0);
     await page.evaluate(() => (window as unknown as { __ojCore: { session: { edit: (lines: string[]) => Promise<unknown> } } }).__ojCore.session.edit(['node smp audio.sampler', 'layout node smp place x=700 y=40 text="Hits"']));
     const card = page.locator('[data-canvas-node-root="smp"]');
-    await card.locator('.oj-node__header').click();
-    await card.getByRole('button', { name: 'Library…' }).click();
+    // All of an empty one is the place for a sound: no dial, no list.
+    await expect(card.getByRole('slider')).toHaveCount(0);
+    await card.getByRole('button', { name: 'Choose a sound for this pad' }).click();
     await expect(library).toBeVisible();
-    await expect(card.locator('.sampler-slot')).toHaveClass(/is-drop-target/);
+    await expect(card.locator('[data-empty-pad]')).toHaveClass(/is-drop-target/);
     // A press hears it; the arrow on its row puts it where one waits.
     await row(page, 'Lead one').click();
     await row(page, 'Lead one').getByRole('button', { name: 'Into Hits' }).click();
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('smp')?.sets.get('zone1'))).toMatch(/:Lead-one\.wav$/);
     // It was opened for the card, and goes once the card has its sound.
     await expect(library).toHaveCount(0);
-    await expect(card.locator('.sampler-slot')).not.toHaveClass(/is-drop-target/);
+    await expect(card.locator('[data-pad]')).toHaveAttribute('aria-label', 'Lead-one');
+    await expect(card.locator('[data-empty-pad]')).not.toHaveClass(/is-drop-target/);
+});
+
+test('a file added while a card waits for a sound goes into that card', async ({ page }) => {
+    await page.keyboard.press('Escape');
+    const edit = (lines: string[]) => page.evaluate((lines) => (window as unknown as { __ojCore: { session: { edit: (lines: string[]) => Promise<unknown> } } }).__ojCore.session.edit(lines), lines);
+    await edit(['node one audio.sample', 'layout node one place x=700 y=40']);
+    await loadSound(page, 'one', { name: 'Rain.wav', mimeType: 'audio/wav', buffer: tone(330, 0.5) });
+    const card = page.locator('[data-canvas-node-root="one"]');
+    await expect(card.locator('[data-sample-state="loaded"]')).toBeVisible();
+    await expect(card.locator('[data-empty-pad]')).toHaveCount(0);
+    // The library was opened for the card, and no card came for the file.
+    await expect(page.getByRole('region', { name: 'Library' })).toHaveCount(0);
+    await expect.poll(async () => (await patch(page)).samples).toEqual(['one Rain.wav']);
 });
 
 test('a name and its tags are typed in one field, and Delete is undone', async ({ page }) => {

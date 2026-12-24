@@ -36,16 +36,17 @@ import { portWords, refWords } from '../../core/portWords';
 import { Choice } from '../params/Choice';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
-import { recordedOf } from '../../core/recorded';
 import { triggerInputs } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
 import { padsOf, zonesOf } from '../../core/coreSampler';
-import { folded } from '../../core/liveFaces';
+import { isEmptyCard } from '../../core/emptyCard';
+import { dialGroups, folded } from '../../core/liveFaces';
 import { faceInputs, onGenericFace } from '../../core/faceInputs';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
-import { HANDS, isPluginHand, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
+import { PLAYED_ALONG, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
+import { goInside } from '../Canvas/goInside';
 import { CorePluginFace } from './CorePluginFace';
 import { SocketContext, useSocket } from './sockets';
 import { confirmAt, useBehindDownstream } from '../../core/coreConfirm';
@@ -251,6 +252,9 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
     return ports.every((port) => folded(kind.id, port.name) && !(port.name in driven)) ? <NodeFold>{row}</NodeFold> : row;
 }
 
+/** The dials that change a sampler's pads: with its pedal down and its level held, the others do nothing one hears. */
+const FOR_PADS: ReadonlySet<string> = new Set(['level', 'attack']);
+
 /** The generic face for a node of a core kind. */
 export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: PluginManifest; kind: Kind }) {
     const data = node.data as Record<string, unknown>;
@@ -262,16 +266,18 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const sets = session?.patch.nodes.get(node.id)?.sets;
     const faceKey = kind.plugin ? [...pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned, dropped)].join(',') : '';
     // What a cable of its own goes to does not wait in the fold.
-    const { tucked } = useNodeRest();
-    const waits = useCallback((port: string) => folded(kind.id, port) && !(tucked && !tucked(port)), [kind.id, tucked]);
-    // What the generic face turns on a sampler does nothing one hears for its pads.
+    // Inside a card whose dials stand in groups, each is in its own.
+    const { tucked, room } = useNodeRest();
+    const { groups, front } = dialGroups(kind.id);
+    const grouped = Boolean(groups);
+    const waits = useCallback((port: string) => folded(kind.id, port) && ((grouped && room) || !(tucked && !tucked(port))), [kind.id, tucked, grouped, room]);
     const pads = kind.id === 'audio.sampler' && padsOf(zonesOf(data), data.pedal).length > 0;
     const fed = Object.keys(driven).join(',');
     // What is stepped by a cable keeps no time of its own.
     const stepped = kind.id === 'note.steps' && 'step' in driven && !('beats' in driven);
     const { shown, rest } = useMemo(() => {
         const face = kind.plugin ? new Set(faceKey.split(',')) : null;
-        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face) && (!pads || fed.split(',').includes(port.name)) && !(stepped && port.name === 'beats')).map((port) => [port.name, waits(port.name)]));
+        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face) && (!pads || FOR_PADS.has(port.name) || (!PLAYED_ALONG.has(port.name) && fed.split(',').includes(port.name))) && !(stepped && port.name === 'beats')).map((port) => [port.name, waits(port.name)]));
         const only = (inFold: boolean): PluginManifest => ({ ...manifest, params: manifest.params.map((param) => (numbers.get(param.name) === inFold ? param : { ...param, hidden: true })) });
         return { shown: only(false), rest: only(true) };
     }, [manifest, kind, faceKey, waits, pads, stepped, fed]);
@@ -299,10 +305,14 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         event.preventDefault();
         event.stopPropagation();
     };
+    if (isEmptyCard(kind.id, data)) return null;
     return <div className="core-face" onKeyDown={confirmDial}>
         <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
-        {rest.params.some((param) => !param.hidden) && <NodeFold><AutoParamPanel node={node} manifest={rest} /></NodeFold>}
+        {rest.params.some((param) => !param.hidden) && <NodeFold>
+            <AutoParamPanel node={node} manifest={rest} />
+            {!room && front && rest.params.some((param) => !param.hidden && !front.has(param.name)) && <Hint {...HINTS.allDials}><button type="button" className="core-face__more-dials" aria-label={`${node.id}: all dials`} onClick={() => goInside(node)}><i /><i /><i /></button></Hint>}
+        </NodeFold>}
         {rowsOf(false)}
         {foldedRows && <NodeFold>{foldedRows}</NodeFold>}
         {blobs.length > 0 && <div className="core-face__rows" aria-label="Stored bytes">
@@ -322,9 +332,9 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
 export function CoreDrivenList({ node, kind, skip }: { node: GraphNode; kind: Kind; skip?: ReadonlySet<string> }) {
     const driven = ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const session = useCoreRuntime((state) => state.binding?.session);
-    const byHand = (port: KindPort) => (recordedOf(kind.id) ? HANDS.has(port.name) : isPluginHand(kind, port));
+    const played = kind.in.some(({ name, flow }) => name === 'notes' && flow === 'event');
     // What the card shows itself (a Picture card's references, as its slots) is not listed again.
-    const rows = kind.in.filter((port) => port.flow === 'value' && port.name in driven && !skip?.has(port.name) && !byHand(port));
+    const rows = kind.in.filter((port) => port.flow === 'value' && port.name in driven && !skip?.has(port.name) && !(played && PLAYED_ALONG.has(port.name)));
     if (!rows.length) return null;
     // The output a wire comes from, read from the session: not a store
     // subscription, or every face would render again on any edit anywhere.
