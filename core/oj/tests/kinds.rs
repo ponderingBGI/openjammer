@@ -907,6 +907,25 @@ fn a_sway_moves_an_input_around_what_it_is_set_to() {
 }
 
 #[test]
+fn the_modulation_wheel_adds_a_vibrato_to_the_bend() {
+    let scratch = Scratch::new("vibrato");
+    // A quarter and three quarters of a wave of 5 Hz in: its top and its bottom.
+    let read = |sets: &str, seconds: &str| {
+        let patch = format!(
+            "node hands ctl.vibrato rate=5 {sets}\nnode look ctl.probe\nwire hands.bend -> look.a\n"
+        );
+        scratch.probe_after(&patch, seconds)[0]
+    };
+    let near = |value: f32, to: f32| assert!((value - to).abs() < 0.02, "{value} for {to}");
+    assert_eq!(read("bend=0.3 wheel=0", "0.05"), 0.3);
+    near(read("wheel=1", "0.05"), 0.25);
+    near(read("wheel=1", "0.15"), -0.25);
+    near(read("wheel=0.5 bend=0.3", "0.05"), 0.425);
+    // A bend all the way up stays there.
+    assert_eq!(read("wheel=1 bend=1", "0.05"), 1.0);
+}
+
+#[test]
 fn a_sway_moves_an_input_around_what_another_node_sets_it_to() {
     let scratch = Scratch::new("sway-held");
     let read = |hold: f32, by: f32| {

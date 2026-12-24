@@ -1,5 +1,7 @@
 # Tuba, trombone and trumpet, from low to high, in a room.
 node player audio.multisample sound=blob:d16b6d34dc6b8c591f20383b48400cb94a84f2c911602da09a9eb60af7c7dccc:brass
 node space  audio.reverb size=0.7 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio

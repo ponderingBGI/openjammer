@@ -174,7 +174,7 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
     if (card && fitting.some(({ action }) => action.title === card.action.title)) return fitting;
     if (!card) {
         const adding = (name: string) => queryActions(ctx, { surface: 'palette' }).find((action) => action.kind && !action.away && !action.disabledReason && whole(name, action));
-        const pair = fitting.length ? undefined : dialSaid(said) ?? pairSaid(plain(said), adding) ?? keysSaid(plain(said), adding);
+        const pair = fitting.length ? undefined : dialSaid(said) ?? pairSaid(plain(said), adding, (name) => commandsFor(name, ctx).find(({ action }) => action.plays && !action.away)?.action) ?? keysSaid(plain(said), adding);
         return pair ? [{ action: pair, named: true }] : fitting;
     }
     // The whole name of a card is meant before how another command begins, and a command's own name before that.

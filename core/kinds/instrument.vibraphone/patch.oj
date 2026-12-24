@@ -1,5 +1,7 @@
 # A vibraphone, struck with soft mallets, in a room.
 node player audio.multisample sound=blob:e566975c19f7a4e6966886ebd8140a3b287926a606ca2026d84e8b37e4fe5ff1:vibraphone
 node space  audio.reverb size=0.5 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio

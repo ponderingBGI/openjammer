@@ -1,5 +1,7 @@
 # The strings of an orchestra, bowed, in a room.
 node player audio.multisample sound=blob:991381f12d37e6cdca5d8f28fa9f1fc8f34cf283fc94404513abd15147014e62:strings
 node space  audio.reverb size=0.75 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio

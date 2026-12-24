@@ -189,9 +189,9 @@ function effectAndCard(said: string): [effect: string, card: string][] {
 /**
  * What the words do with a card and another thing: "put reverb on the drums",
  * "replace synth with piano", "connect synth to looper". Only whole names are
- * meant. `adding` finds what a name adds.
+ * meant. `adding` finds what a name adds, `best` the first of what fits it: which guitar comes is no matter, that one comes is.
  */
-export function pairSaid(words: string, adding: (name: string) => Action | undefined): Action | undefined {
+export function pairSaid(words: string, adding: (name: string) => Action | undefined, best = adding): Action | undefined {
     const said = words.trim().toLowerCase().replace(/\s+/g, ' ');
     const command = (id: string, title: string, run: Action['run']): Action => ({ id: `card.${id}`, title, group: 'Canvas', aka: [said], targets: ['global'], surfaces: ['palette'], run });
     const kinds = useCoreRuntime.getState().binding?.session.kinds;
@@ -213,7 +213,7 @@ export function pairSaid(words: string, adding: (name: string) => Action | undef
 
     const [, old, fresh] = REPLACE.exec(said) ?? [];
     const card = old && cardCalled(old);
-    const instead = card && fresh ? adding(fresh) : undefined;
+    const instead = card && fresh ? adding(fresh) ?? best(fresh) : undefined;
     if (card && instead?.kind && instead.plays && instead.kind !== kindOf(card) && kinds?.get(kindOf(card))?.in.some(({ name }) => name === 'notes')) {
         const { kind } = instead;
         return command('replace', `Replace ${nodeName(card)} with ${plain(instead)}`, () => void playInstrument(card.id, recordedOf(kind) ?? { kind, name: plain(instead), sets: {} }));

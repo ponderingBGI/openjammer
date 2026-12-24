@@ -1619,6 +1619,53 @@ fn notes_reach_an_instrument_that_takes_only_midi_on_their_frames() {
     assert!(got[36_000..].iter().all(|x| *x == 0.0));
 }
 
+/// Without them a player who holds a chord on the pedal hears it stop, and the
+/// strips beside the keys do nothing.
+#[test]
+fn the_pedal_and_the_wheels_reach_an_instrument() {
+    let s = Scratch::new("hands");
+    s.scan();
+    let velocity = ((0.8f32 * 65535.0 + 0.5) as u32) as f64 / 65535.0;
+    for plugin in [TONE, "clap.org.openjammer.test.miditone"] {
+        let kind = s.0.join("index").join(plugin).join("kind.oj");
+        let kind = std::fs::read_to_string(kind).unwrap();
+        for port in [
+            "in  pedal value default=0 min=0 max=1\n",
+            "in  bend value default=0 min=-1 max=1\n",
+            "in  wheel value default=0 min=0 max=1\n",
+        ] {
+            assert!(kind.contains(port), "{kind}");
+        }
+        let heard = |sets: &str| {
+            let text = melody(sets).replace(TONE, plugin);
+            let patch = s.write("melody.oj", &text);
+            let (ok, said, got, _) = s.render(&patch, "0.5");
+            assert!(ok, "{said}");
+            got
+        };
+        let loudest = |sound: &[f32]| sound.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+        let turns = |sound: &[f32]| {
+            let pairs = sound.windows(2);
+            pairs.filter(|p| p[0] < 0.0 && p[1] >= 0.0).count() as f64
+        };
+        let plain = heard("");
+        // The key comes up at frame 12000, and the pedal holds its note.
+        assert_eq!(loudest(&plain[12_000..]), 0.0);
+        let held = heard(" pedal=1");
+        assert_eq!(held[..12_000], plain[..12_000], "a pedal changes no note");
+        assert!(loudest(&held[12_000..]) > 0.39);
+        // Two half steps up and down from 440 Hz, counted in a quarter of a second.
+        for (bend, hz) in [(1.0, 493.88), (-1.0, 392.0), (0.0, 440.0)] {
+            let bent = turns(&heard(&format!(" bend={bend}"))[..12_000]) * 4.0;
+            assert!((bent - hz).abs() < 5.0, "bend {bend}: {bent} Hz");
+        }
+        // The wheel turns this one down: half way, and all the way.
+        let half = f64::from(loudest(&heard(" wheel=0.5")[..12_000]));
+        assert!((half - 0.5 * velocity * (1.0 - 64.0 / 127.0)).abs() < 0.01);
+        assert_eq!(loudest(&heard(" wheel=1")), 0.0);
+    }
+}
+
 /// The MIDI tone says its level is 0 by default and starts at 0.5. Surge XT
 /// and Dexed do that for every value they have, and were silent for it.
 #[test]
