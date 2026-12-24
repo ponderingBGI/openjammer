@@ -3686,6 +3686,7 @@ impl Sandbox {
                     slot: *slot,
                     min: 0.0,
                     max: 0.0,
+                    offset: None,
                     channels: 1,
                 };
                 io.blob(&input).is_empty()

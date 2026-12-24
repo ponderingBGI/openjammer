@@ -119,10 +119,18 @@ impl Io<'_> {
         true
     }
 
-    /// Current number of a value input, clamped to the kind's range.
+    /// Current number of a value input, with what moves it around that, clamped
+    /// to the kind's range.
     pub fn value(&self, input: &Input) -> f32 {
         match input.slot {
-            Slot::Value(v) => self.values[v as usize].clamp(input.min, input.max),
+            Slot::Value(v) => {
+                let own = self.values[v as usize];
+                let value = match &input.offset {
+                    Some(offset) => offset.moves(own, self.held(offset.slot)),
+                    None => own,
+                };
+                value.clamp(input.min, input.max)
+            }
             _ => 0.0,
         }
     }

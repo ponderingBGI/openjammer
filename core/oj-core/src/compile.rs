@@ -2,6 +2,7 @@
 //! flat schedule the executor can run without thinking.
 
 use crate::kind::{Fail, Flow, Kinds, PortSpec};
+use crate::offset::Offset;
 use crate::order::gathered;
 use crate::patch::{Node, Patch, PortRef};
 use crate::text::{Const, Error};
@@ -48,6 +49,9 @@ pub struct Input {
     pub min: f32,
     /// Upper bound from the kind's manifest.
     pub max: f32,
+    /// What moves it around the value in its slot, which is then its own
+    /// though it is wired.
+    pub offset: Option<Offset>,
     /// For a stream: how many channels it has, in as many buffers one after
     /// another from the slot's. 1 for everything else.
     pub channels: u8,
@@ -544,7 +548,9 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
             .iter()
             .enumerate()
             .map(|(k, port)| {
-                let slot = match (sources[i][k], port.flow) {
+                let moves = |(from, out): &(usize, usize)| specs[*from].outs[*out].offset;
+                let offset = sources[i][k].filter(moves);
+                let slot = match (sources[i][k].xor(offset), port.flow) {
                     (Some((from, out)), _) => out_slots[from][out],
                     (None, Flow::Stream) => Slot::Stream(SILENCE),
                     (None, Flow::Event) => Slot::Event(NO_EVENTS),
@@ -576,6 +582,8 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
                     slot,
                     min: port.min,
                     max: port.max,
+                    offset: offset
+                        .map(|(from, out)| Offset::new(out_slots[from][out], port.min, port.max)),
                     channels: match port.flow {
                         Flow::Stream => channels(&formats.ins[i][k]),
                         _ => 1,

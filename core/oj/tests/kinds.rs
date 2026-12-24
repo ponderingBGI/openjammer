@@ -757,6 +757,27 @@ fn a_morph_glides_as_long_as_it_is_told() {
 }
 
 #[test]
+fn a_sway_moves_an_input_around_what_it_is_set_to() {
+    let scratch = Scratch::new("sway");
+    let read = |by: f32, sets: &str| {
+        let [at, ..] = scratch.probe(&format!(
+            "node by test.step at=0 low={by} high={by}\nnode sway ctl.sway {sets}\nnode m ctl.morph at=0.25 glide=0 b1=1\n\
+             node look ctl.probe\nwire by.value -> sway.by\nwire sway.move -> m.at\nwire m.v1 -> look.a\n"
+        ));
+        at
+    };
+    // Nothing moves: it is where it was set, though a cable goes in.
+    assert_eq!(read(0.0, "depth=0.5"), 0.25);
+    assert_eq!(read(0.5, "rest=0.5 depth=0.5"), 0.25);
+    // It pushes up from there, to either side of it, and the other way round.
+    assert_eq!(read(1.0, "depth=0.5"), 0.75);
+    assert_eq!(read(0.0, "rest=0.5 depth=0.5"), 0.0);
+    assert_eq!(read(0.5, "depth=-0.25"), 0.125);
+    // The input's own ends hold.
+    assert_eq!(read(1.0, "depth=1"), 1.0);
+}
+
+#[test]
 fn a_level_moves_from_low_to_high_with_how_loud_a_sound_is() {
     let scratch = Scratch::new("level");
     let patch = "node none test.dc v=0\nnode soft test.dc v=0.25\nnode loud test.dc v=1\nnode wild test.wild\n\

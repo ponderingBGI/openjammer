@@ -16,7 +16,7 @@
 
 use super::{Stage, Target};
 use oj_core::abi::picture_size;
-use oj_core::{Blob, Kinds, Program, Slot, Step, AUDIO};
+use oj_core::{Blob, Input, Kinds, Program, Slot, Step, AUDIO};
 use std::collections::BTreeMap;
 
 /// Which clocks of the patch an engine runs.
@@ -73,6 +73,13 @@ fn cells(slot: Slot) -> usize {
     }
 }
 
+/// The slots an input reads: its own, and that of what moves it.
+fn slots_of(input: &Input) -> impl Iterator<Item = Slot> {
+    [Some(input.slot), input.offset.map(|offset| offset.slot)]
+        .into_iter()
+        .flatten()
+}
+
 /// What is known of each slot of a program: a few bits for each number (or
 /// colour, at its first) and each blob.
 #[derive(Default)]
@@ -126,8 +133,8 @@ impl Split {
         let mut slots = Slots::default();
         for (step, there) in &steps {
             let read = if *there { READ_THERE } else { READ_HERE };
-            for input in &step.ins {
-                slots.note(input.slot, read);
+            for slot in step.ins.iter().flat_map(slots_of) {
+                slots.note(slot, read);
             }
             for &slot in step.outs.iter().filter(|_| *there) {
                 slots.note(slot, MADE_THERE);
@@ -135,9 +142,9 @@ impl Split {
         }
         // Once said it counts as made there, so each is said once.
         for (step, _) in steps.iter().filter(|(_, there)| *there) {
-            for input in &step.ins {
-                if cells(input.slot) > 0 && slots.note(input.slot, MADE_THERE) & MADE_THERE == 0 {
-                    split.feeds.push(input.slot);
+            for slot in step.ins.iter().flat_map(slots_of) {
+                if cells(slot) > 0 && slots.note(slot, MADE_THERE) & MADE_THERE == 0 {
+                    split.feeds.push(slot);
                 }
             }
             for (out, &slot) in step.outs.iter().enumerate() {

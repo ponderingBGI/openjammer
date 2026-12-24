@@ -1,0 +1,5 @@
+kind ctl.sway
+in  by    value default=0
+in  rest  value default=0 min=0 max=1
+in  depth value default=0.3 min=-1 max=1
+out move  value as=offset
