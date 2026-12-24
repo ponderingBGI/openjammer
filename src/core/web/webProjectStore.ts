@@ -59,9 +59,11 @@ export interface WebProjectState {
     examples: string[];
     /** Whether the page's own sound runs: a page that plays is not reloaded by an update. */
     sounding: boolean;
+    /** Take the new version of the page, by a reload; null when there is none, or it is taken by itself. */
+    update: (() => void) | null;
 }
 
 /** An example's file name as a person reads it: `loop-station` is `Loop station`. */
 export const exampleTitle = (id: string): string => id.slice(0, 1).toUpperCase() + id.slice(1).replaceAll('-', ' ');
 
-export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false, examples: [], sounding: false }));
+export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false, examples: [], sounding: false, update: null }));

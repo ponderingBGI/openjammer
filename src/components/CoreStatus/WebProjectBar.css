@@ -15,6 +15,10 @@
     border-radius: var(--radius-pill, 999px);
 }
 
+.oj-web-project__old {
+    cursor: pointer;
+}
+
 .oj-web-project__name:focus-visible {
     outline: none;
     box-shadow: var(--focus-ring);
