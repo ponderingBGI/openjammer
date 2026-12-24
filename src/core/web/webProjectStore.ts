@@ -1,7 +1,7 @@
 /**
  * What the interface shows of the page's own project (`?core=web`): its name,
- * whether its edits reach the disk, its versions, the other projects, and
- * what the File menu and the version list can do with them. Set by the engine
+ * whether its edits reach the disk, the other projects, and
+ * what the File menu can do with them. Set by the engine
  * in the page (`webCore.ts`); empty otherwise. No imports beyond the store, so
  * the always-loaded shell reads it without pulling in the engine.
  */
@@ -14,27 +14,12 @@ import { create } from 'zustand';
  */
 export type WebSaveState = 'saved' | 'saving' | 'unsaved' | 'readonly';
 
-/** A version as the list shows it. */
-export interface WebVersionRow {
-    id: string;
-    time: number;
-    summary: string;
-    more: number;
-    name?: string;
-    /** For a step back: the time of the version it went back to. */
-    to?: number;
-}
-
 export interface WebProjectActions {
     /** A new project under a made-up name, which plays at once: keys, a synth and a speaker. Opened in this tab. */
     create(): Promise<void>;
     /** Open project `id` (a reload), once this one's edits are written; `commit`, asked right before the reload, may keep the page instead. */
     open(id: string, commit?: () => boolean): Promise<void>;
     rename(name: string): Promise<void>;
-    /** Name a version, or take its name away with an empty one. */
-    nameVersion(id: string, name: string): Promise<void>;
-    /** Go back to a version; the step back is a version too. */
-    back(id: string): Promise<void>;
     /** Bring the song this browser kept before into a new project, and open it. */
     importOld(): Promise<void>;
     /** A new project that starts from one of the page's examples, opened in this tab. */
@@ -49,9 +34,7 @@ export interface WebProjectState {
     why?: string;
     /** The other projects, the last opened first. */
     recent: Array<{ id: string; name: string }>;
-    /** The versions kept, newest first. */
-    versions: WebVersionRow[];
-    /** What the File menu and the version list do; null when there is no storage to do it in. */
+    /** What the File menu does; null when there is no storage to do it in. */
     actions: WebProjectActions | null;
     /** This browser kept a song before the core, not brought in yet. */
     oldSong: boolean;
@@ -66,4 +49,4 @@ export interface WebProjectState {
 /** An example's file name as a person reads it: `loop-station` is `Loop station`. */
 export const exampleTitle = (id: string): string => id.slice(0, 1).toUpperCase() + id.slice(1).replaceAll('-', ' ');
 
-export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false, examples: [], sounding: false, update: null }));
+export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], actions: null, oldSong: false, examples: [], sounding: false, update: null }));

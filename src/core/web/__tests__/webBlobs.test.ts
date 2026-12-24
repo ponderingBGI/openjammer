@@ -189,7 +189,7 @@ describe('BlobDesk', () => {
         expect(await d.bytes(hash)).toBeNull();
     });
 
-    it('lets go of what no kept version names, but never the library’s or a sound added since it opened', async () => {
+    it('lets go of what nothing names, but never the library’s or a sound added since it opened', async () => {
         const world = memory();
         const meta = await world.storage.create('A');
         const kept = await blob(10, 1);
@@ -201,7 +201,7 @@ describe('BlobDesk', () => {
         await d.open();
         const added = await blob(10, 4);
         await d.put(added.hash, added.bytes);
-        expect(await d.collect([patchNaming(kept.hash), 'node out audio.out\n'])).toEqual([old.hash]);
+        expect(await d.collect([kept.hash])).toEqual([old.hash]);
         expect([...world.blobsOf(meta.id).keys()].sort()).toEqual([kept.hash, library.hash, added.hash].sort());
     });
 

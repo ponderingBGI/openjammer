@@ -16,8 +16,7 @@
  *   { type: 'addons', chosen }    another tab changed which add-ons are on
  *   { type: 'connect', port }    a client's port; its lines go through a door
  *   { type: 'sound', running, latencyMs }
- *   { type: 'snapshot', ask, render? }    the patch, layout, song and own kinds now, for a version, or for a render (kept by no version)
- *   { type: 'restore', ask, patch, layout, song, own }    go back to a version, as an edit
+ *   { type: 'snapshot', ask }    the patch, layout, song and own kinds now
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
  *   { type: 'kept', node, hash, seconds, past?, held? }    the project keeps the sound `node` made, or the one of its sounds that was asked for
@@ -35,9 +34,7 @@
  *   { type: 'keep', stamped }    an edit's stamped lines, ops of the song, or changes of the project's own kinds, to append to the project's log
  *   { type: 'made', piece }    a piece of sound a node made, to put together and keep (`webMade.ts`)
  *   { type: 'sent', at, said }    what `midi.out` nodes said in the block that begins at `at` of the page's sound (`webMachines.ts`)
- *   { type: 'snapshot', ask, patch, layout, song, own }    the answer to `snapshot`; with
- *                                no `ask`, the project just before a destructive edit
- *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
+ *   { type: 'snapshot', ask, patch, layout, song, own }    the answer to `snapshot`
  *   { type: 'snapshot', ask, why }    `snapshot` asked of an engine that is not up or stopped
  *   { type: 'aside', ask, line, context }    a request about blobs, for the main thread to answer
  *   { type: 'lacking', hashes }    the patch names blobs the engine lacks; `booted` says them too
@@ -88,8 +85,7 @@ type Message =
     | { type: 'connect'; port: MessagePort }
     | { type: 'addons'; chosen: string }
     | { type: 'sound'; running: boolean; latencyMs: number }
-    | { type: 'snapshot'; ask: number; render?: boolean }
-    | { type: 'restore'; ask: number; patch: string; layout: string; song?: string; own?: string }
+    | { type: 'snapshot'; ask: number }
     | { type: 'give'; hash: string; bytes: Uint8Array }
     | { type: 'pictures'; port?: MessagePort; why?: string }
     | { type: 'videos'; names: string[] }
@@ -100,9 +96,6 @@ type Message =
     | { type: 'song'; hash: string; news: SongNews }
     | { type: 'waved'; line: string }
     | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string; absent?: true; lost?: true };
-
-/** A destructive edit keeps the project from before it at most this often, so one delete of many nodes is one version. */
-const BEFORE_EVERY_MS = 5_000;
 
 /** What a stopped engine gives: made once, since `process` makes nothing. */
 const NOTHING = new Float32Array(0);
@@ -166,8 +159,8 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             if (changed) this.hub?.soundChanged();
         } else if (data.type === 'snapshot') {
             // Taken first, then checked: a snapshot of an engine that stopped while saying it is no snapshot.
-            // A pass that ended is put in the song first, so the version holds it.
-            if (this.why === null) this.hub?.settle(!data.render);
+            // A pass that ended is put in the song first, so the snapshot holds it.
+            if (this.why === null) this.hub?.settle();
             const taken = this.engine && this.why === null ? snapshotOf(this.engine) : null;
             if (taken && this.why === null) this.port.postMessage({ type: 'snapshot', ask: data.ask, ...taken });
             else this.port.postMessage({ type: 'snapshot', ask: data.ask, why: this.why ?? 'the engine is not up' });
@@ -191,9 +184,6 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         else if (data.type === 'answered') {
             this.asked.get(data.ask)?.(data.answer);
             this.asked.delete(data.ask);
-        } else if (data.type === 'restore') {
-            const why = this.why ?? (this.hub ? this.hub.restore(data.patch, data.layout, data.song ?? '', data.own ?? '') : 'the engine is not up');
-            this.port.postMessage({ type: 'restored', ask: data.ask, why });
         }
     }
 
@@ -219,7 +209,6 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             const engine = new GuardedEngine(raw, (why) => this.stopped(why));
             problems.push(...booted.problems);
             let running = booted.running;
-            let before = -Infinity;
             this.engine = engine;
             this.latencyMs = boot.latencyMs;
             this.chosen = boot.chosen;
@@ -260,14 +249,6 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                     lacking: (hashes) => this.port.postMessage({ type: 'lacking', hashes }),
                     sounds: (hashes) => this.port.postMessage({ type: 'sounds', hashes }),
                     songs: (hashes) => this.port.postMessage({ type: 'songs', hashes }),
-                    before: () => {
-                        const now = Date.now();
-                        if (now - before < BEFORE_EVERY_MS) return;
-                        before = now;
-                        // As for `snapshot`: one taken while the engine stopped is not posted.
-                        const taken = snapshotOf(engine);
-                        if (this.why === null) this.port.postMessage({ type: 'snapshot', ...taken });
-                    },
                 },
             );
             this.port.postMessage({ type: 'booted', problems, stamped: booted.stamped, ...lackingOf(engine) });

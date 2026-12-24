@@ -251,8 +251,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it.
   "Louder", "turn it down a bit" and "volume up" are the level of the chosen card, else of the speaker; "everything
   louder" is always the speaker. Each time is one step, and one step of undo.
-- And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "versions" or "go
-  back", "rename project", "save a copy".
+- And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "history",
+  "versions" or "go back", "rename project", "save a copy".
 - One slip of the finger still finds a name: "revreb", "distorsion".
   It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
@@ -386,8 +386,8 @@ version. `settingsOpen.ts` opens them, at a part when one is asked for by its na
 
 `src/components/Shell/Topbar.tsx`. No band; the canvas runs underneath and takes the pointer
 between the controls. **Left:** the name of the app, which opens into File / Edit / View when a
-hand comes near, and the way out of a node when inside one. **Right:** settings, undo and redo once
-there is something to take back, and anything that is wrong. The project, versions, sharing and "?"
+hand comes near, and the way out of a node when inside one. **Right:** settings, undo, redo and the clock of the
+[history](history.md) once there is something to take back, and anything that is wrong. The project, sharing and "?"
 (the Explain mode) come when a hand comes near (`.oj-topbar__near`), and stay for a finger.
 
 **Explain shows it on the thing itself.** While "?" is open, a hand plays what can be done with
