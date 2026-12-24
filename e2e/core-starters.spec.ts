@@ -72,6 +72,16 @@ test('Lofi stays in place: Tab brings a card into sight as a pan, and a movement
         return left();
     }, { intervals: [50], timeout: 15_000 }).toBeLessThan(width);
     await expect.poll(() => scrolled('.node-canvas')).toEqual([0, 0]);
+    // And back to a card on the other side: the browser alone goes one way only.
+    const keys = page.locator('[data-canvas-node-root="keys"] .oj-node');
+    await page.mouse.move(width / 2, 60);
+    for (let i = 0; i < 20; i++) await page.mouse.wheel(100, 0);
+    await expect.poll(async () => (await keys.boundingBox())!.x).toBeLessThan(-100);
+    await expect.poll(async () => {
+        await page.keyboard.press('Shift+Tab');
+        return (await keys.boundingBox())!.x;
+    }, { intervals: [50], timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(() => scrolled('.node-canvas')).toEqual([0, 0]);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Alt+0');
     await expect.poll(left).toBe(home);

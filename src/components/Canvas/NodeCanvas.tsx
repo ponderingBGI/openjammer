@@ -31,7 +31,7 @@ import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
 import { drawnSize } from './levelBounds';
-import { showAll } from './showWhole';
+import { showAll, showFocused } from './showWhole';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
@@ -1692,16 +1692,6 @@ export function NodeCanvas() {
         );
     };
 
-    // A control that gets the keys off the screen is brought into sight by the
-    // browser, which scrolls the canvas itself. That is a pan like any other.
-    const panWithBrowser = useCallback((event: React.UIEvent<HTMLDivElement>) => {
-        const { currentTarget: canvas, target } = event;
-        const { scrollLeft, scrollTop } = canvas;
-        if (target !== canvas || (!scrollLeft && !scrollTop)) return;
-        canvas.scrollTo({ left: 0, top: 0, behavior: 'instant' });
-        panBy({ x: -scrollLeft, y: -scrollTop });
-    }, [panBy]);
-
     // Merge canvas ref with scroll capture ref
     const mergedCanvasRef = useCallback((node: HTMLDivElement | null) => {
         // Update our internal ref
@@ -1714,7 +1704,7 @@ export function NodeCanvas() {
         <div
             ref={mergedCanvasRef}
             className={`node-canvas ${ghostMode ? 'ghost-mode' : ''} ${isConnecting ? 'is-connecting' : ''}`}
-            onScroll={panWithBrowser}
+            onFocus={(event) => showFocused(event.currentTarget, event.target)}
             onContextMenu={handleContextMenu}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
