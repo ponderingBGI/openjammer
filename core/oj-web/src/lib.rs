@@ -65,7 +65,7 @@
 //! | `news` | `transport <node> <status>` for each transport that changed, and `problem <reason>` |
 //! | `time` | `time <made> <made> <rate>`: the frames made and the sample rate |
 //! | `sound <hash>` with a sound file's bytes as its body | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"`, and the samples decoded at [`oj_bytes`]: a page decodes off its audio thread |
-//! | `sound <hash> <rate> <channels>` with `f32` samples as its body | the song plays them; `missing` and `told` say `missing sound:<hash>` for those it lacks |
+//! | `sound <hash> <rate> <channels> <size> <offset>` with `f32` samples as its body | the song plays them: the bytes from `offset` on of `size` in all, in order, so that a page that sounds gives a long one between its blocks; what came is played before the rest is here; `missing` and `told` say `missing sound:<hash>` for those it lacks |
 //! | `sound <hash> unplayable` with why as its body | said once as a problem, and not asked for again |
 //! | `wave <hash>` with a song's file as its body | `wave <hash> <rate> <channels> <frames>`: it is read from now on, in a worker's engine |
 //! | `wave next` | `part`, with its samples at [`oj_bytes`]; after the last what was found in the song, as `oj serve` answers a `wave`, and the frames its attacks begin on as `u32` at [`oj_bytes`] |
@@ -260,9 +260,11 @@ impl Session {
                     .unplayable(hash, String::from_utf8_lossy(bytes).trim());
                 Vec::new()
             }),
-            [hex, rate, channels] => self.decoded(hex, rate, channels, bytes),
+            [hex, rate, channels, size, offset] => {
+                self.decoded(hex, [rate, channels, size, offset], bytes)
+            }
             _ => Err(vec![
-                "expected: sound <hash> [<rate> <channels>|unplayable] with the bytes as its body"
+                "expected: sound <hash> [<rate> <channels> <size> <offset>|unplayable] with the bytes as its body"
                     .to_string(),
             ]),
         };
@@ -342,32 +344,26 @@ impl Session {
         Ok(found.lines(&hash))
     }
 
-    /// `sound <hash> <rate> <channels>` with the samples a page decoded:
-    /// the song plays them from the next block on.
-    fn decoded(&mut self, hex: &str, rate: &str, channels: &str, bytes: &[u8]) -> Answer {
+    /// `sound <hash> <rate> <channels> <size> <offset>` with a piece of the
+    /// samples a page decoded: the song plays them from the next block on.
+    fn decoded(&mut self, hex: &str, numbers: [&str; 4], bytes: &[u8]) -> Answer {
         let hash = self.parse_hash(hex)?;
-        let rate = rate.parse::<u32>().ok().filter(|r| *r > 0);
-        let channels = channels
-            .parse::<usize>()
-            .ok()
-            .filter(|c| (1..=2).contains(c));
-        let (Some(rate), Some(channels)) = (rate, channels) else {
+        let [rate, channels, size, offset] = numbers.map(|n| n.parse::<u32>().unwrap_or(u32::MAX));
+        if !(1..u32::MAX).contains(&rate) || !(1..=2).contains(&channels) {
             return Err(vec![
                 "a sound has a rate above 0 and 1 or 2 channels".to_string()
             ]);
-        };
-        if !bytes.len().is_multiple_of(4 * channels) {
+        }
+        let whole = |bytes: usize| bytes.is_multiple_of(4 * channels as usize);
+        let (size, offset) = (size as usize, offset as usize);
+        if !whole(size) || !whole(offset) || !whole(bytes.len()) {
             return Err(vec!["the samples are not whole frames of f32".to_string()]);
         }
-        let samples: Vec<f32> = (bytes.as_chunks::<4>().0.iter())
-            .map(|b| f32::from_le_bytes(*b))
-            .collect();
-        let sound = oj_timeline::conduct::Sound {
-            samples: samples.into(),
-            channels,
-            rate: rate as f32,
-        };
-        self.stage.give_sound(hash, sound);
+        let samples = (bytes.as_chunks::<4>().0.iter()).map(|b| f32::from_le_bytes(*b));
+        let shape = (rate as f32, channels as usize, size / 4);
+        self.stage
+            .give_sound(hash, shape, offset / 4, samples)
+            .map_err(|why| vec![format!("sound {hex}: {why}")])?;
         Ok(Vec::new())
     }
 
@@ -3232,10 +3228,10 @@ mod tests {
         assert_eq!(samples, 0.5f32.to_le_bytes());
         assert!(worker.sound(&[&hex], b"not these").ends_with("refused"));
         // Given decoded, it is no longer missing.
-        assert_eq!(s.sound(&[&hex, "48000", "1"], &samples), "ok");
+        assert_eq!(s.sound(&[&hex, "48000", "1", "4", "0"], &samples), "ok");
         assert_eq!(s.say("missing", 0), "ok");
         assert!(s
-            .sound(&[&hex, "48000", "3"], &samples)
+            .sound(&[&hex, "48000", "3", "4", "0"], &samples)
             .ends_with("refused"));
         // One that cannot be played is said once, and not asked for again.
         let other = "ab".repeat(32);
@@ -3246,6 +3242,40 @@ mod tests {
         assert_eq!(s.sound(&[&other, "unplayable"], b"no RIFF"), "ok");
         let told = s.say("told", 0);
         assert!(told.contains("cannot be played: no RIFF"), "{told}");
+    }
+
+    #[test]
+    fn a_long_sound_comes_in_pieces_and_plays_as_far_as_it_is_here() {
+        let mut s = render_session(48_000);
+        let hex = "ab".repeat(32);
+        let give = |s: &mut Session, frames: std::ops::Range<usize>, level: f32| {
+            let piece: Vec<u8> = frames.clone().flat_map(|_| level.to_le_bytes()).collect();
+            let at = (4 * frames.start).to_string();
+            s.sound(&[&hex, "48000", "1", "4000", &at], &piece)
+        };
+        assert!(give(&mut s, 100..200, 0.1).ends_with("refused"), "no first");
+        let song = format!(
+            "node song song ppq=960\nnode a audio sound=blob:{hex}:a.wav\nnode bass track\n\
+             node c clip track=\"bass\" source=\"a\" at=0 start=0 len=960"
+        );
+        assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
+        assert_eq!(give(&mut s, 0..500, 0.25), "ok");
+        assert_eq!(s.say("missing", 0), "ok");
+        // A piece that skips some is refused; one that is here is not taken again.
+        assert!(give(&mut s, 600..700, 0.1).ends_with("refused"));
+        assert_eq!(give(&mut s, 0..500, 0.75), "ok");
+        assert_eq!(give(&mut s, 400..1000, 0.5), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        assert_eq!(s.say("transport clock play", 0), "ok");
+        let mut heard = Vec::new();
+        for _ in 0..12 {
+            block(&mut s);
+            heard.extend_from_slice(s.stage().heard());
+        }
+        let sides = heard.len() / (12 * BLOCK);
+        let [first, rest, over] = [300, 700, 1_400].map(|frame| heard[frame * sides]);
+        assert_eq!([first, rest], [0.25, 0.5]);
+        assert!(over < 0.01, "what was heard dies away: {over}");
     }
 
     #[test]
@@ -3352,7 +3382,13 @@ mod tests {
         let mut worker = Session::new();
         assert!(worker.sound(&[&hex], &wav).ends_with("ok"));
         let samples = worker.bytes().to_vec();
-        assert_eq!(s.sound(&[&hex, "48000", "1"], &samples), "ok");
+        // In two pieces: it is no longer missing from the first on.
+        let (size, half) = (samples.len().to_string(), samples.len() / 2 / 4 * 4);
+        let (first, rest) = samples.split_at(half);
+        assert_eq!(s.sound(&[&hex, "48000", "1", &size, "0"], first), "ok");
+        assert_eq!(s.say("missing", 0), "ok");
+        let at = half.to_string();
+        assert_eq!(s.sound(&[&hex, "48000", "1", &size, &at], rest), "ok");
         s
     }
 

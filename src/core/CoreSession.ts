@@ -1012,6 +1012,23 @@ export class CoreSession {
         return this.ask(line);
     }
 
+    /**
+     * {@link request} on a conversation of its own, for a question that takes
+     * the engine long to answer. It answers a client in order, so on this one
+     * every edit, every note and Stop asked for meanwhile would wait with it.
+     */
+    async askApart(line: string): Promise<CoreAnswer> {
+        const apart = new CoreSession({ url: this.url, word: this.word, socket: this.makeSocket, reconnect: false, autoLoad: false });
+        try {
+            await apart.connect();
+            return await apart.request(line);
+        } catch (error) {
+            return { ok: false, lines: [], reasons: [error instanceof Error ? error.message : String(error)], gone: true };
+        } finally {
+            apart.close();
+        }
+    }
+
     /** {@link request}, with `heard` run as the answer arrives, before the lines that follow it. */
     private ask(line: string, heard?: (answer: CoreAnswer) => void): Promise<CoreAnswer> {
         return new Promise((done) => {

@@ -199,7 +199,7 @@ async function withPictures(binding: CoreGraphBinding, lines: readonly string[])
             out.push(line);
             continue;
         }
-        const answer = await binding.session.request(`song sound ${hash}`);
+        const answer = await binding.session.askApart(`song sound ${hash}`);
         const said = answer.ok ? answer.lines.find((l) => l.head === 'sound') : undefined;
         const facts = said ? parseSoundLine(said.rest) : null;
         if (!facts || facts.hash !== hash) {

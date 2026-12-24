@@ -1273,7 +1273,7 @@ async function soundFacts(session: CoreSession, hash: string): Promise<SoundFact
     if (!known) soundsKnown.set(session, (known = new Map()));
     const said = known.get(hash);
     if (said) return said;
-    const answer = await session.request(`song sound ${hash}`);
+    const answer = await session.askApart(`song sound ${hash}`);
     if (!answer.ok) return answer.reasons.join('; ') || 'the engine cannot play it in the song';
     const line = answer.lines.find((l) => l.head === 'sound');
     const facts = line ? parseSoundLine(line.rest) : null;

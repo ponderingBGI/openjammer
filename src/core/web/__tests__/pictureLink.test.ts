@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { PictureLink } from '../pictureLink';
-import type { GuardedEngine } from '../webEngine';
+import type { DecodedSound, GuardedEngine } from '../webEngine';
 
 function link() {
     const asked: string[] = [];
@@ -13,6 +13,7 @@ function link() {
         asks: () => null,
         give: (hash: string, bytes: Uint8Array) => (asked.push(`${hash} whole ${bytes.length}`), 'ok'),
         givePiece: (hash: string, size: number, at: number, piece: Uint8Array) => (asked.push(`${hash} ${size} ${at} ${piece.length}`), answer),
+        giveSound: (hash: string, sound: DecodedSound, at = 0, length = Infinity) => (asked.push(`${hash} sound ${at} ${Math.min(length, sound.samples.byteLength - at)}`), answer),
     } as unknown as GuardedEngine;
     const made = new PictureLink(engine, 48000, () => {}, (lines) => told.push(...lines));
     return { link: made, asked, told, refuse: (why: string) => (answer = why) };
@@ -72,5 +73,37 @@ describe('PictureLink.give', () => {
         to.ran();
         expect(told).toEqual(['problem blob b: not these bytes']);
         expect(asked).toHaveLength(6);
+    });
+});
+
+describe('PictureLink.giveSound', () => {
+    const sound = (bytes: number): DecodedSound => ({ rate: 48000, channels: 1, samples: new Float32Array(bytes / 4) });
+
+    it('gives a sound of the song at once until the page sounds, and then a piece a block, after the blobs', () => {
+        const { link: to, asked } = link();
+        to.giveSound('a', sound(3 * PIECE));
+        to.sounds(true);
+        to.giveSound('b', sound(2 * PIECE + 8));
+        to.give('blob', new Uint8Array(PIECE + 1));
+        expect(asked.splice(0)).toEqual([`a sound 0 ${3 * PIECE}`, `b sound 0 ${PIECE}`, `blob ${PIECE + 1} 0 ${PIECE}`]);
+        for (let block = 0; block < 5; block++) to.ran();
+        expect(asked).toEqual([`blob ${PIECE + 1} ${PIECE} 1`, `b sound ${PIECE} ${PIECE}`, `b sound ${2 * PIECE} 8`]);
+    });
+
+    it('gives the rest at once when the sound stops, waits with no note for it, and gives no more of one the song let go of', () => {
+        const { link: to, asked, told, refuse } = link();
+        to.sounds(true);
+        to.giveSound('a', sound(4 * PIECE));
+        to.say('note keys on 60 1');
+        expect(asked).toHaveLength(1);
+        to.sounds(false);
+        expect(asked).toHaveLength(4);
+        to.sounds(true);
+        to.giveSound('b', sound(4 * PIECE));
+        refuse('why sound b: the song no longer plays it\nrefused');
+        to.ran();
+        to.ran();
+        expect(asked).toHaveLength(6);
+        expect(told).toEqual([]);
     });
 });
