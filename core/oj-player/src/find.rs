@@ -6,16 +6,12 @@
 //! with sums and with functions that give the same bits everywhere, so a
 //! page and a computer find the same.
 
+use crate::attacks::{attack, Attack, Filter, Listener, Rises, HOPS, STEP, STEPS};
 use crate::loud::Loud;
 use crate::Grid;
 
 /// Columns of the drawing in a second.
 const COLUMNS: u64 = 150;
-/// Loudness is kept this many times a second.
-const HOPS: u64 = 800;
-/// Hops in a step of what the beat is looked for in, and steps a second.
-const STEP: usize = 4;
-const STEPS: f64 = (HOPS as usize / STEP) as f64;
 /// Notes are looked for in one of so many frames a second.
 const NOTES: u32 = 4000;
 /// The tempi looked for.
@@ -52,53 +48,17 @@ pub struct Found {
     pub bands: Vec<u8>,
 }
 
-/// A filter of the second order.
-#[derive(Clone, Copy)]
-struct Filter {
-    b: [f32; 3],
-    a: [f32; 2],
-    z: [f32; 2],
-}
-
-impl Filter {
-    /// What is below `hz`, or above it, with no bump.
-    fn new(hz: f64, rate: f64, above: bool) -> Filter {
-        let turn = core::f64::consts::TAU * (hz / rate).min(0.45);
-        let (cos, slope) = (libm::cos(turn), libm::sin(turn) / core::f64::consts::SQRT_2);
-        let whole = 1.0 + slope;
-        let (side, middle) = match above {
-            true => ((1.0 + cos) / 2.0, -(1.0 + cos)),
-            false => ((1.0 - cos) / 2.0, 1.0 - cos),
-        };
-        Filter {
-            b: [side, middle, side].map(|b| (b / whole) as f32),
-            a: [-2.0 * cos, 1.0 - slope].map(|a| (a / whole) as f32),
-            z: [0.0; 2],
-        }
-    }
-
-    fn run(&mut self, x: f32) -> f32 {
-        let y = self.b[0] * x + self.z[0];
-        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
-        self.z[1] = self.b[2] * x - self.a[1] * y;
-        y
-    }
-}
-
 /// Listens to a song while it is read.
 pub struct Finder {
     rate: u32,
     channels: usize,
     frames: u64,
-    /// What makes the lows, the mids and the highs, one after the other.
-    filters: [[Filter; 2]; 3],
+    bands_of: Listener,
     /// The peaks of the column being made, and the frame it ends before.
     peaks: [f32; 3],
     column: u64,
     bands: Vec<u8>,
-    /// The power of the hop being made, and the frame it ends before.
-    power: [f32; 3],
-    hop: u64,
+    /// How loud the lows, the mids and the highs are in each hop.
     loud: Vec<[f32; 3]>,
     /// Takes away what is above the notes, of which one of `every` frames is
     /// kept.
@@ -116,50 +76,35 @@ pub fn attacks(rate: u32, channels: usize, samples: &[f32]) -> Vec<u32> {
     strong(&finder.attacks(&steps(&finder.loud)))
 }
 
-/// An attack: the frame it begins on and how strong it is.
-#[derive(Debug, Clone, Copy)]
-struct Attack {
-    at: f64,
-    strong: f32,
-}
-
 fn strong(attacks: &[Attack]) -> Vec<u32> {
-    let strong = attacks.iter().filter(|a| a.strong > 1.0);
+    let strong = attacks.iter().filter(|a| a.counts());
     strong.map(|a| a.at as u32).collect()
 }
 
 impl Finder {
     /// To listen to a song of so many frames a second and samples a frame.
     pub fn new(rate: u32, channels: usize) -> Finder {
-        let filter = |hz, above| Filter::new(hz, rate as f64, above);
         let mut finder = Finder {
             rate,
             channels,
             frames: 0,
-            filters: [
-                [filter(200.0, false); 2],
-                [filter(200.0, true), filter(2500.0, false)],
-                [filter(2500.0, true); 2],
-            ],
+            bands_of: Listener::new(rate),
             peaks: [0.0; 3],
             column: 0,
             bands: Vec::new(),
-            power: [0.0; 3],
-            hop: 0,
             loud: Vec::new(),
-            deep: [filter(900.0, false); 2],
+            deep: [Filter::new(900.0, rate as f64, false); 2],
             every: (rate / NOTES).max(1),
             notes: Vec::new(),
             ear: Loud::new(rate),
         };
         finder.column = finder.end_of(1, COLUMNS);
-        finder.hop = finder.end_of(1, HOPS);
         finder
     }
 
     /// The frame that the `count`th of `each` pieces a second ends before.
     fn end_of(&self, count: u64, each: u64) -> u64 {
-        count * self.rate as u64 / each
+        crate::attacks::end_of(self.rate, count, each)
     }
 
     /// The next samples of the song.
@@ -167,11 +112,11 @@ impl Finder {
         for frame in samples.chunks_exact(self.channels) {
             self.ear.push(frame);
             let mono = frame.iter().sum::<f32>() / self.channels as f32;
-            for (band, filters) in self.filters.iter_mut().enumerate() {
-                let heard = filters.iter_mut().fold(mono, |x, filter| filter.run(x));
-                self.peaks[band] = self.peaks[band].max(heard.abs());
-                self.power[band] += heard * heard;
+            let (heard, hop) = self.bands_of.hear(mono);
+            for (peak, heard) in self.peaks.iter_mut().zip(heard) {
+                *peak = peak.max(heard.abs());
             }
+            self.loud.extend(hop);
             let deep = self.deep.iter_mut().fold(mono, |x, filter| filter.run(x));
             if self.frames.is_multiple_of(self.every as u64) {
                 self.notes.push(deep);
@@ -179,9 +124,6 @@ impl Finder {
             self.frames += 1;
             if self.frames == self.column {
                 self.draw();
-            }
-            if self.frames == self.hop {
-                self.keep();
             }
         }
     }
@@ -193,14 +135,6 @@ impl Finder {
         self.column = self.end_of(self.bands.len() as u64 / 3 + 1, COLUMNS);
     }
 
-    fn keep(&mut self) {
-        let from = self.end_of(self.loud.len() as u64, HOPS);
-        let long = (self.frames - from).max(1) as f32;
-        self.loud.push(self.power.map(|power| power / long));
-        self.power = [0.0; 3];
-        self.hop = self.end_of(self.loud.len() as u64 + 1, HOPS);
-    }
-
     /// The song is over: what is in it.
     pub fn finish(mut self) -> Found {
         if self.frames > self.end_of(self.bands.len() as u64 / 3, COLUMNS) {
@@ -209,7 +143,7 @@ impl Finder {
         let steps = steps(&self.loud);
         let attacks = self.attacks(&steps);
         let (grid, sure) = self.beat(&steps, &attacks).unwrap_or_default();
-        let mut strong: Vec<Attack> = attacks.into_iter().filter(|a| a.strong > 1.0).collect();
+        let mut strong: Vec<Attack> = attacks.into_iter().filter(Attack::counts).collect();
         let onsets = strong.iter().map(|a| a.at as u32).collect();
         strong.sort_by(|a, b| b.strong.total_cmp(&a.strong));
         Found {
@@ -232,47 +166,12 @@ impl Finder {
 
     /// The attacks in a song, in order, each put where its rise begins.
     fn attacks(&self, steps: &[[f32; 3]]) -> Vec<Attack> {
-        let rise = |at: usize| steps[at].iter().sum::<f32>();
         let mut attacks: Vec<Attack> = Vec::new();
-        let near = (0.05 * STEPS) as usize;
         for at in 0..steps.len() {
-            let around = at.saturating_sub(near / 2)..(at + near / 2 + 1).min(steps.len());
-            let most = around.map(rise).fold(0.0, f32::max);
-            if rise(at) < 0.3 || rise(at) < most {
-                continue;
-            }
-            // Of two that are as strong the first counts.
-            let last = attacks.last().map_or(f64::MIN, |a| a.at);
-            let begins = self.begins(at * STEP);
-            if (begins - last) < 0.03 * self.rate as f64 {
-                continue;
-            }
-            attacks.push(Attack {
-                at: begins,
-                strong: rise(at),
-            });
+            let last = attacks.last().map(|a| a.at);
+            attacks.extend(attack(self.rate, &self.loud, steps, at, last));
         }
         attacks
-    }
-
-    /// The frame that a rise around the hop `at` begins on.
-    fn begins(&self, at: usize) -> f64 {
-        let from = at.saturating_sub(2 * STEP);
-        let hops = &self.loud[from..(at + 2 * STEP).min(self.loud.len())];
-        // In the band where it rises the most, by how loud it is and not by
-        // its power, so that the band's loudness before counts for little.
-        let level = |hop: &[f32; 3]| -> f32 { hop.iter().map(|p| p.sqrt()).sum() };
-        let mut most = 0;
-        for (n, hop) in hops.iter().enumerate() {
-            if level(hop) > level(&hops[most]) {
-                most = n;
-            }
-        }
-        let floor = hops[..=most].iter().map(level).fold(f32::MAX, f32::min);
-        let line = floor + 0.15 * (level(&hops[most]) - floor);
-        let first = (0..=most).rev().find(|n| level(&hops[*n]) <= line);
-        let first = first.map_or(0, |n| n + 1).min(most);
-        self.end_of((from + first) as u64, HOPS) as f64
     }
 
     /// Where the beats are, and how sure that is.
@@ -551,35 +450,9 @@ fn mean(powers: &[[f32; 3]]) -> [f32; 3] {
 
 /// How much louder each band gets with each step, by ear.
 fn steps(loud: &[[f32; 3]]) -> Vec<[f32; 3]> {
-    let count = loud.len() / STEP;
-    let mut means = [1e-9f32; 3];
-    for hop in loud {
-        (means.iter_mut().zip(hop)).for_each(|(mean, p)| *mean += p.sqrt() / loud.len() as f32);
-    }
-    // A band that is hardly there says nothing.
-    let whole: f32 = means.iter().sum();
-    let means = means.map(|mean| mean.max(whole * 0.02).max(1e-5));
-    // Against the loudest just before: a low tone rises and falls with its
-    // own waves, which are no attacks.
-    let mut before = [[0.0f32; 3]; 6];
-    let mut steps = Vec::with_capacity(count);
-    for hops in loud.as_chunks::<STEP>().0 {
-        let mut now = [0.0f32; 3];
-        let mut rise = [0.0f32; 3];
-        for band in 0..3 {
-            let power = hops.iter().map(|hop| hop[band]).sum::<f32>() / STEP as f32;
-            now[band] = libm::logf(1.0 + 4.0 * power.sqrt() / means[band]);
-            let was = before[2 * band..]
-                .iter()
-                .map(|b| b[band])
-                .fold(0.0, f32::max);
-            rise[band] = (now[band] - was).max(0.0);
-        }
-        before.rotate_left(1);
-        before[5] = now;
-        steps.push(rise);
-    }
-    steps
+    let mut rises = Rises::new(loud);
+    let hops = loud.as_chunks::<STEP>().0.iter();
+    hops.map(|hops| rises.step(hops)).collect()
 }
 
 /// The rises of all bands, less what is usual around them.
