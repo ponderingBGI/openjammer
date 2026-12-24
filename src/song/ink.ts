@@ -90,7 +90,7 @@ const BAR = 4 * DEFAULT_PPQ;
 /** The most samples that wait to be kept, of all phrases together. */
 const SAMPLES_KEPT = 2 * MOST_SAMPLES;
 
-interface InkState {
+export interface InkState {
     phrases: Phrase[];
     /** For an instrument whose earlier phrase is looked at: which. */
     looked: Record<string, number>;
@@ -223,6 +223,9 @@ export function shownPhrase(state: Pick<InkState, 'phrases' | 'looked'>, on: str
     const last = mine.at(-1);
     return looked ?? (last && !last.kept && !last.wiped && !last.made ? last : null);
 }
+
+/** The instruments that were played, by the keys or by a hand on them, and have something to be kept, in that order. */
+export const playedOn = (ink: Pick<InkState, 'phrases' | 'looked'>): string[] => [...new Set(ink.phrases.map((phrase) => phrase.on))].filter((on) => shownPhrase(ink, on));
 
 /** When a phrase was over, or `at` while it still sounds. */
 export const phraseEnd = (phrase: Phrase, at: number): number => (isDown(phrase) ? at : phrase.startedAt + endOf(phrase) / phrase.ticksPerMs);
