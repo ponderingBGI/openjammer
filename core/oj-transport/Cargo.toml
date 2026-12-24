@@ -8,8 +8,9 @@ publish.workspace = true
 
 [features]
 default = ["lead"]
-# Following another clock: a session of Ableton Link. A page has none, and
-# leaves it out of what it sends.
+# Following another clock (a session of Ableton Link, a drum machine) and the
+# pulses for machines that follow. A page has neither, and leaves them out of
+# what it is sent.
 lead = []
 
 [dependencies]
