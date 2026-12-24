@@ -29,6 +29,7 @@ class Dir {
     asked: string[] = [];
     read: string[] = [];
     away = false;
+    full = false;
     name: string;
     tree: Tree;
     constructor(name: string, tree: Tree) { this.name = name; this.tree = tree; }
@@ -46,9 +47,17 @@ class Dir {
     }
     private file(name: string) {
         return { kind: 'file', name, getFile: async () => { this.read.push(name); return new File([this.tree[name] as string], name, { lastModified: 5 }); },
-            createWritable: async () => ({ write: async (bytes: Uint8Array) => { this.tree[name] = new TextDecoder().decode(bytes); }, close: async () => undefined }) };
+            createWritable: async () => ({
+                write: async (bytes: Uint8Array) => {
+                    if (this.full) throw new DOMException('full', 'QuotaExceededError');
+                    this.tree[name] = new TextDecoder().decode(bytes);
+                },
+                close: async () => undefined,
+                abort: async () => undefined,
+            }) };
     }
     async getDirectoryHandle(name: string) { if (typeof this.tree[name] !== 'object') throw new DOMException('gone', 'NotFoundError'); return this.dir(name); }
+    async removeEntry(name: string) { delete this.tree[name]; }
     async getFileHandle(name: string, { create = false } = {}) {
         if (create) this.tree[name] ??= '';
         if (typeof this.tree[name] !== 'string') throw new DOMException('gone', 'NotFoundError');
@@ -155,6 +164,21 @@ describe('a folder the browser hands over', () => {
         expect(dir.asked).toEqual(['readwrite']);
         expect(dir.tree).toEqual({ 'Take.wav': 'old', 'Take 2.wav': 'new', '-a-b.wav': 'x' });
         expect(paths(id)).toEqual(['-a-b.wav', 'Take 2.wav', 'Take.wav']);
+    });
+
+    it('gives two sounds saved at once a file each, and leaves none behind that could not be written', async () => {
+        const dir = new Dir('Samples', {});
+        const id = await add(picked(dir));
+        const save = (words: string) => addToFolder(id, 'Take.wav', new TextEncoder().encode(words));
+        await Promise.all([save('one'), save('two')]);
+        expect(dir.tree).toEqual({ 'Take.wav': 'one', 'Take 2.wav': 'two' });
+        dir.full = true;
+        await expect(save('three')).rejects.toThrow('full');
+        expect(Object.keys(dir.tree)).toEqual(['Take.wav', 'Take 2.wav']);
+        // The next one is not held up by it.
+        dir.full = false;
+        await save('four');
+        expect(dir.tree['Take 3.wav']).toBe('four');
     });
 
     it('lets go of the pictures of a folder that is taken off', async () => {

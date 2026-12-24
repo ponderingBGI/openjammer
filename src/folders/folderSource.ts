@@ -80,6 +80,27 @@ function handleSource(root: FileSystemDirectoryHandle): FolderSource {
         for (const step of steps) at = await at.getDirectoryHandle(step);
         return at;
     };
+    /** The last file being put into it: a name is free until the one before has its file. */
+    let last: Promise<unknown> = Promise.resolve();
+    const put = async (name: string, bytes: Bytes) => {
+        const free = await freeName(name, (one) => root.getFileHandle(one).then(() => true, () => false));
+        const made = await root.getFileHandle(free, { create: true });
+        try {
+            const file = await made.createWritable();
+            try {
+                await file.write(bytes);
+                await file.close();
+            } catch (error) {
+                await file.abort().catch(() => undefined);
+                throw error;
+            }
+        } catch (error) {
+            // No empty file stays behind.
+            await root.removeEntry(free).catch(() => undefined);
+            throw error;
+        }
+        return free;
+    };
     return {
         open: (ask) => verifyPermission(root, ask),
         async *list(had) {
@@ -111,11 +132,9 @@ function handleSource(root: FileSystemDirectoryHandle): FolderSource {
         },
         async add(name, bytes) {
             if (!(await verifyPermission(root, true, 'readwrite'))) throw new Error('Not allowed');
-            const free = await freeName(name, (one) => root.getFileHandle(one).then(() => true, () => false));
-            const file = await (await root.getFileHandle(free, { create: true })).createWritable();
-            await file.write(bytes);
-            await file.close();
-            return free;
+            const added = last.then(() => put(name, bytes));
+            last = added.catch(() => undefined);
+            return added;
         },
     };
 }
