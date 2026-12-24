@@ -1016,6 +1016,11 @@ pub struct Sound {
     last_start: Option<String>,
     /// Whether the card is given silence while the patch runs on.
     muted: bool,
+    /// How loud the patch is on the card, as a slider shows it, and what
+    /// the sound is multiplied by for it now: it glides to a new one, in
+    /// [`GLIDE`].
+    volume: f32,
+    gain: f32,
     /// The level the last block ended on: a mute or an unmute moves it
     /// over one block, so that it does not click.
     level: f32,
@@ -1032,6 +1037,8 @@ pub struct Sound {
 
 /// A device [`Sound::replace`] took the place of: halted, not stopped.
 pub struct Replaced {
+    /// How loud the patch was on it.
+    pub volume: f32,
     /// The device, which can start again.
     pub sink: Box<dyn Sink>,
     /// What it was opened with.
@@ -1041,6 +1048,20 @@ pub struct Replaced {
 /// How quiet a sample must be to count as silence for
 /// [`Sound::sounding`]: -80 dB below full scale.
 pub const SILENCE: f32 = 1e-4;
+/// [`SILENCE`] for a patch that is played this loud: turned down, it is in
+/// use all the same.
+pub fn silence_at(gain: f32) -> f32 {
+    if gain > 0.0 {
+        SILENCE * gain
+    } else {
+        SILENCE
+    }
+}
+/// How long the patch takes from silence to as loud as it can be when it is
+/// turned up, in seconds, and how long back: what may be too loud is not for
+/// long.
+const GLIDE_UP: f32 = 0.5;
+const GLIDE_DOWN: f32 = 0.05;
 /// How long after its last sound the card counts as quiet.
 pub const QUIET_AFTER: Duration = Duration::from_secs(2);
 /// How many looks in a row, [`STALL_LOOK`] apart, find a card that asked for
@@ -1159,6 +1180,8 @@ impl Sound {
             other_rate: false,
             last_start: None,
             muted: false,
+            volume: 1.0,
+            gain: 1.0,
             level: 1.0,
             seam: Seam::default(),
             quiet_at: None,
@@ -1278,6 +1301,7 @@ impl Sound {
         self.level = 0.0;
         self.looked_at = Instant::now();
         Replaced {
+            volume: self.volume,
             sink: old,
             settings: std::mem::replace(&mut self.settings, settings),
         }
@@ -1305,6 +1329,28 @@ impl Sound {
         let changed = self.muted != muted;
         self.muted = muted;
         changed
+    }
+
+    /// How loud the patch is on the card, from 0 to 1 as a slider shows it.
+    pub fn volume(&self) -> f32 {
+        self.volume
+    }
+
+    /// Play this loud from now on, without a jump.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+    }
+
+    /// Play this loud from the first block of a device that has had none.
+    pub fn begin_at(&mut self, volume: f32) {
+        self.set_volume(volume);
+        self.gain = crate::card_level::linear(self.volume);
+        self.level = self.level.min(self.gain);
+    }
+
+    /// Whether the engine plays the card itself, with nothing in between.
+    pub fn is_direct(&self) -> bool {
+        self.by_hand
     }
 
     /// What the device plays.
@@ -1578,7 +1624,10 @@ impl Sound {
         let frames = frames.min(crate::BLOCK);
         let block = &mut self.block[..frames * self.format.channels];
         block.fill(0.0);
-        let to = if self.muted { 0.0 } else { 1.0 };
+        let step = |seconds: f32| frames as f32 / (seconds * self.format.rate as f32);
+        let gain = crate::card_level::linear(self.volume);
+        self.gain += (gain - self.gain).clamp(-step(GLIDE_DOWN), step(GLIDE_UP));
+        let to = if self.muted { 0.0 } else { self.gain };
         if self.level > 0.0 || to > 0.0 {
             let device = self.format.channels;
             lay_out_at(from, channels, block, device, self.sink.first());
@@ -1595,7 +1644,7 @@ impl Sound {
             }
             self.level = to;
         }
-        if block.iter().any(|s| s.abs() > SILENCE) {
+        if block.iter().any(|s| s.abs() > silence_at(to)) {
             let ring = Duration::from_secs_f64(self.format.ahead_ms() / 1000.0);
             let until = Instant::now() + QUIET_AFTER + ring;
             self.quiet_at = Some(self.quiet_at.map_or(until, |at| at.max(until)));
@@ -1796,7 +1845,7 @@ impl Sound {
         format!(
             "audio device={:?} rate={} channels={} period={} ahead={} latency_ms={:.1} \
              asked_ms={:.1} played={played} underruns={underruns} silent={silent} longest={longest} \
-             held_ms={:.1} muted={} direct={}{}",
+             held_ms={:.1} muted={} level={:.2} direct={}{}",
             self.sink.name(),
             f.rate,
             f.channels,
@@ -1806,6 +1855,7 @@ impl Sound {
             self.settings.latency_ms,
             self.held.as_secs_f64() * 1000.0,
             if self.muted { "yes" } else { "no" },
+            self.volume,
             if self.by_hand { "yes" } else { "no" },
             self.sink.says(),
         )

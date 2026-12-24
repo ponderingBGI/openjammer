@@ -1654,6 +1654,12 @@ export class CoreSession {
         return this.request(device === null ? `audio route ${node}` : `audio route ${node} ${quoteDevice(device)}`);
     }
 
+    /** How loud the patch is on its card, from 0 to 1. The engine keeps it for each card of this computer. */
+    async level(level: number): Promise<{ audio: CoreAudio | null; answer: CoreAnswer }> {
+        const answer = await this.request(`audio level ${level.toFixed(2)}`);
+        return { audio: audioOf(answer), answer };
+    }
+
     /** Give the card silence while the patch runs on, or the patch again. */
     async mute(muted: boolean): Promise<{ audio: CoreAudio | null; answer: CoreAnswer }> {
         const answer = await this.request(muted ? 'audio mute' : 'audio unmute');
