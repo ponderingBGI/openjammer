@@ -2682,6 +2682,10 @@ impl Service {
                     self.unkept.changed(&edit.node, now);
                     continue;
                 }
+                Edited::Perhaps => {
+                    self.unkept.perhaps(&edit.node, now);
+                    continue;
+                }
                 Edited::Opened => {
                     if let Some(instance) = self.stage.player.sandbox.plugins.instance(&edit.node) {
                         self.unkept.opened(&edit.node, instance);

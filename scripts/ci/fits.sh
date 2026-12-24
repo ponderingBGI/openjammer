@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Does a pull request still fit the newest canari? Run it right before merging:
+#
+#   scripts/ci/fits.sh 396
+#
+# A pull request's checks ran on it joined with the canari of its last push.
+# When something else was merged since, each can be green and the two together
+# not build: on 2026-12-24 that stopped every check for 18 minutes. GitHub's
+# merge queue, which would test them together, is for organizations only.
+#
+# It joins the two in a folder of its own, so the one you work in is not
+# touched, and checks what takes seconds: that they join, the types, the lint,
+# and, where both sides changed the core, that it compiles. It merges nothing.
+set -euo pipefail
+
+number=${1:-}
+[[ $number =~ ^[0-9]+$ ]] || { echo "usage: scripts/ci/fits.sh <pull request number>" >&2; exit 2; }
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+cd "$root"
+
+git fetch --quiet origin "+refs/heads/canari:refs/fits/canari" "+refs/pull/$number/head:refs/fits/$number"
+canari=$(git rev-parse refs/fits/canari)
+head=$(git rev-parse "refs/fits/$number")
+base=$(git merge-base "$canari" "$head")
+
+folder=$(mktemp -d "${TMPDIR:-/tmp}/oj-fits-XXXXXX")
+tidy() {
+  cd "$root"
+  git worktree remove --force "$folder/tree" 2>/dev/null || true
+  rmdir "$folder" 2>/dev/null || true
+  git update-ref -d "refs/fits/$number"
+  git update-ref -d refs/fits/canari
+}
+trap tidy EXIT
+
+no() { echo "#$number does not fit canari ${canari:0:8}: $1" >&2; exit 1; }
+
+git worktree add --quiet --detach "$folder/tree" "$canari"
+cd "$folder/tree"
+git -c user.name=fits -c user.email=fits@localhost merge --quiet --no-ff --no-verify -m "fits" "$head" ||
+  no "they do not join. Join canari into it and push."
+
+bun install --frozen-lockfile --silent || no "its packages do not install"
+bun run typecheck || no "a type error, above"
+bun run lint || no "the lint, above"
+
+core_changed() { ! git diff --quiet "$base" "$1" -- core; }
+if core_changed "$canari" && core_changed "$head"; then
+  (cd core && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/core/target}" cargo check --quiet --workspace --all-targets) ||
+    no "the core does not compile"
+fi
+
+echo "#$number at $head fits canari ${canari:0:8}."
