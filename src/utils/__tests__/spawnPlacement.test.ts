@@ -5,7 +5,7 @@ import type { GraphNode } from '../../engine/types';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { placeInSight } from '../canvasInSight';
-import { cableBetween, freePlace, isBehind, type CardBox } from '../spawnPlacement';
+import { freePlace, stepsBack, type CardBox } from '../spawnPlacement';
 
 describe('the placement rule', () => {
     const CARD = { width: 200, height: 150 };
@@ -50,38 +50,6 @@ describe('the placement rule', () => {
         expect(freePlace({ x: 600, y: 200 }, CARD, full, VIEW, { before: 870 }).x).toBeGreaterThanOrEqual(1070);
     });
 
-    it('goes where its own cable passes behind no card, though there is a nearer place', () => {
-        const [looper, speaker] = [{ x: 600, y: 300, ...CARD }, { x: 1100, y: 300, ...CARD }];
-        const behind = (at: { x: number; y: number }) => Number(isBehind(cableBetween({ ...at, ...CARD }, speaker), looper));
-        const near = freePlace({ x: 300, y: 300 }, CARD, [looper, speaker], VIEW, { before: 1100 });
-        expect([near, behind(near)]).toEqual([{ x: 300, y: 300 }, 1]);
-        const clear = freePlace({ x: 300, y: 300 }, CARD, [looper, speaker], VIEW, { before: 1100 }, [], behind);
-        expect(behind(clear)).toBe(0);
-        // Where no place is clear, the nearest it is.
-        expect(freePlace({ x: 300, y: 300 }, CARD, [looper, speaker], VIEW, { before: 1100 }, [], () => 1)).toEqual(near);
-    });
-
-    it('goes out of sight over the others or under them rather than have its cable pass behind a card', () => {
-        // A bass for the speaker, as a real session had it: in sight there is room only at the top left.
-        const [keys, synth, lowpass, speaker] = [40, 410, 742, 1012].map((x, i) => ({ x, y: 40, width: [302, 262, 190, 232][i]!, height: 205 })) as [CardBox, CardBox, CardBox, CardBox];
-        const others = [keys, synth, lowpass, ...[[356, 285], [356, 522], [684, 285]].map(([x, y]) => ({ x: x!, y: y!, width: 258, height: 205 }))];
-        const bass = { width: 258, height: 205 };
-        const behind = (at: { x: number; y: number }) => others.filter((card) => isBehind(cableBetween({ ...at, ...bass }, speaker), card)).length;
-        const placed = { ...freePlace({ x: 684, y: 40 }, bass, [...others, speaker], { left: -175, top: -70, right: 1264, bottom: 360 }, { before: 1012 }, [], behind), ...bass };
-        expect([behind(placed), others.some((card) => covers(placed, card))]).toEqual([0, false]);
-        expect(placed.x + placed.width, 'left of the speaker').toBeLessThanOrEqual(speaker.x);
-    });
-
-    it('takes a cable behind a card before it goes further out than the canvas can step back for', () => {
-        const at = { x: 300, y: 300 };
-        const [looper, speaker] = [{ x: 600, y: 300, ...CARD }, { x: 1100, y: 300, ...CARD }];
-        // Only far above is it clear.
-        const clearAt = (y: number) => freePlace(at, CARD, [looper, speaker], VIEW, { before: 1100 }, [], (place) => Number(place.y > y));
-        const near = VIEW.top - (VIEW.bottom - VIEW.top) / 4;
-        expect(clearAt(near).y).toBeLessThanOrEqual(near);
-        expect(clearAt(VIEW.top - (VIEW.bottom - VIEW.top) * 0.6)).toEqual(at);
-    });
-
     it('stands right of what it hears, though that goes out of sight and there is room on the left', () => {
         const source = { x: 1200, y: 200, ...CARD };
         const heard = { ...freePlace({ x: 1424, y: 200 }, CARD, [source], VIEW, { after: 1400 }), ...CARD };
@@ -91,14 +59,9 @@ describe('the placement rule', () => {
         expect(inside({ ...freePlace({ x: 5000, y: 200 }, CARD, [{ ...source, x: 4800 }], VIEW, { after: 5000 }), ...CARD })).toBe(true);
     });
 
-    it('keeps off a cable that runs where it would lie, but goes no further for it than its own size', () => {
-        const cable = Array.from({ length: 73 }, (_, i) => ({ x: i * 20, y: 275 }));
-        const beside = { ...freePlace({ x: 600, y: 200 }, CARD, [], VIEW, {}, cable), ...CARD };
-        expect(cable.some(({ x, y }) => x > beside.x && x < beside.x + CARD.width && y > beside.y && y < beside.y + CARD.height)).toBe(false);
-        expect(Math.abs(beside.y - 200)).toBeLessThan(CARD.height);
-        expect(beside.x).toBe(600);
-        const everywhere = Array.from({ length: 45 }, (_, row) => cable.map(({ x }) => ({ x, y: row * 20 }))).flat();
-        expect(freePlace({ x: 600, y: 200 }, CARD, [], VIEW, {}, everywhere)).toEqual({ x: 600, y: 200 });
+    it('says from how much further away cards are seen together', () => {
+        expect(stepsBack(VIEW, [{ x: 0, y: 0, ...CARD }, { x: 1000, y: 600, ...CARD }])).toBe(1);
+        expect(stepsBack(VIEW, [{ x: 0, y: 0, ...CARD }, { x: 0, y: 1618, ...CARD }])).toBe(2);
     });
 
     it('goes under what is there when nothing in sight is free, never onto it', () => {

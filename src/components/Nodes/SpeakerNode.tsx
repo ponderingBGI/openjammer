@@ -34,9 +34,8 @@ import { useGestureBracket, useNodeRefusal } from './nodeControls';
 import { CardTitle } from './CardTitle';
 import { MuteButton } from './MuteButton';
 import { PortDial } from './PortDial';
-import { HeardStrip } from './drawn/HeardStrip';
+import { SpeakerHeard } from './drawn/HeardStrip';
 import { BARS } from './drawn/strip';
-import { useSocket } from './sockets';
 import { HINTS } from '../../hints';
 import { drivenFacePaths } from '../../core/faces';
 import { inWebCore } from '../../core/coreSwitch';
@@ -127,7 +126,6 @@ export const SpeakerNode = memo(function SpeakerNode({
         updateNodeData<SpeakerNodeData>(node.id, { volume: Math.max(0, Math.min(1, next)) });
     }, [level, node.id, updateNodeData]);
 
-    const keepSocket = useSocket('keep');
     const wired = data.coreDriven as Record<string, string> | undefined;
 
     const inputPort = node.ports.find((p) => p.direction === 'input' && p.type === 'audio');
@@ -188,7 +186,7 @@ export const SpeakerNode = memo(function SpeakerNode({
             </div>
 
             {/* What is in a group is heard, and kept, where the group is. */}
-            {own && <div className="speaker-heard" onMouseDown={(e) => e.stopPropagation()}>{keepSocket}<HeardStrip node={node.id} /></div>}
+            {own && <SpeakerHeard node={node.id} />}
             {own && (wired?.keep ?? wired?.bars) && <NodeFold><PortDial node={node.id} port="bars" from={driven.get('bars')} value={data.bars ?? 4}>{({ value, driven: fed, socket }) => <div className="speaker-heard" onMouseDown={(e) => e.stopPropagation()}>
                 {socket}
                 <SegmentedControl

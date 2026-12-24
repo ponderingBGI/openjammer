@@ -252,7 +252,8 @@ same key closes it.
 - **What makes the list shorter stands over it**: the folders, and the tags that fit what is shown, most used
   first. Each press narrows it further, the same press widens it. The field finds names, artists, tags and folders;
   `120-126` finds those tempos. The bookmark in it keeps a search, which then stands before the tags.
-- **What a speaker just played is taken off its card's strip** (`src/core/keepHeard.ts`): a press puts the last bars on
+- **What a speaker just played is taken off its card's strip** (`src/core/keepHeard.ts`), which unfolds at the first
+  sound: a press puts the last bars on
   the canvas as a loop, a drag puts them on the shelf, a folder or a pad. `Alt+1`, `2`, `4` and `8` keep bars, `Alt+P`
   the last phrase on the next empty pad; so does a trigger wired into the speaker's `keep`, from a pad or a pedal.
   Played by hand, a loop comes in on the next bar at once. While something plays by itself it would sound twice, so it
@@ -389,6 +390,16 @@ and the instrument, and a recorder listens beside the speaker
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
 because it would howl.
+
+**A cable goes around the cards before it.** It runs through the gap between two of them, or past the
+outermost, and several in one gap lie side by side (`cableWays.ts`). So each is seen from socket to
+socket, however many cards there are. A card that is let go on a cable makes it swing aside, and one
+that has nothing before it hangs. A cable that runs back, to the left, only hangs.
+
+**A new card stands in line.** It takes the free place nearest to what it is wired to, and rather goes
+a little further to stand in a row or a column that is there (`freePlace`). Where one more row would
+push the canvas further away than one more column does, it begins a column, and what it feeds moves on
+to the right (`placeNew`). So eight instruments are not one long column that is seen from far away.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie

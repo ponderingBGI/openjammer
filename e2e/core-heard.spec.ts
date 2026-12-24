@@ -83,10 +83,14 @@ test('two bars of a beat stand on the canvas as a loop of exactly two bars', asy
     expect(await edit(page, 'node clock ctl.transport bpm=241 autoplay=0', 'node beat note.steps beats=1 s1=36 s2=38 s3=36 s4=38 s5=36 s6=38 s7=36 s8=38', 'node kit audio.drums', 'wire beat.notes -> kit.notes', 'unwire out.audio', 'wire kit.audio -> out.audio')).toBe('ok');
     await showCanvas(page);
     await still(page, 'out');
+    // Nothing was heard yet: the speaker has nothing to show.
+    const strip = card(page, 'out').locator('[data-heard]');
+    await expect(strip).toBeHidden();
     // Any press wakes the page's sound.
     await card(page, 'out').getByText('Speaker').first().click();
     await page.evaluate(() => (window as unknown as Core).__ojCore.session.request('transport clock play'));
-    const strip = card(page, 'out').locator('[data-heard]');
+    await expect(strip).toBeVisible();
+    await still(page, 'out');
     await expect.poll(async () => {
         const box = (await strip.boundingBox())!;
         // A bar and a half back from the last line, which is between now and a bar ago.

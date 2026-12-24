@@ -4,7 +4,6 @@ import { canvasCovered, useCanvasStore } from '../store/canvasStore';
 import { getNodeDimensions, useGraphStore } from '../store/graphStore';
 import type { EditPlace } from '../ai/ask/patchText';
 import type { Position } from '../engine/types';
-import { cablesOnScreen } from './cableLines';
 import { freePlace, measureRenderedCards, type CardBox, type CardSize, type SpawnBounds } from './spawnPlacement';
 
 /** The size every card on the canvas is really drawn at, in canvas units, by node id. */
@@ -54,7 +53,7 @@ export function cardsAt(level: string | null): Map<string, CardBox> {
 export function placeInSight(size: CardSize, level: string | null, at?: Position): Position {
     const view = canvasInSight();
     const middle = view ? { x: (view.left + view.right - size.width) / 2, y: (view.top + view.bottom - size.height) / 2 } : { x: 200, y: 200 };
-    return freePlace(at ?? middle, size, [...cardsAt(level).values(), ...pebbleCorner(view)], view, {}, cablesOnScreen());
+    return freePlace(at ?? middle, size, [...cardsAt(level).values(), ...pebbleCorner(view)], view);
 }
 
 /** The canvas as it is now, at the top or inside a group, for what an edit adds to a level to find its place on ({@link planEdit}). */
@@ -68,5 +67,5 @@ export function placesOnCanvas(at?: Position, level: string | null = null): Edit
     });
     // What they see is of the level they are at.
     const view = level === useCanvasNavigationStore.getState().currentViewNodeId ? canvasInSight() : undefined;
-    return { at, placeOf: (id) => nodes.get(prefix + id)?.position, sizeOf: (id) => sizes.get(prefix + id), view, kept: [...pebbleCorner(view), ...panels], cables: view && cablesOnScreen() };
+    return { at, placeOf: (id) => nodes.get(prefix + id)?.position, sizeOf: (id) => sizes.get(prefix + id), view, kept: [...pebbleCorner(view), ...panels] };
 }

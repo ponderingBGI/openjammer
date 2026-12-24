@@ -1,6 +1,6 @@
 import { forwardRef, memo, useImperativeHandle, useRef } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import { bundleGeometry, cableHang, cablePath, cablePoint, strandPath } from './cablePath';
+import { bundleGeometry, cableHang, cablePath, cablePoint, sameWay, strandPath } from './cablePath';
 import type { CableHang, CablePoint } from './cablePath';
 import type { CableKind } from './Cable';
 import { drawCable } from './cableLook';
@@ -17,6 +17,8 @@ export interface CableBundleWire {
 export interface CableBundleProps {
     /** The wires between the same two nodes, two or more. */
     wires: readonly CableBundleWire[];
+    /** The points the rope is laid through, around what stands before it. */
+    way?: readonly CablePoint[];
     /** What travels it — one colour for the whole bundle. */
     kind: CableKind;
     /** The ids of its wires that are chosen. All of them: the bundle is chosen. */
@@ -48,6 +50,7 @@ export interface CableBundleProps {
  */
 const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function CableBundle({
     wires,
+    way,
     kind,
     selectedIds = [],
     open = false,
@@ -67,7 +70,7 @@ const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function Cable
     const all = wires.length > 0 && wires.every((w) => chosen.has(w.id));
     const some = wires.some((w) => chosen.has(w.id));
     const { ropeStart, ropeEnd, one } = bundleGeometry(wires);
-    const rest = cableHang(ropeStart, ropeEnd);
+    const rest = cableHang(ropeStart, ropeEnd, way);
     const rope = cablePath(ropeStart, ropeEnd, rest);
     const at = temp ? ropeEnd : cablePoint(ropeStart, ropeEnd, rest, 0.5);
     /** The strands into the rope at its start, then those out of it at its end. */
@@ -112,7 +115,7 @@ const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function Cable
             </g>
             <g className="oj-bundle__fan">
                 {wires.map((w) => {
-                    const d = cablePath(w.start, w.end);
+                    const d = cablePath(w.start, w.end, cableHang(w.start, w.end, way));
                     const picked = chosen.has(w.id);
                     return (
                         <g key={w.id} className={`oj-cable-group${picked ? ' is-selected' : ''}`} data-cable-wire={w.id}>
@@ -156,6 +159,7 @@ function areEqual(prev: CableBundleProps, next: CableBundleProps): boolean {
     const prevSel = prev.selectedIds ?? [];
     const nextSel = next.selectedIds ?? [];
     return (
+        sameWay(prev.way, next.way) &&
         prev.kind === next.kind &&
         prev.open === next.open &&
         prev.ropeKey === next.ropeKey &&
