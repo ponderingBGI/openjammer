@@ -627,7 +627,7 @@ fn the_core_runs_as_one_module_with_no_imports() {
     };
     small(bytes, 1_800_000, 640_000);
     let files = &modules()[1];
-    small(files, 1_400_000, 490_000);
+    small(files, 1_700_000, 600_000);
     let files = Module::new(&ENGINE, files).unwrap();
     assert_eq!(files.imports().count(), 0, "a page gives it nothing either");
 

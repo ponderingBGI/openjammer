@@ -10,6 +10,7 @@ import { keptBytes } from '../../core/audition';
 import type { CoreSession } from '../../core/CoreSession';
 import { parseBlobRef } from '../../core/coreLive';
 import type { Rendered } from '../../core/coreRender';
+import { asWav } from '../../core/coreSamples';
 import { DRUM_KITS } from '../../core/recorded';
 import type { Arrangement, AudioSource } from '../../song/types';
 import { writeDawproject } from '../../song/files/writeDawproject';
@@ -29,6 +30,8 @@ export function midiOf(song: Arrangement, session: CoreSession | undefined): Blo
     return bytes && new Blob([bytes], { type: 'audio/midi' });
 }
 
+const isWav = (bytes: Uint8Array): boolean => String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF';
+
 /**
  * The sounds the song's clips play, by their source, and the names of those
  * that are not to be had. The app copies one that lies beside the patch from
@@ -40,11 +43,13 @@ async function soundsOf(song: Arrangement, session: CoreSession, beside?: Render
     const sounds = new Map<string, Kept>();
     const missing: string[] = [];
     for (const source of Object.values(song.sources ?? {}).filter((one): one is AudioSource => one.kind === 'audio' && played.has(one.id))) {
-        const hash = parseBlobRef(source.blob ?? '')?.hash;
-        if (hash && beside && here.has(hash)) sounds.set(source.id, beside.path.slice(0, -beside.hash.length) + hash);
+        const { hash, name = '' } = parseBlobRef(source.blob ?? '') ?? {};
+        if (hash && beside && here.has(hash) && /\.wav$/i.test(name)) sounds.set(source.id, beside.path.slice(0, -beside.hash.length) + hash);
         else {
             const bytes = hash ? await keptBytes(session, hash) : null;
-            if (bytes?.length) sounds.set(source.id, new Blob([bytes.slice()], { type: 'audio/wav' }));
+            // Another program is given WAV files, whatever the sound came in as.
+            const made = bytes?.length ? isWav(bytes) ? { bytes } : await asWav(bytes, source.name) : '';
+            if (typeof made !== 'string') sounds.set(source.id, new Blob([made.bytes.slice()], { type: 'audio/wav' }));
             else missing.push(source.name);
         }
     }

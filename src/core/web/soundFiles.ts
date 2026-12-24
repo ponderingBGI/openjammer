@@ -60,6 +60,12 @@ interface FilesExports {
     oj_bytes_len(): number;
 }
 
+/** A sound file read: a number from -1 to 1 for each frame of each channel. */
+export interface FileRead {
+    rate: number;
+    channels: Float32Array<ArrayBuffer>[];
+}
+
 const NONE = new Uint8Array(0);
 
 export class SoundFiles {
@@ -85,6 +91,16 @@ export class SoundFiles {
         const raw = this.left().buffer;
         const size = frames * channels * 4;
         return { line, sound: { rate, channels, samples: new Float32Array(raw.slice(0, size)), attacks: new Uint32Array(raw.slice(size)) } };
+    }
+
+    /** Read any sound file: its first two channels, or why it cannot be read. */
+    read(bytes: Uint8Array): FileRead | { why: string } {
+        const answer = this.ask('read', bytes);
+        const [, rate, channels] = /^read (\d+) (\d+)\nok$/.exec(answer) ?? [];
+        if (!rate) return { why: reasons(answer).join('; ') || answer };
+        const samples = new Float32Array(this.left().buffer);
+        const frames = samples.length / Number(channels);
+        return { rate: Number(rate), channels: Array.from({ length: Number(channels) }, (_, n) => samples.subarray(n * frames, (n + 1) * frames)) };
     }
 
     /**
