@@ -31,6 +31,8 @@ Under the controls an open card reads out the number, text and colour outputs. A
 
 What the interface knows of a kind beyond its ports is in one file, `src/core/cards/<kind>.ts`, and a panel of its own is the default export of `src/components/Nodes/faces/<kind>.tsx`. Both are found by their names, so a new kind adds its files and touches no list that others are working on. `src/core/cards/card.ts` says all that a card can hold; `text.lyrics` and `audio.tuner` are examples.
 
+A sound that people know by a name of its own, and that is only a setting of a kind, is no kind: it goes under `ready` on the card of that kind. "Telephone" is an `audio.filter`, "Hall" an `audio.reverb`. It is found by its name, and the card is called so.
+
 `liveFaces.ts`, `kindWords.ts`, `shownInputs.ts` and `shownOutputs.ts` gather the cards, and hold what all the recorded instruments share: they name no single kind. Ports that come in rows (steps, drawbars, a looper's layers) have their names in `src/core/kindPorts.ts`.
 
 Then run `bun run kinds`: it writes the kind's ports, as the engine says them, into a file of its own for the interface's tests.

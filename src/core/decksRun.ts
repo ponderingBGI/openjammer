@@ -21,6 +21,7 @@ import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useLibraryStore } from '../store/libraryStore';
 import { placesOnCanvas } from '../utils/canvasInSight';
 import { stepBackFor } from '../utils/stepBack';
+import { askNow, numberIn } from './askNow';
 import { tempoIsShared } from './coreClock';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreAnswer, CoreSession } from './CoreSession';
@@ -46,7 +47,6 @@ const [ASK_AGAIN, ASKED] = [40, 60];
 const READS = 6000;
 
 const wait = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
-const numberIn = (value: string | undefined) => Number(value ?? 0) || 0;
 
 /** The player each Decks was made for in this visit. A redo makes the same one again. */
 const madeFor = new WeakMap<CoreSession, Map<string, string>>();
@@ -69,12 +69,6 @@ const isUndone = (entry: HistoryEntry): boolean | null => {
     const at = entries.indexOf(entry);
     return at < 0 ? null : at >= cursor;
 };
-
-/** What an output says now. */
-async function askNow(session: CoreSession, ref: string): Promise<number> {
-    const said = await session.watch(ref);
-    return numberIn(said.lines.find(({ head, rest }) => head === 'value' && rest.startsWith(`${ref} `))?.rest.split(' ')[1] ?? session.values.get(ref));
-}
 
 const saidBy = (session: CoreSession, decks: string): DecksSaid => {
     const [front, coming, waiting, progress] = SAYS.map((port) => numberIn(session.values.get(`${decks}.${port}`)));

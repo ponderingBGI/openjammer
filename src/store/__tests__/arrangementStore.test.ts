@@ -207,7 +207,7 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         expect(store().transportPending).toBeNull();
         expect(core.seek).not.toHaveBeenCalled();
 
-        beginSong();
+        beginSong({ instrument: 'synth', also: [], name: 'Synth' });
         expect(store().arrangement!.tracks).toHaveLength(1);
         expect(core.seek).toHaveBeenLastCalledWith(expect.anything(), 7680);
         store().play();

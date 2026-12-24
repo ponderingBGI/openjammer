@@ -238,6 +238,10 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
+- "A minor" says what key the song is in. "Change key to d minor" moves its tunes there, the shorter way, never its drums; a
+  song in major is not moved to a minor key, for that is another tune. The key goes along with "octave up" and "semitone up".
+- "Mute everything" mutes the speakers, "unmute everything" lets them and every track be heard, and "master volume" brings the
+  speaker close. "Clear everything" begins a new project: the one before is kept.
 - In a set, a track and a part of the song answer too: "only drums" (and no other), "drums off", "drums on", "unmute
   everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
   name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).
@@ -486,8 +490,19 @@ same name. Never another number, because that is somebody's dial.
 or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). A lane that has no
 track yet stands for its card. So each part is
 played alone and kept in its own lane, and what was played before stays with its instrument. Undo
-passes over that move, and where it takes the instrument in hand away, the keyboard goes on to the last one that stays. A layer, a split, a cable pulled out or a second keyboard is somebody's own
+passes over that move, and where it takes the instrument in hand away, the keyboard goes on to the last one that stays.
+The knobs and faders the app gave a controller go along with its keys, to the loudness and the dials
+of the instrument in hand, and what they leave stays as the hand had it. A knob somebody gave to a
+dial by hand stays on that dial, whatever the keys play. A layer, a split, a cable pulled out or a second keyboard is somebody's own
 patch, and stays; so does the keyboard while a take is recorded.
+
+**One keyboard plays two sounds, by name** (`src/core/sharedKeys.ts`, `src/components/Ask/keysCommands.ts`). "Layer strings" puts
+strings under what the keys play, "split keyboard" a bass under the left hand, "piano left hand" or "split bass and
+piano" what is named, "split at c3" where it is said, and "unsplit" makes it one sound again. "Piano octave up" moves
+one of them. It is no mode: the cables and the two Key range cards are those a hand would lay, to be turned and pulled
+apart. What sounds at once is chosen from the cards that are there, and comes along where it is not. An instrument that
+something else plays, a sequencer or an arpeggiator, is left alone. Each hand has a lane of its own, whose track stands
+behind its card and holds only what that hand played ([timeline.md](timeline.md)).
 
 **The letters stand on what they strike.** Drums and pads need no piano. While the keys of the
 computer play only such a card, a column of letters is one drum, the kick first, and each drum wears

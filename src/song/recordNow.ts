@@ -1,5 +1,5 @@
 import { useArrangementStore } from '../store/arrangementStore';
-import { beginSong, firstLane, inHands, laneOf, laneTrack, sungInto } from './beginSong';
+import { beginSong, firstLane, inHands, laneOf, laneTrack, sungInto, type OpenLane } from './beginSong';
 import { hearsOthers } from './groups';
 import { useInk } from './ink';
 
@@ -25,10 +25,13 @@ export function recordNow(instrument?: string): void {
     void useArrangementStore.getState().record();
 }
 
+/** With nothing to play yet, the take waits for the keyboard that is plugged in next. */
+const TO_COME: OpenLane = { instrument: 'track-1', also: [], name: 'Track 1' };
+
 /** The tracks a take of `instruments` goes into. One track at most is made for it: what else is played stays in sight as ink. */
 function takesOf(instruments: readonly string[]): string[] {
     const meant = new Set([useInk.getState().phrases.at(-1)?.on, ...sungInto()]);
-    const all = beginSong(firstLane() ?? instruments.map(laneOf).find((lane) => typeof lane === 'object')).tracks;
+    const all = beginSong(firstLane() ?? instruments.map(laneOf).find((lane) => typeof lane === 'object') ?? TO_COME).tracks;
     const lanes = instruments.map((on) => ({ on, lane: laneOf(on) }));
     const tracks = lanes.flatMap(({ lane }) => (typeof lane === 'string' ? [lane] : []));
     const fresh = lanes.filter(({ lane }) => typeof lane === 'object');
