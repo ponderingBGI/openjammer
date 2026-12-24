@@ -2,7 +2,8 @@
 //!
 //! The person picks one in the system's folder dialog, and the page may from
 //! then on list the sounds in it, read them, and put a new one into it. It
-//! never names a folder itself: it says the id of one that was picked and a
+//! never names a folder itself, but for the one of the songs that Openjammer
+//! keeps for the person ([`folder_songs`]): it says the id of one that was picked and a
 //! path under it, and what that leads to must lie under the picked folder by
 //! its real path, so neither `..` nor a link leads out of it. The picked
 //! folders are kept in the app's own data ([`Kept`]).
@@ -240,6 +241,20 @@ pub async fn folder_pick(app: tauri::AppHandle) -> Result<Option<Picked>, String
             .blocking_pick_folder()
             .and_then(|picked| picked.into_path().ok());
         picked.map(|folder| kept.keep(&folder)).transpose()
+    })
+    .await
+}
+
+/// The folder of the songs that Openjammer keeps for the person: `Songs` in
+/// its own folder among their music. It is made when it is not there.
+#[tauri::command]
+pub async fn folder_songs(app: tauri::AppHandle) -> Result<Picked, String> {
+    let kept = Kept::of(&app)?;
+    let music = app.path().audio_dir().map_err(|e| e.to_string())?;
+    away(move || {
+        let songs = music.join("OpenJammer").join("Songs");
+        std::fs::create_dir_all(&songs).map_err(|e| e.to_string())?;
+        kept.keep(&songs)
     })
     .await
 }

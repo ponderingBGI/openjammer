@@ -185,6 +185,10 @@ export const HINTS = {
     librarySound: { hint: 'Hear it', explain: 'Press it, or walk with the arrows; a press along its wave starts there. Enter, a double press or a drag puts it to use.' },
     libraryWords: { hint: 'Name and #tags', explain: 'Change its name, and add tags as #words. Choose several to tag them all.' },
     libraryKeep: { hint: 'Keep this search', explain: 'It stands among the tags from then on. Press again to let go of it.' },
+    freeSongs: { hint: 'Find free songs', explain: 'Songs whose artists let everybody keep them. What you type here is then looked for at the Internet Archive too.' },
+    freeSong: { hint: 'Hear it', explain: 'It plays from the web. Enter, a double press or a drag keeps it offline and puts it to use.' },
+    freeSongKeep: { hint: 'Keep offline', explain: 'The best file there is of it goes into your folder Songs, with its licence in it.' },
+    licence: { hint: 'Read the licence', explain: 'What the artist allows. It is written into the file too.' },
     soundMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
     libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 
