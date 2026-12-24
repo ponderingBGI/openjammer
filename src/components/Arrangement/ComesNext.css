@@ -1,0 +1,12 @@
+.arrangement-comes-next {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: color-mix(in oklab, var(--accent-primary) 45%, transparent);
+    transform-origin: left;
+    animation: comes-next linear both;
+}
+/* The name stays on top of what fills it. */
+.arrangement-section-chip:has(> .arrangement-comes-next) { isolation: isolate; border-color: var(--accent-primary); color: var(--text-primary); }
+@keyframes comes-next { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .arrangement-comes-next { animation: none; } }

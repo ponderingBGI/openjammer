@@ -12,7 +12,8 @@ import { Hint } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { HINTS } from '../../hints';
 import { outputsOf, partOf, readMap } from '../../midi/controls';
-import { PRESSES, readDoes } from '../../midi/does';
+import { pressName } from '../../core/presses';
+import { readDoes } from '../../midi/does';
 import { controlFor, controlName, nameMatches, readSource, sameSource } from '../../midi/devices';
 import { onHeard, useDevices } from '../../midi/deviceStore';
 import { drawnSize, type Face } from '../../midi/learn';
@@ -151,7 +152,7 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
                 const from = main ? socket?.(main) : undefined;
                 const words = controlName(control);
                 const press = presses.find(([, other]) => sameSource(other, source))?.[0];
-                return <Hint key={source} {...HINTS.deviceControl} hint={press ? `${words}: ${PRESSES[press] ?? press}` : words}><button
+                return <Hint key={source} {...HINTS.deviceControl} hint={press ? `${words}: ${pressName(press)}` : words}><button
                     type="button"
                     {...from}
                     className={`device__control device__control--${type}${type === 'wheel' && w > h ? ' is-across' : ''}${sticks.some((one) => one.includes(source)) ? ' is-stick' : ''}${from?.['data-port-connected'] ? ' is-wired' : ''}${device.guessed?.has(source) ? ' is-guessed' : ''}`}

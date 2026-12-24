@@ -373,6 +373,33 @@ fn a_loop_closed_after_its_end_goes_on_in_time_with_what_it_owes() {
 }
 
 #[test]
+fn another_part_of_the_song_begins_on_the_line_and_owes_nothing() {
+    // The part that comes next by itself, and at beat 8 the one to go to.
+    let parts = song(&[
+        (2880, 1920, 36),
+        (3840, 960, 50),
+        (7680, 480, 40),
+        (8640, 240, 42),
+    ]);
+    let mut run = Run::new(&parts, settings(120.0));
+    run.play(48_000, 64);
+    run.block(64, &[(0, Command::SeekAt(8.0, 4.0))]);
+    run.play(96_000, 64);
+    assert_eq!(run.ons(), [(72_000, 36), (96_000, 40), (120_000, 42)]);
+    // What reaches over the line is let go on it.
+    assert_eq!(run.offs()[0], (96_000, 36));
+
+    // Asked 100 ms after the line, the first note sounds at once, and the
+    // rest where a jump in time has it.
+    let mut run = Run::new(&parts, settings(120.0));
+    run.play(100_800, 64);
+    let at = run.start;
+    run.block(64, &[(0, Command::SeekAt(8.0, 4.0))]);
+    run.play(48_000, 64);
+    assert_eq!(run.ons()[2..], [(at, 40), (120_000, 42)]);
+}
+
+#[test]
 fn a_stop_and_a_pause_leave_nothing_on() {
     let mut run = Run::new(&song(&[(0, 7680, 50), (0, 7680, 52)]), settings(120.0));
     run.play(24_000, 64);
