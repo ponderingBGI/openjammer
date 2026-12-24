@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Following, goneOn, goneRound, lastHeard, playedTo, type Stretch } from '../songsAlong';
+import { Following, goneOn, goneRound, lastHeard, playedTo, wentOn, type Stretch } from '../songsAlong';
 
 /** 120 BPM: two beats a second, the first downbeat half a second in. */
 const GRID = { bpm: 120, first: 0.5 };
@@ -101,6 +101,21 @@ describe('a song that is played along with the timeline', () => {
         // The timeline went round: the same place again, or the beats after it a round later.
         expect(goneOn(one, { ...one, since: 13_300, until: 26_000 })).toBeNull();
         expect(goneOn(one, { ...next, since: 31_000 })).toBeNull();
+    });
+
+    it('goes on past a Stop that came just after late words had ended it', () => {
+        const { told, following } = follow();
+        plays(following, { beat: 0, seconds: 0.5, long: 4 });
+        // The page stood still: the song's words are half a second behind for a moment.
+        plays(following, { beat: 8, seconds: 4.5, long: 0.2, late: 0.5 });
+        following.end(true);
+        expect(told.map(({ goesOn }) => goesOn)).toEqual([false]);
+        const one = { heard: 3, leaves: null, until: 5000 };
+        expect(wentOn(one, 3, 5300)).toBe(true);
+        // It was cut or stopped before, its row left, or that was a while ago.
+        expect(wentOn(one, 4, 5300)).toBe(false);
+        expect(wentOn({ ...one, leaves: 8 }, 3, 5300)).toBe(false);
+        expect(wentOn(one, 3, 9500)).toBe(false);
     });
 
     it('is one clip that goes round where a loop played, also one that came in half way', () => {
