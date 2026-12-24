@@ -6,17 +6,17 @@
 
 import { act, cleanup } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { toggleTransport } from '../../../core/toggleTransport';
+import { pressSpace } from '../../../core/toggleTransport';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../../store/uiViewStore';
 import { chosen, goInside, noteElement, noteOf, notes, press, roll, stubBrowser, undoSteps } from './inside';
 
-vi.mock('../../../core/toggleTransport', () => ({ toggleTransport: vi.fn() }));
+vi.mock('../../../core/toggleTransport', () => ({ pressSpace: vi.fn() }));
 
 beforeAll(stubBrowser);
-beforeEach(() => { vi.mocked(toggleTransport).mockClear(); goInside(); });
+beforeEach(() => { vi.mocked(pressSpace).mockClear(); goInside(); });
 afterEach(cleanup);
 
 const choose = (...noteIds: string[]) => act(() => useEditingContextStore.getState().setSelection('arrangement', { noteIds }));
@@ -95,7 +95,7 @@ describe('the keys inside a clip', () => {
 
     it('go on playing, seeking, marking and snapping', () => {
         press(' ');
-        expect(toggleTransport).toHaveBeenCalledOnce();
+        expect(pressSpace).toHaveBeenCalledOnce();
         press('g', { altKey: true });
         expect(useEditingContextStore.getState().snapMode).toBe('off');
         press('m', { ctrlKey: true });
@@ -126,7 +126,7 @@ describe('letters that put notes in', () => {
         press(' ');
         press('w');
         expect(noteOf(chosen().noteIds[0]!)).toMatchObject({ tick: 2 * first.durTick, pitch: 61 });
-        expect(toggleTransport).not.toHaveBeenCalled();
+        expect(pressSpace).not.toHaveBeenCalled();
         press('Backspace');
         expect(notes()).toHaveLength(4);
         expect(step().positionTick).toBe(3840 + 2 * first.durTick);

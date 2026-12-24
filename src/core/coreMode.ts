@@ -21,6 +21,7 @@ import { AddonAsks } from '../components/Addons/AddonAsks';
 import { usePatchAlone, usePillTransport } from './coreTransport';
 import { playOrStop } from './playOrStop';
 import { keepLast, keepLoop, keepSound } from './keepHeard';
+import { hush } from './audition';
 import { stopAllSound } from './stopAllSound';
 import { bundleColour, bundleOutputs, cablesOf, joinOf, speaks } from './cables';
 import { bundleAims, dropBundle, movable, ropeInHand } from './coreCables';
@@ -35,7 +36,7 @@ export { carryOldSongWhenLive } from './desktopOldSong';
 export { tauriBridge } from './desktopBridge';
 
 /** What the top pill, Space and Ctrl+. need of the patch's transport (`coreTransport.ts`). */
-const transport = { usePillTransport, usePatchAlone, toggleCoreTransport: playOrStop, stopAllSound };
+const transport = { usePillTransport, usePatchAlone, toggleCoreTransport: playOrStop, stopAllSound, hush };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
 export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, TrackFace, CoreLibraryHost, placeSound, keepLoop, keepLast, keepSound, dropTakeOnCanvas, dropFiles, AddonAsks, transport, cables: { cablesOf, bundleOutputs, bundleColour, bundleAims, dropBundle, movable, ropeInHand, cableFeed, joinOf, speaks, portName: corePortName, BundleHandle } };

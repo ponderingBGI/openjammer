@@ -219,6 +219,13 @@ export function hearFrom(part: number): void {
     void playing?.voice.from(part);
 }
 
+/** Let go of the sound that is heard, where there is one. Whether there was. */
+export function hush(): boolean {
+    const heard = useHearing.getState().id !== null;
+    if (heard) stopHearing();
+    return heard;
+}
+
 /** Let go of the sound that is heard, without a click. */
 export function stopHearing(): void {
     turn++;

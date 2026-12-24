@@ -38,7 +38,11 @@ test('sounds are heard on the shelf, and nothing else changes', async ({ page })
     await expect.poll(() => heard(page)).toBeGreaterThan(0.2);
     expect(await patch(page)).toEqual(before);
     await expect(page.getByRole('button', { name: /^Undo/ })).toBeDisabled();
-    // The letters are notes all the while, and Space is the song's.
+    // Space stops what is heard, and the song stays where it is.
+    await page.keyboard.press(' ');
+    await expect.poll(() => heard(page)).toBeLessThan(0.001);
+    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+    // The letters are notes all the while.
     await keyboardOn(page);
     await page.keyboard.down('z');
     await expect(page.locator('[data-core-key][aria-pressed="true"]')).toHaveCount(1);

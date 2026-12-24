@@ -48,7 +48,7 @@ import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
 import { HINTS } from '../../hints';
 import { useFollowsDock } from '../Dock/dockMotion';
-import { toggleTransport } from '../../core/toggleTransport';
+import { pressSpace } from '../../core/toggleTransport';
 import { coreParts } from '../../core/coreParts';
 import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 
@@ -763,7 +763,7 @@ export function NodeCanvas() {
 
             if (actionId === 'canvas.transport' && !e.repeat) {
                 e.preventDefault();
-                toggleTransport();
+                pressSpace();
                 return;
             }
 
