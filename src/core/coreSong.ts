@@ -50,7 +50,7 @@ import { setSongTransportDriver, songTransportDriven, tempoPlayedTo, useArrangem
 import { buildTempoMap, mapText, readMap, tempoAt, tickToSample, tidyMeters, tidyTempos } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, SongMeter, SongTempo, Source } from '../song/types';
 import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
-import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
+import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, sameConst, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
 import { EffectsFollow, effectsAlong } from './clipEffects';
@@ -64,6 +64,7 @@ import { inWebCore } from './coreSwitch';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
 import { unkeptMode } from './keysModes';
+import { isKeptFree } from './keptFree';
 import { effectOf, isNotes, isSound, notesInto, notesReach, playedBy, wiresOut } from './passes';
 import { effectsAlone, nodeLine, turnedLike } from './effectsLike';
 import { attachSends, sendLines, sendsOf, withoutSends } from './sends';
@@ -588,23 +589,6 @@ export function keepGains(want: CoreDoc, had: CoreDoc): CoreDoc {
 
 // ---- differences --------------------------------------------------------------
 
-function sameConst(a: string | undefined, b: string | undefined): boolean {
-    if (a === b) return true;
-    if (a === undefined || b === undefined) return false;
-    let x: CoreConst;
-    let y: CoreConst;
-    try {
-        x = parseConst(a);
-        y = parseConst(b);
-    } catch {
-        return false;
-    }
-    if (x.type === 'number' && y.type === 'number') return Math.fround(x.value) === Math.fround(y.value);
-    if (x.type === 'colour' && y.type === 'colour') return x.value.every((c, i) => Math.fround(c) === Math.fround(y.value[i]!));
-    if (x.type === 'text' && y.type === 'text') return x.value === y.value;
-    return false;
-}
-
 /**
  * The ops that make the song `from` into `to`, as the engine takes them
  * (without the `song ` in front): a node that went is deleted, a new one
@@ -639,7 +623,7 @@ export function sameSong(a: CoreDoc, b: CoreDoc): boolean {
 
 function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
     let id = base;
-    for (let n = 2; patch.nodes.has(id) || taken.has(id); n++) id = `${base}-${n}`;
+    for (let n = 2; patch.nodes.has(id) || taken.has(id) || isKeptFree(id); n++) id = `${base}-${n}`;
     taken.add(id);
     return id;
 }
@@ -1432,14 +1416,6 @@ function besides(read: Arrangement, made: Arrangement): Arrangement | null {
     return { ...read, tracks: [...read.tracks, ...made.tracks], sources: { ...read.sources, ...made.sources } };
 }
 
-/** The arrangement is being set from the engine's song: a read, not a song started. */
-let readingSong = false;
-
-/** Whether the change to the arrangement under way is the engine's song read (on open, or a version put back), not an edit. */
-export function songBeingRead(): boolean {
-    return readingSong;
-}
-
 /**
  * Follow the song on one session: send what the arrangement changes, take
  * in what others change, and play the song on the patch's transport.
@@ -1548,7 +1524,6 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const arr = arrangementFromSong(session.song, context());
         for (const track of arr.tracks) if (coming.has(songId(trackOf(track)))) track.ref = state.arrangement?.tracks.find((own) => trackOf(own) === trackOf(track))?.ref ?? track.ref;
         adopting = true;
-        readingSong = true;
         try {
             if (!loaded || !state.arrangement) {
                 const read = arr.tracks.length || arr.sources || arr.locations ? arr : null;
@@ -1576,7 +1551,6 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             if (!waiting) follow(cloneDoc(session.song));
         } finally {
             adopting = false;
-            readingSong = false;
         }
         if (!waiting) settleTakes();
     };

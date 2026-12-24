@@ -16,7 +16,7 @@
 use crate::midi::{plain, Midi, Opened, Out};
 use crate::transport::{Command, Lead, Motion, Pulse, Pulses, Transport, PER_BEAT};
 use oj_core::Const;
-use oj_notes::out::{at_rest, silence, Said};
+use oj_notes::out::{at_rest, silence, Said, WHEEL};
 use oj_wire::first;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -293,6 +293,13 @@ impl Clock {
     /// Whether there is anything to do for a block.
     pub fn works(&self) -> bool {
         self.leads || self.from.is_some() || !self.to.is_empty() || !self.plays.is_empty()
+    }
+
+    /// Play with no machine any more.
+    pub fn leave(&mut self) {
+        self.from = None;
+        self.to.clear();
+        self.plays.clear();
     }
 
     /// A message of a clock came from an input.
@@ -584,6 +591,16 @@ impl Machine {
         }
     }
 
+    /// It is played no more: nothing sounds on it, and its wheel is down.
+    fn close(&mut self, known: &Known) {
+        self.let_go(known);
+        for [status, first, second] in known.set.iter().copied() {
+            if (status >> 4, first) == (0xb, WHEEL) && second > 0 {
+                (self.out)(&[status, WHEEL, 0]);
+            }
+        }
+    }
+
     /// Let go of what is down on it.
     fn let_go(&mut self, known: &Known) {
         for (c, held) in (0u8..).zip(known.held) {
@@ -673,7 +690,7 @@ impl Machines {
                     }
                     machine.stop();
                     if let Some(known) = known.get_mut(&machine.name) {
-                        machine.let_go(known);
+                        machine.close(known);
                         known.rest();
                     }
                     false
@@ -789,8 +806,12 @@ fn send(mut ring: rtrb::Consumer<(Instant, Send)>, opened: &Receiver<Opened>, lo
             }
         }
     }
-    machines.open.iter_mut().for_each(Machine::stop);
-    machines.let_go();
+    for machine in &mut machines.open {
+        machine.stop();
+        if let Some(known) = machines.known.get(&machine.name) {
+            machine.close(known);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -14,8 +14,8 @@ import { memory } from './memoryStorage';
 async function shown(readOnly: boolean) {
     const store = memory();
     const meta = await store.storage.create('Wobble');
-    const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly, recent: [meta], versions: '', logBytes: 0 };
-    showProject(project, null, null, [], []);
+    const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly, recent: [meta], steps: '' };
+    showProject(project, new Map(), []);
     return { store, meta };
 }
 
@@ -47,8 +47,8 @@ describe('opening another project', () => {
         const other = await store.storage.create('Other');
         store.failWith(() => 'QuotaExceededError: the disk is full');
         const writer = new ProjectWriter(store.storage, meta.id, () => {});
-        const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [other], versions: '', logBytes: 0 };
-        showProject(project, writer, null, [], []);
+        const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [other], steps: '' };
+        showProject(project, new Map([[meta.id, writer]]), []);
         writer.keep({ patch: ['1@p set a.b 1'], layout: [] });
         await writer.drained();
         return { store, meta, other, writer };
@@ -78,7 +78,7 @@ describe('projectSavers', () => {
     it('keeps the project unsaved while a sound is not written, though the log is, and writes it with a later edit', async () => {
         const store = memory();
         const meta = await store.storage.create('Wobble');
-        const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [meta], versions: '', logBytes: 0 };
+        const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [meta], steps: '' };
         const said: Array<[SaveState, string | undefined]> = [];
         const { writer, desk } = projectSavers(project, (state, why) => said.push([state, why]));
         const bytes = new Uint8Array(64).fill(3);
@@ -107,7 +107,7 @@ describe('projectSavers', () => {
     it('writes nothing in a read-only tab', async () => {
         const store = memory();
         const meta = await store.storage.create('Wobble');
-        const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: true, recent: [meta], versions: '', logBytes: 0 };
+        const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: true, recent: [meta], steps: '' };
         const { writer, desk } = projectSavers(project, () => {});
         expect(writer).toBeNull();
         await desk.put('ab'.repeat(32), new Uint8Array(4));

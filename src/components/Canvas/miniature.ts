@@ -11,7 +11,8 @@ import type { Camera } from './camera';
 
 /** The window on the card, in the card's own pixels. */
 export const WINDOW = { width: 192, height: 112 };
-const MARGIN = 14;
+/** The room left around the cards. */
+export const MARGIN = 14;
 /** One small node inside does not fill the window. */
 const LARGEST = 0.3;
 
@@ -31,18 +32,18 @@ export function rememberSizes(level: HTMLElement): void {
 }
 
 /** How the inside lies in the window: `window = k * inside + (x, y)`. */
-export function miniatureCamera(nodes: readonly GraphNode[]): Camera | null {
+export function miniatureCamera(nodes: readonly GraphNode[], window = WINDOW): Camera | null {
     if (nodes.length === 0) return null;
     const boxes = nodes.map(boxOf);
     const left = Math.min(...boxes.map((box) => box.x));
     const top = Math.min(...boxes.map((box) => box.y));
     const width = Math.max(...boxes.map((box) => box.x + box.width)) - left;
     const height = Math.max(...boxes.map((box) => box.y + box.height)) - top;
-    const k = Math.min(LARGEST, (WINDOW.width - 2 * MARGIN) / width, (WINDOW.height - 2 * MARGIN) / height);
+    const k = Math.min(LARGEST, (window.width - 2 * MARGIN) / width, (window.height - 2 * MARGIN) / height);
     return {
         k,
-        x: (WINDOW.width - width * k) / 2 - left * k,
-        y: (WINDOW.height - height * k) / 2 - top * k,
+        x: (window.width - width * k) / 2 - left * k,
+        y: (window.height - height * k) / 2 - top * k,
     };
 }
 
@@ -50,9 +51,10 @@ export const insideOf = (nodeId: string): GraphNode[] => useGraphStore.getState(
 
 interface MiniatureCard extends Box { id: string; group: boolean }
 interface MiniatureCable { id: string; path: string; audio: boolean }
+export interface Miniature { camera: Camera; cards: MiniatureCard[]; cables: MiniatureCable[] }
 
-export function miniature(nodes: readonly GraphNode[], connections: readonly Connection[]): { camera: Camera; cards: MiniatureCard[]; cables: MiniatureCable[] } | null {
-    const camera = miniatureCamera(nodes);
+export function miniature(nodes: readonly GraphNode[], connections: readonly Connection[], window = WINDOW): Miniature | null {
+    const camera = miniatureCamera(nodes, window);
     if (!camera) return null;
     const cards = nodes.map((node) => {
         const box = boxOf(node);

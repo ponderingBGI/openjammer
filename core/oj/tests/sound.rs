@@ -842,6 +842,84 @@ fn hear_served(name: &str, testing: &str) -> usize {
     start
 }
 
+/// Who plays along plays to what they hear, and what they play is in the
+/// patch one round trip later. The song counts up on the right as it is
+/// heard, and the input counts up too, on the left as it comes out again.
+#[test]
+fn what_is_played_to_a_song_is_recorded_where_it_was_heard() {
+    let _alone = quiet::alone();
+    let scratch = Scratch::new("along");
+    let count: Vec<f32> = (0..10 * 48_000).map(|n| n as f32 / 480_000.0).collect();
+    let frame = |sample: f32| (f64::from(sample) * 480_000.0).round() as i64;
+    let file = scratch.path("in.wav");
+    oj::wav::write(Path::new(&file), &count, 1, 48_000).unwrap();
+    let patch = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120 autoplay=0\nnode mic audio.in\n\
+         node song timeline.track\nnode band timeline.track arm=1\n\
+         node rec audio.recorder\n\
+         node left audio.pan pan=-1\nnode right audio.pan pan=1\n\
+         node both audio.mix\nnode out audio.out\n\
+         wire mic.audio -> rec.audio\nwire band.start -> rec.start\nwire band.stop -> rec.stop\n\
+         wire mic.audio -> left.audio\nwire song.audio -> right.audio\n\
+         wire left.audio -> both.a\nwire right.audio -> both.b\nwire both.audio -> out.audio\n",
+    );
+    let wav_file = std::fs::read(&file).unwrap();
+    let blobs = oj::blobs::own_dir(Path::new(&patch));
+    let hex = oj::hash::hex(&oj::blobs::put_in(&blobs, &wav_file).unwrap());
+    scratch.write(
+        "p.oj.song",
+        &format!(
+            "node s song ppq=960\nnode song track\nnode band track\n\
+             node a audio sound=blob:{hex}:in.wav frames=480000 rate=48000 channels=1\n\
+             node c clip track=\"song\" source=\"a\" at=0 len=9600\n"
+        ),
+    );
+    let capture = scratch.path("heard.wav");
+    let more = [
+        "--device",
+        "null",
+        "--capture",
+        &capture,
+        "--input-file",
+        &file,
+    ];
+    let serving = Serving::start(&patch, &more);
+    std::thread::sleep(Duration::from_millis(1500));
+    let (_, said) = oj(&["tell", &patch, "audio"]);
+    let trip: f64 = (said.split_whitespace())
+        .filter_map(|word| word.strip_prefix("latency_ms=")?.parse::<f64>().ok())
+        .sum();
+    assert!(trip > 20.0, "{said}");
+    for ask in ["record on", "transport play"] {
+        assert!(oj(&["tell", &patch, ask]).0);
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(oj(&["tell", &patch, "transport", "stop"]).0);
+    std::thread::sleep(Duration::from_millis(500));
+    let text = std::fs::read_to_string(scratch.path("p.oj.song")).unwrap();
+    serving.stop(&patch);
+
+    let take = (text.lines())
+        .filter_map(|line| line.split_once("sound=blob:")?.1.split(':').next())
+        .find(|hash| *hash != hex)
+        .unwrap_or_else(|| panic!("{text}"));
+    let (_, take) = wav(&blobs.join(take).display().to_string());
+    let (_, heard) = wav(&capture);
+    let (left, right) = (heard.iter().step_by(2), heard.iter().skip(1).step_by(2));
+    let (left, right): (Vec<f32>, Vec<f32>) = (left.copied().collect(), right.copied().collect());
+    // Where the song's first frame was heard, and what the input took then:
+    // what comes out then was taken one round trip before.
+    let some = right.iter().position(|s| frame(*s) > 20_000).unwrap();
+    let begins = some as i64 - frame(right[some]);
+    let taken = frame(left[some]) - frame(right[some]) + (trip * 48.0) as i64;
+    let off = frame(take[0]) - taken;
+    assert!(begins > 0 && off.abs() < 240, "{off} frames off, {trip} ms");
+    // As long as the pass, and nothing of it is missing.
+    assert!(take.len() > 48_000);
+    assert_eq!(frame(take[40_000]) - frame(take[0]), 40_000);
+}
+
 #[test]
 fn inputs_are_listed_and_one_that_cannot_be_heard_is_refused_clearly() {
     let (ok, said) = oj(&["devices"]);
