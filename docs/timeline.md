@@ -224,6 +224,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **In a loop, each round is heard in the next.** What was played goes into the song just before the
   loop comes round. A key still held ends with the round. One struck a moment before the end is the
   first beat of the next round, played early, and stands on it.
+- **What a looper records is the looper's.** Played while a looper behind the instrument records, it
+  is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
+  would be heard twice. A press or `Enter` still makes it a clip.
 - **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
   with the canvas alone, a loop stays as it is under any solo.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,

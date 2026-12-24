@@ -13,7 +13,7 @@ import { setSongTransportDriver, useArrangementStore, type SongTransportDriver }
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { shownPhrase, useInk } from '../ink';
+import { keepPhrase, shownPhrase, useInk } from '../ink';
 import { playSong, showsInk } from '../playInk';
 import { Take } from '../soundInk';
 import { buildTempoMap, tickToSample } from '../tempoMap';
@@ -119,6 +119,26 @@ describe('Play', () => {
         strike(64);
         useInk.getState().look('synth', -1);
         expect(shownPhrase(useInk.getState(), 'synth')!.notes[0]!.pitch).toBe(60);
+    });
+
+    it('leaves what a looper recorded to the looper, and a press still keeps it', async () => {
+        store().setArrangement(songWith());
+        const { press, release } = useInk.getState();
+        press('keys', 60, 100, now, { tick: 0, rolling: false, looped: true, ticksPerMs: PER_MS }, 'synth');
+        release('keys', 60, now += 200);
+        expect(showsInk()).toBe(false);
+        playSong();
+        expect(clips()).toHaveLength(0);
+        store().stop();
+        const phrase = shownPhrase(useInk.getState(), 'synth')!;
+        expect(phrase.looped).toBe(true);
+        // What is played once the looper has stopped is a phrase of its own.
+        now += 200;
+        strike(64);
+        expect(shownPhrase(useInk.getState(), 'synth')!.notes.map(({ pitch }) => pitch)).toEqual([64]);
+        useInk.getState().look('synth', -1);
+        await keepPhrase(phrase, 'track-1');
+        expect(notes()).toEqual([[60, 0, 384]]);
     });
 
     it('leaves what it does not come to, and what nobody sees', () => {
