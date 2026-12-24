@@ -129,6 +129,9 @@ export function readSong(): Found {
     };
 }
 
+/** What the step is called that changes the song by verbs. */
+export const EDIT_SONG = 'Edit the song';
+
 /**
  * Change the song by `verbs`, then by `ops`, as one step. A page with no song yet starts an
  * empty one for it, as the timeline's own "add a track" does.
@@ -137,7 +140,7 @@ export function editSong(binding: CoreGraphBinding, args: { verbs?: Verb[]; ops?
     const verbs = args.verbs ?? [];
     const ops = args.ops ?? [];
     if (!verbs.length && !ops.length) return { ok: false, summary: 'edit_song: there are no verbs and no ops in it.' };
-    return inSong(binding, 'Edit the song', () => apply(verbs, ops));
+    return inSong(binding, EDIT_SONG, () => apply(verbs, ops));
 }
 
 /** Why the music of an edit cannot be written on the patch `after` it, or null. */

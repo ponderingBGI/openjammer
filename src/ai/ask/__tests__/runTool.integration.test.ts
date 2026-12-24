@@ -18,6 +18,7 @@ import { useHistoryStore } from '../../../store/historyStore';
 import { wiresInto } from '../../../core/joins';
 import { attachCoreGraph, type CoreGraphBinding } from '../../../core/coreGraph';
 import { CoreSession } from '../../../core/CoreSession';
+import { songEditsSent } from '../../../core/coreSongQueue';
 import { attachCoreTransport, useCoreTransport } from '../../../core/coreTransport';
 import { docFromLines } from '../../../core/protocol';
 import { NodeSocket } from '../../../core/__tests__/nodeSocket';
@@ -178,6 +179,33 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(patchNow().nodes.get('osc')?.sets.get('freq')).toBe('440');
         history().undo();
         await until('the person\'s value taken back', () => patchNow().nodes.get('osc')?.sets.get('freq') === '220');
+    }, 30_000);
+
+    it('takes back with one undo what several calls of one ask did, but nothing the person did between', async () => {
+        const { useGraphStore } = await import('../../../store/graphStore');
+        const place = { label: 'brighter' };
+        const call = (line: string) => runAskTool('edit', { lines: line }, place);
+        await edit('set osc.level 0.4');
+        await call('set osc.freq 330');
+        useGraphStore.getState().updateNodeData('osc', { level: 0.3 });
+        await binding.idle();
+        await call('set osc.freq 440');
+        await call('set clock.bpm 120');
+        const now = () => [['osc', 'freq'], ['osc', 'level'], ['clock', 'bpm']].map(([id, input]) => patchNow().nodes.get(id!)?.sets.get(input!)).join(' ');
+        expect(now()).toBe('440 0.3 120');
+        const all = history().cursor;
+        history().undo();
+        await until('the last two calls', () => now() === '330 0.3 100');
+        await binding.idle();
+        expect(history().cursor).toBe(all - 2);
+        history().redo();
+        await until('both again', () => now() === '440 0.3 120');
+        await binding.idle();
+        expect(history().cursor).toBe(all);
+        for (let n = 0; n < 4; n++) history().undo();
+        await until('all of it', () => now() === '220 0.5 100');
+        await binding.idle();
+        expect(history().cursor).toBe(0);
     }, 30_000);
 
     it('puts nodes together into one, works inside it, gives it a port, and takes it apart', async () => {
@@ -495,6 +523,19 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(patchNow().nodes.get('room')!.sets).toEqual(new Map([['mix', '1'], ['size', '0.7']]));
         expect(useArrangementStore.getState().arrangement!.tracks.at(-1)).toMatchObject({ name: 'Room', shared: true });
         const told = async () => (await tool('look', { what: 'patch' })).text.split('\n').filter((line) => /^(share|automate) /.test(line));
+        expect(await told()).toEqual(['share room <- beat=0.1 riff=0.3', 'automate room.riff 1=0.1 2=0.6']);
+
+        // All of that is one thing they asked for, so one undo takes it back, and one redo brings it.
+        const was = history().cursor;
+        expect(was).toBeGreaterThan(1);
+        history().undo();
+        await until('all of it taken back', () => ['room', 'beat', 'riff', 'kit'].every((id) => !patchNow().nodes.has(id)) && ![...patchNow().nodes.keys()].some((id) => id.endsWith('-send')));
+        expect(history().cursor).toBe(0);
+        history().redo();
+        await until('all of it again', () => patchNow().nodes.has('beat-send') && patchNow().nodes.has('riff-send'));
+        await songEditsSent();
+        await binding.idle();
+        expect(history().cursor).toBe(was);
         expect(await told()).toEqual(['share room <- beat=0.1 riff=0.3', 'automate room.riff 1=0.1 2=0.6']);
 
         // More of the beat, and the effect itself, each by the same name.

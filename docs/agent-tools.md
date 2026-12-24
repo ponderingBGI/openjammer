@@ -71,7 +71,8 @@ A track plays the `notes` input of the instrument it names. The nodes the
 timeline works with (the track itself, its pan and level, the transport) are
 backstage: they are not in the text, and a wire of the text goes through them.
 So is what adds two cables up in one input ([bundled-cables.md](bundled-cables.md)).
-The patch and the song are two steps of the person's undo.
+One undo takes back everything an ask changed, in the patch and in the song, however many calls it took. What the
+person did meanwhile stays a step of its own (`partsOfDeed` in `historyStore.ts`).
 
 `write_node` writes `kinds/made.<name>/` through the desktop app's one write
 command. It names no path and allows nothing: the node plays once the person
