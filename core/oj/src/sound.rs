@@ -461,11 +461,15 @@ pub trait ByHand {
     fn ready(&mut self) -> Option<Instant>;
     /// The turn it heard.
     fn take(&mut self, block: &mut crate::input::Block);
-    /// Play the turn that is on the ring.
-    fn give(&mut self);
+    /// Play the turn that is on the ring, `waited` of which went by waiting
+    /// for plugins.
+    fn give(&mut self, waited: Duration);
     /// How long the thread waited for its turn at the engine before this
     /// one: a request was being answered.
     fn waited(&mut self, waited: Duration);
+    /// Be `latency_ms` ahead from now on, and play on meanwhile. `false`
+    /// when it has to be opened again for that.
+    fn hold(&mut self, latency_ms: f32) -> bool;
     /// What it hears, by name, if it can.
     fn input(&self) -> Option<(&str, Format)>;
     /// Hear with it too, or no more. It starts again for that.
@@ -1188,7 +1192,7 @@ impl Sound {
                 match card.ready() {
                     Some(_) => {
                         card.take(&mut crate::input::Block::default());
-                        card.give();
+                        card.give(Duration::ZERO);
                     }
                     None => std::thread::sleep(Duration::from_micros(100)),
                 }
@@ -1307,12 +1311,15 @@ impl Sound {
 
     /// Hear with the card that plays, or no more.
     pub fn hear(&mut self, on: bool) -> Result<(), String> {
+        let before = self.counts();
         let Some(card) = self.sink.by_hand() else {
             self.hearing = false;
             return Ok(());
         };
         let heard = card.hear(on);
         self.hearing = on && heard.is_ok();
+        // It was asked for, and is no lateness of the engine's.
+        self.restore_counts(before);
         if !self.waiting() {
             self.wake_by();
         }
@@ -1327,11 +1334,12 @@ impl Sound {
         card.map(|card| card.take(block)).is_some()
     }
 
-    /// Play the turn just put on the ring, on a card with no callback.
-    pub fn give(&mut self) {
+    /// Play the turn just put on the ring, on a card with no callback. It
+    /// `waited` so long for plugins.
+    pub fn give(&mut self, waited: Duration) {
         if self.by_hand && !self.waiting() {
             if let Some(card) = self.sink.by_hand() {
-                card.give();
+                card.give(waited);
             }
         }
     }
@@ -1341,6 +1349,22 @@ impl Sound {
         if let Some(card) = self.sink.by_hand() {
             card.waited(waited);
         }
+    }
+
+    /// Move a card with no callback to another latency while it plays, where
+    /// it can.
+    pub fn hold(&mut self, latency_ms: f32) -> bool {
+        let before = self.counts();
+        let held = (LATENCY_RANGE.0..=LATENCY_RANGE.1).contains(&latency_ms)
+            && !self.waiting()
+            && (self.sink.by_hand()).is_some_and(|card| card.hold(latency_ms));
+        if held {
+            // The gap a longer one takes is covered, and was asked for.
+            self.restore_counts(before);
+            self.settings.latency_ms = latency_ms;
+            self.format = self.sink.format();
+        }
+        held
     }
 
     /// Whether the device wants another turn, how many frames that is, and

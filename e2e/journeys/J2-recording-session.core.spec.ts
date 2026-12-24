@@ -81,7 +81,7 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
     await transport.getByRole('button', { name: 'Record', exact: true }).click();
     await expect.poll(() => bar(page), { timeout: 20_000 }).toBe(3);
     await midi.sustain(true);
-    await midi.chord([60, 64, 67], 104, 350, 0, 0);
+    await midi.chord([60, 64, 67], 104, 350);
     await midi.sustain(false);
     await expect.poll(() => bar(page), { timeout: 20_000 }).toBeGreaterThanOrEqual(5);
     await transport.getByRole('button', { name: 'Stop recording', exact: true }).click();
@@ -102,7 +102,7 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
     for (let pass = 0; pass < 3; pass++) {
         // Into the pass: past the count-in (first pass) or the wrap (the others).
         await expect.poll(() => bar(page), { timeout: 30_000, message: `pass ${pass + 1} rolls in the loop` }).toBe(LOOP_FIRST_BAR + 1);
-        await midi.noteStorm({ notes: 4, startNote: 64 + pass * 5, spacingTick: 180, jitterMs: 2 });
+        await midi.noteStorm({ notes: 4, startNote: 64 + pass * 5, jitterMs: 2 });
         // A pass ends where the loop wraps; the last one ends at Stop, still in the loop.
         if (pass < 2) {
             await expect.poll(() => bar(page), { timeout: 30_000, message: `pass ${pass + 1} reaches the loop's last bar` }).toBe(LOOP_LAST_BAR);

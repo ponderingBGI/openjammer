@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
-import { loopersIn, toggleLoopers } from '../coreLoopers';
+import { looperSets, loopersIn, toggleLoopers } from '../coreLoopers';
 import { CoreSession } from '../CoreSession';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
@@ -64,15 +64,20 @@ describe.skipIf(SKIP)('a looper\'s mutes and Pause loopers on a served patch', (
     const setIn = (port: string) => docFromLines(readFileSync(patchFile, 'utf8').split('\n')).nodes.get('loop')?.sets.get(port);
     const store = () => useGraphStore.getState();
 
-    beforeAll(async () => {
-        dir = mkdtempSync(join(tmpdir(), 'oj-looper-'));
-        patchFile = join(dir, 'loop.oj');
-        writeFileSync(patchFile, PATCH);
+    const serve = async () => {
+        rmSync(`${patchFile}.ws`, { force: true });
         engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, stdio: 'ignore', env: engineEnv({}) });
         door = await until('the door', () => {
             const text = existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '';
             return text.includes(' ') ? (text.split(/\s+/) as [string, string]) : undefined;
         }, 60_000);
+    };
+
+    beforeAll(async () => {
+        dir = mkdtempSync(join(tmpdir(), 'oj-looper-'));
+        patchFile = join(dir, 'loop.oj');
+        writeFileSync(patchFile, PATCH);
+        await serve();
         const [url, word] = door;
         page = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
         binding = attachCoreGraph(page);
@@ -165,5 +170,35 @@ describe.skipIf(SKIP)('a looper\'s mutes and Pause loopers on a served patch', (
         } finally {
             fresh.close();
         }
+    }, 60_000);
+
+    it('keeps a layer of a looper inside a group, on a page opened later and over a crash of the engine', async () => {
+        const group = [...page.patch.nodes].find(([, { kind }]) => kind.startsWith('group.'))![0];
+        const path = loopersIn(page).find((node) => node.startsWith(`${group}/`))!;
+        // The page is opened again: the group is read after the patch.
+        binding.detach();
+        page.close();
+        page = new CoreSession({ url: door[0], word: door[1], socket: (at) => new NodeSocket(at), reconnect: false });
+        const later = attachCoreGraph(page);
+        binding = later;
+        await page.connect();
+        await later.idle();
+        await other.watch(`${path}.state`);
+        // The take of the test before is still going on.
+        await until('the inner looper records', () => other.values.get(`${path}.state`) === '2', 5_000);
+        expect((await page.fire(`${path}.record`)).ok).toBe(true);
+        await until('the layer in the project', () => looperSets(page, path)?.get('layer1')?.startsWith('blob:'), 10_000);
+
+        const gone = new Promise((resolve) => engine!.once('exit', resolve));
+        engine!.kill('SIGKILL');
+        await gone;
+        await serve();
+        // What the engine before had said counts no more.
+        page.values.clear();
+        await page.retarget({ url: door[0], word: door[1] });
+        await until('the layer again', () => page.values.get(`${path}.kept`) === '1' && page.values.get(`${path}.state`) === '3', 15_000);
+        await until('the group read again', () => looperSets(page, path) !== null);
+        await later.idle();
+        expect(looperSets(page, path)?.get('layer1')).toMatch(/^blob:/);
     }, 60_000);
 });

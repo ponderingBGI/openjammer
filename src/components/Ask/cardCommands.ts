@@ -8,11 +8,14 @@ import { nodeName } from '../../engine/registry';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { wordsForKind } from '../../core/kindWords';
 import { goesOnAWire } from '../../core/kindActions';
+import { isInstrument } from '../../core/keyboardInHand';
 import { playInstrument } from '../../core/names';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
 import { recordedOf } from '../../core/recorded';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
+import { recordNow } from '../../song/recordNow';
+import { useArrangementStore } from '../../store/arrangementStore';
 import type { Action } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { canvasVerbs } from '../Canvas/canvasVerbs';
@@ -30,11 +33,13 @@ const MUTES: Readonly<Record<string, { is: (data: Record<string, unknown>) => bo
     'audio.out': { is: ({ isMuted }) => isMuted === true, to: (isMuted) => ({ isMuted }) as Partial<NodeData> },
 };
 
-const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute' | 'Unmute', { said: string; run: (node: GraphNode) => void; can?: (node: GraphNode) => boolean }>> = {
+const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute' | 'Unmute' | 'Record', { said: string; run: (node: GraphNode) => void; can?: (node: GraphNode) => boolean }>> = {
     Remove: { said: 'remove|delete|erase|throw away|get rid of', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.remove(); } },
     Duplicate: { said: 'duplicate|copy|double', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.duplicate(); } },
     Rename: { said: 'rename|name', run: ({ id }) => nameCard(id) },
     Open: { said: 'open|show|go to|look at|find|zoom to|zoom in on', run: (node) => { graph().selectNodes([node.id]); if (!goInside(node)) comeClose(node.id); } },
+    // Chosen, it has the keyboard: what is played now is what is recorded.
+    Record: { said: 'record', run: ({ id }) => { graph().selectNodes([id]); recordNow(id); }, can: (node) => !useArrangementStore.getState().isRecording && isInstrument(useCoreRuntime.getState().binding?.session.kinds.get(kindOf(node))) },
     Mute: { said: 'mute', run: (node) => graph().updateNodeData(node.id, MUTES[kindOf(node)]!.to(true)), can: (node) => MUTES[kindOf(node)]?.is(node.data as Record<string, unknown>) === false },
     Unmute: { said: 'unmute', run: (node) => graph().updateNodeData(node.id, MUTES[kindOf(node)]!.to(false)), can: (node) => MUTES[kindOf(node)]?.is(node.data as Record<string, unknown>) === true },
 };

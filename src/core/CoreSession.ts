@@ -262,6 +262,8 @@ export interface CoreSessionEvents {
      * holds of that kind's inside is kept current before this is said.
      */
     inside: (kind: string, rest: string) => void;
+    /** The inside of a kind made of a patch was read, whole, by {@link CoreSession.readInside}. */
+    insideRead: (kind: string) => void;
     /** The kinds were read again after `kinds changed <kind>` (a group was made, a port changed). */
     kinds: (kinds: Map<string, Kind>) => void;
     /**
@@ -460,7 +462,7 @@ export class CoreSession {
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
         waved: new Set(), taken: new Set(),
-        scanned: new Set(), soundsRead: new Set(), sounded: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
+        scanned: new Set(), soundsRead: new Set(), sounded: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), insideRead: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
     };
@@ -1481,7 +1483,9 @@ export class CoreSession {
             }),
         ]);
         if (!a.ok || !b.ok) return null;
-        return this.insides.get(kind) ?? null;
+        const inside = this.insides.get(kind) ?? null;
+        if (inside) this.emit('insideRead', kind);
+        return inside;
     }
 
     /** Watch an output (`node.port`): `value` events follow whenever it changes, at most 30 Hz. */
