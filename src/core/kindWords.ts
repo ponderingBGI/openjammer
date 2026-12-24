@@ -54,7 +54,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.saw': 'oscillator',
     'audio.string': 'string, karplus',
     'audio.click': 'metronome, click track, count in',
-    'note.steps': 'sequencer, step sequencer, pattern, melody, beat',
+    'note.steps': 'sequencer, step sequencer, pattern, melody, beat, swing, groove, shuffle',
     'note.arp': 'arpeggiator, arpeggio, arpeggios',
     'note.chord': 'chords, harmony, harmonizer, one finger chords, triad, chord player',
     'note.sing': 'hum, voice to notes, audio to midi',
