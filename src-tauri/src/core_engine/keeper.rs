@@ -6,9 +6,10 @@
 //! plays on alone. The next app that serves the same patch finds it, says
 //! `keeper again`, and has it as if it had started it.
 
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -40,14 +41,18 @@ struct Kept {
 impl Keeper {
     /// Keep the engine this app started.
     pub fn first(patch: &Path) -> Result<Keeper, String> {
-        ask(patch, &format!("keeper {STAYS}")).map(|kept| kept.keeper)
+        ask(patch, &format!("keeper {STAYS} {}", std::process::id())).map(|kept| kept.keeper)
     }
 
     /// Take over the engine that an app which is gone left playing `spec`'s
     /// patch, and where pages reach it. One that is not what `spec` starts (an
     /// older program, Safe Mode) is ended, and `None` when there is none.
     pub fn come_back(spec: &EngineSpec) -> Option<(Keeper, Door)> {
-        let kept = ask(&spec.patch, &format!("keeper again {STAYS}")).ok()?;
+        let kept = ask(
+            &spec.patch,
+            &format!("keeper again {STAYS} {}", std::process::id()),
+        )
+        .ok()?;
         let safe = spec.args.iter().any(|arg| arg == SAFE_ARG);
         let door = std::fs::read_to_string(beside(&spec.patch, ".ws"))
             .map_err(|e| e.to_string())
@@ -66,7 +71,10 @@ impl Keeper {
     /// End the engine an app that is gone left playing `patch`, if there is
     /// one: this app plays another.
     pub fn end_left(patch: &Path) {
-        if let Ok(kept) = ask(patch, &format!("keeper again {STAYS}")) {
+        if let Ok(kept) = ask(
+            patch,
+            &format!("keeper again {STAYS} {}", std::process::id()),
+        ) {
             kept.keeper.stop(patch);
         }
     }
@@ -111,6 +119,13 @@ impl Drop for Keeper {
     fn drop(&mut self) {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
+}
+
+/// This app as it is opened, the AppImage or the program itself: what the
+/// desktop offers to open while the engine plays on without it.
+pub fn app_program() -> Option<OsString> {
+    let program = || std::env::current_exe().ok().map(PathBuf::into_os_string);
+    std::env::var_os("APPIMAGE").or_else(program)
 }
 
 /// Whether a process runs. One that ended and is not collected yet does not.

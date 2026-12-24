@@ -160,6 +160,10 @@ impl Engine {
             command.current_dir(dir);
         }
         die_with_parent(&mut command);
+        #[cfg(target_os = "linux")]
+        if let Some(app) = super::keeper::app_program() {
+            command.env("OJ_APP", app);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

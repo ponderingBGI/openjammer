@@ -40,6 +40,8 @@ pub struct Stage {
     pub dropped: usize,
     /// Messages taken off the MIDI rings, made once and used again.
     pub taken: Vec<(Instant, crate::midi::Message)>,
+    /// When a key or a pedal of a MIDI device was last played.
+    pub played: Option<Instant>,
     /// Whether a client wants to hear every MIDI message.
     pub hears: bool,
     /// What is to be told: to every client, and to those that hear MIDI.
@@ -133,9 +135,13 @@ impl Stage {
         sound.is_some_and(|sound| sound.sounding() || self.sides.sounding())
     }
 
-    /// Whether somebody would miss it: it sounds, records or rolls.
-    pub fn in_use(&self) -> bool {
-        self.sounding() || self.rolling() > 0 || self.player.sandbox.recorders.recording() > 0
+    /// What would be missed if the engine ended.
+    pub fn now(&self) -> crate::keeper::Now {
+        let recording = self.player.sandbox.recorders.recording() > 0;
+        crate::keeper::Now {
+            in_use: self.sounding() || self.rolling() > 0 || recording,
+            played: self.played,
+        }
     }
 
     /// Run one audio block of `frames` and every tick that falls in it.
@@ -328,6 +334,7 @@ impl Stage {
                 continue;
             }
             if matches!(play, Play::On(..) | Play::Off(..) | Play::Control(_, 64, _)) {
+                self.played = Some(at);
                 let n = listed.iter().position(|d| *d == message.device);
                 let n = n.map_or(0, |n| n + 1);
                 self.said.push(format!("played midi:{n} {}", play.words()));

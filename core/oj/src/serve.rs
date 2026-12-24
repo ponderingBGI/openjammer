@@ -1703,6 +1703,7 @@ pub fn serve(
             started: Instant::now(),
             dropped: 0,
             taken: Vec::new(),
+            played: None,
             hears: false,
             said: Vec::new(),
             heard_midi: Vec::new(),
@@ -3842,7 +3843,7 @@ impl Service {
                 self.tell_all(&line);
             }
             let stage = &self.stage;
-            if self.kept_by.done(|| stage.in_use()) {
+            if self.kept_by.done(|| stage.now()) {
                 self.stop = true;
             }
             let mut news = self
@@ -6559,18 +6560,19 @@ impl Service {
                     ["again", rest @ ..] => (true, rest),
                     rest => (false, rest),
                 };
-                match rest {
-                    [seconds] if seconds.parse::<u32>().is_ok() => {
-                        let stays = Duration::from_secs(seconds.parse().unwrap_or_default());
+                let numbers: Result<Vec<u32>, _> = rest.iter().map(|word| word.parse()).collect();
+                match numbers.as_deref() {
+                    Ok(&[seconds, app]) => {
+                        let stays = Duration::from_secs(seconds.into());
                         // A page may be closed at any time, and is no app.
                         match self.clients.get(&client).is_some_and(|c| c.page) {
                             true => Err("a page does not keep the engine".to_string()),
-                            false => self.kept_by.take(client, again, stays),
+                            false => self.kept_by.take(client, again, stays, app),
                         }
                         .map(|line| vec![line])
                         .map_err(|why| vec![why])
                     }
-                    _ => Err(vec!["expected: keeper [again] <seconds>, how long the engine stays, alone and quiet, once this client is gone".to_string()]),
+                    _ => Err(vec!["expected: keeper [again] <seconds> <process>, how long the engine stays, alone and quiet, once this client is gone, and which process that is".to_string()]),
                 }
             }
             ["watch", port] => self.read(port).map(|now| {

@@ -715,14 +715,16 @@ mod tests {
                 }
             };
             write!(&app, "hello oj 1\n{ask}").unwrap();
-            let mut lines = std::io::BufReader::new(app).lines();
+            let lines = std::io::BufReader::new(app).lines();
             if !ask.is_empty() {
-                lines.find(|line| line.as_ref().unwrap() == "ok");
+                let mut said = lines.map(Result::unwrap);
+                let last = said.find(|l| l == "ok" || l.starts_with("refused"));
+                assert_eq!(last.as_deref(), Some("ok"), "{ask}");
             }
             // The app is gone here.
             pid.trim().parse::<u32>().unwrap()
         };
-        let pid = start("keeper 60\n");
+        let pid = start("keeper 60 1\n");
         let (_, notify) = recorder();
         let supervisor = Supervisor::start(spec(oj.clone(), patch.clone()), quick(), notify);
         let serves = supervisor.wait_for(Duration::from_secs(120), |s| running(s).is_some());
@@ -736,7 +738,7 @@ mod tests {
         supervisor.stop();
 
         // Closing the app ends one that was taken over.
-        let pid = start("keeper 60\n");
+        let pid = start("keeper 60 1\n");
         let (_, notify) = recorder();
         let supervisor = Supervisor::start(spec(oj.clone(), patch.clone()), quick(), notify);
         supervisor.wait_for(Duration::from_secs(120), |s| running(s).is_some());
