@@ -241,7 +241,7 @@ describe.skipIf(SKIP)('the steps of what is done in a plugin', () => {
         await hand.connect();
         expect((await hand.request(line('level_1', '0.5'))).ok).toBe(true);
         await wait(700);
-        await binding.recordPluginStep({ lines: [line('level_1', '0.5')], undo: [line('level_1', '0.3')], bare: [], owes: false });
+        binding.recordPluginStep({ lines: [line('level_1', '0.5')], undo: [line('level_1', '0.3')], bare: [], owes: false });
         await exact();
         expect(shown().slice(from).map((step) => step.lines)).toEqual([[line('level_1', '0.3')], [line('level_2', '0.6')], [line('level_1', '0.5')]]);
         await history('undo');
