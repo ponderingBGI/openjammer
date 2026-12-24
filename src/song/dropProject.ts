@@ -14,6 +14,7 @@
 
 import { tunedWav } from '../core/coreSamples';
 import { playsNamed, playsOld, reaching, written } from '../core/recorded';
+import { useImportReport, type SongReport } from '../components/Dialogs/importReportStore';
 import { newTints } from '../components/Arrangement/trackTint';
 import { bringSound, gestureOver, songClock, songOpened, useArrangementStore } from '../store/arrangementStore';
 import { useHistoryStore } from '../store/historyStore';
@@ -43,23 +44,23 @@ function voiceOf(track: DawTrack): string | undefined {
 }
 
 /** The sounds of a project as sources of the song, and why some could not be. */
-async function soundsOf(project: DawProject): Promise<{ sources: Map<string, AudioSource>; problems: string[] }> {
+async function soundsOf(project: DawProject): Promise<{ sources: Map<string, AudioSource>; missing: SongReport['missing'] }> {
     const sources = new Map<string, AudioSource>();
-    const problems: string[] = [];
+    const missing: SongReport['missing'] = [];
     for (const [id, { name, read, tune }] of project.sounds) {
         // One at a time: together they may be more than there is room for.
         const source = await read().then(async (bytes) => {
             const made = tune ? await tunedWav(bytes, name, tune) : { bytes, name };
             return typeof made === 'string' ? made : bringSound({ file: new File([made.bytes as Uint8Array<ArrayBuffer>], made.name) });
         }).catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
-        if (typeof source === 'string') problems.push(`${name} could not go into the song: ${source}`);
+        if (typeof source === 'string') missing.push({ name, why: source.startsWith(`${name}: `) ? source.slice(name.length + 2) : source });
         else sources.set(id, project.paces.has(id) ? { ...source, naturalBpm: project.paces.get(id)! } : source);
     }
-    return { sources, problems };
+    return { sources, missing };
 }
 
-/** Bring a project into the song at `tick`, its tracks under the track `under`, or under them all. Resolves to the clips made and, in words for the player, what did not come along. */
-async function dropProject(file: File, tick: number, under?: string, folder?: SetFolder): Promise<{ clipIds: string[]; problems: string[] }> {
+/** Bring a project into the song at `tick`, its tracks under the track `under`, or under them all. Resolves to the clips made, why it could not come in, and what did not come along. */
+async function dropProject(file: File, tick: number, under?: string, folder?: SetFolder): Promise<{ clipIds: string[]; problems: string[]; report?: SongReport }> {
     const opened = songOpened();
     let project: DawProject;
     try {
@@ -67,11 +68,11 @@ async function dropProject(file: File, tick: number, under?: string, folder?: Se
         project = isLiveSet(file.name)
             ? await readLiveSet(new Uint8Array(await file.arrayBuffer()), folder?.files ?? folderSet([]), folder?.home, ppq)
             : await readDawproject(await zipSet(file), ppq);
-        if (!project.tracks.length) throw new Error('there is nothing on its tracks');
+        if (!project.tracks.length) throw new Error(!project.missing.length ? 'there is nothing on its tracks' : isLiveSet(file.name) ? 'its sounds are not with it. Let its whole folder go here' : 'its sounds are not in it');
     } catch (error) {
         return { clipIds: [], problems: [`${file.name} could not go into the song: ${error instanceof Error ? error.message : String(error)}`] };
     }
-    const { sources, problems } = await soundsOf(project);
+    const { sources, missing } = await soundsOf(project);
     await gestureOver();
     // Read for a song that is no longer open: it is not put in the one that is.
     if (opened !== songOpened()) return { clipIds: [], problems: [] };
@@ -163,13 +164,27 @@ async function dropProject(file: File, tick: number, under?: string, folder?: Se
         useHistoryStore.getState().commit();
     }
     const there = new Set(useArrangementStore.getState().arrangement?.tracks.flatMap(({ clips }) => clips.map(({ id }) => id)));
-    return { clipIds: clipIds.filter((id) => there.has(id)), problems: [...problems, ...[...others].map((name) => `${name} was in the song already and plays at the pace it has there.`), ...project.lost.map((why) => `${file.name}: ${why}`)] };
+    const report: SongReport = {
+        name: project.name ?? file.name.replace(/\.[^.]+$/, ''),
+        tracks: project.tracks.length,
+        clips: clipIds.length,
+        missing: [...project.missing.map((name) => ({ name, why: isLiveSet(file.name) ? 'Not in the folder' : 'Not in the file' })), ...missing],
+        lost: [...[...others].map((name) => `${name} was in the song already and plays at the pace it has there.`), ...project.lost],
+    };
+    return { clipIds: clipIds.filter((id) => there.has(id)), problems: [], report };
 }
 
-/** Bring written music into the song: MIDI files together, as {@link dropNotes} does, and each project with all it has, a set of Live with what lies in its folder. */
+/** Bring written music into the song: MIDI files together, as {@link dropNotes} does, and each project with all it has, a set of Live with what lies in its folder. What one left behind is said beside the song. */
 export async function dropMusic(files: readonly File[], tick: number, place: NotesPlace, folders?: SetFolders): Promise<{ clipIds: string[]; problems: string[] }> {
     const notes = files.filter((file) => !isProjectFile(file));
     const all = notes.length ? [await dropNotes(notes, tick, place)] : [];
-    for (const file of files.filter(isProjectFile)) all.push(await dropProject(file, tick, place.under ?? (typeof place.on === 'string' ? place.on : undefined), folders?.get(file)));
+    const reports: SongReport[] = [];
+    for (const file of files.filter(isProjectFile)) {
+        const { report, ...made } = await dropProject(file, tick, place.under ?? (typeof place.on === 'string' ? place.on : undefined), folders?.get(file));
+        all.push(made);
+        if (report && report.missing.length + report.lost.length) reports.push(report);
+    }
+    const sum = (of: 'tracks' | 'clips') => reports.reduce((total, report) => total + report[of], 0);
+    if (reports.length) useImportReport.getState().show({ name: reports.map(({ name }) => name).join(', '), tracks: sum('tracks'), clips: sum('clips'), missing: reports.flatMap(({ missing }) => missing), lost: reports.flatMap(({ lost }) => lost) });
     return { clipIds: all.flatMap(({ clipIds }) => clipIds), problems: all.flatMap(({ problems }) => problems) };
 }

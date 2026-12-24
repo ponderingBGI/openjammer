@@ -23,6 +23,15 @@
   overflow-wrap: anywhere;
 }
 
+.import-report-names {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* The reason is a sentence to read, so it wraps rather than being cut. */
 .import-report-why {
   font-size: var(--text-sm);

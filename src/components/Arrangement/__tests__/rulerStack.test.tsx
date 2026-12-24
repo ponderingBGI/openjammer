@@ -344,6 +344,19 @@ describe('section chip: rename vs marker', () => {
         fireEvent.doubleClick(retarget, { clientX, clientY: 88, detail: 2, ...modifiers });
     }
 
+    it('a mark is named only as far as the next one, and not at all where that is too close', () => {
+        const locations = [['Verse', 0], ['Chorus', 3840 * 8], ['Break', 3840 * 8 + 240], ['End', 3840 * 40]] as const;
+        useArrangementStore.getState().setArrangement({ ...buildPaperSketch(), locations: locations.map(([name, startTick]) => ({ id: name, kind: 'mark', name, startTick })) });
+        const { container } = mount();
+        const marks = [...container.querySelectorAll<HTMLElement>('.arrangement-section-chip--mark')];
+        const rooms = marks.map((mark) => Number.parseInt(mark.style.getPropertyValue('--room')));
+        const lefts = marks.map((mark) => Number.parseFloat(mark.style.left));
+        expect(rooms.slice(0, 3)).toEqual([0, 1, 2].map((at) => Math.floor(lefts[at + 1]! - lefts[at]!)));
+        expect(rooms[3]).toBeNaN();
+        expect(marks.map((mark) => mark.classList.contains('is-tight'))).toEqual([false, true, false, false]);
+        expect(ruleBody(SURFACE_CSS, '.arrangement-section-chip--mark')).toContain('max-width: min(18ch, var(--room, 18ch))');
+    });
+
     it('double-clicking a chip LABEL opens the inline rename and drops no marker', () => {
         const { container } = mount();
         const chip = container.querySelector<HTMLElement>('.arrangement-section-chip')!;
