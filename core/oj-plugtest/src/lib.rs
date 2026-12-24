@@ -30,7 +30,7 @@
 //!   takes it [`STATE_TAKES`] to say, and counts how often it was given one.
 //!   It says that it has the sound `Warm Pad` in itself and those named `*.sound` in the
 //!   folder `sounds` of its `HOME`, and loads each as its editor does; one
-//!   whose file is gone it refuses.
+//!   whose file is gone it refuses. The gain loads the same, and says its state at once.
 //! - `org.openjammer.test.chord`, which makes notes and no sound: each key it is
 //!   played comes out with those four and seven half steps above it, the last
 //!   as MIDI 1.0. It aborts its process in block number `After`.
@@ -1078,8 +1078,8 @@ impl PluginPresetLoadImpl for Main<'_> {
             Location::File { path } => std::path::Path::new(&*path.to_string_lossy()).is_file(),
         };
         let touched = self.shared.which.touched();
-        let Some((index, to)) = touched.filter(|_| there && self.shared.which == Which::Preset)
-        else {
+        let loads = matches!(self.shared.which, Which::Preset | Which::Gain);
+        let Some((index, to)) = touched.filter(|_| there && loads) else {
             if let Some(load) = self.host.get_extension::<HostPresetLoad>() {
                 load.on_error(&self.host, location, load_key, 0, Some(c"no such sound"));
             }

@@ -21,6 +21,7 @@
 //! named by the hash of its bytes, and a clip of it where the pass lay.
 
 use crate::conduct::Mark;
+use crate::song::STRIPS;
 use oj_core::order::sort_by;
 use oj_core::{Const, Op, Patch};
 use std::collections::BTreeMap;
@@ -39,6 +40,8 @@ pub struct Pass {
     pub to: f64,
     /// Its notes: start and end in beats, key, velocity from 0 to 1.
     pub notes: Vec<(f64, f64, u8, f32)>,
+    /// Where each of [`STRIPS`] went, from the beat it was there on.
+    pub strips: [Vec<(f64, f32)>; STRIPS.len()],
     /// The recorder that recorded its sound, if one did.
     pub sound: Option<Recorded>,
 }
@@ -105,6 +108,7 @@ struct Open {
     /// The keys that are down, with where and how hard each went down.
     down: BTreeMap<u8, (f64, f32)>,
     notes: Vec<(f64, f64, u8, f32)>,
+    strips: [Vec<(f64, f32)>; STRIPS.len()],
     /// The furthest beat a mark was put down at.
     last: f64,
     sound: Option<Recorded>,
@@ -182,6 +186,11 @@ impl Takes {
                 self.off(track, beat, key);
                 (format!("off {track} {beat} {key}"), None)
             }
+            Mark::Strip { beat, strip, value } => {
+                self.strip(track, beat, strip, value);
+                let (name, ..) = STRIPS[strip as usize];
+                (format!("{name} {track} {beat} {value}"), None)
+            }
             Mark::End { beat } => (format!("end {track} {beat}"), self.end(track, beat)),
         }
     }
@@ -192,6 +201,7 @@ impl Takes {
             from: beat,
             down: BTreeMap::new(),
             notes: Vec::new(),
+            strips: Default::default(),
             last: beat,
             sound: None,
         };
@@ -221,6 +231,13 @@ impl Takes {
         }
     }
 
+    fn strip(&mut self, track: &str, beat: f64, strip: u8, value: f32) {
+        if let Some(open) = self.open.get_mut(track) {
+            open.last = open.last.max(beat);
+            open.strips[strip as usize].push((beat, value));
+        }
+    }
+
     /// End the pass of `track` at `beat`: the keys still down end there.
     fn end(&mut self, track: &str, beat: f64) -> Option<Pass> {
         let mut open = self.open.remove(track)?;
@@ -241,6 +258,7 @@ impl Takes {
             from: open.from,
             to,
             notes: open.notes,
+            strips: open.strips,
             sound: open.sound,
         })
     }
@@ -285,6 +303,11 @@ impl Takes {
             }
             ["off", track, beat, key] => {
                 self.off(track, n(beat)?, key.parse().ok()?);
+                None
+            }
+            [name, track, beat, value] if STRIPS.iter().any(|(strip, ..)| strip == name) => {
+                let strip = STRIPS.iter().position(|(strip, ..)| strip == name)?;
+                self.strip(track, n(beat)?, strip as u8, n(value)? as f32);
                 None
             }
             ["end", track, beat] => self.end(track, n(beat)?),
@@ -395,6 +418,59 @@ fn text_of<'a>(patch: &'a Patch, node: &str, port: &str) -> &'a str {
     }
 }
 
+/// How far off the way a strip went the line drawn of it may be.
+const NEAR: f64 = 0.004;
+/// A strip that moves again after this many ticks rested until then.
+const RESTED: f64 = 60.0;
+
+/// The points of a line, as a source holds them, that goes where a strip
+/// went: `went` are the ticks from its start and where the strip was from
+/// there on. With as few points as draw it, and none when it never moved.
+fn drawn(went: impl Iterator<Item = (f64, f32)>, len: f64) -> String {
+    let mut way: Vec<(f64, f64)> = vec![(0.0, 0.0)];
+    for (tick, value) in went {
+        let (tick, value) = (
+            tick.clamp(0.0, len),
+            (value as f64 * 1000.0).round() / 1000.0,
+        );
+        let (last, was) = way[way.len() - 1];
+        if tick <= last {
+            way.pop();
+        } else if tick - last > RESTED {
+            way.push((tick - 1.0, was));
+        }
+        way.push((tick, value));
+    }
+    if way.iter().all(|(_, value)| *value == 0.0) {
+        return String::new();
+    }
+    // From each point kept, the slopes a line may have that passes near all
+    // that was left out since.
+    let mut kept = vec![way[0]];
+    let mut open = (f64::NEG_INFINITY, f64::INFINITY);
+    for pair in way.windows(2) {
+        let (last, (tick, value)) = (pair[0], pair[1]);
+        let slopes = |from: (f64, f64)| {
+            let run = tick - from.0;
+            let to = |value: f64| (value - from.1) / run;
+            (to(value - NEAR), to(value), to(value + NEAR))
+        };
+        let from = kept[kept.len() - 1];
+        let mut now = slopes(from);
+        if now.1 < open.0 || now.1 > open.1 {
+            kept.push(last);
+            now = slopes(last);
+            open = (f64::NEG_INFINITY, f64::INFINITY);
+        }
+        open = (open.0.max(now.0), open.1.min(now.2));
+    }
+    kept.extend(way[1..].last());
+    let words: Vec<String> = (kept.iter())
+        .map(|(tick, value)| format!("{tick}:{value}"))
+        .collect();
+    words.join(" ")
+}
+
 impl Pass {
     /// The ops that put this pass in `song`: a `midi` source named by its
     /// id, its notes, and a clip of it on its track from where it began to
@@ -426,11 +502,14 @@ impl Pass {
             kind: kind.to_string(),
             sets: sets.into_iter().map(|(p, v)| (p.to_string(), v)).collect(),
         };
-        let mut ops = vec![node(
-            self.id.clone(),
-            "midi",
-            vec![("name", txt(name)), ("len", num(len))],
-        )];
+        let mut source = vec![("name", txt(name)), ("len", num(len))];
+        for ((strip, ..), went) in STRIPS.iter().zip(&self.strips) {
+            let line = drawn(went.iter().map(|(beat, v)| (tick(*beat) - at, *v)), len);
+            if !line.is_empty() {
+                source.push((strip, txt(&line)));
+            }
+        }
+        let mut ops = vec![node(self.id.clone(), "midi", source)];
         for (i, (on, off, key, velocity)) in self.notes.iter().enumerate() {
             let start = tick(*on);
             let length = (tick(*off) - start).max(1.0);
@@ -629,6 +708,42 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_keeps_where_the_strips_went_in_as_few_points_as_draw_it() {
+        let strip = |beat: f64, strip: u8, value: f32| Mark::Strip { beat, strip, value };
+        let mut marks = vec![
+            Mark::Begin { beat: 4.0, pass: 1 },
+            Mark::On {
+                beat: 4.0,
+                key: 60,
+                velocity: 1.0,
+            },
+        ];
+        // Up in a straight line over a quarter of a beat, held there for a
+        // beat, and let go at once. The wheel was up before the pass began.
+        marks.push(strip(4.0, 1, 0.5));
+        marks.extend((1..=60).map(|i| strip(4.5 + i as f64 / 240.0, 0, i as f32 / 60.0)));
+        marks.push(strip(5.75, 0, 0.0));
+        marks.push(Mark::End { beat: 8.0 });
+        let (lines, passes) = pass_of(&marks);
+        assert_eq!(recover(&(lines.join("\n") + "\n")), passes);
+        let ops = passes[0].ops(&Patch::default(), "Take 1");
+        let Op::Node { sets, .. } = &ops[0] else {
+            panic!("{ops:?}");
+        };
+        let of = |port: &str| {
+            let set = sets.iter().find(|(name, _)| name == port);
+            set.map(|(_, line)| line.to_string())
+        };
+        // At rest until the tick before it moves, and there until it is let go.
+        assert_eq!(
+            of("bend").unwrap(),
+            "\"0:0 483:0 484:0.017 720:1 1679:1 1680:0\"",
+            "{sets:?}"
+        );
+        assert_eq!(of("wheel").unwrap(), "\"0:0.5\"");
+    }
+
+    #[test]
     fn a_journal_cut_short_ends_its_pass_at_its_last_mark() {
         let (lines, _) = pass_of(&[
             Mark::Begin { beat: 0.0, pass: 1 },
@@ -694,6 +809,7 @@ node c2 clip track=\"keys\" source=\"m\" at=0 len=3840 layer=9",
             from: 2.0,
             to: 5.0,
             notes: vec![(2.25, 3.0, 60, 0.5)],
+            strips: Default::default(),
             sound: None,
         };
         let ops: Vec<String> = pass
@@ -859,6 +975,7 @@ node c0 clip track=\"bass\" source=\"m\" at=0 len=7680",
             from: 1.0,
             to: 3.0,
             notes: vec![(1.5, 2.0, 60, 0.5)],
+            strips: Default::default(),
             sound: None,
         };
         let kept = Kept {
@@ -907,6 +1024,7 @@ node c0 clip track=\"bass\" source=\"m\" at=0 len=7680",
             from: 1.0,
             to: 3.0,
             notes: vec![(1.5, 2.0, 60, 0.5)],
+            strips: Default::default(),
             sound: None,
         };
         let kept = Kept {
