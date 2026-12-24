@@ -5,7 +5,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 import { subscribeTrackParams } from '../../song/automation';
-import { refsMoved, valueInSong } from '../../song/turns';
+import { refsMoved, subscribePassing, valueInSong } from '../../song/turns';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
 
@@ -53,7 +53,7 @@ function watch(ref: string, changed: () => void): () => void {
     const those = watching.get(ref) ?? new Set();
     watching.set(ref, those.add(changed));
     measure(ref);
-    stop ??= [useArrangementStore.subscribe(look), subscribeTrackParams(look)].reduce((a, b) => () => { a(); b(); });
+    stop ??= [useArrangementStore.subscribe(look), subscribeTrackParams(look), subscribePassing(look)].reduce((a, b) => () => { a(); b(); });
     look();
     return () => {
         those.delete(changed);

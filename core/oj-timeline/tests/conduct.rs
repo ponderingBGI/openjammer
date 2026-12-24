@@ -115,7 +115,7 @@ impl Run {
     fn block(&mut self, frames: usize, events: &[(usize, Command)]) {
         // As `oj` does: a block begins, and the track's arm is said before
         // its transport runs.
-        self.conductor.begin_block();
+        self.conductor.begin_block(frames);
         let before = self.conductor.lane_value(0);
         self.conductor.arm("t", self.armed);
         let mut sink = Forward {

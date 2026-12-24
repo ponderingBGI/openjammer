@@ -5,7 +5,7 @@ import type { GraphNode } from '../../../engine/types';
 import { useCanvasNavigationStore } from '../../../store/canvasNavigationStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
-import { showWhole } from '../showWhole';
+import { showAll, showWhole } from '../showWhole';
 
 const view = () => ({ pan: useCanvasStore.getState().pan, zoom: useCanvasStore.getState().zoom });
 const cards = (...at: Array<[number, number]>) => useGraphStore.setState({ nodes: new Map(at.map(([x, y], n) => [`n${n}`, { id: `n${n}`, type: 'effect', category: 'effects', position: { x, y }, data: {}, ports: [], parentId: null } as unknown as GraphNode])) });
@@ -49,4 +49,14 @@ it('leaves the canvas to a hand that moves it meanwhile', () => {
     useCanvasStore.getState().setPan({ x: 7, y: 7 });
     vi.advanceTimersByTime(3000);
     expect(view().pan).toEqual({ x: 7, y: 7 });
+});
+
+it('finds the cards again from a corner of the canvas that has none, and comes no closer than they are', () => {
+    cards([100, 100], [400, 100]);
+    useCanvasStore.setState({ pan: { x: -9000, y: 4000 }, zoom: 0.4 });
+    showAll();
+    vi.advanceTimersByTime(4000);
+    expect(view().zoom).toBe(1);
+    const { x, y } = useCanvasStore.getState().canvasToScreen({ x: 100, y: 100 });
+    expect(x > 0 && x < 1000 && y > 0 && y < 800).toBe(true);
 });

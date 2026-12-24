@@ -53,7 +53,9 @@ import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
-import { backstage, isSoundTrack, TRACK_KIND } from './backstage';
+import { backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
+import { groupLines } from './trackGroups';
+import { isGroup, removeTracks } from '../song/groups';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
 import { notesInto, notesReach, playedBy, wiresOut } from './passes';
@@ -183,6 +185,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
             ['mute', track.mute ? '1' : null],
             ['solo', track.solo ? '1' : null],
             ...trackMix(track),
+            ['into', track.into ? quoteText(nameOf(track.into)) : null],
         ]));
         track.clips.forEach((clip, index) => {
             if (!midi.has(clip.sourceId)) return;
@@ -345,6 +348,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         if (gain !== 1) track.gainDb = dbFromGain(gain);
         const pan = Math.max(-1, Math.min(1, num(n, 'pan', 0)));
         if (pan !== 0) track.pan = pan;
+        const into = text(n, 'into');
+        if (into && into !== id && song.nodes.get(into)?.kind === 'track') track.into = idOf(into);
         return track;
     });
     tracks.sort((a, b) => a.order - b.order || (a.id! < b.id! ? -1 : 1));
@@ -424,7 +429,7 @@ function trackLeads(patch: CoreDoc): (node: string, only?: 'notes') => string | 
     const heard = new Map<string, string>();
     for (const [to, from] of patch.wires) {
         const [target, port] = splitRef(to);
-        if (port === 'sound') heard.set(target, splitRef(from)[0]);
+        if (port === 'sound' && !isGroupNode(patch, target)) heard.set(target, splitRef(from)[0]);
         if (!targets.has(from)) targets.set(from, target);
         if (port === 'start' && !starts.has(from) && patch.nodes.get(target)?.kind === RECORDER_KIND) starts.set(from, target);
     }
@@ -648,7 +653,7 @@ function inputLines(patch: CoreDoc, id: string, input: string, taken: Set<string
     const lines = [`wire ${from} -> ${id}.sound`];
     if (!heard.length) return [...lines, `set ${id}.monitor 0`, ...heardLines(patchAfter(patch, lines), id, `${id}.audio`, kinds, taken)];
     const mix = mixLines(patch, id, `${id}.audio`, taken);
-    return [...lines, ...heard.map((to) => `unwire ${to}`), ...mix.lines, ...heard.map((to) => `wire ${mix.after} -> ${to}`)];
+    return [...lines, ...mix.lines, ...heard.flatMap((to) => [`unwire ${to}`, `wire ${mix.after} -> ${to}`])];
 }
 
 /** Why no new track can play the node `ref`, or null when one can. */
@@ -695,6 +700,12 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
         if (!transport) {
             transport = freeId(patch, 'transport', taken);
             lines.push(transportLine(transport, arr));
+        }
+        // A group plays what its tracks do: they are led into it once it is there.
+        if (isGroup(arr.tracks, track.id ?? track.ref)) {
+            lines.push(`node ${id} ${TRACK_KIND}`, `wire ${transport}.beat -> ${id}.clock`);
+            tracks.push(id);
+            continue;
         }
         if (patch.nodes.get(track.ref)?.kind === AUDIO_IN_KIND && ![...patch.wires].some(([to, from]) => to.endsWith('.sound') && splitRef(from)[0] === track.ref) && !joined.has(track.ref)) {
             joined.add(track.ref);
@@ -781,13 +792,14 @@ export function untrackLines(patch: CoreDoc, id: string): string[] {
         const into = patch.wires.get(`${node}.audio`);
         return into && source(into);
     };
-    const lines = [`del ${id}`, ...[...strips].map((strip) => `del ${strip}`)];
+    const lines: string[] = [];
     for (const [to, from] of patch.wires) {
         const target = splitRef(to)[0];
         if (target === id || strips.has(target)) continue;
         const before = source(from);
-        if (before && before !== from) lines.push(`wire ${before} -> ${to}`);
+        if (before && before !== from) lines.push(`unwire ${to}`, `wire ${before} -> ${to}`);
     }
+    lines.push(`del ${id}`, ...[...strips].map((strip) => `del ${strip}`));
     return [...lines, ...tidyLines(patch, lines)];
 }
 
@@ -1031,7 +1043,8 @@ export function takeOutTracks(patch: CoreDoc, cards: readonly string[]): Set<str
         for (const card of own) taken.add(card);
         return own.length > 0;
     });
-    if (tracks.length) useArrangementStore.getState().apply(tracks.map((track) => ({ kind: 'removeTrack', trackId: trackOf(track) })));
+    const { arrangement, apply } = useArrangementStore.getState();
+    if (arrangement && tracks.length) apply(removeTracks(arrangement, tracks.map(trackOf)));
     return taken;
 }
 
@@ -1249,8 +1262,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     let madeHere = false;
     let meterSent: string | null = null;
     let loopSent: string | null = null;
-    /** Whether the loop switch was set as the transport was found. */
-    let loopRead = false;
+    /** Turns of the loop made here that the engine has not answered yet. */
+    let loopInflight = 0;
+    /** Whether the transport looped when it last said so, `null` before it did. */
+    let loopHeard: boolean | null = null;
+    /** The song was just read: whether it loops is what the transport says next. */
+    let loopDue = false;
     let queue: Promise<void> = Promise.resolve();
     /** The edits queued, answered and refused, for an export that waits for them. */
     const edits = new EditLog();
@@ -1512,7 +1529,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds), showCards);
         const noted = tracksWithFirstNotes(arr, before);
         if (noted.length) patchEdit(() => givenToNew(session, noted.filter((track) => !trackLeads(session.patch)(nodeOf(track), 'notes')).flatMap((track) => voiceLines(session.patch, nodeOf(track), track, new Set()))));
-        if (mixed.length) giveStrips(mixed);
+        // Into another group, or out of one: its sound goes there, after its own mix.
+        const were = new Map(before?.tracks.map((track) => [trackOf(track), track.into]));
+        const moved = arr.tracks.filter((track) => track.into !== were.get(trackOf(track)));
+        const strips = [...new Set([...mixed, ...moved.map(trackOf)])];
+        if (strips.length) giveStrips(strips);
+        if (moved.length) patchEdit(() => groupLines(session, moved.map((track) => ({ node: nodeOf(track), into: track.into === undefined ? undefined : songId(track.into, names) })), (base, patch) => freeId(patch, base, new Set())));
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);
@@ -1526,16 +1548,46 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (disposed || !node || !arr) return;
         const loop = loopEnabled ? (arr.locations ?? []).find((location) => location.kind === 'loop' && location.endTick !== undefined) : undefined;
         const ppq = arr.ppq ?? PPQ;
-        const words = loop ? `loop ${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}` : 'loop off';
+        sayLoop(loop ? `loop ${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}` : 'loop off', node);
+    };
+
+    const sayLoop = (words: string, node: string) => {
         if (words === loopSent) return;
         loopSent = words;
-        void session.transport(words, node);
+        loopInflight += 1;
+        void session.transport(words, node).finally(() => { loopInflight -= 1; });
+    };
+
+    /**
+     * The loop's switch from the transport: as it is when the song is read
+     * (by a page that came back while the engine looped on), and then when
+     * someone else turns it. What was turned here is on its way, not news.
+     */
+    const followLoop = () => {
+        if (!status || !loaded) return;
+        const news = loopDue || (loopHeard !== null && loopHeard !== status.loop);
+        loopHeard = status.loop;
+        loopDue = false;
+        const { arrangement, loopEnabled } = store.getState();
+        if (!news || loopInflight > 0 || loopEnabled === status.loop) return;
+        // Without a stretch in the song there is no switch to show.
+        if (status.loop && !arrangement?.locations?.some((location) => location.kind === 'loop' && location.endTick !== undefined)) return;
+        // The next stretch or switch set here is said, whatever was said before.
+        loopSent = null;
+        store.setState({ loopEnabled: status.loop, loopOn: status.loop, ...(status.loop && { punchEnabled: false }) });
     };
 
     /** The loop changed. A transport of an edit on its way is here before the engine runs it, and would refuse to hear of it. */
     const loopMoved = () => {
-        if (edits.busy) queue = queue.then(tellLoop);
-        else tellLoop();
+        if (!edits.busy) {
+            tellLoop();
+            return;
+        }
+        loopInflight += 1;
+        queue = queue.then(() => {
+            loopInflight -= 1;
+            tellLoop();
+        });
     };
 
     /**
@@ -1661,14 +1713,6 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         });
     };
 
-    /** A song opened on a transport that goes round its loop shows the loop on. */
-    const readLoop = () => {
-        const arr = store.getState().arrangement;
-        if (loopRead || !loaded || !status || !arr) return;
-        loopRead = true;
-        if (status.loop && arr.locations?.some((location) => location.kind === 'loop')) store.setState({ loopEnabled: true, loopOn: true });
-    };
-
     const read = async () => {
         if (disposed || session.status !== 'live') return;
         const song = await session.loadSong();
@@ -1686,9 +1730,10 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Whether the engine records already (another client started it
         // before this page came): its answer is told as any `record` line.
         void session.request('record');
-        // Where the transport is, now that there is a song to show it on.
+        // Where the transport is, and whether it loops, now that there is a song to show it on.
+        loopDue = transportNode() !== null;
+        followLoop();
         if (status) frame(status.position, status.state);
-        readLoop();
     };
 
     /** Takes being ended: a jump of the playhead before one has ended would begin another pass of it, so it waits. */
@@ -1930,7 +1975,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') positionDue = true;
             // The next transport was told nothing yet, and said nothing.
             if (op.op === 'del' && !transportNode()) {
-                loopSent = tempoSent = meterSent = status = null;
+                loopSent = loopHeard = tempoSent = meterSent = status = null;
                 madeHere = false;
             }
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') wiringDue = true;
@@ -1968,8 +2013,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                     }
                 }
             }
+            followLoop();
             frame(next.position, next.state);
-            readLoop();
         }),
         store.subscribe((state, before) => {
             if (adopting || !loaded) return;
@@ -1995,7 +2040,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     ];
     // An export waits for what is queued: the refusals among those edits, not older ones.
     const drainQueue = () => edits.wait(queue);
-    setSongQueue(drainQueue);
+    setSongQueue(drainQueue, undefined, () => edits.busy);
     if (session.status === 'live') {
         followPosition();
         syncRecording();

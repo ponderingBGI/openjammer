@@ -19,6 +19,7 @@ import { dropTakeOnCanvas } from './corePhotos';
 import { dropFiles, placeSound } from './dropFiles';
 import { AddonAsks } from '../components/Addons/AddonAsks';
 import { toggleCoreTransport, usePatchAlone, usePillTransport } from './coreTransport';
+import { stopAllSound } from './stopAllSound';
 import { bundleColour, bundleOutputs, cablesOf, joinOf, speaks } from './cables';
 import { bundleAims, dropBundle, movable, ropeInHand } from './coreCables';
 import { cableFeed } from './cableFeed';
@@ -31,8 +32,8 @@ export { allowWorkersThroughApp, followDesktopEngine } from './desktopEngine';
 export { carryOldSongWhenLive } from './desktopOldSong';
 export { tauriBridge } from './desktopBridge';
 
-/** What the top pill and Space need of the patch's transport (`coreTransport.ts`). */
-const transport = { usePillTransport, usePatchAlone, toggleCoreTransport };
+/** What the top pill, Space and Ctrl+. need of the patch's transport (`coreTransport.ts`). */
+const transport = { usePillTransport, usePatchAlone, toggleCoreTransport, stopAllSound };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
 export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, TrackFace, CoreLibraryHost, placeSound, dropTakeOnCanvas, dropFiles, AddonAsks, transport, cables: { cablesOf, bundleOutputs, bundleColour, bundleAims, dropBundle, movable, ropeInHand, cableFeed, joinOf, speaks, portName: corePortName, BundleHandle } };

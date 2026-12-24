@@ -1852,6 +1852,27 @@ impl Process {
     }
 }
 
+/// Whether these are the same bytes. A state may be many megabytes: they are
+/// compared only when they are not in the same place.
+fn holds(had: &Option<Blob>, given: &Blob) -> bool {
+    (had.as_ref()).is_some_and(|had| Blob::ptr_eq(had, given) || had[..] == given[..])
+}
+
+/// The patch gives a plugin its state anew. Returns whether the plugin is to
+/// take it: not when it is empty, the same bytes read again, or what the
+/// plugin gave itself (`own`). An edit made just before the patch names `own`
+/// brings an empty state, or the old one, first: `own` is still what the
+/// plugin holds, and stays until the patch names it or another.
+fn takes(state: &mut Option<Blob>, own: &mut Option<Blob>, given: &Blob) -> bool {
+    let old = given.is_empty() || holds(state, given);
+    let takes = !old && !holds(own, given);
+    *state = Some(given.clone());
+    if !old {
+        *own = None;
+    }
+    takes
+}
+
 /// End a host. While a patch plays, a thread waits for it to go and clears
 /// up after it.
 fn let_end(mut process: Process, live: bool) {
@@ -1915,6 +1936,9 @@ pub enum Edited {
     /// The plugin said its state changed, beyond its parameters: a preset, a
     /// sample.
     State,
+    /// It said so soon after it was given a state ([`GIVEN`]): a person may
+    /// have picked another, or it speaks late of the one it was given.
+    Perhaps,
     /// The patch took a value back that the state it names has.
     Owed,
 }
@@ -1934,10 +1958,15 @@ pub enum Param {
 /// wired parameter, which the editor cannot change, goes back to its wire.
 const HELD: Duration = Duration::from_secs(1);
 
-/// How long after a plugin was given a state what it says of its state is
-/// taken to be about that one: some load it on a thread of their own and say
-/// so late. Two engines that play one patch would else each keep what the
-/// other's state made of theirs, back and forth.
+/// How long after a plugin took a state what it says of its state is about
+/// that one. Nobody is this quick to pick another.
+const TOLD: Duration = Duration::from_millis(400);
+
+/// How long after a plugin took a state what it says of its state may still
+/// be about that one: some load it on a thread of their own and say so late.
+/// It may as well be a person who picked the next preset, so it is kept, but
+/// not without end ([`Edited::Perhaps`]): two engines that play one patch
+/// would else each keep what the other's state made of theirs, back and forth.
 const GIVEN: Duration = Duration::from_secs(2);
 
 /// How long a host that no node plays in is given to let its plugins go.
@@ -2533,12 +2562,9 @@ impl Hosts {
     /// Whether a node's plugin has what the patch names for it, `named`, and
     /// is not still taking it: what it holds is then its own, and newer.
     pub fn settled(&self, node: &str, named: Option<&Blob>) -> bool {
-        let is = |had: &Option<Blob>, named: &Blob| {
-            (had.as_ref()).is_some_and(|had| Blob::ptr_eq(had, named) || had[..] == named[..])
-        };
         self.begun(node)
             && (self.nodes.get(node)).is_some_and(|n| {
-                n.since.is_none() && named.is_none_or(|b| is(&n.own, b) || is(&n.state, b))
+                n.since.is_none() && named.is_none_or(|b| holds(&n.own, b) || holds(&n.state, b))
             })
     }
 
@@ -2619,8 +2645,10 @@ impl Hosts {
                         });
                         continue;
                     }
-                    ["changed", _] => match n.given {
-                        Some(given) if given.elapsed() < GIVEN => continue,
+                    ["changed", _] => match n.given.map(|given| given.elapsed()) {
+                        // It is still taking it, or has just taken it.
+                        Some(ago) if n.since.is_some() || ago < TOLD => continue,
+                        Some(ago) if ago < GIVEN => Edited::Perhaps,
                         _ => Edited::State,
                     },
                     // What the plugin has now, which is news only where the
@@ -3181,16 +3209,9 @@ impl Hosts {
         let same = n.state.as_ref().is_some_and(|had| Blob::ptr_eq(had, given));
         if !same {
             let given = given.clone();
-            // The same bytes read again, or those the plugin gave itself. A
-            // state may be many megabytes: they are compared once, here.
-            let is = |had: &Option<Blob>| {
-                (had.as_ref()).is_some_and(|had| Blob::ptr_eq(had, &given) || had[..] == given[..])
-            };
-            let has = is(&n.state) || is(&n.own);
             let n = self.nodes.get_mut(node).expect("known");
-            n.state = Some(given.clone());
-            n.own = None;
-            let gave = match !given.is_empty() && !has {
+            let takes = takes(&mut n.state, &mut n.own, &given);
+            let gave = match takes {
                 true => Some(self.give_state(node, &given)),
                 false => None,
             };
@@ -3511,6 +3532,26 @@ fn describe(status: &Status) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_is_not_given_back_what_it_gave_itself() {
+        let blob = |bytes: &[u8]| Blob::from(bytes);
+        // An edit between: the patch gives an empty state, or the old one
+        // read again, before it names the plugin's own.
+        for before in [&b""[..], b"old"] {
+            let (mut state, mut own) = (Some(blob(before)), Some(blob(b"own")));
+            assert!(!takes(&mut state, &mut own, &blob(before)));
+            assert!(!takes(&mut state, &mut own, &blob(b"own")));
+            // Named once, it is a state like any other: undone and made
+            // again, the plugin takes each.
+            assert!(takes(&mut state, &mut own, &blob(b"old")));
+            assert!(takes(&mut state, &mut own, &blob(b"own")));
+        }
+        // Another came first: the plugin's own is what it held before.
+        let (mut state, mut own) = (None, Some(blob(b"own")));
+        assert!(takes(&mut state, &mut own, &blob(b"other")));
+        assert!(takes(&mut state, &mut own, &blob(b"own")));
+    }
 
     #[test]
     fn parameter_names_become_port_names() {

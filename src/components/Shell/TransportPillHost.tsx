@@ -30,6 +30,7 @@ import { useAudioStore } from '../../store/audioStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
+import { loopFromSelection } from '../../song/editingActions';
 import { punchRecordState } from '../../song/recording';
 import { writeText } from '../../utils/writeText';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
@@ -218,18 +219,33 @@ export function TransportPillHost() {
     // By name (`songCommands.ts`): the tempo said, or its number opened to be typed.
     const openTempo = useRef<(() => void) | null>(null);
     const setTempo = tempo?.onCommit;
+    const shownTempo = tempo?.value;
     useEffect(() => {
         const heard = (event: Event) => {
             const bpm = (event as CustomEvent<number | undefined>).detail;
             if (bpm) setTempo?.(bpm);
             else openTempo.current?.();
         };
+        // Tapped (`tapTempo.ts`): the number beats with the hand, and is the tempo once the taps say one.
+        const tapped = (event: Event) => {
+            const bpm = (event as CustomEvent<number | undefined>).detail;
+            if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                document.querySelector('.oj-transport-host .oj-transport__tempo')?.animate([{ transform: 'scale(1.25)' }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+            }
+            if (bpm && Math.round(shownTempo ?? 0) !== bpm) setTempo?.(bpm);
+        };
         window.addEventListener('openjammer:tempo', heard);
-        return () => window.removeEventListener('openjammer:tempo', heard);
-    }, [setTempo]);
+        window.addEventListener('openjammer:tap', tapped);
+        return () => {
+            window.removeEventListener('openjammer:tempo', heard);
+            window.removeEventListener('openjammer:tap', tapped);
+        };
+    }, [setTempo, shownTempo]);
     // A place typed here is put there by hand, so it is the song's: Stop returns to it.
     const position = (coreClock && songPosition ? { ...coreClock.position, onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
     const looped = arrangement?.locations?.some((location) => location.kind === 'loop' && location.endTick !== undefined);
+    // There is something to go round.
+    const loops = looped || arrangement?.tracks.some((track) => track.clips.length > 0);
 
     return (
         <div
@@ -255,7 +271,7 @@ export function TransportPillHost() {
                 position={position}
                 positionRef={positionRef}
                 tempo={tempo && { ...tempo, openRef: openTempo }}
-                loop={looped ? { on: loopEnabled, onToggle: () => useArrangementStore.getState().setLoopEnabled(!loopEnabled) } : undefined}
+                loop={loops ? { on: loopEnabled, onToggle: () => { if (looped) useArrangementStore.getState().setLoopEnabled(!loopEnabled); else loopFromSelection(); } } : undefined}
                 metronome={
                     arrangement
                         ? {

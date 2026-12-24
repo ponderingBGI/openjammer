@@ -47,9 +47,11 @@ import { useFollowsDock, useTimelineAddon } from './components/Dock/dockMotion';
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
 import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
-import { setKeysMode } from './core/coreKeys';
+import { keysNow, setKeysMode } from './core/coreKeys';
 import { coreParts } from './core/coreParts';
 import { isAddonOn } from './core/addons';
+import { silence } from './core/toggleTransport';
+import { tapTempo } from './song/tapTempo';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
 
@@ -185,6 +187,8 @@ function App() {
           return true;
         },
       },
+      { actionId: 'transport.tap', guard: (event: KeyboardEvent) => !event.repeat, run: (event) => { tapTempo(event.timeStamp); return true; } },
+      { actionId: 'transport.silence', run: () => { silence(); return true; } },
       ...Array.from({ length: 9 }, (_, index) => ({
         actionId: `mode.${index + 1}`,
         run: () => {
@@ -284,7 +288,7 @@ function App() {
       {CoreLibraryHost && <CoreLibraryHost />}
 
       {/* The one hover bubble every control's hint shows in. */}
-      <HintLayer />
+      <HintLayer keysNow={keysNow} />
 
       {/* Toast Notifications */}
       <Toaster

@@ -6,7 +6,9 @@ way. The rules, in the order they win:
 1. **The canvas is always there.** Nothing replaces it. The timeline is an add-on docked below
    it; the canvas runs on behind the dock and slides up to stay in view.
 2. **A bare start.** A new project is a keyboard, a synth and a speaker, an empty timeline, and
-   nothing to answer first. `2` switches its keyboard on, and the letters are notes.
+   nothing to answer first. `2` switches its keyboard on, and the letters are notes: those its
+   keys show, and not `L`, which loops the song. With Shift a letter is never a note and always its
+   shortcut (`Shift+E` goes inside), and a hint shows it so while the keyboard is on.
 3. **Show, then say.** A thing teaches by moving. Words and shortcuts live in one place, the
    hover hint and the Explain mode (`src/hints.ts`), never on the chrome.
 4. **What is fine says nothing.** Status shows only when something is wrong, or when there is
@@ -20,7 +22,8 @@ way. The rules, in the order they win:
 by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The letters of
 the computer are shortcuts. They are notes only while a Keyboard card (`keys.in`) is switched on, by
 its number (`2` to `9`) or a press on that number on the card, and only in the rows chosen on it;
-`Esc` or `1` switches it off (`src/core/coreKeys.ts`). A browser starts sound on a person's first
+`Esc` or `1` switches it off (`src/core/coreKeys.ts`). With none on, a letter that is a note and no
+shortcut nudges that number on the cards. A browser starts sound on a person's first
 touch, and that number is one.
 
 **Starter sets** to begin from instead, in File ▸ New from Example and in the field, in the page and in
@@ -173,6 +176,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
   chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen
   card to "rename". It is done at once, and no AI is asked.
+- **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
+  hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
@@ -323,6 +328,15 @@ way up. It shows only what is **true**:
 
 **One gesture.** The pill's play button and `Space` make the same call (`toggleTransport`), so they
 can never disagree.
+
+**Tap tempo.** `T` in time, four times, and the song has that tempo; each tap after that makes it truer
+(`src/song/tapTempo.ts`). The number beats with the hand, so one sees that it is heard.
+
+**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`).
+
+**Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
+every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls
+out mid-chord leaves its notes on. It is not an edit, and the next key plays.
 
 **Nothing here goes through React state per frame.** The `bar.beat` readout is written straight
 onto the DOM from the app's ONE shared animation frame (`Arrangement/sharedAnimationFrame`). A
