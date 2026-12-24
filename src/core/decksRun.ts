@@ -195,6 +195,8 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                 if (this.later?.row === front) this.later.go();
                 [this.later, this.before] = [null, 0];
                 const sets = session.patch.nodes.get(this.id)?.sets;
+                // The next time the project is opened it begins as it is now.
+                if (front && front !== Number(sets?.get('first') ?? 1)) void binding.applyEdit(({ patch }) => (patch.nodes.has(this.id) ? [`set ${this.id}.first ${front}`] : null), '', { record: false, aside: true });
                 const heard = new Set<string>();
                 const leads = (row: number) => row === front || Number(sets?.get(rowLevel(row)) ?? 0) > 0 || session.patch.wires.has(`${this.id}.${rowLevel(row)}`);
                 for (const row of DECK_ROWS) if (leads(row)) for (const player of playersIn(session.patch, this.id, row)) heard.add(player);
