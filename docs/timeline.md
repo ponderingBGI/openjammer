@@ -254,6 +254,7 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 **What is sung** (`src/song/soundInk.ts`, `src/core/coreSoundInk.ts`, `InkWave.tsx`) is a wave in
 the lane of the microphone, an `audio.in`.
 
+- A microphone that only feeds what measures it (a tuner, a level) is not taken down.
 - The page asks the engine for every sample the microphone hears (`tap`), and learns how loud the
   room is. What stands out from it is a phrase, from just before its first sound to three seconds
   of quiet, whose silence is cut off again.
