@@ -31,7 +31,8 @@ export const HINTS = {
     transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
     transportLoop: { hint: 'Loop', keys: 'L', explain: 'Plays what you just played over and over, or the chosen clips, or the whole song.' },
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
-    transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it, double-click to type, or tap T in time.' },
+    transportTempo: { hint: 'Tempo', explain: 'Drag sideways to change it, click to type, or tap T in time.' },
+    transportLink: { hint: 'Play in time with other programs', explain: 'Shares tempo, beat, play and stop with every program on this network that has Ableton Link on, such as Live.' },
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────

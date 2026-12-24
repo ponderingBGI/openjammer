@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 
 import {
   JUCE_LICENSE_FILES,
+  LINK_LICENSE_FILES,
   LIVE_VIDEO_LICENSE_FILES,
   REPO_LICENSE_FILES,
   hostingOutDir,
@@ -40,7 +41,7 @@ function fakeJuce(skip?: string): string {
 }
 
 describe('the core bundle licences', () => {
-  test('without JUCE: the repository licence files and the live video notices, verbatim, and nothing of JUCE', () => {
+  test('without JUCE: the repository licence files and those of live video and Ableton Link, verbatim, and nothing of JUCE', () => {
     const share = scratch();
     stageLicenses({ repoRoot, share });
     for (const name of REPO_LICENSE_FILES) {
@@ -48,6 +49,9 @@ describe('the core bundle licences', () => {
     }
     for (const { from, to } of LIVE_VIDEO_LICENSE_FILES) {
       expect(readFileSync(join(share, 'licenses', 'live-video', to), 'utf8')).toBe(readFileSync(join(repoRoot, from), 'utf8'));
+    }
+    for (const { from, to } of LINK_LICENSE_FILES) {
+      expect(readFileSync(join(share, 'licenses', 'ableton-link', to), 'utf8')).toBe(readFileSync(join(repoRoot, from), 'utf8'));
     }
     expect(existsSync(join(share, 'licenses', 'JUCE'))).toBe(false);
   });

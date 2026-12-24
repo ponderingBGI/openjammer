@@ -1331,7 +1331,16 @@ impl Conductor {
 }
 
 impl Follower for Conductor {
-    fn ran(&mut self, node: &str, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
+    fn ran(
+        &mut self,
+        node: &str,
+        at: usize,
+        map: &Map,
+        from: i64,
+        frames: usize,
+        moved: bool,
+        between: f64,
+    ) {
         let to = from + frames as i64;
         let frame_of = |beat: f64| at as i64 + (map.frame_at(beat) - from).max(0);
         let recording = self.recording;
@@ -1499,7 +1508,7 @@ impl Follower for Conductor {
                     player.segments.push(Segment {
                         at: (at as i64 + first - from) as u32,
                         frames: (last - first) as u32,
-                        offset: (first - origin) as f64,
+                        offset: (first - origin) as f64 + between,
                         start: audio.start,
                         sound: audio.sound,
                         gain: audio.gain,

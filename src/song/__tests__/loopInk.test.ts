@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attachCoreInk } from '../../core/coreInk';
+import { useCoreLink } from '../../core/coreLink';
 import type { CoreSession } from '../../core/CoreSession';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
 import { docFromLines } from '../../core/protocol';
@@ -304,6 +305,17 @@ describe('L after the first beat of all', () => {
         loopFromSelection(now);
         expect(store().arrangement?.tempoBpm).toBe(120);
         expect(loop()!.slice(1)).toEqual([loop()![0] as number + BAR, true]);
+        expect(driver.play).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the tempo it shares with others, and is whole bars of it', () => {
+        useCoreLink.setState({ can: true, on: true, others: 1 });
+        const zero = beat([[0, 36], [500, 38], [1300, 36], [2000, 38], [2667, 36], [3300, 38]]);
+        now = zero + 4100;
+        loopFromSelection(now);
+        useCoreLink.setState({ on: false, others: 0 });
+        expect(store().arrangement?.tempoBpm).toBe(120);
+        expect(loop()).toEqual([0, 2 * BAR, true]);
         expect(driver.play).toHaveBeenCalledOnce();
     });
 

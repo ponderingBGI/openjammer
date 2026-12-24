@@ -15,7 +15,7 @@ use crate::hash;
 use crate::kinds::Library;
 use crate::looked::{Looked, Looker};
 use oj_core::{Blob, Io, KindSpec, Program, Runner, Slot, Step};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -1419,10 +1419,14 @@ impl Sandbox {
             source.then(|| program.nodes[step.node as usize].as_str())
         });
         self.notes.prepare(sources);
-        let transports: Vec<String> = program
+        // In the order of the patch.
+        let transports: BTreeSet<u32> = program
             .all_steps()
             .filter(|step| matches!(targets[step.kind as usize], Target::Transport))
-            .map(|step| program.nodes[step.node as usize].clone())
+            .map(|step| step.node)
+            .collect();
+        let transports: Vec<String> = (transports.into_iter())
+            .map(|node| program.nodes[node as usize].clone())
             .collect();
         self.transports
             .prepare(transports.iter().map(String::as_str));

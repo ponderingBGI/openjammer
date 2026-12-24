@@ -8,12 +8,14 @@
  *   struck meanwhile is the beginning of the next round.
  * - **While it stands** the first beat somebody plays sets the tempo: from the
  *   first stroke to L is one, two, four or more bars. With something in the
- *   song already its tempo stays, and the loop is whole bars of it. It plays at
+ *   song already its tempo stays, and so does the one it shares with others
+ *   (Ableton Link), and the loop is whole bars of it. It plays at
  *   once when L comes in the rhythm, and is only laid down when it comes later.
  *
  * All of it is one step of undo.
  */
 
+import { useCoreLink } from '../core/coreLink';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore } from '../store/historyStore';
@@ -161,11 +163,14 @@ function closeFree(all: readonly Played[], at: number): boolean {
     if (inTime && length < LEAST_MS) return false;
 
     const first = !arrangement?.tracks.some((track) => track.clips.length);
+    // Others who play in time with this song have a tempo already: it stays, and the loop is whole bars of it.
+    const { on: linked, others } = useCoreLink.getState();
+    const free = first && inTime && !(linked && others > 0);
     const perMs = (ppq * tempoBpm) / 60_000;
-    const beat = first && inTime ? tempoOf(length, ticksPerBar / ppq, tempoBpm) : { bpm: tempoBpm, bars: Math.max(1, inTime ? Math.round((length * perMs) / ticksPerBar) : Math.ceil(((last + 1) * perMs) / ticksPerBar)) };
+    const beat = free ? tempoOf(length, ticksPerBar / ppq, tempoBpm) : { bpm: tempoBpm, bars: Math.max(1, inTime ? Math.round((length * perMs) / ticksPerBar) : Math.ceil(((last + 1) * perMs) / ticksPerBar)) };
     // The beat fills its bars; in a song that has a tempo it stays as it was played.
     const once = beat.bars * ticksPerBar;
-    const scale = first && inTime ? once / length : perMs;
+    const scale = free ? once / length : perMs;
     const long = Math.max(once, ticksPerBar);
     /** Less than a bar is heard as often as it takes to fill one. */
     const rounds = Array.from({ length: Math.round(long / once) }, (_, round) => round * once);
@@ -182,7 +187,7 @@ function closeFree(all: readonly Played[], at: number): boolean {
     if (first) for (const phrase of ink.phrases) if (!phrase.along && !all.some((one) => one.phrase.id === phrase.id)) ink.turned(phrase.id, { looped: true });
     const sounds = layDown(inRound, at, [from, from + long], beat.bpm === tempoBpm ? undefined : beat.bpm);
     if (!inTime) return true;
-    if (first) window.dispatchEvent(new CustomEvent('openjammer:tap'));
+    if (free) window.dispatchEvent(new CustomEvent('openjammer:tap'));
     // Struck already, the first beat is not heard again.
     const go = () => { playFrom(from, { since: zero + length, late: length === at - zero }); };
     // A sound is on its way into the song for a moment.

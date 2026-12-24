@@ -298,6 +298,11 @@ jobs:
         run: |
           cargo clippy -p oj-video --features pipewire --all-targets -- -D warnings
           cargo test -p oj-video --features pipewire
+      - name: Ableton Link, between two programs (oj-link)
+        working-directory: core
+        run: |
+          cargo clippy -p oj-link --features link --all-targets -- -D warnings
+          cargo test -p oj-link --features link
       - name: The desktop app and its engine (none may skip)
         shell: bash
         env:
@@ -368,9 +373,12 @@ jobs:
       - name: Live video through Spout, from one process to another (oj-video)
         working-directory: core
         run: cargo test -p oj-video
-      - name: Whether both start on a new Windows
+      - name: Ableton Link (oj-link)
+        working-directory: core
+        run: cargo test -p oj-link --features link
+      - name: Whether they start on a new Windows
         shell: bash
-        run: scripts/ci/msvc-runtime.sh core/target/debug/oj.exe core/target/debug/oj-video.exe
+        run: scripts/ci/msvc-runtime.sh core/target/debug/oj.exe core/target/debug/oj-video.exe core/target/debug/oj-link.exe
 
   arm64-native:
     name: Engine on arm64 + audio gate (Linux)
@@ -406,6 +414,9 @@ jobs:
       - name: Live video through Syphon, from one process to another (oj-video)
         working-directory: core
         run: cargo test -p oj-video
+      - name: Ableton Link (oj-link)
+        working-directory: core
+        run: cargo test -p oj-link --features link
 
   gate:
     name: Merge gate

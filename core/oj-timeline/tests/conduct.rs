@@ -34,8 +34,9 @@ impl Sink for Forward<'_> {
         }
     }
     fn phase(&mut self, _: usize, _: f32) {}
-    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
-        self.conductor.ran("clock", at, map, from, frames, moved);
+    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool, between: f64) {
+        self.conductor
+            .ran("clock", at, map, from, frames, moved, between);
     }
 }
 
