@@ -10,8 +10,8 @@
  */
 
 import { TRACK_GAIN_MAX_DB, dbFromGain } from '../automation';
-import { buildTempoMap, secondsToTick, tempoAt, tickToSeconds, tidyTempos } from '../tempoMap';
-import type { ArrangementNote, AutomationPoint, SongTempo } from '../types';
+import { buildTempoMap, secondsToTick, tempoAt, tickToSeconds, tidyMeters, tidyTempos } from '../tempoMap';
+import type { ArrangementNote, AutomationPoint, SongMeter, SongTempo } from '../types';
 import { levelsOf } from './level';
 
 /** A clip as it goes on a track, in ticks of the song. */
@@ -63,6 +63,8 @@ export interface DawProject {
     /** Its tempos, where they change. */
     tempos?: SongTempo[];
     timeSignature?: [number, number];
+    /** Its meters, where they change. */
+    meters?: SongMeter[];
     /** A group comes before what goes into it. */
     tracks: DawTrack[];
     marks: Array<{ tick: number; name: string }>;
@@ -360,6 +362,18 @@ async function unpack(zip: Uint8Array, wanted: (path: string) => boolean): Promi
 
 const listed = (names: readonly string[]): string => (names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(' and '));
 
+/** The meters a line of them says, from the one the project begins in on. */
+function metersOf(line: Element | undefined, begins: Element | undefined, ppq: number): SongMeter[] {
+    const said = (point: Element | undefined, beat: number): SongMeter[] => {
+        const [beats, unit] = [numberOf(point, 'numerator'), numberOf(point, 'denominator')];
+        return beats && unit && beats <= 64 && unit <= 64 && Number.isInteger((4 * ppq) / unit) ? [{ tick: Math.round(beat * ppq), beats, unit }] : [];
+    };
+    // A line may be in seconds: which beat that is, only a project of one tempo would say.
+    const points = line && line.getAttribute('timeUnit') !== 'seconds' ? childrenOf(line, 'TimeSignaturePoint') : [];
+    const later = points.flatMap((point) => said(point, numberOf(point, 'time') ?? 0));
+    return later.some(({ tick }) => tick === 0) ? later : [...said(begins, 0), ...later];
+}
+
 /** The tempos a line of them says, each held up to the next or on its way to it. */
 function temposOf(line: Element | undefined, ppq: number): { first?: number; changes?: SongTempo[] } {
     const points = childrenOf(line, 'RealPoint').map((point) => ({ time: numberOf(point, 'time') ?? 0, bpm: numberOf(point, 'value') ?? 0, glide: point.getAttribute('interpolation') === 'linear' }))
@@ -395,8 +409,9 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
 
     const tempos = temposOf(childOf(arrangement, 'TempoAutomation'), ppq);
     const tempoBpm = tempos.changes?.[0]!.bpm ?? tempos.first ?? numberOf(childOf(transport, 'Tempo'), 'value');
-    const meter = childOf(transport, 'TimeSignature');
-    const [upper, lower] = [numberOf(meter, 'numerator'), numberOf(meter, 'denominator')];
+    const meters = metersOf(childOf(arrangement, 'TimeSignatureAutomation'), childOf(transport, 'TimeSignature'), ppq);
+    const [meter] = meters;
+    const changes = tidyMeters(meters, ppq);
 
     const layout = new Layout(byId, tempoBpm ?? 120, tempos.changes && clockOf(tempos.changes, ppq));
     const ticks = (beats: number) => Math.round(beats * ppq);
@@ -543,7 +558,8 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
         ...(xmlOf('metadata.xml')?.querySelector('Title')?.textContent?.trim() ? { name: xmlOf('metadata.xml')!.querySelector('Title')!.textContent!.trim() } : {}),
         ...(tempoBpm ? { tempoBpm } : {}),
         ...(tempos.changes ? { tempos: tempos.changes } : {}),
-        ...(upper && lower ? { timeSignature: [upper, lower] as [number, number] } : {}),
+        ...(meter ? { timeSignature: [meter.beats, meter.unit] as [number, number] } : {}),
+        ...(changes ? { meters: changes } : {}),
         tracks: tracks.filter(({ id }) => kept.has(id)).map((track) => ({ ...track, gainDb: Math.min(TRACK_GAIN_MAX_DB, track.gainDb) })),
         marks,
         sounds,

@@ -15,6 +15,7 @@ import { dbFromGain } from './automation';
 import { laneTrack, type OpenLane } from './beginSong';
 import { emptySong } from './emptySong';
 import { readMidiFile, type MidiFile, type MidiPart } from './midiFile';
+import { barEnd, barStart, inMeterAt, timebase } from './time';
 import type { Verb } from './verbs';
 
 /** What a part is played by, and what that is called: a recording that has a sound for its notes, by the octave if need be. */
@@ -41,7 +42,7 @@ export async function dropNotes(files: readonly File[], tick: number, place: Not
     const problems: string[] = [];
     const parts: Array<MidiPart & { name: string }> = [];
     /** What the first file says of them. */
-    let said: Pick<MidiFile, 'tempoBpm' | 'tempos' | 'timeSignature'> | undefined;
+    let said: Pick<MidiFile, 'tempoBpm' | 'tempos' | 'timeSignature' | 'meters'> | undefined;
     for (const file of files) {
         try {
             const read = readMidiFile(new Uint8Array(await file.arrayBuffer()));
@@ -84,17 +85,21 @@ export async function dropNotes(files: readonly File[], tick: number, place: Not
     }
     const song = useArrangementStore.getState().arrangement!;
     const begins = !song.tracks.some((track) => track.clips.length);
-    const { tempoBpm, tempos, timeSignature } = begins ? said! : {};
-    if (timeSignature) verbs.push({ kind: 'setTimeSignature', timeSignature });
-    const [perBar, unit] = timeSignature ?? song.timeSignature ?? [4, 4];
-    const bar = ((song.ppq ?? 960) * 4 * perBar) / unit;
+    const { tempoBpm, tempos, timeSignature, meters } = begins ? said! : {};
     // Several parts in a song with nothing in it are the song: they begin where it does.
-    const start = begins && parts.length > 1 ? 0 : timeSignature ? Math.round(tick / bar) * bar : tick;
+    const own = timeSignature && timebase({ ppq: song.ppq, tempoBpm: song.tempoBpm, timeSignature, meters });
+    const start = begins && parts.length > 1 ? 0 : own ? Math.round(tick / own.ticksPerBar) * own.ticksPerBar : tick;
+    /** The bars of the notes, from where they start. */
+    const tb = own ?? inMeterAt(timebase(song), start);
+    if (timeSignature) {
+        const [beats, unit] = timeSignature;
+        verbs.push({ kind: 'setMeters', meters: [{ tick: 0, beats, unit }, ...(meters?.slice(1) ?? []).map((meter) => ({ ...meter, tick: start + meter.tick }))] });
+    }
     if (tempoBpm) verbs.push({ kind: 'setTempos', tempos: tempos?.map((point) => ({ ...point, tick: start + point.tick })) ?? [{ tick: 0, bpm: Math.max(10, Math.min(999, tempoBpm)) }] });
     const clipIds = parts.map((part, at) => {
         // From the bar it begins in to the end of its last: a part that waits has no empty clip before it.
-        const from = Math.floor(part.notes[0]!.tick / bar) * bar;
-        const to = Math.max(from + bar, Math.ceil(part.notes.reduce((end, note) => Math.max(end, note.tick + note.durTick), 0) / bar) * bar);
+        const from = barStart(tb, part.notes[0]!.tick);
+        const to = Math.max(barEnd(tb, from + 1), barEnd(tb, part.notes.reduce((end, note) => Math.max(end, note.tick + note.durTick), 0)));
         const sourceId = mintId('src:midi');
         const id = mintId('clip');
         const notes = part.notes.map((note) => ({ ...note, id: mintId('note'), tick: note.tick - from }));

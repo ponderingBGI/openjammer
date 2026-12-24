@@ -24,7 +24,7 @@ import { dropMusic, isMusicFile } from '../../song/dropProject';
 import { timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { dropSounds, songTakesSounds, soundName, useArrangementStore, type SoundDrop } from '../../store/arrangementStore';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { LANE_HEIGHT } from '../../store/trackLaneViewStore';
 import { droppedFiles, heldSounds } from '../../utils/droppedFiles';
 import { filesToCanvas } from '../Canvas/filesToCanvas';
@@ -130,7 +130,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
         const tb = timebase(arrangement);
         const tick = Math.max(0, Math.round(snapTimeline({
             // Notes begin on a bar line, as their clips do, unless another grid was chosen.
-            rawTick: x / pxPerTick, gridUnitTicks: notes && context.gridUnit === 'adaptive' ? tb.ticksPerBar : gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick),
+            rawTick: x / pxPerTick, ...gridAt(tb, notes && context.gridUnit === 'adaptive' ? 'bar' : context.gridUnit, x / pxPerTick, pxPerTick),
             anchorTicks: [], pxPerTick, mode: context.snapMode, invert: event.ctrlKey || event.metaKey, target: 'grid',
         }).tick));
         // The room made under a track is still that track's: the lanes hold still while the hand is in it.

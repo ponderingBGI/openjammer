@@ -4,7 +4,6 @@
     right: 0;
     bottom: 0;
     left: 0;
-    z-index: 4;
     height: 30px;
     pointer-events: none;
 }
@@ -20,6 +19,7 @@
     padding: 0;
     border: 0;
     background: none;
+    z-index: 4;
     transform: translate(-50%, -50%);
     opacity: 0;
     cursor: grab;
@@ -41,7 +41,7 @@
 @media (hover: none) { .arrangement-tempo__point { opacity: 1; } }
 .arrangement-tempo__point:hover::before,
 .arrangement-tempo__point.is-pulled::before { inset: 2px; background: var(--text-secondary); }
-.arrangement-tempo__point.is-pulled { z-index: 1; cursor: grabbing; }
+.arrangement-tempo__point.is-pulled { z-index: 5; cursor: grabbing; }
 .arrangement-tempo__point:focus-visible { outline: none; }
 .arrangement-tempo__point:focus-visible::before { inset: 2px; background: var(--accent-primary); box-shadow: var(--focus-ring); }
 

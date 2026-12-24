@@ -6,7 +6,7 @@
 // summary the agent reads and the verbs it emits speak the same coordinates. Pure.
 
 import { noteLabel } from '../components/controls/noteNames';
-import { arrangementLengthTicks, formatBarBeat, timebase, type Timebase } from './time';
+import { arrangementLengthTicks, barOf, formatBarBeat, timebase, type Timebase } from './time';
 import { heardOf } from './rounds';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from './types';
 import { addressableTrackParams } from './automation';
@@ -89,10 +89,12 @@ function describeTrack(arr: Arrangement, tb: Timebase, track: ArrangementTrack, 
 export function describeArrangement(arr: Arrangement): string {
     const tb = timebase(arr);
     const [bpb, unit] = arr.timeSignature ?? [4, 4];
-    const bars = Math.round(arrangementLengthTicks(arr) / tb.ticksPerBar);
+    const bars = barOf(tb, arrangementLengthTicks(arr)) - 1;
     const lines: string[] = [];
     lines.push(`"${arr.name}" — ${arr.tempoBpm} BPM, ${bpb}/${unit}, ${bars} bars (ppq ${tb.ppq}, ticksPerBar ${tb.ticksPerBar})`);
     for (const { tick, bpm, glide } of arr.tempos?.slice(1) ?? []) lines.push(`  ${bpm} BPM from ${formatBarBeat(tb, tick)}${glide ? ', gliding to the next' : ''}`);
+
+    for (const { bar, beatsPerBar, unit: beat } of tb.meters.slice(1)) lines.push(`  ${beatsPerBar}/${beat} from bar ${bar}`);
 
     const sections = (arr.locations ?? []).filter((location) => location.kind === 'section');
     if (sections.length > 0) {

@@ -43,12 +43,12 @@ function shownInk(at: number): Shown[] {
     const ink = useInk.getState();
     if (!lanesInSight() || !ink.phrases.length) return [];
     const { arrangement } = useArrangementStore.getState();
-    const { ticksPerBar } = timebase(arrangement ?? { tempoBpm: 120 });
+    const tb = timebase(arrangement ?? { tempoBpm: 120 });
     return [...new Set(ink.phrases.map((phrase) => phrase.on))].flatMap((instrument) => {
         const phrase = shownPhrase(ink, instrument);
         const on = phrase && !phrase.keeping && !phrase.looped ? laneOf(instrument) : undefined;
         const track = arrangement?.tracks.find((item) => (item.id ?? item.ref) === on);
-        return phrase && on ? [{ phrase, on, lies: phraseLies(phrase, track, ticksPerBar, at) }] : [];
+        return phrase && on ? [{ phrase, on, lies: phraseLies(phrase, track, tb, at) }] : [];
     });
 }
 

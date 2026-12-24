@@ -85,6 +85,15 @@ describe('a DAWproject let go on the timeline', () => {
         expect([song().tempoBpm, song().tempos]).toEqual([120, undefined]);
     });
 
+    it('brings its changes of meter', async () => {
+        const turns = '<TimeSignatureAutomation timeUnit="beats"><TimeSignaturePoint time="0" numerator="3" denominator="4"/><TimeSignaturePoint time="6" numerator="7" denominator="8"/></TimeSignatureAutomation>';
+        const meters = [{ tick: 0, beats: 3, unit: 4 }, { tick: 6 * 960, beats: 7, unit: 8 }];
+        await dropMusic([project(60, turns)], 0, {});
+        expect([song().timeSignature, song().meters]).toEqual([[3, 4], meters]);
+        useHistoryStore.getState().undo();
+        expect([song().timeSignature, song().meters]).toEqual([[4, 4], undefined]);
+    });
+
     it('says what is no project', async () => {
         const { problems } = await dropMusic([new File(['no'], 'Song.dawproject')], 0, {});
         expect(problems).toEqual(['Song.dawproject could not go into the song: it is not a DAWproject']);

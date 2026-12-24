@@ -39,7 +39,7 @@ export const SHARED = [
 export const nextShared = (tracks: readonly ArrangementTrack[]) => SHARED.find(({ name }) => !tracks.some((track) => track.shared && track.name === name)) ?? SHARED[0];
 
 /** How tall the lane of a shared effect begins, in px. */
-const SHARED_HEIGHT = 40;
+export const SHARED_HEIGHT = 40;
 
 /**
  * Give the song an effect that tracks share, on a lane under the others: heard
