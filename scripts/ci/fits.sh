@@ -10,7 +10,8 @@
 #
 # It joins the two in a folder of its own, so the one you work in is not
 # touched, and checks what takes seconds: that they join, the types, the lint,
-# and, where both sides changed the core, that it compiles. It merges nothing.
+# and, where both sides changed the core, that it compiles and that clippy has
+# nothing to say, as in ci.yml. It merges nothing.
 set -euo pipefail
 
 number=${1:-}
@@ -53,8 +54,8 @@ bun run lint || no "the lint, above"
 
 core_changed() { ! git diff --quiet "$base" "$1" -- core; }
 if core_changed "$canari" && core_changed "$head"; then
-  (cd core && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/core/target}" cargo check --quiet --workspace --all-targets) ||
-    no "the core does not compile"
+  (cd core && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/core/target}" cargo clippy --quiet --workspace --all-targets -- -D warnings) ||
+    no "the core does not compile, or clippy finds something, above"
 fi
 
 echo "#$number at $head fits canari ${canari:0:8}."

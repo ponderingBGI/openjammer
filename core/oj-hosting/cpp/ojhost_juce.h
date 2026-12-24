@@ -87,6 +87,7 @@ typedef struct OjGesture {
     uint32_t kind;
     uint32_t index;
     double value; /* normalised, for an adjust */
+    double was;   /* for an adjust: the value before it */
 } OjGesture;
 
 /* [main] Every plugin in the file or bundle `path` of `format`, with its

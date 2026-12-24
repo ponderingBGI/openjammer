@@ -96,6 +96,7 @@ struct OjGesture {
     kind: u32,
     index: u32,
     value: f64,
+    was: f64,
 }
 
 const OJ_FORMAT_VST2: c_int = 0;
@@ -664,7 +665,11 @@ impl JuceBackend {
             into.push(match g.kind {
                 0 => ParamGesture::Begin { id },
                 2 => ParamGesture::End { id },
-                _ => ParamGesture::Adjust { id, value: g.value },
+                _ => ParamGesture::Adjust {
+                    id,
+                    value: g.value,
+                    was: Some(g.was),
+                },
             });
         }
     }
