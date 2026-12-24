@@ -150,6 +150,9 @@ pub fn port_line(
             line.push_str(&format!(" step={step}"));
         }
     }
+    if !input && spec.offset {
+        line.push_str(" as=offset");
+    }
     line.push_str(if input { " ->" } else { " <-" });
     for lead in leads {
         line.push_str(&format!(" {lead}"));
@@ -962,6 +965,27 @@ wire lp.audio -> out.audio
         // The kind reads as a kind made of a patch.
         let spec = parse_kind(&made.manifest).unwrap();
         assert!(spec.is_patch());
+    }
+
+    #[test]
+    fn an_output_that_moves_an_input_still_does_so_out_of_a_group() {
+        let mut kinds = kinds();
+        let sway =
+            parse_kind("kind ctl.sway\nin by value min=0 max=1\nout move value as=offset").unwrap();
+        kinds.insert(sway.id.clone(), sway);
+        let patch = Patch::parse(
+            "node lfo ctl.lfo\nnode sway ctl.sway\nnode lp audio.lowpass\n\
+             wire lfo.value -> sway.by\nwire sway.move -> lp.cutoff",
+        )
+        .unwrap();
+        let layout = Patch::default();
+        let made = group(&patch, &layout, &kinds, "group.1", "wave", &["lfo", "sway"]).unwrap();
+        assert!(
+            made.manifest
+                .contains("out move value number as=offset <- sway.move"),
+            "{}",
+            made.manifest
+        );
     }
 
     #[test]

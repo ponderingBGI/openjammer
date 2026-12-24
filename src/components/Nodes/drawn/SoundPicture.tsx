@@ -2,15 +2,18 @@
  * An instrument or an effect as a picture of its sound (`drawing.ts`), with beads
  * to take hold of. A bead goes exactly where the hand goes. What a cable, a device's
  * control or the song turns moves here by itself, and what changes in any other way, by a
- * dial or an undo, goes there on a spring. It is lit by the sound that comes
- * out, as loud as that is.
+ * dial or an undo, goes there on a spring. What something moves around where the hand
+ * has it (`ctl.sway`) is drawn moving, and its bead stays with the hand. It is lit by
+ * the sound that comes out, as loud as that is.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { readCable } from '../../../core/cableFeed';
 import { useCoreRuntime } from '../../../core/coreRuntime';
-import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
+import { splitStoreId } from '../../../core/coreGroups';
+import { CORE_DRIVEN_KEY, swayOf } from '../../../core/nodeKeys';
+import { swayed } from '../../../core/sway';
 import { holdDial } from '../../../midi/deviceStore';
 import { Pose } from '../../../motion/spring';
 import { useGraphStore } from '../../../store/graphStore';
@@ -64,11 +67,13 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
     const [inHand, setInHand] = useState(false);
 
     const sound = useRef<Sound | undefined>(undefined);
+    /** How far what moves by itself is from where the hand has it, in the numbers of the pose. */
+    const away = useRef<readonly number[]>([]);
     // One picture that turns into another of the same paths goes on from where it was.
     const { paths } = drawing;
     const beads = useRef(drawing.beads);
     useLayoutEffect(() => { beads.current = drawing.beads; }, [drawing]);
-    const pose = useMemo(() => new Pose((at) => draw(svgRef.current, paths(at, sound.current), beads.current, at)), [paths]);
+    const pose = useMemo(() => new Pose((at) => draw(svgRef.current, paths(at.map((n, i) => n + (away.current[i] ?? 0)), sound.current), beads.current, at)), [paths]);
     useEffect(() => () => pose.stop(), [pose]);
     const hub = useCoreRuntime((state) => state.hub);
     useEffect(() => hub?.subscribe(`${node.id}.audio`, (said) => {
@@ -84,6 +89,8 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
         else if (!led && pose.from(target) > FAR) pose.to(target, { response: 0.36, damping: 0.62 });
         else pose.to(target, { response: 0.12 });
     }, [drawing, led, pose, values]);
+
+    useMovement(node, drawing, values, away, pose);
 
     /** Whether a bead goes anywhere under a hand: not where cables turn all of it. */
     const loose = (index: number) => [drawing.beads[index]!.x, drawing.beads[index]!.y].some((way) => way && !turners[way.port]!.driven);
@@ -193,6 +200,56 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
     </svg>;
 }
 
+/** Follow what moves the inputs of a picture around where they are (`away`), with no React in between. */
+function useMovement(node: GraphNode, drawing: Drawing, values: Values, away: RefObject<readonly number[]>, pose: Pose): void {
+    const hub = useCoreRuntime((state) => state.hub);
+    const latest = useRef({ data: node.data, values });
+    const show = useRef(() => {});
+    useEffect(() => {
+        latest.current = { data: node.data, values };
+        // A hand on the dial moves what the movement goes around, also while that stands still.
+        show.current();
+    }, [node.data, values]);
+    const { holder } = splitStoreId(node.id);
+    const moved = drawing.ports.flatMap((port) => {
+        const sway = swayOf(node.data, port);
+        return sway ? [`${port} ${holder === null ? '' : `${holder}/`}${sway.node}.move`] : [];
+    }).join('\n');
+    useEffect(() => {
+        if (!hub || !moved) return undefined;
+        const swing = new Pose((at) => {
+            away.current = [...at];
+            pose.again();
+        });
+        const by = new Map<string, number>();
+        show.current = () => {
+            const { data, values } = latest.current;
+            const now = Object.fromEntries(Object.entries(values).map(([port, own]) => {
+                const sway = swayOf(data, port);
+                return [port, sway ? swayed(sway, own, by.get(port) ?? 0) : own];
+            }));
+            const still = drawing.pose(values);
+            swing.to(drawing.pose(now).map((at, i) => at - still[i]!), { response: 0.12 });
+        };
+        const offs = moved.split('\n').map((one) => {
+            const [port, ref] = one.split(' ') as [string, string];
+            const take = (said: string | undefined) => {
+                by.set(port, Number(said) || 0);
+                show.current();
+            };
+            take(hub.get(ref));
+            return hub.subscribe(ref, take);
+        });
+        return () => {
+            for (const off of offs) off();
+            show.current = () => {};
+            swing.stop();
+            away.current = [];
+            pose.again();
+        };
+    }, [hub, drawing, moved, away, pose]);
+}
+
 /** Who turns each input of a picture, and what it holds. */
 function useTurners(node: string, ports: readonly string[], data: Record<string, unknown>): Readonly<Record<string, ReturnType<typeof useDialled>>> {
     const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
@@ -209,7 +266,7 @@ function useTurners(node: string, ports: readonly string[], data: Record<string,
 /** The upper right corner, or the left one while the bead is there. */
 const clearOf = ([x, y]: Point) => (x > WIDTH * 0.5 && y < 32 ? { x: 8, y: 16 } : { x: WIDTH - 8, y: 16, textAnchor: 'end' as const });
 
-/** Put the drawing on the screen as it is at a pose, with no React in between. */
+/** Put the drawing on the screen, with no React in between: the paths as they are, and the beads where the pose has them. */
 function draw(svg: SVGSVGElement | null, paths: Paths, beads: Drawing['beads'], at: readonly number[]): void {
     if (!svg) return;
     for (const part of PARTS) svg.querySelector(`[data-part="${part}"]`)?.setAttribute('d', paths[part]);

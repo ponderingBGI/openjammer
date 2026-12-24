@@ -47,6 +47,7 @@ const called = (id: string, name: string | undefined) => (name && name !== words
 const REMARKS: Record<string, string> = {
     'audio.voice': 'older: an instrument.* sounds better',
     'audio.drums': 'older: the drums are instrument.drums or instrument.drum-machine',
+    'audio.synth': 'to build a sound from its waves and filter; for a lead, bass, pad or pluck that is good at once take an instrument.synth-*',
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second. The letters are shortcuts until the person presses its number, 2 for the first: say so when they are to play',
     'note.arp': 'plays the chord that is held one key at a time, in time with the song by itself: put it between the keys and the instrument',
     'audio.in': 'the microphone; it stays closed until the person plucks the string on its card, so say that when you add one',
@@ -58,6 +59,7 @@ const REMARKS: Record<string, string> = {
     'audio.compressor': 'makes up for the loudness it takes by itself, so put no gain behind it',
     'audio.tuner': 'only listens: wire the sound to tune into it beside where it goes already, and nothing out of it is needed',
     'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',
+    'ctl.lfo': 'wire its value to a number and it swings that around what it is set to, a third of its way: set the number to the middle',
     'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach; sine is lowest on the beat',
     'text.lyrics': 'hands on the line that is sung now, in time with the song by itself: write lyrics="[1] first line\\n[3] second line" with the bar each starts in ([3.2] is its second beat, [0:12.5] a time in a recording), and wire line to the text of a picture.text',
     'picture.out': 'the screen: shows a picture to the person, here on the canvas',

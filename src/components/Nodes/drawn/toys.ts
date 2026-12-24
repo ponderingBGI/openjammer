@@ -166,6 +166,17 @@ const sequencer: Toy = {
     },
 };
 
+/** Five of an organ's drawbars, seen from afar, and a hand that goes over them. */
+const OUT = [0.95, 0.95, 0.6, 0.15, 0.4];
+const organ: Toy = {
+    width: 160,
+    height: HEIGHT,
+    shapes: (time, alive) => OUT.flatMap((rest, i): Shape[] => {
+        const out = (rest + alive * (sway(time + i * 0.14, 0.5) - rest)) * (HEIGHT - 28);
+        return [{ make: 'solid', d: box(i * 32 + 9, 0, 14, out + 6, 3) }, { make: 'white', d: box(i * 32 + 2, out + 2, 28, 24, 7) }];
+    }),
+};
+
 /** The dials a fader turns, each from where it is on the left to where it is on the right. */
 const MOODS = [[0.2, 0.86], [0.72, 0.3], [0.45, 0.62]] as const;
 const morph: Toy = {
@@ -200,7 +211,7 @@ function card(kind: Kind | undefined): Toy {
     return { width: WIDTH, height: HEIGHT, shapes: () => shapes };
 }
 
-const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'instrument.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.looper': looper, 'note.steps': sequencer, 'ctl.morph': morph, 'audio.out': speaker };
+const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'instrument.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.organ': organ, 'instrument.organ': organ, 'audio.looper': looper, 'note.steps': sequencer, 'ctl.morph': morph, 'audio.out': speaker };
 
 /** The picture of a kind; of something that is none, an empty card. */
 export const toyOf = (kind: Kind | undefined): Toy => (kind && (TOYS[kind.id] ?? drawn(kind))) || card(kind);
