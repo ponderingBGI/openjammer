@@ -41,6 +41,7 @@ import { FarCards } from './FarCards';
 import { farness, isFar } from './farness';
 import { drawnSizes } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
+import { useSockets } from './sockets';
 import { WayBack } from './WayBack';
 import { css } from './camera';
 import { zoomBy } from './zoomBy';
@@ -968,27 +969,8 @@ export function NodeCanvas() {
         publishSelection(Array.from(selectedNodeIds));
     }, [collabActive, selectedNodeIds, publishSelection]);
 
-    // Cache for port positions - invalidated when pan/zoom/nodes change
-    // This prevents expensive DOM queries on every render for every connection
-    const portPositionCache = useRef<Map<string, Position>>(new Map());
-    // Every socket element by `node:port`, read in ONE pass over the canvas and
-    // dropped with the cache. A `querySelector` per cable end scanned the whole
-    // DOM twice per wire: on a 1,000-node patch an edit spent over half a second
-    // there (measured with a CPU profile, `e2e/perf/core-values.spec.ts`).
-    const portElementIndex = useRef<Map<string, HTMLElement> | null>(null);
-    const findPortElement = useCallback((nodeId: string, portId: string): HTMLElement | null => {
-        if (!portElementIndex.current) {
-            const index = new Map<string, HTMLElement>();
-            canvasRef.current?.querySelectorAll<HTMLElement>('[data-node-id][data-port-id]').forEach((element) => {
-                const key = `${element.dataset.nodeId}:${element.dataset.portId}`;
-                // The first in document order, as `querySelector` would find.
-                if (!index.has(key)) index.set(key, element);
-            });
-            portElementIndex.current = index;
-        }
-        return portElementIndex.current.get(`${nodeId}:${portId}`) ?? null;
-    }, []);
-    const [portLayoutVersion, setPortLayoutVersion] = useState(0);
+    /** Where the sockets are, for the cables that end in them. */
+    const { at: getPortPosition, forget: forgetSockets, again: drawAgain } = useSockets(contentRef, nodes, connections.size);
 
     /*
      * The canvas moves under the hand without this component: nothing is drawn
@@ -1010,85 +992,12 @@ export function NodeCanvas() {
         });
     }, []);
 
-    // Invalidate the cache when nodes change (positions may have changed)
-    useEffect(() => {
-        portPositionCache.current.clear();
-        portElementIndex.current = null;
-    }, [allNodes]);
-
-    const measureSockets = useCallback(() => {
-        portPositionCache.current.clear();
-        portElementIndex.current = null;
-        setPortLayoutVersion((version) => version + 1);
-    }, []);
-
-    // Connections render before nodes, so the first render pass of a mount or a
-    // node add can only use fallback math. This runs AFTER the DOM is committed
-    // but BEFORE the browser paints, so the re-render it schedules is flushed
-    // synchronously and the very first painted frame already has cables measured
-    // off the real sockets. As a rAF this was one frame late — visible as cables
-    // snapping from the card corner into the well on every add. (Design for
-    // instant: the player watches the change land, never a correction.)
-    useLayoutEffect(() => measureSockets(), [nodes, connections.size, measureSockets]);
-
     useEffect(() => feelPresses(), []);
-    useEffect(() => stepAside(measureSockets), [measureSockets]);
-
-    // Cable anchors can move without a graph mutation when a node's content or
-    // loaded font changes its measured box. Observe the rendered node roots and
-    // republish the cached layout after either event.
-    useEffect(() => {
-        const observer = new ResizeObserver(measureSockets);
-        canvasRef.current?.querySelectorAll('[data-canvas-node-root]').forEach((element) => {
-            // Schematic nodes use a display:contents marker; observe their actual,
-            // resizable visual root. NodeFrame roots are observed directly.
-            observer.observe(element.firstElementChild ?? element);
-        });
-        let cancelled = false;
-        void document.fonts?.ready.then(() => {
-            if (!cancelled) measureSockets();
-        });
-        return () => {
-            cancelled = true;
-            observer.disconnect();
-        };
-    }, [nodes, measureSockets]);
+    useEffect(() => stepAside(drawAgain), [drawAgain]);
 
     useLayoutEffect(() => attachStage({ clip: stageRef.current!, paper: paperRef.current!, world: worldRef.current! }), []);
     // The new level is in the DOM and not on screen yet: from here it is flown to.
     useLayoutEffect(() => land(), [currentViewNodeId]);
-
-    // Get port position for connection rendering
-    // Uses cached positions or DOM query for accurate positions, falls back to math calculation
-    const getPortPosition = useCallback((nodeId: string, portId: string): Position | null => {
-        const cacheKey = `${nodeId}:${portId}`;
-
-        // Check cache first
-        const cached = portPositionCache.current.get(cacheKey);
-        if (cached) {
-            return cached;
-        }
-
-        // Try DOM query for actual port position (more accurate for schematic nodes)
-        const portElement = findPortElement(nodeId, portId);
-
-        if (portElement && contentRef.current) {
-            const content = contentRef.current.getBoundingClientRect();
-            const scale = content.width / contentRef.current.offsetWidth || useCanvasStore.getState().zoom;
-            // Against the level as it is drawn, also while it is flown through.
-            // A cable of several wires goes into the card at one socket, and from there to the dials under it.
-            const goesIn = (portElement.dataset.goesIn && findPortElement(nodeId, portElement.dataset.goesIn)) || portElement;
-            const rect = goesIn.getBoundingClientRect();
-            const position = { x: (rect.left + rect.width / 2 - content.left) / scale, y: (rect.top + rect.height / 2 - content.top) / scale };
-            portPositionCache.current.set(cacheKey, position);
-            return position;
-        }
-
-        // Fall back to math-based calculation
-        const node = allNodes.get(nodeId);
-        if (!node) return null;
-        return calculatePortPosition(node, portId);
-    }, [allNodes, findPortElement]);
 
     /** The outputs a cable of these wires carries: `LiveCable` asks the engine about them while it is in sight, and draws it. */
     const engineRuns = useCoreRuntime((s) => s.hub !== null);
@@ -1169,8 +1078,7 @@ export function NodeCanvas() {
         return waysAround(cableLayout
             ? [...cableLayout.single.flatMap((wire) => run(wire.id, [wire])), ...cableLayout.ropes.flatMap((rope) => run(rope.key, rope.wires))]
             : [...connections.values()].flatMap((wire) => run(wire.id, [wire])), cards, waysFound, isDraggingCards ? selectedNodeIds : undefined);
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: the cards are read from the DOM
-    }, [cableLayout, connections, getPortPosition, portLayoutVersion, isDraggingCards, selectedNodeIds, waysFound]);
+    }, [cableLayout, connections, getPortPosition, isDraggingCards, selectedNodeIds, waysFound]);
 
     // Cables that share a socket lie side by side in it, but for the one that is out of it.
     const sharedSockets = useMemo(() => {
@@ -1185,8 +1093,7 @@ export function NodeCanvas() {
             ...(cableLayout?.single ?? []).map((wire) => ({ key: wire.id, wires: ends([wire]), past: ways.get(wire.id)?.at(-1) })),
             ...(cableLayout?.ropes ?? []).map((rope) => ({ key: rope.key, wires: ends(rope.wires), past: ways.get(rope.key)?.at(-1) })),
         ]);
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
-    }, [cableLayout, getPortPosition, portLayoutVersion, bundleInHand, loose, unplugged, ways]);
+    }, [cableLayout, getPortPosition, bundleInHand, loose, unplugged, ways]);
 
     const renderConnection = useCallback((conn: Connection) => {
         if (conn.id === unplugged || loose?.ids.has(conn.id)) return null;
@@ -1212,8 +1119,7 @@ export function NodeCanvas() {
                 data-wire={conn.id}
             />
         );
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions
-    }, [getPortPosition, feedsOf, sharedSockets, ways, pressRope, unplugged, loose, selectedConnectionIds, selectConnection, portLayoutVersion]);
+    }, [getPortPosition, feedsOf, sharedSockets, ways, pressRope, unplugged, loose, selectedConnectionIds, selectConnection]);
 
     /*
      * Where the wires of a rope all end in one socket, as on a card at rest,
@@ -1331,8 +1237,7 @@ export function NodeCanvas() {
                 onRopeMouseDown={(event) => pressRope(rope, event)}
             />
         );
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
-    }, [getPortPosition, feedsOf, sharedSockets, ways, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, portLayoutVersion, bundleInHand, loose]);
+    }, [getPortPosition, feedsOf, sharedSockets, ways, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, bundleInHand, loose]);
 
     /*
      * Where cables lie over each other, the one nearest to the pointer is drawn
@@ -1445,13 +1350,10 @@ export function NodeCanvas() {
     useLayoutEffect(() => {
         if (!lean) return;
         const back = tilt(lean);
-        const moved = () => {
-            portPositionCache.current.clear();
-            setPortLayoutVersion((version) => version + 1);
-        };
+        const moved = () => forgetSockets([lean.source, lean.target]);
         moved();
         return () => { back(); moved(); };
-    }, [lean]);
+    }, [lean, forgetSockets]);
     const renderReach = () => {
         const [output, input] = lean?.pairs[0] ?? [];
         const start = lean && output ? getPortPosition(lean.source, output) : null;
@@ -1688,7 +1590,7 @@ export function NodeCanvas() {
                 if (event.altKey || !(event.target as Element).matches('.node-canvas, .node-canvas-stage, .node-canvas-world, .node-canvas-content')) return;
                 openAsk({ at: screenToCanvas({ x: event.clientX, y: event.clientY }) });
             }}
-            onTransitionEnd={isConnecting || bundleInHand ? () => setPortLayoutVersion((version) => version + 1) : undefined}
+            onTransitionEnd={isConnecting || bundleInHand ? drawAgain : undefined}
             onMouseLeave={() => {
                 pointerRef.current = null;
                 handleMouseUp();

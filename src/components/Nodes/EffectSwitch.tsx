@@ -5,7 +5,8 @@
  * still rings in an effect rings out, and what is silent plays on.
  */
 
-import { IconButton, IconMute, IconPower, IconSpeaker } from '@openjammer/oj-ui';
+import { useRef } from 'react';
+import { IconButton, IconMute, IconPower, IconSpeaker, useTells } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { CORE_DRIVEN_KEY } from '../../core/nodeKeys';
 import { SWITCH } from '../../core/passes';
@@ -17,13 +18,20 @@ import { nodeName } from '../../engine/registry';
 import { PortDial } from './PortDial';
 import './EffectSwitch.css';
 
+/** There while its card is off. */
+function Off() {
+    const here = useRef<HTMLSpanElement>(null);
+    useTells(here, '.oj-node', 'data-off');
+    return <span ref={here} hidden />;
+}
+
 /** `mutes`: it makes the sound itself. */
 export function EffectSwitch({ node, mutes }: { node: GraphNode; mutes: boolean }) {
     const from = ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] as Record<string, string> | undefined)?.[SWITCH];
     const onClips = useArrangementStore((state) => clipsThrough(state.arrangement, node.id).length > 0);
     return <PortDial node={node.id} port={SWITCH} from={from} value={isOn(node) ? 1 : 0}>{({ value, driven, socket }, turn) => {
         const on = value >= 0.5;
-        return <>{socket}<IconButton
+        return <>{socket}{!on && !onClips && <Off />}<IconButton
             className={`effect-switch${mutes ? ' is-mute' : ''}`}
             variant="node"
             label={`${nodeName(node)} on`}
