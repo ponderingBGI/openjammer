@@ -18,6 +18,7 @@ import type { CoreGraphBinding } from './coreGraph';
 import { inWebCore } from './coreSwitch';
 import { tauriBridge, type DesktopBridge } from './desktopBridge';
 import { installed } from './dropPlugin';
+import { GOOD_FOR } from './goodPlugins';
 import { placePlugins } from './placeNodes';
 import type { Kind } from './protocol';
 
@@ -36,6 +37,9 @@ export const offeredPlugins = (bridge: DesktopBridge): Promise<Offered[]> => bri
 
 const same = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+/** What a plugin is made with, and no word for what it does: a clap is a sound. */
+const HOW = new Set(['au', 'aax', 'clap', 'dsp', 'juce', 'rust', 'vst', 'vst3']);
+
 /** One action per plugin that is not here, found by its name, its maker and what it is. */
 export function morePluginActions(offered: readonly Offered[], kinds: Iterable<Kind>, fetch: (plugin: Offered, ctx?: ActionCtx) => void): Action[] {
     const here = new Set([...kinds].flatMap(({ plugin }) => (plugin ? same(plugin.name) : [])));
@@ -43,7 +47,8 @@ export function morePluginActions(offered: readonly Offered[], kinds: Iterable<K
         id: `plugin.fetch.${plugin.id}`,
         title: `Add ${plugin.name}`,
         group: plugin.by,
-        keywords: [plugin.by, ...plugin.words],
+        keywords: [...new Set([plugin.by, ...plugin.words.filter((word) => !HOW.has(word)), ...Object.keys(GOOD_FOR.get(plugin.name) ?? {})])],
+        goodFor: GOOD_FOR.get(plugin.name),
         targets: ['global', 'canvasPoint', 'selection'],
         surfaces: ['palette'],
         away: true,

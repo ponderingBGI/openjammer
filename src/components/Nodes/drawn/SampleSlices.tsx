@@ -4,10 +4,11 @@
  * fills as it plays, whoever plays it: the hand, the keys, the song or a cable.
  */
 
-import { useCallback, useEffect, useRef, type PointerEvent } from 'react';
-import { KEY_VELOCITY, pressKey, releaseKey } from '../../../core/coreKeys';
+import { useCallback, useEffect, useRef } from 'react';
+import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { pieceAt, pieceOf } from '../../../core/slices';
 import { useStruck } from '../../../core/useStruck';
+import { useHands } from './useHands';
 import './SampleSlices.css';
 
 export function SampleSlices({ node, cuts, first, seconds, from }: {
@@ -36,64 +37,32 @@ export function SampleSlices({ node, cuts, first, seconds, from }: {
     }, [seconds]);
     useStruck(node, from, useCallback((key: number, velocity: number) => strike(pieceOf(key, first, count), velocity), [strike, first, count]));
 
-    /** The key each finger holds down. */
-    const hands = useRef(new Map<number, number | null>());
-    // A piece still held when the card goes is let go: no pointer will lift there.
-    useEffect(() => {
-        const held = hands.current;
-        return () => {
-            for (const key of held.values()) if (key !== null) releaseKey(node, key);
-            held.clear();
-        };
-    }, [node]);
-    const under = (event: PointerEvent) => {
-        const rect = box.current!.getBoundingClientRect();
-        return rect.width > 0 ? pieceAt(cuts, (event.clientX - rect.left) / rect.width) : null;
-    };
-    const lift = (pointer: number) => {
-        const key = hands.current.get(pointer);
-        if (key !== undefined && key !== null) releaseKey(node, key);
-        hands.current.delete(pointer);
-    };
-    const land = (event: PointerEvent, piece: number) => {
-        const key = Math.min(127, Math.round(first) + piece);
-        const velocity = event.pointerType === 'pen' && event.pressure > 0 ? 0.3 + 0.7 * event.pressure : KEY_VELOCITY;
-        // Another finger may hold it: a piece that is hit again starts again.
-        releaseKey(node, key);
-        pressKey(node, key, velocity);
-        hands.current.set(event.pointerId, key);
-        strike(piece, velocity);
-    };
-    const up = (event: PointerEvent) => lift(event.pointerId);
+    const keyOf = (piece: number) => Math.min(127, Math.round(first) + piece);
+    const { on } = useHands<{ piece: number; velocity?: number }>({
+        width: 1, height: 1,
+        same: (a, b) => a.piece === b.piece,
+        under: ([x]) => {
+            const piece = pieceAt(cuts, x);
+            return piece === null ? null : { piece };
+        },
+        land: ({ piece }, _, velocity) => {
+            // Another finger may hold it: a piece that is hit again starts again.
+            releaseKey(node, keyOf(piece));
+            pressKey(node, keyOf(piece), velocity);
+            strike(piece, velocity);
+        },
+        lift: ({ piece }) => releaseKey(node, keyOf(piece)),
+    });
 
     return <div
         ref={box}
         className="core-slices"
         role="group"
         aria-label={`${node} pieces`}
-        // Neither is a press on the card: it would open, and push the wave away under the finger.
+        {...on}
+        // Between two pieces neither is a press on the card: it would open, and push the wave away under the finger.
         onMouseDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
-        onPointerDown={(event) => {
-            const piece = event.button === 0 ? under(event) : null;
-            if (piece === null) return;
-            event.preventDefault();
-            event.stopPropagation();
-            event.currentTarget.setPointerCapture?.(event.pointerId);
-            land(event, piece);
-        }}
-        onPointerMove={(event) => {
-            const was = hands.current.get(event.pointerId);
-            if (was === undefined) return;
-            const piece = under(event);
-            if (piece !== null && was === Math.min(127, Math.round(first) + piece)) return;
-            lift(event.pointerId);
-            if (piece === null) hands.current.set(event.pointerId, null);
-            else land(event, piece);
-        }}
-        onPointerUp={up}
-        onPointerCancel={up}
-        onLostPointerCapture={up}
     >
         {cuts.slice(0, -1).map((left, piece) => <div key={piece} className="core-slices__piece" data-piece={piece + 1} style={{ left: `${left * 100}%`, width: `${Math.max(0, cuts[piece + 1]! - left) * 100}%` }}>
             <span className="core-slices__heard" />

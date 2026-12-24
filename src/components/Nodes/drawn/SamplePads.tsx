@@ -8,7 +8,7 @@
  * a press takes it. Held, it fills with what sounds until it is let go.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent, type SyntheticEvent } from 'react';
 import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { soundLetGo, type SampleInfo, type SoundLetGo } from '../../../core/coreSamples';
 import { parseBlobRef } from '../../../core/coreLive';
@@ -22,6 +22,7 @@ import { useCoreRuntime } from '../../../core/coreRuntime';
 import { heldSounds } from '../../../utils/droppedFiles';
 import { Letter } from './Letter';
 import { padAt, padsLaid, PADS_WIDTH, PadsMotion, wavePath, type Pad } from './pads';
+import { placeOn, useHands } from './useHands';
 import './SamplePads.css';
 
 interface SamplePadsProps {
@@ -54,6 +55,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         const ref = parseBlobRef(constant);
         return { name: ref?.name.replace(/\.[^.]*$/, '') ?? '', shape: ref ? infos.get(ref.hash)?.shape : undefined };
     });
+    const keyOf = (pad: number) => Math.round(zones[pad]!.root) - transpose;
     const letters = useStruckBy(node);
     const svgRef = useRef<SVGSVGElement>(null);
     const motion = useRef(new PadsMotion());
@@ -78,64 +80,22 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         if (pad >= 0) strike(pad, velocity);
     }, [strike, zoneOf, zones]));
 
-    /** The key each finger holds down, with its pad. */
-    const hands = useRef(new Map<number, { pad: number; key: number } | null>());
-    const [near, setNear] = useState<number | null>(null);
     const [over, setOver] = useState<number | null>(null);
-    const lift = (pointer: number) => {
-        const on = hands.current.get(pointer);
-        if (on) releaseKey(node, on.key);
-        hands.current.delete(pointer);
-    };
-    // A pad still held when the card goes is let go: no pointer will lift there.
-    useEffect(() => {
-        const held = hands.current;
-        return () => {
-            for (const on of held.values()) if (on) releaseKey(node, on.key);
-            held.clear();
-        };
-    }, [node]);
-    const under = (event: { clientX: number; clientY: number }) => {
-        const box = svgRef.current!.getBoundingClientRect();
-        return padAt(pads, ((event.clientX - box.left) / (box.width || PADS_WIDTH)) * PADS_WIDTH, ((event.clientY - box.top) / (box.height || height)) * height);
-    };
-    const land = (event: PointerEvent, on: NonNullable<ReturnType<typeof under>>) => {
-        const key = Math.round(zones[on.pad]!.root) - transpose;
-        const velocity = event.pointerType === 'pen' && event.pressure > 0 ? 0.3 + 0.7 * event.pressure : on.velocity;
-        // Another finger may hold it: a pad that is hit again starts again.
-        releaseKey(node, key);
-        pressKey(node, key, velocity);
-        hands.current.set(event.pointerId, { pad: on.pad, key });
-        strike(on.pad, velocity);
-    };
-    const down = (event: PointerEvent<SVGSVGElement>) => {
-        const on = event.button === 0 ? under(event) : null;
-        if (!on) return;
-        event.preventDefault();
-        event.stopPropagation();
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-        setNear(on.pad);
-        if (on.pad < zones.length) land(event, on);
-        else fill.press(event.pointerId);
-    };
-    const move = (event: PointerEvent<SVGSVGElement>) => {
-        const on = under(event);
-        setNear(on?.pad ?? null);
-        const was = hands.current.get(event.pointerId);
-        // A hand that slides over the pads hits what it comes to.
-        if (was === undefined || on?.pad === was?.pad) return;
-        lift(event.pointerId);
-        if (on && on.pad < zones.length) land(event, on);
-        else hands.current.set(event.pointerId, null);
-    };
-    const up = (event: PointerEvent<SVGSVGElement>) => {
-        lift(event.pointerId);
-        fill.release(event.pointerId, event.type === 'pointerup');
-    };
-    /** The press was the pad's, so the card neither moves nor opens with it. */
-    const keep = (event: MouseEvent) => {
-        if (near !== null) event.stopPropagation();
-    };
+    const { near, on } = useHands<{ pad: number; velocity: number }>({
+        width: PADS_WIDTH, height,
+        same: (a, b) => a.pad === b.pad,
+        under: (at) => padAt(pads, ...at),
+        // The empty one makes no sound: it takes its press itself.
+        land: ({ pad }, _, velocity) => {
+            if (pad >= zones.length) return;
+            // Another finger may hold it: a pad that is hit again starts again.
+            releaseKey(node, keyOf(pad));
+            pressKey(node, keyOf(pad), velocity);
+            strike(pad, velocity);
+        },
+        lift: ({ pad }) => { if (pad < zones.length) releaseKey(node, keyOf(pad)); },
+    });
+    const under = (event: DragEvent) => padAt(pads, ...placeOn(event, PADS_WIDTH, height));
 
     return <svg
         ref={svgRef}
@@ -145,15 +105,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         height={height}
         role="group"
         aria-label={`${node} pads`}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={up}
-        onLostPointerCapture={up}
-        onPointerLeave={(event) => { if (!hands.current.has(event.pointerId)) setNear(null); }}
-        onMouseDown={keep}
-        onClick={keep}
-        onDoubleClick={keep}
+        {...on}
         onDragOver={(event) => {
             const several = [...event.dataTransfer.items].filter(({ kind }) => kind === 'file').length > 1 || heldSounds(event.dataTransfer).length > 1;
             const on = carries(event) && !several ? under(event) : null;
@@ -179,13 +131,13 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
             const { name, shape } = sounds[i]!;
             const wave = wavePath(shape?.peaks ?? [], pad);
             const clip = `${node.replaceAll('/', '-')}-pad-${i}`;
-            const letter = letters?.get(Math.round(zones[i]!.root) - transpose);
+            const letter = letters?.get(keyOf(i));
             return <g
                 key={zones[i]!.n}
                 data-pad={i + 1}
                 role="button"
                 aria-label={name}
-                className={`pads__pad${near === i ? ' is-near' : ''}${over === i ? ' is-drop-target' : ''}${shape ? '' : ' is-empty'}`}
+                className={`pads__pad${near?.pad === i ? ' is-near' : ''}${over === i ? ' is-drop-target' : ''}${shape ? '' : ' is-empty'}`}
                 style={{ transformOrigin: `${pad.x + pad.width / 2}px ${pad.y + pad.height / 2}px` }}
             >
                 <title>{name}</title>
@@ -197,7 +149,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
                 {letter !== undefined && <Letter letter={letter} at={i} x={pad.x + 13} y={pad.y + 13} />}
             </g>;
         })}
-        {speaker && <EmptyPad pad={pads[zones.length]!} fill={fill} near={near === zones.length} over={over === zones.length} />}
+        {speaker && <EmptyPad pad={pads[zones.length]!} fill={fill} near={near?.pad === zones.length} over={over === zones.length} />}
     </svg>;
 }
 
@@ -233,7 +185,7 @@ function useFill(speaker: string | null, onKeep: (what: HeardWhat) => Promise<bo
 /** How wide a pad is that has been held for `seconds`, 0 to 1: it is never quite full. */
 const filled = (seconds: number) => seconds / (seconds + 1.5);
 
-function EmptyPad({ pad, fill: { heard, filling }, near, over }: { pad: Pad; fill: ReturnType<typeof useFill>; near: boolean; over: boolean }) {
+function EmptyPad({ pad, fill: { heard, filling, press, release }, near, over }: { pad: Pad; fill: ReturnType<typeof useFill>; near: boolean; over: boolean }) {
     const wave = useRef<SVGPathElement>(null);
     const held = filling?.until === null ? filling.since : null;
     // What is heard while it is held is drawn as it comes.
@@ -246,11 +198,28 @@ function EmptyPad({ pad, fill: { heard, filling }, near, over }: { pad: Pad; fil
     }), [heard, held, pad]);
     const stretch = filling?.until ? [filling.since, filling.until] as const : heard.phrase;
     const shape = held === null && stretch ? wavePath(heard.peaksOf(stretch[0], stretch[1], 48), pad) : '';
+    // The finger is this pad's until it is up, wherever it slides: what is played live is not lost to a hand that moves.
+    const keep = (event: SyntheticEvent) => event.stopPropagation();
+    const down = (event: PointerEvent<SVGGElement>) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        press(event.pointerId);
+    };
+    const up = (event: PointerEvent<SVGGElement>) => release(event.pointerId, event.type === 'pointerup');
     return <g
         data-empty-pad={held !== null ? 'held' : filling ? 'filling' : ''}
         role="button"
         aria-label="Keep what was just heard on this pad"
         className={`pads__pad is-empty${near ? ' is-near' : ''}${over ? ' is-drop-target' : ''}${held !== null ? ' is-held' : filling ? ' is-filling' : ''}`}
+        onPointerDown={down}
+        onPointerUp={up}
+        onPointerCancel={up}
+        onLostPointerCapture={up}
+        onMouseDown={keep}
+        onClick={keep}
+        onDoubleClick={keep}
     >
         <rect className="pads__face" x={pad.x + 0.75} y={pad.y + 0.75} width={pad.width - 1.5} height={pad.height - 1.5} rx="9" />
         <path ref={wave} className="pads__wave" d={shape} />

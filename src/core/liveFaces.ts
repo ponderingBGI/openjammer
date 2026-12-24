@@ -189,7 +189,9 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
 
 /**
  * Inputs that a card's picture shows (`Nodes/drawn`), turned by its beads. Their
- * dials are in the fold, for the exact number.
+ * dials are in the fold, for the exact number. Those of a recorded instrument are
+ * there alone: its picture is played. A device's knobs take all of them first
+ * (`deviceEdits.ts`).
  */
 const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     ...portsFromCards((card) => card.pictured),

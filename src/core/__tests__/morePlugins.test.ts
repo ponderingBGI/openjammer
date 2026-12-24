@@ -10,10 +10,12 @@ vi.mock('../placeNodes', () => placed);
 const looked = vi.hoisted(() => ({ findPlugins: vi.fn(async () => undefined) }));
 vi.mock('../corePlugins', async (original) => ({ ...(await original<typeof import('../corePlugins')>()), ...looked }));
 
+import list from '../../../src-tauri/plugins/list.json';
 import { useGraphStore } from '../../store/graphStore';
 import { useAddonAsks } from '../addonAsks';
 import type { CoreGraphBinding } from '../coreGraph';
 import type { DesktopBridge } from '../desktopBridge';
+import { GOOD_FOR } from '../goodPlugins';
 import { fetchFor, fetchPlugin, morePluginActions, offeredFor, offeredPlugins, type Offered } from '../morePlugins';
 import type { Kind } from '../protocol';
 
@@ -46,6 +48,18 @@ describe('plugins to fetch', () => {
     it('are offered by name, maker and what they are, but not one that is here', () => {
         const actions = morePluginActions([DEXED, TERRAIN], [KIND], vi.fn());
         expect(actions).toMatchObject([{ title: 'Add Terrain', keywords: ['Aaron', 'wavetable'], surfaces: ['palette'], away: true }]);
+    });
+
+    it('say what they are for in the words people have, and not what they are made with', () => {
+        const [dexed] = morePluginActions([{ ...DEXED, words: ['clap', 'fm', 'juce'] }], [], vi.fn());
+        expect(dexed!.keywords).toEqual(expect.arrayContaining(['fm', 'dx7']));
+        expect(dexed!.keywords).not.toContain('clap');
+        expect(dexed!.goodFor!['fm synth']).toBeLessThan(GOOD_FOR.get('Six Sines')!['fm synth']!);
+    });
+
+    it('that come first are all in the list the app carries', () => {
+        const names = new Set((list as Offered[]).map(({ name }) => name));
+        expect([...GOOD_FOR.keys()].filter((name) => !names.has(name))).toEqual([]);
     });
 
     it('are none with an app from before there were any', async () => {
