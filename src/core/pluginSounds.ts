@@ -13,6 +13,7 @@ import { create } from 'zustand';
 import type { ActionCtx } from '../store/commandRegistry';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession, PluginSound } from './CoreSession';
+import { writtenAt } from './coreGroups';
 import { inWebCore } from './coreSwitch';
 
 /** One, with the words it is found by. */
@@ -134,7 +135,8 @@ async function load({ session }: CoreGraphBinding, node: string, sound: PluginSo
 export async function playSound(binding: CoreGraphBinding, sound: PluginSound, ctx?: ActionCtx): Promise<void> {
     const { session } = binding;
     const card = ctx?.node?.id;
-    if (card !== undefined && session.patch.nodes.get(card)?.kind === sound.kind) return load(binding, card, sound, false);
+    const at = card === undefined ? null : writtenAt(session, card);
+    if (card !== undefined && at?.doc.nodes.get(at.local)?.kind === sound.kind) return load(binding, card, sound, false);
     const node = await binding.addWanted(sound.kind, ctx);
     if (node) await load(binding, node, sound, true);
 }

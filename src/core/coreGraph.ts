@@ -132,7 +132,7 @@ import type { Ready } from './kindWords';
 import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, holdOf, leftToDo, patchAfter, swingsOn, tidyLines, withJoints } from './joins';
-import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
+import { aimOf, isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, expects, keepOnly, noteAfter, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel, type Held } from './coreUndoGuard';
 import {
     dropLeadLines,
@@ -979,9 +979,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      */
     const stepsOn = (line: string): HistoryEntry[] => {
         const { entries, cursor } = useHistoryStore.getState();
-        const [, input] = line.split(' ', 2);
+        const input = aimOf(line);
         const upTo = (steps: HistoryEntry[], side: 'verbs' | 'inverse') => {
-            const at = steps.findIndex((entry) => linesOf(entry[side]).some((other) => other.split(' ', 2)[1] === input));
+            const at = steps.findIndex((entry) => linesOf(entry[side]).some((other) => aimOf(other) === input));
             return at < 0 ? steps : steps.slice(0, at + 1);
         };
         return [...upTo(entries.slice(0, cursor).reverse(), 'inverse'), ...upTo(entries.slice(cursor), 'verbs')];
@@ -1322,7 +1322,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (plugin) {
                 const { entries, cursor } = useHistoryStore.getState();
                 const at = entries.indexOf(entry);
-                for (const line of linesOf(entry.inverse)) if (plugin.bare.has(line.split(' ', 2)[1]!)) passOver(line, [], false, entries.slice(0, Math.max(at, 0)));
+                for (const line of linesOf(entry.inverse)) if (plugin.bare.has(aimOf(line))) passOver(line, [], false, entries.slice(0, Math.max(at, 0)));
                 // Nobody has what it left: done again it would be half of it.
                 if (plugin.owes && at >= 0 && cursor === at) useHistoryStore.setState({ entries: entries.slice(0, at) });
             }
@@ -1961,7 +1961,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const { entries, cursor } = useHistoryStore.getState();
             const entry = entries[cursor - 1]!;
             // What the step it goes into gave first is not bare for being given again.
-            const given = new Set(linesOf(into?.inverse).map((line) => line.split(' ', 2)[1]!));
+            const given = new Set(linesOf(into?.inverse).map(aimOf));
             pluginSteps.set(entry, { bare: new Set([...(had?.bare ?? []), ...bare.filter((ref) => !given.has(ref))]), owes: owes || !!had?.owes });
             return entry;
         },
@@ -2334,7 +2334,7 @@ function nodeOf(lines: readonly string[]): string | undefined {
  * undoes the earliest edit. Anything else is kept in full, in order.
  */
 export function lastPerInput(lines: readonly string[]): string[] {
-    const target = (line: string) => line.match(/^(layout )?(?:set|unset) (\S+)/);
+    const target = (line: string) => line.match(/^(layout |inside \S+ )?(?:set|unset) (\S+)/);
     if (!lines.every((line) => target(line))) return [...lines];
     const seen = new Set<string>();
     const kept: string[] = [];
