@@ -29,7 +29,7 @@ export function HeldJobRows({ job }: { job?: string }) {
         return (
             <>
                 {refused?.job === name && <StatusPill status="warn" className="ah-value">{refused.why}</StatusPill>}
-                {known.includes(name) && name !== job && <Button variant="ghost" onClick={() => forgetJob(name)}>Let it run</Button>}
+                {known.includes(name) && <Button variant="ghost" onClick={() => forgetJob(name)}>Let it run</Button>}
                 <Button variant="secondary" disabled={asking !== null} onClick={() => void holdJob(name)}>Hold it back</Button>
             </>
         );

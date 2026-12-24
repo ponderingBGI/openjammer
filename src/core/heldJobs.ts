@@ -52,7 +52,8 @@ export async function readHeldJobs(): Promise<void> {
     const { known } = useHeldJobs.getState();
     if (!known.length) return;
     const jobs = await tauriBridge()?.invoke<{ held: string[]; free: string[] }>('jobs_held', { known: known.map(timerOf) }).catch(() => undefined);
-    if (jobs) useHeldJobs.setState({ held: jobs.held.map(nameOf), free: jobs.free.map(nameOf) });
+    // One that was let go of meanwhile is not offered.
+    if (jobs) useHeldJobs.setState(({ known: now }) => ({ held: jobs.held.map(nameOf), free: jobs.free.map(nameOf).filter((name) => now.includes(name)) }));
 }
 
 /** Look every minute, as long as somebody shows it. */

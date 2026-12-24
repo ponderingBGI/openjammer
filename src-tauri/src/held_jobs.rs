@@ -71,7 +71,7 @@ mod system {
     use std::time::{Duration, Instant};
     use zbus::blocking::{Connection, Proxy};
     use zbus::proxy::MethodFlags;
-    use zbus::zvariant::{OwnedObjectPath, Value};
+    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
     /// A set is over by then, and an app left open for days holds nothing back.
     const AT_MOST: Duration = Duration::from_secs(12 * 60 * 60);
@@ -96,16 +96,16 @@ mod system {
             // One at a time: the password is asked for once.
             let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             // One asked for earlier may still be on its way.
-            held.retain(|_, by| told(by).is_some());
+            held.retain(|_, by| told(by) != Told::Gone);
             if !held.contains_key(timer) {
-                let (bus, own) = running(timer).ok_or("it does not run now")?;
+                let (bus, own) = running(timer).ok_or("it can not be held back now")?;
                 let holder = holder(timer, std::process::id());
                 start(&bus, own, &holder, timer, std::process::id())?;
                 held.insert(timer.to_string(), (holder, own));
             }
             let since = Instant::now();
             // The timer is stopped first, and then its holder begins.
-            while told(&held[timer]).as_deref() != Some("active") {
+            while told(&held[timer]) != Told::Active {
                 if since.elapsed() > SOON {
                     return Err("the computer is slow to answer, look again soon".into());
                 }
@@ -117,9 +117,7 @@ mod system {
         /// The timers that are held back now, and which of `known` run.
         pub fn look(&self, known: &[String]) -> super::Jobs {
             let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            let active = held
-                .iter()
-                .filter(|(_, by)| told(by).as_deref() == Some("active"));
+            let active = held.iter().filter(|(_, by)| told(by) == Told::Active);
             let held: Vec<String> = active.map(|(timer, _)| timer.clone()).collect();
             let free = known.iter().filter(|timer| is_timer(timer));
             let free = free.filter(|timer| !held.contains(timer) && running(timer).is_some());
@@ -130,24 +128,46 @@ mod system {
         }
     }
 
-    /// What systemd says of a unit that holds a timer back; nothing once it
-    /// has ended, for then it is forgotten.
-    fn told((holder, own): &(String, bool)) -> Option<String> {
+    /// What systemd says of a unit that holds a timer back.
+    #[derive(PartialEq)]
+    enum Told {
+        Active,
+        /// It has ended, and is forgotten.
+        Gone,
+        /// It is on its way, or nobody answered.
+        Unsure,
+    }
+
+    fn told((holder, own): &(String, bool)) -> Told {
         let bus = match own {
             true => Connection::session(),
             false => Connection::system(),
         };
-        state(&bus.ok()?, holder, "ActiveState")
+        let state = bus.and_then(|bus| state::<String>(&bus, holder, "ActiveState"));
+        match state {
+            Ok(state) if state == "active" => Told::Active,
+            Err(zbus::Error::MethodError(name, _, _)) if name.ends_with(".NoSuchUnit") => {
+                Told::Gone
+            }
+            _ => Told::Unsure,
+        }
     }
 
-    /// Where a timer runs that has a next time: among the system's, else among
-    /// the person's own (`true`).
+    /// What systemd stops along with a timer that is stopped.
+    const ALONG: [&str; 4] = ["RequiredBy", "RequisiteOf", "BoundBy", "ConsistsOf"];
+
+    /// Where a timer runs that can be held back: among the system's, else
+    /// among the person's own (`true`). It has a next time, and nothing would
+    /// be stopped along with it, such as its own job at work.
     fn running(timer: &str) -> Option<(Connection, bool)> {
         let runs = |bus: &Connection| {
-            let is = |what: &str| state(bus, timer, what);
+            let is = |what: &str| state::<String>(bus, timer, what).unwrap_or_default();
+            let alone =
+                |what: &str| state::<Vec<String>>(bus, timer, what).is_ok_and(|u| u.is_empty());
             // One that has done all it was for would begin anew.
-            is("ActiveState").as_deref() == Some("active")
-                && is("SubState").as_deref() != Some("elapsed")
+            is("ActiveState") == "active"
+                && is("SubState") != "elapsed"
+                && ALONG.into_iter().all(alone)
         };
         let system = Connection::system().ok().filter(runs);
         system.map(|bus| (bus, false)).or_else(|| {
@@ -195,11 +215,14 @@ mod system {
     }
 
     /// What systemd says of a unit it has loaded.
-    fn state(bus: &Connection, unit: &str, what: &str) -> Option<String> {
-        let manager = Proxy::new(bus, SYSTEMD, "/org/freedesktop/systemd1", MANAGER).ok()?;
-        let path: OwnedObjectPath = manager.call("GetUnit", &unit).ok()?;
-        let unit = Proxy::new(bus, SYSTEMD, path, UNIT).ok()?;
-        unit.get_property(what).ok()
+    fn state<T>(bus: &Connection, unit: &str, what: &str) -> zbus::Result<T>
+    where
+        T: TryFrom<OwnedValue>,
+        T::Error: Into<zbus::Error>,
+    {
+        let manager = Proxy::new(bus, SYSTEMD, "/org/freedesktop/systemd1", MANAGER)?;
+        let path: OwnedObjectPath = manager.call("GetUnit", &unit)?;
+        Proxy::new(bus, SYSTEMD, path, UNIT)?.get_property(what)
     }
 
     /// Ask for the unit that waits for `app` in the timer's place.
