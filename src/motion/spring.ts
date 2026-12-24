@@ -18,6 +18,14 @@ interface SpringOptions {
     onRest?: (value: number) => void;
 }
 
+/**
+ * The longest a movement's first step takes, in seconds: what it cost to draw
+ * its beginning is no part of the way. From then on it goes by the clock. On a
+ * slow machine it shows fewer pictures and takes no longer; in slow motion a
+ * clip one had left was still open seconds later.
+ */
+export const FIRST_STEP = 0.064;
+
 export function prefersReducedMotion(): boolean {
     return typeof window !== 'undefined'
         && typeof window.matchMedia === 'function'
@@ -57,6 +65,7 @@ export class Spring {
     private target: number;
     private frame: number | null = null;
     private last = 0;
+    private longest = FIRST_STEP;
     private damping: number;
     private response: number;
     private readonly options: SpringOptions;
@@ -97,6 +106,7 @@ export class Spring {
         }
         if (this.frame !== null) return;
         this.last = performance.now();
+        this.longest = FIRST_STEP;
         this.frame = requestAnimationFrame(this.tick);
     }
 
@@ -115,8 +125,9 @@ export class Spring {
     }
 
     private tick = (now: number): void => {
-        const seconds = Math.min(0.064, Math.max(0, now - this.last) / 1000);
+        const seconds = Math.min(this.longest, Math.max(0, now - this.last) / 1000);
         this.last = now;
+        this.longest = Infinity;
         const [offset, velocity] = stepSpring(this.value - this.target, this.velocity, seconds, this.response, this.damping);
         const rest = this.options.rest ?? 0.3;
         if (Math.abs(offset) < rest && Math.abs(velocity) < rest * 20) {
@@ -160,7 +171,7 @@ export class Pose {
             const { response, damping, rest } = this.how;
             let moving = false;
             for (let i = 0; i < this.at.length; i++) {
-                const [offset, speed] = stepSpring(this.at[i]! - this.target[i]!, this.speed[i]!, Math.min(0.064, Math.max(0, seconds)), response, damping);
+                const [offset, speed] = stepSpring(this.at[i]! - this.target[i]!, this.speed[i]!, seconds, response, damping);
                 this.at[i] = this.target[i]! + offset;
                 this.speed[i] = speed;
                 if (Math.abs(offset) > rest || Math.abs(speed) > rest * 20) moving = true;
@@ -198,9 +209,12 @@ export class Pose {
 /** Call `frame` with the seconds since the last one until it says it is done: for what swings or flows and heads nowhere. Returns how to stop it. */
 export function everyFrame(frame: (seconds: number) => boolean): () => void {
     let last = performance.now();
+    let longest = FIRST_STEP;
     let id = requestAnimationFrame(function next(now) {
-        const done = frame((now - last) / 1000);
+        const seconds = Math.min(longest, Math.max(0, now - last) / 1000);
         last = now;
+        longest = Infinity;
+        const done = frame(seconds);
         if (!done) id = requestAnimationFrame(next);
     });
     return () => cancelAnimationFrame(id);

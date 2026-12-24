@@ -14,11 +14,11 @@ describe('a note request, read for the ink', () => {
     });
 
     it('reads the bytes of a MIDI message', () => {
-        expect(noteOf(['midi', '90', '3c', '7f'])).toEqual({ what: 'on', key: 60, velocity: 1 });
+        expect(noteOf(['midi', '90', '3c', '7f'])).toEqual({ what: 'on', key: 60, velocity: 1, channel: 1 });
         // A note on with no velocity is a note off.
-        expect(noteOf(['midi', '91', '3c', '00'])).toEqual({ what: 'off', key: 60 });
-        expect(noteOf(['midi', '80', '3c', '40'])).toEqual({ what: 'off', key: 60 });
-        expect(noteOf(['midi', 'b0', '40', '7f'])).toEqual({ what: 'cc', controller: 64, amount: 1 });
+        expect(noteOf(['midi', '91', '3c', '00'])).toEqual({ what: 'off', key: 60, channel: 2 });
+        expect(noteOf(['midi', '80', '3c', '40'])).toEqual({ what: 'off', key: 60, channel: 1 });
+        expect(noteOf(['midi', 'b0', '40', '7f'])).toEqual({ what: 'cc', controller: 64, amount: 1, channel: 1 });
         expect(noteOf(['midi', 'e0', '00', '40'])).toBeNull();
     });
 });
