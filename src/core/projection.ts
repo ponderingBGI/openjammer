@@ -20,6 +20,7 @@
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
+import { isMappedOutput } from '../midi/controls';
 import { DRUM_KITS, RECORDED, recordedOf, type Choice } from './recorded';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
@@ -420,8 +421,7 @@ export function paramsHeight(count: number): number {
 /** The height of the live outputs list under a face (`CoreOutputs`). */
 function outputsHeight(kind: Kind | undefined): number {
     // What a live panel shows itself has no readout (`PANEL_OUTPUTS`).
-    const mapped = kind?.id === 'midi.in' ? hiddenOutputCount(kind) : 0;
-    const shown = (kind?.out.filter((port) => port.flow === 'value' && !panelShows(kind.id, port.name) && !(kind.clock === 'job' && JOB_OUTPUTS.has(port.name))).length ?? 0) - mapped;
+    const shown = kind?.out.filter((port) => port.flow === 'value' && !isMappedOutput(kind.id, port.name) && !panelShows(kind.id, port.name) && !(kind.clock === 'job' && JOB_OUTPUTS.has(port.name))).length ?? 0;
     // A picture output is a thumbnail, about 64 px tall (`CoreOutputs`).
     const pictures = kind?.out.filter((port) => port.flow === 'value' && port.type === 'picture').length ?? 0;
     return shown ? 14 + 22 * shown + 48 * pictures : 0;
