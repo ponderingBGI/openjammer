@@ -90,11 +90,23 @@ function loneDeck(session: CoreSession): string | null {
     return deck && !more.length && !nodes.some(([, { kind }]) => waitsForSong(session.kinds.get(kind))) ? deck[0] : null;
 }
 
-/** The transport's one gesture (`toggleCoreTransport`), where a single song is all there is to play: Play plays it, and stops it with the transport. */
+/** Stop every song that plays: without a transport it would go on by itself. */
+async function stopSongs(session: CoreSession): Promise<void> {
+    const decks = [...session.patch.nodes].flatMap(([id, { kind }]) => (kind === PLAYER ? [id] : []));
+    await Promise.all(decks.map(async (deck) => {
+        const said = await session.watch(`${deck}.playing`);
+        if (said.lines.some(({ rest }) => rest === `${deck}.playing 1`)) await session.fire(`${deck}.stop`);
+    }));
+}
+
+/** The transport's one gesture (`toggleCoreTransport`): Stop stops the songs with it, and Play plays the song where a single one is all there is to play. */
 export function playOrStop(session: CoreSession | null): void {
     const binding = useCoreRuntime.getState().binding;
     const deck = session && binding ? loneDeck(session) : null;
-    if (!session || !binding || !deck) return toggleCoreTransport(session);
+    if (!session || !binding || !deck) {
+        if (session && transportRolling(useCoreTransport.getState())) void stopSongs(session);
+        return toggleCoreTransport(session);
+    }
     void (async () => {
         const said = await session.watch(`${deck}.playing`);
         const playing = said.lines.some(({ rest }) => rest === `${deck}.playing 1`);
