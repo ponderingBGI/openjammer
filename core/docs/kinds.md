@@ -307,6 +307,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.tuner` | the key a sound is nearest to and how many cents off, to tune a string or a voice by |
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
 | `audio.isolator` | a DJ mixer's three knobs, low, mid and high, each from gone to twice as loud |
+| `audio.tune` | puts a voice in tune while it is sung, a few milliseconds late: natural, or hard from key to key |
 | `audio.vocoder` | a synth that speaks what is said into it, the robot voice |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.envelope`, `audio.level`, `audio.sweep` | follow a level as a value; a number between two ends by how loud a sound is, as an ear hears it; a filter swept by an LFO (a kind made of a patch) |

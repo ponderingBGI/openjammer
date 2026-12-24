@@ -21,9 +21,10 @@ describe.each(Object.keys(DRAWINGS))('the drawing of %s', (id) => {
     const drawing = DRAWINGS[id]!;
 
     it('shows numbers of the kind, an effect all it has', () => {
-        const numbers = kindOf(id).in.filter((port) => port.flow === 'value' && port.type === 'number').map((port) => port.name);
-        expect(numbers).toEqual(expect.arrayContaining([...drawing.ports]));
-        if (id in EFFECTS) expect(drawing.ports).toHaveLength(numbers.length);
+        const numbers = kindOf(id).in.filter((port) => port.flow === 'value' && port.type === 'number');
+        expect(numbers.map((port) => port.name)).toEqual(expect.arrayContaining([...drawing.ports]));
+        // One that chooses from a list, as a scale, is read on the card.
+        if (id in EFFECTS) expect(drawing.ports).toEqual(expect.arrayContaining(numbers.filter((port) => !port.choices).map((port) => port.name)));
     });
 
     it('has the dials of what its beads turn in the fold, and only of what it shows', () => {

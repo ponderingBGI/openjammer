@@ -136,6 +136,42 @@ const pitch: Drawing = {
     }],
 };
 
+// ── Pitch correction ────────────────────────────────────────────────────────
+
+/** Three notes of a voice: where each begins, how high it is sung and where the key is that it belongs to. */
+const SUNG = [{ from: -WIDTH, sung: 70, key: 84 }, { from: 70, sung: 66, key: 24 }, { from: 162, sung: 40, key: 56 }] as const;
+const [, SECOND] = SUNG;
+/** The longest and the shortest way from one key to the next. */
+const [SLOW, SOON] = [76, 4];
+const waver = (x: number) => 3.5 * Math.sin(x / 3.4);
+const ease = (t: number) => t * t * (3 - 2 * t);
+
+/** The line a voice sings, and the one it is drawn to: from key to key, the sooner the steeper. */
+const tune: Drawing = {
+    ports: ['time', 'amount'],
+    pose: ({ time, amount }) => [SECOND.from + SOON + Math.sqrt(time! / 0.5) * SLOW, SECOND.sung + amount! * (SECOND.key - SECOND.sung)],
+    paths: ([x = 0, y = 0]) => {
+        const amount = (y - SECOND.sung) / (SECOND.key - SECOND.sung);
+        const way = Math.max(1, x - SECOND.from);
+        // What is quicker than the way takes is kept: a vibrato is gone only when it jumps.
+        const kept = 1 - amount * (1 - clamp((way - SOON) / 26, 0, 1));
+        const height = (at: number, high: (note: (typeof SUNG)[number]) => number, within: number) =>
+            SUNG.reduce((from, note) => from + (high(note) - from) * ease(clamp((at - note.from) / within, 0, 1)), high(SUNG[0]));
+        const sung = through(ACROSS.map((at): Point => [at, height(at, (note) => note.sung, 22) + waver(at)]));
+        const out = through(ACROSS.map((at): Point => [
+            at,
+            height(at, (note) => note.sung + amount * (note.key - note.sung), way) + kept * waver(at) * clamp(Math.abs(at - x) / 12, 0, 1),
+        ]));
+        return { before: sung, line: out, body: `${out}V${HEIGHT}H0Z` };
+    },
+    beads: [{
+        at: ([x = 0, y = 0]) => [x, y],
+        x: { port: 'time', value: (x) => 0.5 * (Math.max(0, x - SECOND.from - SOON) / SLOW) ** 2 },
+        y: { port: 'amount', value: (y) => (y - SECOND.sung) / (SECOND.key - SECOND.sung) },
+        reads: ({ time, amount }) => `${seconds(time!)}  ${percent(amount!)}`,
+    }],
+};
+
 // ── Distortion ──────────────────────────────────────────────────────────────
 
 /** How high a wave at a level of 1 is: twice as loud still fits. */
@@ -324,6 +360,7 @@ export const EFFECTS: Readonly<Record<string, Drawing>> = {
     'audio.filter': filter,
     'audio.eq': eq,
     'audio.pitch': pitch,
+    'audio.tune': tune,
     'audio.distortion': distortion,
     'audio.delay': delay,
     'audio.reverb': reverb,

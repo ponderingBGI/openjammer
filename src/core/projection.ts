@@ -295,6 +295,7 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'midi.in': 'MIDI in',
     'note.range': 'Key range',
     'audio.isolator': 'DJ EQ',
+    'audio.tune': 'Pitch correction',
     'ctl.lfo': 'LFO',
     'ctl.scale': 'Number range',
     'colour.hsv': 'HSV',

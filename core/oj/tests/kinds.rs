@@ -1289,3 +1289,71 @@ fn a_knob_of_an_isolator_turns_without_a_click() {
     );
     assert!(most < 0.003, "{most}");
 }
+
+/// The frequency of a tone, by where it crosses from below to above.
+fn hertz_of(tone: &[f32]) -> f32 {
+    let ups: Vec<f32> = (1..tone.len())
+        .filter(|&i| tone[i - 1] < 0.0 && tone[i] >= 0.0)
+        .map(|i| i as f32 - tone[i] / (tone[i] - tone[i - 1]))
+        .collect();
+    48_000.0 * (ups.len() - 1) as f32 / (ups[ups.len() - 1] - ups[0])
+}
+
+#[test]
+fn a_voice_beside_the_note_is_put_on_it_without_a_click() {
+    let scratch = Scratch::new("tune");
+    // A 31 cents too high, C sharp 40 cents too low, A 45 cents too high in a high voice.
+    for (sung, knobs, meant) in [
+        (224.0, "", 220.0),
+        (270.86, "", 277.18),
+        (903.17, "", 880.0),
+        (224.0, "amount=0", 224.0),
+        (224.0, "amount=0.5", 221.99),
+        // B flat is not in A minor, and 20 cents over it B is nearer than A.
+        (235.80, "key=9 scale=2", 246.94),
+    ] {
+        let out = scratch.render(
+            &through(
+                &format!("audio.sine freq={sung}"),
+                &format!("audio.tune {knobs}"),
+            ),
+            "1",
+        );
+        let heard = hertz_of(&out[24_000..]);
+        // Two cents.
+        assert!(
+            (heard / meant - 1.0).abs() < 0.00116,
+            "{sung} {knobs}: {heard}"
+        );
+        // No step bigger than the tone's own.
+        let steepest = peak(&out) * std::f32::consts::TAU * heard / 48_000.0;
+        let step = out[4_800..]
+            .windows(2)
+            .fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+        assert!(step < 1.1 * steepest, "{sung} {knobs}: {step} {steepest}");
+    }
+}
+
+#[test]
+fn a_voice_sings_only_the_keys_that_are_held() {
+    let scratch = Scratch::new("tune-held");
+    let out = scratch.render(
+        "node one audio.sine freq=220\nnode keys test.pressed a=60 b=67\nnode fx audio.tune\nnode out audio.out\n\
+         wire one.audio -> fx.audio\nwire keys.notes -> fx.notes\nwire fx.audio -> out.audio\n",
+        "1",
+    );
+    // An A between them goes down to the G and not up to the C.
+    let heard = hertz_of(&out[24_000..]);
+    assert!((heard - 196.0).abs() < 0.3, "{heard}");
+}
+
+#[test]
+fn a_tuned_voice_is_heard_at_once_and_stays_a_number() {
+    let scratch = Scratch::new("tune-late");
+    // What has no pitch goes through as it is, a tenth of a millisecond late.
+    let out = scratch.render(&through("test.click", "audio.tune"), "0.1");
+    let at = out.iter().position(|x| x.abs() > 0.5).unwrap();
+    assert!(at <= 5, "{at}");
+    let out = scratch.render(&through("test.wild", "audio.tune"), "0.2");
+    assert!(out.iter().all(|x| x.is_finite()));
+}
