@@ -12,7 +12,7 @@ import { hears, ownMixLines, patchAfter, socketOf, tidyLines, wireLines } from '
 import { MASTER } from './master';
 import { effectOf, kindOf } from './passes';
 import type { CoreModel } from './projection';
-import { splitRef, type CoreDoc } from './protocol';
+import { parseConst, splitRef, type CoreDoc } from './protocol';
 
 type Wired = Pick<CoreModel, 'patch' | 'kinds'>;
 
@@ -94,4 +94,23 @@ export function groupLines(model: Pick<CoreModel, 'patch' | 'layout' | 'kinds'>,
         say(wireLines(patch, model.kinds, mix.after, home, name));
     }
     return lines;
+}
+
+/**
+ * The lines that follow `lines`, so that a track of a group stays in it. The
+ * canvas shows no group: a cable from its instrument, or from an effect of its
+ * own, to where the group goes means the way through the group. One that goes
+ * elsewhere is left as it was drawn.
+ */
+export function keptInGroups(model: Pick<CoreModel, 'patch' | 'layout' | 'kinds'>, song: CoreDoc, lines: readonly string[], free: (base: string, patch: CoreDoc) => string): string[] {
+    if (!lines.some((line) => /^(wire|unwire|del|kind) /.test(line))) return [];
+    const after = { ...model, patch: patchAfter(model.patch, lines, model.kinds) };
+    const moves = [...song.nodes].flatMap(([node, { kind, sets }]) => {
+        const said = kind === 'track' ? sets.get('into') : undefined;
+        const into = said ? parseConst(said) : undefined;
+        if (into?.type !== 'text' || !into.value || [node, into.value].some((id) => after.patch.nodes.get(id)?.kind !== TRACK_KIND)) return [];
+        const goes = goesTo(after, into.value);
+        return goesTo(after, node).some((socket) => goes.includes(socket)) ? [{ node, into: into.value }] : [];
+    });
+    return moves.length ? groupLines(after, moves, free) : [];
 }

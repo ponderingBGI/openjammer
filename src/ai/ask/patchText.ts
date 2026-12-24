@@ -15,7 +15,7 @@
 
 import type { Position } from '../../engine/types';
 import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize, type CoreModel } from '../../core/projection';
-import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
+import { afterStrip, backstage, seenCables, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { placeOfCable } from '../../core/morph';
 import { noteLabel } from '../../components/controls/noteNames';
@@ -126,6 +126,12 @@ export interface PlannedEdit {
     after: CoreDoc;
     /** What it leaves inside the groups it is about, by their kinds. */
     groups?: ReadonlyMap<string, { kind: Kind; patch: CoreDoc }>;
+}
+
+/** Where new cards go, and those that make room for them. */
+interface Places {
+    placed: Map<string, CardBox>;
+    pushed: Map<string, CardBox>;
 }
 
 export interface EditPlace {
@@ -259,7 +265,9 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
             case 'unwire': {
                 const to = end(op.to);
                 const from = op.from && start(op.from);
-                const wires = from ? wiresInto(after, to).filter((wire) => wire.from === from).map((wire) => wire.to) : [to].filter((ref) => after.wires.has(ref));
+                const straight = from ? wiresInto(after, to).filter((wire) => wire.from === from).map((wire) => wire.to) : [to].filter((ref) => after.wires.has(ref));
+                // Past a group of tracks, which the text does not show, it is known by the wire the canvas would pull.
+                const wires = straight.length || !op.from ? straight : [...seenCables(after)].filter(([, cable]) => cable.from === named(op.from!) && cable.to === named(op.to)).map(([wire]) => wire);
                 for (const wire of wires) pull(`unwire ${wire}`);
                 if (wires.length) touch(to);
                 break;
@@ -303,17 +311,23 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     const hidden = backstage(after, model.layout, model.song);
     const added = [...names.values()].filter((id) => !hidden.has(id));
     const { placed, pushed } = tidy ? placeAll(model, after, place) : placeNew(model, after, added, place);
-    for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
     // A name is kept with the place.
-    if (placed.size || pushed.size || given.size || keepPlaces) {
-        // The others get the places they are seen at written too, or the next look at the patch would lay them out anew.
-        const there = new Map([...model.patch.nodes].filter(([id]) => after.nodes.has(id)));
-        const positions = new Map([...there.keys()].flatMap((id) => (place.placeOf(id) ? [[id, place.placeOf(id)!] as const] : [])));
-        lines.push(...moveLines({ ...model, patch: { ...model.patch, nodes: there } }, { ...emptyOverlay(), positions }, pushed));
-    }
+    lines.push(...placeLines(model, after, { placed, pushed }, place, given.size > 0 || keepPlaces));
     for (const [id, name] of given) lines.push(`layout set ${id}.text ${quoteText(name)}`);
     return { lines, added, room: around([...placed.values(), ...pushed.values()]), touched: [...touched], renamed: new Map([...names].filter(([asked, given]) => asked !== given)), after };
 }
+
+/** The lines that put cards at places. The others get the places they are seen at written too, or the next look at the patch would lay them out anew. */
+function placeLines(model: CoreModel, after: CoreDoc, { placed, pushed }: Places, place: EditPlace, all = false): string[] {
+    const lines = [...placed].map(([id, at]) => `layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
+    if (!lines.length && !pushed.size && !all) return [];
+    const there = new Map([...model.patch.nodes].filter(([id]) => after.nodes.has(id)));
+    const positions = new Map([...there.keys()].flatMap((id) => (place.placeOf(id) ? [[id, place.placeOf(id)!] as const] : [])));
+    return [...lines, ...moveLines({ ...model, patch: { ...model.patch, nodes: there } }, { ...emptyOverlay(), positions }, pushed)];
+}
+
+/** The lines that give the cards `added`, which `after` has and `model` lacks, their places. */
+export const newPlaces = (model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace): string[] => placeLines(model, after, placeNew(model, after, added, place), place);
 
 /** A value as the engine reads it: an agent forgets the quotes around a word. */
 function written(model: CoreModel, kind: string | undefined, port: string, value: string): string {
@@ -361,7 +375,7 @@ function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
  * they need, so that the sound still reads from left to right; and a node that
  * grew with its new kind or cables pushes away what it would lie on.
  */
-function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace): { placed: Map<string, CardBox>; pushed: Map<string, CardBox> } {
+function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace): Places {
     const boxes = new Map<string, CardBox>();
     const placed = new Map<string, CardBox>();
     const pushed = new Map<string, CardBox>();
@@ -445,7 +459,7 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
  * together, sound going from left to right, one such group under the other, and
  * what is wired to nothing in a row below. What stood higher stays higher.
  */
-function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): { placed: Map<string, CardBox>; pushed: Map<string, CardBox> } {
+function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): Places {
     const placed = new Map<string, CardBox>();
     const pushed = new Map<string, CardBox>();
     const hidden = backstage(after, model.layout, model.song);

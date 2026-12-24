@@ -7,6 +7,7 @@ import { heardOf, partOf, roundsOf, tickInSource, windowOf, wrap } from './round
 import { replaceInLine } from './lines';
 import { withTakes } from './takes';
 import { sectionSpans } from './sections';
+import { throughOn } from './through';
 import { arrangementLengthTicks, barEnd, sourceDelta, timebase } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
 
@@ -365,10 +366,13 @@ function takeClips(arrangement: Arrangement, tracks: readonly ArrangementTrack[]
     });
 }
 
-/** A copy of a clip on the track `to`. The effects it alone goes through stand on its own track: on another it has none. */
-export function copyOn<T extends Pick<ArrangementClip, 'through'>>(clip: T, from: string, to: string): T {
+/** A copy of a clip on the track `to`, through effects like its own there. */
+export function copyOn<T extends Pick<ArrangementClip, 'through' | 'copiedThrough'>>(clip: T, from: string, to: string): T {
     const copy = structuredClone(clip);
-    if (from !== to) delete copy.through;
+    if (copy.through && from !== to) {
+        copy.copiedThrough = copy.through;
+        copy.through = throughOn(copy.through, from, to);
+    }
     return copy;
 }
 
