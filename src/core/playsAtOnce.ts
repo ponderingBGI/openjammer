@@ -7,6 +7,8 @@
  *   With the head of a lane chosen it goes on that track, behind what is on it
  *   already, and on a group's for all that is in it.
  *   One that listens to a second sound, a duck, hears the drum kit there is.
+ *   A looper behind a microphone nobody hears goes to the speaker with what it
+ *   recorded, and leaves out the voice as it is sung: that would howl.
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`). One that is played on its own card (`playedByHand.ts`)
@@ -49,6 +51,7 @@ export const PLAYER = 'audio.player';
 const STEPS = 'note.steps';
 const TUNER = 'audio.tuner';
 const MICROPHONE = 'audio.in';
+const LOOPER = 'audio.looper';
 
 /** What a new sequencer plays, in sixteenths, a rest where there is none: a melody on white keys, or a beat where it plays drums. */
 const MELODY = [57, -1, 64, 60, -1, 67, 64, 60];
@@ -61,7 +64,8 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
     if (!joins.length) return null;
     const first = parseOp(joins[0]!);
     const player = first?.op === 'wire' ? kindOf(model, splitRef(first.to)[0])?.id : undefined;
-    const set = startSets(kind, new Map([...firstSets(kind, player), ...sets]));
+    const quiet: [string, number][] = kind === LOOPER && loopsUnheardMic(model, beside) ? [['dry', 0]] : [];
+    const set = startSets(kind, new Map([...firstSets(kind, player), ...quiet, ...sets]));
     return [[`node ${id} ${kind}`, ...[...set].map(([port, value]) => `${port}=${value}`)].join(' '), ...joins];
 }
 
@@ -70,7 +74,7 @@ export function firstSets(kind: string, plays = ''): ReadonlyMap<string, number>
     // What is heard is the mood on its left: it stands on the right, where the other one is made.
     if (kind === MORPH_KIND) return new Map([['at', 1]]);
     // As long as a new looper has always been: its tape shows how far a take has got.
-    if (kind === 'audio.looper') return new Map([['length', 10]]);
+    if (kind === LOOPER) return new Map([['length', 10]]);
     if (kind !== STEPS) return new Map();
     const pattern = PLAYED_BY_HAND.has(plays) ? BEAT : MELODY;
     return new Map([...pattern.map((key, i): [string, number] => [stepInput(i + 1), key]), ['beats', 0.25]]);
@@ -163,8 +167,10 @@ export const silentAlone = (kind: Kind | undefined): boolean => Boolean(kind && 
 
 function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
     const { in: into, out } = effectOf(spec)!;
-    const place = soundAt(model, beside);
-    if (!place.from) return [];
+    const heardAt = soundAt(model, beside);
+    if (!heardAt.from) return [];
+    const speaker = spec.id === LOOPER && loopsUnheardMic(model, beside) ? speakerIn(model) : undefined;
+    const place = speaker ? { ...heardAt, to: [speaker] } : heardAt;
     const ears = spec.in.filter((port) => isSound(port) && port !== into);
     const drums = ears.length ? only([...model.patch.nodes].filter(([, { kind }]) => PLAYED_BY_HAND.has(kind)).map(([node]) => node)) : undefined;
     const beat = drums === undefined ? undefined : kindOf(model, drums)?.out.find(isSound);
@@ -172,6 +178,13 @@ function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | 
     // It steps back for the drums where they are not in what steps back.
     const heard = beat && !comesFrom(model, splitRef(from!)[0], drums!) ? [`wire ${drums}.${beat.name} -> ${id}.${ears[0]!.name}`] : [];
     return [`wire ${from} -> ${id}.${into.name}`, ...to.map((input) => `wire ${id}.${out.name} -> ${input}`), ...heard];
+}
+
+/** Whether the card pointed at gives the sound of a microphone that goes nowhere yet, or only to a speaker that is still free. */
+function loopsUnheardMic(model: CoreModel, beside: string | undefined): boolean {
+    if (beside === undefined) return false;
+    const heard = soundAt(model, beside).to.some((input) => model.patch.wires.has(input));
+    return !heard && [...model.patch.nodes].some(([node, { kind }]) => kind === MICROPHONE && comesFrom(model, beside, node));
 }
 
 /** Whether `node` is heard in the sound of `card`. */

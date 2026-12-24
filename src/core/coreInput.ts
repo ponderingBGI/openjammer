@@ -1,6 +1,7 @@
 /**
  * The sound input the patch hears, opened when a person asks for it: by adding
- * a card that takes one, or by plucking the card's string. The engine has one
+ * a card that takes one, by plucking the card's string, or by recording what a
+ * card takes in. The engine has one
  * for the whole patch (`audio input`), which this browser or the desktop app
  * remembers.
  *
@@ -15,6 +16,7 @@ import { changeAudio, useCoreAudioSettings } from './coreAudioSettings';
 import { useCoreLive } from './coreLiveStore';
 import { inWebCore } from './coreSwitch';
 import { AUDIO_IN_KIND, CORE_KIND_KEY } from './nodeKeys';
+import { splitRef } from './protocol';
 
 /** The input chosen in this browser: a name, or `off`. */
 const CHOSEN = 'openjammer-input';
@@ -28,6 +30,32 @@ export async function openInput(session: CoreSession | null): Promise<boolean> {
     // The one from last time may be in another bag today.
     if (name && name !== 'off' && await changeAudio(session, 'input', name)) return true;
     return changeAudio(session, 'input', 'default');
+}
+
+/** Whether what `node` hears comes from the sound input, through whatever stands in between. */
+function hearsInput({ patch }: CoreSession, node: string): boolean {
+    const before = new Map<string, string[]>();
+    for (const [to, from] of patch.wires) {
+        const [target] = splitRef(to);
+        before.set(target, [...(before.get(target) ?? []), splitRef(from)[0]]);
+    }
+    const seen = new Set([node]);
+    // A set goes on over what is added to it meanwhile.
+    for (const at of seen) {
+        if (patch.nodes.get(at)?.kind === AUDIO_IN_KIND) return true;
+        for (const from of before.get(at) ?? []) seen.add(from);
+    }
+    return false;
+}
+
+/**
+ * A person records with `node`: a microphone on its way is opened first, or the
+ * take would be silent. Null where there is nothing to wait for, so that a take
+ * begins with the finger; else why it stays shut, if it does.
+ */
+export function openInputFor(session: CoreSession, node: string): Promise<string | null> | null {
+    if (useCoreLive.getState().input || !hearsInput(session, node)) return null;
+    return openInput(session).then((open) => (open ? null : useCoreAudioSettings.getState().refused));
 }
 
 /** Hear the input a person chose, or none (`off`). */

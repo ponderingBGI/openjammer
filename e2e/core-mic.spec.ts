@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { loudness } from './journeys/coreSupport';
 
 /** Singing into the page: Chromium's test microphone plays a file, a voice of two seconds every ten. */
 
@@ -90,4 +91,30 @@ test('what was sung is still there after a reload, and is kept from there', asyn
     await page.keyboard.press('Enter');
     await expect(page.locator('.arrangement-clip[data-clip-id]')).toHaveCount(1);
     await expect.poll(written).toBe(0);
+});
+
+test('record on a looper opens its microphone, and the loop is heard without the voice as it is sung', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('openjammer-input', 'off'));
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    await page.mouse.click(1000, 120);
+    expect((await edit(page, ['node mic audio.in'])).ok).toBe(true);
+    const mic = page.locator('[data-canvas-node-root="mic"]');
+    await expect(mic.getByRole('button', { name: /^Listen with/ })).toBeVisible();
+    await mic.click({ position: { x: 12, y: 12 } });
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('looper');
+    await page.keyboard.press('Enter');
+
+    const press = page.locator('[data-looper-press]');
+    await expect(press).toBeVisible();
+    await press.click();
+    await expect(mic.getByRole('img', { name: /hears$/ })).toBeVisible();
+    // The voice comes once in ten seconds, the length of a new loop.
+    const state = (is: string) => expect(page.locator('[data-looper-state]')).toHaveAttribute('data-looper-state', is, { timeout: 15_000 });
+    await state('2');
+    let sung = 0;
+    await expect.poll(async () => { sung = Math.max(sung, await loudness(page)); return page.locator('[data-looper-state]').getAttribute('data-looper-state'); }, { timeout: 15_000 }).not.toBe('2');
+    expect(sung).toBeLessThan(0.001);
+    await expect.poll(() => loudness(page), { timeout: 12_000 }).toBeGreaterThan(0.005);
 });

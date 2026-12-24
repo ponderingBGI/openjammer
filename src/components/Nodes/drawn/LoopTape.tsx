@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { Hint, IconButton, IconClose, IconMute, Input } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
+import { openInputFor } from '../../../core/coreInput';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { soundLetGo } from '../../../core/coreSamples';
 import { LOOPER_LAYERS, LOOPER_STATES, looperLayer, looperMute } from '../../../core/liveFaces';
@@ -56,6 +57,7 @@ export function LoopTape({ node }: { node: GraphNode }) {
     const memory = looperSeen(hub, node.id)?.memory ?? nothing;
     const [, setVersion] = useState(memory.version);
     const takeRef = useRef<SVGPathElement>(null);
+    const openingRef = useRef(false);
     const lineRef = useRef<HTMLSpanElement>(null);
     const clockRef = useRef<HTMLSpanElement>(null);
 
@@ -101,6 +103,21 @@ export function LoopTape({ node }: { node: GraphNode }) {
             if (answer && !answer.ok && !answer.gone) setProblem(answer.reasons.join('; '));
         }
     }, [session, node.id]);
+
+    /** Record, or play what is held and record over it. */
+    const record = async () => {
+        // Pressed again while the browser still asks about the microphone.
+        if (openingRef.current) return;
+        const opening = session ? openInputFor(session, node.id) : null;
+        let shut: string | null = null;
+        if (opening) {
+            openingRef.current = true;
+            shut = await opening;
+            openingRef.current = false;
+        }
+        await (state === LOOPING.stopped || state === LOOPING.held ? fire('play', 'press') : fire('press'));
+        if (shut) setProblem(shut);
+    };
 
     const busy = recording || state === LOOPING.waiting;
     const full = !busy && layers.length >= LOOPER_LAYERS;
@@ -155,7 +172,7 @@ export function LoopTape({ node }: { node: GraphNode }) {
         </div>
         <div className="loop-tape__keys">
             <Hint {...says}>
-                <button type="button" className="loop-tape__record" aria-label={`${node.id}: ${says.hint}`} aria-pressed={busy} disabled={full} data-looper-press="" {...atOnce(() => void (state === LOOPING.stopped || state === LOOPING.held ? fire('play', 'press') : fire('press')))}>
+                <button type="button" className="loop-tape__record" aria-label={`${node.id}: ${says.hint}`} aria-pressed={busy} disabled={full} data-looper-press="" {...atOnce(() => void (busy ? fire('press') : record()))}>
                     <span className="loop-tape__mark" />
                 </button>
             </Hint>
