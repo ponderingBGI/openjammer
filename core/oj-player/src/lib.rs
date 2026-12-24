@@ -338,16 +338,18 @@ impl Players {
         if !taken || room.plays().is_some_and(|key| was != Some(key)) {
             ears.act(Act::Stop, &turn);
         }
-        let hand = !now.playing && ears.plays().is_some();
         let before = std::mem::replace(cue, settings.cue);
-        if let Some(cue) = settings.cue.filter(|_| hand && before != settings.cue) {
-            ears.act(Act::Seek(cue), &turn);
+        if before != settings.cue && !now.playing && ears.plays().is_some() {
+            ears.act(Act::Seek(now.position), &turn);
         }
+        let heard = ears.now(&turn);
+        let hand = !now.playing && (heard.playing || heard.waiting);
         for (_, act) in acts.iter_mut() {
             *act = match *act {
                 Act::Listen if taken => Act::Listened(place),
                 Act::Seek(seconds) if hand => Act::Seek(seconds),
                 Act::Bar(number) => Act::Bar(number),
+                Act::Stop => Act::Stop,
                 _ => Act::Nothing,
             };
         }
@@ -385,7 +387,9 @@ fn play(
     io: &mut Io<'_>,
     mut mark: impl FnMut(&mut Io<'_>, u32, bool),
 ) {
-    let mut acts = acts.iter().peekable();
+    // What is not for this deck does not part its block either.
+    let mine = |(_, act): &&(u32, Act)| !matches!(act, Act::Listen | Act::Nothing);
+    let mut acts = acts.iter().filter(mine).peekable();
     let mut sound = [[0.0; 2]; stretch::GO];
     let wide = step.channels.get(out).is_some_and(|wide| *wide > 1);
     let mut at = 0;

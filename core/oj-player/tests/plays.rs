@@ -605,26 +605,32 @@ fn listened_to_it_is_in_time_and_the_room_hears_nothing_of_it() {
     assert_eq!(rig.position(), 2.0);
     assert!(rig.beats.is_empty());
 
-    // Moved by a hand it is heard from there, on the beat.
-    rig.fire("seek", 10.0);
-    rig.seconds(1.0);
-    let at = rig.ears.len() - 1000;
-    let on = place(&song, &rig.ears, at).unwrap();
-    assert!(on.abs_diff(at).is_multiple_of(RATE as usize / 2) && on > RATE as usize * 10);
-    assert_eq!(rig.position(), 10.0);
-    rig.fire("stop", 1.0);
-    rig.set("cue", 15.0);
-    rig.seconds(1.0);
-    let at = rig.ears.len() - 1000;
-    let on = place(&song, &rig.ears, at).unwrap();
-    assert!(on.abs_diff(at).is_multiple_of(RATE as usize / 2) && on > RATE as usize * 15);
-    assert_eq!(rig.position(), 15.0);
+    // Moved by a hand it is heard from there, on the beat: by its cue, by
+    // that taken away again, and by a seek.
+    for (port, seconds, stands) in [("cue", 15.0, 15), ("cue", -1.0, 0), ("seek", 10.0, 10)] {
+        match port {
+            "cue" => rig.set(port, seconds),
+            _ => rig.fire(port, seconds),
+        }
+        rig.seconds(1.0);
+        let at = rig.ears.len() - 1000;
+        let on = place(&song, &rig.ears, at).unwrap();
+        let from = RATE as usize * stands;
+        assert!(on.abs_diff(at).is_multiple_of(RATE as usize / 2));
+        assert!((from..from + RATE as usize * 3 / 2).contains(&on), "{on}");
+        assert_eq!(rig.position(), stands as f32);
+    }
 
-    // Once more, and it is silent.
-    rig.fire("listen", 1.0);
-    rig.seconds(0.1);
-    assert!(!rig.listening());
-    assert_eq!(rig.ears.last(), Some(&[0.0; 2]));
+    // Once more, and it is silent, and so it is by a stop.
+    for port in ["listen", "stop"] {
+        assert!(rig.listening());
+        rig.fire(port, 1.0);
+        rig.seconds(0.1);
+        assert!(!rig.listening());
+        assert_eq!(rig.ears.last(), Some(&[0.0; 2]));
+        rig.fire("listen", 1.0);
+        rig.seconds(0.1);
+    }
 }
 
 #[test]
@@ -674,4 +680,19 @@ fn a_song_that_takes_over_in_the_room_leaves_the_headphones_and_nobody_at_them_h
     rig.fire("listen", 1.0);
     rig.seconds(1.0);
     assert!(!rig.listening());
+}
+
+#[test]
+fn moved_while_it_is_still_read_it_is_listened_to_from_there() {
+    let song = noise(RATE as usize * 20);
+    let mut rig = Rig::new(120.0, "");
+    rig.name(Some(SONG));
+    rig.fire("listen", 1.0);
+    rig.seconds(0.1);
+    rig.fire("seek", 10.0);
+    rig.seconds(0.1);
+    rig.song(SONG, RATE, 2, &song, grid(120.0, 0.0));
+    rig.seconds(1.0);
+    let at = rig.ears.len() - 1000;
+    assert!(place(&song, &rig.ears, at).unwrap() > RATE as usize * 10);
 }

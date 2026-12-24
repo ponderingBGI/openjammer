@@ -109,7 +109,10 @@ pub(crate) fn around(
         let passes = |out: &&PortSpec| {
             out.ty == "audio"
                 && out.flow == Flow::Stream
-                && (made || !effect || out.fail == Fail::Bypass)
+                && match effect {
+                    true => made || out.fail == Fail::Bypass,
+                    false => out.name == "audio",
+                }
         };
         let Some(out) = spec.outs.iter().find(passes) else {
             continue;

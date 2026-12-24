@@ -219,6 +219,9 @@ pub struct KindSpec {
 /// goes past the effect, or the source is silent.
 pub const ON: &str = "on";
 
+/// The output of a source beside its `audio` that is for headphones.
+const EARS: &str = "ears";
+
 impl PortSpec {
     /// `true` when the port carries a blob: bytes of any length, such as a
     /// text or a picture, that the engine hands on without copying.
@@ -588,9 +591,10 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 && ins.iter().any(|p| sound(&p))
         }
     };
-    // Named so it is a sound to be heard, and not a clock's phase.
+    // Named so it is a sound to be heard, and not a clock's phase. Beside it
+    // the same may go to somebody's headphones, which no switch silences.
     let source = outs.iter().any(|p| sound(&p) && p.name == "audio")
-        && outs.iter().filter(sound).count() == 1
+        && outs.iter().filter(|p| sound(p) && p.name != EARS).count() == 1
         && !ins.iter().any(|p| p.flow == Flow::Stream);
     let switched =
         !host && (effect || source) && !ins.iter().any(|p| p.name.eq_ignore_ascii_case(ON));
