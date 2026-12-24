@@ -43,9 +43,9 @@ git -c user.name=fits -c user.email=fits@localhost merge --quiet --no-ff --no-ve
 # An older Bun has no `lint` of its own: it runs the package's script of that
 # name, which calls itself, and says that all is well.
 wanted=$(sed -n 's/.*"packageManager": "bun@\([^"]*\)".*/\1/p' package.json)
-found=$(bun --version)
-[[ -n $wanted && $(printf '%s\n' "$wanted" "$found" | sort -V | head -n 1) == "$wanted" ]] ||
-  { echo "#$number was not checked: this needs Bun ${wanted:-of a version package.json names}, and the first on the PATH is $found ($(command -v bun))" >&2; exit 2; }
+found=$(bun --version 2>/dev/null) || found=
+[[ -n $wanted && -n $found && $(printf '%s\n' "$wanted" "$found" | sort -V | head -n 1) == "$wanted" ]] ||
+  { echo "#$number was not checked: this needs Bun ${wanted:-of a version package.json names}, and the first on the PATH is ${found:-missing}" >&2; exit 2; }
 
 bun install --frozen-lockfile --silent || no "its packages do not install"
 bun run typecheck || no "a type error, above"
