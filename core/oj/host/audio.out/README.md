@@ -9,6 +9,7 @@ Where a patch is heard: on the sound card a served patch plays on, and in the fi
 - `volume` and `mute` belong to the patch: they are set, wired, saved and merged like any input, and a render honours them. Silencing a whole served engine for the person listening, without changing the patch, is a request of the service and not this input; the two are independent and both apply.
 
 - While it is served, a node keeps the last minute of what it played, effects and all, before `volume` and `mute`: a stretch of it can be kept as a sound afterwards (`past`, `core/docs/service.md`). It is memory only, about 23 MB a node at 48 kHz.
+- A trigger on `keep`, from a pad, a pedal or a key, keeps the last `bars` whole bars, or the last phrase with `bars` at 0. The canvas puts bars down as a loop and a phrase on the next empty pad. In a render it does nothing.
 
 ```
 node osc  audio.saw freq=110

@@ -88,10 +88,11 @@ export function HeardStrip({ node }: { node: string }) {
         onClick={(event) => { event.stopPropagation(); keep(); }}
         onDoubleClick={(event) => event.stopPropagation()}
         onDragStart={(event) => {
-            const session = useCoreRuntime.getState().binding?.session;
-            if (!session || !chosen) return;
+            const binding = useCoreRuntime.getState().binding;
+            const keepSound = coreParts()?.keepSound;
+            if (!binding || !keepSound || !chosen) return;
             event.stopPropagation();
-            event.dataTransfer.setData(BLOB_DRAG_TYPE, carryKept(session.keepPast(node, wordsOf(chosen))));
+            event.dataTransfer.setData(BLOB_DRAG_TYPE, carryKept(keepSound(binding, node, wordsOf(chosen))));
             event.dataTransfer.effectAllowed = 'copy';
         }}
         onDragEnd={() => setNear(null)}

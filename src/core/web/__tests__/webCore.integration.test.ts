@@ -18,7 +18,7 @@ import { PortSocket } from '../portSocket';
 import { loadBundle, loadExample, type Fetcher } from '../webAssets';
 import { bootProject, type ProjectStart } from '../webBoot';
 import { BlobDesk } from '../webBlobs';
-import { WebHub, lackingOf, servePort, snapshotOf, soundsOf, type HubOptions, type WebSound } from '../webDoor';
+import { WebHub, lackingOf, servePort, snapshotOf, type HubOptions, type WebSound } from '../webDoor';
 import { importOldSong, importReportFor } from '../webImportOld';
 import { BLOCK, WebEngine, kindsAnswer } from '../webEngine';
 import { engineKinds } from '../webDecode';
@@ -452,10 +452,10 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         // The next time the page opens: a new engine from the log, given what the project holds.
         const again = await bootEngine({ log: readLog(logOf(log)) }, 'page-e');
         expect(again.booted.problems).toEqual([]);
-        expect(lackingOf(again.engine)).toEqual([hash]);
+        expect(lackingOf(again.engine).lacking).toEqual([hash]);
         current = again.engine;
-        await kept.give(lackingOf(again.engine));
-        expect(lackingOf(again.engine)).toEqual([]);
+        await kept.give(lackingOf(again.engine).lacking);
+        expect(lackingOf(again.engine).lacking).toEqual([]);
     });
 
     it('takes a sample kept for the library, not named by the patch, and lets go of none a version names', async () => {
@@ -529,12 +529,12 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         // Kept from the start: its first lines name the song's ops.
         expect(booted.stamped.song?.length).toBeGreaterThan(5);
         // The take is a sound the song plays: decoded off the audio thread, in an engine of its own, and given decoded.
-        expect(lackingOf(engine)).toEqual([]);
-        expect(soundsOf(engine)).toEqual([hash]);
+        expect(lackingOf(engine).lacking).toEqual([]);
+        expect(lackingOf(engine).sounds).toEqual([hash]);
         const decoded = new WebEngine((await staged!).engine.slice(0)).decode(hash, take);
         if ('why' in decoded) throw new Error(decoded.why);
         expect(engine.giveSound(hash, decoded.sound)).toBe('ok');
-        expect(soundsOf(engine)).toEqual([]);
+        expect(lackingOf(engine).sounds).toEqual([]);
     });
 
     it('brings an old arrangement in whose canvas was empty, as a project with its song', async () => {
@@ -560,7 +560,7 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
 
     it('reads a WAV file whose chunk sizes are near 4 GB without stopping, in the engine that decodes', async () => {
         // A page's `usize` is 32 bits: a chunk size near 2^32 must neither wrap the data's end nor the reader's place.
-        const wav = (chunks: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([0, 0, 0, 0], [...'WAVE'].map((c) => c.charCodeAt(0)), chunks));
+        const wav = (chunks: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([255, 255, 255, 255], [...'WAVE'].map((c) => c.charCodeAt(0)), chunks));
         const id = (name: string) => [...name].map((c) => c.charCodeAt(0));
         const u32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
         const fmt = [...id('fmt '), ...u32(16), 1, 0, 1, 0, ...u32(48000), ...u32(96000), 2, 0, 16, 0];
@@ -611,8 +611,8 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect(booted.stamped.own?.length).toBeGreaterThan(1);
         const desk = new BlobDesk(world.storage, meta.id, true, () => {});
         await desk.open();
-        for (const lacking of lackingOf(engine)) expect(engine.give(lacking, (await desk.bytes(lacking))!)).toBe('ok');
-        expect(lackingOf(engine)).toEqual([]);
+        for (const lacking of lackingOf(engine).lacking) expect(engine.give(lacking, (await desk.bytes(lacking))!)).toBe('ok');
+        expect(lackingOf(engine).lacking).toEqual([]);
     });
 });
 
@@ -623,9 +623,9 @@ describe.skipIf(skip)('the examples a project can start from', () => {
         const { engine, booted } = await bootEngine({ patch: example.patch }, 'page-g');
         expect(booted.problems).toEqual([]);
         expect(booted.running).toBe(true);
-        expect(lackingOf(engine).sort()).toEqual(example.blobs.map((b) => b.hash).sort());
+        expect(lackingOf(engine).lacking.sort()).toEqual(example.blobs.map((b) => b.hash).sort());
         for (const blob of example.blobs) expect(engine.give(blob.hash, blob.bytes)).toBe('ok');
-        expect(lackingOf(engine)).toEqual([]);
+        expect(lackingOf(engine).lacking).toEqual([]);
         // A second of the step line: notes are played, and heard.
         expect(loudest(engine, Math.ceil(RATE / BLOCK))).toBeGreaterThan(0.01);
     });

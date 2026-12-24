@@ -11,6 +11,7 @@ import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
+import { carriesFiles } from '../../utils/droppedFiles';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
@@ -523,7 +524,7 @@ export function NodeCanvas() {
     // Handle what is dragged over the canvas
     const handleDragOver = useCallback((e: React.DragEvent) => {
         // A sample, a take dragged out of a Picture card, or files.
-        if (e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
+        if (e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || carriesFiles(e.dataTransfer)) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
@@ -558,8 +559,8 @@ export function NodeCanvas() {
             if (id && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
-        // Files from the computer, each the node that opens it.
-        if (e.dataTransfer.files.length) {
+        // Files from the computer or the shelf, each the node that opens it.
+        if (carriesFiles(e.dataTransfer)) {
             e.preventDefault();
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
             // The drag and the level are read now: both may be others once this waits.

@@ -6,7 +6,8 @@ import { loudness, showCanvas } from './journeys/coreSupport';
 
 /**
  * What was just heard, kept with one press: the last phrase on an empty pad,
- * which plays it, and the last bars as a loop that stands on the canvas
+ * which plays it, and the last bars as a loop that stands on the canvas,
+ * from the mouse or from a trigger on the speaker
  * (`drawn/SamplePads.tsx`, `drawn/HeardStrip.tsx`). With a real mouse, on the
  * page's own engine.
  */
@@ -14,7 +15,7 @@ import { loudness, showCanvas } from './journeys/coreSupport';
 const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
 test.skip(!existsSync(STAGED), 'the engine for a page is not staged: run `bun run build:core-web`');
 
-type Core = { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean; reasons: string[] }>; request(line: string): Promise<{ ok: boolean; lines: { rest: string }[] }>; patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }>; wires: Map<string, string> } } } };
+type Core = { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean; reasons: string[] }>; request(line: string): Promise<{ ok: boolean; lines: { rest: string }[] }>; watch(port: string, hear: (value: string) => void): unknown; patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }>; wires: Map<string, string> } } } };
 const edit = (page: Page, ...lines: string[]) => page.evaluate((lines) => (window as unknown as Core).__ojCore.session.edit(lines).then(({ ok, reasons }) => (ok ? 'ok' : reasons.join())), lines);
 const card = (page: Page, id: string) => page.locator(id === 'out' ? '.speaker-node' : `[data-canvas-node-root="${id}"]`);
 const sets = (page: Page, id: string) => page.evaluate((id) => Object.fromEntries((window as unknown as Core).__ojCore.session.patch.nodes.get(id)?.sets ?? []), id);
@@ -29,6 +30,15 @@ async function still(page: Page, id: string) {
     let last = NaN;
     await expect.poll(async () => { const x = (await card(page, id).boundingBox())?.x ?? NaN; const same = x === last; last = x; return same; }, { intervals: [150] }).toBe(true);
 }
+
+/** The player that was put on the canvas, once it is there. */
+async function player(page: Page): Promise<string> {
+    const find = () => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes].find(([, { kind }]) => kind === 'audio.player')?.[0] ?? '');
+    await expect.poll(find).not.toBe('');
+    return find();
+}
+const watch = (page: Page, port: string) => page.evaluate((port) => (window as unknown as Core).__ojCore.session.watch(port, (value) => { (window as unknown as { __said?: Record<string, string> }).__said = { ...(window as unknown as { __said?: Record<string, string> }).__said, [port]: value }; }), port).then(() => undefined);
+const said = (page: Page, port: string) => page.evaluate((port) => (window as unknown as { __said?: Record<string, string> }).__said?.[port], port);
 
 test('the last phrase goes onto an empty pad with one press, and the pad plays it', async ({ page }) => {
     await page.goto('/');
@@ -51,7 +61,7 @@ test('the last phrase goes onto an empty pad with one press, and the pad plays i
     // It shows what it would take.
     await expect(empty.locator('.pads__wave')).toHaveAttribute('d', /\d/);
     await empty.click();
-    await expect.poll(async () => (await sets(page, 'pads')).zone1).toMatch(/^blob:[0-9a-f]{64}:out-phrase\.wav$/);
+    await expect.poll(async () => (await sets(page, 'pads')).zone1).toMatch(/^blob:[0-9a-f]{64}:Phrase\.wav$/);
     const { zone1, root1, pedal } = await sets(page, 'pads');
     expect([root1, pedal]).toEqual(['60', '1']);
     // From where the phrase begins to where it ends.
@@ -86,14 +96,78 @@ test('two bars of a beat stand on the canvas as a loop of exactly two bars', asy
     }, { timeout: 20_000, intervals: [100] }).toBe('2');
     await page.mouse.down();
     await page.mouse.up();
-    await expect.poll(() => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes].find(([, { kind }]) => kind === 'audio.sample')?.[0] ?? '')).not.toBe('');
-    const id = await page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes].find(([, { kind }]) => kind === 'audio.sample')![0]);
-    const { sample, loop } = await sets(page, id);
-    expect(loop).toBe('2');
+    const id = await player(page);
+    const { song, repeat, bpm, first } = await sets(page, id);
+    expect(song).toMatch(/^blob:[0-9a-f]{64}:2_bars_241\.wav$/);
+    expect([repeat, bpm, first]).toEqual(['1', '241', '0']);
     // Two bars of four beats at 241 a minute, to the frame of either line.
     const exact = (2 * 4 * 60 * await rate(page)) / 241;
-    expect(Math.abs(await frames(page, sample!) - exact)).toBeLessThan(1);
+    expect(Math.abs(await frames(page, song!) - exact)).toBeLessThan(1);
     await expect(card(page, id)).toBeVisible();
+    // The beat plays on and would be doubled: the loop stands ready, and comes in when its button is pressed.
+    await watch(page, `${id}.playing`);
+    await page.waitForTimeout(1500);
+    expect(await said(page, `${id}.playing`)).toBe('0');
+    await card(page, id).locator('.song-deck__button, .song-deck button').first().click();
+    await expect.poll(() => said(page, `${id}.playing`)).toBe('1');
     await page.keyboard.press('Control+z');
     await expect(card(page, id)).toHaveCount(0);
+});
+
+test('a trigger on the speaker keeps what was played by hand: bars go round at once, a phrase lands on a pad', async ({ page }) => {
+    await page.goto('/');
+    await expect(card(page, 'out')).toBeVisible({ timeout: 30_000 });
+    expect(await edit(page, 'node clock ctl.transport bpm=180 autoplay=0', 'set out.bars 1')).toBe('ok');
+    await showCanvas(page);
+    await still(page, 'out');
+    await card(page, 'out').getByText('Speaker').first().click();
+    const ask = (line: string) => page.evaluate((line) => (window as unknown as Core).__ojCore.session.request(line), line);
+    const play = async () => {
+        for (const key of [60, 64]) {
+            await ask(`note keys on ${key} 0.9`);
+            await page.waitForTimeout(200);
+            await ask(`note keys off ${key}`);
+        }
+    };
+    await ask('transport clock play');
+    await page.waitForTimeout(1500);
+    await play();
+    await page.waitForTimeout(1300);
+    await ask('fire out.keep');
+    const id = await player(page);
+    expect((await sets(page, id)).song).toMatch(/:1_bar_180\.wav$/);
+    await watch(page, `${id}.playing`);
+    await expect.poll(() => said(page, `${id}.playing`)).toBe('1');
+    await page.keyboard.press('Control+z');
+    await expect(card(page, id)).toHaveCount(0);
+
+    expect(await edit(page, 'set out.bars 0')).toBe('ok');
+    await play();
+    await page.waitForTimeout(1200);
+    await ask('fire out.keep');
+    await expect.poll(() => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].find(({ kind }) => kind === 'audio.sampler')?.sets.get('zone1') ?? '')).toMatch(/:Phrase\.wav$/);
+});
+
+test('what was heard is kept on the shelf, let go there', async ({ page }) => {
+    await page.goto('/');
+    await expect(card(page, 'out')).toBeVisible({ timeout: 30_000 });
+    await showCanvas(page);
+    const shelf = page.locator('[data-core-library]');
+    await page.getByRole('button', { name: 'OpenJammer', exact: true }).hover();
+    await page.getByRole('button', { name: 'View', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Library' }).click();
+    await expect(shelf).toBeVisible();
+    await still(page, 'out');
+    await card(page, 'out').getByText('Speaker').first().click();
+    await page.evaluate(async () => {
+        const { session } = (window as unknown as Core).__ojCore;
+        await session.request('note keys on 60 0.9');
+        await new Promise((done) => { setTimeout(done, 400); });
+        await session.request('note keys off 60');
+    });
+    await page.waitForTimeout(1200);
+    const strip = card(page, 'out').locator('[data-heard]');
+    await strip.dragTo(shelf);
+    await expect(shelf.getByText('Phrase', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].filter(({ kind }) => kind === 'audio.player' || kind === 'audio.sample').length)).toBe(0);
 });

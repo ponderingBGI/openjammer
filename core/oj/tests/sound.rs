@@ -2041,44 +2041,6 @@ fn render_kept(scratch: &Scratch, text: &str) -> Vec<f32> {
 }
 
 #[test]
-fn a_loop_starts_anew_at_the_first_of_its_bars_and_stops_with_the_transport() {
-    let scratch = Scratch::new("loop-bars");
-    // Two bars at 601 beats a minute: 38336.1 frames.
-    let input = noise(38_336, 2);
-    let hash = kept(&scratch, &input);
-    let render = |bpm: &str, more: &str| {
-        render_kept(
-            &scratch,
-            &format!(
-                "node clock ctl.transport bpm={bpm}{more}\nnode play audio.sample sample=blob:{hash} loop=2\nnode out audio.out\n\
-                 wire clock.bar -> play.play\nwire clock.playing -> play.end\nwire play.audio -> out.audio\n"
-            ),
-        )
-    };
-    let heard = render("601", "");
-    // The second bar does not start it again; the third does, on its line.
-    assert!(heard[..2 * 38_336] == input[..], "two bars on end");
-    // The third bar begins 38336.1 frames in.
-    let starts = |line: usize| heard[2 * line..2 * 72_000] == input[..2 * (72_000 - line)];
-    let line = (38_300..38_400).find(|line| starts(*line));
-    assert!(
-        matches!(line, Some(38_336 | 38_337)),
-        "started again at {line:?}"
-    );
-    // Without a bar line it goes round by itself, with nothing left out.
-    let alone = render_kept(
-        &scratch,
-        &format!("node play audio.sample sample=blob:{hash} loop=1\nnode go ctl.transport bpm=20\nnode out audio.out\nwire go.bar -> play.play\nwire play.audio -> out.audio\n"),
-    );
-    assert!(
-        alone[2 * 38_336..2 * 72_000] == input[..2 * (72_000 - 38_336)],
-        "round again"
-    );
-    // While nothing plays, nothing is heard.
-    assert!(render("601", " autoplay=0").iter().all(|s| *s == 0.0));
-}
-
-#[test]
 fn a_sample_triggered_before_its_bytes_come_plays_its_crop_when_they_do() {
     let scratch = Scratch::new("crop-late");
     with_cue(&scratch);

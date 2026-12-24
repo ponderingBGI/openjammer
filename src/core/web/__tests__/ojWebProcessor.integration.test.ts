@@ -14,8 +14,9 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { skipWithoutOj } from '../../__tests__/ojBinary';
 import { MadeSounds, type MadeSound } from '../webMade';
-import { readWav } from '../../coreSamples';
+import { readWav, writeWav } from '../../coreSamples';
 import { loadBundle, type Fetcher, type WebBundle } from '../webAssets';
+import { WebEngine } from '../webEngine';
 
 const STAGED = join(process.cwd(), 'public', 'core-web');
 const skip = skipWithoutOj(existsSync(join(STAGED, 'index.json')), 'the engine for a page: stage it with `bun run build:core-web`');
@@ -151,6 +152,43 @@ describe.skipIf(skip)('the engine in a page, on its audio thread', () => {
         processor.far.postMessage({ type: 'restore', ask: 2, patch: bundle.patch, layout: '' });
         expect(await page.next<{ type: string; ask?: number }>((m) => m.ask === 2)).toEqual({ type: 'restored', ask: 2, why: 'the engine in this page stopped: unreachable' });
         expect(page.heard.filter((m) => (m as { type: string }).type === 'failed')).toEqual([]);
+    });
+
+    it('gives a player its song a part a block, asked for as the patch names it, and never its file', async () => {
+        const wav = writeWav([Float32Array.from({ length: 150_000 }, (_, i) => 0.5 * Math.sin(i * 0.05))], 48000);
+        const hash = createHash('sha256').update(wav).digest('hex');
+        const processor = new Made!() as Processor & { far: MessagePort };
+        const page = listen(processor.far);
+        const patch = `node deck audio.player song=blob:${hash}:tone.wav\nnode out audio.out\nwire deck.audio -> out.audio\n`;
+        processor.far.postMessage({ type: 'boot', engine: bundle.engine.slice(0), addons: bundle.addons, chosen: '', kinds: bundle.kinds, start: { patch }, peer: 'page-test', readOnly: false, word: 'w', latencyMs: 0 });
+        expect(await page.next<{ type: string }>((m) => m.type === 'booted')).toMatchObject({ lacking: [], sounds: [], songs: [hash] });
+        const channel = new MessageChannel();
+        ends.push(channel.port1, channel.port2);
+        processor.far.postMessage({ type: 'connect', port: channel.port2 }, [channel.port2]);
+        const client = listen(channel.port1);
+        channel.port1.postMessage('hello oj 1 w');
+        await client.next<string>((m) => m === 'ok oj 1');
+
+        let parts = 0;
+        for (const { news } of new WebEngine(bundle.engine.slice(0)).readSong(hash, wav)) {
+            if ('part' in news) parts++;
+            processor.far.postMessage({ type: 'song', hash, news });
+        }
+        expect(parts).toBe(3);
+        processor.far.postMessage({ type: 'waved', line: `waved ${hash}` });
+        expect(await client.next<string>((m) => m.startsWith('waved'))).toBe(`waved ${hash}`);
+        const waiting = () => (processor as unknown as { songs: unknown[] }).songs.length;
+        expect(waiting()).toBe(4);
+        channel.port1.postMessage('fire deck.play');
+        await client.next<string>((m) => m === 'ok');
+        let loudest = 0;
+        for (let i = 1; i <= 100; i++) {
+            const out = block();
+            processor.process([], out);
+            expect(waiting()).toBe(Math.max(0, 4 - i));
+            for (const s of left(out)) loudest = Math.max(loudest, Math.abs(s));
+        }
+        expect(loudest).toBeCloseTo(0.5, 2);
     });
 
     it('records what comes in to the sample, hands it over in pieces, and plays the take once it is kept', async () => {

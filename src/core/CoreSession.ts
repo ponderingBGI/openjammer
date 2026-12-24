@@ -12,7 +12,7 @@
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi here|opened|closed`, `heard`, `missing`, `recorded` (a
  *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`,
- *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library),
+ *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library), `waved` (a song was looked at),
  *   `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
  *   (an edit of the patch inside a kind) and `kinds changed <kind>`; `here` and
@@ -187,8 +187,10 @@ export interface CoreSessionEvents {
     heard: (device: string, bytes: number[]) => void;
     /** The patch names a blob whose bytes are not here (`missing blob:<hash>...`). */
     missing: (rest: string) => void;
-    /** A recorder kept a take beside the patch, or a speaker what it played (`past`, the number {@link CoreSession.keepPast} waits for): `recorded <node> blob:<hash>:<name>.wav <seconds> [past=<n>]`. */
-    recorded: (node: string, constant: string, seconds: number, past?: number) => void;
+    /** A song asked for with `wave <hash>` was looked at: ask again for its beat and its drawing. */
+    waved: (hash: string) => void;
+    /** A recorder kept a take beside the patch, or a speaker what it played (`past`, the number {@link CoreSession.keepPast} waits for; `keep` when it was a press on the speaker's `keep` input, for that many bars, 0 the phrase): `recorded <node> blob:<hash>:<name>.wav <seconds> [past=<n> [keep=<bars>]]`. */
+    recorded: (node: string, constant: string, seconds: number, past?: number, keep?: number) => void;
     /** The timeline started or stopped recording: `record on [punch=<from>-<to>]` or `record off`. */
     record: (on: boolean, punch: [from: number, to: number] | null) => void;
     /** A pass the timeline recorded went into the song, after its `song` ops: `took <track> <clip> <source>`. */
@@ -340,6 +342,8 @@ const ANSWER_HEADS = new Set([
     'you',
     // `workflow add` answers `workflow <kind>`.
     'workflow',
+    // `wave <hash>` answers what was found in a song, and a `bands` line for each piece of its drawing.
+    'wave', 'bands',
     // `song sound <hash>` answers what the song says of a sound kept beside the patch.
     'sound',
     // `render` answers with the render's number, `render cancel` with the one it stops.
@@ -408,7 +412,7 @@ export class CoreSession {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
-        played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
+        played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), waved: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
@@ -822,9 +826,13 @@ export class CoreSession {
                 this.emit('missing', rest);
                 return;
             }
+            case 'waved':
+                return this.emit('waved', rest);
             case 'recorded': {
-                const [node, constant, seconds, past] = rest.split(' ');
-                if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0, past?.startsWith('past=') ? Number(past.slice(5)) : undefined);
+                const [node, constant, seconds, ...more] = rest.split(' ');
+                const said = new Map(more.map((word) => word.split('=') as [string, string]));
+                const number = (key: string) => (said.has(key) ? Number(said.get(key)) : undefined);
+                if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0, number('past'), number('keep'));
                 return;
             }
             case 'record': {

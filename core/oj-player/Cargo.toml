@@ -1,0 +1,17 @@
+[package]
+name = "oj-player"
+description = "The host kind audio.player: a whole song or a loop, played in time with the patch's transport. Run by the oj host and by the core in a page."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oj-core = { path = "../oj-core" }
+oj-sound = { path = "../oj-sound" }
+# Sines and logarithms that give the same bits on every computer and in a
+# page. MIT; already in the tree.
+libm = "0.2.16"
+
+[dev-dependencies]
+oj-transport = { path = "../oj-transport" }

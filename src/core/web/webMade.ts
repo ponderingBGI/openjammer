@@ -15,8 +15,8 @@ export interface MadeSound {
     node: string;
     bytes: Uint8Array;
     seconds: number;
-    /** What the file is called, and the number a speaker's `keep` was answered with. */
-    past?: { name: string; number: number };
+    /** What the file is called, the number a speaker's `keep` was answered with, and how many bars a press on its `keep` input asked for. */
+    past?: { name: string; number: number; keep?: number };
 }
 
 /** Puts the pieces together and hands on each sound that is whole, one after another in the order they ended. */
@@ -33,7 +33,7 @@ export class MadeSounds {
     /** Take the next piece, as the engine gave it. */
     take(piece: Uint8Array): void {
         const end = piece.indexOf(10);
-        const [node = '', number = '', channels = '', rate = '', then, name] = decodeUtf8(piece.subarray(0, end)).split(' ');
+        const [node = '', number = '', channels = '', rate = '', then, name, keep] = decodeUtf8(piece.subarray(0, end)).split(' ');
         const parts = this.coming.get(number) ?? [];
         parts.push(piece.subarray(end + 1));
         if (then === 'more') {
@@ -51,6 +51,6 @@ export class MadeSounds {
             at += part.length;
         }
         const seconds = length / (4 * Number(channels)) / Number(rate);
-        this.last = this.last.then(() => this.whole({ node, bytes, seconds, past: name ? { name, number: Number(number) } : undefined })).catch((error: unknown) => console.warn(`[core] what ${node} recorded could not be kept:`, error));
+        this.last = this.last.then(() => this.whole({ node, bytes, seconds, past: name ? { name, number: Number(number), ...(keep ? { keep: Number(keep) } : {}) } : undefined })).catch((error: unknown) => console.warn(`[core] what ${node} recorded could not be kept:`, error));
     }
 }

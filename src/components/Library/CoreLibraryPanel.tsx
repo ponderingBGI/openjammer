@@ -1,42 +1,56 @@
 /**
  * The library: a shelf of the sounds the project keeps, as the engine lists
- * them (`blobs`), to be picked by ear. A press on one plays it by itself
- * (`core/audition.ts`), the arrows walk along and play each, Enter puts it on
- * the canvas where it sounds. A row is dragged onto the canvas, a sampler, a
- * pad or a track; files and folders let go anywhere on it are kept.
+ * them (`blobs`), and of those in the person's own folders (`folderStore`), as
+ * one list to be picked by ear. A press on one plays it by itself
+ * (`core/audition.ts`), the arrows walk along and play each, Enter or a double
+ * press puts it on the canvas where it sounds. Rows are dragged onto the
+ * canvas, a sampler, a pad or a track; only then is a folder's file copied into
+ * the project. Files let go anywhere on it are kept in the project, a folder is
+ * listed.
  *
- * Names and tags are typed in one field on the sound itself (`Kick #drums`).
- * Delete takes a sound off the shelf, never out of the project; one in use
- * says where and stays. Each is one step of undo (`recordLibraryEdit`).
+ * What makes the list shorter stands over it (`shelf.ts`), and what is said of
+ * the chosen sounds under it: one field for the name and `#tags` of one, or the
+ * tags of several. Delete takes a sound of the project off the shelf, never out
+ * of the project; one in use says where and stays. Each is one step of undo
+ * (`recordLibraryEdit`).
  *
  * It lies at the right edge, between the top bar and the dock.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Chip, IconButton, Input, List, PanelHeader, Spinner, Surface } from '@openjammer/oj-ui';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { Hint, IconButton, IconFolder, IconKeep, Input, List, PanelHeader, Spinner, Surface } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
 import { HINTS } from '../../hints';
 import { useBindingSet } from '../../keymap/useKeymap';
-import { hear, keptInfo, stopHearing, useHearing } from '../../core/audition';
+import { hear, hearFile, hearFrom, isShort, keptBytes, keptInfo, stopHearing, useHearing } from '../../core/audition';
 import type { CoreGraphBinding } from '../../core/coreGraph';
-import { addToLibrary, callSound, constantOf, fileOf, inUse, libraryRows, placesOf, syncCoreLibrary, tagsOf, type CoreLibraryRow } from '../../core/coreLibrary';
+import { addToLibrary, constantOf, endingOf, fileOf, inUse, itemIdOf, libraryRows, placesOf, syncCoreLibrary } from '../../core/coreLibrary';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
-import type { StoredBlob } from '../../core/coreLive';
+import { parseBlobRef, type StoredBlob } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { SOUND_ACCEPT, SOUND_FILE } from '../../core/coreSamples';
 import { placeSound } from '../../core/dropFiles';
+import { whenKept } from '../../core/keptDrag';
+import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
+import { songName } from '../../core/songGrid';
+import { pickFolder, takeFolder, type Picked } from '../../folders/folderSource';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
+import { addToFolder, fileOfSound, foldersOn, idOfFolder, loadFolders, lookAgain, lookThrough, putFolder, takeFolderOff, useFolderStore, type Folder } from '../../store/folderStore';
 import { useLibraryStore } from '../../store/libraryStore';
 import { recordLibraryEdit } from '../../store/libraryVerbs';
 import { DOCK_SIZE, useUiViewStore } from '../../store/uiViewStore';
 import { placeInSight } from '../../utils/canvasInSight';
-import { droppedFiles, type Dropped } from '../../utils/droppedFiles';
+import { droppedFolders, holdSounds, looseFiles, type Dropped } from '../../utils/droppedFiles';
 import { unzipped } from '../../utils/unzipped';
+import { filesToCanvas } from '../Canvas/filesToCanvas';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { useFollowsDock } from '../Dock/dockMotion';
 import { EmptyCue } from '../Nodes/EmptyCue';
 import { SoundRow } from './SoundRow';
+import { EVERYTHING, heardAs, keyOf, sayOfRows, searched, searchOf, searchWords, shelfRows, tagChoices, wordsOfRows, type Search, type ShelfRow } from './shelf';
+import { ShelfTags } from './ShelfTags';
 import './CoreLibraryPanel.css';
 
 /** The library when it is open, and the key that opens it. */
@@ -86,21 +100,32 @@ function useSounds({ session }: CoreGraphBinding): readonly StoredBlob[] | null 
 
 /** Less room than this above the dock and there is no shelf to speak of. */
 const LEAST = 220;
+/** How high a row is, and how many are drawn past those in sight. */
+const ROW = 40;
+const PAST = 4;
 
 const close = () => useCoreLibraryPanel.getState().close();
+const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const NOBODY: ReadonlySet<string> = new Set();
 
 function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     const { session } = binding;
     const list = useSounds(binding);
     const items = useLibraryStore((state) => state.items);
-    const [query, setQuery] = useState('');
-    const [wantedTag, setTag] = useState<string | null>(null);
+    const searches = useLibraryStore((state) => state.searches);
+    const said = useFolderStore((state) => state.said);
+    const every = useFolderStore((state) => state.folders);
+    const folders = useMemo(() => foldersOn({ folders: every }), [every]);
+    const [search, setSearch] = useState<Search>(EVERYTHING);
     const [current, setCurrent] = useState<string | null>(null);
-    const [naming, setNaming] = useState<string | null>(null);
-    const [said, setSaid] = useState<{ hash: string; words: string } | null>(null);
-    const [adding, setAdding] = useState(false);
+    const [chosen, setChosen] = useState<ReadonlySet<string>>(NOBODY);
+    const [refusal, setRefusal] = useState<{ id: string; words: string } | null>(null);
+    const [adding, setAdding] = useState<'sounds' | 'folder' | null>(null);
     const [over, setOver] = useState(false);
+    const [first, setFirst] = useState(0);
     const filesRef = useRef<HTMLInputElement>(null);
+    const wordsRef = useRef<HTMLInputElement>(null);
+    const scroller = useRef<HTMLDivElement>(null);
     const panel = useRef<HTMLDivElement | null>(null);
     const follow = useFollowsDock<HTMLDivElement>();
     const root = useCallback((element: HTMLDivElement | null) => {
@@ -108,12 +133,16 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         follow(element);
     }, [follow]);
 
-    const all = useMemo(() => libraryRows(list ?? [], items, '', null), [list, items]);
-    const tags = useMemo(() => [...new Set(all.flatMap(({ item }) => tagsOf(item)))].sort((a, b) => a.localeCompare(b)), [all]);
-    const tag = wantedTag !== null && tags.includes(wantedTag) ? wantedTag : null;
-    const rows = useMemo(() => libraryRows(list ?? [], items, query, tag), [list, items, query, tag]);
+    const all = useMemo(() => shelfRows(libraryRows(list ?? [], items, ''), folders, said), [list, items, folders, said]);
+    // The field answers at once, and a long list follows it.
+    const wanted = useDeferredValue(search);
+    const rows = useMemo(() => searched(all, wanted), [all, wanted]);
+    const keptWords = searchWords(search);
+    const pressed = searches.includes(keptWords) ? keptWords : null;
+    const tags = useMemo(() => tagChoices(rows, wanted.tags, new Set(searchWords(wanted) ? [] : folders.map(({ name }) => keyOf(name)))).filter((tag) => pressed === null || !tag.pressed), [rows, wanted, folders, pressed]);
     /** The row the keys are on: the one chosen, or the first. */
-    const at = Math.max(0, rows.findIndex(({ blob }) => blob.hash === current));
+    const at = Math.max(0, rows.findIndex(({ id }) => id === current));
+    const some = useMemo(() => rows.filter(({ id }) => chosen.has(id)), [rows, chosen]);
 
     // It needs room: a dock pulled up over the whole canvas comes down to its usual height.
     useEffect(() => {
@@ -121,127 +150,237 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         if (dockOpen && (1 - dockSize) * window.innerHeight < LEAST) setDockSize(DOCK_SIZE);
         return stopHearing;
     }, []);
+    // Files come and go while the person is elsewhere.
+    useEffect(() => {
+        void loadFolders().then(lookAgain);
+        window.addEventListener('focus', lookAgain);
+        return () => window.removeEventListener('focus', lookAgain);
+    }, []);
 
     /** Put the keys on a row, once it is drawn. */
-    const focusRow = useCallback((hash?: string) => {
-        requestAnimationFrame(() => {
-            const row = panel.current?.querySelector<HTMLElement>(hash ? `[data-sound="${hash}"]` : '[data-sound][tabindex="0"]');
-            (row ?? panel.current)?.focus({ preventScroll: true });
-            row?.scrollIntoView({ block: 'nearest' });
-        });
+    const focusRow = useCallback((n: number) => {
+        const box = scroller.current;
+        if (box) box.scrollTop = Math.min(n * ROW, Math.max(box.scrollTop, (n + 1) * ROW - box.clientHeight));
+        requestAnimationFrame(() => (panel.current?.querySelector<HTMLElement>('[data-sound][tabindex="0"]') ?? panel.current)?.focus({ preventScroll: true }));
     }, []);
     const isRead = list !== null;
-    useEffect(() => focusRow(), [isRead, focusRow]);
+    useEffect(() => focusRow(0), [isRead, focusRow]);
     /** A sound just added, on its way to the shelf. */
     const coming = useRef<string | null>(null);
     useEffect(() => {
-        if (!rows.some(({ blob }) => blob.hash === coming.current)) return;
-        focusRow(coming.current!);
+        const n = rows.findIndex(({ id }) => id === coming.current);
+        if (n < 0) return;
         coming.current = null;
+        focusRow(n);
     }, [rows, focusRow]);
 
-    const play = useCallback((row: CoreLibraryRow) => {
-        const { hash, where } = row.blob;
-        setCurrent(hash);
-        setSaid(null);
-        if (where === 'missing') return;
-        void hear(session, hash).then((played) => { if (!played) setSaid({ hash, words: 'Cannot be read' }); });
-    }, [session]);
-    const press = useCallback((row: CoreLibraryRow) => {
-        if (row.blob.where === 'missing') useCoreRelink.getState().show();
-        const heard = useHearing.getState().hash === row.blob.hash;
-        if (heard) stopHearing();
-        else play(row);
-    }, [play]);
-    const name = useCallback((row: CoreLibraryRow) => {
-        stopHearing();
-        setNaming(row.blob.hash);
+    const choose = useCallback((id: string | null) => {
+        setCurrent(id);
+        setChosen(id === null ? NOBODY : new Set([id]));
+        setRefusal(null);
     }, []);
-    const named = useCallback((row: CoreLibraryRow, words: string | null) => {
-        setNaming(null);
-        if (words !== null) recordLibraryEdit('Rename sound', () => callSound(row.item.id, words));
-        focusRow(row.blob.hash);
-    }, [focusRow]);
+    /** The file of a row, wherever it lies. A row that has none now says why. */
+    const fileOfRow = useCallback(async ({ id, name, kept, file }: ShelfRow): Promise<File> => {
+        try {
+            if (!kept) return await fileOfSound(file!.folder, file!.sound.path);
+            const bytes = await keptBytes(session, kept.blob.hash);
+            if (!bytes) throw new Error('Cannot be read');
+            return new File([bytes.slice()], `${name}${endingOf(kept.blob)}`);
+        } catch (error) {
+            setRefusal({ id, words: wordsOf(error) });
+            throw error;
+        }
+    }, [session]);
 
-    const place = (row: CoreLibraryRow) => {
-        if (row.blob.where === 'missing') return;
-        stopHearing();
-        const level = useCanvasNavigationStore.getState().currentViewNodeId;
-        void placeSound(binding, constantOf(row), placeInSight({ width: 260, height: 200 }, level), level);
+    const play = useCallback((row: ShelfRow, part?: number) => {
+        choose(row.id);
+        const { id, kept, file } = row;
+        if (kept?.blob.where === 'missing') return;
+        const heard = kept ? hear(session, kept.blob.hash, part, isShort({ seconds: row.seconds, size: kept.blob.size })) : hearFile(id, isShort(file!.sound), () => fileOfRow(row), part);
+        void heard.then((played) => { if (!played) setRefusal({ id, words: 'Cannot be read' }); }, () => undefined);
+    }, [session, choose, fileOfRow]);
+    const press = (row: ShelfRow, event: MouseEvent, part?: number) => {
+        if (event.ctrlKey || event.metaKey) {
+            const next = new Set(chosen);
+            if (!next.delete(row.id)) next.add(row.id);
+            setChosen(next);
+            setCurrent(row.id);
+        } else if (event.shiftKey) reach(rows.indexOf(row));
+        else if (useHearing.getState().id !== heardAs(row)) {
+            if (row.kept?.blob.where === 'missing') useCoreRelink.getState().show();
+            play(row, part);
+        } else {
+            choose(row.id);
+            if (part === undefined) stopHearing();
+            else hearFrom(part);
+        }
     };
-    const takeOff = async (row: CoreLibraryRow) => {
-        const { hash } = row.blob;
-        // As the engine has it now: it may have been put to use a moment ago.
-        const now = (await session.blobs())?.find((blob) => blob.hash === hash);
-        if (!now) return;
-        if (inUse(now)) {
-            setSaid({ hash, words: placesOf(now) });
+    /** From which row a reach began. */
+    const from = useRef<string | null>(null);
+    /** Choose every row from where the hand was up to another. */
+    const reach = (to: number) => {
+        const n = Math.max(0, Math.min(rows.length - 1, to));
+        if (chosen.size < 2) from.current = rows[at]?.id ?? null;
+        const start = Math.max(0, rows.findIndex(({ id }) => id === from.current));
+        setChosen(new Set(rows.slice(Math.min(start, n), Math.max(start, n) + 1).map(({ id }) => id)));
+        setCurrent(rows[n]?.id ?? null);
+        focusRow(n);
+    };
+
+    /** The rows a gesture on one of them is about: all the chosen ones, or that one. */
+    const withChosen = (row: ShelfRow) => (chosen.has(row.id) && some.length ? some : [row]).filter(({ kept }) => kept?.blob.where !== 'missing');
+    const use = (row: ShelfRow) => {
+        const used = withChosen(row);
+        stopHearing();
+        if (used.length === 1 && used[0]!.kept) {
+            const level = useCanvasNavigationStore.getState().currentViewNodeId;
+            void placeSound(binding, constantOf(used[0]!.kept), placeInSight({ width: 260, height: 200 }, level), level);
+        } else if (used.length) void Promise.all(used.map(fileOfRow)).then(filesToCanvas, () => undefined);
+    };
+    /** Whether what is dragged began here, and has nothing to do here. */
+    const own = useRef(false);
+    const hold = (row: ShelfRow, transfer: DataTransfer) => {
+        const held = withChosen(row);
+        own.current = true;
+        transfer.effectAllowed = 'copy';
+        transfer.setData('text/plain', held.map(({ name }) => name).join('\n'));
+        if (held.length === 1 && held[0]!.kept) transfer.setData(BLOB_DRAG_TYPE, constantOf(held[0]!.kept));
+        else holdSounds(transfer, held.map((one) => ({ name: one.name, file: () => fileOfRow(one) })));
+    };
+    // The rows are drawn again only when what they show changes.
+    const latest = useRef({ press, use, hold });
+    useEffect(() => { latest.current = { press, use, hold }; });
+    const onPress = useCallback((...what: Parameters<typeof press>) => latest.current.press(...what), []);
+    const onUse = useCallback((row: ShelfRow) => latest.current.use(row), []);
+    const onHold = useCallback((row: ShelfRow, transfer: DataTransfer) => latest.current.hold(row, transfer), []);
+
+    const say = (about: readonly ShelfRow[], words: string) => recordLibraryEdit(about.length === 1 ? 'Rename sound' : 'Tag sounds', () => sayOfRows(about, words));
+    const takeOff = async (row: ShelfRow) => {
+        const kept = withChosen(row).flatMap((one) => one.kept ?? []);
+        // As the engine has them now: one may have been put to use a moment ago.
+        const now = new Map((await session.blobs())?.map((blob) => [blob.hash, blob]));
+        const used = kept.map(({ blob }) => now.get(blob.hash)).find((blob) => blob && inUse(blob));
+        if (used) {
+            setRefusal({ id: rows.find((one) => one.kept?.blob.hash === used.hash)!.id, words: placesOf(used) });
             return;
         }
-        if (useHearing.getState().hash === hash) stopHearing();
-        const next = (rows[at + 1] ?? rows[at - 1])?.blob.hash;
-        recordLibraryEdit('Remove sound', () => useLibraryStore.getState().trashItem(row.item.id));
-        setCurrent(next ?? null);
-        focusRow(next);
+        if (!kept.length) return;
+        if (kept.some(({ blob }) => useHearing.getState().id === blob.hash)) stopHearing();
+        recordLibraryEdit(kept.length === 1 ? 'Remove sound' : 'Remove sounds', () => kept.forEach(({ item }) => useLibraryStore.getState().trashItem(item.id)));
+        // One that is in a folder too is still there.
+        if (row.file) return;
+        const next = rows[at + 1] ?? rows[at - 1];
+        choose(next?.id ?? null);
+        focusRow(Math.min(at, rows.length - 2));
     };
 
+    /** Go to a sound that is there, or on its way. */
+    const show = (id: string) => {
+        setSearch(EVERYTHING);
+        choose(id);
+        coming.current = id;
+    };
     const add = async (dropped: readonly Dropped[]) => {
-        // Of a folder, what is no sound is left out without a word.
+        // Of a zip, what is no sound is left out without a word.
         const files = dropped.filter(({ path, file }) => !path.includes('/') || SOUND_FILE.test(path) || file.type.startsWith('audio/')).map(({ file }) => file);
         if (!files.length) return;
-        setAdding(true);
-        const results = await addToLibrary(session, files).finally(() => setAdding(false));
-        const first = results.find((result) => 'hash' in result);
-        if (first) {
-            setQuery('');
-            setTag(null);
-            setCurrent(first.hash);
-            coming.current = first.hash;
-        }
+        setAdding('sounds');
+        const results = await addToLibrary(session, files).finally(() => setAdding(null));
+        const one = results.find((result) => 'hash' in result);
+        if (one) show(itemIdOf(one.hash));
         const refused = results.flatMap((result) => ('why' in result ? [`${result.file}: ${result.why}`] : []));
         if (refused.length) toast.warning(`${refused.length} file${refused.length === 1 ? '' : 's'} not added`, { description: refused.slice(0, 4).join('\n') });
     };
+    const addFolder = async (picking: Promise<Picked | null>) => {
+        setAdding('folder');
+        try {
+            const picked = await picking;
+            if (!picked) return;
+            const id = await idOfFolder(picked);
+            recordLibraryEdit('Add folder', () => putFolder(id, picked));
+            setSearch(EVERYTHING);
+            await lookThrough(id);
+            if (!useFolderStore.getState().folders[id]?.sounds.length) toast.warning(`No sounds in ${picked.name}`);
+        } catch (error) {
+            toast.error('The folder could not be read', { description: wordsOf(error) });
+        } finally {
+            setAdding(null);
+        }
+    };
+    const keepIn = (folder: Folder, constant: string) => {
+        const { hash, name } = parseBlobRef(constant)!;
+        const [ending = '.wav'] = SOUND_FILE.exec(name) ?? [];
+        const called = all.find(({ kept }) => kept?.blob.hash === hash)?.name ?? songName(name);
+        void keptBytes(session, hash)
+            .then((bytes) => {
+                if (!bytes) throw new Error('Cannot be read');
+                return addToFolder(folder.id, `${called}${ending}`, bytes.slice());
+            })
+            .catch((error: unknown) => toast.error(`Not kept in ${folder.name}`, { description: wordsOf(error) }));
+    };
+    const brings = ({ dataTransfer: { types } }: DragEvent) => types.includes('Files') || (types.includes(BLOB_DRAG_TYPE) && !own.current);
     const drops = {
         onDragOver: (event: DragEvent) => {
-            if (!event.dataTransfer.types.includes('Files')) return;
+            // A folder it is over has taken it.
+            if (event.defaultPrevented || !brings(event)) return setOver(false);
             event.preventDefault();
             event.dataTransfer.dropEffect = 'copy';
             setOver(true);
         },
+        onDragEnd: () => { own.current = false; },
         onDragLeave: (event: DragEvent<HTMLElement>) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); },
         onDrop: (event: DragEvent) => {
-            if (!event.dataTransfer.types.includes('Files')) return;
-            event.preventDefault();
             setOver(false);
-            void droppedFiles(event.dataTransfer).then(unzipped).then(add);
+            if (event.defaultPrevented || !brings(event)) return;
+            event.preventDefault();
+            const carried = event.dataTransfer.getData(BLOB_DRAG_TYPE);
+            // Kept, it is on the shelf: show which it is.
+            if (carried) return whenKept(carried, (constant) => show(itemIdOf(parseBlobRef(constant)!.hash)));
+            const taken = droppedFolders(event.dataTransfer).map(takeFolder);
+            void unzipped(looseFiles(event.dataTransfer)).then(add).then(async () => {
+                for (const folder of taken) await addFolder(folder);
+            });
         },
     };
 
     const go = (to: number) => {
-        const row = rows[Math.max(0, Math.min(rows.length - 1, to))];
-        if (!row) return;
-        play(row);
-        focusRow(row.blob.hash);
+        const n = Math.max(0, Math.min(rows.length - 1, to));
+        if (!rows[n]) return;
+        play(rows[n]);
+        focusRow(n);
     };
     /** What a key does on the list. Every other key is not its own: Space plays the song, the letters are notes. */
-    const does: Readonly<Record<string, (row: CoreLibraryRow) => void>> = {
+    const does: Readonly<Record<string, (row: ShelfRow) => void>> = {
         ArrowDown: () => go(at + 1),
         ArrowUp: () => go(at - 1),
         Home: () => go(0),
         End: () => go(rows.length - 1),
-        Enter: place,
+        Enter: use,
         Delete: (row) => void takeOff(row),
         Backspace: (row) => void takeOff(row),
-        F2: name,
+        F2: (row) => {
+            // The field is there once something is chosen, and takes the very next letter.
+            if (!chosen.has(row.id)) flushSync(() => choose(row.id));
+            wordsRef.current?.focus();
+        },
+        'Shift+ArrowDown': () => reach(at + 1),
+        'Shift+ArrowUp': () => reach(at - 1),
+        'Ctrl+a': () => setChosen(new Set(rows.map(({ id }) => id))),
     };
     const onListKey = (event: KeyboardEvent) => {
         const row = rows[at];
-        const act = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ? undefined : does[event.key];
+        const act = event.altKey ? undefined : does[`${event.ctrlKey || event.metaKey ? 'Ctrl+' : ''}${event.shiftKey ? 'Shift+' : ''}${event.key}`];
         if (!act || !row) return;
         event.preventDefault();
         event.stopPropagation();
         act(row);
     };
+
+    const start = Math.max(0, Math.min(first, rows.length - 1) - PAST);
+    const drawn = rows.slice(start, start + Math.ceil(window.innerHeight / ROW) + 2 * PAST).map((row, n) => ({ row, n: start + n }));
+    // The row the keys are on stays, also out of sight: they would be lost with it.
+    if (rows[at] && !drawn.some(({ n }) => n === at)) drawn.push({ row: rows[at], n: at });
+    const worth = search.words.trim() !== '' || search.tags.length > 1;
 
     return <Surface
         ref={root}
@@ -261,48 +400,104 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         <PanelHeader
             title="Library"
             onClose={close}
-            actions={<IconButton label="Add sounds" disabled={adding} icon={adding ? <Spinner size={16} /> : <span className="sound-shelf__plus" aria-hidden="true">+</span>} onClick={() => filesRef.current?.click()} />}
+            actions={<>
+                <IconButton label="Add folder" disabled={adding !== null} icon={adding === 'folder' ? <Spinner size={16} /> : <IconFolder />} onClick={() => void addFolder(pickFolder())} />
+                <IconButton label="Add sounds" disabled={adding !== null} icon={adding === 'sounds' ? <Spinner size={16} /> : <span className="sound-shelf__plus" aria-hidden="true">+</span>} onClick={() => filesRef.current?.click()} />
+            </>}
         />
-        {all.length > 0 && <Input
-            type="search"
-            className="sound-shelf__search"
-            placeholder="Search"
-            aria-label="Search sounds and tags"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-                if (event.key === 'ArrowDown') {
-                    event.preventDefault();
-                    go(0);
-                } else if (event.key === 'Escape' && query) {
-                    event.stopPropagation();
-                    setQuery('');
-                }
-            }}
-        />}
-        {tags.length > 0 && <div className="sound-shelf__tags" role="group" aria-label="Tags">
-            {tags.map((one) => <button key={one} type="button" className="sound-shelf__tag" aria-pressed={one === tag} onClick={() => setTag(one === tag ? null : one)}>
-                <Chip pressed={one === tag}>{one}</Chip>
-            </button>)}
+        {all.length > 0 && <div className="sound-shelf__search">
+            <Input
+                type="search"
+                placeholder="Search"
+                aria-label="Search sounds and tags"
+                value={search.words}
+                onChange={(event) => setSearch({ ...search, words: event.target.value })}
+                onKeyDown={(event) => {
+                    if (event.key === 'ArrowDown') {
+                        event.preventDefault();
+                        go(0);
+                    } else if (event.key === 'Escape' && search.words) {
+                        event.stopPropagation();
+                        setSearch({ ...search, words: '' });
+                    }
+                }}
+            />
+            {worth && <IconButton className={`sound-shelf__keep${pressed === null ? '' : ' is-kept'}`} label="Keep this search" hint={HINTS.libraryKeep} aria-pressed={pressed !== null} icon={<IconKeep size={15} />} onClick={() => useLibraryStore.getState().toggleSearch(keptWords)} />}
         </div>}
+        <ShelfTags
+            searches={keptWords ? searches.filter((words) => words === pressed) : searches}
+            pressed={pressed}
+            tags={tags}
+            folders={folders}
+            onSearch={(words) => setSearch(words === pressed ? EVERYTHING : searchOf(words))}
+            onTag={(key) => setSearch({ ...search, tags: search.tags.includes(key) ? search.tags.filter((one) => one !== key) : [...search.tags, key] })}
+            onTakeOff={(folder) => {
+                recordLibraryEdit('Remove folder', () => takeFolderOff(folder.id));
+                setSearch(EVERYTHING);
+            }}
+            onKeep={keepIn}
+        />
         {list && all.length === 0 && <div className="sound-shelf__empty"><EmptyCue glyph="⤓" words={HINTS.libraryEmpty} withControl>Drop sounds</EmptyCue></div>}
         {all.length > 0 && rows.length === 0 && <p className="sound-shelf__none">No match</p>}
-        {rows.length > 0 && <List role="listbox" aria-label="Sounds" className="sound-shelf__list" onKeyDown={onListKey}>
-            {rows.map((row, n) => <SoundRow
-                key={row.blob.hash}
-                session={session}
-                row={row}
-                current={n === at}
-                naming={naming === row.blob.hash}
-                said={said?.hash === row.blob.hash ? said.words : null}
-                onPress={press}
-                onName={name}
-                onNamed={named}
-            />)}
-        </List>}
+        {rows.length > 0 && <div ref={scroller} className="sound-shelf__scroll" onScroll={(event) => setFirst(Math.floor(event.currentTarget.scrollTop / ROW))}>
+            <List role="listbox" aria-label="Sounds" aria-multiselectable className="sound-shelf__list" style={{ height: rows.length * ROW }} onKeyDown={onListKey}>
+                {drawn.map(({ row, n }) => <SoundRow
+                    key={row.id}
+                    session={session}
+                    row={row}
+                    current={n === at}
+                    chosen={chosen.has(row.id)}
+                    said={refusal?.id === row.id ? refusal.words : null}
+                    style={{ top: n * ROW }}
+                    onPress={onPress}
+                    onUse={onUse}
+                    onHold={onHold}
+                />)}
+            </List>
+        </div>}
+        {some.length > 0 && <Words key={some.length === 1 ? some[0]!.id : some.length} ref={wordsRef} about={some} onSaid={(words) => {
+            // One that is called something else stands elsewhere.
+            coming.current = some.length === 1 ? some[0]!.id : null;
+            say(some, words);
+        }} onDone={() => focusRow(at)} />}
         <input ref={filesRef} type="file" multiple hidden accept={SOUND_ACCEPT} data-core-library-files="" onChange={(event) => {
             void add([...(event.target.files ?? [])].map((file) => ({ path: file.name, file })));
             event.target.value = '';
         }} />
     </Surface>;
+}
+
+/** What is said of the chosen sounds: the name and tags of one, or the tags of several. */
+function Words({ ref, about, onSaid, onDone }: { ref: React.Ref<HTMLInputElement>; about: readonly ShelfRow[]; onSaid: (words: string) => void; onDone: () => void }) {
+    const words = wordsOfRows(about);
+    /** What is being typed, or null while nothing is. */
+    const [typed, setTyped] = useState<string | null>(null);
+    const several = about.length > 1;
+    const end = (said: string | null) => {
+        setTyped(null);
+        if (said !== null && said.trim() !== words) onSaid(said);
+    };
+    return <div className="sound-shelf__words">
+        {several && <span className="sound-shelf__count">{about.length}</span>}
+        <Hint {...HINTS.libraryWords} describe={false}><Input
+            ref={ref}
+            aria-label={several ? `Tags of ${about.length} sounds` : 'Name and #tags'}
+            placeholder="#tag"
+            value={typed ?? words}
+            onChange={(event) => setTyped(event.target.value)}
+            onFocus={(event) => {
+                // The name is chosen, its tags are not. Of several there are tags alone, and one more comes after them.
+                const tags = words.search(/\s#/);
+                event.target.setSelectionRange(several ? words.length : 0, several || tags < 0 ? words.length : tags);
+            }}
+            onBlur={() => end(typed)}
+            onKeyDown={(event: KeyboardEvent) => {
+                event.stopPropagation();
+                if (event.key !== 'Enter' && event.key !== 'Escape') return;
+                // It ends here, so that leaving the field says nothing more.
+                end(event.key === 'Enter' ? typed : null);
+                onDone();
+            }}
+        /></Hint>
+    </div>;
 }

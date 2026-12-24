@@ -6,7 +6,7 @@
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
  * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
- * and `audio.looper` (`drawn/LoopTape.tsx`). A plugin kind has none: its editor,
+ * `audio.looper` (`drawn/LoopTape.tsx`) and `audio.player` (`drawn/SongDeck.tsx`). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
  *
@@ -31,8 +31,11 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { parseBlobRef } from '../../core/coreLive';
 import { whenKept } from '../../core/keptDrag';
+import { carriesFiles } from '../../utils/droppedFiles';
+import { formatClock } from '../../utils/audioMetadata';
 import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
+import { asSample } from '../../core/playerSongs';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
@@ -57,6 +60,7 @@ import { LyricsPanel } from './CoreLyrics';
 import { TunerPanel } from './CoreTuner';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopTape } from './drawn/LoopTape';
+import { SongDeck } from './drawn/SongDeck';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -355,12 +359,6 @@ function InputPanel({ node }: { node: GraphNode }) {
     </div>;
 }
 
-/** `m:ss`, the one time format on the Recorder card. */
-function formatClock(seconds: number): string {
-    const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-    return `${Math.floor(safe / 60)}:${Math.floor(safe % 60).toString().padStart(2, '0')}`;
-}
-
 /**
  * `audio.recorder`: the old Recorder card. The clock is the take's length as
  * the engine says it; Record and Stop fire `start` and `stop`, which is a
@@ -477,9 +475,10 @@ function SamplePanel({ node }: { node: GraphNode }) {
         if (!sound) return;
         event.preventDefault();
         event.stopPropagation();
-        if ('file' in sound) return take(sound.file);
-        // A row of the library: the input names its bytes, which are beside the patch already. One that loads clears what a file that did not load left said.
-        whenKept(sound.constant, (constant) => void binding?.setInput(node.id, 'sample', constant, 'Load sample').then((ok) => ok && setLoad(null)));
+        if ('file' in sound) return void sound.file().then(take, () => undefined);
+        // A row of the library: its bytes are beside the patch already. One that loads clears what a file that did not load left said.
+        if (binding) whenKept(sound.constant, (kept) => void asSample(binding.session, kept).then((constant) => binding.setInput(node.id, 'sample', constant, 'Load sample'))
+            .then((ok) => ok && setLoad(null), (error: Error) => setLoad({ stage: 'refused', name: '', reason: error.message })));
     };
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
     const problem = load?.stage === 'refused' ? load.reason : null;
@@ -487,7 +486,7 @@ function SamplePanel({ node }: { node: GraphNode }) {
         <div
             className={`sampler-slot${over ? ' is-drop-target' : ''}${shown && !missing ? ' has-sample' : ''}`}
             onDragOver={(event) => {
-                if (!event.dataTransfer.types.includes('Files') && !event.dataTransfer.types.includes(BLOB_DRAG_TYPE)) return;
+                if (!carriesFiles(event.dataTransfer) && !event.dataTransfer.types.includes(BLOB_DRAG_TYPE)) return;
                 event.preventDefault();
                 event.stopPropagation();
                 setOver(true);
@@ -580,6 +579,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <RecorderPanel node={node} />;
         case 'audio.looper':
             return <LoopTape node={node} />;
+        case 'audio.player':
+            return <SongDeck node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
         case 'text.lyrics':

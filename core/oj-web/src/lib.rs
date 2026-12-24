@@ -65,6 +65,10 @@
 //! | `sound <hash>` with a sound file's bytes as its body | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"`, and the samples decoded at [`oj_bytes`]: a page decodes off its audio thread |
 //! | `sound <hash> <rate> <channels>` with `f32` samples as its body | the song plays them; `missing` and `told` say `missing sound:<hash>` for those it lacks |
 //! | `sound <hash> unplayable` with why as its body | said once as a problem, and not asked for again |
+//! | `wave <hash>` with a song's file as its body | `wave <hash> <rate> <channels> <frames>`: it is read from now on, in a worker's engine |
+//! | `wave next` | `part`, with its samples at [`oj_bytes`]; after the last what was found in the song, as `oj serve` answers a `wave`, and the frames its attacks begin on as `u32` at [`oj_bytes`] |
+//! | `wave <hash> <rate> <channels> <frames>`, then `wave <hash> part` with `f32` samples as its body for each, then `wave <hash> end <bpm> <first>` with the `u32` frames of its attacks | the players that name it play it; `missing` and `told` say `missing wave:<hash>` for those they lack, and never `missing blob:` for a file that only players read |
+//! | `wave <hash> unplayable` with why as its body | said once as a failure, and not asked for again |
 //! | `render <seconds>\|song [tail=] [rate=] [bits=] [format=]` | in a session that has not run: `rendering <settings>`, the patch and song rendered from the start as `oj render` does |
 //! | `render next` | after each block: `frames <n> made=<n> total=<n>` for the next block, its bytes so far at [`oj_bytes`]; at the end `rendered ...` with the head and the last bytes of the file at [`oj_bytes`] |
 //!
@@ -128,6 +132,8 @@ pub struct Session {
     takes: Option<oj_timeline::take::Takes>,
     /// The render under way, in a session of its own.
     render: Option<render::Render>,
+    /// The song being read, in a worker's engine, and the hash of its file.
+    reading: Option<([u8; 32], oj_player::Reading)>,
     /// Bytes the last request left for the page: a sound decoded, or a
     /// render's file. At [`oj_bytes`].
     bytes: Vec<u8>,
@@ -158,6 +164,19 @@ fn texts<T: ToString>(items: &[T]) -> Vec<String> {
     items.iter().map(ToString::to_string).collect()
 }
 
+/// An answer as it is said: its lines, then `ok`, or why and `refused`.
+fn said(answer: Answer) -> String {
+    let (mut lines, last) = match answer {
+        Ok(lines) => (lines, "ok"),
+        Err(reasons) => {
+            let why = reasons.iter().flat_map(|r| r.lines());
+            (why.map(|line| format!("why {line}")).collect(), "refused")
+        }
+    };
+    lines.push(last.to_string());
+    lines.join("\n")
+}
+
 impl Session {
     /// A session with no kinds and an empty patch.
     pub fn new() -> Session {
@@ -179,15 +198,7 @@ impl Session {
             (Some("inside"), None) => self.own_request(head, None, now),
             _ => self.answer(head, given.unwrap_or_default(), now),
         };
-        let (mut lines, last) = match answer {
-            Ok(lines) => (lines, "ok"),
-            Err(reasons) => {
-                let why = reasons.iter().flat_map(|r| r.lines());
-                (why.map(|line| format!("why {line}")).collect(), "refused")
-            }
-        };
-        lines.push(last.to_string());
-        lines.join("\n")
+        said(answer)
     }
 
     /// Take the bytes of a `blob:` constant, said as the request
@@ -246,17 +257,19 @@ impl Session {
                     .to_string(),
             ]),
         };
-        match answer {
-            Ok(mut lines) => {
-                lines.push("ok".to_string());
-                lines.join("\n")
-            }
-            Err(why) => {
-                let mut lines: Vec<String> = why.iter().map(|w| format!("why {w}")).collect();
-                lines.push("refused".to_string());
-                lines.join("\n")
-            }
-        }
+        said(answer)
+    }
+
+    /// The requests about songs whose body is bytes: `wave <hash>` and what
+    /// the page read of one (see [`Stage::song_read`]).
+    pub fn wave(&mut self, words: &[&str], bytes: &[u8]) -> String {
+        said(match words {
+            [hex] => self.wave_open(hex, bytes),
+            _ => match self.stage.song_read(words, bytes) {
+                Ok(()) => Ok(Vec::new()),
+                Err(why) => Err(vec![why]),
+            },
+        })
     }
 
     fn parse_hash(&self, hex: &str) -> Result<[u8; 32], Vec<String>> {
@@ -273,10 +286,9 @@ impl Session {
         if oj_core::hash::of(bytes) != hash {
             return Err(vec![format!("the bytes are not the ones blob {hex} names")]);
         }
-        let kept = oj_timeline::host::kept(hash, "", bytes)
-            .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
         let sound = oj_timeline::host::decode(bytes)
             .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
+        let kept = oj_timeline::host::kept_of(hash, "", &sound);
         self.bytes = sound.samples.iter().flat_map(|s| s.to_le_bytes()).collect();
         Ok(vec![format!(
             "sound {hex} frames={} rate={} channels={} peaks={}",
@@ -285,6 +297,40 @@ impl Session {
             sound.channels,
             Const::Text(kept.peaks)
         )])
+    }
+
+    /// `wave <hash>` with a song's file as its body: read it, a part for
+    /// each `wave next`, in a worker of the page.
+    fn wave_open(&mut self, hex: &str, bytes: &[u8]) -> Answer {
+        let hash = self.parse_hash(hex)?;
+        self.reading = None;
+        if oj_core::hash::of(bytes) != hash {
+            return Err(vec![format!("the bytes are not the ones blob {hex} names")]);
+        }
+        let reading = oj_player::Reading::open(bytes.into()).map_err(|why| vec![why])?;
+        let head = reading.head();
+        self.reading = Some((hash, reading));
+        Ok(vec![format!(
+            "wave {hex} {} {} {}",
+            head.rate, head.channels, head.frames
+        )])
+    }
+
+    /// `wave next`: `part` and the samples of the next part at [`oj_bytes`];
+    /// after the last what was found in the song, as `oj serve` answers a
+    /// `wave`, and the frames its attacks begin on at [`oj_bytes`].
+    fn wave_next(&mut self) -> Answer {
+        let Some((hash, mut reading)) = self.reading.take() else {
+            return Err(vec!["no song is being read: say wave <hash> first".into()]);
+        };
+        if let Some(part) = reading.part().map_err(|why| vec![why])? {
+            self.bytes = part.iter().flat_map(|s| s.to_le_bytes()).collect();
+            self.reading = Some((hash, reading));
+            return Ok(vec!["part".to_string()]);
+        }
+        let found = reading.finish();
+        self.bytes = found.onsets.iter().flat_map(|o| o.to_le_bytes()).collect();
+        Ok(found.lines(&hash))
     }
 
     /// `sound <hash> <rate> <channels>` with the samples a page decoded:
@@ -591,6 +637,7 @@ impl Session {
                 self.bytes = self.stage.photo_wanted();
                 Ok(Vec::new())
             }
+            ["wave", "next"] if !layout => self.wave_next(),
             ["made", node, hex] if !layout => {
                 let hash = self.parse_hash(hex)?;
                 self.stage.kept(node, hash);
@@ -602,13 +649,17 @@ impl Session {
             }
             ["missing"] if !layout => {
                 let mut lines = Vec::new();
+                let program = compile(&self.main.patch, &self.kinds);
+                // What players alone read is given as they play it.
+                let songs = program.as_ref().map(run::songs).unwrap_or_default();
+                let plays = |hash: &[u8; 32]| songs.get(hash) == Some(&true);
                 for node in &self.main.patch.nodes {
                     for (_, value) in &node.sets {
                         let Const::Blob { hash, .. } = value else {
                             continue;
                         };
                         let line = format!("missing {value}");
-                        if !self.stage.has(hash) && !lines.contains(&line) {
+                        if !self.stage.has(hash) && !plays(hash) && !lines.contains(&line) {
                             lines.push(line);
                         }
                     }
@@ -619,14 +670,17 @@ impl Session {
                 }
                 // The kinds made of patches name blobs too: the program
                 // the patch compiles to holds every one it runs with.
-                if let Ok(program) = compile(&self.main.patch, &self.kinds) {
+                if let Ok(program) = &program {
                     for (_, hash) in &program.stored {
                         let hex = oj_core::hash::hex(hash);
                         let named = |l: &String| l.starts_with(&format!("missing blob:{hex}"));
-                        if !self.stage.has(hash) && !lines.iter().any(named) {
+                        if !self.stage.has(hash) && !plays(hash) && !lines.iter().any(named) {
                             lines.push(format!("missing blob:{hex}"));
                         }
                     }
+                }
+                for hash in songs.keys().filter(|hash| !self.stage.has_song(hash)) {
+                    lines.push(format!("missing wave:{}", oj_core::hash::hex(hash)));
                 }
                 Ok(lines)
             }
@@ -815,8 +869,7 @@ impl Session {
             "sound {hex} frames={} rate={} channels={} peaks={}",
             kept.frames,
             kept.rate,
-            // More than two channels: the first two are played.
-            kept.channels.min(2),
+            kept.channels,
             Const::Text(kept.peaks)
         )])
     }
@@ -1202,10 +1255,17 @@ pub extern "C" fn oj_say(now: f64) -> usize {
             let took = SESSION.with_borrow_mut(|s| s.stage.camera_gave(said, body));
             return Some(took.map_or_else(|why| format!("why {why}\nrefused"), |()| "ok".into()));
         }
-        let words: Vec<&str> = head.strip_prefix("sound ")?.split_whitespace().collect();
+        let words: Vec<&str> = head.split_whitespace().collect();
+        let (what, words) = words.split_first()?;
+        if !matches!(*what, "sound" | "wave") {
+            return None;
+        }
         Some(SESSION.with_borrow_mut(|session| {
             session.bytes.clear();
-            session.sound(&words, body)
+            match *what {
+                "sound" => session.sound(words, body),
+                _ => session.wave(words, body),
+            }
         }))
     });
     let answer = given.unwrap_or_else(|| {
@@ -2053,6 +2113,86 @@ mod tests {
         assert_eq!(s.say(&format!("inside t.wrap\n{inside}"), 0), "ok");
         block(&mut s);
         assert_eq!(s.say("watch w/b.value", 0), "value w/b.value 0\nok");
+    }
+
+    /// A session whose patch plays the song `wav` in one player.
+    fn player_session(hex: &str) -> Session {
+        let mut s = Session::new();
+        for manifest in [
+            include_str!("../../oj-player/kind.oj"),
+            "kind audio.out\nin audio stream formats=1,2",
+        ] {
+            let said = s.say(&format!("kind\n{manifest}"), 0);
+            assert!(said.ends_with("ok"), "{said}");
+        }
+        let patch = format!(
+            "node p audio.player\nnode o audio.out\nset p.song blob:{hex}\nwire p.audio -> o.audio"
+        );
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert!(s.say("run 48000", 0).starts_with("ok"));
+        s
+    }
+
+    #[test]
+    fn a_player_is_given_its_song_part_by_part_and_never_its_file() {
+        let wav = tone_wav(100_000);
+        let hex = oj_core::hash::hex(&oj_core::hash::of(&wav));
+        let mut s = player_session(&hex);
+        let wants = format!("missing wave:{hex}");
+        assert_eq!(s.say("missing", 0), format!("{wants}\nok"));
+        assert_eq!(s.say("told", 0), format!("{wants}\nok"));
+
+        // Read in another engine, as a page's worker does.
+        let mut reader = Session::new();
+        let head = reader.wave(&[&hex], &wav);
+        assert_eq!(head, format!("wave {hex} 48000 1 100000\nok"));
+        let words: Vec<&str> = head.lines().next().unwrap().split(' ').skip(1).collect();
+        assert_eq!(s.wave(&words, &[]), "ok");
+        assert_eq!(s.say("missing", 0), "ok");
+        let mut parts = 0;
+        let found = loop {
+            let said = reader.say("wave next", 0);
+            if said != "part\nok" {
+                break said;
+            }
+            parts += 1;
+            assert_eq!(s.wave(&[&hex, "part"], reader.bytes()), "ok");
+        };
+        assert_eq!(parts, 2);
+        assert!(
+            found.starts_with(&format!(
+                "wave {hex} frames=100000 rate=48000 channels=1 bpm="
+            )),
+            "{found}"
+        );
+        assert!(found.contains("\nbands 0 "), "{found}");
+        assert_eq!(s.wave(&[&hex, "end", "0", "0"], reader.bytes()), "ok");
+        assert_eq!(s.say("fire p.play", 0), "ok");
+        for _ in 0..20 {
+            s.run(128);
+            assert!(s.stage.todo().is_none(), "both kinds are the engine's own");
+        }
+        assert!(s.stage.heard().iter().any(|x| *x != 0.0));
+        assert!(reader.say("wave next", 0).ends_with("refused"));
+    }
+
+    #[test]
+    fn a_song_that_cannot_be_read_is_said_once_and_not_asked_for_again() {
+        let mut reader = Session::new();
+        let bytes = b"no sound at all";
+        let hex = oj_core::hash::hex(&oj_core::hash::of(bytes));
+        let why = reader.wave(&[&hex], bytes);
+        assert!(why.starts_with("why ") && why.ends_with("refused"), "{why}");
+        assert!(reader.wave(&[&hex], b"others").contains("not the ones"));
+
+        let mut s = player_session(&hex);
+        s.say("told", 0);
+        assert_eq!(s.wave(&[&hex, "unplayable"], b"it is no sound"), "ok");
+        assert_eq!(
+            s.say("told", 0),
+            "failed node 'p' cannot play its song: it is no sound\nok"
+        );
+        assert_eq!(s.say("missing", 0), "ok");
     }
 
     #[test]
@@ -3048,7 +3188,7 @@ mod tests {
             .unwrap();
         assert_eq!(file.len(), bytes);
         assert_eq!(file.len(), 44 + 24_000 * 2 * 2);
-        let sound = oj_timeline::wav::parse(&file).unwrap();
+        let sound = oj_sound::decode(&file, 2).unwrap();
         assert_eq!(sound.samples.len(), 48_000);
         assert!(
             sound.samples.iter().any(|s| s.abs() > 0.1),

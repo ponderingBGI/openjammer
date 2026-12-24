@@ -26,10 +26,13 @@ mod pasts;
 mod photo;
 #[path = "pieces.rs"]
 mod pieces;
+#[path = "player.rs"]
+mod player;
 #[path = "recorder.rs"]
 mod recorder;
 #[path = "split.rs"]
 mod split;
+pub use player::songs;
 pub use split::Half;
 
 /// The most frames one block may have: the size a page's audio thread asks for.
@@ -142,6 +145,8 @@ enum Target {
     Quiet,
     /// `ctl.transport`: plays, and gives beats, as on the `oj` host.
     Transport,
+    /// `audio.player`: plays a song the page read, in time with the transport.
+    Player,
     /// `keys.in` or `midi.in`: gives the notes the page plays to it, as on
     /// the `oj` host (`note`).
     Notes(oj_notes::Source),
@@ -287,6 +292,12 @@ pub struct Stage {
     said_missing: BTreeSet<[u8; 32]>,
     /// The transports of the patch, by node, which go on across an edit.
     transports: oj_transport::Transports,
+    /// The players of the patch, by node, and the songs they play.
+    players: oj_player::Players,
+    /// The files its players name, each with whether only they read it.
+    songs: BTreeMap<[u8; 32], bool>,
+    /// The songs the page was told are missing.
+    said_songs: BTreeSet<[u8; 32]>,
     /// Notes the page played, waiting for the block that holds their frame.
     notes: oj_notes::Inbox,
     /// The song and what each `timeline.track` node plays of it, as the
@@ -539,6 +550,7 @@ impl Stage {
             let moved = oj_core::moved(going.engine.program(), &program, plays);
             going.engine.rename(&moved);
             for (from, to) in moved {
+                self.players.rename(&from, &to);
                 if let Some(state) = self.states.remove(&from) {
                     self.states.insert(to.clone(), state);
                 }
@@ -631,6 +643,7 @@ impl Stage {
                 ("keys.in", _) => Target::Notes(oj_notes::Source::Keys),
                 ("midi.in", _) => Target::Notes(oj_notes::Source::Midi),
                 ("ctl.transport", _) => Target::Transport,
+                (player::PLAYER, _) => Target::Player,
                 // Whether its notes lead anywhere is known below.
                 (oj_timeline::TRACK_KIND, _) => Target::Track(false),
                 (_, Some(_)) if !same => {
@@ -692,6 +705,7 @@ impl Stage {
         self.transports
             .prepare(transports.iter().map(String::as_str));
         self.timeline.transports(&transports);
+        self.keep_players(&program);
         let tracks = oj_timeline::host::tracks(
             &program,
             &|kind| program.kinds[kind as usize] == oj_timeline::TRACK_KIND,
@@ -1065,6 +1079,10 @@ impl Stage {
                 }
                 return false;
             }
+            Target::Player => {
+                self.run_player(step, io);
+                return false;
+            }
             Target::Notes(source) => {
                 let node = self.names[step.node as usize].as_str();
                 self.notes.run(node, source, step, io);
@@ -1260,8 +1278,9 @@ impl Stage {
     /// tell the page once about each it has not given.
     fn stock(&mut self, engine: &mut Engine, split: &split::Split) {
         for (hash, given) in engine.stored() {
-            // What only the other engine reads is asked for there.
-            if !split.needs(self.half, &hash) {
+            // What only the other engine reads is asked for there, and a
+            // song is read elsewhere (`player.rs`).
+            if !split.needs(self.half, &hash) || self.only_plays(&hash) {
                 continue;
             }
             match self.given.get(&hash) {

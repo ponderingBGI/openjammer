@@ -1,6 +1,6 @@
 # In the browser
 
-`oj-web` is the core as one WebAssembly module of about 1.4 MB (510 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server.
+`oj-web` is the core as one WebAssembly module of about 2.7 MB (970 KB compressed; half of that reads sound files) with no imports: a page loads it, holds a patch in it and runs it without any server.
 
 ```bash
 cargo build --release -p oj-web --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm
@@ -112,7 +112,7 @@ function block(frames, input, channels) {
 | `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes |
 | `blob <hash> <size> <offset>`, with some of the bytes after the first line | the same a piece at a time, in order from 0. The last piece checks them all, and until then nothing reads them |
 | `made <node> <hash>` | the sound the node made is kept under this hash, see [sound made in a page](#sound-made-in-a-page). Once something reads it from the node, `told` says `missing take:<hash>` and `blob` gives its bytes |
-| `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
+| `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given, and `missing wave:<hash>` for each song a player plays that it has not been given read, see [songs](#songs) |
 
 - An edit that leaves a patch that does not compile is not run: the patch as it was keeps running, as with a served engine.
 - A node whose kind has no module in the page, or is run by a worker program, does what its kind does on failure, and `told` says so once. Load the module and it runs.
@@ -147,6 +147,19 @@ function block(frames, input, channels) {
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.oj_answer(), length));
   }
   ```
+
+## Songs
+
+An `audio.player` plays a file of many megabytes, which takes longer to decode than a block of sound lasts. So the engine that sounds is never given the file: it says `missing wave:<hash>` once in `told`, and a second `oj-web` in a worker reads it.
+
+| Request | Answer |
+|---|---|
+| to the worker's: `wave <hash>`, with the file after the first line | `wave <hash> <rate> <channels> <frames>`: it is read from now on |
+| to the worker's: `wave next` | `part`, with its samples (`f32`, one per channel for each of 65,536 frames) at `oj_bytes()`; after the last, what `oj serve` answers a [`wave`](service.md), with the frames its attacks begin on (`u32`) at `oj_bytes()` |
+| to the one that sounds: `wave <hash> <rate> <channels> <frames>`, then `wave <hash> part` with the samples of each part, then `wave <hash> end <bpm> <first>` with the attacks | the song is played from what is here; a part is copied in a fraction of a block, so give at most one a block |
+| to the one that sounds: `wave <hash> unplayable`, with why after the first line | said once as `failed`, and not asked for again |
+
+A file that something else reads too, such as an `audio.sample`, is asked for as a blob besides. Bytes that come to `song` over a wire are not played in a page: only a `blob:` constant names a file it can read.
 
 ## Sound made in a page
 

@@ -287,6 +287,7 @@ describe('TransportPillHost', () => {
             const session = {
                 status: 'live',
                 values,
+                patch: { nodes: new Map() },
                 kinds: new Map([['ctl.transport', { id: 'ctl.transport', in: [{ name: 'bpm', flow: 'value', type: 'number', min: 10, max: 999 }], out: [] }]]),
                 on: (_event: string, listener: (ref: string, value: string) => void) => {
                     listeners.add(listener);

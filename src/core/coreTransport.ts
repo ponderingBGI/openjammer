@@ -25,7 +25,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { useCoreValue } from './useCoreValue';
 import { PLAYABLE_KINDS } from './coreKeys';
 import { formatNumber, splitRef, type CoreDoc, type Kind } from './protocol';
-import { silentAlone, waitsForSong } from './playsAtOnce';
+import { PLAYER, silentAlone, waitsForSong } from './playsAtOnce';
 import { TRANSPORT_KIND } from './backstage';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { settledOps } from './settledOps';
@@ -123,6 +123,18 @@ export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>)
         const kind = patch.nodes.get(id)?.kind ?? '';
         return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && kind !== AUDIO_IN_KIND && !silentAlone(kinds.get(kind));
     });
+}
+
+/** Whether something is heard now with no hand on it: the patch goes on by itself, the song or a sequencer plays, or a player or a looper goes round. */
+export async function playsByItself(session: CoreSession): Promise<boolean> {
+    const { patch, kinds } = session;
+    if (soundsByItself(patch, kinds)) return true;
+    const inSong = useArrangementStore.getState().arrangement?.tracks.some(({ clips }) => clips.length) || [...patch.nodes.values()].some(({ kind }) => waitsForSong(kinds.get(kind)));
+    if (inSong && transportRolling(useCoreTransport.getState())) return true;
+    // A looper that plays says 3, and 4 while a layer is played over it.
+    const going = [...patch.nodes].flatMap(([id, { kind }]) => (kind === PLAYER ? [`${id}.playing 1`] : kind === 'audio.looper' ? [`${id}.state 3`, `${id}.state 4`] : []));
+    const said = await Promise.all(going.map((one) => session.watch(one.split(' ')[0]!)));
+    return said.some(({ lines }, n) => lines.some(({ rest }) => rest === going[n]));
 }
 
 /** `bar.beat`, as the old pill shows a song's position. */

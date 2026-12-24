@@ -70,7 +70,7 @@ impl Recorder {
         let Some(take) = self.take.take().filter(|take| take.frames > 0) else {
             return;
         };
-        pieces.hand(node, take.sound, &self.held, Then::End, "");
+        pieces.hand(node, take.sound, &self.held, Then::End, None);
         self.held.clear();
         self.last = take.frames as f32 / take.sound.rate as f32;
     }
@@ -103,7 +103,7 @@ impl Stage {
         self.recorders.0.retain(|node, recorder| {
             let stays = stays(node);
             if let (false, Some(take)) = (stays, &recorder.take) {
-                pieces.hand(node, take.sound, &[], Then::Gone, "");
+                pieces.hand(node, take.sound, &[], Then::Gone, None);
             }
             stays
         });
@@ -170,7 +170,7 @@ impl Stage {
                     recorder.begin(channels, rate as u32, pieces);
                 }
             } else if recorder.held.len() >= PIECE * take.sound.channels {
-                pieces.hand(node, take.sound, &recorder.held, Then::More, "");
+                pieces.hand(node, take.sound, &recorder.held, Then::More, None);
                 recorder.held.clear();
             }
         }
@@ -459,7 +459,7 @@ mod tests {
             bench
                 .stage
                 .pieces
-                .hand("rec", sound, &samples, Then::More, "");
+                .hand("rec", sound, &samples, Then::More, None);
         }
         assert_eq!(bench.stage.pieces.out.capacity(), room);
     }

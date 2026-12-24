@@ -612,7 +612,7 @@ fn what_a_speaker_played_is_kept_as_whole_bars_after_a_stop_and_an_edit() {
     assert!(ok && lines == ["keeping 1"], "{lines:?}");
     let line = other.until("recorded out ");
     let words: Vec<&str> = line.split(' ').collect();
-    assert!(words[2].ends_with(":out-2-bars.wav"), "{line}");
+    assert!(words[2].ends_with(":2-bars.wav"), "{line}");
     assert_eq!(words[4], "past=1");
     let hex = words[2].split(':').nth(1).unwrap();
     let bytes = std::fs::read(oj::blobs::own_dir(&path).join(hex)).unwrap();
@@ -631,6 +631,12 @@ fn what_a_speaker_played_is_kept_as_whole_bars_after_a_stop_and_an_edit() {
     assert!(ok, "{lines:?}");
     let line = other.until("recorded out ");
     assert!(line.ends_with(" 0.083 past=2"), "{line}");
+    // A press on the speaker, from a pad or a pedal, keeps as many as it says.
+    assert!(one.ask("set out.bars 2").1);
+    assert!(one.ask("fire out.keep").1);
+    let line = other.until("recorded out ");
+    assert!(line.contains(":2-bars.wav "), "{line}");
+    assert!(line.ends_with(" past=3 keep=2"), "{line}");
     assert!(!one.ask("past out keep bars 40").1);
     assert!(!one.ask("past c keep phrase").1);
     assert!(!one.ask("past out keep").1);

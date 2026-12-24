@@ -37,7 +37,11 @@ interface LibraryStore {
   /** The old app's folders: never read, kept so that a write does not take them out of storage. */
   libraries: Record<string, unknown>;
   items: Record<string, LibraryItem>;
+  /** The searches of the shelf that are kept, as their words. */
+  searches: string[];
 
+  /** Keep a search, or let go of one that is kept. */
+  toggleSearch: (words: string) => void;
   updateItem: (itemId: string, updates: Partial<LibraryItem>) => void;
   /** Off the shelf, by a tag nobody sees: the bytes stay with the project. */
   trashItem: (itemId: string) => void;
@@ -54,6 +58,9 @@ export const useLibraryStore = create<LibraryStore>()(
       // Initial state
       libraries: {},
       items: {},
+      searches: [],
+
+      toggleSearch: (words: string) => set(({ searches }) => ({ searches: searches.includes(words) ? searches.filter((one) => one !== words) : [...searches, words] })),
 
       updateItem: (itemId: string, updates: Partial<LibraryItem>) => {
         set(state => {
@@ -118,6 +125,7 @@ export const useLibraryStore = create<LibraryStore>()(
       partialize: state => ({
         libraries: state.libraries,
         items: state.items,
+        searches: state.searches,
       }),
     }
   )

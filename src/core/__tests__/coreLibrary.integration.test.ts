@@ -113,7 +113,7 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         expect(items[itemIdOf(kickHash)]).toMatchObject({ fileName: 'kick.wav', status: 'available', fileSize: kick.length });
         expect(items[itemIdOf(lostHash)]).toMatchObject({ fileName: 'snare.wav', status: 'missing' });
         // The missing one first: it wants a hand.
-        expect(libraryRows(list!, items, '', null).map((row) => row.item.fileName)).toEqual(['snare.wav', 'kick.wav']);
+        expect(libraryRows(list!, items, '').map((row) => row.item.fileName)).toEqual(['snare.wav', 'kick.wav']);
     });
 
     it('keeps an added sound beside the patch without naming it, and lists it', async () => {
@@ -144,7 +144,7 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         const list = (await session.blobs())!;
         syncCoreLibrary(list);
         const items = useLibraryStore.getState().items;
-        const pad = libraryRows(list, items, 'pad', null)[0]!;
+        const pad = libraryRows(list, items, 'pad')[0]!;
         const before = useHistoryStore.getState().cursor;
         const id = await placeSound(binding, constantOf(pad), { x: 400, y: 300 }, null);
         expect(id).toBeTruthy();
@@ -152,7 +152,7 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         expect(text()).toContain(`node ${id} audio.sample sample=blob:${pad.blob.hash}:pad.wav`);
         expect(useHistoryStore.getState().cursor).toBe(before + 1);
         // Loading the kick on the new node sets its sample input.
-        const kickRow = libraryRows(list, items, 'kick', null)[0]!;
+        const kickRow = libraryRows(list, items, 'kick')[0]!;
         expect(await loadOnNode(binding, id!, 'sample', kickRow)).toBe(true);
         await binding.idle();
         expect(text()).toContain(`set ${id}.sample blob:${kickHash}:kick.wav`);

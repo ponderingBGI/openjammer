@@ -18,6 +18,7 @@ import { useStruck } from '../../../core/useStruck';
 import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
 import type { HeardWhat } from '../../../core/CoreSession';
 import { useCoreRuntime } from '../../../core/coreRuntime';
+import { heldSounds } from '../../../utils/droppedFiles';
 import { padAt, padsLaid, PADS_WIDTH, PadsMotion, wavePath, type Pad } from './pads';
 import './SamplePads.css';
 
@@ -151,7 +152,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         onClick={keep}
         onDoubleClick={keep}
         onDragOver={(event) => {
-            const several = [...event.dataTransfer.items].filter(({ kind }) => kind === 'file').length > 1;
+            const several = [...event.dataTransfer.items].filter(({ kind }) => kind === 'file').length > 1 || heldSounds(event.dataTransfer).length > 1;
             const on = carries(event) && !several ? under(event) : null;
             setOver(on?.pad ?? null);
             if (!on) return;

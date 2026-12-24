@@ -40,6 +40,19 @@
     color: var(--text-secondary);
 }
 
+/* ---- What was heard ------------------------------------------------------
+ * The strip with the socket that keeps from it, and what a press on it keeps. */
+.speaker-heard {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding-top: 10px;
+}
+
+.speaker-heard .heard {
+    flex: 1;
+}
+
 /* ---- The route half -----------------------------------------------------
  * Under a hairline, because a device choice is a FACT about where the sound
  * goes, not part of the instrument you play. */

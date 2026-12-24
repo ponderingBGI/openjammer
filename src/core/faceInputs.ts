@@ -34,7 +34,7 @@ export function onGenericFace(kind: Kind, port: KindPort, params?: ReadonlySet<s
 /** The inputs the card of a kind draws a control for, by its hand-made face or the generic one. */
 export function faceInputs(kind: Kind, params?: ReadonlySet<string> | null): Set<string> {
     const own = faceForKind(kind.id);
-    if (own) return new Set(own.bind.filter((binding) => !binding.boolean).map((binding) => binding.port));
+    if (own) return new Set([...own.bind.filter((binding) => !binding.boolean).map((binding) => binding.port), ...own.sockets ?? []]);
     return new Set([...PANEL_DIALS[kind.id] ?? [], ...kind.in.filter((port) => onGenericFace(kind, port, params)).map((port) => port.name)]);
 }
 

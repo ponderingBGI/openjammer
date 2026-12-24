@@ -1863,7 +1863,10 @@ fn a_client_brings_a_sound_kept_beside_the_patch_into_the_song() {
     let (lines, ok) = one.ask(&format!("song sound {}", "0".repeat(64)));
     assert!(!ok && lines.join("").contains("no blob"), "{lines:?}");
     let (lines, ok) = one.ask(&format!("song sound {not_sound}"));
-    assert!(!ok && lines.join("").contains("not a WAV"), "{lines:?}");
+    assert!(
+        !ok && lines.join("").contains("not a sound file"),
+        "{lines:?}"
+    );
     let (_, ok) = one.ask("song sound ../p.oj");
     assert!(!ok);
     // Brought in as an audio node and a clip of it, with its gain and

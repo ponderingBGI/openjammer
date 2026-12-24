@@ -8,6 +8,7 @@
 
 use super::{Stage, BLOCK};
 use oj_core::EVENTS_PER_BLOCK;
+use std::fmt::Arguments;
 use std::io::Write;
 
 /// The most frames of a piece: a sixth of a second at 48 kHz.
@@ -74,9 +75,17 @@ impl Pieces {
     /// Hand over the next samples of a sound, for each frame one per
     /// channel: at most [`PIECE`] frames. Where nobody takes them away, as
     /// in a render, what there is no room for is let go. `name` is what its
-    /// file is called, or nothing for one called after its node.
-    pub fn hand(&mut self, node: &str, of: Sound, samples: &[f32], then: Then, name: &str) {
-        let bytes = node.len() + name.len() + HEAD + size_of_val(samples);
+    /// file is called, or nothing for one called after its node; `<name>
+    /// <bars>` for bars that were asked for by a press on a speaker's `keep`.
+    pub fn hand(
+        &mut self,
+        node: &str,
+        of: Sound,
+        samples: &[f32],
+        then: Then,
+        name: Option<Arguments<'_>>,
+    ) {
+        let bytes = node.len() + HEAD + size_of_val(samples);
         if self.out.capacity() - self.out.len() < bytes || self.ends.len() == self.ends.capacity() {
             return;
         }
@@ -89,8 +98,8 @@ impl Pieces {
         // Writing into a `Vec` does not fail.
         let _ = write!(self.out, "{node} {number} {channels} {rate} {then}");
         let _ = match name {
-            "" => writeln!(self.out),
-            name => writeln!(self.out, " {name}"),
+            None => writeln!(self.out),
+            Some(name) => writeln!(self.out, " {name}"),
         };
         for sample in samples {
             self.out.extend_from_slice(&sample.to_le_bytes());

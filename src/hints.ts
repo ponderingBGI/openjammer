@@ -41,6 +41,7 @@ export const HINTS = {
     markStep: { hint: 'Letters put notes in', keys: 'Esc' },
     markSnap: { hint: 'Snapping is off', keys: 'Alt+G' },
     markGrid: { hint: 'Grid', keys: '[ ]' },
+    keepPhrase: { hint: 'The last phrase, on a pad' },
     keepInk: { hint: 'Keep', keys: 'Enter' },
     arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
     laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
@@ -130,7 +131,9 @@ export const HINTS = {
     loopDrop: { hint: 'Take this layer away' },
     loopClear: { hint: 'Clear' },
     recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
-    librarySound: { hint: 'Hear it', explain: 'Press it, or walk with the arrows. Enter or a drag puts it to use; double-click its name to change it, and #word there tags it.' },
+    librarySound: { hint: 'Hear it', explain: 'Press it, or walk with the arrows; a press along its wave starts there. Enter, a double press or a drag puts it to use.' },
+    libraryWords: { hint: 'Name and #tags', explain: 'Change its name, and add tags as #words. Choose several to tag them all.' },
+    libraryKeep: { hint: 'Keep this search', explain: 'It stands among the tags from then on. Press again to let go of it.' },
     libraryMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
     libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 
@@ -149,6 +152,16 @@ export const HINTS = {
     tabAbout: { hint: 'Version and diagnostics', explain: 'Version, diagnostics and the source.' },
 
     // ── Empty node cards: a glyph and two words, the sentence here ──────────
+    emptySong: { hint: 'Drop a song', explain: 'Drop a file or a library sound here, or press to choose one.' },
+    songSupply: { hint: 'Find this song', explain: 'Its file is not on this computer. Drop it here, or press to choose it.' },
+    songPlay: { hint: 'Play the song', explain: 'It comes in on the next line of the beat that plays. Where none plays, the beat starts with it.' },
+    songWaits: { hint: 'Call it off' },
+    songStop: { hint: 'Stop the song' },
+    songTempo: { hint: 'Give the set this tempo', explain: 'At once while nothing plays, over four bars while something does.' },
+    songHalf: { hint: 'Half the tempo' },
+    songDouble: { hint: 'Twice the tempo' },
+    songPlace: { hint: 'Where in the song' },
+    songLoop: { hint: 'Go round', explain: 'From the beat it is on. Press again and the song goes on.' },
     emptySampler: { hint: 'Drop a sample', explain: 'Drop a file, a clip or a library sample here.' },
 
     // ── The Picture card (generator kinds) ──────────────────────────────────

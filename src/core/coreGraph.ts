@@ -45,6 +45,7 @@ import { attachCoreInk } from './coreInk';
 import { attachPageInput, inputFor } from './coreInput';
 import { attachSoundInk } from './coreSoundInk';
 import { attachTakeNames } from './coreLibrary';
+import { attachKeep } from './keepHeard';
 import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
@@ -653,6 +654,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
+        attachKeep(session),
         attachCoreSong(session, (line, undo) => passOver(line, undo, true)),
         attachCoreInk(session),
         attachSoundInk(session),

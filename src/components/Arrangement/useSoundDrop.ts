@@ -24,6 +24,7 @@ import type { Arrangement } from '../../song/types';
 import { dropSounds, songTakesSounds, soundName, useArrangementStore, type SoundDrop } from '../../store/arrangementStore';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { LANE_HEIGHT } from '../../store/trackLaneViewStore';
+import { droppedFiles, heldSounds } from '../../utils/droppedFiles';
 import { filesToCanvas } from '../Canvas/filesToCanvas';
 
 /** Where sounds are held, or on their way to: on a track of sound, or on tracks to be made under one (`under`, or under them all). */
@@ -55,7 +56,7 @@ export interface SoundGhost {
 /** Whether what is dragged may be a sound. A file says what it is only by its type, and some have none. */
 function carriesSound({ dataTransfer }: DragEvent): boolean {
     if (!songTakesSounds()) return false;
-    if (dataTransfer.types.includes(BLOB_DRAG_TYPE)) return true;
+    if (dataTransfer.types.includes(BLOB_DRAG_TYPE) || heldSounds(dataTransfer).length) return true;
     if (!dataTransfer.types.includes('Files')) return false;
     const files = [...dataTransfer.items ?? []].filter((item) => item.kind === 'file');
     return !files.length || files.some(({ type }) => !type || /^(audio|video)\/|^application\/(ogg|octet-stream)/.test(type));
@@ -149,7 +150,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             event.preventDefault();
             event.dataTransfer.dropEffect = 'copy';
             const files = [...event.dataTransfer.items ?? []].filter((item) => item.kind === 'file').length;
-            const next = placeAt(event, Math.max(1, files));
+            const next = placeAt(event, Math.max(1, files, heldSounds(event.dataTransfer).length));
             useEditingContextStore.getState().setSnapIndicatorTick(next.tick);
             if (held && held.tick === next.tick && held.on === next.on && held.under === next.under && held.lanes === next.lanes) return;
             setParting(true);
@@ -164,6 +165,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             const blob = event.dataTransfer.getData(BLOB_DRAG_TYPE);
             const files = [...event.dataTransfer.files];
             const notes = blob ? [] : files.filter(isMidiFile);
+            const shelf = heldSounds(event.dataTransfer);
             const sounds: SoundDrop[] = blob ? [{ blob }] : files.filter(isSoundFile).map((file) => ({ file }));
             letGo();
             if (!blob && sounds.length + notes.length < files.length) filesToCanvas(files.filter((file) => !isSoundFile(file) && !isMidiFile(file)));
@@ -174,11 +176,11 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
                 setParting(false);
                 void dropNotes(notes, tick, { ...(lane ? { on: lane } : {}), ...(under ? { under } : {}) }).then(told);
             }
-            if (!sounds.length) return;
-            const place = placeAt(event, sounds.length, false);
+            if (!sounds.length && !shelf.length) return;
+            const place = placeAt(event, sounds.length || shelf.length, false);
             const id = nextId.current++;
             // What a row of the library is called comes with it.
-            const names = sounds.map((sound) => ('blob' in sound ? soundName({ blob, name: blob.split(':').slice(2).join(':') }) : soundName(sound)).replace(/\.[^.]+$/, ''));
+            const names = shelf.length ? shelf.map(({ name }) => name) : sounds.map((sound) => ('blob' in sound ? soundName({ blob, name: blob.split(':').slice(2).join(':') }) : soundName(sound)).replace(/\.[^.]+$/, ''));
             setParting(false);
             setArrivals((all) => [...all, { ...place, id, names }]);
             const gone = () => setArrivals((all) => all.filter((arrival) => arrival.id !== id));
@@ -188,6 +190,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             });
             // One that is still being kept lands when it is.
             if (blob) whenKept(blob, (kept) => drop([{ blob: kept }]), gone);
+            else if (shelf.length) void droppedFiles(event.dataTransfer).then((files) => drop(files.map(({ file }) => ({ file }))));
             else drop(sounds);
         },
     };

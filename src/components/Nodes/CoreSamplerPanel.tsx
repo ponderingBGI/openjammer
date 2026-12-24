@@ -33,6 +33,7 @@ import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleInfo, type SampleLoad, type SoundLetGo } from '../../core/coreSamples';
+import { asSample } from '../../core/playerSongs';
 import { fileOf, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
 import { AS_PADS, keepOnPad, speakerFor } from '../../core/keepHeard';
 import { whenKept } from '../../core/keptDrag';
@@ -41,6 +42,7 @@ import { freePad, freeZone, listedZones, padsOf, rootPort, zoneForKey, zonePort,
 import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
 import { useLibraryStore } from '../../store/libraryStore';
 import { useGraphStore } from '../../store/graphStore';
+import { carriesFiles } from '../../utils/droppedFiles';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { isBlackKey, noteLabel } from '../controls/noteNames';
@@ -50,7 +52,7 @@ import { SamplePads } from './drawn/SamplePads';
 import './SamplerNode.css';
 import './CoreSamplerPanel.css';
 
-const carries = (event: DragEvent) => event.dataTransfer.types.includes('Files') || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
+const carries = (event: DragEvent) => carriesFiles(event.dataTransfer) || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
 
 /**
  * Loading into a zone: a file, a library row, or nothing (taking it out).
@@ -69,6 +71,7 @@ function useZoneLoader(node: GraphNode, fresh: boolean) {
     const report = (n: number, still: () => boolean) => (load: SampleLoad | null) => {
         if (still()) setLoads((was) => ({ ...was, [n]: load }));
     };
+    const refused = (n: number, still: () => boolean) => (error: Error) => report(n, still)({ stage: 'refused', name: '', reason: error.message });
     /** With the key it sounds at, when it is a new pad. */
     const keyed = (n: number, root: number | undefined) => (root === undefined ? undefined : { [rootPort(n)]: String(root), ...(fresh ? AS_PADS : {}) });
     const file = (n: number, chosen: File | undefined, root?: number) => {
@@ -80,11 +83,12 @@ function useZoneLoader(node: GraphNode, fresh: boolean) {
     const constant = (n: number, named: string, root?: number) => {
         if (!binding) return;
         const still = turn(n);
-        void binding.setInput(node.id, zonePort(n), named, 'Load sample', keyed(n, root)).then((ok) => ok && report(n, still)(null));
+        void asSample(binding.session, named).then((read) => still() && binding.setInput(node.id, zonePort(n), read, 'Load sample', keyed(n, root)))
+            .then((ok) => ok && report(n, still)(null), refused(n, still));
     };
     const take = (n: number, what: SoundLetGo, root?: number) => {
         if ('constant' in what) whenKept(what.constant, (named) => constant(n, named, root));
-        else file(n, what.file, root);
+        else void what.file().then((read) => file(n, read, root), () => undefined);
     };
     /** Take a zone's sample out, and a later zone's root with it, as one step of undo. */
     const clear = (n: number) => {
@@ -102,7 +106,7 @@ function useZoneLoader(node: GraphNode, fresh: boolean) {
     const row = (n: number, chosen: CoreLibraryRow) => {
         if (!binding) return;
         const still = turn(n);
-        void loadOnNode(binding, node.id, zonePort(n), chosen).then((ok) => ok && report(n, still)(null));
+        void loadOnNode(binding, node.id, zonePort(n), chosen).then((ok) => ok && report(n, still)(null), refused(n, still));
     };
     return { loads, file, take, clear, row };
 }
@@ -182,7 +186,7 @@ function LibraryChoice({ onChoose, label }: { onChoose: (row: CoreLibraryRow) =>
     // The list scrolls under the wheel; the canvas does not pan.
     const { ref: wheelRef } = useScrollCapture<HTMLDivElement>({ capture: false });
     const rows = useMemo(
-        () => (list ? libraryRows(list, items, query, null).filter((row) => row.blob.where !== 'missing' && /\.wav$/i.test(fileOf(row.blob))) : []),
+        () => (list ? libraryRows(list, items, query).filter((row) => row.blob.where !== 'missing' && /\.wav$/i.test(fileOf(row.blob))) : []),
         [list, items, query],
     );
     return <div className="core-sampler__library">

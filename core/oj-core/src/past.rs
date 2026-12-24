@@ -11,7 +11,9 @@ use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt::Write;
+use core::fmt::{self, Write};
+
+use crate::{Io, Step};
 
 /// How much is held, in seconds.
 pub const SECONDS: f32 = 60.0;
@@ -84,14 +86,23 @@ impl Which {
         }
     }
 
-    /// What its file is called, for one that `node` played.
-    pub fn name(&self, node: &str) -> String {
-        let own = node.rsplit('/').next().unwrap_or_default();
+    /// How many bars it is; none for a phrase or a part.
+    pub fn bars(&self) -> usize {
         match self {
-            Which::Bars(1) => format!("{own}-1-bar"),
-            Which::Bars(n) => format!("{own}-{n}-bars"),
-            Which::Phrase => format!("{own}-phrase"),
-            Which::Between(..) => format!("{own}-part"),
+            Which::Bars(n) => *n,
+            Which::Phrase | Which::Between(..) => 0,
+        }
+    }
+}
+
+/// What its file is called.
+impl fmt::Display for Which {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Which::Bars(1) => f.write_str("1-bar"),
+            Which::Bars(n) => write!(f, "{n}-bars"),
+            Which::Phrase => f.write_str("phrase"),
+            Which::Between(..) => f.write_str("part"),
         }
     }
 }
@@ -109,6 +120,8 @@ pub struct Past {
     /// The loudest sample of each [`POINT`] frames, as a ring too.
     points: Vec<f32>,
     lines: VecDeque<Line>,
+    /// What was asked for at the speaker's `keep` input.
+    asked: Option<Which>,
 }
 
 impl Past {
@@ -139,6 +152,7 @@ impl Past {
             to: 0,
             points: alloc::vec![0.0; room / POINT],
             lines: VecDeque::with_capacity(LINES),
+            asked: None,
         }
     }
 
@@ -147,8 +161,32 @@ impl Past {
         self.rate
     }
 
+    /// The speaker plays a block: its sound before its volume and its mute,
+    /// and a press on its `keep`.
+    pub fn step(&mut self, step: &Step, io: &Io<'_>) {
+        let [input, _volume, _mute, more @ ..] = &step.ins[..] else {
+            return;
+        };
+        let last = (input.channels.max(1) as usize - 1).min(1);
+        self.hear(io.channel(input, 0), io.channel(input, last));
+        if let [keep, bars] = more {
+            if !io.events(keep).is_empty() {
+                self.asked = Some(match io.value(bars) as usize {
+                    0 => Which::Phrase,
+                    n => Which::Bars(n),
+                });
+            }
+        }
+    }
+
+    /// The stretch that was asked for at the speaker's `keep` since this was
+    /// last called.
+    pub fn asked(&mut self) -> Option<Which> {
+        self.asked.take()
+    }
+
     /// Take a block of what was played.
-    pub fn hear(&mut self, left: &[f32], right: &[f32]) {
+    fn hear(&mut self, left: &[f32], right: &[f32]) {
         // A sample that is not a number is silence where it is heard.
         let clean = |sample: f32| if sample.is_finite() { sample } else { 0.0 };
         let (mut left, mut right) = (left, right);

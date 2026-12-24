@@ -8,7 +8,7 @@
 //! A render holds nothing: nobody listened to it.
 
 use crate::recorder::{make_take, Take};
-use oj_core::past::{Cut, Past};
+use oj_core::past::{Cut, Past, Which};
 use oj_core::{Io, Step};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -83,15 +83,22 @@ impl Pasts {
         }
     }
 
-    /// The speaker `node` plays a block: its sound before its volume and its
-    /// mute.
+    /// The speaker `node` plays a block.
     pub(crate) fn hear(&mut self, node: &str, step: &Step, io: &Io<'_>) {
-        let (Some(Held::Here(past)), Some(input)) = (self.nodes.get_mut(node), step.ins.first())
-        else {
-            return;
-        };
-        let last = (input.channels.max(1) as usize - 1).min(1);
-        past.hear(io.channel(input, 0), io.channel(input, last));
+        if let Some(Held::Here(past)) = self.nodes.get_mut(node) {
+            past.step(step, io);
+        }
+    }
+
+    /// What was asked for at the `keep` of a speaker since this was last
+    /// called, and of which.
+    pub fn asked(&mut self) -> Vec<(String, Which)> {
+        (self.nodes.iter_mut())
+            .filter_map(|(node, held)| match held {
+                Held::Here(past) => Some((node.clone(), past.asked()?)),
+                Held::Nothing | Held::Coming(_) => None,
+            })
+            .collect()
     }
 
     /// Bars of `long` frames began on these frames of the last block, which

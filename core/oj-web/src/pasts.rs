@@ -8,24 +8,50 @@ use super::{Half, Stage};
 use oj_core::past::{Cut, Past, Which, PIECE, SIDES};
 use oj_core::{Io, Program, Step};
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 
 /// The most stretches that are copied out one after another.
 const MOST: usize = 16;
 
 /// A stretch on its way to the page.
 struct Keep {
-    node: String,
-    /// What its file is called.
-    name: String,
+    node: Rc<str>,
+    which: Which,
+    /// It was asked for at the speaker's `keep`, and not by a request.
+    by_hand: bool,
     sound: Sound,
     cut: Cut,
     /// How many of its frames were handed over.
     at: usize,
 }
 
+impl Keep {
+    fn new(
+        node: &Rc<str>,
+        (which, cut): (Which, Cut),
+        rate: u32,
+        number: u32,
+        by_hand: bool,
+    ) -> Keep {
+        let sound = Sound {
+            number,
+            channels: SIDES,
+            rate,
+        };
+        Keep {
+            node: node.clone(),
+            which,
+            by_hand,
+            sound,
+            cut,
+            at: 0,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Pasts {
-    nodes: BTreeMap<String, Past>,
+    nodes: BTreeMap<Rc<str>, Past>,
     keeps: VecDeque<Keep>,
     /// A piece on its way out, in memory used again.
     piece: Vec<f32>,
@@ -42,7 +68,7 @@ impl Pasts {
 
     pub fn rename(&mut self, from: &str, to: &str) {
         if let Some(past) = self.nodes.remove(from) {
-            self.nodes.insert(to.to_string(), past);
+            self.nodes.insert(to.into(), past);
         }
     }
 
@@ -50,7 +76,7 @@ impl Pasts {
     /// over at a time.
     pub fn one(&self) -> Option<&str> {
         let longest = self.nodes.keys().max_by_key(|node| node.len());
-        longest.map(String::as_str)
+        longest.map(|node| &**node)
     }
 }
 
@@ -69,32 +95,30 @@ impl Stage {
             .map(|step| program.nodes[step.node as usize].as_str())
             .collect();
         let (pasts, pieces) = (&mut self.pasts, &mut self.pieces);
-        pasts.nodes.retain(|node, _| nodes.contains(&node.as_str()));
+        pasts.nodes.retain(|node, _| nodes.contains(&&**node));
         pasts.keeps.retain(|keep| {
-            let stays = nodes.contains(&keep.node.as_str());
+            let stays = nodes.contains(&&*keep.node);
             if !stays {
-                pieces.hand(&keep.node, keep.sound, &[], Then::Gone, "");
+                pieces.hand(&keep.node, keep.sound, &[], Then::Gone, None);
             }
             stays
         });
         for node in nodes {
             if !pasts.nodes.contains_key(node) {
                 let past = Past::new(self.sample_rate);
-                pasts.nodes.insert(node.to_string(), past);
+                pasts.nodes.insert(node.into(), past);
                 pasts.piece.reserve(PIECE * SIDES);
                 pasts.keeps.reserve(MOST);
             }
         }
     }
 
-    /// A speaker plays a block: its sound before its volume and its mute.
+    /// A speaker plays a block.
     pub(super) fn remember(&mut self, step: &Step, io: &Io<'_>) {
         let node = self.names[step.node as usize].as_str();
-        let (Some(past), Some(input)) = (self.pasts.nodes.get_mut(node), step.ins.first()) else {
-            return;
-        };
-        let last = (input.channels.max(1) as usize - 1).min(1);
-        past.hear(io.channel(input, 0), io.channel(input, last));
+        if let Some(past) = self.pasts.nodes.get_mut(node) {
+            past.step(step, io);
+        }
     }
 
     /// After a block of `frames`, whose sound came `late` frames after its
@@ -102,9 +126,19 @@ impl Stage {
     pub(super) fn remembered(&mut self, frames: usize, late: u32) {
         let (bars, long) = self.transports.bars();
         let pasts = &mut self.pasts;
-        for past in pasts.nodes.values_mut() {
+        for (node, past) in &mut pasts.nodes {
             for bar in bars {
                 past.bar(frames, *bar as usize + late as usize, long);
+            }
+            // Refused as a request is, when it was not played yet.
+            let Some((which, Ok(cut))) = past.asked().map(|which| (which, past.cut(which))) else {
+                continue;
+            };
+            if pasts.keeps.len() < MOST {
+                let number = self.pieces.number();
+                pasts
+                    .keeps
+                    .push_back(Keep::new(node, (which, cut), past.rate(), number, true));
             }
         }
         let Some(keep) = pasts.keeps.front_mut() else {
@@ -119,7 +153,12 @@ impl Stage {
             Some(_) if keep.at < keep.cut.frames() => Then::More,
             Some(_) => Then::End,
         };
-        (self.pieces).hand(&keep.node, keep.sound, &pasts.piece, then, &keep.name);
+        let (which, bars) = (keep.which, keep.which.bars());
+        let name = match keep.by_hand {
+            true => format_args!("{which} {bars}"),
+            false => format_args!("{which}"),
+        };
+        (self.pieces).hand(&keep.node, keep.sound, &pasts.piece, then, Some(name));
         if !matches!(then, Then::More) {
             pasts.keeps.pop_front();
         }
@@ -143,19 +182,10 @@ impl Stage {
         if self.pasts.keeps.len() >= MOST {
             return Err(format!("{MOST} are being kept already"));
         }
-        let sound = Sound {
-            number: self.pieces.number(),
-            channels: SIDES,
-            rate,
-        };
-        self.pasts.keeps.push_back(Keep {
-            node: node.to_string(),
-            name: which.name(node),
-            sound,
-            cut,
-            at: 0,
-        });
-        Ok(sound.number)
+        let number = self.pieces.number();
+        let keep = Keep::new(&node.into(), (which, cut), rate, number, false);
+        self.pasts.keeps.push_back(keep);
+        Ok(number)
     }
 }
 
@@ -169,7 +199,7 @@ mod tests {
     fn what_a_speaker_played_is_handed_over_while_it_plays_on() {
         let mut s = Session::new();
         for kind in [
-            "kind audio.out\nin audio stream formats=1,2\nin volume value default=1\nin mute value default=0",
+            "kind audio.out\nin audio stream formats=1,2\nin volume value default=1\nin mute value default=0\nin keep event trigger\nin bars value default=0",
             "kind audio.in\nin channel value default=1\nin mute value default=0\nout audio stream\nout stereo stream formats=2",
             "kind ctl.one\nout value value",
         ] {
@@ -215,19 +245,23 @@ mod tests {
         assert!(s.say("node x ctl.one", 0).ends_with("ok"));
         run(&mut s, 10, &mut kept, &mut heads);
         assert_eq!(heads.len(), 4, "{heads:?}");
-        assert_eq!(heads[0], "out 1 2 48000 more out-part");
-        assert_eq!(heads[3], "out 1 2 48000 end out-part");
+        assert_eq!(heads[0], "out 1 2 48000 more part");
+        assert_eq!(heads[3], "out 1 2 48000 end part");
         assert_eq!(kept.len(), 60_000);
         for i in 200..29_800 {
             let played = ((10_000 + i as u32) % 4096) as f32 / 4096.0 - 0.5;
             assert_eq!(kept[i * 2..i * 2 + 2], [played, played], "{i}");
         }
+        // A press on the speaker keeps what its bars say: with none, the phrase.
+        assert!(s.say("fire out.keep", 0).ends_with("ok"));
+        run(&mut s, 12, &mut kept, &mut heads);
+        assert_eq!(heads.last().unwrap(), "out 2 2 48000 end phrase 0");
         // One whose speaker goes is let go.
-        assert!(s.say("past out keep 0 50000", 0).starts_with("keeping 2"));
+        assert!(s.say("past out keep 0 50000", 0).starts_with("keeping 3"));
         run(&mut s, 1, &mut kept, &mut heads);
         assert!(s.say("del out", 0).ends_with("ok"));
         run(&mut s, 1, &mut kept, &mut heads);
-        assert_eq!(heads.last().unwrap(), "out 2 2 48000 gone");
+        assert_eq!(heads.last().unwrap(), "out 3 2 48000 gone");
         assert!(s.say("past out", 0).ends_with("refused"));
     }
 }

@@ -752,7 +752,7 @@ test('a recorder in a page records what is played; the take is dragged onto the 
     await page.getByRole('button', { name: 'OpenJammer', exact: true }).hover();
     await page.getByRole('button', { name: 'View', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Library' }).click();
-    await expect(page.getByText('rec.wav', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('rec', { exact: true }).first()).toBeVisible();
     if (process.env.OJ_SHOT) await page.screenshot({ path: process.env.OJ_SHOT.replace('.png', '-library.png') });
     expect(errors).toEqual([]);
 });

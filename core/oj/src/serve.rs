@@ -1190,6 +1190,9 @@ struct Service {
     /// The takes recorded by hand, kept on the disk as they record.
     /// Makes the files of what is kept of what the speakers played.
     heard: crate::pasts::Keeper,
+    /// How many bars a press on a speaker's `keep` asked for, by the number
+    /// of what is kept of them.
+    kept_by_hand: BTreeMap<u64, usize>,
     kept_takes: crate::kept_takes::Kept,
     /// A pass could not be put in the song: the journal stays, for the
     /// next open to try again.
@@ -1198,6 +1201,8 @@ struct Service {
     reached: Instant,
     /// Reads the sounds the song plays, off the engine's thread.
     decoder: Option<crate::sounds::Decoder>,
+    /// Looks at songs for `wave`: started with the first one asked about.
+    song_listener: Option<crate::songs::Listener>,
     /// The song changed since its sounds were last looked at.
     sounds_due: bool,
     /// Passes recorded as sound, and the recorders' takes for them.
@@ -1744,10 +1749,12 @@ pub fn serve(
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
         heard: Default::default(),
+        kept_by_hand: BTreeMap::new(),
         kept_takes: Default::default(),
         journal_kept: !recovered.done,
         reached: Instant::now(),
         decoder,
+        song_listener: None,
         sounds_due: true,
         sound_takes: crate::sounds::Recording::default(),
         commits: std::collections::VecDeque::new(),
@@ -3756,6 +3763,12 @@ impl Service {
                 self.stop = true;
             }
             self.stage.player.sandbox.pasts.collect();
+            for (speaker, which) in self.stage.player.sandbox.pasts.asked() {
+                // Refused as a request is, when it was not played yet.
+                if let Ok(number) = self.keep_past(&speaker, which) {
+                    self.kept_by_hand.insert(number, which.bars());
+                }
+            }
             for take in self.heard.made() {
                 self.say_kept(&take);
             }
@@ -3780,6 +3793,9 @@ impl Service {
             self.keep_takes(false);
             self.collect_takes();
             self.feed_sounds();
+            for hash in self.stage.player.sandbox.songs.waves.news() {
+                self.tell_all(&format!("waved {}", crate::hash::hex(&hash)));
+            }
             let due = self.stage.player.sandbox.plugins.due();
             if !due.is_empty() {
                 self.stage.leave();
@@ -3937,14 +3953,35 @@ impl Service {
     }
 
     /// Tell everyone of a stretch of what a speaker played that was kept:
-    /// a take's line, with the number its `keep` was answered with.
+    /// a take's line, with the number its `keep` was answered with, and how
+    /// many bars were asked for when it was a press on the speaker's `keep`.
     fn say_kept(&mut self, take: &crate::recorder::Take) {
+        let by_hand = self.kept_by_hand.remove(&take.count);
+        let by_hand = by_hand.map_or(String::new(), |bars| format!(" keep={bars}"));
         for line in self.recorded(take) {
             match line.starts_with("recorded ") {
-                true => self.tell_all(&format!("{line} past={}", take.count)),
+                true => self.tell_all(&format!("{line} past={}{by_hand}", take.count)),
                 false => self.tell_all(&line),
             }
         }
+    }
+
+    /// Keep a stretch of what a speaker played as a sound: the number it is
+    /// told under once its file is made.
+    fn keep_past(&mut self, node: &str, which: oj_core::past::Which) -> Result<u64, String> {
+        let past = (self.stage.player.sandbox.pasts.get(node))
+            .ok_or_else(|| format!("{node} is not an audio.out node that plays"))?;
+        let cut = past.cut(which)?;
+        let (what, rate) = ((node, which.to_string()), past.rate());
+        let folder = crate::blobs::own_dir(&self.path);
+        let stage = &mut self.stage;
+        self.heard.keep(what, (cut, rate), folder, |cut, at, into| {
+            let past = stage.player.sandbox.pasts.get(node)?;
+            let copied = past.piece(cut, at, into);
+            // The sound has its turn between two pieces.
+            stage.leave();
+            copied
+        })
     }
 
     /// The `past` request: `past <node> [<frame>]` says what a speaker
@@ -3959,27 +3996,17 @@ impl Service {
             return Err(vec![USAGE.into()]);
         };
         let none = || vec![format!("{node} is not an audio.out node that plays")];
-        let past = (self.stage.player.sandbox.pasts.get(node)).ok_or_else(none)?;
         let since = match rest {
             [] => 0,
             ["keep", rest @ ..] => {
                 let which = Which::parse(rest).ok_or_else(|| vec![USAGE.to_string()])?;
-                let cut = past.cut(which).map_err(|why| vec![why])?;
-                let (what, rate) = ((*node, which.name(node)), past.rate());
-                let folder = crate::blobs::own_dir(&self.path);
-                let stage = &mut self.stage;
-                let kept = self.heard.keep(what, (cut, rate), folder, |cut, at, into| {
-                    let past = stage.player.sandbox.pasts.get(node)?;
-                    let copied = past.piece(cut, at, into);
-                    // The sound has its turn between two pieces.
-                    stage.leave();
-                    copied
-                });
-                return Ok(vec![format!("keeping {}", kept.map_err(|why| vec![why])?)]);
+                let kept = self.keep_past(node, which).map_err(|why| vec![why])?;
+                return Ok(vec![format!("keeping {kept}")]);
             }
             [since] => since.parse().map_err(|_| vec![USAGE.to_string()])?,
             _ => return Err(vec![USAGE.into()]),
         };
+        let past = (self.stage.player.sandbox.pasts.get(node)).ok_or_else(none)?;
         Ok(vec![format!("past {node} {}", past.say(since))])
     }
 
@@ -6749,6 +6776,7 @@ impl Service {
                 self.scan(Some(file.to_string()))
             }
             // Answered from the fetching thread, in its turn.
+            ["wave", hash] => self.wave(hash),
             ["fetch", hash] => match self.fetch(client, hash, false) {
                 Ok(()) => return,
                 Err(why) => Err(why),
@@ -6976,6 +7004,25 @@ impl Service {
             }
         };
         self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Sound)
+    }
+
+    /// `wave <hash>`: where the beats of a song kept beside the patch are,
+    /// and its drawing. A song not looked at yet `waits` and is looked at
+    /// beside the engine: everyone hears `waved <hash>` once it is.
+    fn wave(&mut self, hex: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        if self.store.held(&hash).is_none() && self.store.locate(&hash).is_none() {
+            return Err(vec![format!("no blob {hex} is kept beside the patch")]);
+        }
+        if self.song_listener.is_none() {
+            let waves = self.stage.player.sandbox.songs.waves.clone();
+            let listener = crate::songs::Listener::start(&self.path, waves);
+            self.song_listener = Some(listener.map_err(|why| vec![why])?);
+        }
+        let answer =
+            (self.song_listener.as_ref()).map_or(Ok(Vec::new()), |listener| listener.wave(&hash));
+        answer.map_err(|why| vec![format!("blob {hex} cannot be drawn: {why}")])
     }
 
     /// Apply one op from a client to the song file, play the song as it
@@ -8820,8 +8867,7 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
         "sound {hex} frames={} rate={} channels={} peaks={}",
         kept.frames,
         kept.rate,
-        // More than two channels: the first two are played.
-        kept.channels.min(2),
+        kept.channels,
         Const::Text(kept.peaks)
     )])
 }
