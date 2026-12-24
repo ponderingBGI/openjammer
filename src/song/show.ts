@@ -168,7 +168,12 @@ export function followShow(): () => void {
             // Another listener may have edited the song since this was said.
             const { arrangement, isGestureOpen } = useArrangementStore.getState();
             const held = isGestureOpen();
-            if (arrangement !== seen) changed(arrangement, held);
+            if (arrangement !== seen) {
+                // What makes another loop of it, as pulling it out does, was not done in this one.
+                const next = loopOf(arrangement);
+                if (!held && of && !(next && isOf(of, next))) stop();
+                changed(arrangement, held);
+            }
             const loop = state.loopOn ? loopOf(settled) : undefined;
             const rolls = loop && state.isPlaying && !state.isRecording && state.transportMotion === 1 && state.transportPending === null;
             if (!rolls || (of && !isOf(of, loop))) stop();

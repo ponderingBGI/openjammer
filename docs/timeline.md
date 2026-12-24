@@ -272,6 +272,28 @@ the lane of the microphone, an `audio.in`.
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed.
 
+## A loop played like a show
+
+`src/song/show.ts`, `src/song/unroll.ts`, `src/components/Arrangement/LoopRoll.tsx`.
+
+While a loop goes round, its rounds are remembered as they were heard: which tracks and clips were
+silent and from when on, what was played into it, where hands had its levels and dials. Nobody arms
+anything. Once something was done in it, a small roll hangs at the loop's end, thicker with each
+round. **Pull it to the right and the last rounds come off into the song**, one after another; a
+press lets off all of them. What lies behind the loop makes room, and the loop is as long as all of
+it.
+
+- **A gap is a track that was silent**, and a mute a hand meant for a beat is on the beat (120 ms).
+  What came the same round after round stays one clip that repeats, a dial or a level that was
+  turned has a line of automation, and the last round ends as the loop is now.
+- **It is heard as if nothing happened.** The song, the loop and the playhead change as one: what
+  plays goes on in the last round, with every note that is on (`transport along`, see
+  [the requests](../core/docs/service.md)). Undo puts it back into the loop at the same place of the
+  music. So does `goesAlong` in `show.ts`, for an undo and a redo later on.
+- **Listening is no show.** Rounds count from the first thing done on, with the one before it, and
+  up to four more after the last. Another loop is another show. A show is not saved, only what was
+  pulled out of it is; what is wired on the canvas meanwhile is the same in every round.
+
 ## The surface, top to bottom
 
 - **The transport** floats in the middle above the dock's edge ([shell.md](shell.md)). Nothing of

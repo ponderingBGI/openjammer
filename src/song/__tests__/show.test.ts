@@ -193,6 +193,26 @@ describe('a show pulled out', () => {
         expect(pullOut(store().arrangement!).length).toBeGreaterThan(0);
     });
 
+    it('has nothing of being pulled out in it: the round that went on then is as it was', () => {
+        played();
+        roll(600, 1.5 * BAR);
+        mute('bass', true);
+        roll(1.5 * BAR, 1.75 * BAR);
+        // Laid out, the bass is on again, with gaps where it was silent.
+        const before = pullOut(store().arrangement!);
+        store().beginGesture('Unroll the loop');
+        unroll(2);
+        store().commitGesture();
+        expect(store().arrangement!.tracks[1]!.mute).toBeFalsy();
+        useHistoryStore.getState().undo();
+        unroll();
+        const all = bars('bass');
+        store().setArrangement(song());
+        store().apply([{ kind: 'compound', verbs: before }]);
+        expect(all).toEqual(bars('bass'));
+        expect(all.at(-1)).toEqual([6, 1.5]);
+    });
+
     it('ends in the loop as it is now', () => {
         played();
         stop();

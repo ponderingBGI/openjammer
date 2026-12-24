@@ -4,6 +4,7 @@ import { announce } from '../../a11y/announce';
 import { HINTS } from '../../hints';
 import { keepShown } from '../../song/playInk';
 import { pullOut, useShow } from '../../song/show';
+import { dropMove } from '../../song/turns';
 import type { Location } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -35,6 +36,8 @@ export function LoopRoll({ loop, pxPerTick, onOut }: {
         const verbs = arrangement ? pullOut(arrangement) : [];
         if (!verbs.length) return;
         apply([{ kind: 'compound', verbs }]);
+        // A dial's movement in the loop is in what came out.
+        dropMove();
         announce(`${show.rounds} rounds are in the song.`);
         onOut?.(loop.startTick, loop.startTick + show.rounds * (loop.endTick - loop.startTick));
     };
@@ -66,6 +69,7 @@ export function LoopRoll({ loop, pxPerTick, onOut }: {
                 roll.blur();
                 if (!kept) return;
                 if (!dragged) return all();
+                dropMove();
                 if (count > 1) announce(`${count} rounds are in the song.`);
             },
         });
