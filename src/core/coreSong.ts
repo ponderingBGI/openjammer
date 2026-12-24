@@ -1272,6 +1272,14 @@ function sampleOf(arr: Arrangement, beats: number): number {
     return tickToSample(buildTempoMap(arr), Math.max(0, beats) * (arr.ppq ?? PPQ));
 }
 
+/** The song `read` with the tracks of `made` after its own, or nothing where the two use one name for two things. */
+function besides(read: Arrangement, made: Arrangement): Arrangement | null {
+    const names = (arr: Arrangement) => [...arr.tracks.flatMap((track) => [trackOf(track), ...track.clips.map((clip) => clip.id)]), ...Object.keys(arr.sources ?? {})];
+    const there = new Set(names(read));
+    if (names(made).some((name) => there.has(name))) return null;
+    return { ...read, tracks: [...read.tracks, ...made.tracks], sources: { ...read.sources, ...made.sources } };
+}
+
 /** The arrangement is being set from the engine's song: a read, not a song started. */
 let readingSong = false;
 
@@ -1301,6 +1309,9 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     /** A song from the engine to take in once the open gesture closes. */
     let waiting = false;
     let loaded = false;
+    /** What a hand or an agent wrote before the song of this document was first read, on an arrangement that held nothing. */
+    let early: Arrangement | null = null;
+    let opening = !store.getState().arrangement?.tracks.length;
     /** Tracks whose nodes were asked for. */
     const asked = new Set<string>();
     /** Those of them whose edit is not answered yet: until it is, the track plays what it was made for. */
@@ -1353,7 +1364,20 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         readingSong = true;
         try {
             if (!loaded || !state.arrangement) {
-                const held = arr.tracks.length || arr.sources || arr.locations ? arr : null;
+                const read = arr.tracks.length || arr.sources || arr.locations ? arr : null;
+                const both = early && (read ? besides(read, early) : early);
+                early = null;
+                opening = false;
+                if (both) {
+                    // What was written while the song was on its way is an edit of it, and is sent as one.
+                    state.setArrangement(both, { history: 'keep' });
+                    loaded = true;
+                    waiting = false;
+                    follow(cloneDoc(session.song));
+                    send(store.getState().arrangement!, arr);
+                    return;
+                }
+                const held = read;
                 // The first read is a document opened, not an edit: no undo across it.
                 // Read again (the engine was away), it opens nothing: what was done here can still be undone.
                 if (!loaded || held) state.setArrangement(held, loaded ? { history: 'keep' } : undefined);
@@ -2132,7 +2156,11 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             frame(next.position, next.state);
         }),
         store.subscribe((state, before) => {
-            if (adopting || !loaded) return;
+            if (adopting) return;
+            if (!loaded) {
+                if (opening && state.arrangement !== before.arrangement) early = state.arrangement?.tracks.length ? state.arrangement : null;
+                return;
+            }
             // A gesture's previews are not edits yet: what it commits is. A
             // fader, a pan or a line of automation is heard as it moves, though: it is
             // sent while it moves, one request at a time, and the gesture is

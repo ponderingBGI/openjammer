@@ -201,13 +201,14 @@ fn machines_follow_from_the_first_pulse_and_one_that_joins_starts_on_a_bar() {
         bytes(&stage, "Bass"),
         [vec![0xf2, 16, 0], vec![0xfb], vec![0xfc]]
     );
-    // 24 pulses in every beat: 5 beats and a bit at 100 beats a minute.
+    // 24 pulses in every beat, for 4 beats at 100 beats a minute. It played
+    // for 5, but the stop can come before the pulse on the last of them.
     let all = sent(&stage, "Rhythm");
     let start = all.iter().position(|(_, bytes)| bytes[0] == 0xfa).unwrap();
     let stop = all.iter().position(|(_, bytes)| bytes[0] == 0xfc).unwrap();
     let pulses: Vec<Instant> = all[start + 1..stop].iter().map(|(at, _)| *at).collect();
-    let long = pulses[120].duration_since(pulses[0]).as_secs_f64();
-    assert!((long - 3.0).abs() < 0.03, "{long}");
+    let long = pulses[96].duration_since(pulses[0]).as_secs_f64();
+    assert!((long - 2.4).abs() < 0.03, "{long}");
     // One that leads is not sent its own clock back.
     stage.ask(r#"clock from "Rhythm""#);
     stage.hears("clock", r#"clock "Rhythm" leads=on follows=off waits=1"#);

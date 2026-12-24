@@ -1,0 +1,18 @@
+/* A recorded instrument as the thing it is, played with a hand (`KindToy.css` has its paints). */
+
+.played-body {
+    width: 232px;
+    height: 104px;
+    border-radius: var(--radius-md);
+    background: var(--bg-canvas);
+    touch-action: none;
+    user-select: none;
+}
+.played-body.is-near { cursor: pointer; }
+
+.played-body__name {
+    fill: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    pointer-events: none;
+}

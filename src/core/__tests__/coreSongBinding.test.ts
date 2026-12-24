@@ -474,6 +474,43 @@ describe('the arrangement following a core session', () => {
         expect(songBeingRead()).toBe(false);
     });
 
+    describe('what is written before the song is read', () => {
+        const track = (id: string) => ({ id, ref: id, name: id, clips: [{ id: `${id}-c`, trackId: id, sourceId: `${id}-m`, startTick: 0, lengthTick: 3840 }] });
+        const made = (id: string) => normalizeArrangement({ name: 'S', ppq: 960, tempoBpm: 120, tracks: [track(id)], sources: { [`${id}-m`]: { id: `${id}-m`, kind: 'midi', name: id, lengthTick: 3840, notes: [{ id: 'n0', tick: 0, durTick: 480, pitch: 60, velocity: 100 }] } } } as unknown as Arrangement);
+        const tracks = () => useArrangementStore.getState().arrangement?.tracks.map((item) => item.id);
+
+        it('stays, and is sent to an engine without a song', async () => {
+            const session = new HeldSession();
+            attach(session);
+            useArrangementStore.getState().setArrangement(made('lead'), { history: 'record' });
+            session.giveSong([]);
+            await flush();
+            expect(tracks()).toEqual(['lead']);
+            expect(session.requests[0]!.line).toContain('node lead track');
+            expect(useHistoryStore.getState().entries).toHaveLength(1);
+        });
+
+        it('stands after the tracks of the song that is read', async () => {
+            const session = new HeldSession();
+            attach(session);
+            useArrangementStore.getState().setArrangement(made('lead'), { history: 'record' });
+            session.giveSong(SONG);
+            await flush();
+            expect(tracks()).toEqual(['t', 'lead']);
+            expect(session.requests[0]!.line).not.toContain('node t track');
+        });
+
+        it('gives way to a song that uses its names', async () => {
+            const session = new HeldSession();
+            attach(session);
+            useArrangementStore.getState().setArrangement(made('t'), { history: 'record' });
+            session.giveSong(SONG);
+            await flush();
+            expect(useArrangementStore.getState().arrangement?.tracks.map((item) => item.name)).toEqual(['T']);
+            expect(session.requests).toEqual([]);
+        });
+    });
+
     it('keeps what can be undone when an engine without a song comes back, and forgets it when a document opens', async () => {
         const undoable = () => useHistoryStore.getState().entries.length;
         const did = (label: string) => useHistoryStore.getState().record([{ domain: 'core', verb: { lines: ['set out.gain 0.5'] } }], [{ domain: 'core', verb: { lines: ['unset out.gain'] } }], label, 'graph');
