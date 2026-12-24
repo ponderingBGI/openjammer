@@ -55,6 +55,13 @@ describe('BC-10 Ripple', () => {
         const result = applyVerbs(arr, moveClips(arr, ['a'], 100, { ripple: true }).verbs).next;
         expect(result.tracks[0]!.clips.find((clip) => clip.id === 'later')!.startTick).toBe(2100);
     });
+
+    it.each([0, 100])('lets the clip go to another track, moved by %i, and what is later stays on its own', (delta) => {
+        const arr = arrangement();
+        const { tracks } = applyVerbs(arr, moveClips(arr, ['a'], delta, { ripple: true, toTrackId: 't2' }).verbs).next;
+        expect(tracks[0]!.clips.map(({ id, startTick }) => [id, startTick])).toEqual([['later', 2000 + delta]]);
+        expect(tracks[1]!.clips.map(({ id, startTick }) => [id, startTick]).sort()).toEqual([['a', 37 + delta], ['b', 400]]);
+    });
 });
 
 describe('BC-12 drag threshold and axis dominance', () => {

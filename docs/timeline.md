@@ -718,7 +718,8 @@ reported in the transport status and in the next `describe_arrangement` result.
   round is there and any of its notes can be taken: what is done to one is done in all, a note that
   leaves at the end comes in at the start, and what is played over it joins the round. For a fill,
   split the clip: what is cut off a loop gets notes of its own.
-- Move is Slide by default (BC-09); Ripple is explicit (BC-10). Trim and split preserve
+- Move is Slide by default (BC-09); Ripple is explicit (BC-10): what comes later on the clip's track goes
+  along in time and stays on that track, also when the clip itself is pulled to another. Trim and split preserve
   source-window meaning (BC-17/20); slip moves content under the clip (BC-19).
 - Nudge is grid-aware (BC-21). Object and range selection are exclusive (BC-23), and
   range delete/split preserve material outside the range (BC-25).
@@ -1106,7 +1107,8 @@ nothing new.
   for where the chosen clips lie. A stretch stays chosen, and in place of a clip the one that is
   heard now is, so the keys go on while a loop plays and the ring is that of a clip. Chosen
   tracks go together: the microphones of one drum kit. Sounds that are heard at once become takes
-  this way, one heard after the other.
+  this way, one heard after the other. The passes of one loop go as far as the longest of them, also when the
+  last was stopped early: behind a shorter one, what was heard there before goes on.
 - **The badge** at the end of a clip says which take of how many it is. Press it (or the ring, down and left) and
   the takes lie open under the lane, the oldest first: swipe over one and it is heard there, press
   one and it is heard as far as the choice under the hand reaches. What is not heard is veiled.

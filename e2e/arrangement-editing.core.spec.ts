@@ -98,6 +98,25 @@ test.describe('Wave 4a arrangement editing on the core', () => {
         await dragHorizontally(page, 1, 90);
         await expect.poll(() => later.evaluate((element) => (element as HTMLElement).style.left)).not.toBe(before);
     });
+
+    test('with Ripple on, a clip pulled down lands on that track, and undo brings it back', async ({ page }) => {
+        await openPaperSketch(page);
+        const lanes = page.locator('.arrangement-track');
+        const count = (lane: number) => lanes.nth(lane).locator('.arrangement-clip').count();
+        const [first, second] = [await count(0), await count(1)];
+        await page.keyboard.press('r');
+        await expect(page.locator('.arrangement-corner [data-mark="ripple"]')).toBeVisible();
+        const from = (await lanes.nth(0).locator('.arrangement-clip').first().boundingBox())!;
+        const to = (await lanes.nth(1).boundingBox())!;
+        const at = { x: from.x + 40, y: from.y + from.height * 0.8 };
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.down();
+        await page.mouse.move(at.x, to.y + to.height * 0.6, { steps: 8 });
+        await page.mouse.up();
+        await expect.poll(async () => [await count(0), await count(1)]).toEqual([first - 1, second + 1]);
+        await page.keyboard.press('Control+z');
+        await expect.poll(async () => [await count(0), await count(1)]).toEqual([first, second]);
+    });
 });
 
 test.describe('Wave 4b clipboard and range editing on the core', () => {
