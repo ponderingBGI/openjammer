@@ -2,14 +2,10 @@
  * AudioHealthPanel — toggling + the live status readout + the fix-it hand-offs.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import { AudioHealthPanel } from '../AudioHealthPanel';
-import { useAudioStore } from '../../../store/audioStore';
 
-beforeEach(() => {
-    useAudioStore.getState().setAudioContextReady(false);
-});
 afterEach(() => cleanup());
 
 function open(): void {

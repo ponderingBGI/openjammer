@@ -33,7 +33,7 @@ describe('parseBarBeat', () => {
 describe('TransportPillHost', () => {
     beforeEach(() => {
         useArrangementStore.getState().setArrangement(null);
-        useAudioStore.setState({ isAudioContextReady: false, currentMode: 1 });
+        useAudioStore.setState({ currentMode: 1 });
         useUiViewStore.setState({ surface: 'canvas' });
         useArrangementStore.setState({ transportAwaitedCommand: null, transportError: null, transportPending: null });
         vi.clearAllMocks();
@@ -51,7 +51,6 @@ describe('TransportPillHost', () => {
     describe('with a song', () => {
         beforeEach(() => {
             useArrangementStore.getState().setArrangement(emptySong());
-            useAudioStore.setState({ isAudioContextReady: true });
         });
 
         const looped = () => ({ ...emptySong(), locations: [{ id: 'loop-1', kind: 'loop' as const, name: 'Loop', startTick: 0, endTick: 3840 }] });

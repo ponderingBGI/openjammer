@@ -43,25 +43,30 @@ export function useOnlineStatus(): boolean {
 // ============================================================================
 
 interface UseServiceWorkerResult {
-  /** Whether the app is ready for offline use */
-  offlineReady: boolean;
   /** Whether a new version is available */
   needRefresh: boolean;
   /** Update to the new version */
   updateServiceWorker: () => void;
-  /** Dismiss the update notification */
-  dismissUpdate: () => void;
 }
 
 /** How often a long-open browser session re-checks for a new deployment (~1h). */
 const SW_UPDATE_POLL_MS = 60 * 60 * 1000;
 
 /**
+ * Whether a new version waits behind the one this browser has. A page that is
+ * reloaded while its very first version is still being stored hears of that
+ * one as if it were new: nothing is behind it, so there is nothing to update.
+ */
+async function newVersionWaits(): Promise<boolean> {
+  const registration = await navigator.serviceWorker.getRegistration();
+  return Boolean(registration?.active && registration.waiting);
+}
+
+/**
  * Hook for service worker updates
  * Note: This integrates with vite-plugin-pwa's virtual module
  */
 export function useServiceWorker(): UseServiceWorkerResult {
-  const [offlineReady, setOfflineReady] = useState(false);
   const [needRefresh, setNeedRefresh] = useState(false);
   const [updateSW, setUpdateSW] = useState<(() => void) | null>(null);
   const native = isTauri();
@@ -79,12 +84,9 @@ export function useServiceWorker(): UseServiceWorkerResult {
       if (cancelled) return;
       const update = registerSW({
         onNeedRefresh() {
-          if (cancelled) return;
-          setNeedRefresh(true);
-        },
-        onOfflineReady() {
-          if (cancelled) return;
-          setOfflineReady(true);
+          void newVersionWaits().then((waits) => {
+            if (waits && !cancelled) setNeedRefresh(true);
+          });
         },
         onRegistered(registration: ServiceWorkerRegistration | undefined) {
           if (!cancelled && registration) {
@@ -113,15 +115,5 @@ export function useServiceWorker(): UseServiceWorkerResult {
     }
   }, [updateSW]);
 
-  const dismissUpdate = useCallback(() => {
-    setOfflineReady(false);
-    setNeedRefresh(false);
-  }, []);
-
-  return {
-    offlineReady,
-    needRefresh,
-    updateServiceWorker,
-    dismissUpdate,
-  };
+  return { needRefresh, updateServiceWorker };
 }

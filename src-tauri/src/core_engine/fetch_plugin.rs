@@ -28,6 +28,9 @@ const MOST_UNPACKED: u64 = 4 << 30;
 /// How deep in an archive a plugin is looked for.
 const DEEPEST: usize = 8;
 
+/// The endings of what can be unpacked.
+const PACKED: [&str; 4] = [".zip", ".tar.gz", ".tgz", ".tar.xz"];
+
 /// The endings of plugins, the format to take first before the others.
 const ENDINGS: [&str; 3] = ["clap", "vst3", "component"];
 
@@ -148,6 +151,38 @@ fn unpack(archive: &Path, name: &str, into: &Path) -> Result<(), String> {
     tar::Archive::new(bytes.take(MOST_UNPACKED))
         .unpack(into)
         .map_err(|e| cannot(&e))
+}
+
+/// Unpack an archive, and where no plugin lies in it, the archives that do:
+/// some makers pack a packed plugin once more.
+fn unpack_through(archive: &Path, name: &str, into: &Path) -> Result<(), String> {
+    fn look(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let (path, name) = (entry.path(), entry.file_name());
+            let name = name.to_string_lossy().to_lowercase();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() && depth < DEEPEST => look(&path, depth + 1, found),
+                Ok(kind) if kind.is_file() && !name.starts_with('.') => {
+                    found.extend(PACKED.iter().any(|e| name.ends_with(e)).then_some(path));
+                }
+                _ => {}
+            }
+        }
+    }
+    unpack(archive, name, into)?;
+    if !plugins_in(into).is_empty() {
+        return Ok(());
+    }
+    let mut inner = Vec::new();
+    look(into, 0, &mut inner);
+    for (n, archive) in inner.iter().enumerate() {
+        unpack(
+            archive,
+            &archive.to_string_lossy(),
+            &into.join(format!("in {n}")),
+        )?;
+    }
+    Ok(())
 }
 
 /// The plugins in an unpacked folder, each in every format it came in, the one
@@ -311,7 +346,7 @@ fn fetched(
         return Err("what came is not the file that is listed, so it was not opened".to_string());
     }
     let folder = Folder::new().map_err(cannot)?;
-    unpack(&path, &archive.url, &folder.0)?;
+    unpack_through(&path, &archive.url, &folder.0)?;
     Ok(folder)
 }
 
@@ -333,9 +368,8 @@ mod tests {
                 assert!(["linux", "macos", "windows"].contains(&os), "{system}");
                 assert!(["x86_64", "aarch64"].contains(&processor), "{system}");
                 assert!(archive.url.starts_with("https://github.com/"), "{}", one.id);
-                let ending = [".zip", ".tar.gz", ".tgz", ".tar.xz"];
                 let url = archive.url.to_lowercase();
-                assert!(ending.iter().any(|e| url.ends_with(e)), "{url}");
+                assert!(PACKED.iter().any(|e| url.ends_with(e)), "{url}");
                 assert!(archive.sha256.len() == 64 && archive.size > 0, "{}", one.id);
             }
         }
@@ -408,6 +442,25 @@ mod tests {
                 "{ending}"
             );
         }
+    }
+
+    #[test]
+    fn a_plugin_that_was_packed_twice_is_found() {
+        let folder = Folder::new().unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (path, is) in [
+            ("Echo/Echo-linux.tar.gz", packed("tar.gz")),
+            ("Echo/README.txt", b"none".to_vec()),
+        ] {
+            zip.start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&is).unwrap();
+        }
+        let archive = folder.0.join("archive");
+        std::fs::write(&archive, zip.finish().unwrap().into_inner()).unwrap();
+        let into = folder.0.join("in");
+        unpack_through(&archive, "https://x/Echo.zip", &into).unwrap();
+        assert_eq!(plugins_in(&into).len(), 2);
     }
 
     #[cfg(unix)]
