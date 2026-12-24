@@ -214,6 +214,17 @@ export type SoundDrop = { blob: string; name?: string } | { file: File; name?: s
 /** What a sound let go on the timeline is called before it is in the song. */
 export const soundName = (sound: SoundDrop): string => (sound.name ?? ('file' in sound ? sound.file.name : 'the sound'));
 
+const NO_SOUNDS = 'Sounds are dropped into the song on the core.';
+
+/** Make a sound a source the song can play, or say why it cannot be. */
+export async function bringSound(sound: SoundDrop): Promise<AudioSource | string> {
+    try {
+        return (await songTransport?.bringSound?.(sound)) ?? NO_SOUNDS;
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+}
+
 /** Where sounds go: one after the other on a track of the song, or, by their names, each on a track of its own that `verbs` make. */
 export type SoundPlace = string | ((names: string[]) => { trackIds: string[]; verbs: Verb[] });
 
@@ -228,18 +239,13 @@ export type SoundPlace = string | ((names: string[]) => { trackIds: string[]; ve
 export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly SoundDrop[]): Promise<{ clipIds: string[]; problems: string[] }> {
     const driver = songTransport;
     const generation = documentGeneration;
-    if (!driver?.bringSound) return { clipIds: [], problems: ['Sounds are dropped into the song on the core.'] };
+    if (!songTakesSounds()) return { clipIds: [], problems: [NO_SOUNDS] };
     const sources: AudioSource[] = [];
     /** How much of each stays unheard at its start, and on which layer it goes. */
     const cuts: Array<{ lead: number; layer: number }> = [];
     const problems: string[] = [];
     for (const sound of sounds) {
-        let source: AudioSource | string;
-        try {
-            source = await driver.bringSound(sound);
-        } catch (error) {
-            source = error instanceof Error ? error.message : String(error);
-        }
+        const source = await bringSound(sound);
         if (typeof source === 'string') problems.push(`${soundName(sound)} could not go into the song: ${source}`);
         else {
             sources.push(source);
