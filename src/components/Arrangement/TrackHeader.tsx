@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Poin
 import { Hint, IconChevronRight, Knob, LaneButton } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
-import { TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
+import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
 import { trackRecordInput, trackRecordKind } from '../../song/recording';
 import { trackIsBound } from '../../song/trackBinding';
 import { songId } from '../../core/coreSongNotes';
@@ -14,6 +14,7 @@ import { useUiViewStore } from '../../store/uiViewStore';
 import { NameField } from '../Nodes/NameField';
 import { carryLane, type Pull } from './carryLane';
 import { fold } from './groupLanes';
+import { useSongValue } from '../Nodes/useSongValue';
 import { holdLevel, placeOfDb, placeOfGain, sayDb, sayPan, setLevel } from './laneLevel';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { registerTimelineLevelWriter } from './timelineSignalLevels';
@@ -59,7 +60,8 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
 }) {
     const trackId = idOf(track);
     const name = track.name ?? track.ref;
-    const gainDb = track.gainDb ?? 0;
+    // Where the song has it, when a line below the track moves it.
+    const gainDb = useSongValue(outputStageRefs(track).gain) ?? track.gainDb ?? 0;
     const pan = track.pan ?? 0;
     const armed = useArrangementStore((state) => state.armedTrackIds.includes(trackId));
     const isRecording = useArrangementStore((state) => state.isRecording);

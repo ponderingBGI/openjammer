@@ -36,7 +36,7 @@ import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
 import { DragGhostLayer } from './DragGhost';
-import { AUTOMATION_LANE_HEIGHT } from './AutomationLaneView';
+import { AUTOMATION_LANE_HEIGHT } from './automationLine';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
 import { copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, loopFromSelection, muteSelection, paste, splitSelectedRange, splitSelectionAt } from '../../song/editingActions';

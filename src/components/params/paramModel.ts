@@ -34,6 +34,13 @@ export function isWholeParam(param: ParamDecl): boolean {
     return !param.open && Number.isInteger(param.min) && Number.isInteger(param.max) && Number.isInteger(param.default) && stepFor(param) >= 1;
 }
 
+/** What a parameter is called on a face. */
+export function displayName(param: ParamDecl): string {
+    if (param.shownAs) return param.shownAs;
+    const parts = param.module?.split('/').filter(Boolean) ?? [];
+    return parts.length > 1 ? `${parts.slice(1).join(' › ')} › ${param.name}` : param.name || `Parameter ${param.id + 1}`;
+}
+
 /** Units a kind spells out, as a dial has room for them. */
 const SHORT_UNITS: Readonly<Record<string, string>> = { semitones: 'st', x: '×' };
 

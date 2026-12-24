@@ -62,6 +62,19 @@ function comesTo([from, to]: Shown['lies'], tick: number): boolean {
     return to > Math.min(tick, loop?.startTick ?? tick) && from < (loop?.endTick ?? Infinity);
 }
 
+/** The Play the engine has not answered yet: when it was asked for, and from where when that is not the playhead's place. */
+const asked: { at: number; from?: number } = { at: Infinity };
+
+/** The song has begun, and is at `tick`: what was struck since Play was asked for is where the song was then, or its first beat. */
+function begun(tick: number, origin: number): void {
+    const { phrases, begins } = useInk.getState();
+    const start = asked.from ?? origin;
+    for (const { id, along, take, startedAt, ticksPerMs } of phrases) {
+        if (along && !take && startedAt >= asked.at) begins(id, start, performance.now() - (tick - start) / ticksPerMs);
+    }
+    Object.assign(asked, { at: Infinity, from: undefined });
+}
+
 /**
  * Play the song, with what its lanes show. It begins where the playhead
  * stands, or with what was played last where there was no room for it there;
@@ -82,7 +95,10 @@ export function playSong(): void {
         const kept = keepPhrase(phrase, on, { at, choose: false });
         return phrase.take && lies[0] - begin < SOON_MS * phrase.ticksPerMs ? [kept] : [];
     });
-    const play = () => useArrangementStore.getState().play(from);
+    const play = () => {
+        asked.from = from;
+        useArrangementStore.getState().play(from);
+    };
     if (!soon.length) play();
     else void Promise.race([Promise.allSettled(soon), new Promise((resolve) => setTimeout(resolve, SOON_MS))]).then(play);
 }
@@ -102,6 +118,10 @@ export function followSong(): () => void {
     const isOver = ({ take }: Phrase) => !take || take.over;
     const offs = [
         useArrangementStore.subscribe((state, before) => {
+            if (state.transportPending !== before.transportPending && !state.isRecording) {
+                if (state.transportPending === 'play') asked.at = performance.now();
+                else if (before.transportPending === 'play' && state.isPlaying) begun(state.playheadTick, state.playOriginTick);
+            }
             if (!state.isPlaying || state.transportMotion !== 1 || state.isRecording || !state.arrangement) return;
             if (state.transportPending === 'seek') {
                 if (state.pendingSeekSample !== before.pendingSeekSample) keep(state.playOriginTick, isOver);

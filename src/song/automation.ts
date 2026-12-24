@@ -27,12 +27,33 @@ export function dbFromGain(gain: number): number {
 
 export interface AddressableParam extends ParamDecl {
     ref: string;
+    /** Where it is and what it is, for the assistant; a face says `shownAs`. */
     label: { group: string; name: string };
     unit?: 'dB' | 'pan';
     toggled?: boolean;
     /** Why a lane of it is not heard (its node is gone, a wire drives it), for the lane to say. */
     status?: string;
 }
+
+/** A range this wide is turned by its ratios, as a frequency is heard. */
+const byRatio = ({ min, max }: Pick<AddressableParam, 'min' | 'max'>) => min > 0 && max / min >= 100;
+
+/** Where on its dial (0 to 1) a value lies. */
+export function placeOnDial(param: Pick<AddressableParam, 'min' | 'max'>, value: number): number {
+    const { min, max } = param;
+    const within = Math.max(min, Math.min(max, value));
+    return byRatio(param) ? Math.log(within / min) / Math.log(max / min) : (within - min) / (max - min || 1);
+}
+
+/** The value at a place on its dial. */
+export function dialAt(param: Pick<AddressableParam, 'min' | 'max'>, place: number): number {
+    const { min, max } = param;
+    const within = Math.max(0, Math.min(1, place));
+    return Number((byRatio(param) ? min * (max / min) ** within : min + (max - min) * within).toPrecision(6));
+}
+
+/** Whether it goes from one value to the next with nothing in between: its line is one of steps. */
+export const goesInSteps = (param: Pick<AddressableParam, 'step' | 'choices' | 'toggled'>) => Boolean(param.step ?? param.choices ?? param.toggled);
 
 /** Where the parameters a track's lanes can move come from, when not from the old engine's graph (the core sets one). */
 type TrackParamSource = (arrangement: Arrangement, track: ArrangementTrack) => AddressableParam[];
@@ -90,8 +111,8 @@ export function mapAutomationStates(arrangement: Arrangement): Arrangement {
 export function trackOutputParams(track: ArrangementTrack): AddressableParam[] {
     const refs = outputStageRefs(track);
     return [
-        { ref: refs.gain, id: TRACK_GAIN_PARAM, name: 'gain', label: { group: 'Track', name: 'Level' }, min: TRACK_GAIN_MIN_DB, max: TRACK_GAIN_MAX_DB, default: 0, unit: 'dB' },
-        { ref: refs.pan, id: TRACK_PAN_PARAM, name: 'pan', label: { group: 'Track', name: 'Pan' }, min: -1, max: 1, default: 0, unit: 'pan' },
+        { ref: refs.gain, id: TRACK_GAIN_PARAM, name: 'gain', shownAs: 'Level', label: { group: 'Track', name: 'Level' }, min: TRACK_GAIN_MIN_DB, max: TRACK_GAIN_MAX_DB, default: 0, unit: 'dB', suffix: 'dB', least: '−∞ dB' },
+        { ref: refs.pan, id: TRACK_PAN_PARAM, name: 'pan', shownAs: 'Pan', label: { group: 'Track', name: 'Pan' }, min: -1, max: 1, default: 0, unit: 'pan' },
     ];
 }
 

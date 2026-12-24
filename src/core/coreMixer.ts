@@ -350,7 +350,7 @@ export function mixChanged(before: Arrangement | null | undefined, after: Arrang
     return changed;
 }
 
-const MIX_FIELDS = new Set(['gainDb', 'pan']);
+const MIX_FIELDS = new Set(['gainDb', 'pan', 'automation']);
 
 /** Whether the clips of a track are the same but for their gains. */
 const onlyGainsMoved = (before: readonly ArrangementClip[], after: readonly ArrangementClip[]): boolean =>
@@ -360,9 +360,9 @@ const onlyGainsMoved = (before: readonly ArrangementClip[], after: readonly Arra
     });
 
 /**
- * Whether `after` differs from `before` only in the gain and pan of tracks
- * and the gain of clips: what a hand on a level changes, sent while it moves
- * so that it is heard as it moves.
+ * Whether `after` differs from `before` only in the gain and pan of tracks, the
+ * gain of clips and the lines that move dials: what a hand on a level, a dial or
+ * a point of a line changes, sent while it moves so that it is heard as it moves.
  */
 export function onlyLevelsMoved(before: Arrangement | null | undefined, after: Arrangement | null | undefined): boolean {
     if (!before || !after || before === after) return false;
