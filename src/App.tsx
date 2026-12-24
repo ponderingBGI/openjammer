@@ -188,8 +188,14 @@ function App() {
           return true;
         },
       },
-      { actionId: 'transport.tap', guard: (event: KeyboardEvent) => !event.repeat, run: (event) => { tapTempo(event.timeStamp); return true; } },
+      { actionId: 'transport.tap', guard: (event: KeyboardEvent) => !event.repeat, run: (event: KeyboardEvent) => { tapTempo(event.timeStamp); return true; } },
       { actionId: 'transport.silence', run: () => { silence(); return true; } },
+      { actionId: 'heard.pad', guard: (event: KeyboardEvent) => !event.repeat, run: () => { void coreParts()?.keepLast(0); return true; } },
+      ...[1, 2, 4, 8].map((bars) => ({
+        actionId: `heard.bars${bars}`,
+        guard: (event: KeyboardEvent) => !event.repeat,
+        run: () => { void coreParts()?.keepLast(bars); return true; },
+      })),
       ...Array.from({ length: 9 }, (_, index) => ({
         actionId: `mode.${index + 1}`,
         run: () => {

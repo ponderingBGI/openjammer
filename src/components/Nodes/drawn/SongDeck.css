@@ -104,6 +104,37 @@
     pointer-events: none;
 }
 
+/* ---- How it will come in, while the button is pulled ---------------------- */
+.song-deck__bring {
+    position: absolute;
+    inset: 0 0 0 var(--ahead);
+    background: var(--bg-tertiary);
+    pointer-events: none;
+    animation: song-deck-bring var(--motion-fast);
+}
+@keyframes song-deck-bring {
+    from { opacity: 0; }
+}
+.song-deck__bring canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.song-deck__bring span {
+    position: absolute;
+    bottom: 0;
+    margin-left: 5px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    font-weight: 600;
+    line-height: 26px;
+}
+.song-deck__bring span.is-chosen {
+    color: var(--text-primary);
+    font-size: var(--text-xl);
+}
+
 /* ---- The one button ------------------------------------------------------ */
 .song-deck__press {
     position: absolute;
@@ -161,6 +192,11 @@ path.song-deck__mark {
     display: block;
     width: 100%;
     height: 100%;
+}
+/* In the line of the tempo, where the name would be. */
+.song-deck__top .song-deck__whole {
+    flex: 1;
+    min-width: 0;
 }
 /* What is still to come lies under a veil, the part played does not. */
 .song-deck__place {

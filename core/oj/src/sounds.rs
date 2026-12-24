@@ -519,6 +519,7 @@ mod tests {
             kept,
             count: 1,
             pass: n,
+            name: None,
         }
     }
 

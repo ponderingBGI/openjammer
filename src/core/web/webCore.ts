@@ -31,6 +31,8 @@ import { SongStart } from './webSongStart';
 import { songBeingRead } from '../coreSong';
 import { songEditsSent } from '../coreSongQueue';
 import { setPageSound } from '../audition';
+import { waveOf } from '../coreSongs';
+import { setSongLook } from '../songLook';
 import { insidesOf, setRenderSource } from './webRender';
 import { ShippedSounds } from './shippedSounds';
 import { soundIs, useSoundsComing } from './soundsComing';
@@ -190,9 +192,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         }
     };
     // What the patch records is put together and kept here, off the audio thread.
-    const made = new MadeSounds(async ({ node: by, bytes, seconds, held }) => {
-        const hash = await desk.make(bytes);
-        node.port.postMessage({ type: 'kept', node: by, hash, seconds, held });
+    const made = new MadeSounds(async ({ bytes, ...sound }) => {
+        node.port.postMessage({ type: 'kept', ...sound, hash: await desk.make(bytes) });
     });
     // The patch's pictures are made in a worker of their own, once it has any.
     const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
@@ -221,6 +222,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         (hash, news) => node.port.postMessage({ type: 'song', hash, news }, 'part' in news ? [news.part.buffer] : []),
         (line) => node.port.postMessage({ type: 'waved', line }),
     );
+
+    setSongLook((bytes) => songs.look(bytes).then((lines) => (lines ? waveOf(lines) : null)));
 
     // Snapshots and steps back are asked of the engine and answered on its port.
     let asked = 0;
@@ -396,6 +399,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             unwatch();
             endEngine('the engine in this page was closed');
             setRenderSource(null);
+            setSongLook(null);
             setPageSound(null);
             decoder.close();
             songs.close();

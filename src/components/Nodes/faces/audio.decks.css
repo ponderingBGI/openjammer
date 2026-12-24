@@ -1,0 +1,174 @@
+/* What is heard and what comes next, a strip for each sound (`DeckRows.tsx`). */
+
+.deck-rows {
+    /* As a song's own wave (`SongDeck.css`), and the same on the colour of what is heard. */
+    --song-low: color-mix(in oklab, var(--audio-connection) 72%, var(--text-primary));
+    --song-mid: color-mix(in oklab, var(--audio-connection) 78%, var(--bg-tertiary));
+    --song-high: color-mix(in oklab, var(--audio-connection) 38%, var(--bg-node));
+    --heard-low: color-mix(in oklab, var(--bg-node) 92%, var(--audio-connection));
+    --heard-mid: color-mix(in oklab, var(--bg-node) 66%, var(--audio-connection));
+    --heard-high: color-mix(in oklab, var(--bg-node) 40%, var(--audio-connection));
+    --along: 0%;
+    --closed: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 352px;
+    padding-bottom: 6px;
+}
+.deck-rows__row {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+/* What brings a row in by hand, on the other side of it. */
+.deck-rows__row > .oj-jack:last-child { justify-content: flex-end; }
+.deck-rows__strip,
+.deck-rows__free {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    height: 64px;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+}
+.deck-rows__free { border: 1.5px dashed var(--border-control); }
+.deck-rows__strip { background: var(--bg-tertiary); }
+
+/* The same strip as it rests and as it is heard, one over the other. */
+.deck-rows__layer {
+    position: absolute;
+    inset: 0;
+    color: var(--text-primary);
+    pointer-events: none;
+}
+.deck-rows__layer.is-heard {
+    clip-path: inset(0 100% 0 0);
+    color: var(--bg-node);
+}
+.deck-rows__strip::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--audio-connection);
+    clip-path: inset(0 100% 0 0);
+}
+.deck-rows__strip.is-front::before,
+.deck-rows__strip.is-front .is-heard { clip-path: none; }
+.deck-rows__strip.is-coming::before,
+.deck-rows__strip.is-coming .is-heard { clip-path: inset(0 calc(100% - var(--along)) 0 0); }
+.deck-rows__strip.is-leaving::before,
+.deck-rows__strip.is-leaving .is-heard { clip-path: inset(0 0 0 var(--along)); }
+
+.deck-rows__name {
+    position: absolute;
+    inset: 6px 14px auto;
+    overflow: hidden;
+    font-size: var(--text-xl);
+    font-weight: 600;
+    line-height: 26px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.deck-rows__picture {
+    position: absolute;
+    left: 0;
+    bottom: 6px;
+    width: 100%;
+    height: 26px;
+}
+.deck-rows__place {
+    position: absolute;
+    left: -1.5px;
+    bottom: 5px;
+    width: 3px;
+    height: 28px;
+    border-radius: 1.5px;
+    background: var(--text-primary);
+    pointer-events: none;
+}
+
+/* It has not begun. */
+.is-called .deck-rows__place { display: none; }
+
+/* The line that closes as the moment comes. */
+.deck-rows__edge {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.deck-rows__edge rect {
+    width: calc(100% - 5px);
+    height: calc(100% - 5px);
+    fill: none;
+    stroke-width: 5;
+}
+.deck-rows__track { stroke: var(--border-strong); }
+.deck-rows__closing {
+    stroke: var(--audio-connection);
+    stroke-dasharray: 1;
+    stroke-dashoffset: var(--closed);
+}
+
+.deck-rows__press {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: none;
+    border-radius: inherit;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+}
+.deck-rows__press:hover { background: color-mix(in oklab, var(--text-primary) 5%, transparent); }
+.deck-rows button:focus-visible,
+.deck-rows__level:focus-visible {
+    outline: none;
+    box-shadow: inset var(--focus-ring);
+}
+
+/* What stays of it under the one in front. */
+.deck-rows__level {
+    position: absolute;
+    inset: auto 0 0;
+    display: flex;
+    align-items: flex-end;
+    height: 14px;
+    cursor: ew-resize;
+    touch-action: none;
+}
+.deck-rows__level[aria-disabled='true'] { cursor: default; }
+.deck-rows__level span {
+    width: 100%;
+    height: 5px;
+    background: linear-gradient(to right, var(--text-primary) calc(var(--level) * 100%), var(--border-strong) 0);
+}
+
+/* ---- How long a change takes --------------------------------------------- */
+.deck-rows__bars {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 3px;
+    /* Under the strips, past their sockets. */
+    margin-left: calc(var(--port-size) + 7px);
+}
+.deck-rows__bars button {
+    height: 34px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--motion-fast), color var(--motion-fast);
+}
+.deck-rows__bars button:hover { color: var(--text-primary); }
+.deck-rows__bars button[aria-pressed='true'] {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}

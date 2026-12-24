@@ -20,6 +20,19 @@
 }
 .pads__pad.is-near .pads__face { fill: color-mix(in oklab, var(--text-primary) 15%, var(--bg-node)); }
 .pads__pad.is-empty .pads__face { stroke-dasharray: 5 4; }
+/* An empty one shows what a press takes, and what comes in while it is held. */
+.pads__pad.is-empty .pads__face { fill: transparent; }
+.pads__pad.is-empty.is-near .pads__face { fill: color-mix(in oklab, var(--text-primary) 6%, transparent); }
+.pads__pad.is-empty .pads__wave { fill: color-mix(in oklab, var(--text-primary) 16%, transparent); }
+.pads__pad.is-empty.is-near .pads__wave { fill: color-mix(in oklab, var(--text-primary) 30%, transparent); }
+.pads__pad.is-empty.is-held .pads__face {
+    fill: color-mix(in oklab, var(--accent-danger) 12%, transparent);
+    stroke: var(--accent-danger);
+    stroke-dasharray: none;
+}
+.pads__pad.is-empty.is-held .pads__wave { fill: var(--accent-danger); }
+.pads__pad.is-filling .pads__face { stroke-dasharray: none; }
+.pads__pad.is-empty.is-filling .pads__wave { fill: color-mix(in oklab, var(--text-primary) 42%, transparent); }
 .pads__pad.is-drop-target .pads__face {
     stroke: var(--accent-primary);
     stroke-dasharray: 5 4;

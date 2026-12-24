@@ -29,7 +29,7 @@ it('keeps the old rows and folders through a write, and finds an old sample by i
 
     useLibraryStore.getState().trashItem('crop');
     const { libraries, items } = OLD;
-    expect(JSON.parse(localStorage.getItem(KEY)!).state).toEqual({ libraries, items: { ...items, crop: { ...items.crop, tags: ['drums', 'trash'] } } });
+    expect(JSON.parse(localStorage.getItem(KEY)!).state).toEqual({ libraries, searches: [], items: { ...items, crop: { ...items.crop, tags: ['drums', 'trash'] } } });
 
     expect(await getItemFile('kick')).toBe(file);
     expect(await getItemFile('crop')).toBeNull();

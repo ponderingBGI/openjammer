@@ -58,13 +58,16 @@ pub struct Take {
     /// The timeline pass it records, when a track's `start` began it: the
     /// number that trigger carries beside its own.
     pub pass: Option<u32>,
+    /// What it is called, when that is not after its node.
+    pub name: Option<String>,
 }
 
 impl Take {
     /// The constant that names the take, `blob:<hash>:<name>.wav`, where
     /// the name is the recorder's own, without the nodes it lies inside.
     pub fn constant(&self) -> oj_core::Const {
-        let own = self.node.rsplit('/').next().unwrap_or_default();
+        let node = self.node.rsplit('/').next().unwrap_or_default();
+        let own = self.name.as_deref().unwrap_or(node);
         oj_core::Const::Blob {
             hash: self.hash,
             name: format!("{own}.wav"),
@@ -649,7 +652,7 @@ fn end(recorder: &mut Recorder) -> Option<(Vec<f32>, usize, u64, Option<u32>)> {
 }
 
 /// The WAV file of a take, its hash, and where it was kept.
-fn make_take(
+pub(crate) fn make_take(
     node: String,
     samples: &[f32],
     channels: u16,
@@ -667,6 +670,7 @@ fn make_take(
         kept,
         count: 0,
         pass: None,
+        name: None,
     }
 }
 
@@ -1021,6 +1025,7 @@ mod tests {
             kept: None,
             count: 1,
             pass: None,
+            name: None,
         };
         let word = take.constant().to_string();
         assert!(word.ends_with(":rec.wav"), "{word}");
