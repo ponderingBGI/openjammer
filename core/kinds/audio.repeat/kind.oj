@@ -1,0 +1,8 @@
+kind audio.repeat
+in  audio    stream formats=1,2
+in  held     value default=0 min=0 max=1 choices=off,on
+in  length   value default=3 min=0 max=5 choices=4_beats,2_beats,1_beat,half_a_beat,a_quarter,an_eighth
+in  playing  value default=0 min=0 max=1 from=ctl.transport.playing
+in  position value unit=beats from=ctl.transport.position
+in  bpm      value default=120 min=10 max=999 unit=BPM from=ctl.transport.bpm
+out audio    stream formats=as:audio fail=bypass

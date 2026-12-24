@@ -272,7 +272,7 @@ describe('the Sampler card on an audio.sampler', () => {
 
     it('has a socket for each input once: at its dial, or in the list, where a panel\'s wait until wired', () => {
         // What a card lists above its face at first: the inputs no control of it draws.
-        const listed = (id: string) => kindOf(id).in.map((port) => port.name).filter((name) => !faceInputs(kindOf(id)).has(name) && inputShown(id, name));
+        const listed = (id: string) => kindOf(id).in.map((port) => port.name).filter((name) => !faceInputs(kindOf(id)).has(name) && inputShown(id, name, kindOf(id)));
         for (const id of ['audio.sampler', 'audio.voice', 'audio.soundfont', 'audio.poly', 'audio.string', 'instrument.piano', 'instrument.drums']) expect(listed(id)).toEqual(['notes']);
         expect(listed('audio.recorder')).toEqual(['audio']);
         expect(listed('audio.in')).toEqual([]);
@@ -284,10 +284,11 @@ describe('the Sampler card on an audio.sampler', () => {
         const sampler = kindOf('audio.sampler');
         expect(hiddenInputCount('audio.sampler', ['zone1', 'root1', 'notes'])).toBe(14);
         const wires = sampler.in.map((port) => `wire lfo.value -> a.${port.name}`);
-        const model = { kinds: new Map(KINDS.map((kind) => [kind.id, kind])), patch: docFromLines(['node lfo ctl.lfo', 'node a audio.sampler', 'node b audio.sampler', 'wire lfo.value -> b.notes', ...wires]), layout: docFromLines([]) };
+        const modelOf = (...more: string[]) => ({ kinds: new Map(KINDS.map((kind) => [kind.id, kind])), patch: docFromLines(['node lfo ctl.lfo', 'node a audio.sampler', ...wires, ...more]), layout: docFromLines([]) });
         const auto = new Map<string, { x: number; y: number }>();
-        placeLoose(model, auto);
-        // a and b share a column, a first: b starts below a's sockets and its panel.
+        placeLoose(modelOf(), auto);
+        // What comes later goes under everything: b starts below a's sockets and its panel.
+        placeLoose(modelOf('node b audio.sampler'), auto);
         expect(auto.get('b')!.y - auto.get('a')!.y).toBeGreaterThan(32 * (sampler.in.length - faceInputs(sampler).size) + 560);
     });
 

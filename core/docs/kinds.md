@@ -305,6 +305,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.pitch` | the sound higher or lower as it is played: an octave under a guitar, or two voices out of one |
 | `audio.distortion`, `audio.delay`, `audio.reverb` | a soft clip, an echo with feedback, a room |
 | `audio.crush` | a bitcrusher: fewer samples a second, on coarser steps |
+| `audio.repeat`, `audio.brake` | held down, the last piece of the sound goes round in time with the song; held down, the sound slows to a stop as a tape does |
 | `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
 | `audio.send` | lets a part of a sound go somewhere else too: how much of a track goes into a reverb that several share ([The song](timeline.md)) |
@@ -356,8 +357,9 @@ Every effect has an input `on` (1, or 0 to take it out) that its manifest does n
 - The sound goes past the effect while it is off, over 10 ms, and what still rings in it rings out.
 - Past an effect that is late the sound is as late, so taking it out moves nothing, and there is no gap.
 - The effect keeps running while it is off, on silence.
-- A kind that has an input `on` of its own, a host kind and a kind made of a patch get none. `kind.rs` and `kind.sig` never see it. `oj kinds --json` says `"switched":true`.
-- A patch that neither sets nor wires it runs as if there were no such thing: the engine puts `audio.switch` and `audio.mix` around an effect only when it is asked for (`oj-core/src/switch.rs`).
+- A kind that has an input `on` of its own and a host kind get none. `kind.rs` and `kind.sig` never see it. `oj kinds --json` says `"switched":true`.
+- What makes a sound out of none has it too: every kind with one stream out, called `audio`, and no stream in, an instrument, a player, a hosted instrument, a group of them. At 0 it is silent, over the same 10 ms, and it plays on unheard, so it comes back where it would have been.
+- A patch that neither sets nor wires it runs as if there were no such thing: the engine puts `audio.switch` and `audio.mix` around an effect, and `audio.switch` behind a sound, only when it is asked for (`oj-core/src/switch.rs`).
 
 ## The transport
 

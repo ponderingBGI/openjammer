@@ -39,7 +39,7 @@ import { showPlayed } from './coreLiveStore';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
 import { arriveLines, cardOf, letGo, midiNodes, takeDials, takenTo, textOf } from './deviceEdits';
-import { flips } from './flips';
+import { isOnOff } from './flips';
 import { openInputFor } from './coreInput';
 import { LOOPER_KIND } from './coreLoopers';
 import { dialOf, holdOf } from './joins';
@@ -288,7 +288,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const input = level.model.kinds.get(target?.kind ?? '')?.in.find(({ name }) => name === dial.port);
         const presses = input?.flow === 'event' && input.type === 'trigger';
         // A pad that hits a switch or a button means it at once.
-        const hit = (type === 'pad' || type === 'button') && input !== undefined && (presses || flips(input));
+        const hit = (type === 'pad' || type === 'button') && input !== undefined && (presses || isOnOff(input));
         // A knob presses nothing.
         if (presses && !hit) return false;
         if (heard.what === 'note' ? !hit || heard.raw === 0 : hit && !pressed(heard)) return false;
