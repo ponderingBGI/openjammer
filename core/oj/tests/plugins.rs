@@ -6,6 +6,8 @@
 //! the test plugin library with cargo, as the CLAP host's own tests build
 //! their probes.
 
+mod quiet;
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
@@ -2045,6 +2047,7 @@ fn a_served_plugin_plays_stops_when_its_host_is_killed_and_restarts() {
 
 #[test]
 fn the_plugins_of_the_next_patch_are_open_before_it_plays_and_stay() {
+    let _quiet = quiet::alone();
     let s = Scratch::new("next");
     s.scan();
     let song = |name: &str, gain: &str| {
@@ -2150,6 +2153,7 @@ fn a_late_plugin_is_let_go_for_its_block_and_counted() {
 
 #[test]
 fn a_plugin_that_is_late_now_and_then_is_heard_without_a_click() {
+    let _quiet = quiet::beside();
     let s = Scratch::new("late-soft");
     s.scan();
     // The furthest a sound went from one sample to the next, so far.
