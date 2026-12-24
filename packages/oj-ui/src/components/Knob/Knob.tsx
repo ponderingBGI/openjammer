@@ -12,6 +12,7 @@ import {
 import { clamp01, knobNorm, knobRotation, knobValue } from './knobMath';
 import './Knob.css';
 import { Hint } from '../Hint/Hint';
+import { SwingArc, type Swing } from '../Swing/Swing';
 
 export interface KnobProps
     extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'defaultValue'> {
@@ -55,6 +56,8 @@ export interface KnobProps
     driven?: boolean;
     /** Its socket, in the gap under the dial where the tick never goes (`Jack`). */
     socket?: ReactNode;
+    /** Something moves it by itself around `value`: how far is drawn around the dial, and pulled there. */
+    swing?: Swing;
 }
 
 /** Normalised increment used when no explicit `step` is given. */
@@ -99,6 +102,7 @@ export function Knob({
     disabled = false,
     driven = false,
     socket,
+    swing,
     className,
     style,
     ...rest
@@ -364,6 +368,7 @@ export function Knob({
             style={{ ...style, '--oj-knob-size': `${size}px` } as CSSProperties}
             {...wrapRest}
         >
+            {swing && <SwingArc swing={swing} disabled={disabled} label={label} norm={(at) => knobNorm(at, min, max, log)} size={size} dragRange={dragRange} />}
             <div
                 ref={dialRef}
                 className={dragging ? 'oj-knob is-dragging' : 'oj-knob'}

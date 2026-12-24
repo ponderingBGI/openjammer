@@ -45,7 +45,7 @@ export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
         motion.current.hit(piece, edge, velocity, longer.current, at);
         draw(svgRef.current, motion.current, size.current);
         stop.current ??= everyFrame((seconds) => {
-            const moving = motion.current.step(Math.min(0.064, Math.max(0, seconds)));
+            const moving = motion.current.step(seconds);
             draw(svgRef.current, motion.current, size.current);
             if (!moving) stop.current = null;
             return !moving;

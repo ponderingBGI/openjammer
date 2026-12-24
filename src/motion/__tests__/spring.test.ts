@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Pose, rubberBand, stepSpring } from '../spring';
+import { everyFrame, Pose, rubberBand, Spring, stepSpring } from '../spring';
 
 const run = (offset: number, velocity: number, damping: number, step: number) => {
     let low = offset;
@@ -48,29 +48,56 @@ describe('rubberBand', () => {
     });
 });
 
-describe('Pose', () => {
+/** Frames that come when they are asked for, 60 a second or as many as said. */
+function frames(perSecond = 60) {
+    const waiting = new Map<number, (now: number) => void>();
+    let id = 0;
+    let now = performance.now();
+    vi.stubGlobal('requestAnimationFrame', (call: (now: number) => void) => { waiting.set(++id, call); return id; });
+    vi.stubGlobal('cancelAnimationFrame', (one: number) => waiting.delete(one));
+    return (count: number) => {
+        for (let i = 0; i < count; i++) {
+            now += 1000 / perSecond;
+            // As a browser does it: one that is called off before its turn in this frame does not run.
+            for (const one of [...waiting.keys()]) {
+                const call = waiting.get(one);
+                waiting.delete(one);
+                call?.(now);
+            }
+        }
+        return waiting.size;
+    };
+}
+
+describe('on a slow machine', () => {
     afterEach(() => vi.unstubAllGlobals());
 
-    /** Frames that come when they are asked for, 60 a second. */
-    function frames() {
-        const waiting = new Map<number, (now: number) => void>();
-        let id = 0;
-        let now = performance.now();
-        vi.stubGlobal('requestAnimationFrame', (call: (now: number) => void) => { waiting.set(++id, call); return id; });
-        vi.stubGlobal('cancelAnimationFrame', (one: number) => waiting.delete(one));
-        return (count: number) => {
-            for (let i = 0; i < count; i++) {
-                now += 1000 / 60;
-                // As a browser does it: one that is called off before its turn in this frame does not run.
-                for (const one of [...waiting.keys()]) {
-                    const call = waiting.get(one);
-                    waiting.delete(one);
-                    call?.(now);
-                }
-            }
-            return waiting.size;
-        };
-    }
+    it('a movement shows fewer pictures and takes no longer, and is still seen to begin', () => {
+        const run = frames(3);
+        const seen: number[] = [];
+        new Spring(0, { response: 0.42, rest: 0.001, onFrame: (at) => seen.push(at) }).to(1);
+        run(1);
+        // The first picture took a third of a second to draw: it is no third of a second further.
+        expect(seen[0]).toBeGreaterThan(0);
+        expect(seen[0]).toBeLessThan(0.3);
+        // At 60 frames a second it is there after 0.8 seconds.
+        expect(run(4)).toBe(0);
+        expect(seen.at(-1)).toBe(1);
+    });
+
+    it('what goes on by itself is told the time that has passed', () => {
+        const run = frames(4);
+        const told: number[] = [];
+        everyFrame((seconds) => told.push(seconds) === 3);
+        expect(run(5)).toBe(0);
+        expect(told[0]).toBe(0.064);
+        expect(told[1]).toBeCloseTo(0.25, 6);
+        expect(told[2]).toBeCloseTo(0.25, 6);
+    });
+});
+
+describe('Pose', () => {
+    afterEach(() => vi.unstubAllGlobals());
 
     it('begins where it is, goes to each new place with all its numbers, and stops there', () => {
         const run = frames();

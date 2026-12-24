@@ -37,6 +37,14 @@ describe('a phrase', () => {
         expect(shownPhrase(useInk.getState(), 'drums')!.notes[0]).toMatchObject({ pitch: 36 });
     });
 
+    it('holds a key while a pad of the same pitch is hit', () => {
+        press('keys', 36, 100, 5000, held(), 'synth', 1);
+        press('keys', 36, 100, 5100, held(), 'drums', 10);
+        release('keys', 36, 5150, 10);
+        release('keys', 36, 5500, 1);
+        expect(phrases().map(({ on, notes }) => [on, notes[0]!.durTick])).toEqual([['synth', 960], ['drums', 96]]);
+    });
+
     it('begins with its first note, and holds each as long as the finger did', () => {
         strike(60, 5000, held(), 500);
         strike(64, 5500, held(), 250);

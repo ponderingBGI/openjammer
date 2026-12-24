@@ -67,6 +67,8 @@ export interface KindPort {
     choices?: string[];
     /** How far apart the values of a number are that mean something: 1 for one that counts. */
     step?: number;
+    /** An output that gives no value but a movement: the input it goes into is moved around what that is set to. */
+    offset?: boolean;
     formats?: string[];
     as?: string;
     /**

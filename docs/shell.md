@@ -79,6 +79,12 @@ to the other. Sliding the fader ends the listening, so that on stage a turned di
 dial; the plus at an end goes there and listens again. A dial that joined is still the hand's: it goes
 where it is put, and the end the fader is nearer to gives way. Its cable is pulled out like any other.
 
+**A dial can move by itself and still be turned** (`ctl.sway`, `src/core/joins.ts`, `Swing.tsx`). A slow
+wave (LFO, Cycle), an envelope or any sound pulled onto a dial moves it around where the hand has it, and a
+hand or a line of the song goes on turning it. A band around the dial shows how far it swings, with a mark
+where it is now: pulled up it swings further, down less, and through nothing the other way. The picture of a
+sound moves along, and its bead stays with the hand. What does it stands on the cable and has no card.
+
 **A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
 any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
 song ([timeline.md](timeline.md#automation-on-the-core)). One hook says where a dial stands and who
@@ -127,7 +133,8 @@ over the paper, until a word is typed.
   with none chosen on the one under the pointer), or pinch into the card. Out again with
   `Escape`, the path in the top bar, or a pinch the other way.
 - **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
-  MIDI device can be read and turned at full size (`cardRoom.ts`).
+  MIDI device can be read and turned at full size (`cardRoom.ts`), and a built-in
+  instrument, whose inside nobody can change, shows its dials.
 - **It never makes you wait.** The level you go to is live at once: only the one you leave is a
   still picture (`[data-ghost]`, `inert`). Turning round half way takes the speed along. A pinch
   holds the way in the hand, and let go early it falls back.
@@ -185,6 +192,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   card to "rename". It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
   hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
+- **The chosen cards become one** (`Ctrl+G`, or "group"), and a group its cards again (`Ctrl+Shift+G`).
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
