@@ -21,7 +21,7 @@ const middle = async (page: Page, selector: string, along = 0.5, down = 0.5) => 
 };
 
 async function explaining(page: Page, song = false): Promise<void> {
-    await bootCore(page);
+    await bootCore(page, { project: 'example' });
     await activateCore(page);
     if (song) {
         await page.evaluate(() => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture('paperSketch'));
@@ -114,7 +114,7 @@ test('the song is moved, opened, played from and pulled apart as the hand shows 
     const clip = page.locator('[data-clip-id="t2.c0"]');
     const left = async () => (await clip.boundingBox())!.x;
     let before = await left();
-    await doAsShown(page, await middle(page, '[data-clip-id="t2.c0"]'), 'shownMove');
+    await doAsShown(page, await middle(page, '[data-clip-id="t2.c0"]', 0.5, 0.8), 'shownMove');
     await expect.poll(async () => Math.abs((await left()) - before)).toBeGreaterThan(20);
 
     const position = page.locator('.oj-transport__position').first();
@@ -143,7 +143,7 @@ test('the timeline is pulled as the hand shows it, and nothing is shown once exp
     await doAsShown(page, await middle(page, '.oj-dock-edge__grip', 0.3), 'shownDock');
     await expect.poll(async () => Math.abs((await top()) - before)).toBeGreaterThan(40);
 
-    await page.keyboard.press('?');
+    await page.keyboard.press('Shift+?');
     await expect(page.locator('.oj-help')).toHaveCount(0);
     const at = await middle(page, '[data-canvas-node-root="synth"] .oj-node__header');
     await page.mouse.move(at.x, at.y);

@@ -92,15 +92,20 @@ function wire(socket: HTMLElement): Shown[] {
 
 /** A dial, a fader, a line: along the way it moves, and back into its range from either end. */
 function turn(dial: HTMLElement): Shown[] {
+    // A cable or the song turns it: a hand cannot.
+    if (dial.getAttribute('aria-disabled') === 'true') return [];
     const box = boxOf(dial);
     const upright = dial.getAttribute('aria-orientation') === 'vertical';
     const [now, low, high] = ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].map((name) => Number(dial.getAttribute(name)));
     const by = now! > (low! + high!) / 2 ? -1 : 1;
     const at = middle(box);
+    // The end of a clip fades out over more of it the further left its handle is.
+    const along = dial.matches('.arrangement-clip-shape__fade.is-out') ? -by : by;
+    const handle = dial instanceof HTMLElement && Math.min(box.width, box.height) < 14;
     return [{
         says: 'shownTurn', at,
-        to: upright ? { x: at.x, y: at.y - (by * PULL) / 2 } : { x: at.x + (by * Math.min(PULL, box.width)) / 2, y: at.y },
-        ...(dial.matches('.oj-knob') && { turns: { dial, by } }),
+        to: upright ? { x: at.x, y: at.y - (by * PULL) / 2 } : { x: at.x + (along * PULL) / 2, y: at.y },
+        ...(dial.matches('.oj-knob') ? { turns: { dial, by } } : handle && { carries: dial }),
     }];
 }
 

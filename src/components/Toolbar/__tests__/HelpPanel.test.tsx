@@ -4,9 +4,10 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hint, HintLayer, getHintState, resetHints } from '@openjammer/oj-ui';
 import { HelpPanel } from '../HelpPanel';
+import { useSettingsPanel } from '../../Settings/settingsOpen';
 import { HINTS } from '../../../hints';
 import { resolveKeydown } from '../../../keymap/arbiter';
 
@@ -57,18 +58,33 @@ describe('explain mode', () => {
         expect(panel.textContent).toContain('Ctrl+Z');
         expect(document.querySelector('.oj-hint')).toBeNull();
 
-        // Only that control's words: the general list of keys is not there.
-        expect(screen.queryByRole('list', { name: 'Keys' })).toBeNull();
+        // Only that control's words.
         expect(screen.queryByRole('button', { name: 'Shortcuts' })).toBeNull();
 
         fireEvent.pointerLeave(screen.getByRole('button', { name: 'Back' }));
         expect(panel.textContent).toContain('Point at anything.');
-        // Pointing at nothing, the keys are one folded row away.
-        const fold = screen.getByRole('button', { name: 'Shortcuts' });
-        expect(fold.getAttribute('aria-expanded')).toBe('false');
-        expect(screen.queryByRole('list', { name: 'Keys' })).toBeNull();
-        fireEvent.click(fold);
-        expect(screen.getByRole('list', { name: 'Keys' }).textContent).toContain('Undo');
+        // Pointing at nothing, the keyboard with every shortcut on it is one press away.
+        fireEvent.click(screen.getByRole('button', { name: 'Shortcuts' }));
+        expect(useSettingsPanel.getState()).toMatchObject({ open: true, asked: { part: 'keybindings' } });
+        useSettingsPanel.getState().close();
+    });
+
+    it('names what the hand shows where the thing under the pointer has no words of its own', async () => {
+        render(<><HelpPanel /><div data-canvas-node-root="synth"><div className="oj-node">Synth</div></div></>);
+        act(() => { window.dispatchEvent(new CustomEvent('openjammer:toggle-help')); });
+        const card = document.querySelector('.oj-node')!;
+        document.elementFromPoint = () => card;
+        await vi.waitFor(() => {
+            act(() => { fireEvent.pointerMove(card, { clientX: 20, clientY: 20, pointerType: 'mouse' }); });
+            expect(document.querySelector('.oj-shown__play')).toBeTruthy();
+        });
+        const panel = screen.getByRole('complementary', { name: 'Explain' });
+        expect(panel.querySelector('.oj-help__title')!.textContent).toBe(HINTS.shownInside.hint);
+        expect(panel.querySelector('kbd')!.textContent).toBe('E');
+        // The person's own hand: the other one steps back.
+        act(() => { fireEvent.pointerDown(card); });
+        expect(document.querySelector('.oj-shown')).toBeNull();
+        expect(panel.textContent).toContain('Point at anything.');
     });
 
     it('closing it turns explain mode off, so hover bubbles come back', () => {
