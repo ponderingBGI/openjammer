@@ -161,6 +161,23 @@ describe.skipIf(skip)('a render in a page', () => {
         expect(Number(/ peak=([\d.]+)/.exec(end.line)?.[1])).toBeGreaterThan(0.05);
     });
 
+    it('renders one track alone, the same bytes as the desktop, past the master', async () => {
+        const sound = tone();
+        const hash = sha(sound);
+        const patch = `${WHOLE.replace('wire mix.audio -> out.audio\n', '')}node m audio.master gain=12\nwire mix.audio -> m.audio\nwire m.audio -> out.audio\n`;
+        const job = { patch, song: song(hash), blobs: { [hash]: sound } };
+        const files: Uint8Array[] = [];
+        for (const only of ['bass', 'drums']) {
+            const { file, news } = await page({ ...job, request: `render song tail=0.5 only=${only}` });
+            expect(file.length, JSON.stringify(news.at(-1))).toBeGreaterThan(44);
+            expect(sha(file)).toBe(sha(desktop(patch, song(hash), { [hash]: sound }, ['--tail', '0.5', '--only', only])));
+            files.push(file);
+        }
+        expect(sha(files[0]!)).not.toBe(sha(files[1]!));
+        const { news } = await page({ ...job, request: 'render song only=piano' });
+        expect(news.at(-1)).toMatchObject({ type: 'failed', why: expect.stringContaining("no track 'piano'") });
+    }, 60_000);
+
     it('renders seconds of a patch with no song', async () => {
         const made = await page({ patch: 'node tone audio.sine freq=440 level=0.2\nnode out audio.out\nwire tone.audio -> out.audio\n', song: '', blobs: {}, request: 'render 0.5 rate=48000 bits=16' });
         const end = made.news[made.news.length - 1]!;

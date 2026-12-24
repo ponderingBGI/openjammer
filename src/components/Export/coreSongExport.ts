@@ -81,16 +81,17 @@ export async function renderSongInPage(line: Pick<ExportLine, 'idle'>, ask: Rend
 
 /** Download a render in a browser. Resolves to null once it is downloaded, or why not. */
 export async function downloadRender(session: CoreSession, rendered: Rendered, fileName: string): Promise<string | null> {
+    const file = await fileOf(session, rendered);
+    if (typeof file === 'string') return file;
+    downloadFile(file, fileName);
+    return null;
+}
+
+/** The bytes of a render the engine keeps, as a file, or why it cannot be had. */
+export async function fileOf(session: CoreSession, rendered: Rendered): Promise<Blob | string> {
     const bytes = await fetchRender(session, rendered);
     if (typeof bytes === 'string') return bytes;
-    const type = rendered.format === 'flac' ? 'audio/flac' : 'audio/wav';
-    const url = URL.createObjectURL(new Blob([bytes.slice().buffer], { type }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = fileName;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-    return null;
+    return new Blob([bytes.slice().buffer], { type: rendered.format === 'flac' ? 'audio/flac' : 'audio/wav' });
 }
 
 /** Why a render did not give a file, as the person reads it. */

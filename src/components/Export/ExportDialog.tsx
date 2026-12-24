@@ -5,12 +5,13 @@ import { useModalKeymap } from '../../keymap/useKeymap';
 import type { Arrangement } from '../../song/types';
 import { exportName } from './projectName';
 import { clipWarning, extensionFor, peakWarning, safeExportFilename } from './exportSpec';
-import { downloadRender, renderAskOf, renderCurrentSong, renderSongInPage, statsOf, whyNot } from './coreSongExport';
+import { downloadRender, fileOf, renderAskOf, renderCurrentSong, renderSongInPage, statsOf, whyNot } from './coreSongExport';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { downloadFile } from '../../core/web/webRender';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { tauriBridge } from '../../core/desktopBridge';
-import { cancelRender, saveRenderOnDesktop, type Rendered } from '../../core/coreRender';
+import { cancelRender, saveRenderOnDesktop, saveRendersOnDesktop, type RenderAsk, type RenderFollow, type RenderOutcome } from '../../core/coreRender';
+import { renderTracks, tracksToExport, zipOf, type ExportedFile, type Made } from './trackFiles';
 import type { BounceSpec, ExportBitDepth, ExportFormat, ExportSampleRate, ExportStats } from './types';
 import { arrangementLengthTicks, tickToSeconds, timebase } from '../../song/time';
 import { HINTS } from '../../hints';
@@ -45,6 +46,11 @@ const SAMPLE_RATES: { value: string; label: string }[] = [
     { value: '96000', label: '96 kHz' },
 ];
 
+const FILES: { value: 'song' | 'tracks'; label: string }[] = [
+    { value: 'song', label: 'The song' },
+    { value: 'tracks', label: 'The song and each track' },
+];
+
 interface Props {
     open: boolean;
     arrangement: Arrangement;
@@ -74,6 +80,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     // A page that runs its own engine renders in a worker of its own, and downloads the file.
     const pageCore = inWebCore();
     const [filename, setFilename] = useState(() => safeExportFilename(exportName(arrangement.name)));
+    const [files, setFiles] = useState<'song' | 'tracks'>('song');
     const [format, setFormat] = useState<ExportFormat>('wav');
     const [bitDepth, setBitDepth] = useState<ExportBitDepth>('24');
     const [sampleRate, setSampleRate] = useState<ExportSampleRate>(48_000);
@@ -86,9 +93,11 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     const [stopping, setStopping] = useState(false);
     /** In a page: stops the render under way in its worker. */
     const stopPage = useRef<(() => void) | null>(null);
+    /** Stop was pressed: between two files there is no render to stop. */
+    const stopAsked = useRef(false);
     const [notes, setNotes] = useState<string[]>([]);
     const [secondsMade, setSecondsMade] = useState(0);
-    const [rendered, setRendered] = useState<Rendered | null>(null);
+    const [rendered, setRendered] = useState<ExportedFile[] | null>(null);
     const [saved, setSaved] = useState<boolean | null>(null);
     const [delivery, setDelivery] = useState('');
     const [error, setError] = useState('');
@@ -103,14 +112,15 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         bitDepth,
         tail: tailMode === 'auto' ? { mode: 'auto' } : { mode: 'fixed', seconds: Math.max(0, tailSeconds) },
     }), [bitDepth, format, sampleRate, tailMode, tailSeconds]);
+    const trackCount = useMemo(() => (files === 'tracks' ? tracksToExport(arrangement).length : 0), [arrangement, files]);
     const preflight = useMemo(() => {
         const lengthTicks = arrangementLengthTicks(arrangement);
         const seconds = tickToSeconds(arrangement, lengthTicks) + (tailMode === 'fixed' ? Math.max(0, tailSeconds) : 0);
         const bytesPerSample = spec.bitDepth === '16' ? 2 : 3;
-        const megabytes = Math.max(1, Math.round(seconds * sampleRate * 2 * bytesPerSample / 1_000_000));
+        const megabytes = Math.max(1, Math.round(seconds * sampleRate * 2 * bytesPerSample * (1 + trackCount) / 1_000_000));
         const bars = Math.ceil(lengthTicks / timebase(arrangement).ticksPerBar);
-        return `${bars} ${bars === 1 ? 'bar' : 'bars'} · ${formatPreflightDuration(seconds)} · ≈${megabytes} MB`;
-    }, [arrangement, sampleRate, spec.bitDepth, tailMode, tailSeconds]);
+        return [`${bars} ${bars === 1 ? 'bar' : 'bars'}`, formatPreflightDuration(seconds), ...(trackCount ? [`${1 + trackCount} files`] : []), `≈${megabytes} MB`].join(' · ');
+    }, [arrangement, sampleRate, spec.bitDepth, tailMode, tailSeconds, trackCount]);
 
     /** While a render is in flight every control is frozen — the file is being written. */
     // A save the person asked for again is part of the export it saves: nothing else starts meanwhile.
@@ -123,74 +133,100 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         if (!busy) onClose();
     };
 
-    const saveOnDesktop = async (made: Rendered, fileName: string, run = exportRun.current) => {
+    /** Copy what was rendered to where the person says: a file, or a folder `name` of them. */
+    const saveOnDesktop = async (made: ExportedFile[], name: string, run = exportRun.current) => {
+        const song = made[0]!.made.rendered;
         const bridge = tauriBridge();
         if (!bridge) {
             setSaved(false);
-            setDelivery(`The desktop app did not answer. The file is kept beside the patch at ${made.path}`);
+            setDelivery(`The desktop app did not answer. The file is kept beside the patch at ${song.path}`);
             return;
         }
         try {
-            const to = await saveRenderOnDesktop(bridge.invoke, made, fileName);
+            const to = made.length === 1
+                ? await saveRenderOnDesktop(bridge.invoke, song, name)
+                : await saveRendersOnDesktop(bridge.invoke, made.map(({ made: { rendered }, fileName }) => ({ rendered, fileName })), name);
             if (run !== exportRun.current) return;
-            setStats(statsOf(made, to ?? made.path));
+            setStats(statsOf(song, to ?? song.path));
             setSaved(to !== null);
             setDelivery('');
-            if (to) toast.success(fileName, { description: to });
+            if (to) toast.success(name, { description: to });
         } catch (caught) {
             if (run !== exportRun.current) return;
-            setStats(statsOf(made, made.path));
+            setStats(statsOf(song, song.path));
             setSaved(false);
             setDelivery(caught instanceof Error ? caught.message : String(caught));
         }
     };
 
-    const startInPage = async (cleanName: string) => {
-        const binding = useCoreRuntime.getState().binding;
-        ++exportRun.current;
+    /** The dialog as an export begins. */
+    const begin = (): number => {
+        stopAsked.current = false;
         setError('');
         setStats(null);
         setNotes([]);
         setRendered(null);
+        setSaved(null);
         setDelivery('');
         setSecondsMade(0);
         setProgress(0);
         setStatus('exporting');
         setProgressText('Export started');
+        return ++exportRun.current;
+    };
+    const follow: Pick<RenderFollow, 'onProgress'> = {
+        onProgress: (fraction, seconds) => {
+            const percent = Math.round(fraction * 100);
+            setProgress(percent);
+            setSecondsMade(seconds);
+            setProgressText(`Export ${percent}% complete`);
+        },
+    };
+    /** Render what was chosen, one file after the other: all of them, the song first, or null with why not shown. */
+    const renderAll = async (
+        cleanName: string,
+        one: (ask: RenderAsk, fileName: string, follow: RenderFollow) => Promise<Made | RenderOutcome>,
+    ): Promise<ExportedFile[] | null> => {
+        const render: typeof one = async (ask, fileName, news) => (stopAsked.current ? { status: 'cancelled', notes: [] } : one(ask, fileName, news));
+        const ask = renderAskOf(spec, cleanName);
         const fileName = `${cleanName}.${extensionFor(spec)}`;
-        const outcome = await renderSongInPage(
-            { idle: binding?.idle ? () => binding.idle() : undefined },
-            renderAskOf(spec, cleanName),
-            fileName,
-            {
-                onProgress: (fraction, seconds) => {
-                    const percent = Math.round(fraction * 100);
-                    setProgress(percent);
-                    setSecondsMade(seconds);
-                    setProgressText(`Export ${percent}% complete`);
-                },
-            },
-            (cancel) => {
-                stopPage.current = cancel;
-                setRenderId(0);
-            },
-        );
+        const outcome = files === 'tracks' ? await renderTracks(arrangement, ask, fileName, render, follow) : await render(ask, fileName, follow);
         stopPage.current = null;
         setRenderId(null);
         setStopping(false);
-        setNotes(outcome.notes);
+        if ('notes' in outcome) setNotes(outcome.notes);
         if (outcome.status !== 'rendered') {
             setError(whyNot(outcome));
             setStatus(outcome.status === 'cancelled' ? 'cancelled' : 'error');
             setProgressText(outcome.status === 'cancelled' ? 'Export stopped' : 'Export failed');
-            return;
+            return null;
         }
-        setRendered(outcome.rendered);
+        const made = 'tracks' in outcome ? [outcome.song, ...outcome.tracks] : [{ fileName, made: outcome }];
+        setRendered(made);
         setProgress(100);
+        return made;
+    };
+    /** Hand the files to the person as one download, and say its name. */
+    const download = async (made: ReadonlyArray<{ fileName: string; file: Blob }>, cleanName: string): Promise<string> => {
+        const name = made.length === 1 ? made[0]!.fileName : `${cleanName}.zip`;
+        downloadFile(made.length === 1 ? made[0]!.file : await zipOf(cleanName, made), name);
+        toast.success(name);
+        return name;
+    };
+
+    const startInPage = async (cleanName: string) => {
+        const binding = useCoreRuntime.getState().binding;
+        begin();
+        const made = await renderAll(cleanName, (ask, fileName, news) => renderSongInPage(
+            { idle: binding?.idle ? () => binding.idle() : undefined }, ask, fileName, news,
+            (cancel) => {
+                stopPage.current = cancel;
+                setRenderId(0);
+            },
+        ));
+        if (!made) return;
         try {
-            downloadFile(outcome.file, fileName);
-            setStats(statsOf(outcome.rendered, fileName));
-            toast.success(fileName);
+            setStats(statsOf(made[0]!.made.rendered, await download(made.map(({ fileName, made: { file } }) => ({ fileName, file: file! })), cleanName)));
         } catch (caught) {
             setError(`The file was made, but the browser would not download it: ${caught instanceof Error ? caught.message : String(caught)}`);
             setStatus('error');
@@ -204,62 +240,53 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     const startOnCore = async (cleanName: string) => {
         const binding = useCoreRuntime.getState().binding;
         const session = binding?.session;
-        const run = ++exportRun.current;
-        setError('');
-        setStats(null);
-        setNotes([]);
-        setRendered(null);
-        setSaved(null);
-        setDelivery('');
-        setSecondsMade(0);
-        setProgress(0);
+        const run = begin();
         if (!session) {
             setError('The page is not connected to the engine.');
             setStatus('error');
             return;
         }
-        setStatus('exporting');
-        setProgressText('Export started');
-        const fileName = `${cleanName}.${extensionFor(spec)}`;
         // The edits already asked for reach the engine first: it renders the song it holds.
-        const outcome = await renderCurrentSong({ session, idle: binding?.idle ? () => binding.idle() : undefined }, renderAskOf(spec, cleanName), {
+        const made = await renderAll(cleanName, (ask, _, news) => renderCurrentSong({ session, idle: binding?.idle ? () => binding.idle() : undefined }, ask, {
+            ...news,
             onStarted: setRenderId,
-            onProgress: (fraction, seconds) => {
-                const percent = Math.round(fraction * 100);
-                setProgress(percent);
-                setSecondsMade(seconds);
-                setProgressText(`Export ${percent}% complete`);
-            },
-            onNote: (text) => setNotes((held) => [...held, text]),
-        });
-        setRenderId(null);
-        setStopping(false);
-        if (outcome.status !== 'rendered') {
-            if (outcome.status === 'failed' || outcome.status === 'cancelled') setNotes(outcome.notes);
-            setError(whyNot(outcome));
-            setStatus(outcome.status === 'cancelled' ? 'cancelled' : 'error');
-            setProgressText(outcome.status === 'cancelled' ? 'Export stopped' : 'Export failed');
-            return;
-        }
-        const made = outcome.rendered;
-        setRendered(made);
-        setProgress(100);
+            onNote: (text) => setNotes((held) => (held.includes(text) ? held : [...held, text])),
+        }));
+        if (!made) return;
+        const song = made[0]!.made.rendered;
         if (desktopCore) {
             setProgressText('Choose where to save the file');
-            setStats(statsOf(made, made.path));
-            await saveOnDesktop(made, fileName, run);
+            setStats(statsOf(song, song.path));
+            await saveOnDesktop(made, made.length === 1 ? made[0]!.fileName : cleanName, run);
         } else {
             setProgressText('Downloading the file');
-            const why = await downloadRender(session, made, fileName);
-            setStats(statsOf(made, why ? made.path : fileName));
+            let why: string | null = null;
+            let name = made[0]!.fileName;
+            try {
+                if (made.length === 1) {
+                    why = await downloadRender(session, song, name);
+                    if (!why) toast.success(name);
+                } else {
+                    const held: { fileName: string; file: Blob }[] = [];
+                    for (const { fileName, made: { rendered } } of made) {
+                        const file = await fileOf(session, rendered);
+                        if (typeof file === 'string') throw new Error(file);
+                        held.push({ fileName, file });
+                    }
+                    name = await download(held, cleanName);
+                }
+            } catch (caught) {
+                why = caught instanceof Error ? caught.message : String(caught);
+            }
+            setStats(statsOf(song, why ? song.path : name));
             setDelivery(why ?? '');
-            if (!why) toast.success(fileName);
         }
         setProgressText('Export complete');
         setStatus('done');
     };
 
     const stopOnCore = async () => {
+        stopAsked.current = true;
         if (pageCore) {
             setStopping(true);
             stopPage.current?.();
@@ -269,8 +296,8 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         if (!session || renderId === null) return;
         setStopping(true);
         const answer = await cancelRender(session);
-        // Already ended: its own news says how.
-        if (!answer.ok) setStopping(false);
+        // Already ended: its own news says how, and no file is begun after it.
+        if (!answer.ok && files === 'song') setStopping(false);
     };
 
     const start = async () => {
@@ -289,6 +316,10 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                 <div className="export-dialog__form">
                     <Field className="export-dialog__wide" label="Filename" htmlFor="export-filename">
                         <Input id="export-filename" value={filename} onChange={(event) => setFilename(event.target.value)} disabled={busy} />
+                    </Field>
+
+                    <Field className="export-dialog__wide" label="Files">
+                        <SegmentedControl aria-label="Files to export" value={files} disabled={busy} options={FILES} onChange={setFiles} />
                     </Field>
 
                     <Field label="Format">
@@ -428,7 +459,9 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                                     disabled={saving}
                                     onClick={() => {
                                         setSaving(true);
-                                        void saveOnDesktop(rendered, `${safeExportFilename(filename)}.${rendered.format === 'flac' ? 'flac' : 'wav'}`).finally(() => setSaving(false));
+                                        const name = safeExportFilename(filename);
+                                        const ending = rendered[0]!.made.rendered.format === 'flac' ? 'flac' : 'wav';
+                                        void saveOnDesktop(rendered, rendered.length === 1 ? `${name}.${ending}` : name).finally(() => setSaving(false));
                                     }}
                                 >
                                     Save as…

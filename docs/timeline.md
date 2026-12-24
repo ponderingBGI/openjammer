@@ -856,7 +856,7 @@ nothing new.
 **Export** opens the finished-file dialog: WAV or FLAC, 16 or 24 bit, or 32-bit float for WAV,
 44.1 to 96 kHz, with a fixed or automatic release tail, on the desktop and in a page. The engine
 renders the patch and its song while the patch plays on (`render` in
-[core/README.md](../core/README.md)), and the dialog reports duration, peak and clipping instead
+[core/docs/service.md](../core/docs/service.md#rendering-to-a-file)), and the dialog reports duration, peak and clipping instead
 of hiding a bad bounce. The loop, the count-in and the metronome are for practising: a file never
 has them, and Export works while they are on.
 
@@ -866,7 +866,14 @@ has them, and Export works while they are on.
 cargo run --release -p oj -- render my.oj --seconds 30 --out song.wav
 ```
 
-Export does not yet provide a stem batch or track freeze. A hosted plugin's latency is made up
+**The song and each track** writes a file of every track beside the song's, for a mix somewhere
+else: as one zip in a page, into a new folder on the desktop. A track's file is what it adds to the
+song, through its effects, its level and its groups, and without the master. All files begin at bar 1
+and are as long as the song's, so they line up wherever they are put, and laid on each other they are
+the song before its master. A track that is not heard, a group (its tracks have files) and a finished
+song to compare with have none (`src/components/Export/trackFiles.ts`).
+
+Export does not yet freeze a track. A hosted plugin's latency is made up
 for, so tracks stay in time with each other. What a plugin that stops does to the sound is in
 [plugins-hosting.md](plugins-hosting.md).
 

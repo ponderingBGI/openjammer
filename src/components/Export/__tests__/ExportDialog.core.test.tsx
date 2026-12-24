@@ -197,6 +197,22 @@ describe('Export on the core, in the desktop app', () => {
         expect(screen.queryByRole('button', { name: 'Save as…' })).toBeNull();
     });
 
+    it('saves the song and each track into a folder the person picks', async () => {
+        await onEngine('/?core=1&desktop=1');
+        const invoke = desktop(() => null);
+        invoke.mockImplementation(async (command: string) => (command === 'core_save_renders' ? '/home/me/Music/Test song' : null));
+        open();
+        fireEvent.click(within(screen.getByRole('tablist', { name: 'Files to export' })).getByRole('tab', { name: 'The song and each track' }));
+        await exportNow();
+        await say(rendered());
+        await vi.waitFor(() => expect(asked()).toContain('render song tail=0.5 rate=48000 bits=24 format=wav only=keys name=01_Keys.wav'));
+        await say(rendered());
+        await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('core_save_renders', {
+            files: [{ file: PATH, name: 'Test song.wav' }, { file: PATH, name: '01 Keys.wav' }], folder: 'Test song',
+        }));
+        expect(await screen.findByText('/home/me/Music/Test song')).toBeInTheDocument();
+    });
+
     it('keeps the file beside the patch when the person cancels the save, and offers to save it again', async () => {
         await onEngine('/?core=1&desktop=1');
         let next: string | null = null;
