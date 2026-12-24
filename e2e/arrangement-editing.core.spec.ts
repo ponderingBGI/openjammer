@@ -101,6 +101,51 @@ test.describe('Wave 4a arrangement editing on the core', () => {
 });
 
 test.describe('Wave 4b clipboard and range editing on the core', () => {
+    test('Play starts where the timeline is pressed, and what is copied goes behind it until one presses somewhere else', async ({ page }) => {
+        await openPaperSketch(page);
+        /** Where the line that shows the playhead stands, in the song. */
+        const playhead = () => page.locator('.arrangement-playhead').evaluate((line) => new DOMMatrix(getComputedStyle(line).transform).m41);
+        const leftOf = (at: number) => page.locator('.arrangement-clip').nth(at).evaluate((element) => Number.parseFloat((element as HTMLElement).style.left));
+        const clip = page.locator('.arrangement-clip').first();
+        const box = (await clip.boundingBox())!;
+        const [start, width] = [await leftOf(0), box.width];
+
+        await page.mouse.click(box.x + width * 0.6, box.y + box.height * 0.8);
+        await expect.poll(playhead).toBeGreaterThan(start + width * 0.4);
+        const pointed = await playhead();
+        expect(pointed).toBeLessThan(start + width * 0.8);
+        // The engine is there: it plays from there, and Stop comes back.
+        await page.keyboard.press('Space');
+        await expect.poll(playhead).toBeGreaterThan(pointed + 2);
+        await page.keyboard.press('Space');
+        await expect.poll(playhead).toBeCloseTo(pointed, 0);
+
+        const chosen = () => page.locator('.arrangement-clip.is-selected').first().evaluate((element) => Number.parseFloat((element as HTMLElement).style.left));
+        await page.keyboard.press('Control+c');
+        await page.keyboard.press('Control+v');
+        await expect(page.locator('.arrangement-clip')).toHaveCount(4);
+        expect(await chosen()).toBeGreaterThanOrEqual(start + width - 1);
+        expect(await chosen()).toBeLessThan(start + width * 1.5);
+        await page.keyboard.press('Control+z');
+        await expect(page.locator('.arrangement-clip')).toHaveCount(3);
+
+        // A stretch of time in the lanes: Play starts where it does.
+        const lane = (await page.locator('.arrangement-lane').nth(2).boundingBox())!;
+        const field = (await page.locator('.arrangement-scroll').boundingBox())!;
+        const right = field.x + field.width - 60;
+        await page.mouse.move(right, lane.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(right - 160, lane.y + 14, { steps: 6 });
+        await page.mouse.up();
+        const [edge, scrolled] = await page.evaluate(() => {
+            const [range, scroll] = [document.querySelector('.arrangement-range-selection')!, document.querySelector('.arrangement-scroll')!];
+            return [range.getBoundingClientRect().left, scroll.getBoundingClientRect().left];
+        });
+        const line = () => page.locator('.arrangement-playhead').evaluate((element) => element.getBoundingClientRect().left);
+        await expect.poll(async () => Math.abs((await line()) - edge!)).toBeLessThan(2);
+        expect(edge).toBeGreaterThan(scrolled!);
+    });
+
     test('copy clip and paste twice advances by the clipboard extent', async ({ page }) => {
         await openPaperSketch(page);
         const originalCount = await page.locator('.arrangement-clip').count();

@@ -7,6 +7,7 @@ import { useClipGesture } from './useClipGesture';
 import { clipEdgeZone } from './pointerGestureLifetime';
 import type { Timebase } from '../../song/time';
 import { clipName } from '../../song/clipName';
+import { pointBack } from '../../song/pointed';
 import { ClipRoll } from './ClipRoll';
 import { ClipSeams } from './ClipSeams';
 import { ClipShapeView } from './ClipShapeView';
@@ -106,8 +107,9 @@ export function ClipView({
                 event.stopPropagation();
                 if (beside) return;
                 // On the line of a clip turned up or down: back to 0 dB.
-                if (clip.gain !== undefined && !clip.locked && pressedLevel.current) useArrangementStore.getState().apply({ kind: 'setClipGain', clipId: clip.id!, gain: undefined });
-                else enter(event);
+                if (clip.gain === undefined || clip.locked || !pressedLevel.current) return enter(event);
+                pointBack();
+                useArrangementStore.getState().apply({ kind: 'setClipGain', clipId: clip.id!, gain: undefined });
             }}
             role="listitem"
             data-clip-id={clip.id}

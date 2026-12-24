@@ -440,9 +440,15 @@ The engine keeps the song beside the patch and plays it. `src/core/coreSong.ts` 
 edit as lines of that song and reads the engine's own changes back, so preview and export play
 the same song.
 
+**Play starts where you point** (`pointed.ts`). A press in a lane or on a clip puts the playhead
+there, and a stretch of time puts it at its start. A drag, or a press with `Shift`, `Ctrl` or `Alt`,
+leaves it alone. A song that plays is not thrown off by it: a quiet line shows where Stop will go
+back to. Pressed twice, an empty bar becomes a clip with the playhead at its start, and a clip is
+gone into ([Inside a clip](#inside-a-clip)).
+
 **Stop goes back to where you put the playhead.** `Space` and the transport's button make the
 same call: play from the playhead, and stop there again. So a phrase is tried again with two
-presses. To go on from somewhere else, press the ruler there, also while it plays. Without a loop
+presses. To jump while it plays, press the ruler there. Without a loop
 the song plays on past its last clip, so there is always room to play into. A loop is there only
 when the song has a `loop` location.
 
@@ -487,7 +493,9 @@ reported in the transport status and in the next `describe_arrangement` result.
 - Nudge is grid-aware (BC-21). Object and range selection are exclusive (BC-23), and
   range delete/split preserve material outside the range (BC-25).
 - Selection, cut, copy-drag, paste and repeat-paste remain atomic and clipboard-safe
-  (BC-14, BC-26–29). Delete does not unexpectedly replace the clipboard.
+  (BC-14, BC-26–29). Delete does not unexpectedly replace the clipboard. What is copied goes
+  right behind the original, again and again, until one points somewhere else: then it goes
+  there. What is cut comes back to its place first.
 
 ### A track's voice: `setTrackRef`, `addGraphNode`, `removeGraphNode`
 
@@ -696,7 +704,8 @@ scale, the same height, the clip chosen. All of it can be turned round at any mo
   a glow, and its key goes down, from the timeline's one shared frame.
 - **The strip below** shows how hard each note was played. Draw over it to change it; with `Alt` a
   straight line from where you began.
-- **Playing.** Going in takes the playhead to the clip unless it is in it already. What is played
+- **Playing.** Going in takes the playhead to the clip unless it is in it already. In a clip too long
+  to be seen whole it stands where one pressed, and that is the part one sees. What is played
   while the song stands still goes into the clip one is inside of ([What you play
   is kept](#what-you-play-is-kept)).
 

@@ -31,6 +31,7 @@ import { cardsOfTrack, waitingLanes } from './cardLanes';
 import { chosenInSongAt } from '../../song/chosen';
 import { keepLatest, phraseLies, playedOn, useInk } from '../../song/ink';
 import { playSong } from '../../song/playInk';
+import { pointAt, pointBack } from '../../song/pointed';
 import { useShallow } from 'zustand/react/shallow';
 import { HINTS } from '../../hints';
 import './ArrangementSurface.css';
@@ -61,6 +62,7 @@ function clipInBar(song: Arrangement, trackId: string, tick: number, ticksPerBar
     const made = createClip(song, trackId, from, to - from, store.mintId);
     store.apply(made.verbs);
     useEditingContextStore.getState().setSelection('arrangement', { clipIds: made.selectedClipIds ?? [] });
+    pointAt(from);
 }
 
 /** Into the clip that is chosen, if there are notes in it. `false`: none is chosen, and the key is someone else's. */
@@ -312,7 +314,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         const trackId = under?.closest('.arrangement-clip, .piano-roll') ? undefined : under?.closest('.arrangement-lane')?.closest<HTMLElement>('[data-track-id]')?.dataset.trackId;
                         // The first press of the two may have left a clip, whose lane is still closing.
                         if (!song || !trackId || Object.keys(openClips).length) return;
-                        if (isGroup(song.tracks, trackId)) return fold(trackId);
+                        if (isGroup(song.tracks, trackId)) { pointBack(); return fold(trackId); }
                         clipInBar(song, trackId, (event.clientX - event.currentTarget.getBoundingClientRect().left - headerWidth) / viewport.pxPerTick, tb.ticksPerBar);
                     }}
                     onPointerDown={(event) => {
@@ -396,7 +398,9 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             if (toTick > fromTick) context.setSelection('arrangement', { timeRange: { fromTick, toTick, trackIds: [...new Set([...(extend && before ? before.trackIds : []), ...lanes])] } });
                         }, (kept) => {
                             setMarquee(null);
-                            if (kept) context.commitSelectionOp('arrangement'); else context.abortSelectionOp('arrangement');
+                            if (!kept) return context.abortSelectionOp('arrangement');
+                            context.commitSelectionOp('arrangement');
+                            if (!event.altKey) pointAt(useEditingContextStore.getState().viewports.arrangement.selection.timeRange?.fromTick ?? tick);
                         });
                     }}
                 >

@@ -769,6 +769,16 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     will-change: transform;
 }
 .arrangement-playhead.is-rolling { width: 2px; background: var(--timeline-playhead); }
+/* Where Stop goes back to, while the song plays somewhere else. */
+.arrangement-origin {
+    position: absolute;
+    z-index: 8;
+    top: var(--arrangement-ruler-height);
+    width: 1.5px;
+    background: var(--text-secondary);
+    opacity: 0.45;
+    pointer-events: none;
+}
 
 /*
  * A direct child of `.arrangement-ruler-viewport`, NOT of

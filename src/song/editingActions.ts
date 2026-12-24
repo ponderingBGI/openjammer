@@ -9,14 +9,14 @@ import { arrangementLengthTicks, timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
 import type { Verb } from './verbs';
 
-export function copySelection(): boolean {
+export function copySelection(cut = false): boolean {
     const store = useArrangementStore.getState();
     if (!store.arrangement) return false;
     const editing = useEditingContextStore.getState();
     const { selection } = editing.viewports.arrangement;
     const buffer = captureCutBuffer(store.arrangement, selection, editing.enteredClipId ?? selection.clipIds[0]);
     if (!buffer) return false;
-    useClipboardStore.getState().setBuffer(buffer);
+    useClipboardStore.getState().setBuffer(buffer, { playhead: store.playOriginTick, stays: !cut });
     return true;
 }
 
@@ -37,7 +37,7 @@ function removalVerbs(): Verb[] {
 }
 
 export function cutSelection(): boolean {
-    if (!copySelection()) return false;
+    if (!copySelection(true)) return false;
     const verbs = removalVerbs();
     if (!verbs.length) return false;
     useArrangementStore.getState().apply(verbs);
@@ -77,8 +77,14 @@ export function paste(options: { atTick?: number; times?: number; notes?: boolea
     const clipboard = useClipboardStore.getState();
     if (!arrangement || !clipboard.buffer) return false;
     const editing = useEditingContextStore.getState();
-    const position = Math.max(0, Math.round(options.atTick ?? arrangementStore.playheadTick));
-    const count = clipboard.notePasteAttempt(position);
+    const { buffer: { originTick, durationTick }, taken } = clipboard;
+    const { playOriginTick, playheadTick } = arrangementStore;
+    // Nobody has pointed anywhere since the playhead stood in what was taken: a copy goes
+    // right behind it, and what was cut comes back.
+    const there = options.atTick === undefined && !options.notes && taken?.playhead === playOriginTick
+        && playOriginTick >= originTick && playOriginTick <= originTick + durationTick;
+    const position = Math.max(0, Math.round(options.atTick ?? (there ? originTick : options.notes ? playheadTick : playOriginTick)));
+    const count = clipboard.notePasteAttempt(position) + Number(there && taken.stays);
     const tb = timebase(arrangement);
     const grid = gridTicks(editing.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, editing.viewports.arrangement.pxPerTick, true) ?? 1;
     const spacingTick = options.notes ? Math.ceil(clipboard.buffer.durationTick / grid) * grid : clipboard.buffer.durationTick;
