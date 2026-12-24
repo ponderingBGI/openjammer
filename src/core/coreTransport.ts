@@ -276,7 +276,7 @@ export function attachCoreTransport(session: CoreSession): () => void {
  * The transport's one gesture: the play button, and Space wherever the hands
  * are. With a song, or something played for one, it plays from where the
  * playhead was put, or stops and goes back there. In a patch with a transport
- * and something to play by hand it begins a song on that transport, so that
+ * and something to play by hand it begins a song on that transport while it stands, so that
  * the playhead moves and what is played over it lands in time; with nothing
  * to play it plays the transport, or pauses it where it is. With neither, a
  * patch that sounds by itself is held or given back, and an empty timeline
@@ -289,7 +289,9 @@ export function toggleCoreTransport(session: CoreSession | null): void {
     const view = useCoreTransport.getState();
     const song = useArrangementStore.getState();
     const muted = useCoreLive.getState().audio?.muted;
-    if (songTransportDriven() && (song.arrangement || showsInk() || (view.node ? openLanes().length > 0 : !view.alone && muted === false))) {
+    // What rolls with no song yet, as when a Player began it, is stopped and begins none.
+    const begins = () => !transportRolling(view) && (showsInk() || (view.node ? openLanes().length > 0 : !view.alone && muted === false));
+    if (songTransportDriven() && (song.arrangement || begins())) {
         if (song.isPlaying && !transportAwaitingEngine(song)) {
             song.stop();
             return;
