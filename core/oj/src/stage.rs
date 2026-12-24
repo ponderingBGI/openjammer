@@ -4,6 +4,7 @@
 //! with the service (`hold.rs`).
 
 use crate::hold::Hold;
+use crate::link::Link;
 use crate::midi::{Midi, Seen};
 use crate::notes::{Play, To};
 use crate::play::Player;
@@ -32,6 +33,8 @@ pub struct Stage {
     pub sides: Sides,
     /// MIDI devices, once the patch has a `midi.in` node.
     pub midi: Option<Midi>,
+    /// Its place in an Ableton Link session, while it is in one.
+    pub link: Option<Link>,
     /// The sample rate the patch runs at.
     pub rate: u32,
     /// Without a device: when time started, and the frames of time that
@@ -133,12 +136,21 @@ impl Stage {
                 heard.channels = 0;
             }
         }
+        // When what is made now is heard, for those who play along.
+        let heard = self.link.as_ref().map(|_| self.next_at());
+        if let (Some(link), Some(heard)) = (&mut self.link, heard) {
+            link.before(heard, self.player.sandbox.transports.first());
+        }
         let mut printed = Vec::new();
         self.player.advance(frames, &mut |sandbox, _seconds| {
             sandbox.probed.clear();
             sandbox.pictured.clear();
             printed.append(&mut sandbox.printed);
         });
+        if let (Some(link), Some(heard)) = (&mut self.link, heard) {
+            let seconds = frames as f64 / f64::from(self.rate);
+            link.after(heard, seconds, self.player.sandbox.transports.first());
+        }
         let nodes = &self.player.engine().program().nodes;
         let named = (printed.into_iter()).map(|(node, blob)| (nodes[node as usize].clone(), blob));
         self.printed.extend(named);
@@ -222,6 +234,21 @@ impl Stage {
                 (since.as_secs_f64() * self.rate as f64 - self.dropped as f64).max(0.0)
             }
         }
+    }
+
+    /// When the first frame of the next block is heard, with what the plugins
+    /// in the patch make it late by.
+    fn next_at(&self) -> Instant {
+        let rate = f64::from(self.rate);
+        let late = Duration::from_secs_f64(f64::from(self.player.latency()) / rate);
+        let next = match &self.sound {
+            Some(sound) => sound.next_at(),
+            None => {
+                let frame = (self.player.done() + self.dropped) as f64;
+                self.started + Duration::from_secs_f64(frame / rate)
+            }
+        };
+        next + late
     }
 
     /// The frame a note that arrived at `at` is heard at: one ring later,

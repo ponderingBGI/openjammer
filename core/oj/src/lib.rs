@@ -31,6 +31,7 @@ pub mod install;
 mod kept_takes;
 pub mod kinds;
 pub mod layout;
+pub mod link;
 mod looked;
 pub mod make;
 pub mod midi;
