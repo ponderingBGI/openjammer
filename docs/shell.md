@@ -193,10 +193,13 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
-  "solo bass", "marker", "import", "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "solo bass", "marker", "bar 9", "next bar", "zoom in", "import", "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
+- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic". Of two
+  with one name the chosen one is meant, else the last that was added. The name alone adds another. "New track" opens
+  the shelf: a track is what something plays, and comes with it.
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "versions" or "go
   back", "rename project", "save a copy".
 - One slip of the finger still finds a name: "revreb", "distorsion".

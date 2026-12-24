@@ -102,6 +102,12 @@ describe('the commands that fit', () => {
         // No tempo there is, and an ask.
         expect(commandNamed('tempo 900', ctx)).toBeUndefined();
         expect(fitting('90 bpm house beat')).toEqual([]);
+        // The place in the song, by its bar.
+        const at = () => useArrangementStore.getState().playheadTick;
+        for (const [words, tick] of [['bar 9', 8 * 3840], ['next bar', 9 * 3840], ['Go to bar 3.', 2 * 3840], ['previous bar', 3840]] as const) {
+            commandNamed(words, ctx)!.run(ctx);
+            expect(at(), words).toBe(tick);
+        }
         // By the song's own, and never out of what can be said.
         told.mockClear();
         for (const words of ['half time', 'double time']) commandNamed(words, ctx)!.run(ctx);

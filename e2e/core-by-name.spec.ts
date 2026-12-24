@@ -204,3 +204,26 @@ test('a song is named, left for another and opened by its name, and what was pla
     await byName(page, 'play');
     await expect(page.locator('[data-clip-id]')).toHaveCount(1);
 });
+
+test('a card is opened, muted and taken out by its name, and a new track is something to play', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await byName(page, 'piano');
+    const piano = page.locator('[data-canvas-node-root="piano"]');
+    await expect(piano).toBeVisible();
+    await page.keyboard.press('Escape');
+    const small = (await piano.boundingBox())!;
+    await byName(page, 'go to piano', 'Open Piano');
+    await expect.poll(async () => (await piano.boundingBox())!.width).toBeGreaterThan(small.width * 1.2);
+    await byName(page, 'mute speaker');
+    await expect(page.getByRole('button', { name: 'Unmute speaker' })).toBeAttached();
+    await byName(page, 'remove the piano', 'Remove Piano');
+    await expect(piano).toHaveCount(0);
+    await byName(page, 'undo');
+    await expect(piano).toHaveCount(1);
+
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('new track');
+    await page.keyboard.press('Enter');
+    await page.getByRole('option', { name: 'Drums' }).click();
+    await expect(page.locator('[data-canvas-node-root="drums"]')).toBeVisible();
+});
