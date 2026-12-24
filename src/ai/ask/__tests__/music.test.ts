@@ -179,6 +179,37 @@ describe('music lines', () => {
         tracks: [{ id: 'voice', name: 'Voice', ref: 'mic', clips: [{ id: 'take', sourceId: 'voice', startTick: 0, lengthTick: 15_360, ...clip }] }],
     });
 
+    describe('about takes', () => {
+        const clips = (more: object[] = []) => [{ id: 'one', sourceId: 'voice', startTick: 0, lengthTick: 15_360 }, { id: 'two', sourceId: 'again', startTick: 0, lengthTick: 15_360, layerIndex: 1 }, ...more];
+        const twice = (): Arrangement => {
+            const song = sung({}, levels.map(() => 90));
+            return { ...song, sources: { ...song.sources, again: { ...song.sources!.voice!, id: 'again' } }, tracks: [{ ...song.tracks[0]!, clips: clips() }] } as Arrangement;
+        };
+        const takes = (song: Arrangement) => print(song).filter((line) => line.includes(' take '));
+        const after = (song: Arrangement, text: string) => write(text, song).song;
+
+        it('says which is heard, and lets another be heard, all along or for some bars', () => {
+            expect(takes(twice())).toEqual(['# voice has take 1 of 2 from 1 to 5, not heard: another take is', '# voice has take 2 of 2 from 1 to 5']);
+            const first = after(twice(), 'take voice 1');
+            expect(takes(first)).toEqual(['# voice has take 1 of 2 from 1 to 5', '# voice has take 2 of 2 from 1 to 5, not heard: another take is']);
+            expect(takes(after(first, 'take voice 2'))).toEqual(takes(twice()));
+            expect(takes(after(twice(), 'take voice 1 2 3'))).toEqual(['# voice has take 1 of 2 from 1 to 5, heard from 2 to 4', '# voice has take 2 of 2 from 1 to 5, heard from 1 to 2, 4 to 5']);
+        });
+
+        it('says what there is where there is no such take', () => {
+            expect(plan('take voice 3', twice())).toEqual({ refused: 'voice has 2 takes, and no more' });
+            expect(plan('take voice 1 8 9', twice())).toEqual({ refused: 'voice has 2 takes, and take 1 does not lie in those bars' });
+            expect(plan('take voice 1', sung())).toEqual({ refused: 'voice has no takes that lie over each other: record one over what is there, with: record voice' });
+        });
+
+        it('are recorded from a bar, at once or when they press Record', () => {
+            expect(plan('record voice 1 from 3', sung())).toMatchObject({ then: { record: 'voice', countIn: 1, from: 7680 } });
+            expect(plan('record voice from 1 ready', sung())).toMatchObject({ then: { countIn: 0, from: 0, ready: true } });
+            expect(plan('record voice', sung())).toMatchObject({ then: { record: 'voice', countIn: 0 } });
+            for (const line of ['record voice 3', 'record voice from 0', 'record voice soon', 'take voice', 'take voice 0', 'take voice 1 3', 'take voice 1 4 2']) expect(typeof parseMusic(line)).toBe('string');
+        });
+    });
+
     describe('about a recording', () => {
         const said = (song: Arrangement) => print(song).find((line) => line.includes('has the recording'));
 
@@ -231,6 +262,10 @@ describe('music lines', () => {
         expect(song.tracks[0]).toMatchObject({ gainDb: -6, pan: -0.35 });
         expect(print(song)).toEqual(['tempo 120', 'track beat -> drums', 'set beat.gain -6', 'set beat.pan -0.35']);
         expect(write('unset beat.gain', song).song.tracks[0]!.gainDb).toBeUndefined();
+        const { song: quiet } = write('set beat.mute 1\nset beat.solo 1', song);
+        expect(print(quiet)).toEqual(['tempo 120', 'track beat -> drums', 'set beat.mute 1', 'set beat.solo 1', 'set beat.gain -6', 'set beat.pan -0.35']);
+        expect(print(write('set beat.mute 0\nunset beat.solo', quiet).song)).toEqual(print(song));
+        expect(plan('set beat.mute off', song)).toEqual({ refused: expect.stringContaining('it is 1 or 0') });
         expect(plan('set beat.gain 20', song)).toEqual({ refused: expect.stringContaining('-60 to 12 dB') });
         expect(plan('set beat.pan left', song)).toEqual({ refused: expect.stringContaining('it is one number') });
         const moved = write('automate beat.gain 1=-60 3=0', song).song;
@@ -271,6 +306,8 @@ describe('music lines', () => {
         expect([then, click]).toEqual([{ record: 'take', countIn: 2 }, true]);
         expect(write('play 3', song).then).toEqual({ play: true, from: 7680 });
         expect(write('stop\nclick off', song)).toMatchObject({ then: { play: false }, click: false });
+        expect(write('keys on')).toMatchObject({ keys: { on: true } });
+        expect(write('keys off')).toMatchObject({ keys: { on: false } });
     });
 
     it('move a number over the bars, on the track it belongs to, and are read back the same', () => {
@@ -289,6 +326,9 @@ describe('music lines', () => {
         expect(off.song.tracks[1]!.automation).toBeUndefined();
         // Its lane closes too, and no other that is open under the track.
         expect(off.gone).toEqual([again.tracks[1]!.automation![0]!.id]);
+        // What moved a node that is taken out goes too, unless another of that name comes in its place.
+        expect(splitMusic('del lp', again)).toEqual({ ops: [{ op: 'automate', node: 'lp', port: 'cutoff', steps: false, points: [] }], rest: 'del lp' });
+        expect(splitMusic('del lp\nnode lp audio.filter', again)).toMatchObject({ ops: [] });
         const both = write('automate lp.cutoff 1=100 2=300\nautomate beat.gain 1=-60 3=0\nautomate beat.pan off', song);
         expect([...both.lanes].map(([track]) => track)).toEqual(['low', 'beat']);
         expect(both.gone).toHaveLength(3);
@@ -313,12 +353,14 @@ describe('music lines', () => {
     it.each([
         ['notes beat 1 kick', 'there is no track beat'],
         ['track lead -> osc', 'there is no node osc'],
-        ['track a -> drums\ntrack b -> drums', 'plays drums already'],
+        ['track a -> drums\ntrack b -> drums', 'drums has the track a already'],
         ['track a -> drums\nnotes a 1 kik', 'kik is not a key'],
         ['track a -> drums\nnotes a 0 kick', 'a line is one of'],
         ['track a -> drums\nnotes a 1 C4:0', 'its length in beats is over 0'],
         ['track a -> drums\nnotes a 1 C4!200', '1 to 127'],
         ['click on', 'the click needs a song'],
+        ['keys on drums', 'drums is no keyboard'],
+        ['keys maybe', 'a line is one of'],
         ['record take', 'there is no track take'],
         ['tempo fast', 'beats a minute'],
         ['loop 4 2', 'a line is one of'],
