@@ -13,6 +13,7 @@ import { useArrangementStore } from '../store/arrangementStore';
 import { PRESSES as NAMES, type Does } from '../midi/does';
 import { idOfName } from './coreSongNotes';
 import { useCoreTransport, transportRolling } from './coreTransport';
+import { goToSound, nextSound } from './nextSound';
 import { stepSong } from './setList';
 import { toggleTransport } from './toggleTransport';
 import { stepLine } from './wordsOpen';
@@ -69,6 +70,9 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
     stay: () => stayHere(),
     /** The next line of the words that are open: it starts now while tapping along, and the song goes there while it stands. */
     line: () => void stepLine(1),
+    /** The instrument plays the next one, or the one before. On a stage it says nothing by itself: the next key does. */
+    sound: (_, about) => void goToSound(nextSound(idOfName(about), 1), true),
+    before: (_, about) => void goToSound(nextSound(idOfName(about), -1), true),
 };
 
 /** What a button is called: a part of the song and a track by their own names. */

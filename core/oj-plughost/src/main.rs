@@ -39,7 +39,7 @@
 //!
 //! | Line | When |
 //! |---|---|
-//! | `param <n> <index> <value>` | the plugin changed a parameter itself, as its editor does |
+//! | `param <n> <index> <value> [<was>]` | the plugin changed a parameter itself, as its editor does; `was` is the value before, where it is known |
 //! | `gesture <n> begin\|end <index>` | a person took hold of a control in the editor, or let go |
 //! | `editor <n> open\|closed` | the editor's window is open now, or closed: asked for, or by the person |
 //! | `editor <n> failed <reason>` | the editor did not open |
@@ -808,11 +808,11 @@ fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>
                     };
                     said.push_str(&format!("gesture\t{n}\t{what}\t{at}\n"));
                 }
-                ParamGesture::Adjust { id, value } => {
+                ParamGesture::Adjust { id, value, was } => {
                     let Some(at) = index(id) else { continue };
                     if value.is_finite() {
                         said.push_str(&format!("param\t{n}\t{at}\t{value}"));
-                        let was = instance.main.moved(id, value);
+                        let was = was.or_else(|| instance.main.moved(id, value));
                         if let Some(was) = was.filter(|was| was.is_finite()) {
                             said.push_str(&format!("\t{was}"));
                         }

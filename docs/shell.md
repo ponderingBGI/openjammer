@@ -272,7 +272,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums", "pan drums left",
+  "play", "from the top", "rewind", "metronome off", "90 bpm", "faster", "a bit slower", "half time", "3/4", "mute drums", "drums out",
+  "bass up", "piano up 2", "reverb off", "keyboard on", "pan drums left",
   "solo bass", "marker", "bar 9", "next bar", "go to the end", "zoom in", "import", "full screen", "dark", "piano roll", "hide timeline", "deselect". Tracks that are chosen answer to "duplicate track", "group tracks", "automation" and "rename track". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". With nothing chosen "repeat" puts the whole song once more
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
@@ -286,7 +287,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
   name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).
 - A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". "Record looper",
-  "stop looper", "play looper" and "clear looper" are its own buttons, "stop recording" ends its take too (`src/core/takePress.ts`). Of two
+  "stop looper", "play looper" and "clear looper" are its own buttons, "stop recording" ends its take too (`src/core/takePress.ts`), and the take of the whole set only when nothing else records. Of two
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf with what can play on one, and the track comes with what is taken
@@ -577,6 +578,11 @@ one of them. It is no mode: the cables and the two Key range cards are those a h
 apart. What sounds at once is chosen from the cards that are there, and comes along where it is not. An instrument that
 something else plays, a sequencer or an arpeggiator, is left alone. Each hand has a lane of its own, whose track stands
 behind its card and holds only what that hand played ([timeline.md](timeline.md)).
+
+"Next sound" and "previous sound" go through the instruments with the card that is chosen, else with the one the keys
+play. The arrows on its picture do the same, and each takes a pad: hold it and hit one. By a pad the new sound comes
+without a note to hear it by, for a room would hear that too. "Different drums" or "change the bass" takes the
+next of its sort. The card keeps its place, its cables and its track.
 
 **The letters stand on what they strike.** Drums and pads need no piano. While the keys of the
 computer play only such a card, a column of letters is one drum, the kick first, and each drum wears

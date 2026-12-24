@@ -9,7 +9,7 @@ import { bringIn } from '../../song/bringIn';
 import { chosenInSong } from '../../song/chosen';
 import { carryPart, chosenClips, chosenSounds, chosenTracks, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
-import { playedOn, useInk } from '../../song/ink';
+import { playedForSong, useInk } from '../../song/ink';
 import { addMarker, deleteTime, moveTime } from '../../song/ops';
 import { fadedOut } from '../../song/fadeOut';
 import { goBySections, goTo, plainName, sectionMeant, sectionNamed, stayHere, stayIn, staying } from '../../song/goTo';
@@ -152,7 +152,7 @@ export function songCommands(): Action[] {
             enabled: canRecordMix,
         }),
         command('transport.record-stop', 'Stop recording', () => {
-            endTakes();
+            endTakes(song().isRecording);
             if (song().isRecording) recordNow();
         }, { aka: ['record', 'end the take'], enabled: () => song().isRecording || cardsTaking().length > 0 }),
         command('take.hear', 'Play the recording', () => withTake(hearTake), {
@@ -197,7 +197,7 @@ export function songCommands(): Action[] {
             aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part', 'one more time', 'once more', 'again'],
             enabled: hasSections,
         }),
-        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'a bit slower', 'a bit faster', 'slower tempo', 'faster tempo', 'tempo up', 'tempo down', 'slow down', 'speed up', 'play slower', 'play faster'] }),
+        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed'] }),
         command('song.slow-end', 'Slow down at the end', () => {
             song().apply(slowedAtEnd(song().arrangement!));
         }, { aka: ['ritardando', 'rit', 'slow the end down', 'slow down to the end', 'slower at the end', 'slow ending'], enabled: () => song().arrangement?.tracks.some(({ clips }) => clips.length) ?? false }),
@@ -307,7 +307,7 @@ export function trackCommands(tracks: Arrangement['tracks'], playing = false): A
         // On the bar line while the song plays, and else at once, as what it is then.
         const back = [`${track.name} back in`, `bring back ${track.name}`, `bring ${track.name} back`];
         return [
-            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute', `${track.name} on`, ...(playing ? [] : back)] : ['silence', `${track.name} off`] }),
+            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute', `${track.name} on`, `turn on ${track.name}`, ...(playing ? [] : back)] : ['silence', `${track.name} off`, `turn off ${track.name}`, `no ${track.name}`] }),
             command(`track.bring.${trackId}`, `${track.mute ? 'Bring in' : 'Drop'} ${track.name}`, on((trackId) => { bringIn([trackId], Boolean(track.mute)); }), { aka: track.mute ? [`${track.name} in`, `bring ${track.name} in`, ...(playing ? back : [])] : [`${track.name} out`, `take ${track.name} out`, `take out ${track.name}`, `${track.name} away`] }),
             ...(track.shared ? [] : [
                 // With another alone already, solo would add this one to it: then this comes first.
@@ -317,8 +317,8 @@ export function trackCommands(tracks: Arrangement['tracks'], playing = false): A
                 }))), { aka: [`just ${track.name}`, `${track.name} only`, `${track.name} alone`], enabled: () => song().arrangement?.tracks.some((other) => other.solo && (other.id ?? other.ref) !== trackId) ?? false }),
                 command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })), { aka: track.solo ? ['solo'] : ['only', 'alone', `only ${track.name}`, `just ${track.name}`, `${track.name} only`, `${track.name} alone`] }),
             ]),
-            ...([['Turn up', LOUDER_DB, 'louder'], ['Turn down', -LOUDER_DB, 'quieter']] as const).map(([does, by, word]) =>
-                command(`track.${word}.${trackId}`, `${does} ${track.name}`, on((trackId) => turnUp(trackId, by)), { aka: [word, `${word} ${track.name}`, `${track.name} ${word}`, `${by > 0 ? 'more' : 'less'} ${track.name}`] })),
+            ...([['up', LOUDER_DB, 'louder'], ['down', -LOUDER_DB, 'quieter']] as const).map(([way, by, word]) =>
+                command(`track.${word}.${trackId}`, `Turn ${way} ${track.name}`, on((trackId) => turnUp(trackId, by)), { aka: [word, `${word} ${track.name}`, `${track.name} ${word}`, `${track.name} ${way}`, `turn ${track.name} ${way}`, `bring ${way} ${track.name}`, `${by > 0 ? 'more' : 'less'} ${track.name}`] })),
             command(`track.remove.${trackId}`, `Remove track ${track.name}`, on((trackId) => song().apply(removeTracks(song().arrangement!, [trackId]))), { aka: ['delete track', `delete track ${track.name}`, `delete ${track.name} track`] }),
         ];
     });
@@ -344,8 +344,8 @@ export function sectionCommands(locations: Arrangement['locations']): Action[] {
     ]);
 }
 
-/** The same for the lanes of what was just played, that are no track yet, while the timeline shows them. */
-export const laneCommands = (): Action[] => trackCommands(playedOn(useInk.getState()).flatMap((instrument) => {
+/** The same for the lanes of what was just played, that are no track yet, while the timeline shows them. What goes into a loop becomes none: there the card is meant. */
+export const laneCommands = (): Action[] => trackCommands(playedForSong(useInk.getState()).flatMap((instrument) => {
     const lane = laneOf(instrument);
     return typeof lane === 'object' ? [{ ref: lane.instrument, name: lane.name, clips: [] }] : [];
 })).map((action) => ({ ...action, enabled: showsInk }));
@@ -378,7 +378,7 @@ export function timeSaid(words: string): Action | undefined {
             if (arrangement) apply(tempoFrom(arrangement, barToTick(timebase(arrangement), bar), there));
         }, { aka: [said] });
     }
-    const bpm = bpmSaid(said);
+    const bpm = bpmSaid(said) ?? quickerSaid(said);
     return bpm ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
 }
 
@@ -447,6 +447,25 @@ function meterSaid(said: string): Action | undefined {
         : one ? [`Bar ${bar} in ${name}`, () => oneBar(song().arrangement!, tick, meter)]
         : [`${name} from bar ${bar}`, () => meterFrom(song().arrangement!, tick, meter)];
     return command('song.meter-said', title, () => song().apply(verbs()), { aka: [said] });
+}
+
+const SOME = '(?: (a bit|a little|a lot))?';
+const QUICKER = new RegExp(`^(?:play )?(?:it )?(?:(a bit|a little|a lot|much) )?(faster|slower)(?: tempo)?$`);
+const SPEED = new RegExp(`^(?:speed (?:it |the song )?(up)|slow (?:it |the song )?(down))${SOME}$`);
+const TEMPO_UP = new RegExp(`^(?:turn |bring )?(?:the )?(?:tempo|bpm|speed) (up|down)(?: (?:by )?(\\d{1,2})(?: bpm)?)?${SOME}$`);
+const BEATS_UP = /^(\d{1,2}) (?:bpm )?(faster|slower)$/;
+
+/** The tempo that "faster", "slow down a bit", "tempo up 3" or "10 bpm slower" makes of the one there is. */
+function quickerSaid(said: string): number | undefined {
+    const [, far1, way1] = QUICKER.exec(said) ?? [];
+    const [, up, down, far2] = SPEED.exec(said) ?? [];
+    const [, way3, by3, far3] = TEMPO_UP.exec(said) ?? [];
+    const [, by4, way4] = BEATS_UP.exec(said) ?? [];
+    const way = way1 ?? up ?? down ?? way3 ?? way4;
+    if (!way) return undefined;
+    const far = far1 ?? far2 ?? far3 ?? '';
+    const by = Number(by3 ?? by4 ?? (/bit|little/.test(far) ? 2 : far ? 15 : 5));
+    return Math.max(SLOWEST, Math.min(FASTEST, Math.round(bpm()) + (/faster|up/.test(way) ? by : -by)));
 }
 
 /** The tempo that "90 bpm" or "set the tempo to 90" says. */

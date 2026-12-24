@@ -3324,11 +3324,11 @@ impl Service {
         let plugins = self.stage.player.sandbox.plugins.names();
         let mut here: Vec<(String, String)> = Vec::new();
         for node in plugins {
-            if let Some((Some(of), _, local)) = self.written(&node) {
-                if of == kind {
-                    let local = local.to_string();
-                    here.push((node, local));
-                }
+            if let Some((Some(of), _, local)) = self.written(&node)
+                && of == kind
+            {
+                let local = local.to_string();
+                here.push((node, local));
             }
         }
         let sets = |local: &str, name: Option<&str>| {
@@ -3349,10 +3349,10 @@ impl Service {
         };
         // Another state takes the place of what a sound was still moving.
         for (node, local) in &here {
-            if let Some(inner) = self.inner_values.get_mut(node) {
-                if sets(local, Some("state")) {
-                    inner.given.retain(|_, turned| !turned.sounds);
-                }
+            if let Some(inner) = self.inner_values.get_mut(node)
+                && sets(local, Some("state"))
+            {
+                inner.given.retain(|_, turned| !turned.sounds);
             }
         }
         self.inner_values.retain(|_, inner| !inner.given.is_empty());
@@ -6831,15 +6831,15 @@ impl Service {
             self.stage.player.sandbox.cue(None);
             // The file is written while the sound goes on.
             self.stage.leave();
-            if let Some(waits) = self.cue.take_next() {
-                if let Err(problems) = self.change_song(None, &waits.ops) {
-                    said.push(problems);
-                    // It did not go into the song, so it is not to be heard.
-                    let file = crate::timeline::file(&self.path);
-                    if let Ok((_, song)) = crate::timeline::read_file(&file) {
-                        let playing = crate::timeline::Song::from_patch(&song);
-                        self.play_song(playing, song);
-                    }
+            if let Some(waits) = self.cue.take_next()
+                && let Err(problems) = self.change_song(None, &waits.ops)
+            {
+                said.push(problems);
+                // It did not go into the song, so it is not to be heard.
+                let file = crate::timeline::file(&self.path);
+                if let Ok((_, song)) = crate::timeline::read_file(&file) {
+                    let playing = crate::timeline::Song::from_patch(&song);
+                    self.play_song(playing, song);
                 }
             }
             self.tell_cue();

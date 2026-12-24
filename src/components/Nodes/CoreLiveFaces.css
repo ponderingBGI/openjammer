@@ -149,6 +149,7 @@
 .is-room .core-voice:has(.core-voice__turn) .core-voice-picker { margin-inline: 32px; }
 .core-voice__turn svg { width: 16px; height: 16px; }
 .core-voice__turn--back svg { rotate: 180deg; }
+[data-learning] .core-voice__turn,
 .core-voice__picture:hover > .core-voice__turn,
 .core-voice__turn:focus-visible { opacity: 1; }
 .core-voice__turn:hover { color: var(--text-primary); }
