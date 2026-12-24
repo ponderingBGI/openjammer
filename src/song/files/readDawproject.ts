@@ -397,14 +397,14 @@ async function unpack(zip: Uint8Array, wanted: (path: string) => boolean): Promi
 const listed = (names: readonly string[]): string => (names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(' and '));
 
 /** The meters a line of them says, from the one the project begins in on. */
-function metersOf(line: Element | undefined, begins: Element | undefined, ppq: number): SongMeter[] {
+function metersOf(line: Element | undefined, begins: Element | undefined, layout: Layout, ppq: number): SongMeter[] {
     const said = (point: Element | undefined, beat: number): SongMeter[] => {
         const [beats, unit] = [numberOf(point, 'numerator'), numberOf(point, 'denominator')];
         return beats && unit && beats <= 64 && unit <= 64 && Number.isInteger((4 * ppq) / unit) ? [{ tick: Math.round(beat * ppq), beats, unit }] : [];
     };
-    // A line may be in seconds: which beat that is, only a project of one tempo would say.
-    const points = line && line.getAttribute('timeUnit') !== 'seconds' ? childrenOf(line, 'TimeSignaturePoint') : [];
-    const later = points.flatMap((point) => said(point, numberOf(point, 'time') ?? 0));
+    // Cubase says in `unit` that its line is in seconds.
+    const unit = line && (line.getAttribute('unit') === 'seconds' ? 'seconds' : unitOf(line, 'timeUnit', 'beats'));
+    const later = childrenOf(line, 'TimeSignaturePoint').flatMap((point) => said(point, layout.beats(numberOf(point, 'time') ?? 0, unit!)));
     return later.some(({ tick }) => tick === 0) ? later : [...said(begins, 0), ...later];
 }
 
@@ -443,19 +443,22 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
 
     const tempos = temposOf(childOf(arrangement, 'TempoAutomation'), ppq);
     const tempoBpm = tempos.changes?.[0]!.bpm ?? tempos.first ?? numberOf(childOf(transport, 'Tempo'), 'value');
-    const meters = metersOf(childOf(arrangement, 'TimeSignatureAutomation'), childOf(transport, 'TimeSignature'), ppq);
+    const layout = new Layout(byId, tempoBpm ?? 120, tempos.changes && clockOf(tempos.changes, ppq));
+    const meters = metersOf(childOf(arrangement, 'TimeSignatureAutomation'), childOf(transport, 'TimeSignature'), layout, ppq);
     const [meter] = meters;
     const changes = tidyMeters(meters, ppq);
 
-    const layout = new Layout(byId, tempoBpm ?? 120, tempos.changes && clockOf(tempos.changes, ppq));
     const ticks = (beats: number) => Math.round(beats * ppq);
 
     const tracks: DawTrack[] = [];
     /** Each track by its element, and by its own channel. */
     const known = new Map<Element, DawTrack>();
     const channels = new Map<Element, DawTrack>();
+    const isMaster = (el: Element) => childOf(el, 'Channel')?.getAttribute('role') === 'master' && !childOf(el, 'Track');
     const collect = (el: Element, parent: DawTrack | undefined) => {
-        const channel = childOf(el, 'Channel');
+        // What was a project of Reaper has the channel of a folder on a track in it.
+        const strip = childOf(el, 'Channel') ? undefined : childrenOf(el, 'Track').find(isMaster);
+        const channel = childOf(strip ?? el, 'Channel');
         const [volume, pan] = [childOf(channel, 'Volume'), childOf(channel, 'Pan')];
         const color = /^#[0-9a-f]{6}/i.exec(el.getAttribute('color') ?? '')?.[0];
         const track: DawTrack = {
@@ -469,14 +472,16 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
             clips: [],
         };
         known.set(el, track);
+        if (strip) known.set(strip, track);
         tracks.push(track);
         if (channel) channels.set(channel, track);
         // A folder with no channel only keeps tracks together: their sound does not go through it.
         const group = channel ? track : parent;
         if (parent) track.into = parent.id;
-        for (const inner of childrenOf(el, 'Track')) collect(inner, group);
+        for (const inner of childrenOf(el, 'Track')) if (inner !== strip) collect(inner, group);
     };
-    for (const el of childrenOf(childOf(project, 'Structure'), 'Track')) if (childOf(el, 'Channel')?.getAttribute('role') !== 'master') collect(el, undefined);
+    // Bitwig calls the channel of a group a master as well: the song's own has no tracks in it.
+    for (const el of childrenOf(childOf(project, 'Structure'), 'Track')) if (!isMaster(el)) collect(el, undefined);
 
     let uneven = 0;
     /** By sound, how many ticks of it are played at which tempo of its own, and in how many clips; 0 where it plays at its own speed. */
@@ -586,8 +591,8 @@ export async function readDawproject(file: Uint8Array, ppq = 960): Promise<DawPr
     const lanes = childOf(arrangement, 'Lanes');
     if (lanes) lay(lanes, 'beats', undefined);
 
-    const markers = childOf(arrangement, 'Markers');
-    const marks = markers ? childrenOf(markers, 'Marker').map((mark) => ({ tick: Math.max(0, ticks(layout.beats(numberOf(mark, 'time') ?? 0, unitOf(markers, 'timeUnit', 'beats')))), name: mark.getAttribute('name') ?? '' })) : [];
+    const markers = childOf(arrangement, 'Markers') ?? childOf(lanes, 'markers') ?? childOf(lanes, 'Markers');
+    const marks = markers ? childrenOf(markers, 'Marker').map((mark) => ({ tick: Math.max(0, ticks(layout.beats(numberOf(mark, 'time') ?? 0, unitOf(markers, 'timeUnit', lanes?.contains(markers) ? unitOf(lanes, 'timeUnit', 'beats') : 'beats')))), name: mark.getAttribute('name') ?? '' })) : [];
 
     // The sounds that are played, and no others.
     const played = new Set(tracks.flatMap(({ clips }) => clips.flatMap(({ plays }) => ('sound' in plays ? [plays.sound] : []))));
