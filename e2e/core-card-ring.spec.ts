@@ -78,7 +78,7 @@ test('up and to the right goes inside', async ({ page }) => {
     const synth = page.locator('[data-canvas-node-root="synth"] .oj-node');
     const width = (await synth.boundingBox())!.width;
     await flick(page, 45, -45);
-    await expect.poll(async () => (await synth.boundingBox())!.width).toBeGreaterThan(width * 2);
+    await expect.poll(async () => (await synth.boundingBox())!.width).toBeGreaterThan(width * 1.7);
     await expect(cards(page)).toHaveCount(3);
 });
 

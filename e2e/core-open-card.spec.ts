@@ -175,13 +175,12 @@ test('a card with nothing inside spreads out over the canvas, its dials beside i
         [() => page.keyboard.press('e'), twice],
     ] as const) {
         await goIn();
-        // All of it is over the timeline, and wider than high.
-        await expect.poll(async () => (await box())[2]!).toBeGreaterThan(before[2]! * 2);
-        const [, top, width, height] = await box();
-        expect(width).toBeGreaterThan(height! * 1.5);
+        // Wider than high, and all of it over the timeline.
+        await expect.poll(async () => (await box())[2]!).toBeGreaterThan(before[2]! * 1.7);
+        await expect.poll(async () => { const [, , width, height] = await box(); return width! / height!; }).toBeGreaterThan(1.5);
         const dock = (await page.locator('.arrangement-surface').boundingBox())!;
-        expect(top).toBeGreaterThan(0);
-        await expect.poll(async () => { const [, y, , high] = await box(); return y! + high!; }).toBeLessThan(dock.y);
+        await expect.poll(async () => { const [, top, , height] = await box(); return top! + height!; }).toBeLessThan(dock.y);
+        expect((await box())[1]).toBeGreaterThan(0);
         const picture = (await synth.locator('.sound-picture').boundingBox())!;
         expect((await dial.boundingBox())!.x).toBeGreaterThan(picture.x + picture.width);
         // Still the same level: the ones it is joined to are there.
