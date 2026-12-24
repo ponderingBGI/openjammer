@@ -14,6 +14,9 @@
  * - **Which keys.** Found by where they lie (`event.code`), as a tracker does:
  *   `Z S X D C ...` from C3 and `Q 2 W 3 E ...` an octave up; `-` and `=` move
  *   the octave. Only those keys are taken; everything else keeps its meaning.
+ *   `L` is not one of them: it loops the song, and its C#4 is on `2`.
+ * - **Shift.** With Shift a letter is never a note, but its shortcut
+ *   (`keymap/arbiter.ts`); {@link keysNow} says so where a shortcut is shown.
  * - **Rows.** A `keys.in` with rows chosen on its card, or with a row output
  *   wired (`row1` to `row3`), is played as the old app's keyboard: `Q` to `P`
  *   row 1 from C5, `A` to `L` row 2 from C4, `Z` to `/` row 3 from C3, a
@@ -41,9 +44,9 @@ import { holdOf, keyOfHold, keysOfHolds, nextHolds, nodeOfMode } from './keysMod
 export const PLAYABLE_KINDS: ReadonlySet<string> = new Set(['keys.in', 'midi.in']);
 
 /** The lower row from C3 (48), by physical key. */
-const LOWER: readonly string[] = [
+const LOWER: readonly (string | null)[] = [
     'KeyZ', 'KeyS', 'KeyX', 'KeyD', 'KeyC', 'KeyV', 'KeyG', 'KeyB', 'KeyH', 'KeyN', 'KeyJ', 'KeyM',
-    'Comma', 'KeyL', 'Period', 'Semicolon', 'Slash',
+    'Comma', null, 'Period', 'Semicolon', 'Slash',
 ];
 /** The upper row from C4 (60), by physical key. `-` and `=` are the octave, so F#5 has no key. */
 const UPPER: readonly string[] = [
@@ -78,6 +81,24 @@ export function rowKeyForCode(code: string): { row: number; key: number } | unde
         if (at >= 0) return { row: i + 1, key: ROW_BASES[i]! + at };
     }
     return undefined;
+}
+
+/** What a physical key plays on the keyboard that is on, at octave shift 0: `row` 0 is a piano. Nothing with none on, and on a row that is not chosen. */
+function playedBy(code: string): { row: number; key: number } | undefined {
+    const node = modeNode();
+    if (!node) return undefined;
+    const rows = useCoreKeys.getState().rows.get(node);
+    if (rows) {
+        const on = rowKeyForCode(code);
+        return on && rows.includes(String(on.row)) ? on : undefined;
+    }
+    const key = keyForCode(code);
+    return key === undefined ? undefined : { row: 0, key };
+}
+
+/** A shortcut as it is pressed now: a letter that is a note on the keyboard that is on needs Shift. */
+export function keysNow(keys: string): string {
+    return /^[A-Z]$/.test(keys) && ROW_CODES.flat().some((code) => capOf(code) === keys && playedBy(code)) ? `Shift+${keys}` : keys;
 }
 
 /** The letter a physical key shows, for the hint on a piano key. */
@@ -325,10 +346,8 @@ export function installCoreKeys(
             event.stopImmediatePropagation();
             return;
         }
-        const tracked = keyForCode(event.code);
-        const played = asRows ? rowKeyForCode(event.code) : tracked === undefined ? undefined : { row: 0, key: tracked };
-        // A row that is not chosen is not taken: its letters are shortcuts still.
-        if (played === undefined || event.shiftKey || (asRows && !rows.includes(String(played.row)))) return;
+        const played = playedBy(event.code);
+        if (!played || event.shiftKey) return;
         // Taken from everything else on the page: a played Z is not a shortcut.
         event.preventDefault();
         event.stopImmediatePropagation();
