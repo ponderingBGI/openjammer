@@ -127,14 +127,23 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
     // Ref'd for the key bindings, which are registered once and not on every zoom.
     const isBlank = song === null;
-    const fitAll = () => fit(arrangement.tracks.some((track) => track.clips.length) ? lengthTicks : FIRST_BARS * tb.ticksPerBar);
     /** All of what came out of a loop is in sight, wherever the hand that pulled it had the view, and stays with what plays. */
     const onUnrolled = useCallback((from: number, to: number) => {
         useEditingContextStore.setState({ followPlayhead: true });
         seeAll(from, to);
     }, [seeAll]);
+    const empty = !arrangement.tracks.some((track) => track.clips.length);
+    const fitAll = () => fit(empty ? FIRST_BARS * tb.ticksPerBar : lengthTicks);
     const live = useRef({ field, fitAll, glideTo, zoomStep, bringIntoSight });
     useEffect(() => { live.current = { field, fitAll, glideTo, zoomStep, bringIntoSight }; });
+    // A song that comes in, or is opened, is seen from its first bar to its last.
+    const wasEmpty = useRef(empty);
+    useEffect(() => {
+        // Closed, the timeline has no width: it is seen once it opens.
+        if (field <= 1) return;
+        if (wasEmpty.current && !empty && !useArrangementStore.getState().isPlaying) seeAll(0, lengthTicks);
+        wasEmpty.current = empty;
+    }, [empty, field, lengthTicks, seeAll]);
     useEffect(() => {
         if (isBlank) useEditingContextStore.getState().setViewport('arrangement', { leftTick: 0, pxPerTick: field / (FIRST_BARS * tb.ticksPerBar) });
     }, [isBlank, field, tb.ticksPerBar]);

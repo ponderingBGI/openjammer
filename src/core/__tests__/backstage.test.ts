@@ -4,8 +4,9 @@
  * was before it.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import type { Arrangement } from '../../song/types';
+import { useGraphStore } from '../../store/graphStore';
 import { afterStrip, backstage, throughCables, throughTrack } from '../backstage';
 import { clickLines, idleTransportLines, instrumentLines, soundLines, takenOutLines, trackPatchLines, untrackLines } from '../coreSong';
 import { handedOn } from '../keyboardInHand';
@@ -246,6 +247,30 @@ describe('a second instrument the keys play', () => {
         const after = docFromLines(PLAYED);
         expect([...patch.nodes.keys()].sort()).toEqual([...after.nodes.keys()].sort());
         expect([...patch.wires].sort()).toEqual([...after.wires].sort());
+    });
+
+    it('calls the card like its track, where it would not be by itself', () => {
+        const patch = docFromLines(PLAYED);
+        const parts = [{ id: 'a', name: 'Low end' }, { id: 'b', name: 'Drums' }, { id: 'c', name: 'Lead GTR (L)' }].map((part) => ({ ...part, ref: part.id, voice: part.id === 'b' ? 'audio.drums' : 'audio.voice' }));
+        change(patch, trackPatchLines(song(...parts), patch, new Set(), undefined, KINDS).lines);
+        const lines = instrumentLines(patch, docFromLines([]), parts.map(({ id, name, voice }) => ({ node: id, name, voice })), KINDS);
+        expect(lines.flatMap((line) => /^layout node (\S+) place \S+ \S+(.*)$/.exec(line)?.slice(1).join('') ?? [])).toEqual(['low-end', 'drums', 'lead-gtr-l text="Lead GTR (L)"']);
+    });
+
+    it('leaves the cards that are there where they are seen: once one has a place, they need theirs', () => {
+        const patch = docFromLines(PLAYED);
+        useGraphStore.setState({ nodes: cards(patch).nodes });
+        onTestFinished(() => useGraphStore.setState(useGraphStore.getInitialState(), true));
+        const part = { id: 'low', ref: 'low', name: 'Low end', voice: 'audio.voice' };
+        change(patch, trackPatchLines(song(part), patch, new Set(), undefined, KINDS).lines);
+        const make = (layout: string[]) => instrumentLines(patch, docFromLines(layout), [{ node: 'low', name: part.name, voice: part.voice }], KINDS).filter((line) => line.startsWith('layout ')).map((line) => line.replace(/^layout /, ''));
+        const lines = make([]);
+        expect(lines.map((line) => line.split(' ')[1]).sort()).toEqual(['keys', 'low-end', 'out', 'synth']);
+        const { x, y } = useGraphStore.getState().nodes.get('synth')!.position;
+        expect(lines).toContain(`node synth place x=${Math.round(x)} y=${Math.round(y)}`);
+        expect(lines.find((line) => line.startsWith('node keys '))).toMatch(/ key=\d$/);
+        // Those that have one are not placed again.
+        expect(make(lines.filter((line) => !line.startsWith('node low-end'))).map((line) => line.split(' ')[1])).toEqual(['low-end']);
     });
 
     it('is heard where the one it was taken from is, and turned by what turns that', () => {

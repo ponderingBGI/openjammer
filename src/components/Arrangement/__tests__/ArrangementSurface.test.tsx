@@ -89,6 +89,26 @@ describe('ArrangementSurface', () => {
         expect(screen.queryByText('An empty page.')).not.toBeInTheDocument();
     });
 
+    it('shows a song that comes in from its first bar to its last, and stays where one is after that', async () => {
+        useArrangementStore.getState().setArrangement(null);
+        render(<ArrangementSurface active songNodeId="song-1" />);
+        const seen = () => {
+            const { leftTick, pxPerTick } = useEditingContextStore.getState().viewports.arrangement;
+            return [leftTick, leftTick + 852 / pxPerTick];
+        };
+        const song = buildPaperSketch();
+        song.tracks[0]!.clips[0]!.startTick = 71 * 3840;
+        act(() => useArrangementStore.getState().setArrangement(song));
+        await vi.waitFor(() => expect(seen()[1]).toBeGreaterThan(72 * 3840));
+        expect(seen()[0]).toBe(0);
+        const view = { leftTick: 3840, pxPerTick: 0.05 };
+        act(() => {
+            useEditingContextStore.getState().setViewport('arrangement', view);
+            useArrangementStore.getState().apply({ kind: 'setTempo', tempoBpm: 99 });
+        });
+        expect(useEditingContextStore.getState().viewports.arrangement).toMatchObject(view);
+    });
+
     it('moves a clip across tracks as one history entry and one undo restores it', () => {
         const flushFrames = captureAnimationFrames();
         useArrangementStore.getState().setArrangement(buildPaperSketch());

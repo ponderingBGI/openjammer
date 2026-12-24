@@ -95,8 +95,10 @@ long as the sound at the tempo there, and a drop is one step of undo. On an empt
 begins the song, and a file that is no sound goes to the canvas as its card.
 
 **A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
-go like a sound. Each part becomes a track of its own, called as the file calls it, with an
-instrument made for it on the canvas: the recorded instrument nearest to the one the file asks
+go like a sound, on a bar line unless another grid was chosen; a file of several parts let go on
+an empty timeline is the song, and begins at its first bar. A song that comes in or is opened is
+seen from its first bar to its last. Each part becomes a track of its own, called as the file calls
+it, with an instrument of that name made for it on the canvas: the recorded instrument nearest to the one the file asks
 for (`src/core/recorded.ts`), by the octaves that bring its notes where that has a sound, a synth
 for a lead or a pad, and the drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
 that instrument. The file's tempo and meter are taken by a song that has no clips yet; any other
