@@ -5,8 +5,8 @@ import { readNotes } from './cableFeed';
 import { splitStoreId } from './coreGroups';
 import { useCoreRuntime } from './coreRuntime';
 
-/** `from` is the output that is wired into the notes of `node`, as its own scope names it (`coreDriven`). */
-export function useStruck(node: string, from: string | undefined, hear: (key: number, velocity: number) => void): void {
+/** `from` is the output that is wired into the notes of `node`, as its own scope names it (`coreDriven`). `holds` is told the keys that are down, each time they are others. */
+export function useStruck(node: string, from: string | undefined, hear: (key: number, velocity: number) => void, holds?: (keys: readonly number[]) => void): void {
     const hub = useCoreRuntime((state) => state.hub);
     useEffect(() => {
         if (!hub || !from) return;
@@ -18,10 +18,11 @@ export function useStruck(node: string, from: string | undefined, hear: (key: nu
         let known = stands === undefined ? null : readNotes(stands).count;
         return hub.subscribe(ref, (said) => {
             if (said === undefined) return;
-            const { count, began } = readNotes(said);
+            const { count, began, held } = readNotes(said);
             const fresh = known === null ? 0 : count - known;
             known = count;
             if (fresh > 0) for (const { key, velocity } of began.slice(-fresh)) hear(key, velocity);
+            holds?.(held);
         });
-    }, [hub, node, from, hear]);
+    }, [hub, node, from, hear, holds]);
 }

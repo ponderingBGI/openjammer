@@ -64,6 +64,8 @@ import { pieces } from './drawn/slices';
 import { MorphFader } from './drawn/MorphFader';
 import { SongDeck } from './drawn/SongDeck';
 import { StepGrid } from './drawn/StepGrid';
+import { BODIES } from './drawn/bodies';
+import { PlayedBody } from './drawn/PlayedBody';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
 import './RecorderNode.css';
@@ -288,8 +290,9 @@ function VoicePicture({ node, kind }: { node: GraphNode; kind: string }) {
         </Hint>;
     };
     const organ = kind === 'instrument.organ';
-    return <div className={`core-voice__picture${organ ? ' core-voice__picture--organ' : ''}`}>
-        {organ ? <Drawbars node={node} kind={kind} /> : <SoundPicture node={node} kind={kind} />}
+    const body = BODIES[kind];
+    return <div className={`core-voice__picture${organ ? ' core-voice__picture--organ' : body ? ' core-voice__picture--body' : ''}`}>
+        {organ ? <Drawbars node={node} kind={kind} /> : body ? <PlayedBody key={kind} node={node} body={body} /> : <SoundPicture node={node} kind={kind} />}
         {!driven && <>{turn(-1)}{turn(1)}</>}
     </div>;
 }

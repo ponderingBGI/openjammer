@@ -8,6 +8,7 @@
 
 import { PLAYED_BY_HAND } from '../../../core/liveFaces';
 import { RECORDED } from '../../../core/recorded';
+import { BODIES } from './bodies';
 import { EDGE, HEIGHT, MIDDLE, RIGHT, WHOLE, WIDTH, clamp, percent, round, seconds, steps, through, type Bead, type Drawing, type Paths, type Point, type Sound, type Values } from './drawing';
 
 /** The most room of each part, and what it has at least, so no bead lies on another. */
@@ -213,8 +214,8 @@ export const INSTRUMENTS: Readonly<Record<string, Drawing>> = {
         beads: [...synth.beads, colour],
     },
     'audio.string': string,
-    // An instrument by the wave of its family: what it is made of is in the sound, which is drawn while it plays.
-    ...Object.fromEntries(RECORDED.filter(({ kind }) => !PLAYED_BY_HAND.has(kind) && kind !== 'instrument.organ').map(({ kind, family, dies }) => [
+    // What is no thing to play (`bodies.ts`), by the wave of its family: a synth.
+    ...Object.fromEntries(RECORDED.filter(({ kind }) => !BODIES[kind] && !PLAYED_BY_HAND.has(kind) && kind !== 'instrument.organ').map(({ kind, family, dies }) => [
         kind, noteOf({ attack: 10, release: 20, level: LOUDEST, ends: percent, dies, tones: () => VOICE_TONES[family]! }),
     ])),
 };
