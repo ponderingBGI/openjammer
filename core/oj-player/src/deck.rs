@@ -11,6 +11,8 @@ const FADE: f64 = 0.004;
 /// A transport that is further than this from where its tempo brings it was
 /// moved, in beats.
 const MOVED: f64 = 0.002;
+/// From this many beats off it is a jump, and no step of the tempo within a block.
+const JUMP: f64 = 0.05;
 /// Bars in a phrase.
 const PHRASE: f64 = 8.0;
 /// Beats in a bar of a song.
@@ -74,6 +76,8 @@ struct Clock {
     fresh: bool,
     /// It was moved, or began to play, since the block before.
     moved: bool,
+    /// It jumped while it played.
+    jumped: bool,
 }
 
 impl Default for Clock {
@@ -86,6 +90,7 @@ impl Default for Clock {
             phrase: f64::INFINITY,
             fresh: false,
             moved: false,
+            jumped: false,
         }
     }
 }
@@ -98,13 +103,18 @@ impl Clock {
         let slack = (settings.beats.next_up() as f64 - given).max(1e-9) * 0.6;
         let off = (given - self.beats).abs();
         self.moved = settings.playing && (!self.on || off > MOVED + slack);
+        self.jumped = self.moved && self.on && off > JUMP;
         if !settings.playing || self.moved {
             // A line that came before the move is none now; one that came
             // with it, in the block before, is.
             if !self.fresh || !settings.playing {
                 self.bar = f64::INFINITY;
             }
-            if self.phrase != self.bar {
+            // The bar it jumped to begins a phrase: a loop may never come to
+            // one of the eight.
+            if self.jumped {
+                self.phrase = self.bar;
+            } else if self.phrase != self.bar {
                 self.phrase = f64::INFINITY;
             }
         }
@@ -124,7 +134,7 @@ impl Clock {
         if (self.beats - line).abs() > 2.0 * self.per {
             self.beats = line;
         }
-        if (number - 1.0).rem_euclid(PHRASE) == 0.0 {
+        if (number - 1.0).rem_euclid(PHRASE) == 0.0 || self.jumped {
             self.phrase = 0.0;
         }
     }
