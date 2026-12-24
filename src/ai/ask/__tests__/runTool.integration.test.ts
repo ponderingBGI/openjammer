@@ -288,6 +288,9 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         const osc = await tool('look', { what: 'node', of: 'osc' });
         expect(osc.text).toContain('(at out, the audio.out it reaches)');
         expect(read(osc)).toMatchObject({ kind: 'audio.sine', wiredOut: ['audio -> out.audio'], failed: false });
+        // Everything at one look.
+        const mix = await tool('look', { what: 'mix' });
+        expect(mix.text).toMatch(/\nout -\d+\.\d, peak -\d+\.\d \(all that comes out there\)\nWhat goes into it, the loudest first:\nosc -\d+\.\d, peak -\d+\.\d/);
         expect(await tool('look', { what: 'node', of: 'nobody' })).toMatchObject({ ok: false, text: 'There is no node nobody.' });
         const sound = await tool('look', { what: 'sound' });
         expect(read(sound)).toMatchObject({ filesInUse: true, missingBlobs: [], audio: expect.stringContaining('device="null"') });
