@@ -20,13 +20,13 @@ import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 const KINDS = new Map((kindsJson as unknown as Kind[]).map((kind) => [kind.id, kind]));
 const FIVE = readFileSync(join(__dirname, 'fixtures/old/five-voices.workflow.json'), 'utf8');
 
-/** Each type, the voice family it sounded as (`kinds/audio.voice/README.md`) and the semitones it was moved by. */
+/** Each type, what plays it and the semitones it was moved by. */
 const VOICES = [
-    { type: 'piano', family: '1', transpose: undefined },
-    { type: 'cello', family: '8', transpose: '-12' },
-    { type: 'electricCello', family: '8', transpose: '-12' },
-    { type: 'violin', family: '8', transpose: '12' },
-    { type: 'saxophone', family: '10', transpose: undefined },
+    { type: 'piano', kind: 'instrument.piano', transpose: undefined },
+    { type: 'cello', kind: 'instrument.strings', transpose: '-12' },
+    { type: 'electricCello', kind: 'instrument.strings', transpose: '-12' },
+    { type: 'violin', kind: 'instrument.violin', transpose: '12' },
+    { type: 'saxophone', kind: 'instrument.saxophone', transpose: undefined },
 ] as const;
 
 /** Whether the sound of `from` reaches an `audio.out`, along the wires. */
@@ -55,29 +55,27 @@ const songOf = (node: Record<string, unknown>, from: string) => ({
 });
 
 describe('the five old instrument types', () => {
-    it.each(VOICES)('$type on the canvas is its voice, with its notes and its sound', async ({ type, family, transpose }) => {
+    it.each(VOICES)('$type on the canvas is its voice, with its notes and its sound', async ({ type, kind, transpose }) => {
         const file = JSON.parse(FIVE) as { nodes: Array<{ id: string; type: string }> };
         const old = file.nodes.find((node) => node.type === type)!;
         const made = await importOldProject(file, KINDS);
         expect(made.report.dropped).toEqual([]);
         const id = made.report.carried.find((carried) => carried.old === old.id)!.id;
         const patch = docFromLines(made.patch);
-        expect(patch.nodes.get(id)?.kind).toBe('audio.voice');
-        expect(patch.nodes.get(id)?.sets.get('family')).toBe(family);
+        expect(patch.nodes.get(id)?.kind).toBe(kind);
         expect(patch.nodes.get(id)?.sets.get('transpose')).toBe(transpose);
         expect(patch.wires.get(`${id}.notes`)).toBe('keys.row1');
         expect(heard(patch, id)).toBe(true);
     });
 
     for (const from of ['v', 'v:Audio Out', 'v:Audio']) {
-        it.each(VOICES)(`$type in a song's graph, wired as "${from}", is its track's voice`, async ({ type, family, transpose }) => {
+        it.each(VOICES)(`$type in a song's graph, wired as "${from}", is its track's voice`, async ({ type, kind, transpose }) => {
             const made = await importOldProject(songOf({ type }, from), KINDS);
             expect(made.report.dropped).toEqual([]);
             expect(made.report.lost.filter((lost) => lost.where.includes('→'))).toEqual([]);
             const patch = docFromLines(made.patch);
             const id = made.report.song!.tracks[0]!.plays!;
-            expect(patch.nodes.get(id)?.kind).toBe('audio.voice');
-            expect(patch.nodes.get(id)?.sets.get('family')).toBe(family);
+            expect(patch.nodes.get(id)?.kind).toBe(kind);
             expect(patch.nodes.get(id)?.sets.get('transpose')).toBe(transpose);
             expect(patch.wires.get(`${id}.notes`)).toBe('t.notes');
             expect(heard(patch, id)).toBe(true);
@@ -87,8 +85,14 @@ describe('the five old instrument types', () => {
     it('what a song said itself, its pitch and its chosen instrument, stays', async () => {
         const made = await importOldProject(songOf({ type: 'violin', data: { offsets: { 'input-1': 5 }, instrumentId: 'gm-flute' } }, 'v'), KINDS);
         const voice = docFromLines(made.patch).nodes.get(made.report.song!.tracks[0]!.plays!);
-        expect(voice?.sets.get('family')).toBe('11');
+        expect(voice?.kind).toBe('instrument.flute');
         expect(voice?.sets.get('transpose')).toBe('5');
+    });
+
+    it('what a recording is written lower than it sounds comes with it, beside the pitch the song had', async () => {
+        const made = await importOldProject(songOf({ type: 'instrument', data: { offsets: { 'input-1': -12 }, instrumentId: 'gm-glockenspiel' } }, 'v'), KINDS);
+        const voice = docFromLines(made.patch).nodes.get(made.report.song!.tracks[0]!.plays!);
+        expect([voice?.kind, voice?.sets.get('transpose')]).toEqual(['instrument.glockenspiel', '12']);
     });
 
     it('a song saved as version 1 carries them too', async () => {

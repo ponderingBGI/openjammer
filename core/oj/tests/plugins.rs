@@ -1966,10 +1966,14 @@ fn a_plugin_that_is_late_now_and_then_is_heard_without_a_click() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let said = served.tell(&["plugins"]);
-    let heard = listener.during(Duration::from_millis(300));
+    // The furthest may have been said before anyone listened, and is said
+    // again only when it grows. A new node says what it is now.
+    served.tell(&["node", "after", "ctl.print"]);
+    served.tell(&["wire", "words.text", "->", "after.text"]);
+    let heard = listener.until("print after ", Duration::from_secs(10));
     served.stop();
     assert!(!said.contains("late=0"), "it was late: {said}");
-    let most = (heard.iter().filter(|l| l.contains("say")))
+    let most = (heard.iter().filter(|l| l.starts_with("print ")))
         .filter_map(|l| l.split('"').nth(1)?.parse::<f32>().ok())
         .fold(0.0, f32::max);
     // The sine itself goes 0.058 from one sample to the next. A cut goes up

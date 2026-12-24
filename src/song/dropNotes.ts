@@ -10,30 +10,17 @@
 import { gestureOver, songClock, songOpened, useArrangementStore } from '../store/arrangementStore';
 import { useHistoryStore } from '../store/historyStore';
 import { newTints } from '../components/Arrangement/trackTint';
+import { DRUM_KIT, playsProgram, reaching, written } from '../core/recorded';
 import { dbFromGain } from './automation';
 import { laneTrack, type OpenLane } from './beginSong';
 import { emptySong } from './emptySong';
 import { readMidiFile, type MidiFile, type MidiPart } from './midiFile';
 import type { Verb } from './verbs';
 
-const DRUMS = 'audio.drums';
-/** The voice of General MIDI's instruments, eight to a family, by the families of `audio.voice`. */
-const FAMILIES: ReadonlyArray<readonly [name: string, family: number]> = [
-    ['Piano', 1], ['Bells', 5], ['Organ', 3], ['Guitar', 6], ['Bass', 7], ['Strings', 8], ['Strings', 8], ['Brass', 9],
-    ['Reed', 10], ['Flute', 11], ['Lead', 12], ['Pad', 13], ['Pad', 13], ['World', 15], ['Percussion', 14], ['Effects', 14],
-];
-/** Those that are not like the rest of their eight. */
-const APART: Readonly<Record<number, readonly [name: string, family: number]>> = {
-    4: ['Electric piano', 2], 5: ['Electric piano', 2], 6: ['Harpsichord', 0], 7: ['Clavinet', 0],
-    11: ['Vibraphone', 4], 12: ['Marimba', 4], 13: ['Xylophone', 4],
-    45: ['Pizzicato', 6], 46: ['Harp', 6], 47: ['Timpani', 14], 52: ['Choir', 13], 53: ['Choir', 13], 54: ['Choir', 13],
-};
-
-/** What a part is played by, and what that is called. */
-export function instrumentOf({ drums, program }: Pick<MidiPart, 'drums' | 'program'>): { name: string; voice: string } {
-    if (drums) return { name: 'Drums', voice: DRUMS };
-    const [name, family] = APART[program] ?? FAMILIES[program >> 3]!;
-    return { name, voice: `audio.voice family=${family}` };
+/** What a part is played by, and what that is called: a recording that has a sound for its notes, by the octave if need be. */
+export function instrumentOf({ drums, program, notes }: Pick<MidiPart, 'drums' | 'program' | 'notes'>): { name: string; voice: string } {
+    const choice = drums ? DRUM_KIT : reaching(playsProgram(program), notes.map(({ pitch }) => pitch));
+    return { name: choice.name, voice: written(choice) };
 }
 
 export const isMidiFile = (file: File): boolean => /^audio\/(x-)?midi?$/.test(file.type) || /\.(midi?|kar|rmi)$/i.test(file.name);
