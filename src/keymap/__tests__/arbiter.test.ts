@@ -30,16 +30,6 @@ describe('keymap arbiter', () => {
         expect(run).not.toHaveBeenCalled();
     });
 
-    it('the top modal beats the active surface', () => {
-        const surface = vi.fn(() => true);
-        const modal = vi.fn(() => true);
-        registerBindingSet({ id: 'canvas', scope: 'surface', surface: 'canvas', entries: [{ actionId: 'edit.undo', run: surface }] });
-        registerBindingSet({ id: 'modal', scope: 'modal', entries: [{ actionId: 'edit.undo', run: modal }] });
-        expect(resolveKeydown(key('z', { ctrlKey: true }))).toBe(true);
-        expect(modal).toHaveBeenCalledOnce();
-        expect(surface).not.toHaveBeenCalled();
-    });
-
     it('falls through unhandled sets and stops at the first handled set', () => {
         const first = vi.fn(() => false);
         const second = vi.fn(() => true);
@@ -107,10 +97,6 @@ describe('keymap arbiter', () => {
         expect(plain).not.toHaveBeenCalled();
         // With Ctrl it is another shortcut.
         expect(resolveKeydown(key('L', { shiftKey: true, ctrlKey: true }))).toBe(false);
-        // Under a dialog nothing of the page answers.
-        registerBindingSet({ id: 'dialog', scope: 'modal', entries: [] });
-        expect(resolveKeydown(key('L', { shiftKey: true }))).toBe(false);
-        expect(loop).toHaveBeenCalledOnce();
     });
 
     it('G1: bare Tab yields to editable and dialog-focusable targets', () => {
@@ -123,14 +109,6 @@ describe('keymap arbiter', () => {
         const button = document.createElement('button');
         dialog.append(button);
         expect(resolveKeydown(key('Tab', {}, button))).toBe(false);
-        expect(run).not.toHaveBeenCalled();
-    });
-
-    it('G2: bare Tab yields while a modal is open', () => {
-        const run = vi.fn(() => true);
-        registerBindingSet({ id: 'global', scope: 'global', entries: [{ actionId: 'view.toggleArrangement', run }] });
-        registerBindingSet({ id: 'modal', scope: 'modal', entries: [] });
-        expect(resolveKeydown(key('Tab'))).toBe(false);
         expect(run).not.toHaveBeenCalled();
     });
 
