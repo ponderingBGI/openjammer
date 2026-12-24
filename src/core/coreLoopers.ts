@@ -13,9 +13,7 @@
 
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import type { CoreDoc } from './protocol';
-import { useCoreRuntime } from './coreRuntime';
 import { LOOPER_HELD } from './kindPorts';
-import { useGraphStore } from '../store/graphStore';
 
 /** The kind that loops. */
 export const LOOPER_KIND = 'audio.looper';
