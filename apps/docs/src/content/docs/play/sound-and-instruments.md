@@ -28,7 +28,7 @@ There is also a plucked string, modelled note by note.
 
 - **Samples.** Drop a sound file on a Sampler. It takes up to eight, spread over the keys.
 - **Songs.** Drop a song on the canvas and press its button. Where nothing plays yet, the beat starts with it, in its tempo; else it comes in on the next phrase. Pull a bar line onto the hit where the beat was heard wrong.
-- **From a beat into a song.** While something plays, pull the button of a song to the right, as far as the bars the change shall take: 4, 8, 16 or 32. On the next phrase the song comes in and what played goes, the basses change hands half way, and the set ends in the song's own tempo. The Decks card that appears shows what is heard. Press a row there to bring it in.
+- **From a beat into a song.** While something plays, pull the button of a song to the right, as far as the bars the change shall take: 4, 8, 16 or 32. On the next phrase the song comes in and what played goes, the basses change hands half way, and the set ends in the song's own tempo, or stays in the one it shares with other programs. The Decks card that appears shows what is heard. Press a row there to bring it in.
 - **SoundFonts.** Drop an `.sf2` on a SoundFont node and pick a program.
 - **Plugins**, in the desktop app: CLAP and VST3, and AU on macOS.
 - **Your own node.** Write one, or ask the assistant to: [Create a node](/openjammer/build/create-a-node/).

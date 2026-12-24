@@ -44,7 +44,7 @@ export const BARS = 16;
 const PHRASE = 3;
 const PLAYER_START = 2;
 /** `start` of a player that is unheard until its row comes: it runs from now on. */
-const AT_ONCE = 0;
+export const AT_ONCE = 0;
 /** The kinds that hear the world, and make no sound of their own. */
 const MICROPHONE = 'audio.in';
 const LOOPER = 'audio.looper';
