@@ -72,6 +72,13 @@ grey. No hand can turn it: pulled at, it gives a little and springs back (`PortD
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
 
+**One fader turns many dials between two moods** (`ctl.morph`, `MorphFader.tsx`, `src/core/morph.ts`).
+Added, it stands on the right and listens: a dial turned anywhere on the canvas joins it, and is on the
+left what it was and on the right what it was turned to. The card draws a line for each dial from one
+to the other. Sliding the fader ends the listening, so that on stage a turned dial is only a turned
+dial; the plus at an end goes there and listens again. A dial that joined is still the hand's: it goes
+where it is put, and the end the fader is nearer to gives way. Its cable is pulled out like any other.
+
 **A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
 any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
 song ([timeline.md](timeline.md#automation-on-the-core)). One hook says where a dial stands and who

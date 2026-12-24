@@ -313,6 +313,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.click` | a metronome: a click on each beat of the transport, louder and higher on the first of a bar, with no wire needed |
 | `note.trigger`, `ctl.trigger` | press a button: with each note that begins, or each time a number rises past a half, such as a pedal going down |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
+| `ctl.morph` | one fader that turns up to sixteen inputs from one mood of the patch to another |
 | `colour.hsv`, `colour.mix`, `colour.split`, `note.colour` | colours, described above; a colour for each chord |
 | `note.number` | a number from the last key that went down: by how high it is, or counted along the white keys to choose with |
 | `text.join`, `text.number` | texts, described above |

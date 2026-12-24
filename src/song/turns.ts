@@ -142,8 +142,7 @@ function paramOf(arrangement: Arrangement, track: ArrangementTrack, ref: string)
 const heard = new WeakMap<Arrangement, { revision: number; by: Map<string, Moved>; refs: ReadonlySet<string> }>();
 const NOTHING: ReadonlySet<string> = new Set();
 
-function allMoved(): { by: ReadonlyMap<string, Moved>; refs: ReadonlySet<string> } {
-    const { arrangement } = useArrangementStore.getState();
+function allMoved(arrangement = useArrangementStore.getState().arrangement): { by: ReadonlyMap<string, Moved>; refs: ReadonlySet<string> } {
     if (!arrangement) return { by: new Map(), refs: NOTHING };
     let known = heard.get(arrangement);
     if (known?.revision !== trackParamsRevision()) {
@@ -334,15 +333,28 @@ function takes(): boolean {
     return useArrangementStore.getState().isPlaying && dockOpen && !coversCanvas(surface);
 }
 
-/** A hand set inputs of `node` to `values`; `before` is what they held. Heard of only while the song plays and the timeline is there to take it. */
+type Turn = { ref: string; value: number; before: unknown };
+
+const listeners = new Set<(turns: readonly Turn[]) => void>();
+/** Hear of every dial that a hand turns while the song plays and does not move it itself, whatever comes of it. */
+export function onTurn(listener: (turns: readonly Turn[]) => void): () => void {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+}
+const tell = (turns: readonly Turn[]) => { if (useArrangementStore.getState().isPlaying) for (const listener of listeners) listener(turns); };
+
+/** A hand set inputs of `node` to `values`; `before` is what they held. It becomes a move only while the song plays and the timeline is there to take it. */
 export function dialTurned(node: string, values: Readonly<Record<string, unknown>>, before: Readonly<Record<string, unknown>>): void {
-    if (!takes() || !byHand()) return;
+    if (!byHand()) return;
+    const turns = Object.entries(values).flatMap(([port, value]): Turn[] => typeof value === 'number' ? [{ ref: `${node}.${port}`, value, before: before[port] }] : []);
+    tell(turns);
+    if (!takes()) return;
     // One pointer turns the dials of one card.
     if (turning?.node !== node) turning = null;
-    turned(Object.entries(values).flatMap(([port, value]) => typeof value === 'number' ? [{ ref: `${node}.${port}`, value, before: before[port] }] : []));
+    turned(turns);
 }
 
-function turned(dials: ReadonlyArray<{ ref: string; value: number; before: unknown }>): void {
+function turned(dials: readonly Turn[]): void {
     const { arrangement, currentTick } = useArrangementStore.getState();
     if (!arrangement) return;
     const tick = currentTick();
@@ -393,7 +405,9 @@ export function knobTurned(knob: string, refs: readonly string[], value: number,
             else passing.setState(new Map(passing.getState()).set(ref, there), true);
         }
     }
-    if (free.length && takes()) turned(free.map((ref) => ({ ref, value, before })));
+    const turns = free.map((ref) => ({ ref, value, before }));
+    tell(turns);
+    if (free.length && takes()) turned(turns);
     if (value !== was) holds();
 }
 
@@ -427,18 +441,12 @@ export function lookAtMove(looking: boolean): void {
     if (!looking && id !== undefined) waits = setTimeout(() => dropMove(id), WAITS_MS / 3);
 }
 
-/** Put the move in the song: from now on the song turns those dials so. One step of undo. */
-export function keepMove(): string[] {
-    // A hand on a device can still be turning: from here on it writes over the line.
-    restMove();
-    const { move } = useMove.getState();
-    const { arrangement, mintId, apply } = useArrangementStore.getState();
-    dropMove();
-    if (!move || !arrangement) return [];
+/** The lines that turn `moved` dials as a hand did, each on its track. */
+function drawLines(arrangement: Arrangement, moved: readonly MovedDial[], mintId: (prefix: string) => string): { verbs: Verb[]; kept: Array<{ trackId: string; id: string }> } {
     const kept: Array<{ trackId: string; id: string }> = [];
     const verbs = arrangement.tracks.flatMap((track): Verb[] => {
         const trackId = track.id ?? track.ref;
-        const dials = move.dials.filter((dial) => dial.trackId === trackId);
+        const dials = moved.filter((dial) => dial.trackId === trackId);
         // A line of it that was drawn before, and is off or empty, makes way.
         const old = (track.automation ?? []).filter((lane) => lane.id && dials.some(({ ref }) => ref === lane.ref));
         const index = (track.automation ?? []).length - old.length;
@@ -452,6 +460,41 @@ export function keepMove(): string[] {
             }),
         ];
     });
+    return { verbs, kept };
+}
+
+/** Where hands had a dial along the song, and what it was before. */
+export interface Trail {
+    ref: string;
+    before: number;
+    points: readonly AutomationPoint[];
+}
+
+/** The lines for trails of dials that no line moves yet. A hand that was not quite still leaves none. */
+export function linesOf(arrangement: Arrangement, trails: readonly Trail[], mintId: (prefix: string) => string): Verb[] {
+    const rests = REST_MS * ticksPerMs(arrangement);
+    return drawLines(arrangement, trails.flatMap(({ ref, before, points: raw }): MovedDial[] => {
+        const dial = allMoved(arrangement).by.has(ref) ? undefined : dialOf(arrangement, ref);
+        if (!dial) return [];
+        // A hand that rested did not glide to where it went next.
+        const way = raw.flatMap((point, i): AutomationPoint[] => {
+            const last = raw[i - 1];
+            return last && point.tick - last.tick > rests && point.value !== last.value ? [{ tick: Math.round(point.tick) - 1, value: last.value }, point] : [point];
+        });
+        const points = goesInSteps(dial.param) ? stepped(way) : fewer(way, dial.param);
+        return reach(points, dial.param) > STILL ? [{ ref, ...dial, before, points }] : [];
+    }), mintId).verbs;
+}
+
+/** Put the move in the song: from now on the song turns those dials so. One step of undo. */
+export function keepMove(): string[] {
+    // A hand on a device can still be turning: from here on it writes over the line.
+    restMove();
+    const { move } = useMove.getState();
+    const { arrangement, mintId, apply } = useArrangementStore.getState();
+    dropMove();
+    if (!move || !arrangement) return [];
+    const { verbs, kept } = drawLines(arrangement, move.dials, mintId);
     if (!kept.length) return [];
     apply([{ kind: 'compound', verbs }]);
     useTrackLaneViewStore.getState().showAutomationLane(kept[0]!.trackId, kept[0]!.id);
@@ -474,16 +517,19 @@ export function followHands(): () => void {
         setTimeout(letGo, 0, true);
     };
     const nudges = ['wheel', 'keydown'] as const;
-    const lifts = ['pointerup', 'pointercancel', 'blur'] as const;
+    const lifts = ['pointerup', 'pointercancel'] as const;
     window.addEventListener('pointerdown', press, true);
     for (const type of nudges) window.addEventListener(type, nudge, { capture: true, passive: true });
     for (const type of lifts) window.addEventListener(type, lift, true);
+    // The window's own: a press takes the focus from what had it, and that is no hand let go.
+    window.addEventListener('blur', lift);
     const unwatch = useArrangementStore.subscribe((now, before) => { if (before.isPlaying && !now.isPlaying) settle(); });
     return () => {
         unwatch();
         window.removeEventListener('pointerdown', press, true);
         for (const type of nudges) window.removeEventListener(type, nudge, true);
         for (const type of lifts) window.removeEventListener(type, lift, true);
+        window.removeEventListener('blur', lift);
         down = false;
         letGo();
         dropMove();
