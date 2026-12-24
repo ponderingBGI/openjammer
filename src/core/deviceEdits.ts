@@ -13,7 +13,7 @@ import { faceForKind } from './faces';
 import { padLines } from './drumPads';
 import { jointsOf, patchAfter } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
-import { folded, panelDraws, pictured } from './liveFaces';
+import { DRAWBARS, folded, panelDraws, pictured } from './liveFaces';
 import { isSwitch } from './passes';
 import { playedByHand } from './playedByHand';
 import { addNodeLines, connectLines, moveLines, nodeSize, numberOf, positionOf, type CoreModel, type CoreOverlay } from './projection';
@@ -81,7 +81,10 @@ function dialsOf(model: CoreModel, id: string, kind: Kind): KindPort[] {
         && (pictured(kind.id, port.name) || (!folded(kind.id, port.name) && !panelDraws(kind.id, port.name))) && !model.patch.wires.has(`${id}.${port.name}`));
 }
 
-/** Wires from a device's knobs and faders to an instrument's dials, loudness on a fader, and the map they need. */
+/** What a hand slides on the real thing. */
+const SLID: ReadonlySet<string> = new Set(['level', ...DRAWBARS]);
+
+/** Wires from a device's knobs and faders to an instrument's dials, loudness and drawbars on faders, and the map they need. */
 function dialLines(model: CoreModel, source: string, map: ReturnType<typeof readMap>, face: Pick<Face, 'controls' | 'guessed'>, target: string): string[] {
     const { controls, guessed = [] } = face;
     const kind = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '');
@@ -91,7 +94,7 @@ function dialLines(model: CoreModel, source: string, map: ReturnType<typeof read
     const next = (type: 'knob' | 'fader') => controls.findIndex(([t, , said]) => t === type && !/r[123]$/.test(said) && !taken.has(said));
     const dials = dialsOf(model, target, kind);
     for (const port of [...dials.filter((p) => p.name === 'level'), ...dials.filter((p) => p.name !== 'level')]) {
-        const [one, other] = port.name === 'level' ? ['fader', 'knob'] as const : ['knob', 'fader'] as const;
+        const [one, other] = SLID.has(port.name) ? ['fader', 'knob'] as const : ['knob', 'fader'] as const;
         const at = next(one) >= 0 ? next(one) : next(other);
         if (at < 0) break;
         const output = outputsOf(controls, map)[at]?.[0];

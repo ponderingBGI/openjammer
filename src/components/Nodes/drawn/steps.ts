@@ -3,6 +3,8 @@
  * each step, a note as high as its pitch, and under them how many are played.
  */
 
+import { columns } from './columns';
+
 export const STEPS = 8;
 export const WIDTH = 272;
 export const COLUMN = WIDTH / STEPS;
@@ -40,20 +42,6 @@ const rowOf = (view: View) => GRID / (view.span + 1);
 export const yOf = (key: number, view: View): number => (view.low + view.span - key + 0.5) * rowOf(view);
 /** The key at a height, also above and below what is drawn. */
 export const keyAt = (y: number, view: View): number => clamp(view.low + view.span - Math.floor(y / rowOf(view)), 0, HIGHEST);
-/** The step at a place, also past the sides. */
-export const stepAt = (x: number): number => clamp(Math.floor(x / COLUMN), 0, STEPS - 1);
+export const { at: stepAt, passed } = columns(STEPS, COLUMN);
 /** The length whose end is nearest to a place. */
 export const lengthAt = (x: number): number => clamp(Math.round(x / COLUMN), 1, STEPS);
-
-/** The steps a hand passed on its way, without the one it came from, each at the height it was there: a quick hand leaves no gaps. */
-export function passed(from: readonly [x: number, y: number], to: readonly [x: number, y: number]): Array<[step: number, y: number]> {
-    const [first, last] = [stepAt(from[0]), stepAt(to[0])];
-    if (first === last) return [[last, to[1]]];
-    const on = Math.sign(last - first);
-    return Array.from({ length: Math.abs(last - first) }, (_, i): [number, number] => {
-        const step = first + on * (i + 1);
-        if (step === last) return [step, to[1]];
-        const part = ((step + 0.5) * COLUMN - from[0]) / (to[0] - from[0]);
-        return [step, from[1] + (to[1] - from[1]) * part];
-    });
-}

@@ -82,6 +82,7 @@ export type { ToggleProps } from './components/Toggle/Toggle';
 
 export { Knob } from './components/Knob/Knob';
 export type { KnobProps } from './components/Knob/Knob';
+export type { Swing } from './components/Swing/Swing';
 export { knobNorm, knobValue, knobRotation } from './components/Knob/knobMath';
 
 export { SegmentedControl, Tabs } from './components/SegmentedControl/SegmentedControl';
@@ -223,6 +224,7 @@ export type {
     TransportPillProps,
     TransportRecord,
     TransportPosition,
+    TransportInTime,
     TransportTempo,
     TransportLoop,
     TransportMetronome,

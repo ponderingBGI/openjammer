@@ -35,8 +35,8 @@ import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc
 import { isKey, leastWord, portWords } from './portWords';
 import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { mixesOf, wayTo } from './faderLast';
-import { jointsOf, tidyLines, wireLines } from './joins';
-import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
+import { jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
+import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type Sway } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
@@ -50,6 +50,17 @@ export function drivenByNode(model: CoreModel): Map<string, Record<string, strin
         driven[port] = from;
     }
     return all;
+}
+
+/** What moves the dials of a node around where they are, by input, out of what is wired into it. */
+function swaysOf(model: CoreModel, overlay: CoreOverlay, kind: string, driven: Record<string, string>): Record<string, Sway> | null {
+    const sways = Object.entries(driven).flatMap(([port, from]) => {
+        const [node] = splitRef(from);
+        if (model.patch.nodes.get(node)?.kind !== SWAY_KIND) return [];
+        const { min = -Infinity, max = Infinity } = model.kinds.get(kind)?.in.find(({ name }) => name === port) ?? {};
+        return [[port, { node, depth: numberOf(model, overlay, node, 'depth'), rest: numberOf(model, overlay, node, 'rest'), min, max }] as const];
+    });
+    return sways.length ? Object.fromEntries(sways) : null;
 }
 
 /** Whether a face edits an input as text or as a colour (the generic face's rows). */
@@ -681,6 +692,8 @@ function projectNode(
     const face = faceForKind(node.kind);
     const number = (port: string) => numberOf(model, overlay, id, port);
     const data: Record<string, unknown> = { [CORE_KIND_KEY]: node.kind, [CORE_DRIVEN_KEY]: driven.get(id) ?? {} };
+    const sways = swaysOf(model, overlay, node.kind, driven.get(id) ?? {});
+    if (sways) data[CORE_SWAYS_KEY] = sways;
     let type: NodeType = 'effect';
     let pluginId: string | undefined;
     let category: NodeCategory = categoryOf(kind);

@@ -129,9 +129,14 @@ fn apply(
 /// that goes `through` what is no effect of the patch, or one it has on.
 pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<String> {
     let mut notes = Vec::new();
-    let by_hand = |from: &oj_core::PortRef| {
+    // A hand on a device, and what only moves an input around where it is.
+    let shares = |from: &oj_core::PortRef| {
         let source = patch.nodes.iter().find(|n| n.id == from.node);
-        source.is_some_and(|n| oj_notes::by_hand(&n.kind, &from.port))
+        source.is_some_and(|n| {
+            let mut outs = kinds.get(&n.kind).into_iter().flat_map(|kind| &kind.outs);
+            oj_notes::by_hand(&n.kind, &from.port)
+                || outs.any(|out| out.offset && out.name == from.port)
+        })
     };
     for lane in song.nodes.iter().filter(|n| n.kind == "automation") {
         let target = lane.sets.iter().rev().find(|(port, _)| port == "target");
@@ -150,7 +155,7 @@ pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<St
                 "note: lane {} moves {target}, which is no number value input of the patch: it moves nothing",
                 lane.id
             ));
-        } else if (patch.wires.iter()).any(|w| w.to.to_string() == target && !by_hand(&w.from)) {
+        } else if (patch.wires.iter()).any(|w| w.to.to_string() == target && !shares(&w.from)) {
             notes.push(format!(
                 "note: lane {} moves {target}, which is wired: the wire wins and the lane is not heard",
                 lane.id

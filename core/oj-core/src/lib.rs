@@ -46,6 +46,7 @@ mod kind;
 mod layout;
 pub mod level;
 mod moved;
+mod offset;
 pub mod order;
 mod patch;
 mod shared;
@@ -67,6 +68,7 @@ pub use layout::{
     LAYOUT_KINDS,
 };
 pub use moved::moved;
+pub use offset::Offset;
 pub use patch::{fit, Node, Op, Patch, PortRef, Wire};
 pub use sync::{diff, diff_with, Clock, Doc, Stamp, Stamped};
 pub use tap::{Piece, Tap};

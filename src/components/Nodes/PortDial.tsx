@@ -8,9 +8,18 @@
  *   turning it here turns the same thing.
  * - The song turns it: the dial moves with the song, and a hand on it, or on the
  *   device's control, goes into the song.
+ * - Something moves it around where the hand has it (`ctl.sway`): a slow wave, the
+ *   kick. It is still the hand's, and how far it is moved is pulled at the dial.
  */
 
 import type { PointerEvent, ReactNode } from 'react';
+import type { Swing } from '@openjammer/oj-ui';
+import { splitStoreId } from '../../core/coreGroups';
+import { swayOf } from '../../core/nodeKeys';
+import { swayed, swingOf } from '../../core/sway';
+import { useCoreValue } from '../../core/useCoreValue';
+import { useGraphStore } from '../../store/graphStore';
+import { useGestureBracket } from './nodeControls';
 import { holdDial } from '../../midi/deviceStore';
 import { useSocket } from './sockets';
 import { useDialled, type Held } from './useDialled';
@@ -18,6 +27,7 @@ import { useDialled, type Held } from './useDialled';
 /** What a dial or a row shows of its input, spread on a `Knob` or a `ParamRow`. */
 export interface Dialled extends Held {
     socket: ReactNode;
+    swing?: Swing;
 }
 
 export interface PortDialProps {
@@ -32,13 +42,36 @@ export interface PortDialProps {
     children: (dial: Dialled, turn: ((value: number) => void) | null) => ReactNode;
 }
 
+/** How far something moves the dial of `port` around `value`, and what sets it. */
+function useSwing(node: string, port: string, value: number): Swing | undefined {
+    const sway = useGraphStore((state) => swayOf(state.nodes.get(node)?.data, port));
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const gesture = useGestureBracket();
+    const { holder } = splitStoreId(node);
+    const id = sway && (holder === null ? sway.node : `${holder}/${sway.node}`);
+    const by = Number(useCoreValue(id ? `${id}.move` : null) ?? NaN);
+    if (!sway || !id) return undefined;
+    return {
+        ends: swingOf(sway, value),
+        now: Number.isFinite(by) ? swayed(sway, value, by) : undefined,
+        depth: sway.depth,
+        reach: 1 - sway.rest,
+        onDepth: (depth) => {
+            gesture.begin();
+            updateNodeData(id, { depth });
+        },
+        onDone: gesture.end,
+    };
+}
+
 export function PortDial({ node, port, from, value, children }: PortDialProps) {
     const socket = useSocket(port);
     const { turn, ...dialled } = useDialled(node, port, from, value);
+    const swing = useSwing(node, port, dialled.value);
     const hold = (event: PointerEvent) => {
         if (!(event.target as Element).closest('[data-port-id]')) holdDial(node, port);
     };
     return <span style={{ display: 'contents' }} onPointerDownCapture={hold}>
-        {children({ ...dialled, socket }, turn)}
+        {children({ ...dialled, socket, swing }, turn)}
     </span>;
 }

@@ -68,7 +68,7 @@ export class SongClock {
         // It began to play a moment after this frame, or just before it: it says so a little later.
         if (next?.state !== 'playing' || (next.frame - frame) / rate > LOST) return null;
         const beats = on(next);
-        return last && last.state !== 'counting' && beats < last.beats ? null : beats;
+        return last && last.state !== 'counting' && last.state !== 'waiting' && beats < last.beats ? null : beats;
     }
 }
 
