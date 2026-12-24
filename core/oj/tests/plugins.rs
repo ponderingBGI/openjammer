@@ -2591,6 +2591,11 @@ fn a_preset_picked_in_a_plugin_is_kept_by_itself_and_costs_no_block() {
     // Kept once, and not given back: nothing changes any more.
     let after = listener.during(Duration::from_millis(2500));
     assert!(after.iter().all(|l| !l.starts_with("op ")), "{after:#?}");
+    // What takes the pick back is told as well, though the patch named
+    // nothing before: what the plugin held as its window opened.
+    let undo = (after.iter()).find_map(|l| l.strip_prefix("edited p set "));
+    let first = named_state(&patch, undo.unwrap_or_else(|| panic!("{after:#?}")));
+    assert!(first.starts_with("ojtest1 value=1 shape=0 "), "{first}");
     let said = served.tell(&["editor-close", "p"]);
     assert!(said.trim_end().ends_with("ok"), "{said}");
     assert!(served.tell(&["plugins"]).contains("editor=closed"));

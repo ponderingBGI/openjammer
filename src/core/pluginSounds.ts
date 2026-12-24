@@ -109,6 +109,8 @@ const SETTLES = 4000;
 
 /** The nodes that load a sound, each with what ends the wait. */
 const loading = new Map<string, () => void>();
+/** Whether what a node's plugin says now is of the sound it loads. */
+export const loadsSound = (node: string): boolean => loading.has(node);
 
 /** Load a sound into a node, and keep Ctrl+Z whole: with `label` it is a step of its own, else part of what added the node. */
 async function load({ session, changedByPlugin, rename }: CoreGraphBinding, node: string, { name, file, key }: PluginSound, label?: string): Promise<void> {

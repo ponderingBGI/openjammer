@@ -2813,6 +2813,10 @@ impl Service {
                 }
                 Edited::State => {
                     self.unkept.changed(&edit.node, now);
+                    // What moves a parameter from outside is no person.
+                    if !self.moved_by_wire(&edit.node) {
+                        self.unkept.picked(&edit.node);
+                    }
                     continue;
                 }
                 Edited::Perhaps => {
@@ -2827,6 +2831,7 @@ impl Service {
                     if let Some(instance) = self.stage.player.sandbox.plugins.instance(&edit.node) {
                         self.unkept.opened(&edit.node, instance);
                     }
+                    self.ask_before(&edit.node);
                     self.editor_said(&edit.node, true, Ok(()));
                     continue;
                 }
@@ -2910,6 +2915,10 @@ impl Service {
             let of = (edit.node.clone(), param.clone());
             if value.is_some() && !keeps && !self.editing.get(&of).is_some_and(|e| e.held) {
                 continue;
+            }
+            let gesture = held.is_some() || self.editing.get(&of).is_some_and(|e| e.held);
+            if !gesture {
+                self.unkept.picked(&edit.node);
             }
             let before = self.constant(&edit.node, &port);
             let entry = self.editing.entry(of).or_insert(Editing {
@@ -3057,9 +3066,16 @@ impl Service {
         }
     }
 
-    /// Ask a node's plugin to load one of its sounds. What it held before is
-    /// named first when the patch names nothing, so that it can come back.
+    /// Ask a node's plugin to load one of its sounds.
     fn load_sound(&mut self, node: &str, file: &str, key: &str) -> Result<(), String> {
+        self.name_first(node)?;
+        let plugins = &mut self.stage.player.sandbox.plugins;
+        plugins.ask_sound(node, file, key)
+    }
+
+    /// Before a node's plugin changes by more than its values: what it holds
+    /// is asked for when the patch names nothing, so that it can come back.
+    fn name_first(&mut self, node: &str) -> Result<(), String> {
         let given = self.given(node);
         let plugins = &mut self.stage.player.sandbox.plugins;
         if given.named.is_none() && plugins.settled(node, None) {
@@ -3067,7 +3083,31 @@ impl Service {
             self.unkept.owed(node, instance, Instant::now());
             self.unkept.asked(node, instance, given);
         }
-        plugins.ask_sound(node, file, key)
+        Ok(())
+    }
+
+    /// As a node's editor opens: what its plugin holds is asked for when the
+    /// patch names nothing, and kept beside it, so that what a person picks
+    /// first can be taken back. The patch stays as it is.
+    fn ask_before(&mut self, node: &str) {
+        let given = self.given(node);
+        let plugins = &mut self.stage.player.sandbox.plugins;
+        let asks = given.named.is_none()
+            && !node.contains('/')
+            && self.unkept.free(node)
+            && plugins.settled(node, None);
+        // One that cannot be asked has ended, which is said on its own.
+        if let Some(Ok(instance)) = asks.then(|| plugins.ask_state(node)) {
+            self.unkept.asked_before(node, instance, given);
+        }
+    }
+
+    /// Whether something is wired into a parameter of a node's plugin.
+    fn moved_by_wire(&self, node: &str) -> bool {
+        self.plugin(node).is_some_and(|plugin| {
+            let mut params = plugin.params.iter();
+            params.any(|(port, _)| self.held_by_wire(node, port))
+        })
     }
 
     /// Ask for a plugin's editor to open or close: `client` is answered by
@@ -3238,6 +3278,9 @@ impl Service {
         let Some((node, asked)) = self.unkept.node_of(kept.instance) else {
             return Ok(None);
         };
+        if self.unkept.is_before(&node, kept.hash) {
+            return Ok(None);
+        }
         let Some((kind, _, local)) = self.written(&node) else {
             return Ok(None);
         };
@@ -3262,6 +3305,14 @@ impl Service {
             name: format!("{local}.state"),
         };
         let op = [format!("set {local}.state {constant}")];
+        // A person's pick is told as their turning of a control is.
+        let before = self.constant(&node, "state").or_else(|| {
+            Some(Const::Blob {
+                hash: self.unkept.before(&node)?,
+                name: format!("{local}.state"),
+            })
+        });
+        let before = before.filter(|_| kind.is_none() && self.unkept.has_pick(&node));
         // Before the op, as in `save_plugin`.
         let plugins = &mut self.stage.player.sandbox.plugins;
         plugins.holds(&node, kept.instance, kept.bytes);
@@ -3269,6 +3320,9 @@ impl Service {
             None => self.ops_in_turn(&op)?,
             Some(kind) => self.change_inside(&kind, &op)?,
         };
+        if let Some(before) = before {
+            self.tell_all(&format!("edited {node} set {node}.state {before}"));
+        }
         Ok(None)
     }
 

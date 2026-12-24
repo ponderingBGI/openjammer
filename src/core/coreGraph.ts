@@ -55,6 +55,7 @@ import { fetchPlugin, knownFor, morePluginActions, offeredPlugins, useMorePlugin
 import { bringOwn, ownPluginActions, ownPlugins, pluginFiles, type PluginFile } from './ownPlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachPluginSounds } from './pluginSounds';
+import { attachPluginEdits } from './pluginEdits';
 import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
@@ -272,8 +273,10 @@ export interface CoreGraphBinding {
      * What a plugin changed by itself after this page asked something of it,
      * and what takes it back: one step of undo called `label`,
      * or with none part of the steps before it, which do not stop at it.
+     * With `onto` it goes into that step while that is the newest.
+     * Resolves to the step it is in.
      */
-    changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string): void;
+    changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string, onto?: HistoryEntry): HistoryEntry | undefined;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /**
@@ -703,6 +706,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }),
         attachCorePlugins(session),
         attachPluginSounds(session),
+        attachPluginEdits(session, (...change) => binding.changedByPlugin(...change)),
         attachCoreWritten(session),
         attachCoreTransport(session),
         ...(inDesktopCore() ? [attachSetList(session)] : []),
@@ -1751,9 +1755,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
         addWanted: addAndChoose,
-        changedByPlugin(lines, undo, label) {
-            if (label) recordEntry([...lines], [...undo], label);
-            else for (const line of lines) passOver(line, undo);
+        changedByPlugin(lines, undo, label, onto) {
+            if (!label) {
+                for (const line of lines) passOver(line, undo);
+                return undefined;
+            }
+            const { takeOut } = useHistoryStore.getState();
+            const linesOf = (verbs: readonly EditVerb[] = []) => coreVerbs(verbs).flatMap((verb) => verb.lines ?? []);
+            const into = onto && takeOut(onto) ? onto : undefined;
+            recordEntry(lastPerInput([...linesOf(into?.verbs), ...lines]), lastPerInput([...undo, ...linesOf(into?.inverse)]), label);
+            const { entries, cursor, open } = useHistoryStore.getState();
+            return open ? undefined : entries[cursor - 1];
         },
         async insertKind(kind, wire, position) {
             // A wire at the level it is on: `g/lp.audio` is the wire into lp.audio inside g.

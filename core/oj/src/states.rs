@@ -57,6 +57,15 @@ struct Changing {
     /// It is asked at once, whether it said that it changed or not: some
     /// plugins do not say.
     now: bool,
+    /// A person picked something in its window since it was last asked, a
+    /// preset say, that no turn of a control tells; and whether what it was
+    /// asked for has that in it.
+    picked: bool,
+    asked_picked: bool,
+    /// What it held when its editor opened, where the patch named nothing:
+    /// what a pick is taken back to; and whether it is asked for that.
+    before: Option<[u8; 32]>,
+    asks_before: bool,
     /// The instance whose state was asked for and is not kept yet, and what
     /// it had been given then.
     asked: Option<(u32, Given)>,
@@ -81,6 +90,10 @@ impl Unkept {
                     changed: None,
                     doubts: 0,
                     now: false,
+                    picked: false,
+                    asked_picked: false,
+                    before: None,
+                    asks_before: false,
                     asked: None,
                 };
                 self.nodes.insert(node.to_string(), fresh);
@@ -99,6 +112,48 @@ impl Unkept {
         n.changed = Some((first, at));
         n.doubts = 0;
         true
+    }
+
+    /// A plugin changed with nobody turning a control: in its open window a
+    /// person picked something.
+    pub fn picked(&mut self, node: &str) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.picked = n.open;
+        }
+    }
+
+    /// A node's instance was asked for what it holds before anything is done
+    /// in its editor. What changed until now is still to be kept.
+    pub fn asked_before(&mut self, node: &str, instance: u32, given: Given) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.asked = Some((instance, given));
+            n.asks_before = true;
+        }
+    }
+
+    /// Whether a node is asked for nothing now, so that it can be.
+    pub fn free(&self, node: &str) -> bool {
+        self.nodes.get(node).is_some_and(|n| n.asked.is_none())
+    }
+
+    /// Take a state as the one a node held before, if that is what it was
+    /// asked for.
+    pub fn is_before(&mut self, node: &str, hash: [u8; 32]) -> bool {
+        let Some(n) = self.nodes.get_mut(node).filter(|n| n.asks_before) else {
+            return false;
+        };
+        n.before = Some(hash);
+        true
+    }
+
+    /// What a node held when its editor opened and the patch named nothing.
+    pub fn before(&self, node: &str) -> Option<[u8; 32]> {
+        self.nodes.get(node)?.before
+    }
+
+    /// Whether the state asked for has something in it that a person picked.
+    pub fn has_pick(&self, node: &str) -> bool {
+        self.nodes.get(node).is_some_and(|n| n.asked_picked)
     }
 
     /// A plugin changed, or speaks late of the state it was given: it is
@@ -126,6 +181,10 @@ impl Unkept {
                 changed: Some((at, at)),
                 doubts: 0,
                 now: false,
+                picked: false,
+                asked_picked: false,
+                before: None,
+                asks_before: false,
                 asked: None,
             };
             self.nodes.insert(node.to_string(), owed);
@@ -154,6 +213,7 @@ impl Unkept {
             if let (Some((_, last)), Some(given)) = (n.changed, given.flatten()) {
                 if last < given {
                     n.changed = None;
+                    n.picked = false;
                 }
             }
             instance == Some(n.instance) && !n.done()
@@ -181,6 +241,7 @@ impl Unkept {
             n.asked = Some((instance, given));
             n.changed = None;
             n.now = false;
+            n.asked_picked = std::mem::take(&mut n.picked);
         }
     }
 
@@ -190,6 +251,7 @@ impl Unkept {
         if let Some(n) = self.nodes.get_mut(node) {
             n.changed = None;
             n.now = false;
+            n.picked = false;
         }
     }
 
@@ -205,6 +267,7 @@ impl Unkept {
     pub fn answered(&mut self, node: &str) {
         if let Some(n) = self.nodes.get_mut(node) {
             n.asked = None;
+            n.asks_before = false;
             if n.done() {
                 self.nodes.remove(node);
             }

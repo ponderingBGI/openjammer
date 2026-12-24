@@ -1,6 +1,7 @@
 /**
  * Sounds of plugins from the field to a playing node, on a real engine and a
- * real plugin host: found by what they are, loaded, kept, and taken back.
+ * real plugin host: found by what they are, loaded, kept, and taken back. And
+ * what is done in a plugin's own window, taken back.
  *
  * Needs `oj`, `oj-plughost` and the test plugins: `cd core && cargo build -p oj
  * -p oj-plughost -p oj-plugtest`. Without them this file skips, and says so.
@@ -15,6 +16,7 @@ import { fittingCommands } from '../../components/Ask/commands';
 import { buildMenuCtx, buildPaletteCtx } from '../../store/actionContext';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
+import { focusEditor } from '../corePlugins';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
@@ -34,6 +36,7 @@ const SKIP =
     );
 
 const PRESET = 'clap.org.openjammer.test.preset';
+const GAIN = 'clap.org.openjammer.test.gain';
 
 async function until<T>(what: string, read: () => T | undefined | false, ms = 60_000): Promise<T> {
     const end = Date.now() + ms;
@@ -150,5 +153,51 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         fittingCommands('deep bass', buildPaletteCtx())[0]!.action.run(buildPaletteCtx());
         await until('the step', () => steps() !== at);
         expect(called(node)).toBe('My lead');
+    }, 90_000);
+
+    // Without a display the windows of the test plugins are stubs, and a hand is at work in them once they open.
+    it('a knob turned in the window of a plugin is one step', async () => {
+        const node = (await binding.addWanted(GAIN))!;
+        await until('its value', () => session.patch.nodes.has(node));
+        await binding.setInput(node, 'gain', '0.5');
+        const at = steps();
+        await focusEditor(node);
+        await until('the step', () => steps() > at);
+        expect(steps()).toBe(at + 1);
+        expect(sets(node).gain).toBe('0.25');
+        await until('what the plugin holds', () => sets(node).state);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(steps()).toBe(at + 1);
+        history().undo();
+        await until('the value before', () => sets(node).gain === '0.5');
+        // Nothing the plugin says after that is a step, and the one taken back can come again.
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        expect(steps()).toBe(at);
+        history().redo();
+        await until('the value again', () => sets(node).gain === '0.25');
+        for (let left = steps(); left > at - 2; left--) history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
+    it('a preset picked in the window of a plugin is one step, all it changed', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        await until('its node', () => session.patch.nodes.has(node));
+        const at = steps();
+        await focusEditor(node);
+        await until('what it left the plugin in', () => sets(node).state);
+        const picked = sets(node);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(steps()).toBe(at + 1);
+        history().undo();
+        await until('the state before', () => sets(node).state !== picked.state && !sets(node).gain);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        expect(steps()).toBe(at);
+        history().redo();
+        await until('the preset again', () => sets(node).state === picked.state && sets(node).gain === picked.gain);
+        history().undo();
+        history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
     }, 90_000);
 });
