@@ -125,6 +125,13 @@ impl LeftOff {
         }
     }
 
+    /// The patch was made ready beside another and plays from here on, from
+    /// its beginning: what an engine that crashed left of it is void now, and
+    /// not before, for it may be called off.
+    pub fn begins(&mut self) {
+        self.there = true;
+    }
+
     /// Nothing is to be gone on with.
     pub fn ended(&mut self, patch: &Path, journal: &mut Journal) {
         if std::mem::take(&mut self.there) {

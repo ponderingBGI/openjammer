@@ -53,18 +53,22 @@ export interface CardSaid {
     whole: boolean;
 }
 
+/** The cards of the level the person is at. */
+export const cardsInSight = (): GraphNode[] => graph().getNodesAtLevel(useCanvasNavigationStore.getState().currentViewNodeId);
+
 /** The card that is meant, of those in sight: of two with one name the chosen one, else the last that was added. */
 function cardNamed(name: string, can?: (node: GraphNode) => boolean): { node: GraphNode; worth: number } | undefined {
-    const { getNodesAtLevel, selectedNodeIds } = graph();
+    const { selectedNodeIds } = graph();
     let best: { node: GraphNode; worth: number } | undefined;
-    for (const node of getNodesAtLevel(useCanvasNavigationStore.getState().currentViewNodeId)) {
+    for (const node of cardsInSight()) {
         const fits = can?.(node) === false ? 0 : called(name, node);
         const worth = fits && fits + (selectedNodeIds.has(node.id) ? 0.5 : 0);
         if (worth && worth >= (best?.worth ?? 0)) best = { node, worth };
     }
     return best;
 }
-const cardCalled = (name: string): GraphNode | undefined => {
+/** The same, by its whole name only. */
+export const cardCalled = (name: string): GraphNode | undefined => {
     const best = cardNamed(name);
     return best && best.worth >= 2 ? best.node : undefined;
 };

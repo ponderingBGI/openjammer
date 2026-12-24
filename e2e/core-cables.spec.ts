@@ -126,18 +126,21 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
     const mixIn = page.locator('[data-canvas-node-root="mix"] [data-port-id="a"]');
     const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
     let place = { x: 1190, y: 1150 };
-    const putMix = async (at: { x: number; y: number }) => {
-        const was = JSON.stringify(await mixIn.boundingBox());
-        await page.evaluate((lines) => { for (const line of lines) (window as unknown as { __other: WebSocket }).__other.send(line); }, [`layout set mix.x ${at.x}`, `layout set mix.y ${at.y}`]);
+    const put = async (id: string, at: { x?: number; y?: number }) => {
+        const was = JSON.stringify(await card(id).boundingBox());
+        await page.evaluate((lines) => { for (const line of lines) (window as unknown as { __other: WebSocket }).__other.send(line); }, Object.entries(at).map(([axis, to]) => `layout set ${id}.${axis} ${to}`));
         // Moved by someone else, a card glides: it is there once it has left and stands still.
         let seen = was;
         await expect.poll(async () => {
-            const now = JSON.stringify(await mixIn.boundingBox());
+            const now = JSON.stringify(await card(id).boundingBox());
             const there = now !== was && now === seen;
             seen = now;
             return there;
         }, { intervals: [120] }).toBe(true);
     };
+    // A cable goes around a card before it. One that runs back, to the left, hangs behind it: the group and the keyboard change places for now.
+    await put('rows', { x: 700 });
+    await put('g', { x: 0 });
     // The paper may be drawn smaller than it is, so a step can fall short; the next goes on from there.
     for (let step = 0; step < 12; step++) {
         const pill = (await count.boundingBox())!;
@@ -145,7 +148,7 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
         if (socket.x > pill.x + 2 && socket.x < pill.x + pill.width - 2 && socket.y > pill.y + 2 && socket.y < pill.y + pill.height - 2) break;
         const aim = middle(pill);
         place = { x: Math.round(place.x + aim.x - socket.x), y: Math.round(place.y + aim.y - socket.y) };
-        await putMix(place);
+        await put('mix', place);
     }
     const under = middle((await mixIn.boundingBox())!);
     const pill = (await count.boundingBox())!;
@@ -168,7 +171,9 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
     await expect.poll(() => into('mix')).toEqual(['wire lead.audio -> mix.a']);
     await page.keyboard.press('Control+z');
     await expect.poll(() => into('mix')).toEqual([]);
-    await putMix({ x: 1190, y: 1150 });
+    await put('mix', { x: 1190, y: 1150 });
+    await put('g', { x: 600 });
+    await put('rows', { x: 0 });
 
     // 3. Pointed at, it fans out into its three wires.
     await count.hover();

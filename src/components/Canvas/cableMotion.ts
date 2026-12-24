@@ -5,11 +5,12 @@
  *
  * The rope is its curve's two control points, each on a spring of its own: a
  * pull at one end is seen there first, and the two together swing as a rope
- * does. With reduced motion a cable hangs still and only its weight and light
+ * does. One that is laid around a card (`cableWays.ts`), or comes from there,
+ * swings into its place point by point. With reduced motion a cable hangs still and only its weight and light
  * say what it carries. One that is out of sight hangs still too.
  */
 
-import { cableHang, cablePath, cablePoint, type CableHang, type CableLook, type CablePoint } from '@openjammer/oj-ui';
+import { cableAlong, cableHang, cablePath, cablePoint, sameWay, smoothPath, type CableHang, type CableLook, type CablePoint } from '@openjammer/oj-ui';
 import { FIRST_STEP, prefersReducedMotion, stepSpring } from '../../motion/spring';
 import { CableSignal, type CableFeed } from './cableSignal';
 
@@ -28,14 +29,18 @@ const MOST_POINTS = 110;
 /** Cables that come together fall into place up to this many; a song that opens brings hundreds, and they hang at once. */
 const CROWD = 12;
 
-/** A tenth of a pixel is enough, and a short number is quick to write and to read. */
-const tenth = (at: number) => Math.round(at * 10) / 10;
-
 /** One coordinate of a control point: how far it is from where it hangs, and how fast it moves. */
 interface Swing { off: number; speed: number }
 
 const swing = (): Swing => ({ off: 0, speed: 0 });
 const AXES = ['x', 'y'] as const;
+
+/** The points of a cable that is on its way to where it is laid: how far each still is from there. It dies sooner than a rope that hangs free. */
+type Settling = { x: Swing; y: Swing }[];
+const SETTLE = 0.45;
+const SETTLE_DAMPING = 0.55;
+/** At its sockets a cable is held. */
+const held = (along: number) => Math.min(1, along * 8, (1 - along) * 8);
 
 const moving = new Set<CableMotion>();
 /** Every cable on screen, by when it came. */
@@ -68,6 +73,9 @@ const close = (a: CablePoint, b: CablePoint, by: number) => Math.hypot(a.x - b.x
 export class CableMotion {
     private start: CablePoint | null = null;
     private end: CablePoint | null = null;
+    private way: readonly CablePoint[] | undefined;
+    private rest: CableHang | null = null;
+    private settling: Settling | null = null;
     private readonly swings = { a: { x: swing(), y: swing() }, b: { x: swing(), y: swing() } };
     private feeds: readonly CableFeed[] = [];
     private signals: CableSignal[] = [];
@@ -82,22 +90,27 @@ export class CableMotion {
         this.draw = draw;
     }
 
-    /** Hang between these two sockets. Out of sight nobody sees it swing, so it does not. */
-    to(start: CablePoint, end: CablePoint, inSight = true): void {
+    /** Hang between these two sockets, or lie this way between them. Out of sight nobody sees it swing, so it does not. */
+    to(start: CablePoint, end: CablePoint, inSight = true, way?: readonly CablePoint[]): void {
         const [from, until] = [this.start, this.end];
-        if (from && until && close(from, start, 1e-6) && close(until, end, 1e-6)) return;
+        if (from && until && close(from, start, 1e-6) && close(until, end, 1e-6) && sameWay(this.way, way)) return;
+        const before = this.rest;
+        const was = before && (before.along || way?.length || this.settling) && this.came ? cableAlong(from!, until!, this.hang()) : null;
         this.start = start;
         this.end = end;
+        this.way = way;
+        this.rest = cableHang(start, end, way);
         this.drawn = null;
         const calm = prefersReducedMotion();
         const swings = inSight && !calm;
-        if (!swings) this.rest();
+        if (!swings) this.calm();
         if (!from || !until || !this.came) {
             if (swings) this.arrive(start, end);
             hanging.set(this, seconds());
-        } else if (swings && !(close(from, start, STILL) && close(until, end, STILL))) {
-            const before = cableHang(from, until);
-            const after = cableHang(start, end);
+        } else if (swings && was) {
+            this.settle(was);
+        } else if (swings && before && !(close(from, start, STILL) && close(until, end, STILL))) {
+            const after = this.rest;
             for (const point of ['a', 'b'] as const) {
                 for (const axis of AXES) this.push(this.swings[point][axis], (before[point][axis] - after[point][axis]) * (1 - GRIP));
             }
@@ -143,6 +156,18 @@ export class CableMotion {
                 else still = false;
             }
         }
+        if (this.settling) {
+            let there = true;
+            for (const point of this.settling) {
+                for (const axis of AXES) {
+                    const at = point[axis];
+                    [at.off, at.speed] = stepSpring(at.off, at.speed, passed, SETTLE, SETTLE_DAMPING);
+                    if (Math.abs(at.off) >= 0.15 || Math.abs(at.speed) >= 3) there = false;
+                }
+            }
+            if (there) this.settling = null;
+            else still = false;
+        }
         for (const signal of this.signals) if (!signal.settle(now)) still = false;
         this.show(now, calm);
         return !still;
@@ -156,7 +181,19 @@ export class CableMotion {
         frame = requestAnimationFrame(tick);
     }
 
-    private rest(): void {
+    /** From how it `was` to where it lies now, with the speed it has. */
+    private settle(was: readonly CablePoint[]): void {
+        const now = cableAlong(this.start!, this.end!, this.rest!);
+        const speeds = this.settling;
+        for (const point of [this.swings.a, this.swings.b]) for (const axis of AXES) point[axis] = swing();
+        this.settling = now.map((point, i) => {
+            const by = held(i / (now.length - 1));
+            return { x: { off: (was[i]!.x - point.x) * by, speed: speeds?.[i]!.x.speed ?? 0 }, y: { off: (was[i]!.y - point.y) * by, speed: speeds?.[i]!.y.speed ?? 0 } };
+        });
+    }
+
+    private calm(): void {
+        this.settling = null;
         for (const point of [this.swings.a, this.swings.b]) for (const axis of AXES) point[axis] = swing();
     }
 
@@ -182,7 +219,11 @@ export class CableMotion {
             this.comesFrom = { a: { x: third('x', 1 / 3), y: third('y', 1 / 3) }, b: { x: third('x', 2 / 3), y: third('y', 2 / 3) } };
         }
         if (!this.comesFrom) return;
-        const rest = cableHang(start, end);
+        const rest = this.rest!;
+        if (rest.along) {
+            this.settle(cableAlong(start, end, this.comesFrom));
+            return;
+        }
         for (const point of ['a', 'b'] as const) {
             for (const axis of AXES) {
                 this.swings[point][axis] = swing();
@@ -192,7 +233,10 @@ export class CableMotion {
     }
 
     private hang(): CableHang {
-        const rest = cableHang(this.start!, this.end!);
+        const rest = this.rest!;
+        const { settling } = this;
+        if (settling) return { a: rest.a, b: rest.b, along: (rest.along ?? cableAlong(this.start!, this.end!, rest)).map(({ x, y }, i) => ({ x: x + settling[i]!.x.off, y: y + settling[i]!.y.off })) };
+        if (rest.along) return rest;
         const { a, b } = this.swings;
         return { a: { x: rest.a.x + a.x.off, y: rest.a.y + a.y.off }, b: { x: rest.b.x + b.x.off, y: rest.b.y + b.y.off } };
     }
@@ -214,13 +258,11 @@ export class CableMotion {
 
 /** The cable's line with what travels in it: it stays in both sockets, and swings out between them. */
 function wavePath(start: CablePoint, end: CablePoint, hang: CableHang, signals: readonly CableSignal[], now: number): string {
-    const { a, b } = hang;
-    const length = (Math.hypot(end.x - start.x, end.y - start.y) + Math.hypot(a.x - start.x, a.y - start.y) + Math.hypot(b.x - a.x, b.y - a.y) + Math.hypot(end.x - b.x, end.y - b.y)) / 2;
+    const length = longOf(start, end, hang);
     if (length < STEP * 4) return cablePath(start, end, hang);
     const points = Math.min(MOST_POINTS, Math.ceil(length / STEP));
     const near = Math.min(0.5, 28 / length);
-    let path = `M ${start.x} ${start.y}`;
-    let [x, y] = [start.x, start.y];
+    const line = [start];
     for (let i = 1; i < points; i++) {
         const along = i / points;
         const at = cablePoint(start, end, hang, along);
@@ -229,9 +271,14 @@ function wavePath(start: CablePoint, end: CablePoint, hang: CableHang, signals: 
         for (const signal of signals) off += signal.offset(along, length, now);
         // The normal points down on a cable that runs to the right; on one that runs back it is turned, so up stays up.
         off *= free * (at.ny < 0 ? -1 : 1);
-        const [nextX, nextY] = [at.x + at.nx * off, at.y + at.ny * off];
-        path += ` Q ${tenth(x)} ${tenth(y)} ${tenth((x + nextX) / 2)} ${tenth((y + nextY) / 2)}`;
-        [x, y] = [nextX, nextY];
+        line.push({ x: at.x + at.nx * off, y: at.y + at.ny * off });
     }
-    return `${path} Q ${tenth(x)} ${tenth(y)} ${end.x} ${end.y}`;
+    return smoothPath([...line, end]);
+}
+
+/** Nearly how long a cable is. */
+function longOf(start: CablePoint, end: CablePoint, { a, b, along }: CableHang): number {
+    const far = (from: CablePoint, to: CablePoint) => Math.hypot(to.x - from.x, to.y - from.y);
+    if (along) return along.reduce((sum, point, i) => (i ? sum + far(along[i - 1]!, point) : 0), 0);
+    return (far(start, end) + far(start, a) + far(a, b) + far(b, end)) / 2;
 }

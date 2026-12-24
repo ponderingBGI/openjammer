@@ -38,9 +38,9 @@ wire decks.audio -> out.audio
 | `start` | the line a change waits for while the transport plays: none, the next beat, bar, or phrase of 8 bars, counted from the transport's first. Up to a beat after a bar or a phrase (half a beat for `beat`) is not too late, the same as in `audio.player` |
 | `first` | the row in front when it begins, 1 unless set; 0 is none |
 | `level1` to `level8` | see above |
-| `clock`, `tempo`, `beats`, `bar` | the transport, followed by themselves; wire them when the patch has more than one |
+| `clock`, `tempo`, `beats`, `bar`, `counting` | the transport, followed by themselves; wire them when the patch has more than one |
 
-A change is counted on the transport's beats, through a glide of the tempo too. Where the transport is moved, the change goes on from where it was. With no transport that plays it begins at once and counts at 120 BPM in bars of four. A row that waits when the transport stops is called off.
+A change is counted on the transport's beats, through a glide of the tempo too. Where the transport is moved, the change goes on from where it was. With no transport that plays it begins at once and counts at 120 BPM in bars of four. While the transport counts in, or waits for the bar of a clock it follows, the row waits for its line as if it played. A row that waits when the transport stops is called off.
 
 ## Outputs
 

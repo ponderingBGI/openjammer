@@ -37,6 +37,8 @@ use tempo::{Map, Meter, Tick, MAX_BEAT};
 
 /// The most requests a transport keeps for its next block.
 pub const PENDING: usize = 64;
+/// Room beside those for what the engine asks for itself.
+const INSISTED: usize = 4;
 
 /// The most beats one block gives on one frame. A pin may put any number
 /// of beats on its frame: past these, the rest are held back, and given
@@ -433,7 +435,7 @@ impl Transport {
             held: false,
             moved: true,
             late: None,
-            pending: Vec::with_capacity(PENDING),
+            pending: Vec::with_capacity(PENDING + INSISTED),
             once: None,
             ended: None,
             led: None,
@@ -476,6 +478,13 @@ impl Transport {
         }
         self.pending.push(command);
         Ok(())
+    }
+
+    /// Ask for what the engine itself needs done at the start of the next
+    /// block: never refused, for nobody is there to ask again. There is room
+    /// for a few beside [`PENDING`], so that it makes no memory.
+    pub fn insist(&mut self, command: Command) {
+        self.pending.push(command);
     }
 
     /// How many beats further on `command` has what plays go on, from where
@@ -1180,6 +1189,14 @@ impl Transports {
             .get_mut(node)
             .ok_or_else(|| format!("node '{node}' is not a ctl.transport"))?;
         found.ask(command)
+    }
+
+    /// Have every transport stop with the next block, however much else waits
+    /// for it.
+    pub fn stop_all(&mut self) {
+        for transport in self.nodes.values_mut() {
+            transport.insist(Command::Stop);
+        }
     }
 
     /// Play a transport's song once, from the next block on, as a render of
@@ -2112,6 +2129,13 @@ mod tests {
         let mut heard = Heard::default();
         run(&mut t, &s, &mut heard, 64, 64);
         t.ask(Command::Stop).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        assert_eq!(t.motion(), Motion::Stopped);
+        // What the engine itself needs is never refused.
+        for _ in 0..PENDING {
+            t.ask(Command::Play).unwrap();
+        }
+        t.insist(Command::Stop);
         run(&mut t, &s, &mut heard, 64, 64);
         assert_eq!(t.motion(), Motion::Stopped);
     }

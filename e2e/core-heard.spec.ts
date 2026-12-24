@@ -83,10 +83,14 @@ test('two bars of a beat stand on the canvas as a loop of exactly two bars', asy
     expect(await edit(page, 'node clock ctl.transport bpm=241 autoplay=0', 'node beat note.steps beats=1 s1=36 s2=38 s3=36 s4=38 s5=36 s6=38 s7=36 s8=38', 'node kit audio.drums', 'wire beat.notes -> kit.notes', 'unwire out.audio', 'wire kit.audio -> out.audio')).toBe('ok');
     await showCanvas(page);
     await still(page, 'out');
+    // Nothing was heard yet: the speaker has nothing to show.
+    const strip = card(page, 'out').locator('[data-heard]');
+    await expect(strip).toBeHidden();
     // Any press wakes the page's sound.
     await card(page, 'out').getByText('Speaker').first().click();
     await page.evaluate(() => (window as unknown as Core).__ojCore.session.request('transport clock play'));
-    const strip = card(page, 'out').locator('[data-heard]');
+    await expect(strip).toBeVisible();
+    await still(page, 'out');
     await expect.poll(async () => {
         const box = (await strip.boundingBox())!;
         // A bar and a half back from the last line, which is between now and a bar ago.
@@ -173,4 +177,42 @@ test('what was heard is kept on the shelf, let go there', async ({ page }) => {
     await strip.dragTo(shelf);
     await expect(shelf.getByText('Phrase', { exact: true })).toBeVisible();
     expect(await page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].filter(({ kind }) => kind === 'audio.player' || kind === 'audio.sample').length)).toBe(0);
+});
+
+test('a beat played while nothing runs goes round at its own tempo, whole, and is not heard twice', async ({ page }) => {
+    await page.goto('/');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await showCanvas(page);
+    await still(page, 'keys');
+    await card(page, 'keys').locator('[data-keys-mode], button').first().click();
+    // Two bars of quarters and eighths at 100 a minute, by the clock.
+    const beat = 600;
+    const begin = Date.now() + 200;
+    for (const at of [0, 1, 1.5, 2, 3, 4, 5, 5.5, 6, 7]) {
+        await page.waitForTimeout(Math.max(0, begin + at * beat - Date.now()));
+        await page.keyboard.down('q');
+        await page.waitForTimeout(80);
+        await page.keyboard.up('q');
+    }
+    // Pressed twice, it is one loop.
+    await page.keyboard.press('Alt+4');
+    await page.keyboard.press('Alt+4');
+    const id = await player(page);
+    const { song, bpm } = await sets(page, id);
+    expect(song).toMatch(/:2_bars_\d+\.wav$/);
+    expect(Math.abs(Number(bpm) - 100)).toBeLessThan(3);
+    expect(Math.abs(await frames(page, song!) - (8 * 60 * await rate(page)) / Number(bpm))).toBeLessThan(2);
+    await expect(state(page, id)).toHaveAttribute('data-player-state', 'playing');
+    const tempo = () => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].find(({ kind }) => kind === 'ctl.transport')?.sets.get('bpm') ?? '');
+    await expect.poll(async () => Math.abs(Number(await tempo()) - Number(bpm))).toBeLessThan(0.01);
+    // The loop plays it, and the song does not as well.
+    await expect(page.getByTestId('ink').and(page.locator(':not(.is-looped)'))).toHaveCount(0);
+    expect(await page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].filter(({ kind }) => kind === 'audio.player').length)).toBe(1);
+    // One step back.
+    await page.keyboard.press('Control+z');
+    await expect(card(page, id)).toHaveCount(0);
+    expect(await tempo()).not.toBe(bpm);
+    // It is as it was played, for the song or another press.
+    await page.evaluate(() => (window as unknown as Core).__ojCore.session.request('transport stop'));
+    await expect(page.getByTestId('ink').and(page.locator('.is-looped'))).toHaveCount(0);
 });
