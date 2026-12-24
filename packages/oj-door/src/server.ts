@@ -51,7 +51,8 @@ interface DoorServerOptions {
 
 export function doorServer({ version, pages, met, openPage }: DoorServerOptions): Server {
     const server = new Server({ name: 'openjammer', title: 'Openjammer', version }, { capabilities: { tools: { listChanged: true } }, instructions: INSTRUCTIONS });
-    let tools: readonly AskTool[] = ASK_TOOLS;
+    // What works only in the desktop app is listed once that has said it is there.
+    let tools: readonly AskTool[] = ASK_TOOLS.filter((tool) => !tool.desktop);
     pages.onTools = (newer) => {
         if (JSON.stringify(newer) === JSON.stringify(tools)) return;
         tools = newer;
