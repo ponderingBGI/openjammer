@@ -576,6 +576,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 // What is left of a recording stays where it is.
                 put(...cutSounds(now, [nameOf(track)], [from, to], mint));
                 put(...clearing(now, find(op.track)!, from, to));
+                put(...unplayed(now, track));
                 break;
             }
             case 'notes': {
@@ -900,6 +901,12 @@ function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: 
         }
     }
     return verbs;
+}
+
+/** The verbs that take out the notes of clips `track` had, when no clip plays them any more: a part written anew every few bars would fill the song with them. */
+function unplayed(song: Arrangement, track: ArrangementTrack): Verb[] {
+    const plays = new Set(song.tracks.flatMap(({ clips }) => clips.map(({ sourceId }) => sourceId)));
+    return [...new Set(track.clips.map(({ sourceId }) => sourceId))].flatMap((sourceId): Verb[] => (song.sources?.[sourceId]?.kind === 'midi' && !plays.has(sourceId) ? [{ kind: 'removeSource', sourceId }] : []));
 }
 
 const tickOf = (tb: Timebase, { bar, beat }: Place) => {

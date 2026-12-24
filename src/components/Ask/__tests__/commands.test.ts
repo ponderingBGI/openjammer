@@ -337,6 +337,23 @@ describe('the commands that fit', () => {
         expect(tracks()[1]!.mute).toBeUndefined();
     });
 
+    it('have a track come in and go out by its name, said the way one says it', () => {
+        const song = useArrangementStore.getState();
+        const muted = () => useArrangementStore.getState().arrangement!.tracks.map(({ mute }) => mute ?? false);
+        const say = (words: string) => {
+            _resetForTests();
+            registerAll(trackCommands(useArrangementStore.getState().arrangement!.tracks));
+            const ctx = buildPaletteCtx();
+            commandNamed(words, ctx)!.run(ctx);
+            return muted();
+        };
+        song.setArrangement(structuredClone(SONG));
+        expect(say('drop the bass')).toEqual([true, false]);
+        expect(say('bring in the bass')).toEqual([false, false]);
+        expect(say('Drop drums.')).toEqual([false, true]);
+        expect(say('bring the drums in')).toEqual([false, false]);
+    });
+
     it('put a track to a side by its name, or the chosen ones', () => {
         const pans = () => useArrangementStore.getState().arrangement!.tracks.map(({ pan }) => pan ?? 0);
         useArrangementStore.getState().setArrangement(structuredClone(SONG));

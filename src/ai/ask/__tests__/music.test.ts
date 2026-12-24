@@ -5,7 +5,7 @@ import { songId } from '../../../core/coreSongNotes';
 import { applyVerbs } from '../../../song/verbs';
 import type { Arrangement } from '../../../song/types';
 import type { ChosenInSong } from '../../../song/chosen';
-import { parseMusic, planMusic, printChosen, printMusic, splitMusic, type Players } from '../music';
+import { byWhen, parseMusic, planMusic, printChosen, printMusic, splitMusic, type MusicOp, type Players } from '../music';
 
 const EMPTY: Arrangement = { name: 'Song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
 const kindOf = (node: string) => (node === 'drums' ? 'instrument.drums' : 'instrument.piano');
@@ -249,6 +249,27 @@ describe('music lines', () => {
         expect(clips('bars from 1.3 to 2.3 voice move 1.4')).toEqual([[0, 1920, 0], [2880, 3840, 48_000], [6720, 8640, 168_000]]);
         expect(plan('bars from 7.2 to 8 voice move 1', sung())).toEqual({ refused: 'there is nothing from 7.2 to 8.1 of voice' });
         for (const wrong of ['bars from 2 to 2 voice del', 'bars from 2 voice del', 'bars from 2 to 3 voice']) expect(typeof parseMusic(wrong), wrong).toBe('string');
+    });
+
+    it('leave nothing behind of a part that is written anew', () => {
+        const song = write('track lead -> piano\nnotes lead 1 x4 C4 E4 G4 E4').song;
+        const anew = write('clear lead 1 4\nnotes lead 1 A4 C5', song).song;
+        expect(notesOf(anew).map(([, , pitch]) => pitch)).toEqual([69, 72]);
+        expect(Object.keys(anew.sources!)).toHaveLength(1);
+        // Notes that another clip plays stay.
+        const twice: Arrangement = { ...song, tracks: song.tracks.map((track) => ({ ...track, clips: [...track.clips, { ...track.clips[0]!, id: 'again', startTick: 8 * 3840 }] })) };
+        expect(notesOf(write('clear lead 1 4', twice).song)).toHaveLength(16);
+    });
+
+    it('wait for a place in the song below an `at`, each for its own', () => {
+        const split = splitMusic('at next\nset lead.gain -3\nclear lead 1 4\nat 17\ntrack lead -> piano\nbring lead\nat Chorus\ndrop lead\nat off', EMPTY);
+        if ('refused' in split) throw new Error(split.refused);
+        expect(byWhen(split.ops).map(({ when, ops }) => [when, ...ops.map(({ op }) => op)])).toEqual([[null], ['next', 'clear', 'level'], [17, 'track', 'bring'], ['Chorus', 'drop'], ['off']]);
+        expect(parseMusic('at')).toContain('a line is one of');
+        // What is about the whole song cannot, and says what to write.
+        const waits = (text: string) => planMusic(EMPTY, (splitMusic(text, EMPTY) as { ops: MusicOp[] }).ops, players, (prefix) => `${prefix}-${++ids}`, true);
+        expect(waits('tempo 90')).toMatchObject({ refused: expect.stringContaining('tempo 1=120 17=140 steps') });
+        expect(waits('loop 1 4')).toMatchObject({ refused: expect.stringContaining('before the line `at`') });
     });
 
     it('clear notes from one beat to another', () => {

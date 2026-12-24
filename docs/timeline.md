@@ -537,6 +537,21 @@ it.
   up to four more after the last. Another loop is another show. A show is not saved, only what was
   pulled out of it is; what is wired on the canvas meanwhile is the same in every round.
 
+## What comes on the bar line
+
+`src/song/bringIn.ts`, `later` in `arrangementStore.ts`, `core/oj-timeline/src/cue.rs`.
+
+A track comes in or goes out **exactly on the next bar line** when its `M` is held for a moment, by a pad
+(`bring.<track>` in what a device's buttons do), and in words: "bring in the drums", "drop the bass". Its head
+fills with its colour until the line is there. Pressed again before that, it stays as it is. A short press on
+`M` is at once, and while the song stands all of them are.
+
+Any change of the music can wait like that, for any bar: it is how an agent plays a set. It writes `at 17` or
+`at next` above its lines (see [Agents in Openjammer](agent-tools.md)), and a part that goes round is written
+anew while it sounds. The engine has the song that comes ready ahead of time and changes to it on the frame of
+the bar, so it does not matter how busy the page or the agent is. What waits is no part of the song yet: it is
+not saved, and once it has come it is one step, like any other.
+
 ## The surface, top to bottom
 
 - **The transport** floats in the middle above the dock's edge ([shell.md](shell.md)). Nothing of

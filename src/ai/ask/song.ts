@@ -4,6 +4,7 @@
  * an edit. What an edit adds gets its ids here.
  */
 
+import { ticksPerMsAt } from '../../song/tempoMap';
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { setKeysMode, useCoreKeys } from '../../core/coreKeys';
 import { CORE_SONG_LACKS } from '../../core/coreSongNotes';
@@ -265,12 +266,14 @@ export async function waitUntil(at: string, most: number): Promise<Found> {
     const place = placeOf(arrangement, /^[1-9]\d*(\.1)?$/.test(at) ? parseInt(at, 10) : at);
     if (typeof place === 'string') return { ok: false, summary: place };
     const until = performance.now() + most;
-    let [before, there] = [song().currentTick(), false];
+    let [before, looked, there] = [song().currentTick(), performance.now(), false];
     while (!there && song().isPlaying && performance.now() < until) {
         await new Promise((later) => setTimeout(later, 50));
-        const now = song().currentTick();
-        there = before < place && place <= now;
-        before = now;
+        const [now, at] = [song().currentTick(), performance.now()];
+        // Gone back since the last look, as a loop does: it played on to where it turned, and from where it began again.
+        const most = 2 * (at - looked) * ticksPerMsAt(arrangement, now);
+        there = before <= now ? before < place && place <= now : (before < place && place - before <= most) || (place <= now && now - place <= most);
+        [before, looked] = [now, at];
     }
     const { arrangement: here, isPlaying: goesOn } = song();
     const tb = timebase(here ?? arrangement);

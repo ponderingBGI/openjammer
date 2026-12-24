@@ -45,6 +45,26 @@ words.
 Music is in the same lines (`music.ts`), in bars and beats, and an agent reads
 the timeline in the lines that write it:
 
+**An agent can play a set** from in here, with nothing that counts the time outside:
+
+```
+at next
+clear lead 1 4
+notes lead 1 x2 G4 A4 B4 D5
+set lead.gain -3
+at Chorus
+bring drums choir
+```
+
+All the music below an `at` waits for that bar, that section or the next bar line, and comes there as one.
+Several can wait, each for a place of its own; writing for one again takes the place of what waited there,
+and `at off` calls all of it off. `look patch` says what waits (`# at bar 17: drums comes in`). To write the next
+part when it is time, an agent asks `transport` to `wait` for a bar, for a section or for `next`: it is answered
+when the song is there, or after 45 seconds with where the song is, for a call that lasts longer is given up on
+the way. Each player of an orchestra is a track of its own, which plays its instrument by itself: no
+input for notes on the canvas and no mixers are needed. What is about the whole song (tempo, meter, loop) and
+the patch cannot wait and is said above the first `at`. While the song stands, all of it is so at once.
+
 What a person has chosen on the timeline comes with the ask, in words, and one
 line works on it: `chosen +12`, `chosen copy 9`, `chosen move 5 !-20`,
 `chosen snap 1/4`, `chosen del` (`src/ai/ask/chosen.ts`). It means what was

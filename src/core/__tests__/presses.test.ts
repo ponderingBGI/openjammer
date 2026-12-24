@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import type { Arrangement } from '../../song/types';
-import { useArrangementStore } from '../../store/arrangementStore';
+import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import { boundTo, readDoes, writeDoes } from '../../midi/does';
 import { arrangementId, setSongNames, songId } from '../coreSongNotes';
 import { press, pressName } from '../presses';
@@ -20,6 +20,25 @@ it('mutes and solos a track by its id, and leaves the others', () => {
     // One that is gone presses nothing.
     expect(hit('mute.piano')).toEqual(['', 's']);
     expect(['mute.drums', 'solo.bass'].map(pressName)).toEqual(['Mute Drums', 'Solo Bass']);
+});
+
+it('has a track come in on the next bar line, or at once while the song stands', () => {
+    const song = () => useArrangementStore.getState();
+    const asked: number[] = [];
+    setSongTransportDriver({ play() {}, pause() {}, seek() {}, loop() {}, lacks: () => '', later: async (_, atTick) => { asked.push(atTick); return []; } });
+    song().setArrangement({
+        title: 'Live', tempoBpm: 120, timeSignature: [4, 4], ppq: 960, graph: { nodes: [], edges: [] },
+        tracks: [{ id: 'drums', ref: 'drums', name: 'Drums', kind: 'midi', clips: [], mute: true }],
+    } as unknown as Arrangement);
+    expect(pressName('bring.drums')).toBe('Bring in Drums');
+    press('bring.drums', new Map());
+    expect([song().arrangement!.tracks[0]!.mute ?? false, asked]).toEqual([false, []]);
+    useArrangementStore.setState({ isPlaying: true, playheadTick: 100, transportFrameAtMs: null });
+    press('bring.drums', new Map());
+    expect([song().arrangement!.tracks[0]!.mute ?? false, asked]).toEqual([false, [3840]]);
+    expect(song().comesIn).toEqual([{ atTick: 3840, tracks: { drums: false } }]);
+    useArrangementStore.setState({ isPlaying: false });
+    setSongTransportDriver(null);
 });
 
 it('finds a track by the name of its node, whatever that holds, once it was kept in a device', () => {
