@@ -2,7 +2,7 @@ import { generatorOf, JOB_OUTPUTS } from '../corePictures';
 import { describe, expect, it } from 'vitest';
 import { OLD_NODE_TYPES, type OldNodeType } from '../../engine/oldNodeTypes';
 import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND, faceForKind, facesForType } from '../faces';
-import { hiddenOutputCount, outputShownAtRest } from '../shownOutputs';
+import { hiddenOutputCount, isAsideOutput, outputShownAtRest } from '../shownOutputs';
 import { LIVE_FACES } from '../liveFaces';
 import { lastPerInput } from '../coreGraph';
 import {
@@ -98,6 +98,18 @@ describe('the face table', () => {
         expect(facesForType('width')[0]).toMatchObject({ kind: 'audio.width' });
         expect(facesForType('subtract')[0]).toMatchObject({ kind: 'audio.subtract' });
         expect(facesForType('pan')[0]).toMatchObject({ kind: 'audio.pan' });
+    });
+
+    it('the notes of a plugin that is an instrument wait on its open card, those of any other are what it is for', () => {
+        const gives = (instrument: boolean) => ({ id: 'clap.zed', out: [{ name: 'audio' }, { name: 'notes' }], plugin: { format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument, installed: true } });
+        expect([true, false].map((is) => ['audio', 'notes'].map((name) => isAsideOutput(gives(is), name)))).toEqual([[false, true], [false, false]]);
+        expect([true, false].map((is) => hiddenOutputCount(gives(is)))).toEqual([1, 0]);
+    });
+
+    it('a plugin\'s dial has the plugin\'s name for it with spaces, and none of our own words', () => {
+        const dials = (plugin?: Kind['plugin']) => kindParams({ id: 'x.y', dir: null, in: ['step_length', 'w'].map((name) => ({ name, flow: 'value', type: 'number', min: 0, max: 1 })), out: [], plugin } as unknown as Kind).map((dial) => dial.shownAs);
+        expect(dials({ format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument: false, installed: true })).toEqual(['Step length', 'W']);
+        expect(dials()).toEqual(['Step length', 'Width']);
     });
 
     it('a keys.in\'s rows are on its card as sockets, Row 1 to Row 3, and its card is sized without them', () => {

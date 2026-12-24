@@ -802,18 +802,21 @@ void ojhost_queue_midi (OjPlugin* plugin, int32_t frame, uint8_t status, uint8_t
     plugin->midi.addEvent (bytes, size, jlimit (0, jmax (0, plugin->maxBlock - 1), (int) frame));
 }
 
-void ojhost_song (OjPlugin* plugin, int32_t known, int32_t playing, double bpm, double beats, int64_t frame) {
+void ojhost_song (OjPlugin* plugin, const OjSong* song) {
     if (plugin == nullptr) return;
-    if (known == 0) {
+    if (song == nullptr) {
         plugin->song.at = nullopt;
         return;
     }
     AudioPlayHead::PositionInfo at;
-    at.setIsPlaying (playing != 0);
-    at.setBpm (bpm);
-    at.setPpqPosition (beats);
-    at.setTimeInSamples (frame);
-    at.setTimeInSeconds ((double) frame / plugin->rate);
+    at.setIsPlaying (song->playing != 0);
+    at.setBpm (song->bpm);
+    at.setPpqPosition (song->beats);
+    at.setTimeInSamples (song->frame);
+    at.setTimeInSeconds ((double) song->frame / plugin->rate);
+    at.setBarCount (song->bar);
+    at.setPpqPositionOfLastBarStart (song->bar_start);
+    at.setTimeSignature (AudioPlayHead::TimeSignature { song->per_bar, song->unit });
     plugin->song.at = at;
 }
 
