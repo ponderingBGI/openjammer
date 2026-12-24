@@ -17,7 +17,7 @@ import { namedKept } from './coreLibrary';
 import { playsByItself } from './coreTransport';
 import { tempoOfBars } from './keptName';
 import { choose, freeNear, placeNodes } from './placeNodes';
-import { addNodeLines, connectLines, nodeSize } from './projection';
+import { addNodeLines, connectLines, restingSize } from './projection';
 import { PLAYER } from './playsAtOnce';
 import { formatNumber, splitRef, type CoreDoc } from './protocol';
 
@@ -68,7 +68,7 @@ async function placeLoop(binding: CoreGraphBinding, speaker: string, kept: KeptP
     let id = '';
     const result = await binding.applyEdit((model, claimed) => {
         const reserved = new Set(claimed);
-        const size = nodeSize(model, card.kind);
+        const size = restingSize(model, card.kind);
         // Before the speaker and under what else goes into it.
         const at = freeNear({ x: from.x - size.width - 40, y: from.y + SPEAKER_TALL + 40 }, size, null);
         const made = addNodeLines(model, card.kind, at, new Map(), reserved);

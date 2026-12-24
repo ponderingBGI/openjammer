@@ -17,7 +17,7 @@ import { wordsFor } from './dropPlugin';
 import { patchAfter } from './joins';
 import { goesOnAWire } from './kindActions';
 import { joinLines } from './playsAtOnce';
-import { addNodeLines, nodeSize } from './projection';
+import { addNodeLines, restingSize } from './projection';
 import type { CoreDoc, Kind } from './protocol';
 
 /** How far apart nodes made by one drop stand, top to top. */
@@ -55,7 +55,7 @@ export async function placeNodes(binding: CoreGraphBinding, making: Making, labe
         const { wanted, set: there } = making(model.patch);
         ids = there ? [holder ? `${holder}/${there.id}` : there.id] : [];
         let patch = model.patch;
-        const sizes = wanted.map(({ kind }) => nodeSize(model, kind));
+        const sizes = wanted.map(({ kind }) => restingSize(model, kind));
         const from = sizes.length ? freeNear(at, { width: Math.max(...sizes.map(({ width }) => width)), height: (sizes.length - 1) * STEP + sizes.at(-1)!.height }, holder) : at;
         return [...there?.lines ?? [], ...wanted.flatMap(({ kind, set, byHand }, n) => {
             const { id, lines } = addNodeLines({ ...model, patch }, kind, { x: from.x, y: from.y + n * STEP }, new Map(), reserved);
