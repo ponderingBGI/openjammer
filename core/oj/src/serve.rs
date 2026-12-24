@@ -629,6 +629,8 @@ enum Said {
     /// A scan for plugins that a client asked for is done: what it found, and
     /// the kinds as read after it, from when on.
     Scanned(Result<(crate::plugins::Scanned, Box<Library>, Instant), String>),
+    /// The sounds of the plugins a scan found are read.
+    Sounds,
     /// The files a scan was to read first are read, and the scan goes on: the
     /// kinds of each, and all kinds as read then, from when on.
     Found(Vec<(PathBuf, Vec<String>)>, Box<Library>, Instant),
@@ -2800,7 +2802,10 @@ impl Service {
         let now = Instant::now();
         for edit in self.stage.player.sandbox.plugins.take_edits() {
             let (param, value, held) = match edit.what {
-                Edited::Owed => {
+                Edited::Owed | Edited::Sound(Ok(())) => {
+                    if edit.what != Edited::Owed {
+                        self.tell_all(&format!("sounded {}", edit.node));
+                    }
                     if let Some(instance) = self.stage.player.sandbox.plugins.instance(&edit.node) {
                         self.unkept.owed(&edit.node, instance, now);
                     }
@@ -2812,6 +2817,10 @@ impl Service {
                 }
                 Edited::Perhaps => {
                     self.unkept.perhaps(&edit.node, now);
+                    continue;
+                }
+                Edited::Sound(Err(why)) => {
+                    self.tell_all(&format!("problem node '{}': {why}", edit.node));
                     continue;
                 }
                 Edited::Opened => {
@@ -3046,6 +3055,19 @@ impl Service {
             };
             self.tell_all(&format!("edited {node} {undo}"));
         }
+    }
+
+    /// Ask a node's plugin to load one of its sounds. What it held before is
+    /// named first when the patch names nothing, so that it can come back.
+    fn load_sound(&mut self, node: &str, file: &str, key: &str) -> Result<(), String> {
+        let given = self.given(node);
+        let plugins = &mut self.stage.player.sandbox.plugins;
+        if given.named.is_none() && plugins.settled(node, None) {
+            let instance = plugins.ask_state(node)?;
+            self.unkept.owed(node, instance, Instant::now());
+            self.unkept.asked(node, instance, given);
+        }
+        plugins.ask_sound(node, file, key)
     }
 
     /// Ask for a plugin's editor to open or close: `client` is answered by
@@ -3654,10 +3676,15 @@ impl Service {
                 crate::plugins::scan_retrying(&dirs, &index, &host, &formats, &retry, Some(first));
             // The kinds are read here too: with hundreds of plugins that takes
             // longer than the engine is ahead, and the sound would stop.
+            let kinds = scanned.as_ref().ok().map(|s| s.kinds.clone());
             let _ = said.send(Said::Scanned(scanned.map(|scanned| {
                 let began = Instant::now();
                 (scanned, Box::new(Library::discover(&roots)), began)
             })));
+            // Nobody waits for these: a plugin with thousands takes seconds.
+            if kinds.is_some_and(|k| crate::plugins::read_sounds(&index, &host, &k).is_ok()) {
+                let _ = said.send(Said::Sounds);
+            }
         });
         Ok(vec!["scanning".to_string()])
     }
@@ -5544,6 +5571,7 @@ impl Service {
                 }
             }
             Said::Scanned(scanned) => self.scanned(scanned),
+            Said::Sounds => self.tell_all("sounds changed"),
             Said::Found(read, library, began) => {
                 self.take_found_kinds(*library, began);
                 for (file, kinds) in read {
@@ -7298,6 +7326,25 @@ impl Service {
                     .map_err(|e| vec![e])
             }
             ["save", node] => self.save_plugin(node),
+            ["sounds"] => Ok(crate::plugins::index_dir()
+                .map(|index| crate::plugins::sounds(&index))
+                .unwrap_or_default()
+                .iter()
+                .map(|s| {
+                    let said = [&s.name, &s.words, &s.file, &s.key].map(|t| Const::Text(t.clone()));
+                    let [name, words, file, key] = said.map(|t| t.to_string());
+                    format!("sound {} {name} {words} {file} {key}", s.kind)
+                })
+                .collect()),
+            ["sound", node, ..] => match texts(rest_of(line, 2)).as_deref() {
+                Some([file, key]) => self
+                    .load_sound(node, file, key)
+                    .map(|()| Vec::new())
+                    .map_err(|e| vec![e]),
+                _ => Err(vec![
+                    "expected: sound <node> \"<file>\" \"<key>\", as `sounds` says them".to_string(),
+                ]),
+            },
             [ask @ ("editor-open" | "editor-close"), node] => {
                 match self.ask_editor(client, node, *ask == "editor-open") {
                     // Answered once the plugin has done it.
@@ -7461,7 +7508,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, link, clock, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
+                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, link, clock, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, sounds, sound, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {
@@ -9262,9 +9309,14 @@ fn rest_of(line: &str, words: usize) -> &str {
 
 /// The paths a request ends with, each a text in quotes.
 fn paths(line: &str) -> Option<Vec<PathBuf>> {
+    Some(texts(line)?.into_iter().map(PathBuf::from).collect())
+}
+
+/// The quoted texts of a line, when it is nothing else.
+fn texts(line: &str) -> Option<Vec<String>> {
     let words = oj_core::words(line).into_iter();
     let read = |word| match Const::parse(word) {
-        Ok(Const::Text(path)) => Some(PathBuf::from(path)),
+        Ok(Const::Text(text)) => Some(text),
         _ => None,
     };
     words.map(read).collect()
