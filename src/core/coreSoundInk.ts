@@ -18,9 +18,12 @@ import { useCoreLive } from './coreLiveStore';
 import type { CoreSession } from './CoreSession';
 import { heardOf } from './coreSong';
 import { goesIntoLoop } from './looperTakes';
+import { splitRef, type CoreDoc } from './protocol';
 import { firstTransport, parseTransportLine, type CoreTransportState } from './coreTransport';
 
 const INPUT_KIND = 'audio.in';
+/** What only measures a sound: nobody sings to these. */
+const MEASURES = new Set(['audio.tuner', 'audio.level', 'audio.envelope']);
 /** How often it listens, and how often it asks how far the engine is ahead of the ear, in ms. */
 const LISTENS = 50;
 const ASKS = 1000;
@@ -83,6 +86,12 @@ interface Hearing {
     /** Until where the place in the song was looked at. */
     seen: number;
     busy: boolean;
+}
+
+/** Whether the microphone `input` is there to be measured only: a guitar being tuned is no take. */
+function onlyMeasured(patch: CoreDoc, input: string): boolean {
+    const into = [...patch.wires].filter(([, from]) => splitRef(from)[0] === input).map(([to]) => String(patch.nodes.get(splitRef(to)[0])?.kind));
+    return into.length > 0 && into.every((kind) => MEASURES.has(kind));
 }
 
 /** Listens `every` so many ms. */
@@ -174,7 +183,7 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
 
     const tick = async () => {
         const open = session.status === 'live' && useCoreLive.getState().input !== null;
-        const mics = open ? [...session.patch.nodes].filter(([, node]) => node.kind === INPUT_KIND).map(([id]) => id) : [];
+        const mics = open ? [...session.patch.nodes].filter(([id, node]) => node.kind === INPUT_KIND && !onlyMeasured(session.patch, id)).map(([id]) => id) : [];
         for (const node of [...hearings.keys()]) if (!mics.includes(node) || hearings.get(node)!.ref !== heardOf(session.patch, node)) quit(node);
         if (!mics.length) return;
         for (const node of mics) if (!hearings.has(node)) hearings.set(node, { ref: heardOf(session.patch, node), ear: null, seen: 0, busy: false });

@@ -71,13 +71,21 @@ export interface WebKind {
     manifest: string;
     inside?: string;
     module?: ArrayBuffer;
+    /** Said by the index, so that no instance is made to ask it (`webAssets.ts`). */
+    size?: ModuleSize;
 }
 
-/** Make an instance with no imports, or say why not. */
-function instantiate(bytes: ArrayBuffer): WebAssembly.Instance {
+/** What an instance of a module begins with: the bytes of its memory, and of one node's state. */
+export interface ModuleSize {
+    memory: number;
+    state: number;
+}
+
+/** Compile a module that imports nothing, or say why not. */
+function compile(bytes: ArrayBuffer): WebAssembly.Module {
     const module = new WebAssembly.Module(bytes);
     if (WebAssembly.Module.imports(module).length) throw new Error('it imports something, and a kind may import nothing');
-    return new WebAssembly.Instance(module, {});
+    return module;
 }
 
 export class WebEngine {
@@ -94,7 +102,7 @@ export class WebEngine {
         this.copier = copier;
         // Told apart by what they are, not their class: bytes may come from another realm (a worklet, a test).
         const exports = engine as Partial<OjWebExports>;
-        this.wasm = typeof exports.oj_say === 'function' ? (engine as OjWebExports) : (instantiate(engine as ArrayBuffer).exports as unknown as OjWebExports);
+        this.wasm = typeof exports.oj_say === 'function' ? (engine as OjWebExports) : (new WebAssembly.Instance(compile(engine as ArrayBuffer)).exports as unknown as OjWebExports);
         this.mine = viewsOf(this.wasm.memory.buffer);
         this.heard = { samples: new Float32Array(this.wasm.memory.buffer, 0, 0), channels: 0 };
     }
@@ -200,7 +208,7 @@ export class WebEngine {
         for (const kind of kinds) {
             if (!kind.module) continue;
             try {
-                this.loadModule(kind.id, kind.module);
+                this.loadModule(kind.id, kind.module, kind.size);
             } catch (error) {
                 problems.push(`${kind.id}: ${error instanceof Error ? error.message : String(error)}`);
             }
@@ -209,15 +217,13 @@ export class WebEngine {
     }
 
     /** Load one kind's module. Throws with why it did not go. */
-    loadModule(id: string, bytes: ArrayBuffer): void {
-        const exports = instantiate(bytes).exports as unknown as KindExports;
-        if (!(exports.memory instanceof WebAssembly.Memory) || typeof exports.oj_process !== 'function' || typeof exports.oj_state_bytes !== 'function') {
-            throw new Error('it is not a kind: it lacks memory, oj_process or oj_state_bytes');
-        }
-        const answer = this.say(`module ${id} ${exports.memory.buffer.byteLength} ${exports.oj_state_bytes()}`);
+    loadModule(id: string, bytes: ArrayBuffer, size?: ModuleSize): void {
+        const kind = new LoadedKind(compile(bytes), this.copier, this.wasm.memory, size);
+        const { memory, state } = kind.size;
+        const answer = this.say(`module ${id} ${memory} ${state}`);
         const number = /^module (\d+)$/m.exec(answer);
         if (!answer.endsWith('ok') || !number) throw new Error(reasons(answer).join('; ') || answer);
-        this.kinds[Number(number[1])] = new LoadedKind(exports, this.copier, this.wasm.memory);
+        this.kinds[Number(number[1])] = kind;
     }
 
     /**
@@ -408,13 +414,17 @@ interface Copier {
 /** The copier's module, or null in a browser whose modules hold one memory only (Safari, as of version 27): there {@link copy} does it. */
 const copierModule = WebAssembly.validate(COPIER) ? new WebAssembly.Module(COPIER) : null;
 
-/** A kind's exports, the copier to and from the engine's memory, and the views into its own, made again once it grew. */
-class LoadedKind {
+/** An instance of a kind's module: its exports, the copier to and from the engine's memory, and the views into its own, made again once it grew. */
+class RunningKind {
     readonly exports: KindExports;
     readonly copier: Copier | null;
     private seen: Views;
 
-    constructor(exports: KindExports, copier: WebAssembly.Module | null, engine: WebAssembly.Memory) {
+    constructor(module: WebAssembly.Module, copier: WebAssembly.Module | null, engine: WebAssembly.Memory) {
+        const exports = new WebAssembly.Instance(module).exports as unknown as KindExports;
+        if (!(exports.memory instanceof WebAssembly.Memory) || typeof exports.oj_process !== 'function' || typeof exports.oj_state_bytes !== 'function') {
+            throw new Error('it is not a kind: it lacks memory, oj_process or oj_state_bytes');
+        }
         this.exports = exports;
         this.copier = copier && (new WebAssembly.Instance(copier, { m: { a: engine, b: exports.memory } }).exports as unknown as Copier);
         this.seen = viewsOf(exports.memory.buffer);
@@ -424,6 +434,40 @@ class LoadedKind {
         const buffer = this.exports.memory.buffer;
         if (this.seen.bytes.buffer !== buffer) this.seen = viewsOf(buffer);
         return this.seen;
+    }
+}
+
+/**
+ * A kind's module, compiled, with an instance once a node of it runs. Each
+ * instance has a memory, and Chromium has room for about 125 in a page: one
+ * for every kind that ships would leave too few for the pictures and for an
+ * export. An instance is made in a small part of the time a block has.
+ */
+class LoadedKind {
+    readonly size: ModuleSize;
+    private instance: RunningKind | null = null;
+    private readonly make: () => RunningKind;
+
+    /** Without `size` an instance is made now, to ask it. */
+    constructor(module: WebAssembly.Module, copier: WebAssembly.Module | null, engine: WebAssembly.Memory, size?: ModuleSize) {
+        this.make = () => new RunningKind(module, copier, engine);
+        this.size = size ?? { memory: this.exports.memory.buffer.byteLength, state: this.exports.oj_state_bytes() };
+    }
+
+    private get running(): RunningKind {
+        return (this.instance ??= this.make());
+    }
+
+    get exports(): KindExports {
+        return this.running.exports;
+    }
+
+    get copier(): Copier | null {
+        return this.running.copier;
+    }
+
+    views(): Views {
+        return this.running.views();
     }
 }
 
