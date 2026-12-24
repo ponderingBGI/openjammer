@@ -6,6 +6,9 @@
 
 import { applyTheme, getThemeById, saveThemeId } from '@openjammer/oj-tokens';
 
+/** The page takes no press while the light spreads: it is over before a hand has come from the switch to the canvas. */
+const SPREADS_MS = 380;
+
 /** Put a theme on and keep it. False when there is none of that name. */
 export function changeTheme(id: string, from?: Element | null): boolean {
     const theme = getThemeById(id);
@@ -26,7 +29,7 @@ export function changeTheme(id: string, from?: Element | null): boolean {
     document.startViewTransition(put).ready.then(
         () => document.documentElement.animate(
             { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${reach}px at ${x}px ${y}px)`] },
-            { duration: 560, easing: 'cubic-bezier(0.3, 0, 0.2, 1)', pseudoElement: '::view-transition-new(root)' },
+            { duration: SPREADS_MS, easing: 'cubic-bezier(0.3, 0, 0.2, 1)', pseudoElement: '::view-transition-new(root)' },
         ),
         // Left out, as in a tab that is not seen: the theme is on all the same.
         () => {},

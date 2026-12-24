@@ -33,6 +33,8 @@ test('the settings stand beside the canvas, which stays live, and make room for 
     const light = await ground();
     await settings.getByRole('radio', { name: 'Dark' }).click();
     await expect.poll(ground).not.toBe(light);
+    // The browser takes no press while the light spreads.
+    await page.evaluate(() => Promise.all(document.getAnimations().map((one) => one.finished)));
     const card = cards(page).first().locator('.oj-node__header');
     const before = (await card.boundingBox())!;
     await page.mouse.move(before.x + 60, before.y + 12);
