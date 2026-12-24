@@ -222,6 +222,11 @@ impl HostedPlugin {
         self.backend.drain_param_gestures(into);
     }
 
+    /// See [`HostedBackend::drain_output_events`].
+    pub fn drain_output_events(&mut self, into: &mut Vec<HostedEvent>) {
+        self.backend.drain_output_events(into);
+    }
+
     /// See [`HostedBackend::main_side`]. `[main-thread]`.
     pub fn main_side(&self) -> Box<dyn MainSide> {
         self.backend.main_side()

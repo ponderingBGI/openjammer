@@ -25,7 +25,7 @@ function engine(level: readonly string[] = ['wire m.k1 -> synth.level']) {
     };
     const model = () => ({ patch: session.patch, kinds: new Map() });
     const listening = new Map<string, (value: string) => void>();
-    const hub = { subscribe: (ref: string, listener: (value: string) => void) => (listening.set(ref, listener), () => listening.delete(ref)) };
+    const hub = { subscribe: (ref: string, listener: (value: string) => void) => (listening.set(ref, listener), () => listening.delete(ref)), turned: (ref: string, value: number) => listening.get(ref)?.(String(value)) };
     const written: string[] = [];
     const applyEdit = (lines: (model: unknown) => string[] | null) => (written.push(...lines(model()) ?? []), Promise.resolve({ ok: true }));
     const binding = { session, model, hub, applyEdit } as unknown as CoreGraphBinding;
@@ -98,7 +98,7 @@ describe('a device the engine hears', () => {
         detach = made.detach;
         turnedBy(made.binding, 'synth', 'm.k1')!.turn(1.7);
         expect(made.note.mock.calls).toEqual([['note m put k1 1']]);
-        made.listening.get('m.k1')!('1');
+        // Told at once, without waiting for the engine's word.
         expect(turned.mock.calls).toEqual([['m.k1', ['synth.level'], 1, 0.5]]);
         made.say('heard', PORT, [0xb0, 74, 100]);
         made.listening.get('m.k1')!('0.8');
