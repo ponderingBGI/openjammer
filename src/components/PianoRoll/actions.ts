@@ -6,9 +6,10 @@ import { emptySong } from '../../song/emptySong';
 import { shownNotes } from '../../song/playInk';
 import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, loosenNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes, withRoom } from '../../song/ops';
 import { SHUFFLE, swingIn } from '../../song/feel';
-import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
+import { heardOf, lengthOfRound, roundsOf, tickInSource } from '../../song/rounds';
 import { ticksPerMsAt } from '../../song/tempoMap';
 import { barStart, meterAt, timebase } from '../../song/time';
+import { loopTurnedRound, notesTurnedRound } from '../../song/turnedRound';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import type { OpResult } from '../../song/ops';
 import type { Verb } from '../../song/verbs';
@@ -258,6 +259,30 @@ export function swingTunes(): void {
         const { shift, bar } = gridOf(song, clip);
         return swingNotes(song, chosen ? [...chosen] : noteIds, { step, share: SHUFFLE, position: shift - bar });
     });
+}
+
+/** The chosen notes from the last to the first, in the time they take; else all that the chosen clips play. */
+export function reverseTunes(): void {
+    const hand = notesInHand();
+    if (hand && hand.noteIds.length > 0) {
+        const { verbs } = notesTurnedRound(hand.arrangement, new Set(hand.noteIds));
+        if (verbs.length) useArrangementStore.getState().apply(verbs);
+        return;
+    }
+    const { arrangement, apply } = useArrangementStore.getState();
+    const clips = notesToQuantize();
+    // Clips that play the same bars have them turned round once, and each loop then begins where it ended.
+    const parts = new Map(clips.map((clip) => {
+        const from = clip.sourceStart ?? 0;
+        const to = from + lengthOfRound(clip);
+        return [`${clip.sourceId} ${from} ${to}`, { sourceId: clip.sourceId, from, to }] as const;
+    }));
+    const verbs = [...parts.values()].flatMap(({ sourceId, from, to }) => {
+        const source = arrangement!.sources?.[sourceId];
+        const ids = source?.kind === 'midi' ? source.notes.flatMap(({ id }) => id ?? []) : [];
+        return notesTurnedRound(arrangement!, new Set(ids), [from, to]).verbs;
+    });
+    if (verbs.length) apply([...verbs, ...clips.flatMap(loopTurnedRound)]);
 }
 
 /** How far beside the beat a hand is, in milliseconds, and how much softer or harder. */
