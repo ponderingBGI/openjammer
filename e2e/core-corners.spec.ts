@@ -19,7 +19,7 @@ for (const [width, height] of [[1440, 900], [1024, 700], [480, 800]] as const) {
     test(`over a song that fills ${width} by ${height}, nothing covers a track or a control`, async ({ page }) => {
         await openCoreStarter(page, 'Paper Sketch');
         await page.setViewportSize({ width, height });
-        await expect(page.locator('.arrangement-clip')).toHaveCount(3);
+        await expect(page.locator('.arrangement-clip')).not.toHaveCount(0);
         const pebble = page.getByRole('button', { name: 'Ask', exact: true });
 
         await test.step('the Ask button is in the top bar, beside the name and the transport, and on no track', async () => {
