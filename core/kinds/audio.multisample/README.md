@@ -4,7 +4,7 @@ Plays a recorded instrument: a piano with every third key recorded at six streng
 
 ```
 node keys   keys.in
-node piano  audio.multisample sound=blob:<hash>:piano
+node piano  audio.multisample sound=blob:3f9e463713fdf02bd271dbab85fd21e50cec915df2f105d5a2b5149e8c314c92:piano
 node out    audio.out
 
 wire keys.notes  -> piano.notes
