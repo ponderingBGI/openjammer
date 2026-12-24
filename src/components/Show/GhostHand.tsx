@@ -36,8 +36,8 @@ function Twin({ of, className, style }: { of: HTMLElement; className: string; st
         const drawn = of.querySelectorAll('canvas');
         twin.querySelectorAll('canvas').forEach((canvas, i) => { if (canvas.width && canvas.height) canvas.getContext('2d')?.drawImage(drawn[i]!, 0, 0); });
         const box = of.getBoundingClientRect();
-        Object.assign(twin.style, { position: 'relative', left: 0, top: 0, margin: 0, width: `${of.offsetWidth}px`, transformOrigin: '0 0', transform: `scale(${box.width / (of.offsetWidth || 1)})` });
         const looks = getComputedStyle(of);
+        Object.assign(twin.style, { display: looks.display, position: 'relative', left: 0, top: 0, margin: 0, width: `${of.offsetWidth}px`, transformOrigin: '0 0', transform: `scale(${box.width / (of.offsetWidth || 1)})` });
         for (const name of GIVEN) twin.style.setProperty(name, looks.getPropertyValue(name));
         Object.assign(ref.current!.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
         ref.current!.replaceChildren(twin);
