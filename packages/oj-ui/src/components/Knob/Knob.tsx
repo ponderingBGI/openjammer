@@ -231,9 +231,11 @@ export function Knob({
     }, [held, emit, scheduleQuietCommit, step]);
 
     /* Keep the gesture's idea of the value in step with the controlled prop —
-       the wheel handler reads it. Never touched during render. */
+       the wheel and the keys go on from it. Never touched during render. While
+       notches or presses are still coming in the prop may lag behind them, and
+       going back to it would lose some. */
     useEffect(() => {
-        if (!gesture.current.open) gesture.current.value = value;
+        if (!gesture.current.open && quietCommitValue.current === null) gesture.current.value = value;
     });
 
     const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
