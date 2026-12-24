@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
@@ -180,6 +180,59 @@ test('words', async ({ page }, testInfo) => {
     await expect(name(page)).toHaveText('Dawn', { timeout: 20_000 });
     await expect(page.locator('[data-canvas-node-root="words"]')).toBeVisible();
     await expect(page.locator('.words')).toHaveCount(0);
+});
+
+// The camera's way to a song is the engine's: it goes there as the song comes, and back when it does not.
+test('a table', async ({ page }, testInfo) => {
+    const patches = await open(page, testInfo.outputPath('t'));
+    const sheet = (song: string) => page.locator('.songs__all .song-sheet').and(page.getByRole('button', { name: song, exact: true }));
+    const lie = () => page.locator('.songs__all .song-sheet').evaluateAll((sheets) => sheets.map((one) => one.getAttribute('aria-label')).join(' '));
+    /** How near the camera is: 1 before the table, much more inside a sheet. */
+    const near = () => page.locator('.songs__world').evaluate((world) => new DOMMatrix(getComputedStyle(world).transform).a);
+    await name(page).click();
+    await page.getByTestId('set-add').filter({ hasText: 'Noon' }).click();
+    await page.keyboard.press('Escape');
+    await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
+    await page.keyboard.press('q');
+    await expect(sheet('Dusk')).toBeVisible();
+    await expect.poll(near).toBe(1);
+
+    // Its folder is gone: that is said, and the table is there again.
+    unlinkSync(patches[2]!);
+    await sheet('Dusk').click();
+    await expect(page.getByText('The project could not be opened')).toBeVisible({ timeout: 10_000 });
+    await expect.poll(near).toBe(1);
+    await expect(page.locator('.song-sheet.is-held')).toHaveCount(0);
+
+    // While the song plays the one of the set waits for its line, before the table; a second press calls it off.
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(300);
+    await sheet('Noon').click();
+    await expect(sheet('Noon')).toHaveClass(/is-held/);
+    await expect.poll(() => page.evaluate(() => document.querySelector('[data-testid="set-next"]')?.className ?? '')).toMatch(/is-waits/);
+    expect(await near()).toBe(1);
+    await page.waitForTimeout(600);
+    await sheet('Noon').click();
+    await expect(page.locator('.song-sheet.is-held')).toHaveCount(0);
+    await page.waitForTimeout(4_500);
+    expect([await near(), await lie()]).toEqual([1, 'Dawn Noon Dusk']);
+
+    // Then it comes: the way into it is one zoom, and the sheets lie still under it.
+    await page.exposeFunction('__saw', (was: { near: number; lie: string }) => { saw.push(was); });
+    const saw: { near: number; lie: string }[] = [];
+    await page.evaluate(() => {
+        const look = () => {
+            const world = document.querySelector('.songs__world');
+            if (world) void (window as unknown as { __saw(was: unknown): Promise<void> }).__saw({ near: new DOMMatrix(getComputedStyle(world).transform).a, lie: [...document.querySelectorAll('.songs__all .song-sheet')].map((one) => one.getAttribute('aria-label')).join(' ') });
+            requestAnimationFrame(look);
+        };
+        look();
+    });
+    await sheet('Noon').click();
+    await expect(name(page)).toHaveText('Noon', { timeout: 15_000 });
+    await expect(page.locator('.songs')).toHaveCount(0);
+    expect(new Set(saw.map((was) => was.lie))).toEqual(new Set(['Dawn Noon Dusk']));
+    expect(Math.max(...saw.map((was) => was.near))).toBeGreaterThan(2);
 });
 
 test('a pad', async ({ page }, testInfo) => {
