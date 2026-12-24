@@ -155,6 +155,7 @@ export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: Reado
     let n = 0;
     let song = useArrangementStore.getState().arrangement ?? EMPTY_SONG;
     for (const { when, ops: some } of byWhen(ops)) {
+        if (when === 'off' && some.length) return 'nothing can be written right below `at off`, which calls off all that waits: write it above, or below another `at`';
         const plan = planMusic(song, some, playersOf(after, kinds, chosen), (prefix) => `${prefix}-planned-${++n}`, when !== null);
         if ('refused' in plan) return plan.refused;
         song = plan.after;
@@ -215,6 +216,9 @@ function whyNoLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, node: strin
 /** Change the song by the lines of `music.ts`, each part of them at once or once the song gets to its place. Done when the engine has it all. */
 export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string, chosen?: ChosenInSong): Promise<Found & { tracks?: ReadonlyMap<string, string> }> {
     const groups = byWhen(ops);
+    const { patch, kinds } = binding.model();
+    const why = groups.length > 1 && whyNoMusic(ops, patch, kinds, chosen);
+    if (why) return { ok: false, summary: why };
     // While the song stands there is nothing to wait for.
     if (groups.length > 1 && !useArrangementStore.getState().isPlaying) {
         const written = await writeNow(binding, groups.flatMap(({ ops: some }) => some), label, chosen);
@@ -224,14 +228,13 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
     let written = first.length || !later.length ? await writeNow(binding, first, label, chosen) : { ok: true, summary: '' } as Found & { tracks?: ReadonlyMap<string, string> };
     for (const { when, ops: some } of later) {
         if (!written.ok) break;
-        const next = when === 'off' ? await callOff(some) : await writeAt(binding, when!, some, label, chosen);
+        const next = when === 'off' ? await callOff() : await writeAt(binding, when!, some, label, chosen);
         written = { ok: next.ok, summary: [written.summary, next.summary].filter(Boolean).join(' '), tracks: new Map([...(written.tracks ?? []), ...(next.tracks ?? [])]) };
     }
     return written;
 }
 
-async function callOff(ops: readonly MusicOp[]): Promise<Found & { tracks?: ReadonlyMap<string, string> }> {
-    if (ops.length) return { ok: false, summary: 'nothing can be written after `at off`, which calls off all that waits' };
+async function callOff(): Promise<Found & { tracks?: ReadonlyMap<string, string> }> {
     const refused = await useArrangementStore.getState().later(0, null);
     return refused.length ? { ok: false, summary: refused.join('; ') } : { ok: true, summary: 'Nothing waits any more.' };
 }

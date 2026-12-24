@@ -649,8 +649,12 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await until('nothing to wait any more', () => song().comesIn.length === 0);
         await until('the file', () => [...songFile()!.nodes.values()].some((node) => node.kind === 'track' && node.sets.get('mute') === '1'));
 
-        // Called off, it stays as it is.
+        // Called off, it stays as it is. Lines right below that would be lost, so nothing of such an edit is done.
         expect((await edit('at next', 'bring anew-lead')).ok).toBe(true);
+        const refused = await edit('set anew-lead.gain 3', 'at off', 'bring anew-lead');
+        expect(refused).toMatchObject({ ok: false, text: expect.stringContaining('below `at off`') as string });
+        expect((await edit('set anew-lead.gain 3', 'at 900', 'bring nobody')).ok).toBe(false);
+        expect(song().arrangement!.tracks.find((track) => track.id === lead)?.gainDb).toBeCloseTo(-6);
         expect(await edit('at off')).toMatchObject({ ok: true, text: expect.stringContaining('Nothing waits') as string });
         expect((await tool('transport', { do: 'wait', at: 'next' })).text).toContain('It is there: bar');
         expect((await tool('transport', { do: 'wait', at: 'next' })).text).toContain('It is there: bar');
