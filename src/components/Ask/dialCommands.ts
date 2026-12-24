@@ -65,9 +65,10 @@ function handOn(node: GraphNode, port: Dial): { now: number; set: (value: number
     const write = (value: number) => useGraphStore.getState().updateNodeData<NodeData>(node.id, { [port.name]: value });
     if (!from || isMoving(swayOf(data, port.name), from)) return { now: own, set: write };
     const by = binding && turnedBy(binding, node.id, from);
-    const now = Number(binding?.session.values.get(by?.from ?? (binding && heldBy(binding, node.id, from)) ?? '') ?? NaN);
-    if (!Number.isFinite(now)) return undefined;
-    return { now, set: by ? by.turn : write };
+    const given = Number(binding?.session.values.get(by?.from ?? (binding && heldBy(binding, node.id, from)) ?? '') ?? NaN);
+    // A knob of a device that nobody turned yet leaves the dial where it is.
+    const now = Number.isFinite(given) ? given : by ? own : undefined;
+    return now === undefined ? undefined : { now, set: by ? by.turn : write };
 }
 
 /** The card and its dial that `what` means: of the card that is named or chosen, of the one that is called so, or of the only one that has it. */

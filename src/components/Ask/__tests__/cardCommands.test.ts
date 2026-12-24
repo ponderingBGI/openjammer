@@ -135,6 +135,29 @@ describe('a card, by its name', () => {
         }
     });
 
+    it('ends a loop before the take of the whole set', async () => {
+        registerAll(songCommands());
+        const said = new Map([['loop.state', String(LOOPING.firstTake)], ['tape.recording', '1']]);
+        const fire = vi.fn((_ref: string) => Promise.resolve({ ok: true, lines: [], reasons: [] }));
+        const [, tape] = card('tape', 'audio.recorder', 'Recorder');
+        const both = new Map([card('loop', 'audio.looper', 'Looper'), ['tape', { ...tape, ports: [{ id: 'audio', follows: 'out.audio' }] } as unknown as GraphNode]]);
+        useGraphStore.setState({ nodes: both, getNodesAtLevel: () => [...both.values()] });
+        useCoreRuntime.setState({ hub: { get: (ref: string) => said.get(ref) } as never, binding: { session: { patch: { nodes: new Map(), wires: new Map() }, fire, kinds: new Map() }, model: () => undefined } as never });
+        const ended = async () => {
+            fire.mockClear();
+            say('stop recording');
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            return fire.mock.calls.map(([ref]) => ref.split('.')[0]);
+        };
+        try {
+            expect(await ended()).toEqual(['loop']);
+            said.set('loop.state', String(LOOPING.playing));
+            expect(await ended()).toEqual(['tape']);
+        } finally {
+            useCoreRuntime.setState({ hub: null, binding: null });
+        }
+    });
+
     it('records all that is heard, with a recorder that hears the speaker, or with a new one', async () => {
         registerAll(songCommands());
         const said = new Map<string, string>();

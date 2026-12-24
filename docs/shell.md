@@ -287,7 +287,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
   name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).
 - A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". "Record looper",
-  "stop looper", "play looper" and "clear looper" are its own buttons, "stop recording" ends its take too (`src/core/takePress.ts`). Of two
+  "stop looper", "play looper" and "clear looper" are its own buttons, "stop recording" ends its take too (`src/core/takePress.ts`), and the take of the whole set only when nothing else records. Of two
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf with what can play on one, and the track comes with what is taken

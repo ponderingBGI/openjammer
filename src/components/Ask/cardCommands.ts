@@ -138,8 +138,12 @@ export function withTake(run: (session: CoreSession, take: CoreTake, number: num
 
 /** The loopers and recorders in sight that take something in now. */
 export const cardsTaking = (): GraphNode[] => cardsInSight().filter((node) => takesNow(kindOf(node), node.id));
-/** End those takes, each as its own button does. */
-export const endTakes = (): void => cardsTaking().forEach(pressed('Stop'));
+/** End those takes, each as its own button does. The one of the whole set goes on while another ends, a loop or, with `other`, the song's. */
+export function endTakes(other: boolean): void {
+    const [taking, set] = [cardsTaking(), mixRecorder()?.id];
+    const parts = taking.filter(({ id }) => id !== set);
+    (other || parts.length ? parts : taking).forEach(pressed('Stop'));
+}
 
 /** An effect that its own button takes out of the sound, and no cable does. */
 const switchable = (node: GraphNode): boolean => {

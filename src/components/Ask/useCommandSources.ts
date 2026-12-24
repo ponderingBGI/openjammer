@@ -41,7 +41,7 @@ import { useSettingsPanel, type SettingsPart } from "../Settings/settingsOpen";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
 import { useArrangementStore } from "../../store/arrangementStore";
-import { playedOn, useInk } from "../../song/ink";
+import { playedForSong, useInk } from "../../song/ink";
 import { laneCommands, sectionCommands, songCommands, trackCommands } from "./songCommands";
 import { keysCommands } from './keysCommands';
 
@@ -331,7 +331,7 @@ export function useCommandSources(): void {
   useEffect(() => registerAll(projectCommands(others, examples, thrown)), [others, examples, thrown]);
   const tracks = useArrangementStore((state) => state.arrangement?.tracks);
   // By name, so that a note more of the same lane changes nothing here.
-  const played = useInk((state) => playedOn(state).join(" "));
+  const played = useInk((state) => playedForSong(state).join(" "));
   useEffect(() => registerAll([...trackCommands(tracks ?? []), ...(played ? laneCommands() : [])]), [tracks, played]);
   const locations = useArrangementStore((state) => state.arrangement?.locations);
   useEffect(() => registerAll(sectionCommands(locations)), [locations]);
