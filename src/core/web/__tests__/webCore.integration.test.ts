@@ -315,6 +315,20 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(kept.flatMap((k) => k.song ?? []).some((op) => / clip track="bass"/.test(op))).toBe(true);
     });
 
+    it('plays the first note of a large sound, however little of it is there yet', async () => {
+        const bytes = writeWav([new Float32Array(20 * RATE).fill(0.5)], RATE);
+        const hash = await sha256Hex(bytes);
+        const patch = `node keys midi.in\nnode play audio.sampler zone1=blob:${hash}:long.wav\nnode out audio.out\nwire keys.notes -> play.notes\nwire play.audio -> out.audio\n`;
+        const { engine, session } = await start({ patch });
+        for (let b = 0; b < 4; b++) engine.block(BLOCK);
+        expect(engine.give(hash, bytes)).toBe('ok');
+        engine.block(BLOCK);
+        expect((await session.request('note keys on 60 1')).ok).toBe(true);
+        let loudest = 0;
+        for (let b = 0; b < 20; b++) for (const sample of engine.block(BLOCK).samples) loudest = Math.max(loudest, Math.abs(sample));
+        expect(loudest).toBeGreaterThan(0.05);
+    });
+
     it('hands over a layer of a looper as a file, and another engine plays it from that file', async () => {
         const patch = 'node osc audio.saw freq=333\nnode loop audio.looper dry=0 wet=1\nnode out audio.out\nwire osc.audio -> loop.audio\nwire loop.audio -> out.audio\n';
         const { engine, hub, session } = await start({ patch });

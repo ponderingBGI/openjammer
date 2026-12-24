@@ -1117,7 +1117,7 @@ impl Stage {
         let fresh = self.fresh;
         // Where the sound waits, a large blob comes over several runs; a
         // render and the engine of the pictures wait for all of it.
-        let hurry = self.half == Half::Sound && !fresh;
+        let hurry = self.half == Half::Sound && !fresh && abi::can_wait(step, io);
         let module = &mut self.modules[k];
         let table = module.layout.table;
         // Blobs go after the last node state, and stay there while

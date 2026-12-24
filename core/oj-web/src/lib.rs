@@ -47,7 +47,7 @@
 //! | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is the one of that number |
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
 //! | `blob <hash> checked` with the bytes as its body | the same, of bytes the page has checked itself: hashing megabytes takes far longer than a block of sound lasts, so a page does it off its audio thread |
-//! | `blob <hash> <size> <offset>` with some of the bytes as its body | the same a piece at a time, in order from 0: a page that sounds gives one after each block. `missing` names no blob that is on its way |
+//! | `blob <hash> <size> <offset>` with some of the bytes as its body | the same a piece at a time, in order from 0, of bytes the page has checked: a page that sounds gives one after each block. `missing` names no blob that is on its way |
 //! | `holds <node>` | `holds <module> <state> <rate>`: where the state of a node of a module lies, which the page asks the module for sounds of (`oj_sound`) |
 //! | `made <node> <hash>` | the sound the node handed over ([`oj_made`]) is kept under this hash. `told` says `missing take:<hash>` once something reads it from the node, and `blob` gives it |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |

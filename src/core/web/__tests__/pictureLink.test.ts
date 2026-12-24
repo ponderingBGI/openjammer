@@ -18,7 +18,7 @@ function link() {
     return { link: made, asked, told, refuse: (why: string) => (answer = why) };
 }
 
-const PIECE = 65536;
+const PIECE = 524288;
 
 describe('PictureLink.give', () => {
     it('gives a blob at once until the page sounds, and then a piece after each block, one blob after another', () => {
@@ -36,6 +36,27 @@ describe('PictureLink.give', () => {
         to.ran();
         to.ran();
         expect(asked).toEqual([`c ${2 * PIECE} ${PIECE} ${PIECE}`]);
+    });
+
+    it('has given a grand piano of 17 MB after a tenth of a second', () => {
+        const { link: to, asked } = link();
+        to.sounds(true);
+        to.give('piano', new Uint8Array(17_291_504));
+        for (let block = 0; block < (0.1 * 48_000) / 128; block++) to.ran();
+        const [, , at, length] = asked.at(-1)!.split(' ').map(Number);
+        expect(at! + length!).toBe(17_291_504);
+    });
+
+    it('gives the rest at once when a note is played, and before the note', () => {
+        const { link: to, asked } = link();
+        to.sounds(true);
+        to.give('a', new Uint8Array(3 * PIECE));
+        to.say('watch keys.notes');
+        expect(asked.filter((said) => said.startsWith('a '))).toHaveLength(1);
+        to.say('note keys on 60 1');
+        expect(asked.filter((said) => said.startsWith('a '))).toHaveLength(3);
+        to.ran();
+        expect(asked.filter((said) => said.startsWith('a '))).toHaveLength(3);
     });
 
     it('gives the rest at once when the sound stops, and says what was refused', () => {

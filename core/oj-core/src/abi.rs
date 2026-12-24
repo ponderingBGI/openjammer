@@ -551,7 +551,7 @@ impl Held {
 const AT_ONCE: usize = 1 << 20;
 
 /// How much of a larger one is copied in a run that the sound waits for.
-pub const PIECE: usize = 256 << 10;
+pub const PIECE: usize = 512 << 10;
 
 /// Where the input blobs of one run lie, from [`Shelf::place`].
 #[derive(Debug, Clone, Default)]
@@ -575,6 +575,13 @@ impl Placed {
             memory[*at..*at + part.len()].copy_from_slice(&blob[part.clone()]);
         }
     }
+}
+
+/// Whether the node of `step` can wait for a large blob that is new, where the
+/// sound waits: not when a note came for it. That note would start nothing and
+/// be lost, so it gets the whole blob at once.
+pub fn can_wait(step: &Step, io: &Io<'_>) -> bool {
+    step.ins.iter().all(|input| io.events(input).is_empty())
 }
 
 impl Shelf {
