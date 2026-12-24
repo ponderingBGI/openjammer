@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { farness, isFar, paintedAt } from '../farness';
+import { farness, isFar, paintedAt, paintedNow } from '../farness';
 
 describe('how far away the cards are', () => {
     it('is nothing near by, and one step more each time they get much smaller', () => {
@@ -21,5 +21,17 @@ describe('how large the cables are painted', () => {
             expect(paintedAt(zoom) / zoom).toBeLessThan(1.42);
         }
         expect(paintedAt(0.13)).toBe(paintedAt(0.17));
+    });
+
+    it('changes only a few times in a flight, and is never far from as they are seen', () => {
+        const flight = { near: 1, far: 0.03, ids: new Set<string>() };
+        const sizes = new Set<number>();
+        for (let zoom = flight.far; zoom <= flight.near; zoom += 0.01) {
+            const painted = paintedNow({ zoom, flight });
+            sizes.add(painted);
+            expect(Math.max(painted / zoom, zoom / painted)).toBeLessThan(2.01);
+        }
+        expect(sizes.size).toBeLessThan(5);
+        expect(paintedNow({ zoom: 0.13, flight: null })).toBe(paintedAt(0.13));
     });
 });

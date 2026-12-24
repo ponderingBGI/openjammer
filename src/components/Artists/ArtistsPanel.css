@@ -1,0 +1,42 @@
+/* The artists played most, beside the canvas (`Beside/Beside.css`). */
+
+.artists .oj-panel-header { flex: none; padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-sm); border-bottom: 0; }
+.artists .oj-panel-header__title { font-size: var(--text-md); }
+
+.artists__over { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--space-sm); margin: 0 var(--space-sm) var(--space-sm); }
+.artists__tags { display: flex; flex-wrap: wrap; gap: var(--space-xs); min-width: 0; }
+.artists__tag { max-width: 100%; padding: 0; border: 0; border-radius: var(--radius-pill); background: none; cursor: pointer; }
+.artists__tag .oj-chip__label { line-height: 1.25; }
+.artists__tag:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.artists__share { display: flex; flex: none; align-items: center; gap: var(--space-xs); font: 500 var(--text-sm) / 1 var(--font-sans); color: var(--text-secondary); }
+.artists__share .oj-input { width: 64px; height: 30px; padding: 0 var(--space-sm); text-align: right; }
+
+.artists__empty {
+    display: grid;
+    place-items: center;
+    height: 132px;
+    margin: 0 var(--space-sm) var(--space-sm);
+    border: 1.5px dashed var(--border-control);
+    border-radius: var(--radius-md);
+}
+
+.artists__list { flex: 0 1 auto; gap: 2px; padding: 2px var(--space-xs) var(--space-xs); }
+.artist-row { position: relative; flex: none; height: 48px; box-sizing: border-box; overflow: hidden; }
+.artist-row.is-selected { color: var(--text-primary); }
+/* How much, beside the one played most. */
+.artist-row__bar { position: absolute; inset: 0 auto 0 0; background: color-mix(in oklab, var(--text-primary) 6%, transparent); transition: width var(--motion-fast); }
+.artist-row__who { position: relative; display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); line-height: 1.25; }
+.artist-row__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artist-row__much { font: 500 var(--text-xs) / 1.3 var(--font-mono); color: var(--text-secondary); }
+.artist-row .oj-list-row__actions { position: relative; gap: var(--space-sm); }
+.artist-row__part { font: 600 var(--text-md) / 1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.artist-row__page.oj-btn { max-width: 132px; height: 30px; min-height: 0; padding: 0 var(--space-sm); font-size: var(--text-sm); }
+.artist-row__page span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Of the chosen one. */
+.artists__about { flex: none; padding: var(--space-xs) var(--space-sm); border-top: 1px solid var(--border-subtle); }
+.artists__pages { display: flex; flex-wrap: wrap; gap: 0 var(--space-md); padding: var(--space-xs) var(--space-sm); }
+.artists__say { display: flex; align-items: center; gap: var(--space-xs); }
+.artists__say .oj-input { flex: 1; height: 32px; padding: 0 var(--space-sm); border-color: transparent; background: none; }
+.artists__say .oj-input:focus, .artists__say .oj-input[aria-invalid] { border-color: var(--accent-primary); background: var(--bg-node); }
+.artists__say .is-paid { color: var(--success-ink); }

@@ -282,6 +282,9 @@ export function shownPhrase(state: Pick<InkState, 'phrases' | 'looked'>, on: str
 /** The instruments that were played, by the keys or by a hand on them, and have something to be kept, in that order. */
 export const playedOn = (ink: Pick<InkState, 'phrases' | 'looked'>): string[] => [...new Set(ink.phrases.map((phrase) => phrase.on))].filter((on) => shownPhrase(ink, on));
 
+/** Those of them that the song takes: what goes into a loop stays there. */
+export const playedForSong = (ink: Pick<InkState, 'phrases' | 'looked'>): string[] => playedOn(ink).filter((on) => !shownPhrase(ink, on)?.looped);
+
 /** When a phrase was over, or `at` while it still sounds. */
 export const phraseEnd = (phrase: Phrase, at: number): number => (isDown(phrase) ? at : phrase.startedAt + endOf(phrase) / phrase.ticksPerMs);
 

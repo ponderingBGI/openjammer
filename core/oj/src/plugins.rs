@@ -3386,6 +3386,14 @@ impl Hosts {
         }
     }
 
+    /// The plugins that were late for a block, `node:<times>` each.
+    pub fn late(&self) -> String {
+        let late = self.nodes.iter().filter(|(_, n)| n.late > 0);
+        let mut late: Vec<_> = late.map(|(node, n)| format!("{node}:{}", n.late)).collect();
+        late.sort();
+        late.join(" ")
+    }
+
     /// One line for each plugin node: how it stands.
     pub fn report(&self) -> Vec<String> {
         let mut lines: Vec<String> = self

@@ -2,7 +2,7 @@ import { getNodeDimensions, useGraphStore, type NodeBounds } from '../../store/g
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useCanvasStore, wholeView } from '../../store/canvasStore';
 import type { GraphNode } from '../../engine/types';
-import { asideOf } from './stepAside';
+import { goesAside } from './stepAside';
 
 /** Tells the size any card is drawn at, or would be. The cards are found once: to look for each by itself is slow with many. */
 export function drawnSizes(): (node: GraphNode) => { width: number; height: number } {
@@ -15,9 +15,9 @@ export function drawnSizes(): (node: GraphNode) => { width: number; height: numb
     };
 }
 
-/** Where a card is seen: one that stepped aside is not where it was put. */
+/** Where a card is seen, or will be when it is there: one that stepped aside is not where it was put. */
 export function seenAt({ id, position }: GraphNode): { x: number; y: number } {
-    const aside = asideOf(id);
+    const aside = goesAside(id);
     return { x: position.x + aside.x, y: position.y + aside.y };
 }
 

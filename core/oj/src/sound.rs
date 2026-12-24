@@ -28,6 +28,7 @@
 //! engine makes a new ring for it and starts it once the ring is full.
 
 use crate::cover::Cover;
+use crate::late::{Gap, Late, Log, Wants};
 use oj_wire::first;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -242,8 +243,16 @@ pub struct Stats {
     pub silent: AtomicU64,
     /// The longest run of silence, in frames.
     pub longest: AtomicU64,
-    /// When the last one began to be filled, as `called_at`; none is 0.
+    /// When the last silence began, as `called_at`, and how long after the
+    /// callback before that was, in nanoseconds.
     dropped_at: AtomicU64,
+    dropped_after: AtomicU64,
+    /// Frames the callback asked for then, and last.
+    dropped_asked: AtomicU64,
+    asked: AtomicU64,
+    /// Since when there is room on the ring, as `called_at`: the first
+    /// callback after the engine last looked. None is 0.
+    room_since: AtomicU64,
     /// A stand-in takes the sound: nobody hears what it misses, so that is
     /// not counted.
     unheard: AtomicBool,
@@ -266,6 +275,15 @@ impl Stats {
         let at = self.epoch + Duration::from_nanos(called);
         (called != 0).then(|| Instant::now().saturating_duration_since(at))
     }
+
+    /// When the card last ran dry, how many frames it asked for, and how long
+    /// after the time before.
+    pub fn dropped(&self) -> (Instant, u64, Duration) {
+        let [at, asked, after] = [&self.dropped_at, &self.dropped_asked, &self.dropped_after]
+            .map(|n| n.load(Ordering::Relaxed));
+        let at = self.epoch + Duration::from_nanos(at);
+        (at, asked, Duration::from_nanos(after))
+    }
 }
 
 impl Default for Stats {
@@ -279,6 +297,10 @@ impl Default for Stats {
             silent: AtomicU64::new(0),
             longest: AtomicU64::new(0),
             dropped_at: AtomicU64::new(0),
+            dropped_after: AtomicU64::new(0),
+            dropped_asked: AtomicU64::new(0),
+            asked: AtomicU64::new(0),
+            room_since: AtomicU64::new(0),
             unheard: AtomicBool::new(false),
             maker: Default::default(),
             fade: AtomicBool::new(false),
@@ -293,8 +315,10 @@ pub struct Feed {
     ring: rtrb::Consumer<f32>,
     stats: Arc<Stats>,
     channels: usize,
-    /// Frames of silence played in a row so far.
+    /// Frames of silence played in a row so far, and whether the last
+    /// buffer had some.
     gap: u64,
+    dry: bool,
     /// The level while the card fades out, and how much it falls a frame.
     gain: f32,
     step: f32,
@@ -329,9 +353,10 @@ impl Feed {
         stats
             .played
             .fetch_add((ready / channels) as u64, Ordering::Relaxed);
+        let asked = (want / channels) as u64;
+        stats.asked.store(asked, Ordering::Relaxed);
         if ready < want && !stats.unheard.load(Ordering::Relaxed) {
             let missing = ((want - ready) / channels) as u64;
-            stats.underruns.fetch_add(1, Ordering::Relaxed);
             stats.silent.fetch_add(missing, Ordering::Relaxed);
             self.gap = match ready {
                 0 => self.gap + missing,
@@ -339,13 +364,25 @@ impl Feed {
             };
             stats.longest.fetch_max(self.gap, Ordering::Relaxed);
             let now = stats.epoch.elapsed().as_nanos() as u64;
-            stats.dropped_at.store(now, Ordering::Relaxed);
+            if !self.dry {
+                self.dry = true;
+                let after = match stats.called_at.load(Ordering::Relaxed) {
+                    0 => 0,
+                    before => now.saturating_sub(before),
+                };
+                stats.dropped_at.store(now, Ordering::Relaxed);
+                stats.dropped_after.store(after, Ordering::Relaxed);
+                stats.dropped_asked.store(asked, Ordering::Relaxed);
+            }
+            // Counted last: who sees it finds the rest.
+            stats.underruns.fetch_add(1, Ordering::Release);
         } else {
-            self.gap = 0;
+            (self.gap, self.dry) = (0, false);
         }
         // Reading the clock makes no memory and takes no lock.
         let now = stats.epoch.elapsed().as_nanos() as u64;
         stats.called_at.store(now, Ordering::Release);
+        let _ = (stats.room_since).compare_exchange(0, now, Ordering::Relaxed, Ordering::Relaxed);
         // Waking a thread takes no lock and makes no memory either.
         if let Some(maker) = stats.maker.get() {
             maker.unpark();
@@ -442,10 +479,6 @@ pub trait Sink: Send {
     fn first(&self) -> usize {
         0
     }
-    /// More of what the `audio` line says of it: fields after a space.
-    fn says(&self) -> String {
-        String::new()
-    }
     /// The card's other face, when the thread that makes the sound plays it
     /// itself rather than a callback.
     fn by_hand(&mut self) -> Option<&mut dyn ByHand> {
@@ -463,16 +496,15 @@ pub trait ByHand {
     fn turn(&self) -> usize;
     /// What wakes the thread, while the card plays.
     fn bell(&self) -> Option<Bell>;
-    /// Whether it wants a turn now, and until when.
-    fn ready(&mut self) -> Option<Instant>;
+    /// Whether it wants a turn now, and until when plugins are waited for.
+    fn ready(&mut self) -> Option<(Instant, Wants)>;
     /// The turn it heard.
     fn take(&mut self, block: &mut crate::input::Block);
-    /// Play the turn that is on the ring, `waited` of which went by waiting
-    /// for plugins.
-    fn give(&mut self, waited: Duration);
-    /// How long the thread waited for its turn at the engine before this
-    /// one: a request was being answered.
-    fn waited(&mut self, waited: Duration);
+    /// Play the turn that is on the ring.
+    fn give(&mut self);
+    /// When it was seen that the card had stopped, if it did since this was
+    /// last asked: starting it again takes a while.
+    fn stopped(&mut self) -> Option<Instant>;
     /// Be `latency_ms` ahead from now on, and play on meanwhile. `false`
     /// when it has to be opened again for that.
     fn hold(&mut self, latency_ms: f32) -> bool;
@@ -994,6 +1026,10 @@ pub struct Sound {
     look: Option<(Asked<Box<dyn Sink>>, Instant)>,
     /// How many looks in a row the sound system did not answer.
     unanswered: u32,
+    /// How long the thread that makes the sound takes for everything, and
+    /// the gaps to be written down: they go with the card to the next song.
+    late: Late,
+    pub(crate) gaps: Log,
     /// The longest one request to the engine held it, which the engine
     /// keeps here to say with the rest.
     pub held: Duration,
@@ -1173,6 +1209,8 @@ impl Sound {
             last_loss: None,
             look: None,
             unanswered: 0,
+            late: Late::default(),
+            gaps: Log::default(),
             held: Duration::ZERO,
             pushed: 0,
             skipped: 0,
@@ -1249,7 +1287,7 @@ impl Sound {
                 match card.ready() {
                     Some(_) => {
                         card.take(&mut crate::input::Block::default());
-                        card.give(Duration::ZERO);
+                        card.give();
                     }
                     None => std::thread::sleep(Duration::from_micros(100)),
                 }
@@ -1270,14 +1308,13 @@ impl Sound {
         s.underruns.store(before[1], Ordering::Relaxed);
         s.silent.store(before[2], Ordering::Relaxed);
         s.longest.store(before[3], Ordering::Relaxed);
-        s.dropped_at.store(0, Ordering::Relaxed);
+        self.late.begin_anew(before[1]);
     }
 
-    /// When the card was last given silence, once for each time it is asked
-    /// after one.
-    pub fn take_dropped(&self) -> Option<Instant> {
-        let at = self.stats.dropped_at.swap(0, Ordering::Relaxed);
-        (at != 0 && !self.pending).then(|| self.stats.epoch + Duration::from_nanos(at))
+    /// The first time the card ran dry since this was last asked, and what
+    /// the engine was at.
+    pub fn take_gap(&mut self) -> Option<Gap> {
+        self.late.take_gap()
     }
 
     /// Play on `sink`, opened with `settings`, in place of the device that
@@ -1429,21 +1466,85 @@ impl Sound {
         card.map(|card| card.take(block)).is_some()
     }
 
-    /// Play the turn just put on the ring, on a card with no callback. It
-    /// `waited` so long for plugins.
+    /// Play the turn just put on the ring, which `waited` so long for
+    /// plugins: a card with no callback is given it here.
     pub fn give(&mut self, waited: Duration) {
-        if self.by_hand
-            && !self.waiting()
-            && let Some(card) = self.sink.by_hand()
-        {
-            card.give(waited);
+        if self.waiting() {
+            return;
         }
+        if let Some(card) = self.sink.by_hand().filter(|_| self.by_hand) {
+            card.give();
+        }
+        // What it wants from now on it has wanted since its next callback.
+        self.stats.room_since.store(0, Ordering::Relaxed);
+        let at = self.seen();
+        self.late.end(waited, at);
+        self.look_late(at);
     }
 
-    /// Say how long the thread that makes the sound waited for the engine.
+    /// When a turn was given, or the card was seen to have stopped.
+    fn seen(&mut self) -> Instant {
+        let stopped = self.sink.by_hand().and_then(|card| card.stopped());
+        stopped.unwrap_or_else(Instant::now)
+    }
+
+    /// The thread that makes the sound slept `over` longer than it was to.
+    pub fn overslept(&mut self, over: Duration) {
+        self.late.overslept(over);
+    }
+
+    /// The thread that makes the sound is back from waiting for the card, and
+    /// `waited` for the engine.
+    pub fn woken(&mut self, waited: Duration) {
+        self.late.woken(waited);
+    }
+
+    /// It `waited` for the engine between two turns.
     pub fn waited(&mut self, waited: Duration) {
-        if let Some(card) = self.sink.by_hand() {
-            card.waited(waited);
+        self.late.waited(waited);
+    }
+
+    /// Look whether the card ran dry, as was seen `at`, and why.
+    fn look_late(&mut self, at: Instant) {
+        let (ahead, turn) = (self.format.ahead as u64, self.turn as u64);
+        // After a turn or a callback, what is left lasts so many frames.
+        let (left, turn) = match self.by_hand {
+            true => (ahead.saturating_sub(turn), turn),
+            false => {
+                let asked = self.stats.asked.load(Ordering::Relaxed).max(1);
+                // The ring is full when no whole turn fits.
+                let full = ahead.saturating_sub(turn - 1);
+                (full / asked * asked, asked)
+            }
+        };
+        let seconds = |frames: u64| frames as f64 / f64::from(self.format.rate);
+        (self.late).look(&self.stats, seconds(left), seconds(turn), at);
+    }
+
+    /// How long what is on the ring lasts, and since when there is room.
+    fn wants_on_ring(&self) -> Wants {
+        let s = &self.stats;
+        let now = s.epoch.elapsed().as_nanos() as u64;
+        let since = |at: u64| match at {
+            0 => 0.0,
+            at => now.saturating_sub(at) as f64 / 1e9,
+        };
+        // Read until both are from the same callback.
+        let (called, free) = loop {
+            let called = s.called_at.load(Ordering::Acquire);
+            let free = self.ring.slots() / self.format.channels;
+            if s.called_at.load(Ordering::Acquire) == called {
+                break (called, free);
+            }
+        };
+        let on_it = self.format.ahead.saturating_sub(free);
+        let asked = s.asked.load(Ordering::Relaxed).max(1);
+        // It is short when the card asks for more than what is left then.
+        let asks = on_it as u64 / asked + 1;
+        let lasts = (asks * asked) as f64 / f64::from(self.format.rate);
+        Wants {
+            lasts: lasts - since(called),
+            since: since(s.room_since.load(Ordering::Relaxed)),
         }
     }
 
@@ -1466,10 +1567,27 @@ impl Sound {
     /// Whether the device wants another turn, how many frames that is, and
     /// until when, for a card that says.
     pub fn wants(&mut self) -> Option<(usize, Option<Instant>)> {
-        if !self.by_hand || self.waiting() {
+        if self.waiting() {
             return self.room().then_some((self.turn, None));
         }
-        let until = self.sink.by_hand()?.ready()?;
+        if !self.by_hand {
+            if !self.room() {
+                self.stats.room_since.store(0, Ordering::Relaxed);
+                // The callback may have come just before that.
+                if !self.room() {
+                    return None;
+                }
+            }
+            self.late.begin(self.wants_on_ring());
+            return Some((self.turn, None));
+        }
+        let Some((until, wants)) = self.sink.by_hand()?.ready() else {
+            // It may have run dry before that.
+            let at = self.seen();
+            self.look_late(at);
+            return None;
+        };
+        self.late.begin(wants);
         Some((self.turn, Some(until)))
     }
 
@@ -1498,6 +1616,8 @@ impl Sound {
         self.stood.1 = 0;
         let played = self.stats.played.load(Ordering::Relaxed);
         self.skipped = self.pushed.saturating_sub(played);
+        let [_, underruns, ..] = self.counts();
+        self.late.begin_anew(underruns);
     }
 
     /// Whether the device waits for a full ring to start.
@@ -1866,7 +1986,7 @@ impl Sound {
             if self.muted { "yes" } else { "no" },
             self.volume,
             if self.by_hand { "yes" } else { "no" },
-            self.sink.says(),
+            self.late.says(),
         )
     }
 
@@ -1895,6 +2015,7 @@ pub fn ring_of(format: Format, frames: usize, stats: &Arc<Stats>) -> (rtrb::Prod
         stats: stats.clone(),
         channels: format.channels,
         gap: 0,
+        dry: false,
         gain: 1.0,
         step: (1.0 / fade) as f32,
         cover: Cover::new(format.channels, format.rate as f32),
@@ -3272,6 +3393,32 @@ mod tests {
         sound.stand_in();
         sound.feed.take().unwrap().fill(&mut out, |s| s);
         assert_eq!(sound.counts()[1..], [1, 100, 100]);
+    }
+
+    #[test]
+    fn a_thread_that_sleeps_through_a_long_callback_is_what_was_late() {
+        // 480 frames at a time of a ring that holds 960, but only 928 once
+        // it is filled again in whole turns: one callback is all it covers.
+        let mut sound = Sound::new(Box::new(Null::new(Format::new(48_000, 1, 20.0), None)));
+        let mut feed = sound.feed.take().unwrap();
+        let make = |sound: &mut Sound| {
+            sound.woken(Duration::ZERO);
+            while let Some((frames, _)) = sound.wants() {
+                sound.push(&[0.0; crate::BLOCK], 1, frames);
+                sound.give(Duration::ZERO);
+            }
+        };
+        for _ in 0..2 {
+            make(&mut sound);
+            feed.fill(&mut [0.0f32; 480], |s| s);
+        }
+        assert!(sound.take_gap().is_none());
+        std::thread::sleep(Duration::from_millis(12));
+        feed.fill(&mut [0.0f32; 480], |s| s);
+        make(&mut sound);
+        let gap = sound.take_gap().unwrap();
+        assert_eq!((gap.by, gap.asked), (crate::late::By::Woke, 480), "{gap:?}");
+        assert!(gap.apart >= Duration::from_millis(12), "{gap:?}");
     }
 
     #[test]

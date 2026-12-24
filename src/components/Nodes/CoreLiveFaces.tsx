@@ -27,6 +27,7 @@ import { useCoreValue } from '../../core/useCoreValue';
 import { turned } from '../../core/coreInstruments';
 import { DRUM_KITS, recordedOf } from '../../core/recorded';
 import { playInstrument } from '../../core/names';
+import { songId } from '../../core/coreSongNotes';
 import { tryOut } from '../../core/tryOut';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
@@ -47,6 +48,7 @@ import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { chooseInput, openInput } from '../../core/coreInput';
 import { pressCard, RECORDER_KIND } from '../../core/takePress';
+import { openTakes } from '../../side/sideStore';
 import { hearYourself } from '../../core/hearYourself';
 import { InputString } from './drawn/InputString';
 import { MuteButton } from './MuteButton';
@@ -306,6 +308,7 @@ function VoicePicture({ node, kind }: { node: GraphNode; kind: string }) {
         return <Hint hint={next.name}>
             <button
                 type="button"
+                data-press={`${by > 0 ? 'sound' : 'before'}.${songId(node.id)}`}
                 className={`core-voice__turn core-voice__turn--${by > 0 ? 'on' : 'back'}`}
                 aria-label={`${nodeName(node)}: play ${next.name} instead`}
                 onMouseDown={(event) => event.stopPropagation()}
@@ -447,9 +450,13 @@ function RecorderPanel({ node }: { node: GraphNode }) {
         {takes.length > 0 && <List aria-label={`${node.id} takes`} className="recorder-takes">
             {takes.map((take, index) => <TakeRow key={take.constant} session={session} take={take} number={index + 1} />)}
         </List>}
+        {/* So long a take is the side of a record, or a whole set. */}
+        {session && !recording && (takes.at(-1)?.seconds ?? 0) + (takes.at(-2)?.seconds ?? 0) >= SIDE && <Button hint={HINTS.sideSplit} onClick={() => void openTakes(session, takes)}>Split into songs</Button>}
     </div>;
 }
 
+/** From here on, in seconds, takes may hold more than one song. */
+const SIDE = 300;
 const EMPTY_TAKES: readonly { constant: string; seconds: number }[] = [];
 
 /** A number input of a node, or its default when it has none. */

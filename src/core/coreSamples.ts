@@ -13,7 +13,7 @@
 
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
-import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type MissingBlob } from './coreLive';
+import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, soundCalled, type MissingBlob } from './coreLive';
 import { refreshMissing, setSending } from './coreLiveStore';
 import { BLOB_DRAG_TYPE, isBlobConstant } from './nodeKeys';
 import { wavRoot } from './coreSampler';
@@ -52,14 +52,28 @@ function beatsIn(chunk: DataView, seconds: number): number | undefined {
     return (Math.abs(beats - near) <= 0.02 && Math.abs(beats - count) < 1 ? beats : count) || undefined;
 }
 
-/** Read a WAV that `audio.sample` plays, or say why it does not. */
-export function readWav(bytes: Uint8Array): Wav | string {
+/** Where the sound of a WAV lies in its bytes, and how it is written. */
+export interface WavData {
+    /** 1 for whole numbers, 3 for floats. */
+    format: number;
+    bits: number;
+    channels: number;
+    rate: number;
+    /** The first byte of the sound, and how many frames there are. */
+    body: number;
+    frames: number;
+    /** How many quarter notes long it says it is. */
+    beats?: number;
+}
+
+/** Read the head of a WAV, or say why it is none. */
+export function wavData(bytes: Uint8Array): WavData | string {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
     if (bytes.length < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return 'not a WAV file';
     let at = 12;
-    let fmt: { format: number; channels: number; rate: number; bits: number } | null = null;
-    let wav: Wav | null = null;
+    let fmt: Pick<WavData, 'format' | 'channels' | 'rate' | 'bits'> | null = null;
+    let data: WavData | null = null;
     while (at + 8 <= bytes.length) {
         const id = tag(at);
         const size = view.getUint32(at + 4, true);
@@ -70,28 +84,35 @@ export function readWav(bytes: Uint8Array): Wav | string {
             // WAVE_FORMAT_EXTENSIBLE: the real format is the first word of the sub-format.
             if (format === 0xfffe && size >= 26) format = view.getUint16(body + 24, true);
             fmt = { format, channels: view.getUint16(body + 2, true), rate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) };
-        } else if (id === 'acid' && wav && body + size <= bytes.length) {
-            wav.beats = beatsIn(new DataView(bytes.buffer, bytes.byteOffset + body, size), wav.frames / wav.rate);
-        } else if (id === 'data' && fmt && !wav) {
-            const { format, channels, rate, bits } = fmt;
-            const usable = (format === 1 && bits === 16) || (format === 3 && bits === 32);
-            if (!usable || channels < 1 || channels > 2) {
-                return `a WAV of ${bits}-bit ${format === 3 ? 'floats' : 'samples'} in ${channels} channels; audio.sample plays 16-bit or 32-bit float, mono or stereo`;
-            }
-            const width = bits / 8;
-            const length = Math.min(size, bytes.length - body);
-            const frames = Math.floor(length / (width * channels));
-            wav = {
-                channels,
-                rate,
-                frames,
-                format: format as 1 | 3,
-                at: (frame: number, channel = 0) => (format === 3 ? view.getFloat32(body + (frame * channels + channel) * 4, true) : view.getInt16(body + (frame * channels + channel) * 2, true) / 32768),
-            };
+        } else if (id === 'acid' && data && body + size <= bytes.length) {
+            data.beats = beatsIn(new DataView(bytes.buffer, bytes.byteOffset + body, size), data.frames / data.rate);
+        } else if (id === 'data' && fmt && !data) {
+            const width = Math.max(1, (fmt.bits / 8) * fmt.channels);
+            data = { ...fmt, body, frames: Math.floor(Math.min(size, bytes.length - body) / width) };
         }
         at = body + size + (size & 1);
     }
-    return wav ?? 'a WAV with no sound in it';
+    return data ?? 'a WAV with no sound in it';
+}
+
+/** Read a WAV that `audio.sample` plays, or say why it does not. */
+export function readWav(bytes: Uint8Array): Wav | string {
+    const data = wavData(bytes);
+    if (typeof data === 'string') return data;
+    const { format, bits, channels, rate, body, frames, beats } = data;
+    const usable = (format === 1 && bits === 16) || (format === 3 && bits === 32);
+    if (!usable || channels < 1 || channels > 2) {
+        return `a WAV of ${bits}-bit ${format === 3 ? 'floats' : 'samples'} in ${channels} channels; audio.sample plays 16-bit or 32-bit float, mono or stereo`;
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return {
+        channels,
+        rate,
+        frames,
+        format: format as 1 | 3,
+        beats,
+        at: (frame: number, channel = 0) => (format === 3 ? view.getFloat32(body + (frame * channels + channel) * 4, true) : view.getInt16(body + (frame * channels + channel) * 2, true) / 32768),
+    };
 }
 
 /** The bytes of a WAV, saying that it is a loop of `beats` quarter notes: the ones `oj` makes (`oj_render::wav::with_beats`). */
@@ -140,8 +161,8 @@ export function in24Bits(bytes: Uint8Array): Uint8Array | null {
     return made;
 }
 
-/** The head of a WAV file of `length` bytes of 32-bit floats: the one `oj` writes (`oj_render::wav::bytes`). With 3 bytes a sample, of whole numbers. */
-export function wavHead(length: number, channels: number, rate: number, width: 3 | 4 = 4): Uint8Array {
+/** The head of a WAV file of `length` bytes of 32-bit floats: the one `oj` writes (`oj_render::wav::bytes`). With fewer bytes a sample, of whole numbers. */
+export function wavHead(length: number, channels: number, rate: number, width: 2 | 3 | 4 = 4): Uint8Array {
     const head = new Uint8Array(44);
     const view = new DataView(head.buffer);
     const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
@@ -295,8 +316,7 @@ export function peaksOf(session: CoreSession, hash: string): Promise<Shape | nul
 
 /** What to say on a node whose sample is missing. */
 export function sampleProblem(missing: MissingBlob): string {
-    const name = missing.name || `blob ${missing.hash.slice(0, 12)}…`;
-    return `The patch plays ${name}, but its bytes are not beside the patch, so the node is silent. Supply the same file and it plays; another file replaces it.`;
+    return `The patch plays ${soundCalled(missing)}, but its bytes are not beside the patch, so the node is silent. Supply the same file and it plays; another file replaces it.`;
 }
 
 /**

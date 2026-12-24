@@ -1255,6 +1255,8 @@ struct Service {
     left: Option<Left>,
     /// Which of the computer's own jobs ran when the sound had a gap.
     timers: crate::timers::Timers,
+    /// What the engine was asked last.
+    request: crate::late::Request,
     /// Whether the sound itself says that its card is away.
     card_away: bool,
     /// Hears of a card that goes away behind PipeWire.
@@ -1909,6 +1911,7 @@ fn serve_one(
         levels,
         left: None,
         timers: Default::default(),
+        request: Default::default(),
         card_away: false,
         watch,
         nowhere,
@@ -4968,13 +4971,28 @@ impl Service {
             let (said, sides) = self.stage.sides.news();
             news.extend(said);
             let losses = self.follow_losses() | self.follow_level();
-            let gap = self.stage.sound.as_ref().and_then(Sound::take_dropped);
-            if let Some(at) = gap {
-                self.timers.gap(at);
+            let gap = self.stage.sound.as_mut().and_then(|sound| {
+                let gap = sound.take_gap()?;
+                sound.gaps.gap(gap, &self.request);
+                Some(gap)
+            });
+            if let Some(gap) = gap {
+                self.timers.gap(gap.at);
                 // Asking starts a thread, and the sound does not wait for that.
                 self.stage.leave();
             }
+            if (self.stage.sound.as_ref()).is_some_and(|sound| sound.gaps.is_due()) {
+                self.write_gap();
+            }
             let job = self.timers.news();
+            if job {
+                let ran = self.timers.describe();
+                let sound = self.stage.sound.as_mut();
+                if !ran.is_empty() && sound.is_some_and(|sound| sound.gaps.takes_job()) {
+                    self.stage.leave();
+                    eprintln!("note: at the last gap ran{ran}");
+                }
+            }
             let back = self.left.as_mut().is_some_and(Left::take_changed);
             if output || input || sides || losses || job || back {
                 news.push("audio changed".to_string());
@@ -5042,7 +5060,30 @@ impl Service {
             }
             self.stage.leave();
             first::now_at("");
+            self.request.end();
         }
+    }
+
+    /// Say what the engine is at, for whoever asks what held up the sound.
+    fn now_at(&mut self, what: &str) {
+        first::now_at(what);
+        self.request.begin(what);
+    }
+
+    /// Write down that the card ran dry, and what the engine was at then.
+    fn write_gap(&mut self) {
+        let Some(sound) = &mut self.stage.sound else {
+            return;
+        };
+        let ([_, underruns, silent, _], rate) = (sound.counts(), sound.format().rate);
+        let Some(line) = sound.gaps.line([underruns, silent], rate) else {
+            return;
+        };
+        let late = self.stage.player.sandbox.plugins.late();
+        let audio = self.audio_line();
+        // The sound does not wait for the disk.
+        self.stage.leave();
+        eprintln!("note: {line} late_plugins={late:?}; {audio}");
     }
 
     /// Keep what the takes started by hand hold so far on the disk.
@@ -6321,10 +6362,10 @@ impl Service {
 
     fn hear(&mut self, said: Said) {
         match &said {
-            Said::File => first::now_at("the patch file, which changed"),
-            Said::Kinds(..) | Said::Found(..) => first::now_at("kinds that changed"),
-            Said::Scanned(..) => first::now_at("plugins that were found"),
-            Said::Go(..) => first::now_at("the next song"),
+            Said::File => self.now_at("the patch file, which changed"),
+            Said::Kinds(..) | Said::Found(..) => self.now_at("kinds that changed"),
+            Said::Scanned(..) => self.now_at("plugins that were found"),
+            Said::Go(..) => self.now_at("the next song"),
             _ => {}
         }
         match said {
@@ -8187,13 +8228,14 @@ impl Service {
     }
 
     fn line(&mut self, client: u64, line: &str, at: Instant) {
+        let greeted = self.clients.get(&client).map(|found| found.greeted);
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if greeted == Some(true) {
+            self.now_at(&words[..words.len().min(2)].join(" "));
+        }
         let Some(found) = self.clients.get_mut(&client) else {
             return;
         };
-        let words: Vec<&str> = line.split_whitespace().collect();
-        if found.greeted {
-            first::now_at(&words[..words.len().min(2)].join(" "));
-        }
         if !found.greeted {
             let greeting = matches!(words.as_slice(), ["hello", "oj", version, rest @ ..]
                 if version.parse() == Ok(VERSION) && rest.join(" ") == found.word);

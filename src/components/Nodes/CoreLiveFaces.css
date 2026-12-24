@@ -12,6 +12,11 @@
     align-items: center;
     gap: var(--space-xs);
 }
+/* Beside a button, not under it: as wide as what it holds. */
+.core-play__bar > .oj-node__fold {
+    width: auto;
+    min-width: 0;
+}
 
 .core-play__note {
     margin: 0;
@@ -149,6 +154,7 @@
 .is-room .core-voice:has(.core-voice__turn) .core-voice-picker { margin-inline: 32px; }
 .core-voice__turn svg { width: 16px; height: 16px; }
 .core-voice__turn--back svg { rotate: 180deg; }
+[data-learning] .core-voice__turn,
 .core-voice__picture:hover > .core-voice__turn,
 .core-voice__turn:focus-visible { opacity: 1; }
 .core-voice__turn:hover { color: var(--text-primary); }

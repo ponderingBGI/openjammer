@@ -82,6 +82,7 @@ import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachAutoGain } from './autoGain';
 import { attachSongsAlong } from './songsAlong';
+import { attachPlays } from '../artists/countPlays';
 import { attachSteps } from '../steps/keeper';
 import { attachDecks } from './decksRun';
 import { attachKeyboardInHand, handedOn, isInstrument } from './keyboardInHand';
@@ -116,6 +117,7 @@ import {
     moveLines,
     nodeSize,
     numberOf,
+    placeOf,
     positionOf,
     restingSize,
     swapLines,
@@ -1388,8 +1390,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const edit = { record: false, history: true, noted, label: step?.move === 'redo' ? 'Redo' : 'Undo' } as const;
             const arr = step?.under.has(verb) ? useArrangementStore.getState().arrangement : null;
             if (!arr) {
+                // Cards that only stood elsewhere are there at once, and all together: the engine takes places one by one.
+                const places = placesIn(lines, session.layout);
+                for (const [id, at] of places) overlayOf('').positions.set(id, at);
                 enqueue({
                     ...edit,
+                    ...(places.size ? { positions: [...places.keys()].map((id) => entry('', id)) } : {}),
                     build: () => {
                         choosing = there ??= new Set(session.patch.nodes.keys());
                         return leftToDo(session.patch, mapsBack(session.patch, lines, back.length === asked.length ? back[n]!.lines : []));
@@ -2264,7 +2270,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
     };
     useCoreRuntime.setState({ binding, hub, status: session.status, detail: undefined });
-    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding), attachSongsAlong(session, hub), attachSteps(binding));
+    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding), attachSongsAlong(session, hub), attachPlays(session, hub), attachSteps(binding));
     return binding;
 }
 
@@ -2305,6 +2311,25 @@ export async function startCoreMode(target: CoreTarget): Promise<CoreGraphBindin
     const { binding, connected } = openCoreMode(target);
     await connected;
     return binding;
+}
+
+/** Where lines put cards of the top level, if places are all they are about; else nothing. One that loses its place gets the page's own, once it did. */
+function placesIn(lines: readonly string[], layout: CoreModel['layout']): Map<string, Position> {
+    const places = new Map<string, Position>();
+    for (const line of lines) {
+        const op = line.startsWith('layout ') ? safeOp(line.slice('layout '.length)) : null;
+        if (op?.op === 'del') continue;
+        if (op?.op === 'node' && op.kind === 'place') {
+            const { x = 0, y = 0 } = Object.fromEntries(op.sets.map(([axis, value]) => [axis, Number(value)]));
+            places.set(op.id, { x, y });
+            continue;
+        }
+        const [id, axis] = op?.op === 'set' ? splitRef(op.ref) : ['', ''];
+        const now = places.get(id) ?? placeOf(layout, id);
+        if (op?.op !== 'set' || !now || (axis !== 'x' && axis !== 'y')) return new Map();
+        places.set(id, { ...now, [axis]: Number(op.value) });
+    }
+    return places;
 }
 
 function safeOp(line: string) {

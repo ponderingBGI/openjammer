@@ -497,6 +497,14 @@ describe('what was just played is the song for what is done to it by name', () =
         expect(store().arrangement!.tracks.map(({ ref, gainDb }) => [ref, gainDb ?? 0])).toEqual([['synth', 0], ['drums', 3]]);
     });
 
+    it('has no lane that can be named where a looper takes it', () => {
+        strike(36, 100, 'pads');
+        const { nodes } = useGraphStore.getState();
+        useGraphStore.setState({ nodes: new Map(nodes).set('drums', { ...nodes.get('drums')!, name: 'Drums' }) });
+        useInk.getState().turned(useInk.getState().phrases.at(-1)!.id, { looped: true });
+        expect(say('mute drums')).toBeUndefined();
+    });
+
     it('is not there while the timeline is closed', () => {
         strike(60);
         useUiViewStore.setState({ dockOpen: false });

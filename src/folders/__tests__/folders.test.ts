@@ -18,7 +18,7 @@ vi.mock('idb-keyval', () => ({
 
 import { useHistoryStore } from '../../store/historyStore';
 import { recordLibraryEdit } from '../../store/libraryVerbs';
-import { addToFolder, fileOfSound, idOfFolder, keepWave, lookThrough, movedTo, putFolder, soundId, takeFolderOff, useFolderStore } from '../../store/folderStore';
+import { addToFolder, fileNameOf, fileOfSound, idOfFolder, keepWave, lookThrough, movedTo, putFolder, soundId, takeFolderOff, useFolderStore } from '../../store/folderStore';
 import '../waves';
 import { pickFolder, takeFolder, type Listed, type Picked } from '../folderSource';
 
@@ -89,6 +89,13 @@ afterEach(() => {
 });
 
 const tree = (): Tree => ({ 'Song.flac': 'song', 'notes.txt': 'no', '.DS_Store': 'no', Drums: { 'Kick.wav': 'kick', Hats: { 'Hat.wav': 'hat' } }, __MACOSX: { 'Kick.wav': 'no' } });
+
+it('names a file as every disk takes it', () => {
+    expect(['AC/DC - T.N.T..wav', '...wav', ' Vol. 2 .flac', 'a\nb.mp3'].map(fileNameOf)).toEqual(['AC-DC - T.N.T.wav', 'Sound.wav', 'Vol. 2.flac', 'a-b.mp3']);
+    const long = fileNameOf(`${'ö'.repeat(300)}.wav`);
+    expect(long).toBe(`${'ö'.repeat(100)}.wav`);
+    expect(fileNameOf(`x${'ö'.repeat(300)}.wav`)).toBe(`x${'ö'.repeat(99)}.wav`);
+});
 
 describe('a folder the browser hands over', () => {
     it('is listed without a copy, kept, and looked through again without reading what it knows', async () => {

@@ -1920,6 +1920,7 @@ fn capture_output_events(
                 gestures.push(ParamGesture::Adjust {
                     id: id.get(),
                     value: value.value(),
+                    was: None,
                 });
             }
         } else if let Some(end) = event.as_event::<ParamGestureEndEvent>() {

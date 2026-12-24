@@ -19,7 +19,7 @@ import { Button, Callout, List, ListRow, PanelHeader } from '@openjammer/oj-ui';
 import { Beside } from '../Beside/Beside';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreLive } from '../../core/coreLiveStore';
-import type { MissingBlob } from '../../core/coreLive';
+import { soundCalled, type MissingBlob } from '../../core/coreLive';
 import { placesOf } from '../../core/coreLibrary';
 import { SOUND_ACCEPT } from '../../core/coreSamples';
 import { PHOTO_ACCEPT } from '../../core/pictureRefs';
@@ -107,7 +107,7 @@ export function CoreRelinkDialog() {
                                 }
                             >
                                 <span className="relink-sample-info">
-                                    <span className="relink-sample-name">{blob.name || `${blob.hash.slice(0, 12)}…`}</span>
+                                    <span className="relink-sample-name">{soundCalled(blob)}</span>
                                     <span className="relink-sample-path">{placesOf(blob)}</span>
                                 </span>
                             </ListRow>

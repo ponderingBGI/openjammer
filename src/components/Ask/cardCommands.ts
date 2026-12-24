@@ -11,7 +11,7 @@ import { wordsForKind } from '../../core/kindWords';
 import { goesOnAWire } from '../../core/kindActions';
 import { isInstrument } from '../../core/keyboardInHand';
 import { playInstrument } from '../../core/names';
-import { AUDIO_IN_KIND, CORE_KIND_KEY } from '../../core/nodeKeys';
+import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY } from '../../core/nodeKeys';
 import { kindLabel } from '../../core/projection';
 import { splitStoreId } from '../../core/coreGroups';
 import { cue, CUE_KIND } from '../../core/cue';
@@ -31,6 +31,7 @@ import { canvasVerbs } from '../Canvas/canvasVerbs';
 import { goInside } from '../Canvas/goInside';
 import { joining } from '../Canvas/leanIn';
 import { nameCard } from '../Nodes/naming';
+import { isOn, switchEffects } from '../Nodes/switchEffects';
 
 const graph = () => useGraphStore.getState();
 const kindOf = (node: GraphNode) => String((node.data as Record<string, unknown>)[CORE_KIND_KEY]);
@@ -137,10 +138,27 @@ export function withTake(run: (session: CoreSession, take: CoreTake, number: num
 
 /** The loopers and recorders in sight that take something in now. */
 export const cardsTaking = (): GraphNode[] => cardsInSight().filter((node) => takesNow(kindOf(node), node.id));
-/** End those takes, each as its own button does. */
-export const endTakes = (): void => cardsTaking().forEach(pressed('Stop'));
+/** End those takes, each as its own button does. The one of the whole set goes on while another ends, a loop or, with `other`, the song's. */
+export function endTakes(other: boolean): void {
+    const [taking, set] = [cardsTaking(), mixRecorder()?.id];
+    const parts = taking.filter(({ id }) => id !== set);
+    (other || parts.length ? parts : taking).forEach(pressed('Stop'));
+}
 
-const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Cue' | 'Mute' | 'Solo' | 'Unmute' | 'Play' | 'Record' | 'Stop' | 'Clear', { said: string; run: (node: GraphNode) => void; can?: (node: GraphNode) => boolean }>> = {
+/** An effect that its own button takes out of the sound, and no cable does. */
+const switchable = (node: GraphNode): boolean => {
+    const kind = useCoreRuntime.getState().binding?.session.kinds.get(kindOf(node));
+    return Boolean(kind?.switched) && !isSource(kind) && !(node.data as { [CORE_DRIVEN_KEY]?: Record<string, unknown> })[CORE_DRIVEN_KEY]?.[SWITCH];
+};
+
+/** What is said before the name (`said`: "mute drums"), or behind it (`after`: "drums off", "turn the drums off"). */
+interface CardVerb {
+    said: string;
+    after?: string;
+    run: (node: GraphNode) => void;
+    can?: (node: GraphNode) => boolean;
+}
+const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Cue' | 'Mute' | 'Solo' | 'Unmute' | 'Switch off' | 'Switch on' | 'Play' | 'Record' | 'Stop' | 'Clear', CardVerb>> = {
     Remove: { said: 'remove|delete|erase|throw away|get rid of', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.remove(); } },
     Duplicate: { said: 'duplicate|copy|double', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.duplicate(); } },
     Rename: { said: 'rename|name', run: ({ id }) => nameCard(id) },
@@ -160,16 +178,18 @@ const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Cue' 
     },
     Stop: { said: 'stop recording on|stop|end', run: pressed('Stop'), can: can('Stop') },
     Clear: { said: 'clear|empty|wipe', run: pressed('Clear'), can: can('Clear') },
-    Mute: { said: 'mute|silence', run: (node) => graph().updateNodeData(node.id, muteOf(node)!.to(true)), can: (node) => muteOf(node)?.is(node.data as Record<string, unknown>) === false },
-    Solo: { said: 'solo|only|just', run: hearOnly, can: (node) => muteOf(node) === SILENCES && soundsThere().some((one) => isSilent(one) === (one.id === node.id)) },
-    Unmute: { said: 'unmute|bring back|bring in', run: (node) => graph().updateNodeData(node.id, muteOf(node)!.to(false)), can: (node) => muteOf(node)?.is(node.data as Record<string, unknown>) === true },
+    Mute: { said: 'mute|silence|turn off|switch off|no', after: 'off|out', run: (node) => graph().updateNodeData(node.id, muteOf(node)!.to(true)), can: (node) => muteOf(node)?.is(node.data as Record<string, unknown>) === false },
+    Solo: { said: 'solo|only|just', after: 'solo|only|alone', run: hearOnly, can: (node) => muteOf(node) === SILENCES && soundsThere().some((one) => isSilent(one) === (one.id === node.id)) },
+    Unmute: { said: 'unmute|bring back|bring in|turn on|switch on', after: 'on|in|back|back in|back on', run: (node) => graph().updateNodeData(node.id, muteOf(node)!.to(false)), can: (node) => muteOf(node)?.is(node.data as Record<string, unknown>) === true },
+    'Switch off': { said: 'bypass|turn off|switch off|take off|disable|no', after: 'off|out', run: ({ id }) => void switchEffects([id]), can: (node) => switchable(node) && isOn(node) },
+    'Switch on': { said: 'turn on|switch on|turn back on|enable|bring back|bring in', after: 'on|in|back|back in|back on', run: ({ id }) => void switchEffects([id]), can: (node) => switchable(node) && !isOn(node) },
 };
 
-/** 3 when `said` is the card's name, 2 when it is another word for what it is, 1 when its name begins so. */
+/** 3 when `said` is the card's name, 2 when it is another word for what it is or the sort it names ("bass" of a double bass), 1 when its name begins so. */
 function called(said: string, node: GraphNode): number {
     const name = nodeName(node).toLowerCase();
     if (name === said) return 3;
-    if (kindLabel(kindOf(node)).toLowerCase() === said || wordsForKind(kindOf(node)).includes(said)) return 2;
+    if (kindLabel(kindOf(node)).toLowerCase() === said || wordsForKind(kindOf(node)).includes(said) || name.endsWith(` ${said}`)) return 2;
     return name.startsWith(said) ? 1 : 0;
 }
 
@@ -202,15 +222,15 @@ export const cardCalled = (name: string): GraphNode | undefined => {
 /** What the words do to a card that is in sight. */
 export function cardSaid(words: string): CardSaid | undefined {
     const said = words.trim().toLowerCase().replace(/\s+/g, ' ');
-    for (const [does, { said: verbs, run, can }] of Object.entries(VERBS)) {
-        const name = new RegExp(`^(?:${verbs}) (?:the |my )?(.+)$`).exec(said)?.[1] ?? (does === 'Solo' ? /^(?:the |my )?(.+) (?:solo|only|alone)$/.exec(said)?.[1] : undefined);
+    for (const [does, { said: verbs, after, run, can }] of Object.entries(VERBS)) {
+        const name = new RegExp(`^(?:${verbs}) (?:the |my )?(.+)$`).exec(said)?.[1] ?? (after && new RegExp(`^(?:(?:turn|switch|bring|take|put) )?(?:the |my )?(.+?) (?:${after})$`).exec(said)?.[1]);
         if (!name) continue;
         const best = cardNamed(name, can);
         if (!best) continue;
         const { node, worth } = best;
         return {
             whole: worth >= 2,
-            action: { id: `card.${does.toLowerCase()}`, title: `${does} ${nodeName(node)}`, group: 'Canvas', ...(worth >= 2 && { aka: [said] }), targets: ['global'], surfaces: ['palette'], run: () => run(graph().nodes.get(node.id) ?? node) },
+            action: { id: `card.${does.toLowerCase().replace(' ', '-')}`, title: `${does} ${nodeName(node)}`, group: 'Canvas', ...(worth >= 2 && { aka: [said] }), targets: ['global'], surfaces: ['palette'], run: () => run(graph().nodes.get(node.id) ?? node) },
         };
     }
     return undefined;

@@ -385,9 +385,19 @@ fn note_of_midi(at_frame: u32, [status, key, value]: [u8; 3]) -> Option<HostedEv
 /// One plugin-originated parameter transaction event.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ParamGesture {
-    Begin { id: u32 },
-    Adjust { id: u32, value: f64 },
-    End { id: u32 },
+    Begin {
+        id: u32,
+    },
+    /// `was` is the value before it, where the backend knows it here;
+    /// see also [`MainSide::moved`].
+    Adjust {
+        id: u32,
+        value: f64,
+        was: Option<f64>,
+    },
+    End {
+        id: u32,
+    },
 }
 
 /// Scan-probe `path` (a binary of `format`) for its plugin(s). See module docs.

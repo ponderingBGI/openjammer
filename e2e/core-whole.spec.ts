@@ -37,13 +37,8 @@ async function seenWhole(page: Page): Promise<boolean> {
 
 /** The zoom once the flight there is over: all is in sight a little before that. */
 async function landed(page: Page): Promise<number> {
-    let last = Number.NaN;
-    await expect.poll(async () => {
-        const before = last;
-        last = await zoom(page);
-        return last === before;
-    }, { intervals: [100] }).toBe(true);
-    return last;
+    await expect(page.locator('.node-canvas-content[data-flying]')).toHaveCount(0);
+    return zoom(page);
 }
 
 test('Alt+0, the keys and a pinch all go out until the whole of a large song is seen, over the timeline', async ({ page }) => {
@@ -80,7 +75,7 @@ test('the cards are walked to by Tab as tiles too', async ({ page }) => {
     await largeSong(page);
     await page.mouse.move(760, 300);
     await page.keyboard.press('Alt+0');
-    await expect(page.locator('.node-canvas-content[data-tiles]')).toHaveCount(1);
+    await expect(page.locator('.far-card').first()).toBeVisible();
     const socketsOf = () => page.evaluate(() => document.activeElement?.closest('.oj-port')?.getAttribute('data-node-id') ?? null);
     const come = new Set<string>();
     await page.keyboard.press('Shift+Tab');
@@ -125,11 +120,18 @@ test('from far away a card is a tile: it is carried by any part of it, pressed y
     const whole = await landed(page);
     const tiles = page.locator('.far-card');
     await expect(tiles).toHaveCount(await page.locator('[data-canvas-node-root]').count());
-    // Names that can be read, none on another.
+    // Names that can be read, none on another, and none on a card that is not its own.
     const names = await page.locator('.far-card__name').evaluateAll((all) => all.map((one) => { const { left, right, top, bottom } = one.getBoundingClientRect(); return { left, right, top, bottom }; }));
     expect(names.length).toBeGreaterThan(20);
     for (const { top, bottom } of names) expect(bottom - top).toBeGreaterThan(10);
     expect(names.filter((a, i) => names.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom - 1 && b.top < a.bottom - 1))).toEqual([]);
+    expect(await page.evaluate(() => [...document.querySelectorAll('.far-card__name')].filter((name) => {
+        const a = name.getBoundingClientRect();
+        return [...document.querySelectorAll('.far-card')].some((other) => {
+            const b = other.getBoundingClientRect();
+            return !other.contains(name) && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+        });
+    }).map((name) => name.textContent))).toEqual([]);
 
     // Its lower edge, which is no handle near by.
     const box = () => card(page, 'n77').locator('.oj-node').boundingBox();
@@ -142,16 +144,84 @@ test('from far away a card is a tile: it is carried by any part of it, pressed y
     expect((await box())!.x - at.x).toBeCloseTo(60, 0);
     expect(await zoom(page)).toBeCloseTo(whole, 4);
 
+    // On the way there the card itself is drawn from the beginning, and all others stay tiles.
+    const flight = await page.evaluateHandle(() => {
+        const content = document.querySelector<HTMLElement>('.node-canvas-content')!;
+        const seen: Array<{ far?: string; tiles: number; opens: boolean }> = [];
+        new MutationObserver(() => {
+            if (content.hasAttribute('data-flying')) seen.push({ far: content.dataset.far, tiles: document.querySelectorAll('.far-card').length, opens: document.querySelector<HTMLElement>('[data-canvas-node-root="n77"]')!.dataset.afar !== 'tile' });
+        }).observe(content, { attributes: true, attributeFilter: ['style'] });
+        return seen;
+    });
     await page.mouse.click(x + 60, y);
     await expect.poll(() => zoom(page)).toBe(1);
     await expect(tiles).toHaveCount(0);
+    const seen = await flight.jsonValue();
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen.every((one) => one.opens && one.tiles > 150)).toBe(true);
+    expect(new Set(seen.map((one) => one.far)).size).toBeLessThanOrEqual(2);
+    await expect(page.locator('.node-canvas-content[data-flying], [data-afar]')).toHaveCount(0);
     await expect(card(page, 'n77').locator('.oj-node__header')).toBeInViewport({ ratio: 1 });
 
     const here = await page.locator('.node-canvas-content').evaluate((el) => getComputedStyle(el).transform);
     await page.keyboard.press('Alt+0');
     await expect.poll(() => zoom(page)).toBeLessThan(0.1);
     await expect.poll(() => seenWhole(page)).toBe(true);
-    await page.waitForTimeout(400);
+    await landed(page);
     await page.keyboard.press('Alt+0');
     await expect.poll(() => page.locator('.node-canvas-content').evaluate((el) => getComputedStyle(el).transform)).toBe(here);
+});
+
+test('tidied up, a tall song fits the window and is seen several times larger, and one Ctrl+Z puts every card back', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    // Twenty instruments with two effects each, one under the other, beside the three cards that are there.
+    const made = await page.evaluate(async () => {
+        const { session } = (window as unknown as Core).__ojCore;
+        const all = Array.from({ length: 60 }, (_, i) => i);
+        const said = [
+            await session.edit(all.map((i) => `node n${i} ${i % 3 ? 'audio.reverb' : 'instrument.synth'}`)),
+            await session.edit(all.map((i) => `layout node n${i} place x=${2000 + (i % 3) * 400} y=${Math.floor(i / 3) * 400}`)),
+            await session.edit(all.filter((i) => i % 3).map((i) => `wire n${i - 1}.audio -> n${i}.audio`)),
+        ];
+        return said.map(({ ok }) => ok);
+    });
+    expect(made).toEqual([true, true, true]);
+    await expect(page.locator('[data-canvas-node-root^="n"]')).toHaveCount(60);
+    const places = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-canvas-node-root]')].map((root) => {
+        const { left, top, right, bottom } = root.getBoundingClientRect();
+        return { id: root.dataset.canvasNodeRoot!, left, top, right, bottom };
+    }));
+    const inSight = async () => {
+        const foot = (await page.locator('.arrangement-surface').boundingBox())?.y ?? 912;
+        return (await places()).every(({ left, top, right, bottom }) => left >= 0 && top >= 0 && right <= 1512 && bottom <= foot);
+    };
+    await page.mouse.move(760, 300);
+    await page.keyboard.press('Alt+0');
+    await expect.poll(inSight).toBe(true);
+    const whole = await zoom(page);
+
+    await page.keyboard.press('Control+k');
+    await page.getByRole('combobox', { name: 'Say what you want' }).fill('tidy up');
+    await expect(page.getByRole('option').first()).toHaveText('Tidy up');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => zoom(page), { timeout: 15_000 }).toBeGreaterThan(whole * 2);
+    // They have arrived, and their cables hang between them again.
+    await expect(page.locator('.node-canvas-content[data-flock]')).toHaveCount(0);
+    await expect(page.locator('.connections-layer')).toHaveCSS('opacity', '1');
+    expect(await inSight()).toBe(true);
+    const tidy = new Map((await places()).map((one) => [one.id, one]));
+    for (let i = 0; i < 60; i++) if (i % 3) expect(tidy.get(`n${i - 1}`)!.right).toBeLessThan(tidy.get(`n${i}`)!.left);
+
+    await page.keyboard.press('Control+z');
+    /** The cards that stand elsewhere than they did, seen from the first of them. */
+    await expect.poll(async () => {
+        const [all, by] = [new Map((await places()).map((one) => [one.id, one])), await zoom(page)];
+        const first = all.get('n0')!;
+        return Array.from({ length: 60 }, (_, i) => i).filter((i) => {
+            const { left, top } = all.get(`n${i}`)!;
+            return Math.hypot((left - first.left) / by - (i % 3) * 400, (top - first.top) / by - Math.floor(i / 3) * 400) > 20;
+        });
+    }, { timeout: 15_000 }).toEqual([]);
+    await expect.poll(inSight).toBe(true);
 });
