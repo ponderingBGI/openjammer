@@ -29,7 +29,7 @@ import {
 import { generatorOf } from '../corePictures';
 import { nodeSize, PHOTO_CARD, PICTURE_SLOT_ROW, PICTURE_TAKES_ROW, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import older from './fixtures/olderGenerators.json';
 
 /** The shipped kinds, and generators of the older shape: `my.paint` takes one picture, `my.sized` none. */

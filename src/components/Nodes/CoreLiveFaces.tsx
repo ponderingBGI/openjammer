@@ -5,10 +5,12 @@
  * `audio.string`: the keys sounding, and which instrument it is), `audio.sample`
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
- * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
- * `audio.looper` (`drawn/LoopTape.tsx`), `audio.player` (`drawn/SongDeck.tsx`) and `audio.decks` (`drawn/DeckRows.tsx`). A plugin kind has none: its editor,
+ * `video.in` and `video.out` (the live picture, and where from or as what),
+ * `audio.looper` (`drawn/LoopTape.tsx`) and `audio.player` (`drawn/SongDeck.tsx`). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
+ *
+ * A newer kind has its panel in a file of its own, `faces/<kind>.tsx`.
  *
  * They sit above the generic face's dials. A
  * `keys.in` shows the number that switches it on (2 to 9, `keysModes.ts`). Notes go out as `note` requests (`coreKeys`), not
@@ -57,12 +59,10 @@ import { playedBy, playedName } from './playedBy';
 import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
-import { LyricsPanel } from './CoreLyrics';
-import { TunerPanel } from './CoreTuner';
+import { FACES } from './faces';
 import { Drawbars } from './drawn/Drawbars';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopTape } from './drawn/LoopTape';
-import { DeckRows } from './drawn/DeckRows';
 import { SampleSlices } from './drawn/SampleSlices';
 import { pieces } from './drawn/slices';
 import { MorphFader } from './drawn/MorphFader';
@@ -577,6 +577,8 @@ function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
 export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: { kind: string; node: GraphNode; plugin?: boolean; socket?: Socket; /** The output sockets a card draws on its picture's edge. */ sockets?: ReactNode }) {
     // A plugin node has no panel above its dials: what it needs is part of its face (`CorePluginFace`).
     if (plugin) return null;
+    const Face = FACES[kind];
+    if (Face) return <Face kind={kind} node={node} socket={socket} sockets={sockets} />;
     switch (kind) {
         case 'keys.in':
         case 'midi.in':
@@ -602,20 +604,14 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <SamplePanel node={node} kind={kind} />;
         case 'audio.in':
             return <InputPanel node={node} />;
-        case 'audio.tuner':
-            return <TunerPanel node={node} />;
         case 'audio.recorder':
             return <RecorderPanel node={node} />;
         case 'audio.looper':
             return <LoopTape node={node} />;
         case 'audio.player':
             return <SongDeck node={node} />;
-        case 'audio.decks':
-            return <DeckRows node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
-        case 'text.lyrics':
-            return <LyricsPanel node={node} />;
         case 'video.in':
             return <VideoInPanel node={node} sockets={sockets} />;
         case 'video.out':

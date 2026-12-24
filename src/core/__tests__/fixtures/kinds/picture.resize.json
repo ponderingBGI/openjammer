@@ -1,0 +1,86 @@
+{
+  "id": "picture.resize",
+  "dir": "core/kinds/picture.resize",
+  "in": [
+    {
+      "name": "picture",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "width",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 4096,
+      "unit": "px",
+      "step": 1
+    },
+    {
+      "name": "height",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 4096,
+      "unit": "px",
+      "step": 1
+    },
+    {
+      "name": "fit",
+      "flow": "value",
+      "type": "text",
+      "default": "contain",
+      "choices": [
+        "contain",
+        "cover",
+        "stretch"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "picture",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ],
+      "fail": "hold"
+    },
+    {
+      "name": "said",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    },
+    {
+      "name": "busy",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "zero"
+    },
+    {
+      "name": "progress",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "zero"
+    }
+  ],
+  "clock": "job",
+  "shipped": true,
+  "addon": "pictures"
+}

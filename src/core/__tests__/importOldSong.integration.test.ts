@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import kindsJson from './fixtures/kinds.json';
+import kindsJson from './fixtures/kinds';
 import { TAKE_ASSET, TAKE_FRAMES } from './fixtures/old/songFixture';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';

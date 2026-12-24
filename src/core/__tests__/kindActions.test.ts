@@ -1,7 +1,5 @@
 /** One action per kind the engine has, grouped by the id's prefix, in the registry the ask field searches. */
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { firstCommands } from '../../components/Ask/commands';
@@ -9,9 +7,10 @@ import { buildMenuCtx } from '../../store/actionContext';
 import { _resetForTests, registerAll, searchCommands } from '../../store/commandRegistry';
 import { JOINT_KINDS } from '../joins';
 import { goesOnAWire, kindActionId, kindActions, kindGroup } from '../kindActions';
+import shipped from './fixtures/kinds';
 import { parseKind, type Kind } from '../protocol';
 
-const kinds: Kind[] = (JSON.parse(readFileSync(join(__dirname, 'fixtures/kinds.json'), 'utf8')) as unknown[])
+const kinds: Kind[] = shipped
     .map((raw) => parseKind(JSON.stringify(raw)))
     .filter((kind): kind is Kind => kind !== null);
 

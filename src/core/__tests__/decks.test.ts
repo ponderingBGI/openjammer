@@ -1,7 +1,7 @@
 /** Which edit brings a song in after what plays, and what follows from what a Decks says. */
 
 import { describe, expect, it } from 'vitest';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import { bringing, follows, glideTo, isKept, onRows, playersIn, rowOf, tempoFor, type DecksSaid, lengthAt, namesRow, SHOWN } from '../decks';
 import { docFromLines, type Kind } from '../protocol';
 

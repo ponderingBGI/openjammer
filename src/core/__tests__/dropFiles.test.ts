@@ -29,7 +29,7 @@ import { acceptAsk, dropFiles } from '../dropFiles';
 import { packed, pluginsIn } from '../dropPlugin';
 import { useMorePlugins } from '../morePlugins';
 import { writeWav } from '../coreSamples';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const ok: CoreAnswer = { ok: true, lines: [], reasons: [] };

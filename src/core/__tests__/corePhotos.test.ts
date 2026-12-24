@@ -29,7 +29,7 @@ import { generatorOf } from '../corePictures';
 import type { CoreModel } from '../projection';
 import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
 import { parseTake } from '../pictureRefs';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import older from './fixtures/olderGenerators.json';
 
 /** The shipped kinds, and `my.paint`, a generator of the older shape with one picture input. */

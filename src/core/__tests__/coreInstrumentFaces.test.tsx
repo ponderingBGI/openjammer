@@ -36,7 +36,7 @@ import { faceInputs } from '../faceInputs';
 import { hiddenInputCount, inputShown } from '../shownInputs';
 import { writeWav } from '../coreSamples';
 import { FakeEngine } from './fakeEngine';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 /** What a control says on hover, through the one hint system: its hint, then its explain words. */
 function hoverHint(element: Element): string {

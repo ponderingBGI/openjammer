@@ -11,7 +11,7 @@ import { clickLines, idleTransportLines, instrumentLines, soundLines, takenOutLi
 import { handedOn } from '../keyboardInHand';
 import { deleteLines, emptyOverlay, projectGraph } from '../projection';
 import { applyOp, docFromLines, parseOp, type CoreDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 

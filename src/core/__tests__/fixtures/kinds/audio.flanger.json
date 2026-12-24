@@ -1,0 +1,79 @@
+{
+  "id": "audio.flanger",
+  "dir": "core/kinds/audio.flanger",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "inside": [
+        "copy.audio"
+      ]
+    },
+    {
+      "name": "rate",
+      "flow": "value",
+      "type": "number",
+      "default": 0.2,
+      "min": 0.02,
+      "max": 10,
+      "unit": "Hz",
+      "inside": [
+        "copy.rate"
+      ]
+    },
+    {
+      "name": "depth",
+      "flow": "value",
+      "type": "number",
+      "default": 0.8,
+      "min": 0,
+      "max": 1,
+      "inside": [
+        "copy.depth"
+      ]
+    },
+    {
+      "name": "feedback",
+      "flow": "value",
+      "type": "number",
+      "default": 0.6,
+      "min": 0,
+      "max": 0.9,
+      "inside": [
+        "copy.feedback"
+      ]
+    },
+    {
+      "name": "mix",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1,
+      "inside": [
+        "copy.mix"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "inside": [
+        "copy.audio"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "patch": true,
+  "shipped": true,
+  "addon": "effects"
+}

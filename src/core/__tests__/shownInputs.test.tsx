@@ -17,7 +17,7 @@ import { CoreValueHub } from '../coreValues';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import { hiddenInputCount, inputShown } from '../shownInputs';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const frames: Array<() => void> = [];

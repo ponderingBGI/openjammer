@@ -29,7 +29,7 @@ import {
 } from '../projection';
 import { corePortName } from '../nodeKeys';
 import { docFromLines, emptyDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 // What `oj kinds --json` printed for the shipped kinds, folders shortened
 // (`OJ_HOME=core oj kinds --json`, `dir` made relative to the repository, two-space JSON).

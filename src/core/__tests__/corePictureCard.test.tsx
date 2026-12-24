@@ -23,7 +23,7 @@ import { _forgetJobsForTests, parseJobNews } from '../coreJobs';
 import { useCoreJob, useCorePicture } from '../useCorePicture';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import older from './fixtures/olderGenerators.json';
 
 /** The shipped kinds as an engine lists them where the images API is allowed and ComfyUI, ChatGPT and Gemini are not yet. */

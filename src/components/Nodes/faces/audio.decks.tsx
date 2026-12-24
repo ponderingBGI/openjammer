@@ -33,9 +33,9 @@ import { useLibraryStore } from '../../../store/libraryStore';
 import { atOnce, useGestureBracket } from '../nodeControls';
 import { SocketContext } from '../sockets';
 import { useDialled } from '../useDialled';
-import { useClosing, useColours, type Colours } from './songHooks';
-import { loudest, paintWave, SHARP } from './songTiles';
-import './DeckRows.css';
+import { useClosing, useColours, type Colours } from '../drawn/songHooks';
+import { loudest, paintWave, SHARP } from '../drawn/songTiles';
+import './audio.decks.css';
 
 /** The picture in a strip. */
 const WIDTH = 320;
@@ -48,7 +48,7 @@ const LASTS = 0.07;
 const BAR_LINE = 2;
 const PHRASE = 3;
 
-export function DeckRows({ node }: { node: GraphNode }) {
+export default function DeckRows({ node }: { node: GraphNode }) {
     const data = node.data as Record<string, unknown>;
     const driven = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const root = useRef<HTMLDivElement>(null);

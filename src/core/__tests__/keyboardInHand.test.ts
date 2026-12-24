@@ -1,7 +1,7 @@
 /** One keyboard for the whole song: its cable goes to the instrument in hand, and to nobody else's patch. */
 
 import { describe, expect, it } from 'vitest';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import { patchAfter } from '../joins';
 import { chosenInstrument, givenToNew, handedOn, handLines, isEmptySampler, isInstrument, playerOf } from '../keyboardInHand';
 import { docFromLines, type Kind } from '../protocol';
