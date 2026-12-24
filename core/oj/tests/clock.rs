@@ -157,6 +157,8 @@ fn a_machine_leads_and_the_song_goes_on_when_it_is_gone() {
     stage.hears("transport", "paused position=32.000000 bar=9");
     machine.does(&[0xfb]);
     stage.hears("transport", "bar=9 beat=2");
+    // Pulses that come late on a busy computer say another tempo for a moment.
+    stage.hears("transport", "bpm=126");
     // Pulled out, the song plays on at the tempo it has.
     stage.machines.unplug("Rhythm 28:0");
     stage.hears("clock", r#"clock "Rhythm" leads=on follows=no waits=1"#);
