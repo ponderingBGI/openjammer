@@ -247,6 +247,13 @@
       "flow": "event",
       "type": "trigger",
       "from": "ctl.transport.bar"
+    },
+    {
+      "name": "counting",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "from": "ctl.transport.counting"
     }
   ],
   "out": [

@@ -58,6 +58,9 @@ struct Row {
 #[derive(Clone, Copy)]
 struct Clock {
     on: u32,
+    /// It is about to play: it counts in, or waits for the bar of a clock it
+    /// follows.
+    counts: u32,
     /// Its beat on the frame that is made next, and beats a frame.
     beats: f64,
     per: f64,
@@ -116,6 +119,7 @@ impl Clock {
     /// counted wrong, which is less than its value can say.
     fn begin(&mut self, p: &Ports) -> f64 {
         let on = p.value(IN_CLOCK) >= 0.5;
+        self.counts = (!on && p.value(IN_COUNTING) >= 0.5) as u32;
         if !on {
             self.per = ALONE / 60.0 / p.sample_rate as f64;
             (self.on, self.bar, self.phrase) = (0, LONG_AGO, LONG_AGO);
@@ -156,8 +160,12 @@ impl Clock {
     /// Beats since the line a change waits for, if it is not too late for
     /// it: by the rule of `audio.player`.
     fn due(&self, start: f32) -> Option<f64> {
-        if self.on == 0 || start < 0.5 {
+        if start < 0.5 {
             return Some(0.0);
+        }
+        if self.on == 0 {
+            // While it counts, the lines are still to come.
+            return (self.counts == 0).then_some(0.0);
         }
         if start < 1.5 {
             let part = self.beats - (self.beats as i64) as f64;
@@ -269,9 +277,9 @@ pub fn process(state: &mut State, p: &Ports) {
             (row.loud, row.lows) = (1.0, 1.0);
         }
     }
-    let ran = state.clock.on != 0;
+    let ran = state.clock.on != 0 || state.clock.counts != 0;
     state.change.at += state.clock.begin(p);
-    if ran && state.clock.on == 0 {
+    if ran && state.clock.on == 0 && state.clock.counts == 0 {
         // The line it waits for does not come: a stop calls it off.
         state.waiting = 0;
     }
@@ -283,16 +291,22 @@ pub fn process(state: &mut State, p: &Ports) {
     let mut asked = [0; 2 + ROWS];
     let mut frame = 0;
     while frame < p.frames {
-        let per = state.clock.per;
         // It is over on the first frame that is not before its end.
-        if state.coming > 0 && state.change.at >= state.change.long - 0.01 * per {
+        if state.coming > 0 && state.change.at >= state.change.long - 0.01 * state.clock.per {
             p.emit(OUT_ARRIVED, Event::trigger(frame, state.coming as f32));
             state.arrive();
         }
         while line < lines.len() && lines[line].frame as usize <= frame {
+            if state.clock.counts != 0 {
+                // It begins to play on this frame, before its values say so.
+                (state.clock.on, state.clock.counts) = (1, 0);
+                state.clock.beats = p.value(IN_BEATS) as f64;
+                state.clock.per = p.value(IN_TEMPO) as f64 / 60.0 / p.sample_rate as f64;
+            }
             state.clock.line(lines[line].value() as f64);
             line += 1;
         }
+        let per = state.clock.per;
         for (n, asked) in asked.iter_mut().enumerate() {
             for ask in &p.events(IN_GO + n)[*asked..] {
                 if ask.frame as usize > frame {
