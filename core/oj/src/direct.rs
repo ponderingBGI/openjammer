@@ -104,6 +104,9 @@ struct Sane {
     last: Vec<f32>,
     silent: usize,
     level: f32,
+    /// The frames it takes to come in: a turn after a gap, [`COMES_IN`] after
+    /// it was kept silent.
+    rise: usize,
     /// How many of the last frames were as loud as can be, on each channel,
     /// and how many were counted.
     full: Vec<usize>,
@@ -117,6 +120,10 @@ const LOOKED_AT: usize = 8;
 const JUMPS: usize = 3;
 /// Frames that must be sound before any is heard again.
 const SANE_AGAIN: usize = 2400;
+
+/// The frames a card that was kept silent comes in over, 10 ms at 48 kHz: it
+/// may come into the middle of a sound.
+const COMES_IN: usize = 480;
 /// Over how many frames it is counted how many are as loud as can be. When
 /// most are, on every channel at once, that is no sound either. Two inputs
 /// may well clip together for a while; more than that do not.
@@ -129,6 +136,7 @@ impl Sane {
             last: vec![0.0; channels],
             silent: 0,
             level: 0.0,
+            rise: 0,
             full: vec![0; channels],
             counted: 0,
         }
@@ -160,7 +168,7 @@ impl Sane {
     /// The card was started again: it comes in softly.
     fn again(&mut self) {
         self.last.fill(0.0);
-        self.level = 0.0;
+        (self.level, self.rise) = (0.0, 0);
     }
 
     /// Whether `turn` is chance, wherever in it that begins.
@@ -193,14 +201,14 @@ impl Sane {
         }
         if self.silent > 0 {
             self.silent = self.silent.saturating_sub(frames);
-            self.level = 0.0;
+            (self.level, self.rise) = (0.0, COMES_IN);
             turn.fill(0.0);
         } else if self.level < 1.0 {
-            for (n, frame) in turn.chunks_mut(self.channels).enumerate() {
-                let level = (n + 1) as f32 / frames as f32;
-                frame.iter_mut().for_each(|sample| *sample *= level);
+            let step = 1.0 / self.rise.max(frames) as f32;
+            for frame in turn.chunks_mut(self.channels) {
+                self.level = (self.level + step).min(1.0);
+                frame.iter_mut().for_each(|sample| *sample *= self.level);
             }
-            self.level = 1.0;
         }
     }
 }
@@ -1489,7 +1497,17 @@ mod tests {
             }
         };
         assert!((70..80).contains(&turns), "{turns}");
-        assert!(first[0] < 0.02 && first[127] == 0.5);
+        assert!(first[0] < 0.002 && first[127] < 0.04);
+        for _ in 0..COMES_IN / 32 {
+            sane.pass(&mut [0.5; 128]);
+        }
+        let mut turn = [0.5; 128];
+        sane.pass(&mut turn);
+        assert_eq!(turn, [0.5; 128]);
+        // After a gap it is there again within a turn.
+        sane.again();
+        sane.pass(&mut turn);
+        assert!(turn[0] < 0.02 && turn[127] == 0.5);
     }
 
     #[test]
