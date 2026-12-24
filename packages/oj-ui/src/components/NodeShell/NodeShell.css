@@ -236,6 +236,25 @@
     .is-aimed .oj-port-row__label { opacity: 1; }
 }
 
+/* ---- Gone into ------------------------------------------------------- */
+
+/* The canvas is wider than high: its sockets stand in a row, and what was folded comes out beside its face.
+   A device is drawn as it is. */
+.oj-node.is-room:not(.is-device) > .oj-node__content:has(.oj-node__fold) {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 0 24px;
+    align-items: start;
+    width: max-content;
+
+    > .oj-node__ports { grid-column: 1 / -1; margin-bottom: 12px; }
+    > .oj-node__ports > * { flex-direction: row; align-items: center; gap: var(--space-md); }
+    > :nth-child(1 of :not(.oj-node__ports)) { grid-row: 2 / span 9; grid-column: 1; }
+    .oj-node__fold { width: auto; min-width: 0; }
+    /* As it comes out of the first column. */
+    > :not(.oj-node__ports) ~ .oj-node__fold + .oj-node__fold { margin-top: 12px; }
+}
+
 /* ---- Degraded state -------------------------------------- */
 
 .oj-node.is-watchdog-bypassed {

@@ -11,7 +11,8 @@
 
 import { create } from 'zustand';
 import { writeWav } from '../core/coreSamples';
-import { dropSounds, useArrangementStore } from '../store/arrangementStore';
+import { PPQ } from '../core/wire';
+import { dropSounds, tempoPlayedTo, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useHistoryStore } from '../store/historyStore';
 import { laneOf, laneTrack, type OpenLane } from './beginSong';
@@ -55,6 +56,8 @@ export interface Phrase {
     notes: InkNote[];
     /** What a microphone heard, in place of notes: it grows as it sounds. */
     take?: Take;
+    /** The tempo of the song it was sung to, 0 where nothing kept time ({@link tempoSungTo}): said once it is over. */
+    bpm?: number;
     /** On its way into the song. */
     keeping?: boolean;
     /** It is in the song now. */
@@ -100,7 +103,7 @@ export interface InkState {
     /** A phrase begins to sound at a microphone, at `place` in the song. */
     sound: (node: string, take: Take, at: number, place: InkPlace) => void;
     /** What a phrase holds has ended, or it goes into the song. */
-    turned: (id: number, how?: Pick<Phrase, 'keeping' | 'looped'>) => void;
+    turned: (id: number, how?: Pick<Phrase, 'keeping' | 'looped' | 'bpm'>) => void;
     /** The song was at `startTick` at `at`, and the phrase begins there. What was struck before that is the first beat, struck early. */
     begins: (id: number, startTick: number, at: number) => void;
     /** Look at the phrase before (-1) or after (1) the one shown. */
@@ -381,6 +384,16 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
     return { verbs: [{ kind: 'compound', verbs }], selectedClipIds, selectedNoteIds };
 }
 
+/** The tempo of the song that what a microphone heard was sung to, asked as it ends: 0 where nothing kept time, or the tempo was moved meanwhile. */
+export function tempoSungTo(phrase: Phrase): number {
+    const { arrangement } = useArrangementStore.getState();
+    if (!arrangement || !phrase.along) return 0;
+    const own = laneOf(phrase.on);
+    const bpm = tempoPlayedTo(phrase.startTick, phrase.startTick + endOf(phrase), typeof own === 'string' ? own : undefined);
+    const began = (phrase.ticksPerMs * 60_000) / (arrangement.ppq ?? PPQ);
+    return Math.abs(began - bpm) < 0.001 ? bpm : 0;
+}
+
 /** Keep what a microphone heard: a sound of the song, on the microphone's own track. */
 async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | undefined, choose: boolean, over: boolean): Promise<void> {
     const { turned, setKept } = useInk.getState();
@@ -396,7 +409,7 @@ async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | und
     const { clipIds, problems } = await dropSounds(() => {
         const { trackId, verbs } = laneTrack(on, mintId);
         return { trackIds: [trackId], verbs };
-    }, from, [{ file, name, lead: take.lead, layer: lies ? heardLayer(track!, from, to) + (over ? 1 : 0) : 0 }]);
+    }, from, [{ file, name, lead: take.lead, layer: lies ? heardLayer(track!, from, to) + (over ? 1 : 0) : 0, bpm: phrase.bpm ?? tempoSungTo(phrase) }]);
     if (clipIds.length) {
         setKept(phrase.id, true, { made: clipIds, lies: [from, to] });
         if (choose) chooseKept(phrase, clipIds);

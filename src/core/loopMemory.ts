@@ -5,7 +5,7 @@
  * or a file) is drawn from its file once that is read ({@link alongLoop}).
  */
 
-import { LOOPER_LAYERS } from './liveFaces';
+import { LOOPER_LAYERS } from './kindPorts';
 
 /** How many parts a row has. */
 export const PARTS = 96;

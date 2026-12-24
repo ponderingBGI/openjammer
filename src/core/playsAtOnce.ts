@@ -37,11 +37,13 @@
  */
 
 import { afterStrip, backstage, TRACK_KIND } from './backstage';
+import { LOOPER, turnedLike } from './effectsLike';
 import { mixesOf } from './faderLast';
-import { controllerWithPads, PADS } from './drumPads';
+import { controllerWithPads } from './drumPads';
 import { hears as hearing, jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
 import { handLines, isEmptySampler, isInstrument, playerOf, plays } from './keyboardInHand';
-import { PLAYED_BY_HAND, stepInput } from './liveFaces';
+import { PADS, stepInput } from './kindPorts';
+import { PLAYED_BY_HAND } from './liveFaces';
 import { MACHINE, machineMeant } from './machines';
 import { heardThrough, MASTER, masterOf } from './master';
 import { MORPH_KIND } from './morph';
@@ -57,7 +59,6 @@ export const PLAYER = 'audio.player';
 const STEPS = 'note.steps';
 const TUNER = 'audio.tuner';
 const MICROPHONE = 'audio.in';
-const LOOPER = 'audio.looper';
 
 /** What a new sequencer plays, in sixteenths, a rest where there is none: a melody on white keys, or a beat where it plays drums. */
 const MELODY = [57, -1, 64, 60, -1, 67, 64, 60];
@@ -123,20 +124,12 @@ export function copyBehind(model: CoreModel, claimed: ReadonlySet<string>, node:
     const lines = passes ? playsAtOnce(model, claimed, kind, on ? new Map<string, number | string>([...sets, [SWITCH, 0]]) : sets, on?.beside ?? node, on?.id) : null;
     if (!lines) return null;
     const copy = lines[0]!.split(' ')[1]!;
-    const joints = jointsOf(was.patch);
     const taken = new Set([...claimed, copy]);
-    const wires = [...was.patch.wires];
-    const into = (from: string, to: string, but?: string): string[] => wires.flatMap(([end, source]) => {
-        const [target, port] = splitRef(end);
-        if (target !== from || port === but) return [];
-        const [id, output] = splitRef(source);
-        const joint = joints.has(id) ? was.patch.nodes.get(id) : undefined;
-        if (!joint) return !model.patch.nodes.has(id) ? [] : [`wire ${source} -> ${to}.${port}`];
-        const own = freeName(model, id.replace(/\d+$/, '') || id, taken);
+    return [...lines, ...turnedLike(was.patch, model.patch, node, copy, passes!.in.name, (base) => {
+        const own = freeName(model, base, taken);
         taken.add(own);
-        return [[`node ${own} ${joint.kind}`, ...[...joint.sets].map(([name, value]) => `${name}=${value}`)].join(' '), ...into(id, own), `wire ${own}.${output} -> ${to}.${port}`];
-    });
-    return [...lines, ...into(node, copy, passes!.in.name)];
+        return own;
+    })];
 }
 
 /** The lines that join a node of the patch, which nothing is wired to yet, to what plays there. None when nobody can say where. */

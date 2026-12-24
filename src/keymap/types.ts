@@ -3,7 +3,7 @@ import type { KeyCombo } from '../store/keybindingsStore';
 
 /** Where keys can mean something of their own: a place of the app, or inside a clip in the timeline. */
 export type KeymapSurface = SurfaceId | 'pianoroll';
-export type KeymapScope = 'text' | 'modal' | 'surface' | 'global';
+export type KeymapScope = 'text' | 'surface' | 'global';
 
 export interface BindingEntry {
     actionId: string;

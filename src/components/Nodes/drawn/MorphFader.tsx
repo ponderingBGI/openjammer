@@ -102,8 +102,7 @@ export function MorphFader({ node }: { node: GraphNode }) {
         // The press is the fader's, so the card neither moves nor opens.
         event.preventDefault();
         event.stopPropagation();
-        holdDial(node.id, 'at');
-        if (at.driven) return;
+        if (holdDial(node.id, 'at', event.currentTarget) || at.driven) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
         // For its arrow keys. A hand needs no ring to know where it is.
         event.currentTarget.focus({ preventScroll: true, focusVisible: false } as FocusOptions);

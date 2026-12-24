@@ -43,6 +43,7 @@ import { beginSong } from '../../song/beginSong';
 import { emptySong } from '../../song/emptySong';
 import { recordNow } from '../../song/recordNow';
 import { releaseChromeFocus } from './chromeFocus';
+import { useDevices } from '../../midi/deviceStore';
 import { usePressedBy } from './usePressedBy';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { toggleTransport } from '../../core/toggleTransport';
@@ -105,6 +106,8 @@ export function TransportPillHost() {
     const usePatchAlone = clockParts?.usePatchAlone ?? useAlone;
     const alone = usePatchAlone();
 
+    // Each of its buttons is there to be given a pad, also those that nothing calls for yet.
+    const learning = useDevices((state) => state.learning);
     // The pad that presses a button is named with its key.
     const by = usePressedBy();
     const words = useMemo(() => Object.fromEntries(Object.entries(TRANSPORT_WORDS).map(([part, hint]) => {
@@ -283,7 +286,7 @@ export function TransportPillHost() {
                 onPlayToggle={toggleTransport}
                 playLabel={holdsSound ? 'Start sound' : 'Play'}
                 stopLabel={holdsSound ? 'Hold all sound' : arrangement ? 'Stop' : 'Pause'}
-                record={isRecording || armed ? {
+                record={isRecording || armed || learning ? {
                     recording: isRecording && !recordStarting,
                     outsidePunch,
                     onToggle: () => {
@@ -293,9 +296,9 @@ export function TransportPillHost() {
                 position={position}
                 positionRef={positionRef}
                 tempo={tempo && { ...tempo, openRef: openTempo }}
-                loop={loops ? { on: loopEnabled, onToggle: toggleLoop } : undefined}
+                loop={loops || learning ? { on: loopEnabled, onToggle: toggleLoop } : undefined}
                 metronome={
-                    arrangement
+                    arrangement || learning
                         ? {
                               on: clickEnabled,
                               countInBars,

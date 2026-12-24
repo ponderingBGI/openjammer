@@ -103,8 +103,14 @@ begins the song, and a file that is no sound goes to the canvas as its card.
 **A loop goes with the song** (`src/song/loopTempo.ts`). A sound of up to a minute that is whole bars
 long, at the tempo in its name or the one the engine hears in it, lands on its bars and follows the
 song's tempo in its own key; in a song with nothing in it yet, the song takes the loop's tempo. The ring
-on a clip gives any sound its own speed back, or lets it follow: a take from the tempo it was played
-to. What was sung or played here is as it was played until then.
+on a clip gives any sound its own speed back, or lets it follow, from the tempo the song has now.
+
+**A take goes with the song too**, when it was played to something: the click, a sequencer on the
+canvas, or a clip on another track that goes with the tempo itself (`playedTo` in the same file). It
+remembers the tempo it was played to, also when it is kept only later, sounds exactly as it was played at
+it, and keeps its place on the beat when the song gets another. What was played with nothing to keep
+time, or while the tempo moved, keeps its own speed. So do free takes played one over the other: they
+stay together, and the song can be given their tempo afterwards.
 
 **A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
 go like a sound, on a bar line unless another grid was chosen; a file of several parts let go on
@@ -122,7 +128,8 @@ the root of how many they are, so a song of ten parts is about as loud as one in
 
 **A project of another program into the song** (`src/song/dropProject.ts`,
 `src/song/files/readDawproject.ts`). A DAWproject, the open format Bitwig Studio, Studio One and Cubase
-save, is let go like a MIDI file: on the canvas or on the timeline. Its tracks come in the groups they
+save, is let go like a MIDI file: on the canvas or on the timeline. So is a set of Ableton Live, with the
+folder of its project or a zip of that, because its sounds lie beside it. Its tracks come in the groups they
 are in, with their names, colours, levels and pan, the lines that move those, their clips with loops,
 fades and levels, their notes, their sounds and the marks. A track of notes is played by the instrument
 its name says (`playsOld` in `src/core/recorded.ts`), and by a piano when it says none. In a song with no
@@ -133,8 +140,15 @@ along. All of it is one step of undo.
 What stays behind is said on the timeline: a sound that was stretched more in one place than in
 another is stretched evenly, one that is played at two paces keeps the one most of it has,
 and a sound that is not in the file is missing. Plugins,
-sends, the clip launcher and tracks with nothing on them are left out. Pro Tools and Ableton Live
-do not write this format: bring their songs as one sound file per track and a MIDI file.
+sends, the clip launcher and tracks with nothing on them are left out. Pro Tools does not write a
+format others read: bring its songs as one sound file per track and a MIDI file.
+
+A set of Live (`src/song/files/readLiveSet.ts`) is said again as a DAWproject and read as one, so both
+end up the same. A clip that is tuned there becomes a sound of its own, at that pitch. When nothing is
+on the arrangement, the scenes of the Session View come one after another, each with a mark. In a
+folder with several sets the newest at the top opens; Live's own `Backup` folder is not looked in
+(`src/song/files/liveFolders.ts`). The files are read when they are wanted, one at a time
+(`src/utils/fileSet.ts`), so a zip of a gigabyte opens too.
 
 **A track of sound has a card** on the canvas (`src/components/Nodes/TrackFace.tsx`): its clips as
 one wave on the track's colour, with the playhead; a press or a drag on the wave moves the song
@@ -256,8 +270,8 @@ a bass can be written without a keyboard or a cable, and its track begins with t
 a sequencer or an arpeggiator plays has none. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
 
 On the canvas `E` goes into the one chosen node that can be entered (a Song opens the timeline)
-and `Q` comes out. A card with nothing inside, such as a MIDI device, comes close instead and fills
-the canvas, until `Q` (`cardRoom.ts`).
+and `Q` comes out. A card with nothing inside spreads out over the canvas instead, with all its
+dials, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
@@ -749,8 +763,11 @@ what is chosen afterwards.
 
 **Below the last lane** a clip, or a copy of one, gets a track of its own, which rolls out under the hand
 before it lets go (`LanesToBe`). It sounds as it did: the track brings a copy of its instrument as it is
-set now, turned by what turns that one, and is heard where the track it comes from is, behind the same
-effects (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`). Clips of several tracks get one each.
+set now, turned by what turns that one, and is heard where the track it comes from is, behind effects of
+its own, set and turned alike (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`,
+`src/core/effectsLike.ts`), as is a track doubled with **Ctrl/Cmd+D**: the two are two channels, and the
+fader of one moves nothing of the other. What more than one sound goes through stays shared, and as much
+of the new track goes to the effects that tracks share. Clips of several tracks get one each.
 
 **At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
 timeline along for as long as it is held there: a clip, a note, a frame, a stretch of time,
@@ -979,11 +996,10 @@ out from the song as the gesture found it, so what a drag only passes over is wh
 ### Key resolution and the `inherit` allowlist
 
 Resolution is inside-out and, in order: an editable target or a native text copy yields
-outright; a live pointer drag consumes everything except Escape; the top-most modal is
-exclusive; then the focused binding set, each enclosing DOM surface outward, the active app
-surface if it is not already in that ancestry, and finally the global sets. The first entry
-whose combo matches, whose `guard` does not return `false`, and whose `run` returns `true`
-wins and calls `preventDefault`.
+outright; a live pointer drag consumes everything except Escape; then the focused binding
+set, each enclosing DOM surface outward, the active app surface if it is not already in that
+ancestry, and finally the global sets. The first entry whose combo matches, whose `guard`
+does not return `false`, and whose `run` returns `true` wins and calls `preventDefault`.
 
 **Fall-through is allowlisted, not blanket.** Only the innermost surface runs its whole set.
 An enclosing surface contributes just the entries flagged `inherit: true` on the

@@ -12,13 +12,12 @@ import { useGraphStore } from '../store/graphStore';
 import { throughTrack } from './backstage';
 import type { CoreSession } from './CoreSession';
 import { flips } from './flips';
+import { PADS } from './kindPorts';
 import { PLAYED_BY_HAND } from './liveFaces';
 import { CORE_KIND_KEY } from './nodeKeys';
 import { only } from './passes';
 import type { CoreModel } from './projection';
 import { parseConst } from './protocol';
-
-export const PADS = 'pads';
 
 const padsFree = (model: Pick<CoreModel, 'patch'>, id: string) => ![...model.patch.wires.values()].includes(`${id}.${PADS}`);
 

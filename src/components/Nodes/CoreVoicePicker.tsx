@@ -1,134 +1,165 @@
 /**
- * The picker on an instrument's card (`instrument.*`, `audio.voice`,
- * `audio.drums`, `audio.soundfont`): the name of what it plays is a button, and pressing it
- * opens a search and a list grouped by family, on the shared `Menu` (roving Arrow, Home and End focus, Escape).
+ * What an instrument's card plays (`instrument.*`, `audio.voice`, `audio.drums`,
+ * `audio.soundfont`), and all it could play instead: a press on the name opens
+ * them as small pictures. The card comes close for it, and they stand in the
+ * place of its dials.
  *
- * A row makes the node that instrument (`playInstrument`), or sets a font's
- * `bank` and `preset` (`coreInstruments.ts`), as one step of undo. The list opens inside the card rather than over the canvas, so it
- * pans and zooms with the node and is never cut off by its edge.
+ * One that is pressed is heard at once (`tryOut.ts`), and the pictures stay, so
+ * one after the other is tried while the song goes on. They go when the card is
+ * closed, with Escape or with another press on the name. While a keyboard is switched on its
+ * letters go on playing; without one they are typed to find an instrument.
+ *
+ * A picture makes the node that instrument (`playInstrument`), or sets a font's
+ * `bank` and `preset` (`coreInstruments.ts`), each as one step of undo.
  */
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Hint, Input, Menu, MenuCategory, MenuItem } from '@openjammer/oj-ui';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Hint, Input } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
-import { instrumentRows, isCurrent, soundfontRows, type PickerGroup, type PickerRow } from '../../core/coreInstruments';
+import { modeNode } from '../../core/coreKeys';
+import { instrumentRows, isCurrent, soundfontRows } from '../../core/coreInstruments';
+import { useCoreRuntime } from '../../core/coreRuntime';
 import { playInstrument } from '../../core/names';
-import { useModalKeymap } from '../../keymap/useKeymap';
+import { tryOut } from '../../core/tryOut';
+import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
+import { comeClose, makeRoomFor, stepBack } from '../Canvas/cardRoom';
+import { KindToy } from './drawn/KindToy';
 import { playedBy, playedName } from './playedBy';
 import './CoreVoicePicker.css';
 
+const COLUMNS = 5;
+const STEPS: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: COLUMNS, ArrowUp: -COLUMNS };
+
 /** The picker of an instrument or a SoundFont node. */
 export function VoicePicker({ node, kind }: { node: GraphNode; kind: string }) {
-    const font = kind === 'audio.soundfont';
-    const updateNodeData = useGraphStore((state) => state.updateNodeData);
-    const data = node.data as Record<string, unknown>;
-    const driven = (data.coreDriven ?? {}) as Record<string, string>;
-    const ports = font ? ['bank', 'preset'] : ['family'];
-    const wired = ports.filter((port) => port in driven);
-    const values = playedBy(node, kind);
+    const driven = (node.data.coreDriven ?? {}) as Record<string, string>;
+    const wired = (kind === 'audio.soundfont' ? ['bank', 'preset'] : ['family']).filter((port) => port in driven);
     const name = playedName(node, kind);
-    const [open, setOpen] = useState(false);
-    const [query, setQuery] = useState('');
-    const searchRef = useRef<HTMLInputElement>(null);
-    const listRef = useRef<HTMLDivElement>(null);
-    const rootRef = useRef<HTMLDivElement>(null);
+    const things = useId();
     const buttonRef = useRef<HTMLButtonElement>(null);
-    // While the list is open it owns the keyboard: no canvas letter (a note in play mode) fires.
-    useModalKeymap(`voice-picker-${node.id}`, open);
-    useEffect(() => {
-        if (open) searchRef.current?.focus();
-    }, [open]);
-    // A press anywhere else closes it, so the canvas and its shortcuts are the player's again.
-    useEffect(() => {
-        if (!open) return undefined;
-        const away = (event: PointerEvent) => {
-            if (!(event.target instanceof Node) || !rootRef.current?.contains(event.target)) {
-                setOpen(false);
-                setQuery('');
-            }
-        };
-        document.addEventListener('pointerdown', away, true);
-        return () => document.removeEventListener('pointerdown', away, true);
-    }, [open]);
-    const groups: PickerGroup[] = useMemo(() => (font ? soundfontRows(query) : instrumentRows(query)), [font, query]);
-    const close = () => {
-        setOpen(false);
-        setQuery('');
-    };
-    // Escape and a choice hand focus back to the button, so the keyboard stays where it was.
-    const closeHere = () => {
-        close();
-        buttonRef.current?.focus();
-    };
-    const choose = ({ choice, sets }: PickerRow) => {
-        if (choice) void playInstrument(node.id, choice);
-        else updateNodeData<NodeData>(node.id, { ...sets });
-        closeHere();
-    };
-    const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-        event.stopPropagation();
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            closeHere();
-        } else if (event.key === 'ArrowDown') {
-            event.preventDefault();
-            listRef.current?.querySelector<HTMLElement>('.oj-menu-item:not([aria-disabled="true"])')?.focus();
+    const [asked, setAsked] = useState(false);
+    const inside = useCanvasStore((state) => state.roomNodeId === node.id);
+    const open = asked && inside;
+    if (asked && !inside) setAsked(false);
+    // The pictures are wider than the dials.
+    useEffect(() => { if (inside) makeRoomFor(node.id); }, [open, inside, node.id]);
+    /** Whether the card has come close only for this. */
+    const cameClose = useRef(false);
+    const show = () => {
+        cameClose.current = !inside;
+        if (!inside) {
+            useGraphStore.getState().selectNode(node.id);
+            comeClose(node.id);
         }
+        setAsked(true);
     };
-    return <div ref={rootRef} className="core-voice-picker" onMouseDown={(event) => event.stopPropagation()} onBlur={(event) => {
-        // Focus that moves out of the picker (Tab, or a click on something focusable) closes it too.
-        if (open && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) close();
-    }} onKeyDown={(event) => {
+    const close = () => {
+        setAsked(false);
+        if (cameClose.current) stepBack();
+        buttonRef.current?.focus({ preventScroll: true });
+    };
+    return <div className="core-voice-picker" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         // Space and Enter press what has focus here; they are not the canvas's.
         if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
+        if (event.key !== 'Escape' || !open) return;
+        event.stopPropagation();
+        event.preventDefault();
+        close();
     }}>
         <Hint
             hint={wired.length ? `${wired.join(' and ')} ${wired.length > 1 ? 'are' : 'is'} driven by ${wired.map((port) => driven[port]).join(', ')}` : 'Choose what it plays'}
-            explain={wired.length || !font ? undefined : 'General MIDI names; a font of its own may keep other presets, set by number in More.'}
+            explain={wired.length || kind !== 'audio.soundfont' ? undefined : 'General MIDI names; a font of its own may keep other presets, set by number in More.'}
         ><button
             ref={buttonRef}
             type="button"
             className="core-voice-picker__name"
-            aria-haspopup="menu"
+            aria-haspopup="listbox"
             aria-expanded={open}
+            aria-controls={open ? things : undefined}
             aria-label={`${node.id} plays ${name}: choose an instrument`}
-            // A row sets every port at once, so a wire on any of them leaves the choice to the wire.
+            // One of them sets every port at once, so a wire on any leaves the choice to the wire.
             disabled={wired.length > 0}
-            onClick={() => (open ? close() : setOpen(true))}
+            onClick={() => (open ? close() : show())}
         >
             <span className="core-voice-picker__label">{name}</span>
             <span className="core-voice-picker__caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
         </button></Hint>
-        {open && <div className="core-voice-picker__panel">
-            <Input
-                ref={searchRef}
-                className="core-voice-picker__search"
-                placeholder="Search instruments…"
-                aria-label="Search instruments"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={searchKeys}
-            />
-            <div className="core-voice-picker__list" ref={listRef}>
-                {groups.length === 0
-                    ? <p className="core-voice-picker__empty">No match</p>
-                    : <Menu ariaLabel={`${node.id}: choose an instrument`} onEscape={closeHere}>
-                        {groups.flatMap((group) => [
-                            <MenuCategory key={`cat-${group.label}`} label={group.label} />,
-                            ...group.rows.map((row) => {
-                                const current = row.choice ? row.choice.kind === kind : isCurrent(row, values);
-                                return <MenuItem
-                                    key={row.key}
-                                    className={`core-voice-picker__item${current ? ' is-current' : ''}`}
-                                    aria-current={current || undefined}
-                                    label={<span className="core-voice-picker__row"><span>{row.label}</span>{row.hint && <span className="core-voice-picker__hint">{row.hint}</span>}</span>}
-                                    onSelect={() => choose(row)}
-                                />;
-                            }),
-                        ])}
-                    </Menu>}
-            </div>
-        </div>}
+        {open && <Things id={things} node={node} kind={kind} />}
+    </div>;
+}
+
+function Things({ id, node, kind }: { id: string; node: GraphNode; kind: string }) {
+    const kinds = useCoreRuntime((state) => state.binding?.session.kinds);
+    const values = playedBy(node, kind);
+    const [query, setQuery] = useState('');
+    const rows = useMemo(() => (kind === 'audio.soundfont' ? soundfontRows(query) : instrumentRows(query)), [kind, query]);
+    const playing = rows.findIndex((row) => (row.choice ? row.choice.kind === kind : isCurrent(row, values)));
+    /** Which one the hand or an arrow points at: until then the one it plays, or the first that was found. */
+    const [pointed, setPointed] = useState<{ query: string; at: number } | null>(null);
+    const at = pointed?.query === query ? Math.min(pointed.at, rows.length - 1) : Math.max(0, playing);
+    const searchRef = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+        if (!modeNode()) searchRef.current?.focus({ preventScroll: true });
+    }, []);
+    const listRef = useRef<HTMLUListElement>(null);
+    const intoSight = (index: number) => listRef.current?.children[index]?.scrollIntoView?.({ block: 'nearest' });
+    // Turned to from beside the name, it is seen here too.
+    useEffect(() => { intoSight(playing); }, [playing]);
+
+    const choose = (index: number) => {
+        const row = rows[index];
+        if (!row) return;
+        const { choice, sets } = row;
+        const heard = () => tryOut(node.id, choice ?? { kind: row.kind, name: row.label, sets });
+        // The one it plays is heard again.
+        if (index === playing) return heard();
+        if (choice) return void playInstrument(node.id, choice).then(heard);
+        useGraphStore.getState().updateNodeData<NodeData>(node.id, { ...sets });
+        void useCoreRuntime.getState().binding?.idle().then(heard);
+    };
+    const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+        if (event.key === 'Enter') choose(at);
+        const step = STEPS[event.key];
+        // In a word the arrows go along it.
+        if (!step || (query && Math.abs(step) === 1)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const to = at + step;
+        if (!rows[to]) return;
+        setPointed({ query, at: to });
+        intoSight(to);
+    };
+    return <div className="core-voice-picker__things">
+        <Input
+            ref={searchRef}
+            className="core-voice-picker__search"
+            placeholder="Search instruments…"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={id}
+            aria-activedescendant={rows[at] ? `${id}-${at}` : undefined}
+            aria-label="Search instruments"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={onKeyDown}
+        />
+        {/* A press on one of them leaves the focus where it is. */}
+        <ul ref={listRef} id={id} role="listbox" aria-label={`${node.id}: choose an instrument`} onMouseDown={(event) => event.preventDefault()}>
+            {rows.map((row, i) => <li
+                key={row.key}
+                id={`${id}-${i}`}
+                role="option"
+                aria-selected={i === playing}
+                className={i === at ? 'is-pointed' : undefined}
+                onPointerMove={() => { if (i !== at) setPointed({ query, at: i }); }}
+                // Chosen by hand, the keys are the song's again: Space plays it, and undo takes this one back.
+                onClick={() => { searchRef.current?.blur(); choose(i); }}
+            >
+                <span className="core-voice-picker__picture"><KindToy kind={kinds?.get(row.kind)} lively={i === at} /></span>
+                <span>{row.label}</span>
+            </li>)}
+        </ul>
+        {rows.length === 0 && <p className="core-voice-picker__empty">No match</p>}
     </div>;
 }
