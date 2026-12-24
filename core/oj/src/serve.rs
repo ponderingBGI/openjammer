@@ -9233,13 +9233,17 @@ mod tests {
             said.iter().any(|e| e.contains("does not start")),
             "{said:?}"
         );
-        // Both addresses are free again at once, for the next service in
-        // this process.
+        // Both addresses are free again, for the next service in this
+        // process: at once, or when a program that was just started (to ask
+        // for real-time priority) has let go of what it was born with.
+        let free = |a: &str| std::net::TcpListener::bind(a).is_ok();
         for address in [&tcp, &ws] {
-            assert!(
-                std::net::TcpListener::bind(address.as_str()).is_ok(),
-                "{address} is still held"
-            );
+            let began = Instant::now();
+            while !free(address) {
+                let held = began.elapsed();
+                assert!(held < Duration::from_secs(2), "{address} is still held");
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         let _ = std::fs::remove_dir_all(&root);
     }
