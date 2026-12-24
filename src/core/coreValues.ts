@@ -26,7 +26,7 @@
 import type { CoreSession } from './CoreSession';
 import { formatNumber } from './protocol';
 
-/** Schedules one call, before the next paint. Defaults to `requestAnimationFrame`. */
+/** Schedules one call, before the next paint. Defaults to `requestAnimationFrame`, and to a clock where no frame comes. */
 type FrameScheduler = (flush: () => void) => void;
 
 /** What the hub has done, for the cost to be measured. */
@@ -45,9 +45,25 @@ interface CoreValueStats {
 
 type Listener = (value: string | undefined) => void;
 
+/**
+ * How long a frame is waited for. A window that is hidden draws none, and one that is busy few,
+ * but what a hand on a device does goes into the song all the same.
+ */
+export const FRAME_LATE_MS = 100;
+
 const defaultScheduler: FrameScheduler = (flush) => {
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => flush());
-    else setTimeout(flush, 16);
+    if (typeof requestAnimationFrame !== 'function') {
+        setTimeout(flush, 16);
+        return;
+    }
+    const frame = requestAnimationFrame(() => {
+        clearTimeout(late);
+        flush();
+    });
+    const late = setTimeout(() => {
+        cancelAnimationFrame(frame);
+        flush();
+    }, FRAME_LATE_MS);
 };
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
