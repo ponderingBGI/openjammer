@@ -307,7 +307,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                 if (tempoIsShared()) return;
                 this.before ||= status.bpm;
                 this.moved.set(player, { from: this.before, to: target });
-                void takeTempo(binding, target, { beats, aside: true });
+                void takeTempo(binding, target, { beats, aside: true, given: true });
             };
             if (glide.after) this.later = { row, go: () => go(glide.beats) };
             else go(glide.beats);
@@ -367,7 +367,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                     const { node } = useCoreTransport.getState();
                     if (back.tempo && node && !tempoIsShared()) {
                         this.moved.set(one.player, back.tempo);
-                        void binding.applyEdit(() => [`set ${node}.bpm ${back.tempo!.to}`], '', { record: false, aside: true });
+                        void binding.applyEdit(() => [`set ${node}.given ${back.tempo!.to}`, `set ${node}.bpm ${back.tempo!.to}`], '', { record: false, aside: true });
                     }
                     this.settle();
                 } else if (one.played && !beginsSet(Number(session.patch.nodes.get(one.player)?.sets.get('follow') ?? 1) >= 0.5)) void bringIn(binding, one.player);
