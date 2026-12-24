@@ -49,6 +49,8 @@ function struck(time: number, beats: readonly number[], bar: number, rings: numb
 /** How the numbers of a drawing go while it is alive. */
 const MOVES: Readonly<Record<string, (rest: Values, time: number, alive: number) => Values>> = {
     'audio.filter': ({ cutoff }, time, alive) => ({ cutoff: cutoff! * 2 ** (alive * 2.2 * Math.sin(TURN * 0.45 * time)) }),
+    'audio.eq': (_, time, alive) => ({ low: alive * 12 * Math.sin(TURN * 0.35 * time), mid: alive * -9 * Math.sin(TURN * 0.5 * time), high: alive * 11 * Math.sin(TURN * 0.6 * time) }),
+    'audio.pitch': ({ shift }, time, alive) => ({ shift: shift! * (1 - alive * 1.6 * sway(time, 0.45)) }),
     'audio.distortion': ({ drive }, time, alive) => ({ drive: clamp(drive! + alive * sway(time, 0.6) * 0.8, 0, 1) }),
     'audio.delay': (rest, time, alive) => ({ time: rest.time! * (1 + alive * 0.9 * sway(time, 0.45)) }),
     'audio.reverb': ({ size }, time, alive) => ({ size: clamp(size! + alive * 0.5 * (sway(time, 0.45) * 2 - 1) * (1 - size!), 0, 1) }),
