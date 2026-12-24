@@ -148,7 +148,7 @@ export function buildAppCommands(): Array<Command | Action> {
       id: "app.library",
       title: "Library",
       group: "App",
-      aka: ["sounds", "samples", "my sounds", "browser"],
+      aka: ["sounds", "samples", "my sounds", "browser", "my recordings", "where are my recordings", "where is my recording"],
       keywords: ["files", "takes", "recordings", "folder"],
       targets: ["global"],
       surfaces: ["palette"],

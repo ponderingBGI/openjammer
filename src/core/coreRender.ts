@@ -176,9 +176,9 @@ type DesktopInvoke = <T>(command: string, args?: Record<string, unknown>) => Pro
  * In the desktop app: the system's save dialog, then a copy of the rendered
  * file from the patch's folder of stored bytes to the place chosen. Resolves
  * to that place, or null when the person cancelled. The app copies only a file
- * of that folder.
+ * of that folder, by its path or by its hash alone.
  */
-export function saveRenderOnDesktop(invoke: DesktopInvoke, rendered: Rendered, fileName: string): Promise<string | null> {
+export function saveRenderOnDesktop(invoke: DesktopInvoke, rendered: Pick<Rendered, 'path'>, fileName: string): Promise<string | null> {
     return invoke<string | null>('core_save_render', { file: rendered.path, name: fileName });
 }
 

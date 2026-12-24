@@ -72,6 +72,7 @@
 mod next;
 
 use crate::card_watch::{Left, Losses, Watch};
+use crate::cost::Costs;
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::input::Input;
@@ -1163,8 +1164,12 @@ struct Service {
     /// that asked and when, and each its file and key.
     to_load: BTreeMap<String, (u64, Instant, [String; 2])>,
     /// What the editors gave the parameters of nodes inside groups, not set
-    /// there yet, and when each node was last given one.
-    inner_values: HashMap<String, (Instant, BTreeMap<crate::plugins::Param, f32>)>,
+    /// there yet, by node.
+    inner_values: HashMap<String, InnerValues>,
+    /// The controls held in their windows, and when each last moved.
+    inner_held: HashMap<(String, crate::plugins::Param), Instant>,
+    /// What takes back the values set there, until it is told as a step.
+    inner_undo: BTreeMap<String, InnerUndo>,
     /// The states kept since the service started.
     states_made: BTreeSet<[u8; 32]>,
     /// Where a thread of the service gives back what it did: a scan.
@@ -1853,6 +1858,8 @@ fn serve_one(
         with_edit: None,
         to_load: BTreeMap::new(),
         inner_values: HashMap::new(),
+        inner_held: HashMap::new(),
+        inner_undo: BTreeMap::new(),
         states_made: BTreeSet::new(),
         said: tx,
         scanning: false,
@@ -2892,6 +2899,50 @@ const EDIT_EVERY: Duration = Duration::from_millis(100);
 /// this long.
 const EDIT_SETTLES: Duration = Duration::from_millis(500);
 
+/// What an editor did to one parameter of a node inside a group.
+#[derive(Debug, Clone, Copy)]
+struct Turned {
+    value: f32,
+    /// What the plugin itself had before.
+    was: Option<f32>,
+    /// It came with a sound that a client asked for.
+    sounds: bool,
+}
+
+/// What an editor gave the parameters of a node inside a group.
+#[derive(Debug)]
+struct InnerValues {
+    /// When it gave the first, and the last.
+    since: Instant,
+    at: Instant,
+    given: BTreeMap<crate::plugins::Param, Turned>,
+    /// A hand let go of a control.
+    let_go: bool,
+}
+
+impl InnerValues {
+    /// Whether it is set now. One that is never still is not waited for when
+    /// it comes with a sound: the sound's step waits for it.
+    fn due(&self, now: Instant) -> bool {
+        let still = now.duration_since(self.at);
+        still >= EDIT_SETTLES
+            || self.let_go && still >= EDIT_EVERY
+            || self.given.values().any(|turned| turned.sounds)
+                && now.duration_since(self.since) >= 4 * EDIT_SETTLES
+    }
+}
+
+/// What takes back what an editor gave a node inside a group.
+#[derive(Debug, Default)]
+struct InnerUndo {
+    /// What each parameter was, where that is known.
+    was: BTreeMap<crate::plugins::Param, Option<Const>>,
+    /// The inputs that had nothing before.
+    bare: BTreeSet<String>,
+    /// It came with a sound that a client asked for.
+    sounds: bool,
+}
+
 /// Whether a node's plugin has the state the patch names for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stands {
@@ -2911,6 +2962,12 @@ const WITHOUT: &str = "it plays without the state the patch names for it, \
 /// How long a sound waits at most for what the pick before it left to be
 /// named, so that each is a step of its own.
 const LEFT_PATIENCE: Duration = Duration::from_millis(400);
+
+/// The kind of each node of `patch`, by its id.
+fn cards_of(patch: &Patch) -> HashMap<&str, &str> {
+    let nodes = patch.nodes.iter();
+    nodes.map(|n| (n.id.as_str(), n.kind.as_str())).collect()
+}
 
 impl Service {
     /// Make what the plugins' editors did into ops: one `set` for each
@@ -2976,6 +3033,7 @@ impl Service {
                     self.unkept.closed(&edit.node);
                     self.editor_said(&edit.node, false, Ok(()));
                     // A control held as the editor closed is let go of.
+                    self.inner_held.retain(|(node, _), _| *node != edit.node);
                     for ((node, _), e) in self.editing.iter_mut() {
                         if *node == edit.node {
                             e.held = false;
@@ -3026,7 +3084,8 @@ impl Service {
                 Param::Port(port) => port.clone(),
                 Param::Index(_) => "more".to_string(),
             };
-            let spec = self.specs.get(self.kind_of(&edit.node).unwrap_or_default());
+            let node = (self.written(&edit.node)).and_then(|(_, patch, local)| patch.node(local));
+            let spec = node.and_then(|node| self.specs.get(&node.kind));
             let range = spec.and_then(|spec| {
                 let port = spec.ins.iter().find(|p| p.name == port)?;
                 Some(port.min..=port.max)
@@ -3039,15 +3098,10 @@ impl Service {
             // A plugin may load a preset and say no more of it than the
             // values that moved.
             let keeps = !wired && self.unkept.changed(&edit.node, now);
-            let inside = edit.node.contains('/') && !outside;
-            if let (true, true, Some(value)) = (keeps, inside, value) {
-                let fresh = || (now, BTreeMap::new());
-                let given = self
-                    .inner_values
-                    .entry(edit.node.clone())
-                    .or_insert_with(fresh);
-                given.0 = now;
-                given.1.insert(param.clone(), value as f32);
+            if edit.node.contains('/') {
+                let value = value.map(|value| (value as f32, was.map(|was| was as f32)));
+                self.turned_inside(&edit.node, param, value, held, outside, now);
+                continue;
             }
             if wired || range.is_none() {
                 continue;
@@ -3094,10 +3148,88 @@ impl Service {
         self.finish_edits(now);
     }
 
+    /// In the window of a node inside a group a control moved, or is held or
+    /// let go of. `value` comes with what the plugin itself had before.
+    fn turned_inside(
+        &mut self,
+        node: &str,
+        param: crate::plugins::Param,
+        value: Option<(f32, Option<f32>)>,
+        held: Option<bool>,
+        outside: bool,
+        now: Instant,
+    ) {
+        let of = (node.to_string(), param);
+        match held {
+            Some(true) => drop(self.inner_held.insert(of.clone(), now)),
+            Some(false) => {
+                self.inner_held.remove(&of);
+                if let Some(inner) = self.inner_values.get_mut(node) {
+                    inner.let_go = true;
+                }
+            }
+            None => {}
+        }
+        let Some((value, was)) = value else {
+            return;
+        };
+        let gesture = match self.inner_held.get_mut(&of) {
+            Some(moved) => {
+                *moved = now;
+                true
+            }
+            None => false,
+        };
+        // Nobody's: the patch has the last word on it.
+        if !gesture && !self.unkept.attended(node) {
+            return;
+        }
+        let sounds = !gesture && self.unkept.sounds(node);
+        if (!gesture || outside) && !sounds {
+            self.picked(node);
+        }
+        // No input takes it: the state has it.
+        if outside {
+            return;
+        }
+        let entry = (self.inner_values.entry(of.0)).or_insert_with(|| InnerValues {
+            since: now,
+            at: now,
+            given: BTreeMap::new(),
+            let_go: false,
+        });
+        entry.at = now;
+        let was = entry.given.get(&of.1).map_or(was, |had| had.was);
+        let turned = Turned { value, was, sounds };
+        entry.given.insert(of.1, turned);
+    }
+
+    /// Whether a hand still moves something in the window of a node inside a
+    /// group, or what it moved is not set there yet.
+    fn moves_inside(&self, node: &str, now: Instant) -> bool {
+        self.inner_values.contains_key(node)
+            || (self.inner_held.iter())
+                // A control that a plugin never says is let go of holds up none.
+                .any(|((of, _), moved)| of == node && now.duration_since(*moved) < 4 * EDIT_SETTLES)
+    }
+
+    /// The op that sets an input of a node, or without a value unsets it: on
+    /// the patch, or for a node inside a group on the patch in there.
+    fn line_for(&self, node: &str, port: &str, value: Option<&Const>) -> String {
+        let (within, local) = match self.written(node) {
+            Some((Some(kind), _, local)) => (format!("inside {kind} "), local),
+            _ => (String::new(), node),
+        };
+        match value {
+            Some(value) => format!("{within}set {local}.{port} {value}"),
+            None => format!("{within}unset {local}.{port}"),
+        }
+    }
+
     /// In a node's window a person picked something, a preset say, or it was
     /// told to load a sound.
     fn picked(&mut self, node: &str) {
-        let named = self.constant(node, "state");
+        let named = self.written_constant(node, "state");
         self.unkept.picked(node, || named);
     }
 
@@ -3175,6 +3307,83 @@ impl Service {
                     }
                     _ => {}
                 }
+            }
+        }
+    }
+
+    /// As [`Service::finish_before`], for ops on the patch inside a kind:
+    /// they are every node's that is written there.
+    fn finish_before_inside(&mut self, kind: &str, ops: &[Op]) {
+        use crate::plugins::Param;
+        let plugins = self.stage.player.sandbox.plugins.names();
+        let mut here: Vec<(String, String)> = Vec::new();
+        for node in plugins {
+            if let Some((Some(of), _, local)) = self.written(&node) {
+                if of == kind {
+                    let local = local.to_string();
+                    here.push((node, local));
+                }
+            }
+        }
+        let sets = |local: &str, name: Option<&str>| {
+            ops.iter().any(|op| match op {
+                Op::Set { port, .. } | Op::Unset { port } => {
+                    port.node == local && name.is_none_or(|name| port.port == name)
+                }
+                _ => false,
+            })
+        };
+        here.retain(|(_, local)| sets(local, None));
+        if here.is_empty() {
+            return;
+        }
+        let own = |local: &str, param: &Param| match param {
+            Param::Port(name) => sets(local, Some(name)),
+            Param::Index(_) => sets(local, Some("more")),
+        };
+        // Another state takes the place of what a sound was still moving.
+        for (node, local) in &here {
+            if let Some(inner) = self.inner_values.get_mut(node) {
+                if sets(local, Some("state")) {
+                    inner.given.retain(|_, turned| !turned.sounds);
+                }
+            }
+        }
+        self.inner_values.retain(|_, inner| !inner.given.is_empty());
+        let now = Instant::now();
+        self.set_inside(now, true);
+        self.finish_edits(now);
+        // What could not be set yet, since someone else has the patch's turn,
+        // is the client's from now on; and a hand that still holds a control
+        // goes back to what the client sets.
+        for (node, local) in &here {
+            if let Some(inner) = self.inner_values.get_mut(node) {
+                inner.given.retain(|param, _| !own(local, param));
+            }
+            if let Some(undo) = self.inner_undo.get_mut(node) {
+                undo.was.retain(|param, _| !own(local, param));
+                undo.bare.retain(|port| !sets(local, Some(port)));
+            }
+        }
+        self.inner_values.retain(|_, inner| !inner.given.is_empty());
+        for (node, local) in &here {
+            for op in ops {
+                let (port, value) = match op {
+                    Op::Set { port, value } => (port, Some(value)),
+                    Op::Unset { port } => (port, None),
+                    _ => continue,
+                };
+                if port.node != *local || port.port != "state" {
+                    continue;
+                }
+                if value.is_some()
+                    && self.unkept.differs(node)
+                    && self.written_constant(node, "state").as_ref() == value
+                {
+                    self.stage.player.sandbox.plugins.give_again(node);
+                }
+                self.unkept.gives(node);
+                self.to_load.remove(node);
             }
         }
     }
@@ -3269,6 +3478,7 @@ impl Service {
         done.sort();
         let mut nodes: Vec<String> = done.iter().map(|(node, _)| node.clone()).collect();
         nodes.extend(self.unkept.picks());
+        nodes.extend(self.inner_undo.keys().cloned());
         nodes.sort();
         nodes.dedup();
         for node in nodes {
@@ -3279,7 +3489,10 @@ impl Service {
                     && now.duration_since(e.changed) >= 4 * EDIT_SETTLES;
                 key.0 == node && !idle && !e.moves(now) && !done.contains(key)
             };
-            if self.editing.iter().any(busy) || self.unkept.pick_waits(&node) {
+            if self.editing.iter().any(busy)
+                || self.unkept.pick_waits(&node)
+                || self.moves_inside(&node, now)
+            {
                 continue;
             }
             let turned = (done.iter().filter(|(of, _)| *of == node))
@@ -3295,55 +3508,50 @@ impl Service {
     /// and to the one whose window it is as one step.
     fn tell_step(&mut self, node: &str, turned: Vec<(crate::plugins::Param, Editing)>) {
         use crate::plugins::Param;
-        let sounds = turned.iter().any(|(_, e)| e.sound.is_some());
-        let mut undo = Vec::new();
-        // The inputs the patch gave nothing before, which it is given now.
-        let mut bare = BTreeSet::new();
-        let mut more: Option<String> = None;
+        let inner = self.inner_undo.remove(node).unwrap_or_default();
+        let sounds = inner.sounds || turned.iter().any(|(_, e)| e.sound.is_some());
+        // What each parameter was, and the inputs the patch gave nothing
+        // before, which it is given now.
+        let mut was = inner.was;
+        let mut bare = inner.bare;
         for (param, e) in turned {
-            let port = match &param {
-                Param::Port(port) => port.clone(),
-                Param::Index(_) => "more".to_string(),
-            };
             if e.before.is_none() {
-                bare.insert(port);
+                bare.insert(match &param {
+                    Param::Port(port) => port.clone(),
+                    Param::Index(_) => "more".to_string(),
+                });
             }
+            let before = match (&param, e.before) {
+                (Param::Port(_), before) => before,
+                (Param::Index(index), Some(Const::Text(text))) => {
+                    self.more_of(node, &text, *index).map(Const::Number)
+                }
+                (Param::Index(_), _) => None,
+            };
+            was.insert(param, before.or(e.was.map(Const::Number)));
+        }
+        let mut undo = Vec::new();
+        let mut more: Option<String> = None;
+        for (param, was) in was {
             match param {
-                Param::Port(port) => undo.push(match e.before.or(e.was.map(Const::Number)) {
-                    Some(value) => format!("set {node}.{port} {value}"),
-                    None => format!("unset {node}.{port}"),
-                }),
+                Param::Port(port) => undo.push(self.line_for(node, &port, was.as_ref())),
                 // Only this parameter's pair goes back to what it was: the
                 // others in `more` may have changed since.
                 Param::Index(index) => {
-                    let Some(plugin) = self.plugin(node) else {
+                    let Some(plugin) = self.written_plugin(node) else {
                         continue;
                     };
-                    let now = more
-                        .take()
-                        .unwrap_or_else(|| match self.constant(node, "more") {
-                            Some(Const::Text(text)) => text,
-                            _ => String::new(),
-                        });
-                    let was = match &e.before {
-                        Some(Const::Text(text)) => {
-                            let (wanted, _) = crate::plugins::read_more(plugin, text.as_bytes());
-                            wanted.into_iter().find(|(i, _)| *i == index)
-                        }
-                        _ => None,
-                    };
-                    more = match was.map(|(_, value)| value).or(e.was) {
-                        Some(value) => more_with(plugin, &now, index, value),
-                        None => Some(more_without(plugin, &now, index)),
+                    let now = more.take().unwrap_or_else(|| self.more_text(node));
+                    more = match was {
+                        Some(Const::Number(value)) => more_with(plugin, &now, index, value),
+                        _ => Some(more_without(plugin, &now, index)),
                     };
                 }
             }
         }
         if let Some(text) = more {
-            undo.push(match text.is_empty() {
-                true => format!("unset {node}.more"),
-                false => format!("set {node}.more {}", Const::Text(text)),
-            });
+            let text = Some(Const::Text(text)).filter(|text| *text != Const::Text(String::new()));
+            undo.push(self.line_for(node, "more", text.as_ref()));
         }
         let mut said = String::new();
         let mut hand = self.hand(node);
@@ -3359,12 +3567,13 @@ impl Service {
             let before = pick.named.or_else(|| {
                 Some(Const::Blob {
                     hash: self.unkept.before(node)?,
-                    name: format!("{node}.state"),
+                    name: format!("{}.state", node.rsplit('/').next()?),
                 })
             });
-            // One with no state to give back is its values alone.
-            if let Some(before) = before {
-                undo.push(format!("set {node}.state {before}"));
+            // One with no state to give back is its values alone, and so is
+            // one in a kind that is not changed from here.
+            if let Some(before) = before.filter(|_| self.may_set(node)) {
+                undo.push(self.line_for(node, "state", Some(&before)));
                 said.push_str(if with { " more" } else { "" });
                 said.push_str(if owes { " owes" } else { "" });
             }
@@ -3387,6 +3596,34 @@ impl Service {
             self.say(hand, Message::all(&lines));
         }
         self.tell_all_but(hand, &Message::all(&lines[1..]));
+    }
+
+    /// Whether an op on this node may be made: one inside a kind only where
+    /// this project may change that.
+    fn may_set(&self, node: &str) -> bool {
+        match self.written(node) {
+            Some((Some(kind), ..)) => {
+                let own = |kind: &str| self.own_files(kind, &self.own_kind(kind)?);
+                crate::trust::may_change_kinds().is_ok() && own(kind).is_ok()
+            }
+            _ => true,
+        }
+    }
+
+    /// The text of a node's `more`.
+    fn more_text(&self, node: &str) -> String {
+        match self.written_constant(node, "more") {
+            Some(Const::Text(text)) => text,
+            _ => String::new(),
+        }
+    }
+
+    /// What a `more` text gives one parameter of a node's plugin.
+    fn more_of(&self, node: &str, text: &str, index: u32) -> Option<f32> {
+        let (said, _) = crate::plugins::read_more(self.written_plugin(node)?, text.as_bytes());
+        said.into_iter()
+            .find(|(i, _)| *i == index)
+            .map(|(_, value)| value)
     }
 
     /// The client whose doing it is what happens in a node's window: the last
@@ -3437,6 +3674,9 @@ impl Service {
                 continue;
             }
             // What the sound before it moved is part of that one.
+            if self.inner_values.contains_key(&node) {
+                self.set_inside(Instant::now(), true);
+            }
             for ((of, _), e) in self.editing.iter_mut() {
                 e.let_go |= *of == node && e.sound.is_some() && !e.held;
             }
@@ -3486,7 +3726,7 @@ impl Service {
     fn ask_before(&mut self, node: &str) {
         let given = self.given(node);
         let plugins = &mut self.stage.player.sandbox.plugins;
-        let asks = given.named.is_none() && !node.contains('/') && self.unkept.wants_before(node);
+        let asks = given.named.is_none() && self.unkept.wants_before(node);
         // One that has only just opened holds its default, which is right. One that cannot be asked has ended, which is said on its own.
         if let Some(Ok(instance)) = asks.then(|| plugins.ask_state(node)) {
             self.unkept.asked_before(node, instance, given);
@@ -3769,7 +4009,7 @@ impl Service {
     /// the patch's old value goes over the editor's again.
     fn set_inside(&mut self, now: Instant, all: bool) {
         let due: Vec<String> = (self.inner_values.iter())
-            .filter(|(_, (last, _))| all || now.duration_since(*last) >= EDIT_SETTLES)
+            .filter(|(_, inner)| all || inner.due(now))
             .map(|(node, _)| node.clone())
             .collect();
         if due.is_empty() {
@@ -3782,13 +4022,13 @@ impl Service {
             Err(e) => Err(vec![format!("{}: {e}", self.path.display())]),
         };
         for node in due {
-            let Some((_, values)) = self.inner_values.remove(&node) else {
+            let Some(inner) = self.inner_values.remove(&node) else {
                 continue;
             };
             let Some((Some(kind), _, local)) = self.written(&node) else {
                 continue;
             };
-            let ops = self.values_inside(&node, local, &values);
+            let (ops, undo) = self.values_inside(&node, local, &inner);
             if ops.is_empty() {
                 continue;
             }
@@ -3797,56 +4037,84 @@ impl Service {
                 Ok(_) => self.change_inside(&kind, &ops),
                 Err(why) => Err(why.clone()),
             };
-            for problem in made.err().into_iter().flatten() {
-                self.tell_all(&format!(
-                    "problem the editor's change was not made: {problem}"
-                ));
+            match made {
+                Ok(_) => {
+                    // What was there before the first of them.
+                    let first = self.inner_undo.entry(node).or_default();
+                    for (param, was) in undo.was {
+                        first.was.entry(param).or_insert(was);
+                    }
+                    first.bare.extend(undo.bare);
+                    first.sounds |= undo.sounds;
+                }
+                Err(problems) => {
+                    for problem in problems {
+                        self.tell_all(&format!(
+                            "problem the editor's change was not made: {problem}"
+                        ));
+                    }
+                }
             }
         }
     }
 
     /// The values an editor gave a node inside a group, as ops on the patch
-    /// inside, where it is named `local`.
+    /// inside, where it is named `local`, and what takes them back.
     fn values_inside(
         &self,
         node: &str,
         local: &str,
-        values: &BTreeMap<crate::plugins::Param, f32>,
-    ) -> Vec<String> {
+        inner: &InnerValues,
+    ) -> (Vec<String>, InnerUndo) {
         use crate::plugins::Param;
         let mut ops = Vec::new();
-        let mut more = None;
-        for (param, value) in values {
-            match param {
+        let mut undo = InnerUndo::default();
+        let plugin = self.written_plugin(node);
+        let has_more = (self.written(node))
+            .and_then(|(_, patch, local)| self.specs.get(&patch.node(local)?.kind))
+            .is_some_and(|spec| spec.ins.iter().any(|p| p.name == "more"));
+        let had = self.written_constant(node, "more");
+        let text = self.more_text(node);
+        let mut more = text.clone();
+        // What a preset moved is in the state, and one turned by hand too: a
+        // hand's is said beside it, so that it can be taken back.
+        let by_hand = !self.unkept.is_pick(node);
+        for (param, turned) in &inner.given {
+            let was = turned.was.map(Const::Number);
+            let was = match param {
                 Param::Port(port) if self.fed(node, port).is_none() => {
-                    ops.push(format!("set {local}.{port} {}", Const::Number(*value)));
+                    ops.push(format!(
+                        "set {local}.{port} {}",
+                        Const::Number(turned.value)
+                    ));
+                    let before = self.written_constant(node, port);
+                    if before.is_none() {
+                        undo.bare.insert(port.clone());
+                    }
+                    before.or(was)
                 }
-                // One that no port reaches is in the state, unless the
-                // node's `more` says it, which goes over the state.
-                Param::Index(index) if self.fed(node, "more").is_none() => {
-                    let had = more
-                        .take()
-                        .or_else(|| match self.written_constant(node, "more") {
-                            Some(Const::Text(text)) => Some(text),
-                            _ => None,
-                        });
-                    let plugin = (self.written(node))
-                        .and_then(|(_, patch, local)| patch.node(local))
-                        .and_then(|n| self.library.kinds.get(&n.kind)?.plugin.as_ref());
-                    more = had.map(|had| {
-                        let said = plugin.filter(|p| {
-                            let (wanted, _) = crate::plugins::read_more(p, had.as_bytes());
-                            wanted.iter().any(|(i, _)| i == index)
-                        });
-                        said.and_then(|p| more_with(p, &had, *index, *value))
-                            .unwrap_or(had)
-                    });
+                Param::Index(index) if has_more && self.fed(node, "more").is_none() => {
+                    let said = self.more_of(node, &text, *index);
+                    if said.is_none() && (!by_hand || turned.sounds) {
+                        continue;
+                    }
+                    let with = plugin.and_then(|p| more_with(p, &more, *index, turned.value));
+                    let Some(with) = with else { continue };
+                    more = with;
+                    said.map(Const::Number).or(was)
                 }
-                _ => {}
+                _ => continue,
+            };
+            undo.sounds |= turned.sounds;
+            undo.was.insert(param.clone(), was);
+        }
+        if more != text {
+            ops.push(format!("set {local}.more {}", Const::Text(more)));
+            if had.is_none() {
+                undo.bare.insert("more".to_string());
             }
         }
-        ops.extend(more.map(|text| format!("set {local}.more {}", Const::Text(text))));
-        ops
+        (ops, undo)
     }
 
     /// Keep what the plugins hold before they end, and wait for it until
@@ -4605,6 +4873,8 @@ impl Service {
             let plugins = &mut self.stage.player.sandbox.plugins;
             let ended: Vec<(String, String)> = std::mem::take(&mut plugins.stopped);
             // Its window went with it, and no hand holds a control there.
+            self.inner_held
+                .retain(|(node, _), _| !ended.iter().any(|(of, _)| of == node));
             for ((node, _), e) in self.editing.iter_mut() {
                 if ended.iter().any(|(of, _)| of == node) {
                     e.held = false;
@@ -5056,6 +5326,13 @@ impl Service {
             .iter()
             .find(|(p, _)| p == port)
             .map(|(_, v)| v.clone())
+    }
+
+    /// The plugin of a node, also of one inside a group.
+    fn written_plugin(&self, node: &str) -> Option<&crate::plugins::Plugin> {
+        let (_, patch, local) = self.written(node)?;
+        let kind = &patch.node(local)?.kind;
+        self.library.kinds.get(kind)?.plugin.as_ref()
     }
 
     /// What a node's input takes its value from when it is not its
@@ -6389,6 +6666,7 @@ impl Service {
             READ_IN_PLACE,
         );
         self.stage.player.sandbox.plugins.drop_ahead();
+        self.fit_costs();
         if let Some(sound) = self.stage.sound.as_mut() {
             sound.swapped();
         }
@@ -6402,6 +6680,41 @@ impl Service {
         self.restock();
         self.owed = false;
         Ok(())
+    }
+
+    /// Go on counting what the sound costs with the nodes that play now.
+    fn fit_costs(&mut self) {
+        let player = &mut self.stage.player;
+        if let Some(mut costs) = player.sandbox.costs.take() {
+            costs.fit(player.engine().program(), &cards_of(&self.patch));
+            player.sandbox.costs = Some(costs);
+        }
+    }
+
+    /// `cost on`, `cost off` and `cost`: what the sound costs, from one to
+    /// the other.
+    fn cost(&mut self, ask: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        let player = &mut self.stage.player;
+        match ask {
+            ["on"] => {
+                let program = player.engine().program();
+                let costs = Costs::new(program, &cards_of(&self.patch));
+                player.sandbox.costs = Some(Box::new(costs));
+                Ok(Vec::new())
+            }
+            [] | ["off"] => {
+                let costs = match ask {
+                    [] => player.sandbox.costs.clone(),
+                    _ => player.sandbox.costs.take(),
+                };
+                self.stage.leave();
+                match costs {
+                    Some(costs) => Ok(costs.lines()),
+                    None => Err(vec!["nothing is counted: say 'cost on' first".to_string()]),
+                }
+            }
+            _ => Err(vec!["it is 'cost on', 'cost' or 'cost off'".to_string()]),
+        }
     }
 
     /// `hold`: a client begins an edit of several lines. Each is checked as
@@ -7147,7 +7460,7 @@ impl Service {
     ) -> Option<Result<Vec<String>, Vec<String>>> {
         let name = crate::sound::unquote(device);
         let known = device.is_empty() || self.listed_outputs.contains(&name);
-        if known || self.stage.sound.is_none() || self.kind_of(node) != Some("audio.out") {
+        if known || self.stage.sound.is_none() || !self.has_output(node) {
             return Some(self.route(node, device));
         }
         if let Err(e) = self.discover() {
@@ -7216,6 +7529,14 @@ impl Service {
         }
     }
 
+    /// Whether a node plays on a sound device: a speaker, or the headphones.
+    fn has_output(&self, node: &str) -> bool {
+        matches!(
+            self.kind_of(node),
+            Some("audio.out" | crate::sandbox::CUE_KIND)
+        )
+    }
+
     /// Play the `audio.out` node `node` on a sound device of its own, named
     /// as the last listing of the devices named it, or with no device back on
     /// the main output. Only on this computer: it is written down beside
@@ -7227,9 +7548,9 @@ impl Service {
                     .to_string(),
             ]);
         }
-        if self.kind_of(node) != Some("audio.out") {
+        if !self.has_output(node) {
             return Err(vec![format!(
-                "{node} is not an audio.out node of the patch"
+                "{node} is not an audio.out node of the patch, nor an audio.cue"
             )]);
         }
         let device = (!device.is_empty()).then(|| crate::sound::unquote(device));
@@ -8028,6 +8349,7 @@ impl Service {
             },
             ["check"] => self.check(),
             ["audio"] => Ok(self.audio_lines()),
+            ["cost", ask @ ..] => self.cost(ask),
             ["devices"] => {
                 self.list_devices(client);
                 return;
@@ -8275,6 +8597,9 @@ impl Service {
                 // port line, or nothing.
                 let rest = line.trim_start().trim_start_matches("inside").trim_start();
                 let rest = rest.strip_prefix(*kind).unwrap_or("").trim();
+                if let Ok(Some(op)) = Op::parse(rest) {
+                    self.finish_before_inside(kind, &[op]);
+                }
                 self.inside(kind, rest)
             }
             [word, ..]
@@ -8289,7 +8614,7 @@ impl Service {
                 })
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, link, clock, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, sounds, sound, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
+                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, link, clock, record, render, watch, unwatch, pixels, patch, kinds, check, audio, cost, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, sounds, sound, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {
@@ -9275,6 +9600,19 @@ impl Service {
         self.change_inside(kind, &[rest.to_string()])
     }
 
+    /// The manifest and the patch of a kind in its folder. What is changed is
+    /// what was looked at: files changed from outside since the patch pinned
+    /// the kind are not changed, nor pinned, here.
+    fn own_files(&self, kind: &str, dir: &Path) -> Result<(String, String), Vec<String>> {
+        let read = |file: &str| {
+            let path = dir.join(file);
+            std::fs::read_to_string(&path).map_err(|e| vec![format!("{}: {e}", path.display())])
+        };
+        let (manifest, inner) = (read("kind.oj")?, read("patch.oj")?);
+        crate::trust::may_change(&self.path, kind, &kinds::patch_identity(&manifest, &inner))?;
+        Ok((manifest, inner))
+    }
+
     /// Make the changes `lines` to a kind made of a patch as one edit, as
     /// [`Service::inside`] makes one, with the patch's turn already held.
     fn change_inside(&mut self, kind: &str, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
@@ -9285,14 +9623,7 @@ impl Service {
         let inner_file = dir.join("patch.oj");
         let _inner_turn =
             crate::turn(&inner_file).map_err(|e| vec![format!("{}: {e}", inner_file.display())])?;
-        let read = |file: &str| {
-            let path = dir.join(file);
-            std::fs::read_to_string(&path).map_err(|e| vec![format!("{}: {e}", path.display())])
-        };
-        let (manifest, inner) = (read("kind.oj")?, read("patch.oj")?);
-        // What is changed is what was looked at: files changed from outside
-        // since the patch pinned the kind are not changed, nor pinned, here.
-        crate::trust::may_change(&self.path, kind, &kinds::patch_identity(&manifest, &inner))?;
+        let (manifest, inner) = self.own_files(kind, &dir)?;
         // A change of ports is taken whether or not the patch's own history
         // reads back with the kinds known.
         let mut patch = match lines.iter().all(|line| crate::group::of_ports(line)) {
