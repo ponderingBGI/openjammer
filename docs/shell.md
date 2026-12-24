@@ -294,6 +294,26 @@ same key closes it.
   in use says where and stays. A file in a folder is never deleted.
 - **Files or a zip let go anywhere on it are kept** in the project, and `+` chooses files.
 
+### Free songs
+
+`src/songs/`; the add-on `songs` (`core/addons/songs/addon.oj`).
+
+- **The same field finds songs that artists give away**, and they stand under the person's own. Until the add-on is on,
+  a search ends with `Find free songs`, and nothing typed leaves the computer. From then on it is asked as one types;
+  words with a `#tag` or a tempo are only about the person's own sounds.
+- **A press plays one from the web.** The arrow on its row keeps it; so does putting it to use. Its best file (24-bit or
+  lossless where there is one) goes into the folder `Songs`: `OpenJammer/Songs` among the person's music on the desktop,
+  the browser's own files in a page. That is a folder like any other, there for every project and without the internet.
+- **Its row says what the artist does not allow**: `No paid shows` (NC), `No remixes` (ND). What may be played anywhere
+  comes first. Chosen, a line under the list says whom to credit, and leads to the licence and the song's page. The licence
+  and that page are written into the file (`tagSong.ts`), in the fields other programs read. This tells, and locks
+  nothing. Of the person's own files nothing is asked or said.
+- **Where they come from** (`archive.ts`): the Internet Archive, and in it only the netlabels, which give away their own
+  releases. Its [terms](https://archive.org/about/terms) let a person use what has a Creative Commons licence by that
+  licence. What anybody may upload there is left out, and so are sets longer than 20 minutes. Another place is another
+  `SongSource`, if it lets an app search and keep: Jamendo's terms forbid keeping songs offline, the Free Music Archive
+  has no door for programs, and Freesound asks for a key.
+
 ### The person's own folders
 
 The folder button adds one, and so does a folder let go on the shelf. Its files are listed, not copied. The names of
