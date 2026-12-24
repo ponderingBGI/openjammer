@@ -174,6 +174,9 @@ fn ask(patch: &Path, again: bool, went_on: &WentOn) -> Result<Kept, String> {
             break;
         } else if line == "refused" || line.starts_with("refused:") {
             return Err("the engine refused".into());
+        } else {
+            // What everyone is told may come in between.
+            hear(line.as_bytes(), went_on);
         }
         if asked.elapsed() > PATIENCE {
             return Err("the engine did not answer in time".into());
