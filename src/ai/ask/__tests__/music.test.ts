@@ -320,6 +320,9 @@ describe('music lines', () => {
         expect(off.song.tracks[1]!.automation).toBeUndefined();
         // Its lane closes too, and no other that is open under the track.
         expect(off.gone).toEqual([again.tracks[1]!.automation![0]!.id]);
+        // What moved a node that is taken out goes too, unless another of that name comes in its place.
+        expect(splitMusic('del lp', again)).toEqual({ ops: [{ op: 'automate', node: 'lp', port: 'cutoff', steps: false, points: [] }], rest: 'del lp' });
+        expect(splitMusic('del lp\nnode lp audio.filter', again)).toMatchObject({ ops: [] });
         const both = write('automate lp.cutoff 1=100 2=300\nautomate beat.gain 1=-60 3=0\nautomate beat.pan off', song);
         expect([...both.lanes].map(([track]) => track)).toEqual(['low', 'beat']);
         expect(both.gone).toHaveLength(3);
@@ -344,7 +347,7 @@ describe('music lines', () => {
     it.each([
         ['notes beat 1 kick', 'there is no track beat'],
         ['track lead -> osc', 'there is no node osc'],
-        ['track a -> drums\ntrack b -> drums', 'plays drums already'],
+        ['track a -> drums\ntrack b -> drums', 'drums has the track a already'],
         ['track a -> drums\nnotes a 1 kik', 'kik is not a key'],
         ['track a -> drums\nnotes a 0 kick', 'a line is one of'],
         ['track a -> drums\nnotes a 1 C4:0', 'its length in beats is over 0'],

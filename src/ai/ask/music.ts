@@ -134,6 +134,7 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     /** The lane of an effect that tracks share goes by the name of the effect, which is a node too. */
     const isShared = (id: string) => newShared.has(id) || Boolean(song?.tracks.some((track) => track.shared && isCalled(track, id)));
     const names: MusicOp[] = [];
+    const gone = new Set<string>();
     // What `gain` and `pan` are said of: a node of that name has inputs of its own.
     const isTrack = (id: string) => !newNodes.has(id) && (isShared(id) || song?.tracks.some((track) => track.id !== undefined && songId(track.id) === id) || (titleOf(id) === undefined && (newTracks.has(id) || song?.tracks.some((track) => isCalled(track, id)))));
     for (const [i, line] of lines.entries()) {
@@ -165,11 +166,20 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             const op = parseMusic(line.replace(/\s#.*$/, ''));
             if (typeof op === 'string') return { refused: `line ${i + 1}, ${line.trim()}: ${op}` };
             ops.push(op);
-        } else rest.push(line);
+        } else {
+            rest.push(line);
+            if (word === 'del' && !newNodes.has(id!)) gone.add(id!);
+        }
     }
+    // What the song moved of a node goes with it, or with the track that moved it.
+    const kept = (song?.tracks ?? []).filter((track) => !ops.some((op) => op.op === 'del' && (songId(nameOf(track)) === op.track || isCalled(track, op.track))));
+    const still = kept.flatMap((track) => track.automation ?? []).flatMap(({ ref, points }): MusicOp[] => {
+        const [, node, port] = /^([^.]+)\.(.+)$/.exec(ref) ?? [];
+        return points.length && gone.has(node!) ? [{ op: 'automate', node: node!, port: port!, steps: false, points: [] }] : [];
+    });
     // What moves over time needs its track, which may be made further down.
     const turn = ({ op }: MusicOp) => (op === 'automate' || op === 'level' ? 2 : op === 'share' ? 1 : 0);
-    return { ops: [...ops.sort((a, b) => turn(a) - turn(b)), ...names], rest: rest.join('\n') };
+    return { ops: [...ops.sort((a, b) => turn(a) - turn(b)), ...still, ...names], rest: rest.join('\n') };
 }
 
 /** A track's own loudness or side. */
@@ -493,7 +503,8 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                     plan.tracks.set(op.id, songId(nameOf(there)));
                     break;
                 }
-                const why = players.whyNot(op.to) ?? now.tracks.filter((track) => track.ref === op.to).map((track) => `the track ${songId(nameOf(track))} plays ${op.to} already: write its notes there, or add another instrument for this one`)[0];
+                const player = now.tracks.find((track) => track.ref === op.to);
+                const why = player ? `${op.to} has the track ${songId(nameOf(player))} already: write its notes there, or record there again for another take. For a track beside it, add another node` : players.whyNot(op.to);
                 if (why) return { refused: why };
                 const id = addTrack(op.id, op.to);
                 plan.tracks.set(op.id, id);
