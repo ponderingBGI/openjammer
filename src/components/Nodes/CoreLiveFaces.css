@@ -200,6 +200,7 @@
 }
 
 .core-recorder__take.oj-list-row {
+    padding: 0;
     cursor: grab;
 }
 

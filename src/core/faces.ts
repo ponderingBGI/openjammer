@@ -90,7 +90,7 @@ export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<OldNodeType, LiveKi
     winds: { kind: 'instrument.clarinet', lacks: 'the one clarinet, not the catalogue of winds' },
     microphone: { kind: 'audio.in', lacks: 'the engine hears one input for the whole patch, chosen on the node or in the Audio settings; channel picks its channel' },
     looper: { kind: 'audio.looper', lacks: 'its layers are numbered, each with a mute; one layer cannot be named, drawn, exported or deleted, and a clip cannot be dropped on it' },
-    recorder: { kind: 'audio.recorder', lacks: 'each take is kept beside the patch and dragged out as a sample; the card has no input meter, and no download or delete (the Library has the takes)' },
+    recorder: { kind: 'audio.recorder', lacks: 'each take is kept beside the patch and heard, saved as a file and dragged out as a sample from its row; the card has no input meter, and no delete (the Library has the takes)' },
 };
 
 /** What an old node type becomes on the core. */

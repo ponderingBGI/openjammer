@@ -15,7 +15,9 @@ import { AUDIO_IN_KIND, CORE_KIND_KEY } from '../../core/nodeKeys';
 import { kindLabel } from '../../core/projection';
 import { isSource, SWITCH } from '../../core/passes';
 import { recordedOf } from '../../core/recorded';
+import { useCoreLive, type CoreTake } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import type { CoreSession } from '../../core/CoreSession';
 import { canPress, pressCard, takesNow, type Press, RECORDER_KIND } from '../../core/takePress';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { recordNow } from '../../song/recordNow';
@@ -104,6 +106,22 @@ export async function recordMix(): Promise<void> {
     const id = mixRecorder()?.id ?? await binding?.addWanted(RECORDER_KIND);
     const recorder = id ? graph().nodes.get(id) : undefined;
     if (recorder) pressed('Record')(recorder);
+}
+
+/** The newest take of the recorders in sight, of the chosen one first, and its number there. */
+export function newestTake(): { take: CoreTake; number: number } | null {
+    const { takes } = useCoreLive.getState();
+    const recorders = cardsInSight().filter(({ id }) => takes[id]?.length);
+    const { selectedNodeIds } = graph();
+    const of = recorders.find(({ id }) => selectedNodeIds.has(id)) ?? recorders.at(-1);
+    const all = of ? takes[of.id]! : [];
+    return all.length ? { take: all.at(-1)!, number: all.length } : null;
+}
+/** `run` with that take, where there is one. */
+export function withTake(run: (session: CoreSession, take: CoreTake, number: number) => unknown): void {
+    const session = useCoreRuntime.getState().binding?.session;
+    const newest = newestTake();
+    if (session && newest) void run(session, newest.take, newest.number);
 }
 
 /** The loopers and recorders in sight that take something in now. */

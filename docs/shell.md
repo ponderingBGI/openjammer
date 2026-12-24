@@ -573,7 +573,8 @@ loops an instrument already, so that what is played next is laid over the loop. 
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
 and the instrument, and a recorder hears all that the speaker does, with no cable, also what comes
 later ("record my set" adds one and begins; behind a chosen card it hears that card)
-(`src/core/playsAtOnce.ts`). The first sound on a canvas somebody emptied brings a speaker, a keyboard
+(`src/core/playsAtOnce.ts`). A press on a take plays it, Space ends it, and the button beside it saves
+it as a WAV (`Nodes/TakeRow.tsx`); "play the recording" and "save the recording" mean the newest. The first sound on a canvas somebody emptied brings a speaker, a keyboard
 plays the instrument nothing plays yet, and the first speaker hears what is there: they join in whatever
 order they come. The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
