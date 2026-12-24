@@ -26,8 +26,21 @@ const FORMATS = ['clap', 'vst3', 'component'];
 /** What the app unpacks (`core_engine/fetch_plugin.rs`). */
 const ARCHIVE = /\.(zip|tar\.gz|tgz|tar\.xz)$/i;
 const RELEASE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/download\/[^?#]+$/;
-/** Files that are what the registry says and do not unpack, by SHA-256: their gzip ends in a wrong checksum. */
-const DAMAGED = new Set(['d2b85e2ab9bff1ff8259a82411a443a8750b35c4c5776f0547603d6645a303ab']); // Floe 2.0.9 for Linux
+/** Files that are what the registry says and give no plugin, by SHA-256. All are for Linux. */
+const USELESS: ReadonlySet<string> = new Set([
+    // Its gzip ends in a wrong checksum.
+    'd2b85e2ab9bff1ff8259a82411a443a8750b35c4c5776f0547603d6645a303ab', // Floe 2.0.9
+    // No VST3 in it, only a library.
+    '60893ff7fcd0d8cc50fb70b27aed8a11ab8c8055e030fa0324574f48b0746ea2', // Setekh
+    // A VST3 that is one file, which no host on Linux opens.
+    '034ec5715e7eed2e1030fbe5f93e40a35fcee59e8a49c652150811474d38c1af', // MPE Emulator 1.2.4
+    // The library in it is not named as its bundle, so no host finds it.
+    'b3d970780ff9b7f8dd8524583924772d8c58368644e133c84ce176f494ee372b', // Audio Restoration 1.6.36
+    'bfe99e51e9afa37702da800f89a9654c33d1335f88f5b6950d479b6b83c25093', // Granola
+    // Made against libraries that few computers have and that are not in it: Intel's IPP, yaml-cpp.
+    '70bcc4a7c4d66c156ce4521d0b43976088711461ebe14c88f8184e74db1740d0', // Key Detect 0.0.1
+    '5725b1818b1e935fb814475bc2f2e57561e0db235f3da9924c416954445853ae', // osccontrol-light
+]);
 /** How many files are asked about at once. */
 const AT_ONCE = 24;
 /** No plugin to have while the music waits. */
@@ -69,7 +82,7 @@ function isThere({ url, size, sha256 }: RegistryFile): Promise<boolean> {
         await Bun.sleep(3000);
         return ask(tries - 1);
     };
-    const there = asked.get(url) ?? (DAMAGED.has(sha256) ? Promise.resolve(false) : ask());
+    const there = asked.get(url) ?? (USELESS.has(sha256) ? Promise.resolve(false) : ask());
     asked.set(url, there);
     return there;
 }
