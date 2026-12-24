@@ -196,6 +196,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
 - **On the paper, the right button or a double click asks there**: the field opens under the hand with
   [the shelf](#the-shelf) in it.
+- **On a touch screen** (`touch.ts`) one finger moves the paper, a card or a cable, two move and zoom, and a finger
+  that stays is the right button. Keys, pads and dials keep the fingers that land on them.
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
