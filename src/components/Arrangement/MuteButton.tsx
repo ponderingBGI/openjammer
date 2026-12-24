@@ -3,12 +3,11 @@ import { Hint, LaneButton } from '@openjammer/oj-ui';
 import { songId } from '../../core/coreSongNotes';
 import { bringInOrOut } from '../../song/bringIn';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { ComesIn } from './ComesNext';
 
 /** Held this long, it waits for the bar. */
 const HELD_MS = 300;
 
-/** A press silences a track or lets it be heard. Held, or with Shift, that comes on the next bar line of a song that plays, and it fills until then. */
+/** A press silences a track or lets it be heard. Held, or with Shift, that comes on the next bar line of a song that plays, and the lane fills until then. */
 export function MuteButton({ trackId, name, mute }: { trackId: string; name: string; mute: boolean }) {
     const down = useRef(Infinity);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
@@ -26,7 +25,7 @@ export function MuteButton({ trackId, name, mute }: { trackId: string; name: str
                 onPointerDown={(event) => { down.current = event.timeStamp; }}
                 onClick={press}
             >
-                M<ComesIn trackId={trackId} />
+                M
             </LaneButton>
         </Hint>
     );

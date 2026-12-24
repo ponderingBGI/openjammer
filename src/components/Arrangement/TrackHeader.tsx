@@ -11,6 +11,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { ComesIn } from './ComesNext';
 import { MuteButton } from './MuteButton';
 import { NameField } from '../Nodes/NameField';
 import { nameTrack, useNaming } from '../Nodes/naming';
@@ -174,6 +175,7 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
                 <span ref={soundRef} className="arrangement-track__sound" aria-hidden="true" />
                 {mixes && <Hint {...lid.hint}><span className="arrangement-track__lid" onDoubleClick={() => lid.set(lid.rest)} /></Hint>}
             </div>
+            {!blank && <ComesIn trackId={trackId} />}
             <span className="arrangement-track__stripe">
                 {!blank && <input type="color" aria-label={`Colour for ${name}`} value={swatchHex} onPointerDown={resolveSwatch} onFocus={resolveSwatch} onChange={(event) => useArrangementStore.getState().apply({ kind: 'setTrackColor', trackId, color: event.target.value })} />}
             </span>

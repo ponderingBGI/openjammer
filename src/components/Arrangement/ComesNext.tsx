@@ -6,19 +6,20 @@ import './ComesNext.css';
 /** Over the name of the part that comes next: it fills until the song is there. */
 export function ComesNext({ startTick }: { startTick: number }) {
     const at = useArrangementStore(({ comesNext }) => (comesNext?.toTick === startTick ? comesNext.atTick : null));
-    return at === null ? null : <Filling key={at} until={at} />;
+    return at === null ? null : <Filling key={at} until={at} className="arrangement-comes-next" />;
 }
 
-/** Over a track's M: it fills until the track comes in or goes out. */
+/** Under a track's name: its colour comes over the whole head until the track comes in, or leaves it until the track goes out. */
 export function ComesIn({ trackId }: { trackId: string }) {
     const at = useArrangementStore(({ comesIn }) => (comesIn?.tracks[trackId] === undefined ? null : comesIn.atTick));
-    return at === null ? null : <Filling key={at} until={at} />;
+    const heard = useArrangementStore(({ comesIn }) => comesIn?.tracks[trackId]);
+    return at === null ? null : <Filling key={`${at} ${heard}`} until={at} className={`arrangement-comes-in${heard ? '' : ' is-going'}`} />;
 }
 
-function Filling({ until }: { until: number }) {
+function Filling({ until, className }: { until: number; className: string }) {
     const [seconds] = useState(() => {
         const { arrangement, currentTick } = useArrangementStore.getState();
         return arrangement ? Math.max(0, tickToSeconds({ ...arrangement, ...songClock() }, until - currentTick())) : 0;
     });
-    return <span className="arrangement-comes-next" aria-hidden="true" style={{ animationDuration: `${seconds}s` }} />;
+    return <span className={className} aria-hidden="true" style={{ animationDuration: `${seconds}s` }} />;
 }
