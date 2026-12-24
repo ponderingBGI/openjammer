@@ -35,12 +35,17 @@ export function textOf(model: CoreModel, id: string, port: string): string {
 
 const reads = (model: CoreModel, from: string, but?: string) => [...model.patch.wires].some(([to, source]) => source === from && to !== but);
 
-/** What an input is to a control that turns it: its range, and what it holds now. */
+/**
+ * What an input is to a control that turns it: its range, and what it holds now.
+ * A fader pushed all the way up is as loud as the sound was made, never the
+ * four times that a hand on the card may ask for: on a stage that is a shock.
+ */
 function turnedOf(model: CoreModel, id: string, port: KindPort) {
+    if (port.type !== 'number' || port.flow !== 'value') return { name: port.name, now: 0 };
     const range = faceForKind(model.patch.nodes.get(id)?.kind ?? '')?.bind.find((binding) => binding.port === port.name)?.range;
-    return port.type === 'number' && port.flow === 'value'
-        ? { name: port.name, min: range?.[0] ?? port.min, max: range?.[1] ?? port.max, now: numberOf(model, undefined, id, port.name) }
-        : { name: port.name, now: 0 };
+    const now = numberOf(model, undefined, id, port.name);
+    const made = port.name === 'level' && Number(port.default) === 1 && now <= 1;
+    return { name: port.name, min: range?.[0] ?? port.min, max: made ? 1 : range?.[1] ?? port.max, now };
 }
 
 /**
