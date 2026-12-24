@@ -2585,10 +2585,12 @@ fn a_step_is_told_to_the_client_whose_window_it_was_done_in() {
     let heard = mine.until("edited g ", patience);
     let from = heard.iter().position(|l| l.starts_with("step ")).unwrap();
     assert_eq!(heard[from], "step g 1 bare=gain");
-    // Its state follows by itself, which is said to be nobody's doing.
-    mine.until("op set g.state blob:", patience);
-    mine.until("named g", patience);
-    let heard = other.until("named g", patience);
+    // Its state follows by itself, which is said to be nobody's doing right
+    // before it does.
+    mine.until("named g next", patience);
+    let next = mine.until("op ", patience);
+    assert!(next[0].starts_with("op set g.state blob:"), "{next:#?}");
+    let heard = other.until("named g next", patience);
     assert!(heard.iter().any(|l| l.starts_with("edited g ")));
     assert!(!heard.iter().any(|l| l.starts_with("step ")), "{heard:#?}");
     // A preset is its values and the state from before, at once, and what
@@ -2599,35 +2601,71 @@ fn a_step_is_told_to_the_client_whose_window_it_was_done_in() {
         heard.contains(&"step p 2 owes bare=gain,state".to_string()),
         "{heard:#?}"
     );
+    mine.until("named p next", patience);
     mine.until("op set p.state blob:", patience);
-    mine.until("named p", patience);
-    other.until("op set p.state blob:", patience);
-    let heard = other.during(Duration::from_millis(500));
-    assert!(!heard.contains(&"named p".to_string()), "{heard:#?}");
+    let mut heard = other.until("op set p.state blob:", patience);
+    heard.extend(other.during(Duration::from_millis(500)));
+    assert!(
+        !heard.iter().any(|l| l.starts_with("named p")),
+        "{heard:#?}"
+    );
 }
 
 #[test]
-fn a_sound_a_client_loads_is_no_pick_in_the_window() {
+fn a_sound_is_a_step_of_the_client_that_asked_for_it_once_it_is_there() {
     let s = Scratch::new("editor-sound");
     s.scan();
     let patch = preset_patch(&s);
     let served = Serving::start(&s, &patch, &["--latency", "300"]);
     served.wait_for("plugins", "running", Duration::from_secs(20));
     let patience = Duration::from_secs(20);
-    let mut mine = Listener::join(&patch);
-    mine.ask("editor-open p");
-    mine.until("named p", patience);
+    // The window is one client's, the sound another's.
+    let mut theirs = Listener::join(&patch);
+    theirs.ask("editor-open p");
+    theirs.until("named p", patience);
     served.tell(&["unset", "p.gain"]);
-    mine.during(Duration::from_secs(2));
+    theirs.during(Duration::from_secs(2));
+    let mut mine = Listener::join(&patch);
     mine.ask("sound p \"\" \"warm\"");
-    mine.until("sounded p", patience);
-    let heard = mine.during(Duration::from_secs(4));
+    mine.until("sounded p \"\" \"warm\"", patience);
+    // Not when the plugin has been still for a while, but now.
+    let heard = mine.until("edited p set p.state blob:", Duration::from_millis(300));
+    assert!(heard.contains(&"step p 1 owes".to_string()), "{heard:#?}");
+    // The values it moved are part of it, and no op comes long before that.
+    let heard = mine.until("op set p.gain 0.25", Duration::from_secs(2));
+    assert!(!heard.iter().any(|l| l.starts_with("step ")), "{heard:#?}");
+    let heard = mine.until("edited p ", Duration::from_millis(300));
+    let step = heard.iter().find(|l| l.starts_with("step "));
+    assert_eq!(step.unwrap(), "step p 1 more owes bare=gain");
+    let heard = mine.until("named p", patience);
+    assert!(!heard.iter().any(|l| l.starts_with("step ")), "{heard:#?}");
+    let heard = theirs.during(Duration::from_secs(1));
     assert!(
         !heard
             .iter()
-            .any(|l| l.starts_with("step ") || l.starts_with("edited ") || l.starts_with("named ")),
+            .any(|l| l.starts_with("step ") || l.starts_with("named ")),
         "{heard:#?}"
     );
+}
+
+#[test]
+fn a_value_outside_its_range_stays_in_the_plugin_and_is_no_trouble() {
+    let s = Scratch::new("editor-sound-wide");
+    s.scan();
+    let patch = preset_patch(&s);
+    let served = Serving::start(&s, &patch, &["--latency", "300"]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let patience = Duration::from_secs(20);
+    let mut mine = Listener::join(&patch);
+    mine.ask("sound p \"\" \"wide\"");
+    let mut heard = mine.until("named p next", patience);
+    heard.extend(mine.during(Duration::from_secs(1)));
+    assert!(
+        heard.contains(&"step p 1 owes bare=state".to_string()),
+        "{heard:#?}"
+    );
+    let wrong = |l: &String| l.contains("not made") || l.starts_with("op set p.gain");
+    assert!(!heard.iter().any(wrong), "{heard:#?}");
 }
 
 #[test]
@@ -2639,12 +2677,10 @@ fn a_preset_picked_after_a_sound_was_taken_back_at_once_is_a_step() {
     served.wait_for("plugins", "running", Duration::from_secs(20));
     let patience = Duration::from_secs(20);
     let mut mine = Listener::join(&patch);
-    // What the plugin held is named before it loads the sound.
     mine.during(Duration::from_secs(1));
     mine.ask("sound p \"\" \"warm\"");
-    mine.until("op set p.gain 0.25", patience);
-    let heard = mine.until("op set p.state blob:", patience);
-    let held = heard.last().unwrap()["op ".len()..].to_string();
+    let heard = mine.until("edited p set p.state blob:", patience);
+    let held = heard.last().unwrap()["edited p ".len()..].to_string();
     mine.ask("unset p.gain");
     mine.ask(&held);
     mine.during(Duration::from_secs(4));
@@ -2896,18 +2932,20 @@ fn the_sounds_a_plugin_says_it_has_are_listed_and_loaded_by_name() {
     let begins = format!(r#"sound {PRESET} "My \"low\" one" "Basses Openjammer pad" ""#);
     let file = low.strip_prefix(&begins).unwrap_or_else(|| panic!("{low}"));
 
-    // One that is not there is said to be missing. What the plugin holds is
-    // named all the same, so that a sound loaded over it can be taken back.
+    // One that is not there is said to be missing.
     let listener = Listener::join(&patch);
     served.tell(&["sound", "p", "\"/not/there.sound\"", "\"\""]);
     let heard = listener.until("problem", Duration::from_secs(10));
     assert_eq!(heard.last().unwrap(), "problem node 'p': no such sound");
-    listener.until("op set p.state blob:", Duration::from_secs(20));
-    let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
-    assert!(state.starts_with("ojtest1 value=1 shape=0 "), "{state}");
-    // Its window was never opened, and what it holds is kept all the same.
+    // Its window was never opened, and what it holds is kept all the same;
+    // so is what it held before, to go back to.
     served.tell(&["sound", "p", "\"\"", "\"warm\""]);
-    let heard = listener.until("op set p.state blob:", Duration::from_secs(20));
+    let mut heard = listener.until("op set p.state blob:", Duration::from_secs(20));
+    let back = |l: &String| l.strip_prefix("edited p ").map(str::to_string);
+    let before = heard.iter().filter_map(back).find(|l| l.contains(".state"));
+    let state = named_state(&patch, &before.expect("what takes it back"));
+    assert!(state.starts_with("ojtest1 value=1 shape=0 "), "{state}");
+    heard.retain(|l| l.starts_with("op "));
     assert!(
         heard.contains(&"op set p.gain 0.25".to_string()),
         "{heard:#?}"
@@ -2919,6 +2957,39 @@ fn the_sounds_a_plugin_says_it_has_are_listed_and_loaded_by_name() {
     listener.until("op set p.gain 0.5", Duration::from_secs(10));
     served.tell(&[&format!(r#"sound p "{file}"#)]);
     listener.until("op set p.gain 0.25", Duration::from_secs(20));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_plugin_asked_for_its_sounds_changes_nothing_of_the_persons() {
+    let s = Scratch::new("sounds-read");
+    as_sfizz(&s);
+    // It has a home from when it played, and a folder of the person's.
+    let own = s.0.join("homes/sfizz/sounds");
+    let shared = s.0.join("home/.config/SFZTools/sfizz");
+    for folder in [&own, &shared] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(own.join("Mine.sound"), "").unwrap();
+    // A folder that leads back to itself is read once.
+    std::os::unix::fs::symlink(&own, own.join("again")).unwrap();
+    let homes = s.path("homes");
+    let env = [
+        ("OJ_PLUGIN_HOMES", homes.as_str()),
+        ("OJ_REQUIRE_SANDBOX", "1"),
+    ];
+    let (ok, said) = s.oj_with(&["plugins", "scan", "--dir", &s.path("clap")], &env);
+    if said.contains("cannot be confined") {
+        eprintln!("skipped: this kernel cannot confine the plugin host");
+        return;
+    }
+    assert!(ok, "{said}");
+    let listed = std::fs::read_to_string(s.0.join("index/sounds")).unwrap();
+    assert_eq!(listed.matches("\tMine\t").count(), 1, "{listed}");
+    assert!(!own.join("looked").exists() && !shared.join("looked").exists());
+    // The folder was there to be read, by the link in its home.
+    let link = s.0.join("homes/sfizz/.config/SFZTools/sfizz");
+    assert_eq!(std::fs::read_link(link).unwrap(), shared);
 }
 
 #[test]

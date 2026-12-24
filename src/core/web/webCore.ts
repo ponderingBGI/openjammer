@@ -604,6 +604,7 @@ export function showProject(project: ProjectChoice, writers: Writers, examples: 
         useWebProject.setState({ recent: listed(await storage!.list()), thrown: listed(await storage!.thrown()) });
     };
     useWebProject.setState({
+        id: meta?.id ?? null,
         name: meta?.name ?? null,
         recent: listed(project.recent),
         actions: storage

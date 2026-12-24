@@ -679,13 +679,13 @@ fn answer(
         }
         ["sound", n, file, key] => {
             let given = |text: &str| (!text.is_empty()).then(|| text.to_string());
-            let (file, key) = (given(file), given(key));
+            let (at, which) = (given(file), given(key));
             let loaded = match instances.get(&number(n)) {
-                Some(i) => (i.main).load_sound(file.as_deref().map(Path::new), key.as_deref()),
+                Some(i) => (i.main).load_sound(at.as_deref().map(Path::new), which.as_deref()),
                 None => Err("no such instance".to_string()),
             };
             match loaded {
-                Ok(()) => format!("sound\t{n}\tloaded\n").into_bytes(),
+                Ok(()) => format!("sound\t{n}\tloaded\t{file}\t{key}\n").into_bytes(),
                 Err(why) => format!("sound\t{n}\tfailed\t{}\n", field(&why)).into_bytes(),
             }
         }

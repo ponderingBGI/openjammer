@@ -66,6 +66,30 @@ describe('CoreValueHub', () => {
         expect(hub.stats).toMatchObject({ lines: 51, flushes: 1, delivered: 1 });
     });
 
+    it('gives what a hand does line by line to who heeds it, with no picture drawn', () => {
+        vi.useFakeTimers();
+        const session = new FakeSession();
+        const frame = frames();
+        const hub = hubOf(session, frame.schedule);
+        const seen: Array<string | undefined> = [];
+        const off = hub.heed('keys.f1', (value) => seen.push(value));
+        for (const value of ['0.1', '0.2', '0.3']) session.say('keys.f1', value);
+        expect(seen).toEqual(['0.1', '0.2', '0.3']);
+        frame.run();
+        expect(seen).toHaveLength(3);
+        // On the screen: the hand's own places, and the engine's word where it is another once it rests.
+        hub.turned('keys.f1', 0.5);
+        session.say('keys.f1', '0.4');
+        expect(seen.slice(3)).toEqual(['0.5']);
+        vi.advanceTimersByTime(HAND_RESTS_MS);
+        expect(seen.slice(3)).toEqual(['0.5', '0.4']);
+        off();
+        session.say('keys.f1', '0.6');
+        expect(seen).toHaveLength(5);
+        frame.run();
+        expect(session.asked).toEqual(['watch keys.f1', 'unwatch keys.f1']);
+    });
+
     it('keeps where a hand has an output while older words of the engine come in, until the hand rests', () => {
         vi.useFakeTimers();
         const session = new FakeSession();

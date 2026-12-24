@@ -122,7 +122,7 @@ test('chords go before the instrument by their name, and when they go the cable 
 test('playing together opens by its name', async ({ page }) => {
     await bootCore(page, { project: 'example' });
     await byName(page, 'share');
-    await expect(page.getByRole('dialog', { name: 'Share' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Share' })).toBeVisible();
 });
 
 test('a track is muted and the meter set by name, and a card is named and brought up', async ({ page }) => {

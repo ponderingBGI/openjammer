@@ -156,8 +156,17 @@ export function songCommands(): Action[] {
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
             song().setClick(true);
-        }, { aka: ['click track', 'metronome on', 'click on', 'count in', 'count me in'], enabled: () => !song().clickEnabled }),
+        }, { aka: ['click track', 'metronome on', 'click on'], enabled: () => !song().clickEnabled }),
         command('transport.metronome-off', 'Metronome off', () => song().setClick(false), { aka: ['metronome', 'click off', 'click track', 'no click'], enabled: () => song().clickEnabled }),
+        command('transport.count-in', 'Count in', () => {
+            if (!song().arrangement) beginSong();
+            song().setCountIn(1);
+        }, { aka: ['count me in', 'count in one bar', 'one bar count in', 'pre roll'], enabled: () => song().countInBars !== 1 }),
+        command('transport.count-in-two', 'Count in two bars', () => {
+            if (!song().arrangement) beginSong();
+            song().setCountIn(2);
+        }, { aka: ['two bar count in', 'two bars count in'], enabled: () => song().countInBars !== 2 }),
+        command('transport.count-in-off', 'No count-in', () => song().setCountIn(0), { aka: ['count in off', 'do not count in', 'stop counting in'], enabled: () => song().countInBars > 0 }),
         command('transport.loop', 'Loop', () => {
             const now = performance.now();
             loopFromSelection(now, now);

@@ -340,11 +340,35 @@
     background: transparent;
 }
 
-/* ── Count-in popover ────────────────────────────────────────────────────── */
+/* ── Metronome ───────────────────────────────────────────────────────────── */
 
-.oj-transport__click-wrap {
-    position: relative;
-    display: inline-flex;
+.oj-transport__click {
+    /* It is pulled: a finger on it scrolls nothing. */
+    touch-action: none;
+}
+
+.oj-transport__click.is-pulled {
+    cursor: grabbing;
+    transform: none;
+}
+
+.oj-transport__click svg {
+    overflow: visible;
+}
+
+.oj-transport__lean,
+.oj-transport__rod {
+    transform-box: view-box;
+    transform-origin: 8px 12px;
+}
+
+/* Let go, it springs to the bar it is nearest to. */
+.oj-transport__lean {
+    transition: rotate var(--motion-spring);
+}
+
+.oj-transport__click.is-pulled .oj-transport__lean {
+    transition: none;
 }
 
 .oj-transport__count-in {
@@ -356,57 +380,11 @@
     font-weight: 600;
     line-height: 1;
     color: var(--accent-ink);
+    animation: oj-transport-count var(--motion-spring);
 }
 
-.oj-transport__popover {
-    position: absolute;
-    /* The pill mostly floats low in the window: its menu goes up. */
-    bottom: calc(100% + 8px);
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 6px;
-    background: var(--bg-node);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-overlay);
-    z-index: 1;
-}
-
-.oj-transport__popover.is-below {
-    top: calc(100% + 8px);
-    bottom: auto;
-}
-
-.oj-transport__popover-item {
-    padding: 6px 12px;
-    border: none;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-primary);
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    font-weight: 500;
-    text-align: left;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background-color var(--motion-fast);
-}
-
-.oj-transport__popover-item:hover {
-    background: var(--bg-tertiary);
-}
-
-.oj-transport__popover-item.is-on {
-    background: var(--bg-tertiary);
-    color: var(--accent-ink);
-}
-
-.oj-transport__popover-item:focus-visible {
-    outline: none;
-    box-shadow: var(--focus-ring);
+@keyframes oj-transport-count {
+    from { transform: translateY(5px) scale(0.6); opacity: 0; }
 }
 
 /*

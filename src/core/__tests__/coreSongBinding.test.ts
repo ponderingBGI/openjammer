@@ -1131,6 +1131,41 @@ describe('recording on a core session', () => {
         expect(Object.keys(arr.sources ?? {}).some((id) => id.startsWith('src:audio:'))).toBe(false);
     });
 
+    it('holds what a hand switched until the engine answered it, whatever else changes meanwhile', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.patchOp('node t timeline.track');
+        session.giveSong(SONG);
+        await flush();
+        const answers: Array<() => void> = [];
+        const edit = session.edit.bind(session);
+        vi.spyOn(session, 'edit').mockImplementation(async (...asked) => {
+            await new Promise<void>((resolve) => answers.push(resolve));
+            return edit(...asked);
+        });
+        const store = () => useArrangementStore.getState();
+        const seen = () => [store().clickEnabled, store().armedTrackIds];
+        store().setClick(true);
+        store().armTrack('t', true);
+        // Another client's edit makes the page read the patch, which has neither yet.
+        session.patchOp('node osc audio.sine');
+        session.patchOp('node u timeline.track');
+        await flush();
+        expect(seen()).toEqual([true, ['t']]);
+        // The next press goes by what is shown, and so switches off.
+        store().setClick(!store().clickEnabled);
+        for (let i = 0; i < 3; i++) {
+            answers.shift()?.();
+            await flush();
+            expect(seen()).toEqual([false, ['t']]);
+        }
+        expect(answers).toEqual([]);
+        // From then on the patch is what counts again.
+        session.patchOp('unset t.arm');
+        await flush();
+        expect(seen()).toEqual([false, []]);
+    });
+
     it('arms a track whose node came during an edit before Record asks the engine to record', async () => {
         // The edit that makes the track's node, held as the engine makes it: its ops told as its echo, the answer later.
         class SlowSession extends HeldSession {

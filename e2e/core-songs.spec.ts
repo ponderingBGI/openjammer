@@ -191,3 +191,64 @@ test('a sheet is thrown off the table and its place brings it back; a new song o
     await page.keyboard.press('q');
     await expect(sheets(page)).toHaveCount(2);
 });
+
+test('songs are carried beside each other into a set, played one after another, and shaken out again', async ({ page }) => {
+    // Five times a song is loaded.
+    test.setTimeout(90_000);
+    await page.goto('/');
+    await opened(page);
+    await touch(page);
+    for (const [example, count] of [['Lofi', 9], ['Beat', 10]] as const) {
+        await newFromExample(page, example);
+        await expect(cards(page).first()).toBeVisible({ timeout: 30_000 });
+        await opened(page, count);
+        await touch(page, 'keys');
+    }
+    await page.keyboard.press('q');
+    await still(page);
+    const names = () => sheets(page).evaluateAll((all) => all.map((sheet) => sheet.getAttribute('aria-label')));
+    const middle = async (sheet: string, across = 0.5) => {
+        const { x, y, width, height } = (await page.locator(`.songs__all .song-sheet[aria-label="${sheet}"]`).boundingBox())!;
+        return [Math.round(x + width * across), Math.round(y + height / 2)] as const;
+    };
+    const carry = async (sheet: string, to: string, across: number) => {
+        await page.mouse.move(...(await middle(sheet)));
+        await page.mouse.down();
+        await page.mouse.move(...(await middle(to, across)), { steps: 12 });
+        // It is held still there until its place is free.
+        await page.waitForTimeout(250);
+        await page.mouse.up();
+        await expect(page.locator('.song-sheet[popover]')).toHaveCount(0);
+    };
+    const [now, last, first] = await names();
+    await carry(last!, now!, 0.8);
+    await expect(page.locator('.set-cable')).toHaveCount(1);
+    await carry(first!, now!, 0.2);
+    expect(await names()).toEqual([first, now, last]);
+    await expect(page.locator('.set-cable')).toHaveCount(2);
+    // The cables hang from sheet to sheet, once those lie still.
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<SVGPathElement>('.set-cable')].every((cable) => {
+        const [out, into] = [cable.dataset.from, cable.dataset.to].map((id) => document.querySelector(`.song-sheet[data-song="${id}"]`)!.getBoundingClientRect());
+        const [from, to] = [0, cable.getTotalLength()].map((at) => cable.getPointAtLength(at).matrixTransform(cable.getScreenCTM()!));
+        return Math.abs(from!.x - out!.right - 7) < 1.5 && Math.abs(to!.x - into!.left + 7) < 1.5;
+    }))).toBe(true);
+
+    // Shaken, it is out, and lies behind the set again.
+    const [x, y] = await middle(first!);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (const by of [60, -50, 60, -50, 20]) await page.mouse.move(x + by, y, { steps: 5 });
+    await expect(page.locator('.set-cable')).toHaveCount(1);
+    await page.mouse.up();
+    expect(await names()).toEqual([now, last, first]);
+
+    // The next song is named beside this one, and a pedal's key goes on to it.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.songs')).toHaveCount(0);
+    await expect(page.getByTestId('set-next')).toHaveText(last!);
+    await page.keyboard.press('PageDown');
+    await expect(page.getByTestId('set-name')).toHaveText(last!, { timeout: 30_000 });
+    await expect(page.getByTestId('set-next')).toHaveCount(0);
+    await page.keyboard.press('PageUp');
+    await expect(page.getByTestId('set-name')).toHaveText(now!, { timeout: 30_000 });
+});

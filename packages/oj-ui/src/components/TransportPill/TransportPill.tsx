@@ -80,10 +80,14 @@ export interface TransportLoop {
 /** Metronome + count-in. Omit to hide. */
 export interface TransportMetronome {
     on: boolean;
-    /** 0, 1 or 2 bars — rendered as a superscript on the glyph when > 0. */
+    /** The bars counted before the song: the rod stands further back for each, with their number beside it. */
     countInBars: 0 | 1 | 2;
     onToggle: () => void;
     onCountIn: (bars: 0 | 1 | 2) => void;
+    /** Its rod, for the owner to swing with the beat (`swingRod`). */
+    rodRef?: RefObject<SVGGElement | null>;
+    /** Whether it swings now: around the middle, however many bars it counts in. */
+    swings?: boolean;
 }
 
 export interface TransportPillProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onPlay'> {
@@ -146,10 +150,20 @@ const LoopGlyph = () => (
     </svg>
 );
 
-const ClickGlyph = () => (
-    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
-        <circle cx="5" cy="12" r="2.6" fill="currentColor" />
-        <path d="M7.6 12V3.2l4.6-1.4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+/** How far the rod leans: to the right at rest, and further back for each bar counted in. */
+const LEANS = [16, -12, -34] as const;
+/** The way a hand pulls it for one bar. */
+const PX_PER_BAR = 22;
+
+const ClickGlyph = ({ lean, rodRef }: { lean: number; rodRef?: RefObject<SVGGElement | null> }) => (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+        <path d="M5.9 5.2h4.2L12.4 14H3.6Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+        <g className="oj-transport__lean" style={{ rotate: `${lean}deg` }}>
+            <g className="oj-transport__rod" ref={rodRef}>
+                <path d="M8 12V1.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <circle cx="8" cy="4.4" r="1.7" fill="currentColor" />
+            </g>
+        </g>
     </svg>
 );
 
@@ -159,9 +173,6 @@ const WayGlyph = ({ way }: { way: 'from' | 'to' }) => (
         <path d={way === 'from' ? 'M11 5H1.6M5 1.4 1.4 5 5 8.6' : 'M1 5h9.4M7 1.4 10.6 5 7 8.6'} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
 );
-
-/** How long a press must hold before it opens the count-in popover. */
-const LONG_PRESS_MS = 450;
 
 /** Tempo drag: 3px of travel per BPM (the handoff's feel). */
 const PX_PER_BPM = 3;
@@ -408,82 +419,72 @@ function PositionZone({ position, elementRef, words }: { position: TransportPosi
     );
 }
 
+/**
+ * A metronome: a press starts and stops it, and its rod is pulled back for the
+ * bars it counts before the song begins.
+ */
 function MetronomeZone({ metronome, words }: { metronome: TransportMetronome; words: HintEntry }) {
-    const [menuOpen, setMenuOpen] = useState(false);
-    const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const opened = useRef(false);
-    const wrapRef = useRef<HTMLSpanElement>(null);
-    const menuId = useId();
+    const { on, countInBars: bars, onToggle, onCountIn, rodRef, swings = false } = metronome;
+    /** How far the hand has it, in bars, while it pulls. */
+    const [pulled, setPulled] = useState<number | null>(null);
+    const wasPulled = useRef(false);
+    const count = (to: number) => { if (to !== bars && (to === 0 || to === 1 || to === 2)) onCountIn(to); };
 
-    useEffect(() => {
-        if (!menuOpen) return;
-        const away = (e: PointerEvent) => {
-            if (!wrapRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+        wasPulled.current = false;
+        if (event.button !== 0) return;
+        const { clientX: from, currentTarget: button, pointerId } = event;
+        let said: number = bars;
+        const move = (e: PointerEvent) => {
+            const at = Math.max(0, Math.min(2, bars + (from - e.clientX) / PX_PER_BAR));
+            // Less than a third of the way is a press.
+            if (!wasPulled.current && Math.abs(at - bars) < 0.3) return;
+            // What the hand passes on the way does not answer to it.
+            if (!wasPulled.current) button.setPointerCapture?.(pointerId);
+            wasPulled.current = true;
+            setPulled(at);
+            const to = Math.round(at);
+            if (to === said) return;
+            said = to;
+            onCountIn(to as 0 | 1 | 2);
         };
-        document.addEventListener('pointerdown', away);
-        return () => document.removeEventListener('pointerdown', away);
-    }, [menuOpen]);
-
-    useEffect(() => () => { if (holdTimer.current) clearTimeout(holdTimer.current); }, []);
-
-    const startHold = () => {
-        opened.current = false;
-        holdTimer.current = setTimeout(() => { opened.current = true; setMenuOpen(true); }, LONG_PRESS_MS);
+        const up = () => {
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', up);
+            setPulled(null);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
     };
-    const endHold = () => {
-        if (holdTimer.current) { clearTimeout(holdTimer.current); holdTimer.current = null; }
-    };
+
+    // Between two bars it stands between the two; one that swings does so around the middle.
+    const at = pulled ?? bars;
+    const before = Math.min(1, Math.floor(at));
+    const lean = swings && pulled === null ? 0 : LEANS[before]! + (LEANS[before + 1]! - LEANS[before]!) * (at - before);
 
     return (
-        <span className="oj-transport__click-wrap" ref={wrapRef}>
-            <Hint {...words}>
-                <button
-                    type="button"
-                    data-press="click"
-                    className={`oj-transport__btn oj-transport__click${metronome.on ? ' is-on' : ''}`}
-                    aria-pressed={metronome.on}
-                    aria-haspopup="menu"
-                    aria-expanded={menuOpen}
-                    aria-label={`Metronome${metronome.countInBars ? `, ${metronome.countInBars} bar count-in` : ''}`}
-                    onPointerDown={startHold}
-                    onPointerUp={(e) => { endHold(); if (e.defaultPrevented) setMenuOpen(false); }}
-                    onPointerLeave={endHold}
-                    onContextMenu={(e) => { e.preventDefault(); endHold(); setMenuOpen(true); }}
-                    onClick={() => { if (opened.current) { opened.current = false; return; } metronome.onToggle(); }}
-                    onKeyDown={(e) => {
-                        if (e.key === 'ArrowDown') { e.preventDefault(); setMenuOpen(true); }
-                    }}
-                >
-                    <ClickGlyph />
-                    {metronome.countInBars > 0 && (
-                        <span className="oj-transport__count-in" aria-hidden="true">{metronome.countInBars}</span>
-                    )}
-                </button>
-            </Hint>
-            {menuOpen && (
-                <span
-                    // Up from the pill, unless the window's edge is there.
-                    ref={(menu) => { if (menu && menu.getBoundingClientRect().top < 0) menu.classList.add('is-below'); }}
-                    className="oj-transport__popover"
-                    role="menu"
-                    id={menuId}
-                    aria-label="Count-in"
-                >
-                    {([0, 1, 2] as const).map((bars) => (
-                        <button
-                            key={bars}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={metronome.countInBars === bars}
-                            className={`oj-transport__popover-item${metronome.countInBars === bars ? ' is-on' : ''}`}
-                            onClick={() => { metronome.onCountIn(bars); setMenuOpen(false); }}
-                        >
-                            {bars === 0 ? 'Off' : bars === 1 ? '1 bar' : '2 bars'}
-                        </button>
-                    ))}
-                </span>
-            )}
-        </span>
+        <Hint {...words}>
+            <button
+                type="button"
+                data-press="click"
+                className={`oj-transport__btn oj-transport__click${on ? ' is-on' : ''}${pulled !== null ? ' is-pulled' : ''}`}
+                aria-pressed={on}
+                aria-label={`Metronome${bars ? `, ${bars} bar count-in` : ''}`}
+                onPointerDown={onPointerDown}
+                onClick={() => { if (!wasPulled.current) onToggle(); wasPulled.current = false; }}
+                onKeyDown={(e) => {
+                    const step = { ArrowLeft: 1, ArrowUp: 1, ArrowRight: -1, ArrowDown: -1 }[e.key];
+                    if (!step) return;
+                    e.preventDefault();
+                    count(bars + step);
+                }}
+            >
+                <ClickGlyph lean={lean} rodRef={rodRef} />
+                {bars > 0 && <span key={bars} className="oj-transport__count-in" aria-hidden="true">{bars}</span>}
+            </button>
+        </Hint>
     );
 }
 

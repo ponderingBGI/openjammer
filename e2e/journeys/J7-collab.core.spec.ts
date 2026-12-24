@@ -34,7 +34,7 @@ test('@journey @collab J7 Collab on the core — two people each play the patch 
         // Each knows who it is.
         for (const page of [a.page, b.page]) {
             await page.getByRole('button', { name: /^Share\b/ }).click();
-            await expect(page.getByRole('dialog', { name: 'Share' })).toContainText('you');
+            await expect(page.getByRole('region', { name: 'Share' })).toContainText('you');
         }
     } finally {
         await Promise.all([a.context.close(), b.context.close()]);
