@@ -876,6 +876,13 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-marked__hold { top: 45%; right: 0; left: 0; cursor: grab; transition: background-color var(--motion-fast); }
 .arrangement-marked__hold:hover { background: color-mix(in oklab, var(--timeline-selection) 14%, transparent); }
 .arrangement-marked__hold:active { cursor: grabbing; }
+/* The level of only what is marked: it lies on the line of the whole clip, and is the part of it one can take. */
+.arrangement-marked__level::before { background: var(--timeline-selection); opacity: .6; }
+[data-pulls-level] .arrangement-marked__level:is(*, :hover)::before,
+[data-pulls-level] .arrangement-marked__level::after,
+[data-pulls-level] .arrangement-marked__level > b { opacity: 1; }
+[data-pulls-level] .arrangement-marked__level::after { transform: translateX(-50%); }
+.arrangement-marked__level:hover::after { opacity: 1; transform: translateX(-50%); }
 .arrangement-marked__end { top: 0; width: 9px; cursor: ew-resize; }
 .arrangement-marked__end.is-left { left: -5px; }
 .arrangement-marked__end.is-right { right: -5px; }
@@ -895,6 +902,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 }
 .arrangement-range-selection > span:first-child { left: 3px; }
 .arrangement-range-selection > span:last-child { right: 3px; }
+/* While the hand is on a level, that is what is said. */
+.arrangement-range-selection > span { transition: opacity var(--motion-fast); }
+.arrangement-timeline-content:is([data-pulls-level], :has(.arrangement-marked__level:hover)) .arrangement-range-selection > span { opacity: 0; }
 /* Too narrow for both words: they stand beside it, and what is marked stays clear. */
 @container arrangement-marked (max-width: 96px) {
     .arrangement-range-selection > span:first-child { right: calc(100% + 3px); left: auto; }
