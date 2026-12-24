@@ -2875,6 +2875,39 @@ fn the_sounds_a_plugin_says_it_has_are_listed_and_loaded_by_name() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn a_plugin_asked_for_its_sounds_changes_nothing_of_the_persons() {
+    let s = Scratch::new("sounds-read");
+    as_sfizz(&s);
+    // It has a home from when it played, and a folder of the person's.
+    let own = s.0.join("homes/sfizz/sounds");
+    let shared = s.0.join("home/.config/SFZTools/sfizz");
+    for folder in [&own, &shared] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(own.join("Mine.sound"), "").unwrap();
+    // A folder that leads back to itself is read once.
+    std::os::unix::fs::symlink(&own, own.join("again")).unwrap();
+    let homes = s.path("homes");
+    let env = [
+        ("OJ_PLUGIN_HOMES", homes.as_str()),
+        ("OJ_REQUIRE_SANDBOX", "1"),
+    ];
+    let (ok, said) = s.oj_with(&["plugins", "scan", "--dir", &s.path("clap")], &env);
+    if said.contains("cannot be confined") {
+        eprintln!("skipped: this kernel cannot confine the plugin host");
+        return;
+    }
+    assert!(ok, "{said}");
+    let listed = std::fs::read_to_string(s.0.join("index/sounds")).unwrap();
+    assert_eq!(listed.matches("\tMine\t").count(), 1, "{listed}");
+    assert!(!own.join("looked").exists() && !shared.join("looked").exists());
+    // The folder was there to be read, by the link in its home.
+    let link = s.0.join("homes/sfizz/.config/SFZTools/sfizz");
+    assert_eq!(std::fs::read_link(link).unwrap(), shared);
+}
+
+#[test]
 fn a_preset_is_kept_in_its_turn_and_never_over_what_came_after_it() {
     let s = Scratch::new("preset-turns");
     s.scan();

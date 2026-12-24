@@ -160,7 +160,8 @@ pub const WORKER_REFUSED: &str = "oj-worker-refused";
 ///
 /// For a plugin host, `--home <folder>` is the plugin's home, and each
 /// `--link <place in it> <folder>` one of the person's folders the plugin
-/// may use when it is there (see [`crate::plughome`]).
+/// may use when it is there (see [`crate::plughome`]). With `--home-read`
+/// in place of `--home` it may only read them.
 pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
     let (Some(scratch), Some(dir), Some(net), Some(must)) =
         (args.next(), args.next(), args.next(), args.next())
@@ -171,12 +172,15 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
     let mut read = vec![PathBuf::from(dir)];
     let mut write = vec![PathBuf::from(scratch)];
     let mut parent = None;
-    let (mut home, mut links) = (None, Vec::new());
+    let (mut home, mut links, mut looks) = (None, Vec::new(), false);
     let program = loop {
         match (args.next(), args.next()) {
             (Some(flag), Some(path)) if flag == "--read" => read.push(path.into()),
             (Some(flag), Some(path)) if flag == "--write" => write.push(path.into()),
-            (Some(flag), Some(path)) if flag == "--home" => home = Some(PathBuf::from(path)),
+            (Some(flag), Some(path)) if flag == "--home" || flag == "--home-read" => {
+                looks = flag == "--home-read";
+                home = Some(PathBuf::from(path));
+            }
             (Some(flag), Some(place)) if flag == "--link" => {
                 links.extend(args.next().map(|real| (place.into(), PathBuf::from(real))))
             }
@@ -194,13 +198,24 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
         eprintln!("oj __worker: the engine that started it has ended");
         return 1;
     }
+    let scratch = write.clone();
     if let Some(home) = &home {
         // A limit is on a folder that is there.
         let _ = std::fs::create_dir_all(home);
         write.push(home.clone());
         write.extend(links.iter().map(|(_, real)| real.clone()));
     }
-    let confined = confine_worker(&read, &write, net == "net");
+    let mut confined = confine_worker(&read, &write, net == "net");
+    if let Some(home) = &home {
+        crate::plughome::make(home, &links);
+        if looks {
+            // The links are there: from here on it is only read. A limit on
+            // top of another can but take more away.
+            read.push(home.clone());
+            read.extend(links.iter().map(|(_, real)| real.clone()));
+            confined &= confine_worker(&read, &scratch, net == "net");
+        }
+    }
     if !confined {
         if must == "must" {
             eprintln!("{WORKER_UNCONFINED}, and {REQUIRE} is set, so it was not started");
@@ -208,9 +223,6 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
             return 1;
         }
         eprintln!("{WORKER_UNCONFINED}");
-    }
-    if let Some(home) = &home {
-        crate::plughome::make(home, &links);
     }
     // The helper becomes the program where the system allows it, so that
     // stopping the worker stops the program and not only this helper. The
