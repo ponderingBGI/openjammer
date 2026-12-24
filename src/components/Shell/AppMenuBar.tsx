@@ -14,6 +14,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useHistoryStore } from '../../store/historyStore';
+import { showAll } from '../Canvas/showWhole';
 import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
 import { useBindingSet } from '../../keymap/useKeymap';
@@ -55,7 +56,6 @@ export function AppMenuBar() {
     const hasSong = useArrangementStore((s) => s.arrangement !== null);
 
     const zoom = useCanvasStore((s) => s.zoom);
-    const resetView = useCanvasStore((s) => s.resetView);
     const zoomTo = useCanvasStore((s) => s.zoomTo);
     const ghostMode = useCanvasStore((s) => s.ghostMode);
     const toggleGhostMode = useCanvasStore((s) => s.toggleGhostMode);
@@ -226,7 +226,6 @@ export function AppMenuBar() {
     // Zoom controls
     const handleZoomIn = useCallback(() => zoomTo(zoom * 1.2), [zoom, zoomTo]);
     const handleZoomOut = useCallback(() => zoomTo(zoom / 1.2), [zoom, zoomTo]);
-    const handleResetView = useCallback(() => resetView(), [resetView]);
 
     useBindingSet(useMemo(() => ({
         id: 'project-files',
@@ -401,9 +400,9 @@ export function AppMenuBar() {
         },
         {
             id: 'reset-view',
-            label: 'Reset View',
+            label: 'Show Everything',
             shortcut: shortcutFor('view.resetView'),
-            onClick: handleResetView,
+            onClick: showAll,
         },
         { type: 'separator' },
         {

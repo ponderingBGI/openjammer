@@ -16,6 +16,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.out': 'sound out, output, headphones, master',
     'audio.poly': 'synthesizer, synthesiser, instrument',
     'keys.in': 'keyboard',
+    'timeline.track': 'new track',
     'midi.in': 'midi keyboard, controller, launchpad',
     'audio.gain': 'volume, loudness, louder, quieter, softer, fader, boost, amplifier',
     'audio.mix': 'mixer, blend sounds, sum',

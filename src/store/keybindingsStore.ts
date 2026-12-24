@@ -105,7 +105,7 @@ export const keybindingActions: KeybindingAction[] = [
     },
     {
         id: 'view.resetView',
-        label: 'Reset View',
+        label: 'Show Everything',
         category: 'View',
         defaultBinding: { key: '0', alt: true },
         scope: 'surface', surface: 'canvas',
