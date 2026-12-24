@@ -264,15 +264,15 @@ impl Slow {
         self.stops[if making { 2 } else { usize::from(waited) }] += 1;
     }
 
-    /// The turn is made, and took so long, `waited` of it for plugins.
-    fn took(&mut self, all: f64, waited: f64) {
-        let turn = &mut self.now;
+    /// The turn is made, or the card stopped before it was, after so long.
+    fn took(&mut self, all: f64) {
+        let mut turn = self.now;
         turn.spare -= all;
-        (turn.plugins, turn.own) = (waited, all - waited);
+        turn.own = all - turn.plugins;
         let now = oj_wire::held_up();
         turn.held_up = [0, 1].map(|n| now[n] - turn.held_up[n]);
         if self.closest.is_none_or(|was| turn.spare < was.spare) {
-            self.closest = Some(*turn);
+            self.closest = Some(turn);
         }
     }
 }
@@ -315,6 +315,48 @@ impl Rest {
     }
 }
 
+/// When a card runs out of what it was given. It says how much it has taken,
+/// but takes several frames at a time, and is asked a while after it did:
+/// more seems to be left than is, by up to a quarter of a turn's time or
+/// more. So the earliest it was ever at a frame is what counts.
+struct Pace {
+    rate: f64,
+    began: Instant,
+    /// Frames it was given since then.
+    given: usize,
+    /// When it was at its first frame, by the earliest it was seen at any,
+    /// and when it was last looked at, in seconds.
+    first: f64,
+    looked: f64,
+}
+
+impl Pace {
+    /// How far the clocks of a card and a computer may be apart: a slow card
+    /// is followed that fast.
+    const APART: f64 = 0.000_2;
+
+    fn new(rate: u32, given: usize) -> Pace {
+        Pace {
+            rate: f64::from(rate),
+            began: Instant::now(),
+            given,
+            first: f64::INFINITY,
+            looked: 0.0,
+        }
+    }
+
+    /// The seconds until it runs dry, when `left` frames were not taken yet
+    /// at `now`.
+    fn lasts(&mut self, now: Instant, left: usize) -> f64 {
+        let now = now.duration_since(self.began).as_secs_f64();
+        let taken = self.given.saturating_sub(left) as f64 / self.rate;
+        let slower = (now - self.looked) * Pace::APART;
+        self.first = (self.first + slower).min(now - taken);
+        self.looked = now;
+        (self.first + self.given as f64 / self.rate - now).max(0.0)
+    }
+}
+
 /// A card that is played directly.
 pub(crate) struct Direct {
     name: String,
@@ -344,6 +386,7 @@ pub(crate) struct Direct {
     sane: Sane,
     slow: Slow,
     rest: Rest,
+    pace: Pace,
     /// When the card runs dry of what it has.
     dry: Instant,
 }
@@ -365,6 +408,7 @@ impl Direct {
             name: name_of_pair(card, first),
             first,
             input,
+            pace: Pace::new(plan.rate, 0),
             plan,
             opens,
             lines: None,
@@ -388,6 +432,7 @@ impl Direct {
         let out = &mut self.out[..self.plan.ahead * self.plan.channels];
         feed.fill(out, whole);
         let started = lines.start(out);
+        self.pace = Pace::new(self.plan.rate, self.plan.ahead);
         self.skip = 0;
         self.went_over();
         self.sane.again();
@@ -398,7 +443,11 @@ impl Direct {
     fn fault(&mut self, fault: Fault) {
         let mut fault = fault;
         if fault == Fault::Late {
-            let making = self.slow.since.take().is_some();
+            let making = self.slow.since.take();
+            if let Some(since) = making {
+                self.slow.took(since.elapsed().as_secs_f64());
+            }
+            let making = making.is_some();
             // Half of what the buffer holds is what a wait may take.
             let half = self.plan.ahead as f64 / f64::from(self.plan.rate) / 2.0;
             let waited = self.slow.waits.as_secs_f64() > half;
@@ -437,23 +486,23 @@ impl Direct {
         let turn = &mut self.out[..self.plan.turn * self.plan.channels];
         while left > 0 && Instant::now() < until {
             // One side that is not seen to stops the other.
-            let heard = match self.plan.hears {
-                Some(_) => lines.waiting(),
-                None => Ok(0),
-            };
-            let went = match (lines.room(), heard) {
-                (Err(_), _) | (_, Err(_)) => return,
-                (_, Ok(heard)) if heard >= self.plan.turn => lines.read(&mut self.heard),
-                (Ok(room), _) if room >= self.plan.turn => {
-                    feed.fill(turn, whole);
-                    left = left.saturating_sub(self.plan.turn);
-                    lines.write(turn)
-                }
-                _ => {
+            let mut went = Ok(());
+            if self.plan.hears.is_some() {
+                went = lines.waiting().and_then(|heard| match heard {
+                    heard if heard >= self.plan.turn => lines.read(&mut self.heard),
+                    _ => Ok(()),
+                });
+            }
+            let room = went.and_then(|()| lines.room());
+            let went = room.and_then(|room| {
+                if room < self.plan.turn {
                     std::thread::sleep(Duration::from_micros(100));
-                    Ok(())
+                    return Ok(());
                 }
-            };
+                feed.fill(turn, whole);
+                left = left.saturating_sub(self.plan.turn);
+                lines.write(turn)
+            });
             if went.is_err() {
                 return;
             }
@@ -487,7 +536,6 @@ impl Direct {
     }
 
     fn open(&mut self) -> Result<(), String> {
-        self.play_out();
         self.lines = None;
         let lines = (self.opens)(&self.plan).map_err(|e| format!("{}: {e}", self.name))?;
         let settles = lines.settles().as_secs_f64() * f64::from(self.plan.rate);
@@ -602,29 +650,35 @@ impl ByHand for Direct {
             Some(_) => lines.waiting(),
             None => Ok(self.plan.turn),
         };
-        match (lines.room(), heard) {
+        let room = lines.room();
+        let now = Instant::now();
+        // One that has more than it is to have does not say how much.
+        let lasts = match room {
+            Ok(room) if room > 0 => (self.pace).lasts(now, self.plan.ahead.saturating_sub(room)),
+            _ => 0.0,
+        };
+        match (room, heard) {
             (Err(fault), _) | (_, Err(fault)) => {
                 self.fault(fault);
                 None
             }
             (Ok(room), Ok(heard)) if room >= self.plan.turn && heard >= self.plan.turn => {
                 let rate = f64::from(self.plan.rate);
-                let left = self.plan.ahead.saturating_sub(room) as f64 / rate;
-                let late = Duration::from_secs_f64((room - self.plan.turn) as f64 / rate);
+                let most = (self.plan.ahead - self.plan.turn) as f64 / rate;
+                let late = Duration::from_secs_f64((most - lasts).max(0.0));
                 let slow = &mut self.slow;
                 slow.waited = slow.waited.max(slow.waits);
                 let woke = late.saturating_sub(slow.waits);
                 slow.woke = slow.woke.max(woke);
                 slow.now = Turn {
-                    spare: left,
+                    spare: lasts,
                     woke: woke.as_secs_f64(),
                     held_up: oj_wire::held_up(),
                     ..Turn::default()
                 };
-                let now = Instant::now();
                 slow.since = Some(now);
-                self.rest.until = now + Duration::from_secs_f64(self.rest.waits(left));
-                self.dry = now + Duration::from_secs_f64(left);
+                self.rest.until = now + Duration::from_secs_f64(self.rest.waits(lasts));
+                self.dry = now + Duration::from_secs_f64(lasts);
                 Some(self.rest.until)
             }
             _ => None,
@@ -668,10 +722,12 @@ impl ByHand for Direct {
         self.rest.took(over, ahead);
         if let Some(since) = self.slow.since {
             let all = since.elapsed().as_secs_f64();
-            self.slow.took(all, waited.as_secs_f64());
+            self.slow.now.plugins = waited.as_secs_f64();
+            self.slow.took(all);
         }
         match given {
             Ok(()) => {
+                self.pace.given += self.plan.turn;
                 (self.given, self.tries) = (Instant::now(), 0);
                 let made = self
                     .slow
@@ -712,6 +768,7 @@ impl ByHand for Direct {
                 self.skip = self.skip.saturating_sub(ahead - was - more);
                 let more = &mut self.out[..more * self.plan.channels];
                 feed.fill(more, whole);
+                self.pace.given += more.len() / self.plan.channels;
                 lines.write(more)
             });
         }
@@ -746,6 +803,7 @@ impl ByHand for Direct {
         if hears == self.plan.hears {
             return Ok(());
         }
+        self.play_out();
         let was = std::mem::replace(&mut self.plan.hears, hears);
         if self.lines.is_none() {
             return Ok(());
@@ -1378,7 +1436,6 @@ mod tests {
     use super::*;
     use crate::sound::Sound;
     use std::collections::VecDeque;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -1403,6 +1460,32 @@ mod tests {
         assert!((0.35..0.5).contains(&(rest.takes / before)));
     }
 
+    #[test]
+    fn a_card_runs_dry_when_it_does_and_not_when_it_seems_to() {
+        // A turn of 32 frames at a time, 64 ahead. The card takes 16 frames at
+        // once, its clock is faster or slower, and it is looked at late.
+        for apart in [-1e-4, 0.0, 1e-4] {
+            let rate = 48_000.0 * (1.0 + apart);
+            let mut pace = Pace::new(48_000, 64);
+            let began = pace.began;
+            let mut worst = 0.0f64;
+            for turn in 1..60_000 {
+                let given = 32 * (turn + 1);
+                let ripe = f64::from(32 * turn) / rate;
+                let late = f64::from(turn * 7919 % 100) * 2e-6;
+                let now = began + Duration::from_secs_f64(ripe + late);
+                let left = pace.lasts(now, 32);
+                pace.given += 32;
+                let truly = f64::from(given) / rate - ripe - late;
+                if turn > 200 {
+                    assert!(left < truly + 2.5e-5, "{apart}: {left} for {truly}");
+                    worst = worst.max(truly - left);
+                }
+            }
+            assert!(worst < 5e-5, "{apart}: {worst} too careful");
+        }
+    }
+
     /// A card on a clock that the test moves.
     #[derive(Default)]
     struct Clock {
@@ -1413,6 +1496,10 @@ mod tests {
         stopped: bool,
         starts: usize,
         unplugged: bool,
+        /// It goes on a little each time it is looked at.
+        runs: bool,
+        /// How much it had played when it was let go.
+        ended: Option<usize>,
     }
 
     impl Clock {
@@ -1445,6 +1532,11 @@ mod tests {
 
     impl Lines for Fake {
         fn room(&mut self) -> Result<usize, Fault> {
+            let mut clock = self.0.lock().unwrap();
+            if clock.runs {
+                clock.pass(&[0.0; 16]);
+            }
+            drop(clock);
             self.asked(|clock| self.1.saturating_sub(clock.buffer.len()))
         }
         fn waiting(&mut self) -> Result<usize, Fault> {
@@ -1474,6 +1566,13 @@ mod tests {
         }
         fn bell(&self) -> Bell {
             Box::new(|_| {})
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let mut clock = self.0.lock().unwrap();
+            clock.ended = Some(clock.played.len());
         }
     }
 
@@ -1665,31 +1764,14 @@ mod tests {
                 clock.lock().unwrap().pass(&[0.0; 32]);
                 push(&mut sound);
             }
-            // The card's clock goes on by itself, until it is opened anew.
-            let (clocked, done) = (clock.clone(), Arc::new(AtomicBool::new(false)));
-            let stop = done.clone();
-            let runs = std::thread::spawn(move || {
-                let mut played = Vec::new();
-                while !stop.load(Ordering::Relaxed) {
-                    let mut clock = clocked.lock().unwrap();
-                    if clock.starts == 1 {
-                        clock.pass(&[0.0; 16]);
-                        played = clock.played.clone();
-                    }
-                    drop(clock);
-                    std::thread::sleep(Duration::from_micros(300));
-                }
-                played
-            });
+            clock.lock().unwrap().runs = true;
             let counts = sound.counts();
             match again {
                 true => sound.hear(true).unwrap(),
                 false => sound.let_go().unwrap(),
             }
-            let stopped = clock.lock().unwrap().played.len();
-            done.store(true, Ordering::Relaxed);
-            let played = runs.join().unwrap();
-            let played = &played[..stopped.min(played.len())];
+            let clock = clock.lock().unwrap();
+            let played = &clock.played[..clock.ended.unwrap()];
             assert!(jumps(played) < 2.0 * MOVES, "{latency}: {}", jumps(played));
             let quiet = played.iter().rev().take_while(|s| **s == 0.0).count();
             assert!(quiet >= 400, "{latency}: silent for {quiet} frames");
