@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Spring } from '../../motion/spring';
 import { useEditingContextStore, zoomAroundPointer } from '../../store/editingContextStore';
 import { registerScrollWriter, writeScrollTransforms } from './usePlayheadTransform';
+import { onPinch } from './pinch';
 
 export interface TimeView {
     leftTick: number;
@@ -188,7 +189,15 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
             zoomBy(event.clientX - element.getBoundingClientRect().left - headerWidth, Math.exp(-event.deltaY * 0.002));
         };
         element.addEventListener('wheel', wheel, { passive: false });
-        return () => element.removeEventListener('wheel', wheel);
+        const stop = onPinch(element, (factor, at, moved) => {
+            useEditingContextStore.setState({ followPlayhead: false });
+            element.scrollTop -= moved.y;
+            zoomBy(at.x - element.getBoundingClientRect().left - headerWidth, factor, moved.x);
+        });
+        return () => {
+            element.removeEventListener('wheel', wheel);
+            stop();
+        };
     }, [headerWidth, stopGlide, zoomBy]);
 
     const onScroll = useCallback((event: React.UIEvent<HTMLElement>) => {

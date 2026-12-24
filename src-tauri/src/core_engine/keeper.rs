@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::process::{beside, parse_door, say_stop, Door, EngineSpec};
+use super::process::{beside, hear, parse_door, say_stop, Door, EngineSpec, WentOn};
 use super::supervisor::{SAFE_ARG, STOP_PATIENCE};
 
 /// How long an engine stays with no app and no sound, in seconds: longer
@@ -39,20 +39,17 @@ struct Kept {
 }
 
 impl Keeper {
-    /// Keep the engine this app started.
-    pub fn first(patch: &Path) -> Result<Keeper, String> {
-        ask(patch, &format!("keeper {STAYS} {}", std::process::id())).map(|kept| kept.keeper)
+    /// Keep the engine this app started, `again` when it goes on with `patch`
+    /// after another. What it goes on to later is put in `went_on`.
+    pub fn keep(patch: &Path, again: bool, went_on: &WentOn) -> Result<Keeper, String> {
+        ask(patch, again, went_on).map(|kept| kept.keeper)
     }
 
     /// Take over the engine that an app which is gone left playing `spec`'s
     /// patch, and where pages reach it. One that is not what `spec` starts (an
     /// older program, Safe Mode) is ended, and `None` when there is none.
-    pub fn come_back(spec: &EngineSpec) -> Option<(Keeper, Door)> {
-        let kept = ask(
-            &spec.patch,
-            &format!("keeper again {STAYS} {}", std::process::id()),
-        )
-        .ok()?;
+    pub fn come_back(spec: &EngineSpec, went_on: &WentOn) -> Option<(Keeper, Door)> {
+        let kept = ask(&spec.patch, true, went_on).ok()?;
         let safe = spec.args.iter().any(|arg| arg == SAFE_ARG);
         let door = std::fs::read_to_string(beside(&spec.patch, ".ws"))
             .map_err(|e| e.to_string())
@@ -71,10 +68,7 @@ impl Keeper {
     /// End the engine an app that is gone left playing `patch`, if there is
     /// one: this app plays another.
     pub fn end_left(patch: &Path) {
-        if let Ok(kept) = ask(
-            patch,
-            &format!("keeper again {STAYS} {}", std::process::id()),
-        ) {
+        if let Ok(kept) = ask(patch, true, &WentOn::default()) {
             kept.keeper.stop(patch);
         }
     }
@@ -149,8 +143,12 @@ fn program(oj: &Path) -> Option<String> {
     ))
 }
 
-/// Say `request` to the engine serving `patch` and stay in the conversation.
-fn ask(patch: &Path, request: &str) -> Result<Kept, String> {
+/// Say `keeper` to the engine serving `patch` and stay in the conversation.
+fn ask(patch: &Path, again: bool, went_on: &WentOn) -> Result<Kept, String> {
+    let again = if again { "again " } else { "" };
+    // What comes next is asked too, and read once this is answered: the engine
+    // may have gone on again before this conversation began.
+    let request = format!("keeper {again}{STAYS} {}\nnext", std::process::id());
     let said = |e: std::io::Error| e.to_string();
     let stream = UnixStream::connect(beside(patch, ".sock")).map_err(said)?;
     stream.set_read_timeout(Some(PATIENCE)).map_err(said)?;
@@ -176,6 +174,9 @@ fn ask(patch: &Path, request: &str) -> Result<Kept, String> {
             break;
         } else if line == "refused" || line.starts_with("refused:") {
             return Err("the engine refused".into());
+        } else {
+            // What everyone is told may come in between.
+            hear(line.as_bytes(), went_on);
         }
         if asked.elapsed() > PATIENCE {
             return Err("the engine did not answer in time".into());
@@ -186,11 +187,11 @@ fn ask(patch: &Path, request: &str) -> Result<Kept, String> {
     // client that does not read.
     stream.set_read_timeout(None).map_err(said)?;
     let gone = Arc::new(AtomicBool::new(false));
-    let set = gone.clone();
+    let (set, went_on) = (gone.clone(), went_on.clone());
     std::thread::Builder::new()
         .name("oj-keeper".into())
         .spawn(move || {
-            let _ = std::io::copy(&mut read, &mut std::io::sink());
+            hear(read, &went_on);
             set.store(true, Ordering::SeqCst);
         })
         .map_err(said)?;

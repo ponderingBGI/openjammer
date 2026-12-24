@@ -16,6 +16,7 @@ import {
     playButton,
     playheadDisplay,
     bootCore,
+    soundGoesOn,
 } from './journeys/coreSupport';
 
 needsPageCore();
@@ -51,6 +52,7 @@ test.describe('the engine in a page, with no probe standing in for it', () => {
 
         await expect(playButton(page)).toHaveAttribute('aria-label', 'Play');
         const parked = await playheadDisplay(page);
+        await soundGoesOn(page);
 
         await playButton(page).click();
         // The engine answers within the same window the old engine was given.
@@ -60,7 +62,7 @@ test.describe('the engine in a page, with no probe standing in for it', () => {
         // The pill reads bar and beat: within two beats of the song's tempo it must move on.
         const first = await playheadDisplay(page);
         await expect.poll(() => playheadDisplay(page), { timeout: 3_000, message: 'the playhead did not advance' }).not.toBe(first);
-        await expect(page.locator('body')).not.toContainText(/did not acknowledge/i);
+        await expect(page.locator('body')).not.toContainText(/has not answered yet/i);
         expect((await askEngine(page, 'transport')).join(' ')).toMatch(/\bplaying\b/);
 
         await playButton(page).click();
@@ -83,8 +85,7 @@ test.describe('the engine in a page, with no probe standing in for it', () => {
         await page.keyboard.press('Home');
         await page.waitForTimeout(2_000);
 
-        await expect(page.locator('body')).not.toContainText(/did not acknowledge/i);
-        await expect(page.locator('body')).not.toContainText(/last confirmed position/i);
+        await expect(page.locator('body')).not.toContainText(/has not answered yet/i);
         expect(await playheadDisplay(page)).toBe('1.1');
         expect(await isRolling(page)).toBe(false);
     });

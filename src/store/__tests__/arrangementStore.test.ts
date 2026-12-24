@@ -165,7 +165,8 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
 
     it('transport intent stays pending until frames confirm, and Stop is back at once', () => {
         store().seek(1920);
-        expect(store().currentTick()).toBe(0);
+        // Nothing plays: the playhead is where it was put, before the engine says so.
+        expect(store().currentTick()).toBe(1920);
         expect(store().transportPending).toBe('seek');
         engine({ sample: 48_000, tick: 1920, bar: 1, beat: 3, phase: 0, motion: 0, rec: false, loop_on: false });
         expect(store().currentTick()).toBe(1920);
@@ -426,9 +427,8 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         expect(store().playOriginTick).toBe(bar5);
     });
 
-    it('starts from an in-flight seek target instead of the stale acknowledged playhead', () => {
+    it('starts from the place a seek asked for, before the engine answered it', () => {
         store().seek(1_920);
-        expect(store().playheadTick).toBe(0);
         expect(store().transportPending).toBe('seek');
         store().play();
         expect(store().isPlaying).toBe(true);

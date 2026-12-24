@@ -198,11 +198,13 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
 - **On the paper, the right button or a double click asks there**: the field opens under the hand with
   [the shelf](#the-shelf) in it.
+- **On a touch screen** (`touch.ts`) one finger moves the paper, a card or a cable, two move and zoom, and a finger
+  that stays is the right button. On the timeline two fingers zoom time (`pinch.ts`). Keys, pads and dials keep the fingers that land on them.
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
-  "solo bass", "marker", "bar 9", "next bar", "zoom in", "import", "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "solo bass", "marker", "bar 9", "next bar", "zoom in", "import", "full screen", "dark". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
@@ -211,6 +213,9 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf with what can play on one, and the track comes with what is taken
   ([timeline.md](timeline.md#track-headers-lanes-and-time)).
+- A dial is turned by what is wanted (`dialCommands.ts`): "more reverb", "a bit less delay", "brighter", "make the drums
+  darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it. Each time is
+  one step, and one step of undo.
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "versions" or "go
   back", "rename project", "save a copy".
 - One slip of the finger still finds a name: "revreb", "distorsion".
@@ -255,6 +260,9 @@ same key closes it.
   the last phrase on the next empty pad; so does a trigger wired into the speaker's `keep`, from a pad or a pedal.
   Played by hand, a loop comes in on the next bar at once. While something plays by itself it would sound twice, so it
   stands ready, and its button brings it in.
+- **Bars are kept where none were counted too.** After something was played by hand with nothing running, `Alt+2` finds
+  its beat (`roundByHand` in `src/song/loopInk.ts`), keeps the last two bars of it, or as many as there are, and begins the
+  set with them: the song takes that tempo. Where no beat is found, the last phrase goes round by itself.
 - **`Delete` takes a sound of the project off the shelf**, not out of the project; undo brings it back. One that is
   in use says where and stays. A file in a folder is never deleted.
 - **Files or a zip let go anywhere on it are kept** in the project, and `+` chooses files.
@@ -462,7 +470,9 @@ rolling transport costs zero renders.
 
 **The glyph waits for the engine.** `arrangementStore.isPlaying` is optimistic — it flips
 the instant `play()` is called, and when the engine never acknowledges, the 1.5s timeout
-raises a `transportError` and leaves `isPlaying` TRUE. The pill is the one place a
+raises a `transportError` and leaves `isPlaying` TRUE. The engine answers in the blocks of sound it makes,
+so a sound card that takes none holds every answer up: what was asked happens once it goes on, and the
+error goes then. A seek while nothing plays shows at once. The pill is the one place a
 performer looks to ask *is it running*, so a **Stop** glyph over a frozen playhead is the
 worst lie it can tell. It shows **Stop** only when the transport is playing, nothing is
 pending a start, and there is no live transport error:

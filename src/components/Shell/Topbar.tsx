@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Chip, IconButton } from '@openjammer/oj-ui';
 import { AppMenuBar } from './AppMenuBar';
+import { SetList } from './SetList';
 import { Breadcrumbs } from '../Toolbar/Breadcrumbs';
 import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
 import { WebProjectBar } from '../CoreStatus/WebProjectBar';
@@ -101,6 +102,7 @@ export function Topbar() {
             <div className="oj-topbar__cluster oj-topbar__cluster--left">
                 <div className="oj-topbar__home">
                     <button type="button" className="oj-topbar__brand">OpenJammer</button>
+                    <SetList />
                     <AppMenuBar />
                 </div>
                 <Breadcrumbs />

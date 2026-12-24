@@ -48,6 +48,8 @@ export class PictureLink implements Engine {
     private kept: { hash: string; bytes: Uint8Array }[] = [];
     /** Blobs the engine is being given, the first one a piece after each block. */
     private coming: { hash: string; bytes: Uint8Array; at: number }[] = [];
+    /** Sounds the song is being given, the same way; what came of one is played. */
+    private heard: { hash: string; sound: DecodedSound; at: number }[] = [];
     private sounding = false;
     /** An edit is half made (`hold`): the patch is not what plays, so the worker is given none before it is whole. */
     private holds = false;
@@ -82,6 +84,7 @@ export class PictureLink implements Engine {
     sounds(running: boolean): void {
         this.sounding = running;
         while (!running && this.coming.length) this.feed();
+        while (!running && this.heard.length) this.feedSound();
     }
 
     /**
@@ -117,8 +120,23 @@ export class PictureLink implements Engine {
         return this.engine.takeSound(node, number);
     }
 
+    /** A sound of the song goes in as a blob does: in pieces while the page sounds, and `ok` says that it is on its way. */
     giveSound(hash: string, sound: DecodedSound): string {
-        return this.engine.giveSound(hash, sound);
+        if (!this.sounding || sound.samples.byteLength <= PIECE) return this.engine.giveSound(hash, sound);
+        const said = this.engine.giveSound(hash, sound, 0, PIECE);
+        if (said === 'ok') this.heard.push({ hash, sound, at: PIECE });
+        return said;
+    }
+
+    /**
+     * One more piece of the sound that is coming. Refused, the song let go of
+     * it meanwhile: it asks again once it plays it (`missing sound:`).
+     */
+    private feedSound(): void {
+        const { hash, sound, at } = this.heard[0]!;
+        const said = this.engine.giveSound(hash, sound, at, PIECE);
+        this.heard[0]!.at += PIECE;
+        if (said !== 'ok' || at + PIECE >= sound.samples.byteLength) this.heard.shift();
     }
 
     pixels(): Uint8Array {
@@ -147,7 +165,9 @@ export class PictureLink implements Engine {
 
     /** After each block of sound. */
     ran(): void {
+        // One piece a block, of either.
         if (this.coming.length) this.feed();
+        else if (this.heard.length) this.feedSound();
         if (this.look && !--this.look && !this.asked && this.engine.say('parts') === 'ok') {
             this.asked = true;
             this.start();

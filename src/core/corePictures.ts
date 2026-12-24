@@ -21,6 +21,7 @@
  */
 
 import { HINTS } from '../hints';
+import { fromBase64 } from './base64';
 import type { CoreDoc, CoreOp, Kind, KindPort, KindWorkflow, WorkflowHolds } from './protocol';
 import { parseOp, splitRef } from './protocol';
 
@@ -51,10 +52,7 @@ function fingerprint(bytes: Uint8ClampedArray | Uint8Array): string {
 
 function decodeBase64(text: string): Uint8ClampedArray | null {
     try {
-        const binary = atob(text);
-        const bytes = new Uint8ClampedArray(binary.length);
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        return bytes;
+        return new Uint8ClampedArray(fromBase64(text).buffer);
     } catch {
         return null;
     }

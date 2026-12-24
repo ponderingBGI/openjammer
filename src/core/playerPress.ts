@@ -55,7 +55,7 @@ export function beginsSet(follow: boolean): boolean {
 }
 
 /** Begin an empty song where the patch has no transport yet, as Play does. Resolves to whether there is one, once it says where it stands. */
-async function haveTransport(): Promise<boolean> {
+export async function haveTransport(): Promise<boolean> {
     const there = () => useCoreTransport.getState().status !== null;
     if (there()) return true;
     if (!useCoreTransport.getState().node) beginSong();

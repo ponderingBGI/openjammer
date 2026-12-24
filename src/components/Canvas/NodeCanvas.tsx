@@ -12,6 +12,7 @@ import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
+import { attachTouch } from './touch';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
@@ -281,12 +282,13 @@ export function NodeCanvas() {
         setRightClickStart(at);
     }, []);
 
-    // The mouse has opened the ring already; a finger held down on a card opens it here.
-    const handleContextMenu = useCallback((e: React.MouseEvent) => {
-        e.preventDefault();
-        const node = cardUnder(e.target);
-        if (node && (e.nativeEvent as PointerEvent).pointerType === 'touch') openRing(node, { x: e.clientX, y: e.clientY }, 'press');
-    }, [openRing]);
+    // The mouse has opened the ring already, and a finger does it by staying.
+    const handleContextMenu = useCallback((e: React.MouseEvent) => e.preventDefault(), []);
+    useEffect(() => attachTouch(canvasRef.current!, (target, at) => {
+        const node = cardUnder(target);
+        if (node) openRing(node, at, 'press');
+        else openAsk({ at: screenToCanvas(at) });
+    }), [openRing, screenToCanvas]);
 
     // Handle mouse down (start panning or box selection)
     const handleMouseDown = useCallback((e: React.MouseEvent) => {

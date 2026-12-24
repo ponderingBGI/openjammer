@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from './helpers/coreTest';
 import { installWebMidiShim } from './helpers/midi';
+import { askEngine, settleField, showArrangement } from './journeys/coreSupport';
 
 /** A controller's pads and buttons press what is on the screen: its own transport, and any button held as a pad is hit. */
 
@@ -139,4 +140,30 @@ test('pads close the loop of a beat, start the metronome and tap the tempo', asy
     });
     await expect(tempo).toHaveText(/^(99|100|101)$/);
     await page.screenshot({ path: test.info().outputPath('loop-pad.png') });
+});
+
+test('a pad goes to the part of the song whose name was held as it was hit', async ({ page }) => {
+    const { button, pad, hold, stop } = await minilab(page);
+    const edit = (lines: string) => page.evaluate((text) => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean }> } }).__openjammerE2E.agentTool('edit', { lines: text }), lines);
+    expect(await edit('track riff -> synth\nnotes riff 1 x8 C3 E3 G3 E3\nsection 1 4 Verse\nsection 5 8 Last Chorus')).toMatchObject({ ok: true });
+    await showArrangement(page);
+    await settleField(page);
+    const transport = async () => (await askEngine(page, 'transport')).join('\n');
+
+    await button(107);
+    await expect(stop).toBeVisible();
+    // Held for a pad, the name itself goes nowhere.
+    const chorus = page.getByRole('button', { name: 'Last Chorus', exact: true });
+    await hold(chorus, 38);
+    await page.waitForTimeout(300);
+    expect(await transport()).not.toContain('goes=');
+    await pad(38);
+    await expect.poll(transport).toContain('goes=16@');
+    await expect(chorus.locator('.arrangement-comes-next')).toHaveCount(1);
+    await pad(38);
+    await expect.poll(transport).not.toContain('goes=');
+
+    // The pad says where it goes, by the name of the part.
+    await page.getByRole('group', { name: 'Arturia MiniLab 3' }).getByRole('button', { name: 'Pad 3', exact: true }).hover();
+    await expect(page.getByRole('tooltip', { includeHidden: true })).toContainText('Pad 3: Last Chorus');
 });

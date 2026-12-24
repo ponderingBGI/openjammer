@@ -8,9 +8,8 @@
  */
 
 import type { Dropped } from '../utils/droppedFiles';
-import { addAddon } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
-import { findPlugins } from './corePlugins';
+import { findPlugins, readPlugins } from './corePlugins';
 import type { DesktopBridge } from './desktopBridge';
 import type { Addon, Kind } from './protocol';
 
@@ -81,9 +80,10 @@ export interface PluginsInstalled {
 /** The app's sentence; what follows it is for a log. */
 const sentence = (why: string) => why.split('\n')[0]!;
 
-/** The app's answer to an install: the kinds that came of it, and what it did not install, with why. */
+/** The app's answer to an install: the kinds that came of it, the files they are in, and what it did not install, with why. */
 interface Said {
     kinds: string[];
+    files: string[];
     refused: Array<[name: string, why: string]>;
 }
 
@@ -98,13 +98,10 @@ export async function installed(binding: CoreGraphBinding, asked: Promise<Said>,
     if (typeof done === 'string') return none(done);
     const refused = done.refused.map(([name, why]): [string, string] => [name, sentence(why)]);
     if (!done.kinds.length) return { kinds: [], refused };
-    for (const addon of addons) {
-        if (addon.on || !done.kinds.some((id) => addon.plugins.some((format) => id.startsWith(`${format}.`)))) continue;
-        const added = await addAddon(addon.id);
-        if (!added.ok) return none(added.reasons[0] ?? 'the engine refused its format');
-    }
+    const needs = addons.filter((addon) => !addon.on && done.kinds.some((id) => addon.plugins.some((format) => id.startsWith(`${format}.`))));
+    const { refused: why } = await readPlugins(done.files, needs.map(({ id }) => id));
+    if (why) return none(why);
     const found = () => done.kinds.flatMap((id) => binding.session.kinds.get(id) ?? []);
-    await findPlugins();
     // A look that was under way already may have passed their place before they were there.
     if (found().length < done.kinds.length) await findPlugins();
     return found().length ? { kinds: found(), refused } : none('it is installed, but the engine does not find it');

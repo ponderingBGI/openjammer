@@ -37,6 +37,8 @@ use tempo::{Map, Meter, Tick, MAX_BEAT};
 
 /// The most requests a transport keeps for its next block.
 pub const PENDING: usize = 64;
+/// Room beside those for what the engine asks for itself.
+const INSISTED: usize = 4;
 
 /// The most beats one block gives on one frame. A pin may put any number
 /// of beats on its frame: past these, the rest are held back, and given
@@ -142,6 +144,13 @@ pub enum Command {
     /// the transport has when it goes: after a live meter change or under
     /// a tempo map, a bar is not a fixed number of beats.
     SeekBar(i64, u32),
+    /// Go to the first beat once the playhead gets to the second, on its very
+    /// frame: another part of the song comes next, and the beat goes on. The
+    /// end of a loop before that is where it goes on as well. A transport that
+    /// does not play goes there at once.
+    SeekAt(f64, f64),
+    /// Stay: what [`Command::SeekAt`] asked for is called off.
+    Stay,
     /// Play, as another program does from this beat of the clock that both
     /// follow (`Lead`) on; as [`Command::Play`] when it follows none.
     PlayOn(f64),
@@ -182,8 +191,9 @@ pub struct Left {
 
 impl Command {
     /// Read the words of a request: `play`, `continue`, `pause`, `stop`,
-    /// `seek <beats>`, `seek <bar>:<beat>`, `along <beats>`,
-    /// `along into <from> <to>`, `seek into <from> <to> [late]`. `None` when
+    /// `seek <beats>`, `seek <bar>:<beat>`, `seek <beats> at <beat>`, `stay`,
+    /// `along <beats>`, `along into <from> <to>`,
+    /// `seek into <from> <to> [late]`. `None` when
     /// they are none of these; an error when a seek names a beat that is not
     /// from 0 to [`MAX_BEAT`], or a bar or beat below 1, and when there is no
     /// stretch from `from` to `to`.
@@ -199,6 +209,15 @@ impl Command {
             ["play"] | ["continue"] => Some(Ok(Command::Play)),
             ["pause"] => Some(Ok(Command::Pause)),
             ["stop"] => Some(Ok(Command::Stop)),
+            ["stay"] => Some(Ok(Command::Stay)),
+            ["seek", to, "at", at] => {
+                let (to, at) = (to.parse::<f64>().ok()?, at.parse::<f64>().ok()?);
+                let known = |beat: &f64| (0.0..=MAX_BEAT).contains(beat);
+                Some(match [to, at].iter().all(known) {
+                    true => Ok(Command::SeekAt(to, at)),
+                    false => Err(format!("a seek is to and at a beat from 0 to {MAX_BEAT}")),
+                })
+            }
             ["seek", place] if place.contains(':') => {
                 let (bar, beat) = place.split_once(':')?;
                 let (bar, beat) = (bar.parse::<i64>().ok()?, beat.parse::<u32>().ok()?);
@@ -386,6 +405,8 @@ pub struct Transport {
     moved: bool,
     /// The beat a round began on that it was put into late.
     late: Option<f64>,
+    /// Where it goes next, and the beat it goes there on.
+    goes: Option<(f64, f64)>,
     /// Requests waiting for the next block.
     pending: Vec<Command>,
     /// Plays its song once, from the start to this beat, and pauses there:
@@ -433,7 +454,8 @@ impl Transport {
             held: false,
             moved: true,
             late: None,
-            pending: Vec::with_capacity(PENDING),
+            goes: None,
+            pending: Vec::with_capacity(PENDING + INSISTED),
             once: None,
             ended: None,
             led: None,
@@ -476,6 +498,13 @@ impl Transport {
         }
         self.pending.push(command);
         Ok(())
+    }
+
+    /// Ask for what the engine itself needs done at the start of the next
+    /// block: never refused, for nobody is there to ask again. There is room
+    /// for a few beside [`PENDING`], so that it makes no memory.
+    pub fn insist(&mut self, command: Command) {
+        self.pending.push(command);
     }
 
     /// How many beats further on `command` has what plays go on, from where
@@ -533,7 +562,8 @@ impl Transport {
 
     /// A line that says what the transport is doing, for clients:
     /// `<state> position=<beats> bar=<n> beat=<n> bpm=<x> meter=<n>/<d>
-    /// loop=<from>-<to>|off count=<bars> map=given|none`.
+    /// loop=<from>-<to>|off count=<bars> map=given|none`, and
+    /// `goes=<to>@<at>` while it is to go elsewhere on a beat to come.
     pub fn status(&self) -> String {
         let at = self.position();
         let place = self.map.place(at);
@@ -542,8 +572,12 @@ impl Transport {
             Some((from, to)) => format!("{from}-{to}"),
             None => "off".to_string(),
         };
+        let goes = match self.goes {
+            Some((to, at)) => format!(" goes={to}@{at}"),
+            None => String::new(),
+        };
         format!(
-            "{} position={at:.6} bar={} beat={} bpm={} meter={}/{} loop={looped} count={} map={}",
+            "{} position={at:.6} bar={} beat={} bpm={} meter={}/{} loop={looped} count={} map={}{goes}",
             self.motion.word(),
             place.bar,
             place.beat,
@@ -600,7 +634,7 @@ impl Transport {
             if t == 0 {
                 // The first frame, with all that acts on it done: a playhead
                 // on the loop's end plays from the loop's start there.
-                if self.motion == Motion::Playing {
+                if self.motion == Motion::Playing && !self.go_at_once() {
                     self.wrap_at_once();
                 }
                 let position = self.position();
@@ -800,6 +834,7 @@ impl Transport {
         self.held = false;
         self.moved = true;
         self.late = None;
+        self.goes = None;
     }
 
     fn apply(&mut self, command: Command) {
@@ -828,6 +863,7 @@ impl Transport {
             (Command::Play | Command::PlayOn(_), _) => return,
             (Command::Pause, motion) if motion.rolls() => {
                 self.motion = Motion::Paused;
+                self.goes = None;
             }
             (Command::Pause, _) => return,
             (Command::Retune, _) => {
@@ -863,6 +899,27 @@ impl Transport {
                     }
                     (true, None) if !matches!(motion, Motion::Stopped) => {}
                     _ => self.motion = Motion::Paused,
+                }
+            }
+            (Command::SeekAt(to, at_beat), Motion::Playing) => {
+                // Asked for a moment too late: it is there as if it had been
+                // in time, and what began on the way sounds at once.
+                let past = at - at_beat;
+                if past > 0.0 && past < 1.0 {
+                    self.go_round(to + past);
+                    self.late = Some(to);
+                } else {
+                    self.goes = Some((to, at_beat));
+                }
+                if let Some(led) = &mut self.led {
+                    led.stays();
+                }
+            }
+            (Command::SeekAt(to, _), _) => return self.apply(Command::Seek(to)),
+            (Command::Stay, _) => {
+                let led = self.led.as_mut().is_some_and(lead::Led::stays);
+                if self.goes.take().is_none() && !led {
+                    return;
                 }
             }
             (Command::Seek(beat), motion) => {
@@ -981,17 +1038,17 @@ impl Transport {
     /// Play frames `t` to `end`, or to the loop's end when it comes first.
     /// Returns where it got to.
     fn play(&mut self, t: usize, end: usize, sink: &mut dyn Sink) -> usize {
-        // A playhead on the loop's end wraps at once; one past it plays on.
-        // A loop whose ends fall on one frame has no room to play round.
-        let wrap = self.seen.looped.and_then(|(from, to)| {
-            let at = self.map.frame_at(to);
-            (self.frame <= at && self.map.frame_at(from) < at).then_some((from, at))
-        });
+        let wrap = self.wraps();
         let mut stop = end;
+        let goes = self.goes_on(wrap);
+        if let Some((_, on)) = goes {
+            let room = (on - self.frame).clamp(0, (stop - t) as i64) as usize;
+            stop = t + room;
+        }
         // A place asked for while it follows a clock is gone to on its bar.
         let jump = self.jump_due(t, end);
         if let Some((_, on)) = jump {
-            stop = on;
+            stop = stop.min(on);
         }
         let over = self.once.map(|beat| self.map.frame_at(beat));
         if let Some(at) = over {
@@ -1055,9 +1112,10 @@ impl Transport {
             sink.phase(frame, self.map.place(beat).phase as f32);
         }
         self.frame = last;
-        match (wrap, jump) {
-            (_, Some((to, on))) if on == stop => self.jump(to),
-            (Some((from, at)), _) if self.frame >= at => {
+        match (wrap, jump, goes) {
+            (_, Some((to, on)), _) if on == stop => self.jump(to),
+            (_, _, Some((to, on))) if self.frame >= on => self.go_round(to),
+            (Some((from, at)), ..) if self.frame >= at => {
                 self.go_round(from);
             }
             _ => {}
@@ -1070,7 +1128,37 @@ impl Transport {
         stop
     }
 
-    /// Back to the loop's start: a clock it follows goes on meanwhile.
+    /// Where the loop begins, and the frame it ends on. A playhead on that
+    /// frame wraps at once; one past it plays on. A loop whose ends fall on
+    /// one frame has no room to play round.
+    fn wraps(&self) -> Option<(f64, i64)> {
+        let (from, to) = self.seen.looped?;
+        let at = self.map.frame_at(to);
+        (self.frame <= at && self.map.frame_at(from) < at).then_some((from, at))
+    }
+
+    /// Where it goes next, and the frame it goes there on: that of the beat
+    /// asked for, or the end of a loop before that.
+    fn goes_on(&self, wrap: Option<(f64, i64)>) -> Option<(f64, i64)> {
+        let (to, on) = self.goes?;
+        let on = self.map.frame_at(on);
+        Some((to, wrap.map_or(on, |(_, end)| on.min(end))))
+    }
+
+    /// Go there when the playhead is on that frame or past it, as
+    /// [`Transport::play`] does on the frame it reaches it.
+    fn go_at_once(&mut self) -> bool {
+        let due = self
+            .goes_on(self.wraps())
+            .filter(|(_, on)| *on <= self.frame);
+        if let Some((to, _)) = due {
+            self.go_round(to);
+        }
+        due.is_some()
+    }
+
+    /// Back to the loop's start, or on to another part of the song: a clock it
+    /// follows goes on meanwhile.
     fn go_round(&mut self, from: f64) {
         let at = self.position();
         self.seek(from);
@@ -1083,11 +1171,8 @@ impl Transport {
     /// Go back to the loop's start when the playhead is on its end, as
     /// [`Transport::play`] does on the frame it reaches it.
     fn wrap_at_once(&mut self) {
-        if let Some((from, to)) = self.seen.looped {
-            let at = self.map.frame_at(to);
-            if self.frame == at && self.map.frame_at(from) < at {
-                self.go_round(from);
-            }
+        if let Some((from, _)) = self.wraps().filter(|(_, at)| *at == self.frame) {
+            self.go_round(from);
         }
     }
 }
@@ -1180,6 +1265,14 @@ impl Transports {
             .get_mut(node)
             .ok_or_else(|| format!("node '{node}' is not a ctl.transport"))?;
         found.ask(command)
+    }
+
+    /// Have every transport stop with the next block, however much else waits
+    /// for it.
+    pub fn stop_all(&mut self) {
+        for transport in self.nodes.values_mut() {
+            transport.insist(Command::Stop);
+        }
     }
 
     /// Play a transport's song once, from the next block on, as a render of
@@ -2114,6 +2207,13 @@ mod tests {
         t.ask(Command::Stop).unwrap();
         run(&mut t, &s, &mut heard, 64, 64);
         assert_eq!(t.motion(), Motion::Stopped);
+        // What the engine itself needs is never refused.
+        for _ in 0..PENDING {
+            t.ask(Command::Play).unwrap();
+        }
+        t.insist(Command::Stop);
+        run(&mut t, &s, &mut heard, 64, 64);
+        assert_eq!(t.motion(), Motion::Stopped);
     }
 
     fn events(frames: &[u32], data: u32) -> Vec<Event> {
@@ -2151,6 +2251,68 @@ mod tests {
                 (63, Command::Seek(4.0))
             ]
         );
+    }
+
+    #[test]
+    fn another_part_comes_next_on_its_very_frame() {
+        let asked = |words: &str| {
+            let words: Vec<&str> = words.split(' ').collect();
+            Command::parse(&words).unwrap().unwrap()
+        };
+        let mut t = Transport::new(RATE);
+        let mut heard = Heard::default();
+        let mut s = Settings {
+            autoplay: false,
+            ..settings(120.0)
+        };
+        // Half a second a beat. It stands: it goes there at once.
+        t.ask(asked("seek 2 at 8")).unwrap();
+        run(&mut t, &s, &mut heard, 640, 64);
+        assert_eq!((t.position(), t.goes), (2.0, None));
+        t.ask(Command::Play).unwrap();
+        t.ask(asked("seek 32 at 4")).unwrap();
+        run(&mut t, &s, &mut heard, 23_936, 64);
+        assert!(t.status().ends_with(" goes=32@4"), "{}", t.status());
+        t.news = 0;
+        // Beat 4 is two beats on, in the middle of a block, and beat 32 is
+        // heard on its frame.
+        heard.beats.clear();
+        run(&mut t, &s, &mut heard, 48_000, 64);
+        assert_eq!(t.news, 2);
+        assert!(!t.status().contains("goes"), "{}", t.status());
+        let beats: Vec<u64> = heard.beats.iter().map(|b| b.0).collect();
+        assert!(beats.windows(2).all(|b| b[1] - b[0] == 24_000), "{beats:?}");
+        // Beat 32 is the first of bar 9.
+        assert_eq!(heard.bars.last().map(|bar| bar.1), Some(9.0));
+        assert_eq!(t.position(), 32.0 + (2.0 * 71_936.0 / 48_000.0 - 2.0));
+
+        // The end of a loop before that beat is where it goes on, not round.
+        s.looped = Some((32.0, 36.0));
+        t.ask(asked("seek 8 at 48")).unwrap();
+        run(&mut t, &s, &mut heard, 24_000 * 4, 64);
+        assert!((8.0..12.0).contains(&t.position()), "{}", t.position());
+        // Called off, by name, by a seek, a pause and a stop.
+        s.looped = None;
+        for word in ["stay", "seek 9", "pause", "stop"] {
+            t.ask(Command::Play).unwrap();
+            t.ask(asked("seek 64 at 1000")).unwrap();
+            run(&mut t, &s, &mut heard, 64, 64);
+            assert_eq!(t.goes, Some((64.0, 1000.0)));
+            t.ask(asked(word)).unwrap();
+            run(&mut t, &s, &mut heard, 64, 64);
+            assert_eq!(t.goes, None, "{word}");
+        }
+        // Asked a moment late, it is where it would have been.
+        t.ask(asked("seek 16")).unwrap();
+        t.ask(Command::Play).unwrap();
+        run(&mut t, &s, &mut heard, 4800, 64);
+        t.ask(asked("seek 40 at 16")).unwrap();
+        run(&mut t, &s, &mut heard, 64, 64);
+        let there = 40.0 + 4864.0 / 24_000.0;
+        assert!((t.position() - there).abs() < 1e-4, "{}", t.position());
+        assert!(Command::parse(&["seek", "4", "at", "1e9"])
+            .unwrap()
+            .is_err());
     }
 
     #[test]

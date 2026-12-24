@@ -21,6 +21,8 @@ export const HINTS = {
     redo: { hint: 'Redo', keys: 'Ctrl+Shift+Z', explain: 'Puts back what Undo took back.' },
     settings: { hint: 'Settings', explain: 'Light or dark, sound, shortcuts and updates.' },
     project: { hint: 'Project', explain: 'The project this patch is saved in.' },
+    set: { hint: 'Set', explain: 'The songs you play one after another. Drag them into order.' },
+    setNext: { hint: 'Next song', keys: 'PageDown', explain: 'Starts on the next line of eight bars while something plays, else at once. What you hold rings on. Press again to call it off.' },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 
     // ── The dock below the canvas ───────────────────────────────────────────

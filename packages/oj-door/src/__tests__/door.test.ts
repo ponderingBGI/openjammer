@@ -38,7 +38,7 @@ interface FakePage {
     say(frame: object): void;
 }
 
-const hello = { hello: 'openjammer', version: 1, nonce: 'n1', page: { title: 'Openjammer', desktop: false }, tools: ASK_TOOLS };
+const hello = { hello: 'openjammer', version: 1, nonce: 'n1', page: { title: 'Openjammer', desktop: false }, tools: ASK_TOOLS.filter((tool) => !tool.desktop) };
 
 describe('the key', () => {
     let dir: string;
@@ -219,9 +219,9 @@ describe('the door', () => {
         });
         afterEach(() => client.close());
 
-        it('has the tools of the page and `open`, and knows the agent by its name', async () => {
+        it('has `open` and the tools of a page, without those of the desktop app until that is there, and knows the agent by its name', async () => {
             const { tools } = await client.listTools();
-            expect(tools.map((tool) => tool.name)).toEqual([...ASK_TOOLS.map((tool) => tool.name), 'open']);
+            expect(tools.map((tool) => tool.name)).toEqual([...hello.tools.map((tool) => tool.name), 'open']);
             expect(tools.find((tool) => tool.name === 'look')?.annotations?.readOnlyHint).toBe(true);
             expect(tools.find((tool) => tool.name === 'edit')?.annotations?.readOnlyHint).toBe(false);
             expect(client.getInstructions()).toContain('audio.out');

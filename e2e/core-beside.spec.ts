@@ -1,10 +1,14 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
-import { needsPageCore, openCore } from './journeys/coreSupport';
+import { needsPageCore } from './journeys/coreSupport';
 
 /** What unfolds where it is needed: the settings beside a live canvas, and a track under the last one. */
 needsPageCore();
 
+async function openCore(page: Page): Promise<void> {
+    await page.goto('/?core=web');
+    await expect(cards(page)).toHaveCount(3);
+}
 const lanes = (page: Page) => page.locator('.arrangement-track');
 const cards = (page: Page) => page.locator('[data-canvas-node-root]');
 /** What the keyboard plays now. */
