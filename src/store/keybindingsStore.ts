@@ -169,6 +169,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'arrangement.nudgeRightFine', label: 'Fine Nudge Clips Right', category: 'Arrangement', defaultBinding: { key: 'ArrowRight', shift: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.split', label: 'Split Clips at Edit Point', category: 'Arrangement', defaultBinding: { key: 's' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.tools', label: 'Tools of the Selected Clip, Note or Track', category: 'Arrangement', defaultBinding: { key: 'ContextMenu' }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.compare', label: 'Hear the Song to Compare With, or Your Own', category: 'Arrangement', defaultBinding: { key: 'c' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.toggleRipple', label: 'Toggle Ripple Mode', category: 'Arrangement', defaultBinding: { key: 'r' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.escape', label: 'Clear Arrangement Selection', category: 'Arrangement', defaultBinding: { key: 'Escape' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.openPianoRoll', label: 'Go Inside the Selected Clip', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'surface', surface: 'arrangement' },

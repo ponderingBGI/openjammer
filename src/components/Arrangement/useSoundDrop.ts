@@ -52,12 +52,18 @@ export interface SoundGhost {
 }
 
 /** Whether what is dragged may be a sound. A file says what it is only by its type, and some have none. */
-function carriesSound({ dataTransfer }: DragEvent): boolean {
+export function carriesSound({ dataTransfer }: DragEvent): boolean {
     if (!songTakesSounds()) return false;
     if (dataTransfer.types.includes(BLOB_DRAG_TYPE)) return true;
     if (!dataTransfer.types.includes('Files')) return false;
     const files = [...dataTransfer.items ?? []].filter((item) => item.kind === 'file');
     return !files.length || files.some(({ type }) => !type || /^(audio|video)\/|^application\/(ogg|octet-stream)/.test(type));
+}
+
+/** The sounds let go: a row of the library, or files. */
+export function soundsIn({ dataTransfer }: DragEvent): SoundDrop[] {
+    const blob = dataTransfer.getData(BLOB_DRAG_TYPE);
+    return blob ? [{ blob }] : [...dataTransfer.files].filter(isSoundFile).map((file) => ({ file }));
 }
 
 /** Whether all that is held says it is MIDI. A browser may know no type for one, and shows it as a sound until it is let go. */
@@ -163,7 +169,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             const blob = event.dataTransfer.getData(BLOB_DRAG_TYPE);
             const files = [...event.dataTransfer.files];
             const notes = blob ? [] : files.filter(isMidiFile);
-            const sounds: SoundDrop[] = blob ? [{ blob }] : files.filter(isSoundFile).map((file) => ({ file }));
+            const sounds = soundsIn(event);
             letGo();
             if (!blob && sounds.length + notes.length < files.length) filesToCanvas(files.filter((file) => !isSoundFile(file) && !isMidiFile(file)));
             if (notes.length) {

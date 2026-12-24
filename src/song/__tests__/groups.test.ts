@@ -38,6 +38,13 @@ describe('a group of tracks', () => {
         expect(after(one, groupTracks(one, ['kick', 'bass'], NEW))).toBe('new kick<new bass<new');
     });
 
+    it('takes in nothing that stands beside the song', () => {
+        const beside: Arrangement = { ...DRUMS, tracks: [...DRUMS.tracks, { id: 'done', ref: 'done', clips: [], aside: true }] };
+        expect(groupTracks(beside, ['keys', 'done'], NEW)).toEqual([]);
+        expect(after(beside, groupTracks(beside, ['bass', 'keys', 'done'], NEW))).toBe('new bass<new keys<new drums kick<drums snare<drums done');
+        expect(after(beside, placeTrack(beside, 'done', 'snare', 'drums'))).toBe('bass drums kick<drums done snare<drums keys');
+    });
+
     it('is taken apart where it is', () => {
         expect(after(DRUMS, ungroupTracks(DRUMS, ['drums']))).toBe('bass kick snare keys');
         const deep = song(['all'], ['drums', 'all'], ['kick', 'drums'], ['bass', 'all']);

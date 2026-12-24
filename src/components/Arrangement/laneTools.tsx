@@ -39,13 +39,15 @@ export function laneTools(): RingTool[] {
     if (!arrangement || !tracks.length) return [];
     const ids = tracks.map((track) => track.id ?? track.ref);
     const [only] = tracks.length === 1 ? tracks : [];
-    const bound = tracks.every((track) => trackIsBound(arrangement, track));
+    // What stands beside the song is moved and cut, and that is all.
+    const beside = tracks.some((track) => track.aside);
+    const bound = !beside && tracks.every((track) => trackIsBound(arrangement, track));
     const silent = tracks.every((track) => track.mute);
     const armed = armedTrackIds.includes(ids[0]!);
     // A page's engine takes no sound in for an armed track.
     const isOneGroup = only && isGroup(arrangement.tracks, ids[0]!);
-    const canArm = only && !isOneGroup && !(trackRecordKind(arrangement, only) === 'audio' && inWebCore() && !armed);
-    const ofSound = tracks.every((track) => track.clips.length > 0 && track.clips.every((clip) => arrangement.sources?.[clip.sourceId]?.kind === 'audio'));
+    const canArm = only && !beside && !isOneGroup && !(trackRecordKind(arrangement, only) === 'audio' && inWebCore() && !armed);
+    const ofSound = !beside && tracks.every((track) => track.clips.length > 0 && track.clips.every((clip) => arrangement.sources?.[clip.sourceId]?.kind === 'audio'));
     const lanes = () => ids.flatMap((id) => document.querySelector<HTMLElement>(`.arrangement-track[data-track-id="${CSS.escape(id)}"]`) ?? []);
 
     const tools: (RingTool | false | undefined)[] = [

@@ -75,7 +75,7 @@ function describeTrack(arr: Arrangement, tb: Timebase, track: ArrangementTrack, 
             return `      ~ automation ${l.id}: ${param ? `${param.label.group} · ${param.label.name}` : `${l.ref} param ${l.param}`} [${l.state ?? 'Play'}] (${l.points.length} points)`;
         })
         .join('\n');
-    return [head, `      ${body}`, clips, automation].filter((s) => s.length > 0).join('\n');
+    return [track.aside ? `${head} (a finished song to compare with, no part of this one)` : head, `      ${body}`, clips, automation].filter((s) => s.length > 0).join('\n');
 }
 
 /**

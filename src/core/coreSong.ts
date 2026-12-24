@@ -65,7 +65,7 @@ import { showWhole } from '../components/Canvas/showWhole';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { SOUND_TRACK_CARD } from './projection';
 import { patchAfter, tidyLines, wireLines } from './joins';
-import { heardThrough } from './master';
+import { besideLines, heardThrough } from './master';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportState, type CoreTransportStatus } from './coreTransport';
 import { COUNTING_IN } from '../song/transportFrame';
 import { useCoreRuntime } from './coreRuntime';
@@ -187,6 +187,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
             ['solo', track.solo ? '1' : null],
             ...trackMix(track),
             ['into', track.into ? quoteText(nameOf(track.into)) : null],
+            ['aside', track.aside ? '1' : null],
         ]));
         track.clips.forEach((clip, index) => {
             if (!midi.has(clip.sourceId)) return;
@@ -351,6 +352,7 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         if (pan !== 0) track.pan = pan;
         const into = text(n, 'into');
         if (into && into !== id && song.nodes.get(into)?.kind === 'track') track.into = idOf(into);
+        if (num(n, 'aside', 0) >= 0.5) track.aside = true;
         return track;
     });
     tracks.sort((a, b) => a.order - b.order || (a.id! < b.id! ? -1 : 1));
@@ -996,17 +998,17 @@ function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], {
     });
 }
 
-/** {@link soundLines} for several tracks in one edit, each with its card on the canvas. */
-function soundCardLines(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], kinds: ReadonlyMap<string, Kind>): string[] {
+/** {@link soundLines} for several tracks in one edit, each with its card on the canvas. One that stands beside the song is led to the master. */
+function soundCardLines(patch: CoreDoc, layout: CoreDoc, tracks: ReadonlyArray<{ node: string; aside?: boolean }>, kinds: ReadonlyMap<string, Kind>): string[] {
     const taken = new Set<string>();
     const lines: string[] = [];
     let after = patch;
-    for (const node of nodes) {
-        const heard = soundLines(after, node, kinds, taken);
+    for (const { node, aside } of tracks) {
+        const heard = aside ? besideLines(after, node) : soundLines(after, node, kinds, taken);
         after = patchAfter(after, heard);
         lines.push(...heard);
     }
-    return lines.length ? [...lines, ...cardPlaces(after, layout, nodes)] : [];
+    return lines.length ? [...lines, ...cardPlaces(after, layout, tracks.map(({ node }) => node))] : [];
 }
 
 /** {@link armAudioLines} with the track's card on the canvas. */
@@ -1523,7 +1525,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             refreshBindings();
         });
         const sounding = tracksWithNewSound(arr, before);
-        if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds), showCards);
+        if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map((track) => ({ node: nodeOf(track), aside: track.aside })), session.kinds), showCards);
         const noted = tracksWithFirstNotes(arr, before);
         if (noted.length) patchEdit(() => givenToNew(session, noted.filter((track) => !trackLeads(session.patch)(nodeOf(track), 'notes')).flatMap((track) => voiceLines(session.patch, nodeOf(track), track, new Set()))));
         // Into another group, or out of one: its sound goes there, after its own mix.

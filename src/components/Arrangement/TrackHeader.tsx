@@ -13,6 +13,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { NameField } from '../Nodes/NameField';
 import { carryLane, type Pull } from './carryLane';
+import { CompareButton } from './CompareButton';
 import { fold } from './groupLanes';
 import { useSongValue } from '../Nodes/useSongValue';
 import { holdLevel, placeOfDb, placeOfGain, sayDb, sayPan, setLevel } from './laneLevel';
@@ -82,7 +83,8 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
     const resolveSwatch = useCallback(() => setSwatchHex(trackTintHex(track, headerRef.current)), [track]);
 
     const bound = blank || trackIsBound(arrangement, track);
-    const mixes = bound && !blank;
+    // What stands beside the song is as loud as the song: the master sees to it.
+    const mixes = bound && !blank && !track.aside;
     const recordKind = trackRecordKind(arrangement, track);
 
     const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
@@ -135,7 +137,7 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
     return (
         <div
             ref={headerRef}
-            className={`arrangement-track__header${laneHeight < 56 ? ' is-short' : ''}${blank ? ' is-blank' : ''}${silent ? ' is-silent' : ''}${folded === undefined ? '' : ' is-group'}${turned ? ` is-turned is-turned-${turned}` : ''}`}
+            className={`arrangement-track__header${laneHeight < 56 ? ' is-short' : ''}${blank ? ' is-blank' : ''}${silent ? ' is-silent' : ''}${folded === undefined ? '' : ' is-group'}${track.aside ? ' is-aside' : ''}${turned ? ` is-turned is-turned-${turned}` : ''}`}
             onPointerDown={onPointerDown}
         >
             <div ref={faderRef} className="arrangement-track__fader" style={{ '--level': mixes ? placeOfDb(gainDb) : 0 } as CSSProperties}>
@@ -164,7 +166,7 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, sil
                 {mixes && <output className="arrangement-track__value" aria-hidden="true">{turned === 'pan' ? sayPan(pan) : sayDb(gainDb)}</output>}
             </span>
             {!blank && <div className="arrangement-track__controls">
-                {bound ? (
+                {track.aside ? <CompareButton /> : bound ? (
                     <>
                         <LaneButton tone="mute" aria-label={`Mute ${name}`} aria-pressed={track.mute === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })}>M</LaneButton>
                         <LaneButton tone="solo" aria-label={`Solo ${name}`} aria-pressed={track.solo === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })}>S</LaneButton>

@@ -1,11 +1,11 @@
 /** The master is the last thing a song goes through: what is brought in, and where it goes. */
 
 import { describe, expect, it } from 'vitest';
-import { stripLines } from '../coreMixer';
+import { meterOutputs, stripLines } from '../coreMixer';
 import { soundLines } from '../coreSong';
 import { faderLines } from '../faderLast';
 import { patchAfter } from '../joins';
-import { heardThrough, masterOf } from '../master';
+import { besideLines, heardThrough, masterOf } from '../master';
 import { closedLines } from '../passes';
 import { joinLines, playsAtOnce } from '../playsAtOnce';
 import { deleteLines } from '../projection';
@@ -77,5 +77,16 @@ describe('the master', () => {
     it('closes the cable behind it when it goes', () => {
         const lines = deleteLines(modelOf(song) as never, ['master']);
         expect(way(patchAfter(song, [...closedLines(modelOf(song), new Set(['master'])), ...lines]), 'voice')).toBe('voice out');
+    });
+
+    it('takes a finished song beside the own one, which is no part of its sound', () => {
+        const track = patchAfter(song, ['node done timeline.track']);
+        expect(besideLines(patchAfter(START, ['node done timeline.track']), 'done')).toEqual([]);
+        const beside = patchAfter(track, besideLines(track, 'done'));
+        expect(beside.wires.get('master.against')).toBe('done.audio');
+        expect(besideLines(beside, 'done')).toEqual([]);
+        const arrangement = { name: '', tempoBpm: 120, graph: { nodes: [], connections: [] }, tracks: [{ id: 'done', ref: 'done', clips: [], aside: true }] };
+        expect(meterOutputs(beside, arrangement, undefined, kinds).get('done')).toEqual(['done.audio']);
+        expect(way(beside, 'voice')).toBe('voice master out');
     });
 });

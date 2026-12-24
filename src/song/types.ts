@@ -123,6 +123,8 @@ export interface ArrangementTrack {
     pan?: number;
     /** The group it is in: the id of the track its sound goes through (`groups.ts`). */
     into?: string;
+    /** It stands beside the song, a finished one to compare with (`finishedSong.ts`): no part of it, and heard only when asked for. */
+    aside?: boolean;
 }
 
 export type LocationKind = 'mark' | 'range' | 'section' | 'loop' | 'punch' | 'songRange';

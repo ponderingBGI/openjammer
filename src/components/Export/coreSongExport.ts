@@ -7,6 +7,7 @@
  */
 
 import type { CoreSession } from '../../core/CoreSession';
+import { compare } from '../../core/compare';
 import { fetchRender, renderSong, type RenderAsk, type Rendered, type RenderFollow, type RenderOutcome } from '../../core/coreRender';
 import { songEditsSent } from '../../core/coreSongQueue';
 import { downloadFile, renderInPage, type PageOutcome } from '../../core/web/webRender';
@@ -50,9 +51,11 @@ export interface ExportLine {
  * the song edits already asked for have reached the engine (the engine renders
  * the song it holds when asked), then ask for the render. When the engine
  * refused one of those edits the song it holds is not the one shown, so
- * nothing is rendered and the outcome says why.
+ * nothing is rendered and the outcome says why. A finished song that is
+ * compared with is put aside first: the file is of the own one.
  */
 export async function renderCurrentSong(line: ExportLine, ask: RenderAsk, follow?: RenderFollow): Promise<RenderOutcome> {
+    await compare(false);
     const [, refused] = await Promise.all([line.idle?.(), songEditsSent()]);
     if (refused.length) {
         return { status: 'failed', why: `The song was not exported: the engine refused an edit that was on its way, so it does not hold the song shown. ${refused.join(' ')}`, notes: [] };
@@ -66,6 +69,7 @@ export async function renderCurrentSong(line: ExportLine, ask: RenderAsk, follow
  * {@link renderCurrentSong} waits. `started` hands over the way to stop it.
  */
 export async function renderSongInPage(line: Pick<ExportLine, 'idle'>, ask: RenderAsk, fileName: string, follow: RenderFollow, started: (cancel: () => void) => void): Promise<PageOutcome> {
+    await compare(false);
     const [, refused] = await Promise.all([line.idle?.(), songEditsSent()]);
     if (refused.length) {
         return { status: 'failed', why: `The song was not exported: the engine refused an edit that was on its way, so it does not hold the song shown. ${refused.join(' ')}`, notes: [] };

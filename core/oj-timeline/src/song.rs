@@ -80,7 +80,8 @@ in mute value default=0 min=0 max=1
 in solo value default=0 min=0 max=1
 in gain value default=1 min=0 max=4 unit=x
 in pan value default=0 min=-1 max=1
-in into value text",
+in into value text
+in aside value default=0 min=0 max=1",
     "kind midi
 in name value text
 in len value default=3840 min=0 max=16777216 unit=ticks",
@@ -531,7 +532,8 @@ pub fn clip_key(id: &str) -> u64 {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Track {
     /// Whether it is heard: not muted, and soloed when any track is, or the
-    /// group it is in is, or a track in it.
+    /// group it is in is, or a track in it. A solo leaves one that stands
+    /// beside the song (`aside`) as it is.
     pub audible: bool,
     /// Its level in the mix, from 0 to 4 (1 is as it is): what its
     /// `timeline.track` node gives on its `gain` output.
@@ -550,6 +552,13 @@ pub struct Track {
 /// Whether the track `n` is soloed.
 fn soloed(n: &Node) -> bool {
     number(n, "solo", 0.0) >= 0.5
+}
+
+/// Whether the track `n` stands beside the song, to compare it with: it is no
+/// part of it, plays on when another is soloed, and the song does not wait for
+/// its end.
+pub(crate) fn aside(n: &Node) -> bool {
+    number(n, "aside", 0.0) >= 0.5
 }
 
 /// Which tracks the solos of a song leave to be heard.
@@ -611,7 +620,7 @@ fn number(node: &Node, port: &str, default: f64) -> f64 {
     }
 }
 
-fn text<'a>(node: &'a Node, port: &str) -> &'a str {
+pub(crate) fn text<'a>(node: &'a Node, port: &str) -> &'a str {
     let set = node.sets.iter().rev().find(|(name, _)| name == port);
     match set {
         Some((_, Const::Text(text))) => text,
@@ -800,7 +809,7 @@ impl Song {
             .filter(|n| n.kind == "track" && built(&n.id))
         {
             let muted = number(n, "mute", 0.0) >= 0.5;
-            let audible = !muted && solo.lets(&n.id);
+            let audible = !muted && (aside(n) || solo.lets(&n.id));
             let track = Track {
                 audible,
                 gain: number(n, "gain", 1.0).clamp(0.0, 4.0) as f32,
@@ -1114,6 +1123,23 @@ node bass track";
         // One in itself, and one in a group that is not there, are as any other.
         assert_eq!(heard("\nset all.into \"drums\"\nset bass.solo 1"), ["bass"]);
         assert_eq!(heard("\nset bass.into \"gone\"\nset bass.solo 1"), ["bass"]);
+    }
+
+    #[test]
+    fn what_stands_beside_a_song_is_no_part_of_it() {
+        let s = song("node t track solo=1\nnode u track\nnode done track aside=1\nnode off track aside=1 mute=1");
+        let heard = |id: &str| s.tracks[id].audible;
+        assert_eq!(
+            ["t", "u", "done", "off"].map(heard),
+            [true, false, true, false]
+        );
+        // The song ends with its own last clip.
+        let clips = "node t track\nnode done track aside=1\nnode m midi\n\
+                     node a clip track=\"t\" source=\"m\" at=960 len=960\n\
+                     node b clip track=\"done\" source=\"m\" at=0 len=9600";
+        let end = |lines: &str| crate::host::end(&read("s", lines).unwrap());
+        assert_eq!(end(clips), Some(2.0));
+        assert_eq!(end(&clips.replace(" aside=1", "")), Some(10.0));
     }
 
     #[test]

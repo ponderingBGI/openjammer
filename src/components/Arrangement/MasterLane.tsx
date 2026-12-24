@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import { Hint, IconMaster } from '@openjammer/oj-ui';
 import { planEdit } from '../../ai/ask/patchText';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { MASTER } from '../../core/master';
+import { besideTrack, bringBeside, useMaster } from '../../core/compare';
+import { songId } from '../../core/coreSongNotes';
+import { besideLines, MASTER } from '../../core/master';
+import { patchAfter } from '../../core/joins';
 import { playsAtOnce } from '../../core/playsAtOnce';
 import type { NodeData } from '../../engine/types';
 import { HINTS } from '../../hints';
@@ -14,9 +17,10 @@ import { useGestureBracket } from '../Nodes/nodeControls';
 import { useDialled } from '../Nodes/useDialled';
 import { sayDb } from './laneLevel';
 import { ownPointerGesture } from './pointerGestureLifetime';
+import { CompareButton } from './CompareButton';
 import { emptyLoudness, heldDown, listenToSong, loudWith, SILENT, wholeLoudness, type Loudness, type Setting } from './songLoudness';
-import { useMaster } from './useMaster';
 import { usePlayheadTransform } from './usePlayheadTransform';
+import { carriesSound, soundsIn } from './useSoundDrop';
 
 /** The line goes this far up and down, in dB, as the master's gain does. */
 const MOST = 24;
@@ -40,7 +44,10 @@ export function MasterButton() {
             return deleteSelected();
         }
         void binding.applyEdit((model, claimed) => {
-            const lines = playsAtOnce(model, claimed, MASTER);
+            const joined = playsAtOnce(model, claimed, MASTER);
+            // A song that stands beside this one from before is led to it again.
+            const beside = besideTrack(useArrangementStore.getState().arrangement);
+            const lines = joined && [...joined, ...(beside ? besideLines(patchAfter(model.patch, joined), songId(beside.id ?? beside.ref)) : [])];
             const plan = lines && planEdit(model, claimed, lines.join('\n'), placesOnCanvas());
             return plan && !('refused' in plan) ? plan.lines : null;
         }, 'Add master');
@@ -69,6 +76,8 @@ export function MasterLane({ master, pxPerTick, scrollLeft, scrollRef, width, he
     const { value: ceiling } = useDialled(master, 'ceiling', undefined, Number(data?.['ceiling'] ?? -1));
     const { begin, end } = useGestureBracket();
     const [pulling, setPulling] = useState(false);
+    /** A song is held over it, to be compared with, or is on its way in. */
+    const [taking, setTaking] = useState(false);
     const laneRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const headRef = useRef<HTMLDivElement>(null);
@@ -141,12 +150,31 @@ export function MasterLane({ master, pxPerTick, scrollLeft, scrollRef, width, he
         useGraphStore.getState().selectNode(master);
     };
 
+    const hands = {
+        onDragOver(event: DragEvent) {
+            if (event.defaultPrevented || !carriesSound(event)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+            setTaking(true);
+        },
+        onDragLeave(event: DragEvent) {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTaking(false);
+        },
+        onDrop(event: DragEvent) {
+            const [sound] = carriesSound(event) ? soundsIn(event) : [];
+            if (event.defaultPrevented || !sound) return setTaking(false);
+            event.preventDefault();
+            void bringBeside(sound).finally(() => setTaking(false));
+        },
+    };
+
     return (
-        <div className={`arrangement-master${chosen ? ' is-chosen' : ''}${pulling ? ' is-levelling' : ''}`} role="group" aria-label="Master">
+        <div className={`arrangement-master${chosen ? ' is-chosen' : ''}${pulling ? ' is-levelling' : ''}${taking ? ' is-taking' : ''}`} role="group" aria-label="Master" {...hands}>
             <button type="button" className="arrangement-master__head" style={{ width: headerWidth }} aria-pressed={chosen} onClick={choose}>
                 <span>Master</span>
                 {whole !== undefined && <Hint {...HINTS.masterLoudness} describe={false}><output>{`${sayDb(whole).slice(0, -3)} LUFS`}</output></Hint>}
             </button>
+            <span className="arrangement-master__compare" style={{ left: headerWidth }}><CompareButton /></span>
             <div ref={laneRef} className="arrangement-master__lane" style={{ width }}>
                 <canvas ref={canvasRef} aria-hidden="true" />
                 <div ref={headRef} className={`arrangement-playhead${isPlaying ? ' is-rolling' : ''}`} aria-hidden="true" />

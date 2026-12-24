@@ -52,6 +52,16 @@ export function IconClose(props: IconProps) {
     );
 }
 
+/** Compare: one of two is in front. */
+export function IconCompare(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <circle cx="9" cy="12" r="6.5" fill="currentColor" />
+            <path d="M12.5 6.5a6.5 6.5 0 1 1 0 11" />
+        </Icon>
+    );
+}
+
 /** The master: all that sounds, under one ceiling. */
 export function IconMaster(props: IconProps) {
     return (

@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildPaperSketchForCore } from '../../song/songs/paperSketch';
 import { normalizeArrangement } from '../../song/normalize';
+import { arrangementLengthTicks } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
 import { armAudioLines, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackBindings, trackPatchLines, trackRecorder } from '../coreSong';
@@ -96,6 +97,13 @@ describe('the song on the core', () => {
         // A gain set by hand past what the fader shows reads as its end.
         const hand = docFromLines(['node t track gain=4 pan=0.5']);
         expect(arrangementFromSong(hand, { patch: PATCH }).tracks[0]).toMatchObject({ gainDb: 12, pan: 0.5 });
+    });
+
+    it('keeps which track stands beside the song, and does not wait for its end', () => {
+        const beside: Arrangement = { ...SONG, tracks: [...SONG.tracks, { id: 'done', ref: 'done', aside: true, clips: [{ ...SONG.tracks[0]!.clips[0]!, id: 'long', startTick: 0, lengthTick: 960_000 }] }] };
+        const back = arrangementFromSong(songFromArrangement(beside), { patch: PATCH });
+        expect(back.tracks.map((track) => track.aside)).toEqual([undefined, undefined, true]);
+        expect(arrangementLengthTicks(back)).toBe(arrangementLengthTicks(SONG));
     });
 
     it('keeps a gain the song holds that reads as the dB the arrangement has, so it does not drift', () => {

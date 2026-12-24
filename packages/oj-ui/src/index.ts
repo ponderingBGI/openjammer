@@ -139,6 +139,7 @@ export {
     IconMute,
     IconSpeaker,
     IconDownload,
+    IconCompare,
     IconMaster,
     IconBolt,
     IconCheck,

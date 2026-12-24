@@ -5,7 +5,7 @@
  * into the group it is on, or into a new one of the two.
  */
 
-import { groupsOf, isGroup, membersOf, placeTrack } from '../../song/groups';
+import { groupsOf, isAside, isGroup, membersOf, placeTrack } from '../../song/groups';
 import type { ArrangementTrack } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -72,8 +72,8 @@ export function carryLane(header: HTMLElement, pointerId: number, trackId: strin
         clearTimeout(timer);
         on = lane;
         joined = false;
-        // Into the group it is in already is nowhere new.
-        if (lane && lane !== rows.find(({ id }) => id === trackId)!.into) timer = setTimeout(() => { joined = true; show(); }, STANDS_MS);
+        // Into the group it is in already is nowhere new, and what stands beside the song goes together with nothing.
+        if (lane && !isAside(tracks, lane) && !isAside(tracks, trackId) && lane !== rows.find(({ id }) => id === trackId)!.into) timer = setTimeout(() => { joined = true; show(); }, STANDS_MS);
     };
 
     return {

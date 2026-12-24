@@ -687,7 +687,8 @@ pub fn take_name(song: &Patch) -> String {
 }
 
 /// Where a song ends, in beats: the end of its last clip, muted ones too,
-/// as the old app's export measured it. `None` for a song with no clip.
+/// as the old app's export measured it, and none of a track that stands
+/// beside the song. `None` for a song with no clip.
 pub fn end(song: &Patch) -> Option<f64> {
     let ppq = song
         .nodes
@@ -696,9 +697,13 @@ pub fn end(song: &Patch) -> Option<f64> {
         .and_then(|n| number(n, "ppq"))
         .unwrap_or(crate::song::PPQ)
         .max(1.0);
+    let beside: Vec<&str> = (song.nodes.iter())
+        .filter(|n| n.kind == "track" && crate::song::aside(n))
+        .map(|n| n.id.as_str())
+        .collect();
     song.nodes
         .iter()
-        .filter(|n| n.kind == "clip")
+        .filter(|n| n.kind == "clip" && !beside.contains(&crate::song::text(n, "track")))
         .map(|clip| {
             let at = number(clip, "at").unwrap_or(0.0);
             let len = number(clip, "len").unwrap_or(3840.0).max(0.0);

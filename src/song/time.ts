@@ -71,10 +71,11 @@ export function formatBarBeat(tb: Timebase, tick: number): string {
     return tickInBeat === 0 ? `${bar}.${beat}` : `${bar}.${beat}.${tickInBeat}`;
 }
 
-/** Total length of the arrangement in ticks (last clip/automation end), >= one bar. */
+/** Total length of the arrangement in ticks (last clip/automation end), >= one bar. What stands beside the song is no part of it. */
 export function arrangementLengthTicks(arr: Arrangement): number {
     let last = 0;
     for (const track of arr.tracks) {
+        if (track.aside) continue;
         for (const clip of track.clips) {
             last = Math.max(last, clip.startTick + Math.max(0, clip.lengthTick));
         }

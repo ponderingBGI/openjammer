@@ -360,6 +360,12 @@ canvas like any effect, and a lane that stays in sight under the tracks (`Master
   whole song and goes before it too. A recorder takes what comes out of it. A cable drawn to the
   speaker by hand goes past it, as drawn.
 - **A track's level never stands behind it** (`faderLast.ts`), also while the song is one track.
+- **A finished song to compare with** (`src/core/compare.ts`) is dropped on the lane, or chosen with
+  the button in its head. It is a track that stands beside the song (`aside`): moved, cut and undone
+  as any other, but in no group, with no level of its own, and not counted for how long the song is.
+  Its sound goes past all that is done to the own song. The same button, or `C`, then lets one of the
+  two be heard, the other steps back. The master makes both equally loud. Which one is heard is no
+  edit: no step of undo, and an export is always of the own song.
 
 ## The song document and playback
 

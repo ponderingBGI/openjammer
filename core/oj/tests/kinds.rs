@@ -1022,6 +1022,24 @@ fn a_song_beside_the_master_is_heard_as_loud_as_the_own() {
     // The way over is no step.
     let step = (heard.windows(2)).map(|w| (w[1] - w[0]).abs());
     assert!(step.fold(0.0, f32::max) < 0.02);
+    // A soft one with high peaks is made louder only as far as it fits.
+    let tight = turned
+        .replace("level=0.1", "level=1")
+        .replace("level=0.8", "level=0.5");
+    let peaky = tight.replace("wire b.audio -> fx.against", "node p audio.sine freq=1 level=0.4\nnode m audio.mix\nwire b.audio -> m.a\nwire p.audio -> m.b\nwire m.audio -> fx.against");
+    assert!(peak(&scratch.render(&peaky, "4")[100_000..]) <= 1.001);
+    // With none beside, and half a second past its end, the own song is heard.
+    let none = patch("set fx.compare 1\n").replace("wire b.audio -> fx.against\n", "");
+    assert!(
+        scratch.render(&none, "1") == alone,
+        "the song was taken away"
+    );
+    let ends =
+        "set fx.compare 1\nnode end test.step low=0.8 high=0 at=1\nwire end.value -> b.level\n";
+    let heard = scratch.render(&patch(ends), "2");
+    assert!(peak(&heard[50_000..70_000]) < 1.0e-4);
+    let after = peak(&heard[76_000..]);
+    assert!((after - 0.1).abs() < 0.01, "{after}");
 }
 
 #[test]
