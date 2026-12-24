@@ -102,6 +102,10 @@ test('a guitar is strummed on its card with no keyboard, what is played is drawn
     await loaded(page, id);
     await showArrangement(page);
     await still(page, id);
+    // Out from under the timeline.
+    await page.mouse.move(20, 300);
+    await page.mouse.wheel(0, (await card(page, id).boundingBox())!.y - 110);
+    await still(page, id);
     const strings = card(page, id).locator('[data-played-body]');
     const at = async (x: number, y: number) => { const box = (await strings.boundingBox())!; return [box.x + box.width * x, box.y + box.height * y] as const; };
     const before = (await card(page, id).boundingBox())!;
