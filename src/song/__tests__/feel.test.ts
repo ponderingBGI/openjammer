@@ -1,0 +1,22 @@
+import { describe, expect, it } from 'vitest';
+import { swung, wander } from '../feel';
+
+describe('how notes lie around the beat', () => {
+    it('swing puts every second step late and leaves the first where it is', () => {
+        expect([0, 480, 960, 1440, 1920].map((tick) => swung(tick, 480, 2 / 3))).toEqual([0, 640, 960, 1600, 1920]);
+        // What lies between is stretched along, in order.
+        const all = Array.from({ length: 961 }, (_, tick) => swung(tick, 480, 0.75));
+        expect(all.every((at, tick) => tick === 0 || at >= all[tick - 1]!)).toBe(true);
+        expect(swung(700, 480, 0.5)).toBe(700);
+    });
+
+    it('a hand wanders around the beat, mostly a little, and the same way each time', () => {
+        const all = Array.from({ length: 2000 }, (_, nth) => wander(nth * 240, 36 + (nth % 12), 0));
+        const mean = all.reduce((sum, one) => sum + one, 0) / all.length;
+        expect(Math.abs(mean)).toBeLessThan(0.03);
+        expect(Math.max(...all.map(Math.abs))).toBeLessThanOrEqual(1);
+        expect(all.filter((one) => Math.abs(one) < 0.5).length).toBeGreaterThan(1400);
+        expect(wander(480, 36, 0)).toBe(wander(480, 36, 0));
+        expect(wander(480, 36, 0)).not.toBe(wander(480, 36, 1));
+    });
+});
