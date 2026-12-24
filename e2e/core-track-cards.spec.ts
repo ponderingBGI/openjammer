@@ -113,7 +113,7 @@ test('taken off the canvas a sound leaves the song too, and undo brings it back 
     await bootCore(page, { project: 'example' });
     await dropSounds(page, ['Drums.wav', 'Bass.wav']);
     await expect(card(page, 'Bass')).toBeVisible();
-    expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['node hall audio.reverb', 'layout node hall place x=900 y=420'])).then(({ ok }) => ok)).toBe(true);
+    expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['node hall audio.reverb', 'layout node hall place x=760 y=250'])).then(({ ok }) => ok)).toBe(true);
     const hall = page.locator('[data-canvas-node-root="hall"]');
     await expect(hall).toBeVisible();
     await card(page, 'Drums').locator('[data-port-id="audio"]').first().dragTo(hall.locator('[data-port-id="audio"]').first());

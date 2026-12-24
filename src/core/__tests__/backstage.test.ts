@@ -8,7 +8,8 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import type { Arrangement } from '../../song/types';
 import { useGraphStore } from '../../store/graphStore';
 import { afterStrip, backstage, throughCables, throughTrack } from '../backstage';
-import { clickLines, idleTransportLines, instrumentLines, soundLines, takenOutLines, trackPatchLines, untrackLines } from '../coreSong';
+import { clickLines, idleTransportLines, instrumentLines, soundCardLines, soundLines, takenOutLines, trackPatchLines, untrackLines } from '../coreSong';
+import { patchAfter } from '../joins';
 import { handedOn } from '../keyboardInHand';
 import { deleteLines, emptyOverlay, projectGraph } from '../projection';
 import { applyOp, docFromLines, parseOp, type CoreDoc, type Kind } from '../protocol';
@@ -277,6 +278,23 @@ describe('a second instrument the keys play', () => {
         for (const id of ['transport', 'next']) nodes.set(id, { ...nodes.get('synth')!, id });
         useGraphStore.setState({ nodes });
         expect(make([]).map((line) => line.split(' ')[1]).sort()).toEqual(['keys', 'low-end', 'out', 'synth']);
+    });
+
+    it('sounds that come in the same edit stand on none of the instruments', () => {
+        const patch = docFromLines(PLAYED);
+        useGraphStore.setState({ nodes: cards(patch).nodes });
+        onTestFinished(() => useGraphStore.setState(useGraphStore.getInitialState(), true));
+        change(patch, trackPatchLines(song({ id: 'low', ref: 'low', name: 'Low end', voice: 'audio.voice' }), patch, new Set(), undefined, KINDS).lines);
+        change(patch, ['node take timeline.track', 'wire transport.beat -> take.clock']);
+        const place = (lines: readonly string[], id: string) => /x=(-?\d+) y=(-?\d+)/.exec(lines.find((line) => line.startsWith(`layout node ${id} place`))!)!.slice(1).map(Number) as [number, number];
+        const sooner = instrumentLines(patch, docFromLines([]), [{ node: 'low', name: 'Low end', voice: 'audio.voice' }], KINDS);
+        const [x, y] = place(sooner, 'low-end');
+        const after = patchAfter(patch, sooner);
+        expect(place(soundCardLines(after, docFromLines([]), ['take'], KINDS), 'take'), 'knowing nothing of it').toEqual([x, y]);
+        const lines = soundCardLines(after, docFromLines([]), ['take'], KINDS, new Map(), sooner);
+        expect(place(lines, 'take')[1]).toBeGreaterThan(y + 200);
+        // What has been given its place already is not placed again.
+        expect(lines.filter((line) => line.startsWith('layout '))).toHaveLength(1);
     });
 
     it('is heard where the one it was taken from is, and turned by what turns that', () => {

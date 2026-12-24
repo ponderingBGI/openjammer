@@ -978,7 +978,7 @@ export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: Readonl
     }
     const [one] = made.keys();
     const size = made.size === 1 ? restingSize({ kinds, patch: after, layout }, after.nodes.get(one!)!.kind, one) : INSTRUMENT_CARD;
-    return lines.length ? [...lines, ...cardPlaces(after, layout, [...made.keys()], size, made)] : [];
+    return lines.length ? [...lines, ...cardPlaces(after, layout, [...made.keys()], size, { called: made })] : [];
 }
 
 /**
@@ -1011,9 +1011,16 @@ const COLUMN = 440;
  * A place on the canvas for each of the cards `nodes` that has none: in line with the instrument in front of the speaker, under what is there,
  * or in the speaker's own place, which moves on, when that shows the canvas from nearer.
  * The cards that are there without a place of their own keep the one they are seen at: once one card has a place, the rest would stand elsewhere the next time.
+ * `sooner` are the lines before these in the same edit: where they put a card, it is not drawn yet.
  */
-function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], { width, height }: { width: number; height: number } = SOUND_TRACK_CARD, called: ReadonlyMap<string, string | undefined> = new Map()): string[] {
-    const cards = cardsAt(null);
+function cardPlaces(patch: CoreDoc, was: CoreDoc, nodes: readonly string[], { width, height }: { width: number; height: number } = SOUND_TRACK_CARD, { called, sooner = [] }: { called?: ReadonlyMap<string, string | undefined>; sooner?: readonly string[] } = {}): string[] {
+    const put = sooner.flatMap((line) => (line.startsWith('layout ') ? [line.slice('layout '.length)] : []));
+    const layout = patchAfter(was, put);
+    const cards = new Map(cardsAt(null));
+    for (const id of put.map((line) => line.split(' ')[1]!.split('.')[0]!)) {
+        const place = layout.nodes.get(id)?.sets;
+        if (place) cards.set(id, { ...(cards.get(id) ?? (isSoundTrack(patch, id) ? SOUND_TRACK_CARD : INSTRUMENT_CARD)), x: Number(place.get('x')), y: Number(place.get('y')) });
+    }
     const stand: CardBox[] = [...cards.values()];
     const apart = width + BESIDE * 2;
     const [out, speaker] = [...cards].find(([id]) => patch.nodes.get(id)?.kind === TRACK_OUT_KIND) ?? [undefined, { x: apart, y: 0, width: 0, height: 0 }];
@@ -1044,14 +1051,14 @@ function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], {
         ...[...(aside?.moved ?? [])].filter(([id]) => patch.nodes.has(id) && !hidden.has(id)).map(([id, box]) => `layout set ${id}.x ${Math.round(box.x)}`),
         ...placeless.map((node, index) => {
             const column = Math.floor(index / inColumn);
-            const name = called.get(node);
+            const name = called?.get(node);
             return `layout node ${node} place x=${Math.round(at.x + block.width - width - apart * column)} y=${Math.round(at.y + (index % inColumn) * (height + STACKED))}${name ? ` text=${quoteText(name)}` : ''}`;
         }),
     ];
 }
 
 /** {@link soundLines} for several tracks in one edit, each with its card on the canvas. */
-function soundCardLines(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], kinds: ReadonlyMap<string, Kind>, besides: ReadonlyMap<string, string>): string[] {
+export function soundCardLines(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], kinds: ReadonlyMap<string, Kind>, besides: ReadonlyMap<string, string> = new Map(), sooner: readonly string[] = []): string[] {
     const taken = new Set<string>();
     const lines: string[] = [];
     let after = patch;
@@ -1060,7 +1067,7 @@ function soundCardLines(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[
         after = patchAfter(after, heard);
         lines.push(...heard);
     }
-    return lines.length ? [...lines, ...cardPlaces(after, layout, nodes)] : [];
+    return lines.length ? [...lines, ...cardPlaces(after, layout, nodes, SOUND_TRACK_CARD, { sooner })] : [];
 }
 
 /** {@link armAudioLines} with the track's card on the canvas. */
@@ -1627,26 +1634,33 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             const made = back.flatMap((line) => /^layout del (\S+)$/.exec(line)?.[1] ?? []).filter((id) => back.includes(`del ${id}`) || session.patch.nodes.get(id)?.kind === TRACK_KIND);
             // With what moved on to make room for it.
             const moved = back.flatMap((line) => /^layout set (\S+)\.x /.exec(line)?.[1] ?? []);
-            if (made.length && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([...made, ...moved]);
+            // A frame later they are drawn as what they are now.
+            if (made.length) requestAnimationFrame(() => useCanvasNavigationStore.getState().currentViewNodeId === null && stepBackForCards([...made, ...moved]));
         };
         // A transport made here starts at the song's tempo and meter.
         // Made when its turn comes: of two tracks asked for at once the first brings the transport of both.
-        // The instruments made with their tracks come in the same edit: no track is seen without the one it plays.
+        // The instruments made with their tracks come in the same edit, and so do the cables of the sounds they hold by then:
+        // no track is seen as a card of its own first, nor the transport that drives it.
         const nodeOf = (track: ArrangementTrack) => songId(trackOf(track), names);
+        const heardOnCards = (tracks: readonly ArrangementTrack[], sooner: readonly string[] = []) =>
+            soundCardLines(patchAfter(session.patch, sooner), session.layout, tracks.map(nodeOf), session.kinds, new Map(tracks.flatMap((track) => (track.beside === undefined ? [] : [[nodeOf(track), songId(track.beside, names)]]))), sooner);
         const voiced = arr.tracks.flatMap((track) => (track.voice && made.tracks.includes(nodeOf(track)) ? [{ node: nodeOf(track), name: track.name ?? '', voice: track.voice, beside: arr.tracks.find((other) => trackOf(other) === track.beside)?.ref }] : []));
         if (made.tracks.length) patchEdit(() => {
-            const { lines } = trackPatchLines(asItIsNow(), session.patch, askedBefore, names, session.kinds);
+            const now = asItIsNow();
+            const { lines } = trackPatchLines(now, session.patch, askedBefore, names, session.kinds);
             if (!transportNode()) madeHere = true;
-            return givenToNew(session, voiced.length ? [...lines, ...instrumentLines(patchAfter(session.patch, lines), session.layout, voiced, session.kinds)] : lines);
+            const played = voiced.length ? [...lines, ...instrumentLines(patchAfter(session.patch, lines), session.layout, voiced, session.kinds)] : lines;
+            const sounding = tracksWithNewSound(now).filter((track) => made.tracks.includes(nodeOf(track)));
+            return givenToNew(session, sounding.length ? [...played, ...heardOnCards(sounding, played)] : played);
         }, (back) => {
-            if (voiced.length) showCards(back);
+            showCards(back);
             transportCame(arr);
         }, () => {
             for (const id of made.tracks) coming.delete(id);
             refreshBindings();
         });
         const sounding = tracksWithNewSound(arr, before);
-        if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds, new Map(sounding.flatMap((track) => (track.beside === undefined ? [] : [[nodeOf(track), songId(track.beside, names)]])))), showCards);
+        if (sounding.length) patchEdit(() => heardOnCards(sounding), showCards);
         const noted = tracksWithFirstNotes(arr, before);
         if (noted.length) patchEdit(() => givenToNew(session, noted.filter((track) => !trackLeads(session.patch)(nodeOf(track), 'notes')).flatMap((track) => voiceLines(session.patch, nodeOf(track), track, new Set()))));
         // Into another group, or out of one: its sound goes there, after its own mix.
