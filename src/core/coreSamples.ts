@@ -3,9 +3,9 @@
  * blob the engine keeps, and the node's `sample` input names it.
  *
  * `audio.sample` plays WAV files of 16-bit whole numbers or 32-bit floats.
- * Such a file goes as it is, so its hash is the file's own. Anything else the
- * browser can decode (MP3, Ogg, FLAC, AIFF, other WAVs) is written as a 32-bit
- * float WAV first, and named `<name>.wav`.
+ * Such a file goes as it is, so its hash is the file's own. Any other sound
+ * file (MP3, Ogg, FLAC, AIFF, other WAVs) is read by the page
+ * (`readSound.ts`) and written as a 32-bit float WAV first, named `<name>.wav`.
  *
  * The engine takes only bytes the patch names and lacks, so the input is set
  * first (one step of undo) and the bytes follow, in pieces.
@@ -18,7 +18,7 @@ import { refreshMissing, setSending } from './coreLiveStore';
 import { BLOB_DRAG_TYPE, isBlobConstant } from './nodeKeys';
 import { wavRoot } from './coreSampler';
 import { asStill } from './coreStills';
-import { readAiff } from './aiff';
+import { readSound } from './readSound';
 import { fromBase64 } from './base64';
 import { isComing } from './keptDrag';
 import { heldSounds } from '../utils/droppedFiles';
@@ -115,21 +115,46 @@ export function withBeats(wav: Uint8Array<ArrayBuffer>, beats: number, seconds: 
     return bytes;
 }
 
-/** The head of a WAV file of `length` bytes of 32-bit floats: the one `oj` writes (`oj_render::wav::bytes`). */
-export function wavHead(length: number, channels: number, rate: number): Uint8Array {
+/**
+ * A WAV of 32-bit floats in 24-bit whole numbers, a quarter smaller: a long
+ * recording that is too large to be kept as it is. Nothing where it is another
+ * file, or louder than whole numbers can say.
+ */
+export function in24Bits(bytes: Uint8Array): Uint8Array | null {
+    const wav = readWav(bytes);
+    if (typeof wav === 'string' || wav.format !== 3) return null;
+    const { channels, rate, frames, at } = wav;
+    const length = frames * channels * 3;
+    const made = new Uint8Array(44 + length + (length & 1));
+    made.set(wavHead(length, channels, rate, 3));
+    const view = new DataView(made.buffer);
+    for (let frame = 0, to = 44; frame < frames; frame++) {
+        for (let channel = 0; channel < channels; channel++, to += 3) {
+            const value = Math.round(at(frame, channel) * 0x800000);
+            if (Math.abs(value) > 0x800000) return null;
+            const whole = Math.min(0x7fffff, value);
+            view.setUint16(to, whole & 0xffff, true);
+            view.setUint8(to + 2, (whole >> 16) & 0xff);
+        }
+    }
+    return made;
+}
+
+/** The head of a WAV file of `length` bytes of 32-bit floats: the one `oj` writes (`oj_render::wav::bytes`). With 3 bytes a sample, of whole numbers. */
+export function wavHead(length: number, channels: number, rate: number, width: 3 | 4 = 4): Uint8Array {
     const head = new Uint8Array(44);
     const view = new DataView(head.buffer);
     const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
     text(0, 'RIFF');
-    view.setUint32(4, 36 + length, true);
+    view.setUint32(4, 36 + length + (length & 1), true);
     text(8, 'WAVEfmt ');
     view.setUint32(16, 16, true);
-    view.setUint16(20, 3, true);
+    view.setUint16(20, width === 4 ? 3 : 1, true);
     view.setUint16(22, channels, true);
     view.setUint32(24, rate, true);
-    view.setUint32(28, rate * channels * 4, true);
-    view.setUint16(32, channels * 4, true);
-    view.setUint16(34, 32, true);
+    view.setUint32(28, rate * channels * width, true);
+    view.setUint16(32, channels * width, true);
+    view.setUint16(34, width * 8, true);
     text(36, 'data');
     view.setUint32(40, length, true);
     return head;
@@ -225,13 +250,12 @@ export async function fetchBlob(session: CoreSession, hash: string, kept = false
 const SONG_SIZE = 1024 ** 2;
 
 let last: Promise<unknown> = Promise.resolve();
-/** The shape of any sound file the browser reads: one after the other, since each takes a while, and null when nobody wants it any more. The browser decodes it on a thread of its own. */
-export function drawSound(read: () => Promise<ArrayBuffer>, long: boolean, wanted: () => boolean = () => true): Promise<Shape | null> {
+/** The shape of any sound file: one after the other, since each takes a while, and null when nobody wants it any more. */
+export function drawSound(read: () => Promise<Uint8Array | ArrayBuffer>, long: boolean, wanted: () => boolean = () => true): Promise<Shape | null> {
     const turn = last.then(async () => {
         if (!wanted()) return null;
-        const buffer = await new OfflineAudioContext(1, 1, long ? 8000 : 48_000).decodeAudioData(await read());
-        const first = buffer.getChannelData(0);
-        return shapeOf({ frames: buffer.length, rate: buffer.sampleRate, at: (frame) => first[frame]! });
+        const { rate, channels: [first = new Float32Array(0)] } = await readSound(new Uint8Array(await read()), long ? 8000 : 48_000);
+        return shapeOf({ frames: first.length, rate, at: (frame) => first[frame]! });
     });
     last = turn.catch(() => null);
     return turn;
@@ -257,7 +281,7 @@ export function sampleInfoOf(session: CoreSession, hash: string, read: typeof fe
             const wav = readWav(bytes);
             if (typeof wav !== 'string') return { shape: shapeOf(wav), root: wavRoot(bytes) };
             // A song is kept as its file was made.
-            return drawSound(async () => bytes.slice().buffer, bytes.length > SONG_SIZE).then((shape) => shape && { shape, root: null }, () => null);
+            return drawSound(async () => bytes, bytes.length > SONG_SIZE).then((shape) => shape && { shape, root: null }, () => null);
         });
         infos.set(hash, found);
     }
@@ -275,34 +299,22 @@ export function sampleProblem(missing: MissingBlob): string {
     return `The patch plays ${name}, but its bytes are not beside the patch, so the node is silent. Supply the same file and it plays; another file replaces it.`;
 }
 
-async function decode(bytes: ArrayBuffer): Promise<{ channels: Float32Array[]; rate: number }> {
-    const Context = (globalThis as { OfflineAudioContext?: typeof OfflineAudioContext }).OfflineAudioContext;
-    if (!Context) throw new Error('this browser cannot decode audio');
-    // decodeAudioData resamples to the context's rate: 48 kHz, the rate a
-    // served patch plays at unless its card says otherwise. The file says it.
-    const context = new Context(1, 1, 48_000);
-    const buffer = await context.decodeAudioData(bytes.slice(0));
-    const count = Math.min(2, buffer.numberOfChannels);
-    return { channels: Array.from({ length: count }, (_, c) => buffer.getChannelData(c)), rate: buffer.sampleRate };
-}
-
 /**
  * A sound file as the kinds read it: a WAV of 16-bit whole numbers or 32-bit
- * floats as it is, anything else the browser decodes written as a 32-bit float
- * WAV named `<name>.wav`. A string says why it cannot be one.
+ * floats as it is, any other sound file written as a 32-bit float WAV named `<name>.wav`. A string says why it cannot be one.
  */
 export async function asWav(raw: Uint8Array, fileName: string): Promise<{ bytes: Uint8Array; name: string; wav: Wav } | string> {
     const name = blobName(fileName);
     const wav = readWav(raw);
     if (typeof wav !== 'string') return { bytes: raw, name, wav };
     try {
-        const decoded = readAiff(raw) ?? await decode(raw.slice().buffer as ArrayBuffer);
+        const decoded = await readSound(raw);
         const bytes = writeWav(decoded.channels, decoded.rate);
         const written = readWav(bytes);
         if (typeof written === 'string') return `${fileName}: ${written}`;
         return { bytes, name: `${name.replace(/\.[A-Za-z0-9]+$/, '')}.wav`, wav: written };
     } catch (error) {
-        return `${fileName} is ${wav}, and the browser could not decode it (${error instanceof Error ? error.message : String(error)})`;
+        return `${fileName}: ${error instanceof Error ? error.message : String(error)}`;
     }
 }
 

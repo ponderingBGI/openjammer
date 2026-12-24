@@ -1,8 +1,8 @@
 //! Reading a sound file: the one decoder of the core.
 //!
 //! A file is read as a person has it: MP3, FLAC, WAV and AIFF (whole numbers
-//! of 8 to 32 bits, and floats), AAC and Apple Lossless in M4A, and Ogg
-//! Vorbis, at any rate. [`decode`] reads a whole file at once, for the
+//! of 8 to 32 bits, and floats), AAC and Apple Lossless in M4A and CAF, Ogg
+//! Vorbis and Opus, at any rate. [`decode`] reads a whole file at once, for the
 //! song's tracks; [`Reader`] reads it a piece at a time, so that a long song
 //! can be played before it is read to its end. What an MP3 encoder added before
 //! and after the sound is left out where the file says how much; what an AAC
@@ -13,8 +13,10 @@
 #![warn(missing_docs)]
 
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::codecs::audio::AudioDecoder;
+use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatReader, TrackType};
@@ -26,6 +28,14 @@ const MOST: usize = match cfg!(target_pointer_width = "32") {
     true => 1 << 28,
     false => 1 << 31,
 };
+
+/// Every decoder there is: symphonia's own, and Opus beside them.
+static CODECS: LazyLock<CodecRegistry> = LazyLock::new(|| {
+    let mut codecs = CodecRegistry::new();
+    symphonia::default::register_enabled_codecs(&mut codecs);
+    codecs.register_audio_decoder::<symphonia_opus::OpusDecoder>();
+    codecs
+});
 
 /// A file decoded.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +58,10 @@ pub struct Reader {
     wide: usize,
     channels: usize,
     frames: Option<u64>,
+    /// Whether what Opus added around the sound is to be left out here, as
+    /// its decoder does not, and how many of its first frames that still is.
+    opus: bool,
+    early: usize,
     /// What was read to know the above, given first.
     first: Vec<f32>,
     /// Samples given so far.
@@ -91,7 +105,7 @@ impl Reader {
         let codec = track.codec_params.as_ref().and_then(|c| c.audio());
         let codec = codec.ok_or_else(|| unknown.clone())?;
         let mut reader = Reader {
-            decoder: symphonia::default::get_codecs()
+            decoder: CODECS
                 .make_audio_decoder(codec, &Default::default())
                 .map_err(|_| unknown)?,
             track: track.id,
@@ -99,6 +113,8 @@ impl Reader {
             wide: codec.channels.as_ref().map_or(0, |c| c.count()),
             channels: 0,
             frames: track.num_frames,
+            opus: codec.codec == CODEC_ID_OPUS,
+            early: pre_skip(codec.extra_data.as_deref()),
             first: Vec::new(),
             given: 0,
             piece: Vec::new(),
@@ -177,7 +193,15 @@ impl Reader {
             self.piece.clear();
             sound.copy_to_vec_interleaved(&mut self.piece);
             let finite = |s: &f32| if s.is_finite() { *s } else { 0.0 };
-            for frame in self.piece.chunks_exact(wide) {
+            let mut frames = self.piece.chunks_exact(wide);
+            if self.opus {
+                let late = packet.trim_end.get() as usize;
+                let keep = frames.len().saturating_sub(late);
+                let early = self.early.min(keep);
+                self.early -= early;
+                frames = self.piece[early * wide..keep * wide].chunks_exact(wide);
+            }
+            for frame in frames {
                 out.extend(frame.iter().take(channels).map(finite));
             }
             return Ok(true);
@@ -185,17 +209,25 @@ impl Reader {
     }
 }
 
+/// How many frames an Opus encoder put before the sound, as the header of
+/// its stream says: of version 0 in M4A, with its larger byte first.
+fn pre_skip(header: Option<&[u8]>) -> usize {
+    match header.and_then(|header| header.strip_prefix(b"OpusHead")) {
+        Some([0, _, high, low, ..] | [_, _, low, high, ..]) => {
+            u16::from_le_bytes([*low, *high]).into()
+        }
+        _ => 0,
+    }
+}
+
 /// Why a file that no reader here knows cannot be read, by what it begins
 /// with.
 fn unknown(bytes: &[u8]) -> String {
-    let head = &bytes[..bytes.len().min(256)];
-    let has = |what: &[u8]| head.windows(what.len()).any(|at| at == what);
-    let what = match head {
+    let what = match bytes {
         [] => return "the file is empty".to_string(),
-        _ if has(b"OpusHead") => "Opus sound is not read yet",
         [0x1a, 0x45, 0xdf, 0xa3, ..] => "WebM and Matroska files are not read",
         [0x30, 0x26, 0xb2, 0x75, ..] => "Windows Media files are not read",
         _ => "it is not a sound file that is known here",
     };
-    format!("{what}: MP3, FLAC, WAV, AIFF, M4A and Ogg Vorbis are read")
+    format!("{what}: MP3, FLAC, WAV, AIFF, M4A, CAF, Ogg Vorbis and Opus are read")
 }
