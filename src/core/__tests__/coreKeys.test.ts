@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { registerBindingSet } from '../../keymap/registry';
-import { installCoreKeys, KEYS_GONE_MS, keyForCode, labelForKey, modeNode, pressPedal, releasePedal, rowKeyForCode, setKeysMode, setKeysModes, setKeysRows, toggleKeys, useCoreKeys } from '../coreKeys';
+import { installCoreKeys, KEYS_GONE_MS, keyForCode, keysNow, labelForKey, modeNode, pressPedal, releasePedal, rowKeyForCode, setKeysMode, setKeysModes, setKeysRows, toggleKeys, useCoreKeys } from '../coreKeys';
 import { useAudioStore } from '../../store/audioStore';
 
 function fakeSession(sent: string[]): CoreSession {
@@ -259,6 +259,34 @@ describe('the keys of the computer', () => {
             ]);
         } finally {
             window.removeEventListener('keydown', appMode);
+        }
+    });
+
+    it('leaves L to the loop of the song, but on a row that has it; with Shift no letter is a note', () => {
+        const sent: string[] = [];
+        play(sent, { piano: 2, split: 3 });
+        setKeysRows(new Map([['split', '23']]));
+        const reached: string[] = [];
+        const page = (event: KeyboardEvent) => { reached.push(event.code); };
+        window.addEventListener('keydown', page);
+        try {
+            expect(['L', 'E', 'A', 'Ctrl+Z', 'Tab'].map(keysNow)).toEqual(['L', 'E', 'A', 'Ctrl+Z', 'Tab']);
+            setKeysMode(2);
+            for (const code of ['KeyL', 'KeyE']) {
+                press(code);
+                press(code, 'keyup');
+                press(code, 'keydown', { shiftKey: true });
+                press(code, 'keyup', { shiftKey: true });
+            }
+            expect(sent).toEqual(['note piano on 64 0.8', 'note piano off 64']);
+            expect(reached).toEqual(['KeyL', 'KeyL', 'KeyE']);
+            // A shortcut is shown as it is pressed now: A is no key of a piano.
+            expect(['L', 'E', 'A', 'Ctrl+Z', 'Tab'].map(keysNow)).toEqual(['L', 'Shift+E', 'A', 'Ctrl+Z', 'Tab']);
+            // The row with the L is chosen, the one with the E is not.
+            setKeysMode(3);
+            expect(['L', 'E', 'A'].map(keysNow)).toEqual(['Shift+L', 'E', 'Shift+A']);
+        } finally {
+            window.removeEventListener('keydown', page);
         }
     });
 

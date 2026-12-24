@@ -47,7 +47,7 @@ import { useFollowsDock, useTimelineAddon } from './components/Dock/dockMotion';
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
 import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
-import { setKeysMode } from './core/coreKeys';
+import { keysNow, setKeysMode } from './core/coreKeys';
 import { coreParts } from './core/coreParts';
 import { isAddonOn } from './core/addons';
 import { silence } from './core/toggleTransport';
@@ -288,7 +288,7 @@ function App() {
       {CoreLibraryHost && <CoreLibraryHost />}
 
       {/* The one hover bubble every control's hint shows in. */}
-      <HintLayer />
+      <HintLayer keysNow={keysNow} />
 
       {/* Toast Notifications */}
       <Toaster
