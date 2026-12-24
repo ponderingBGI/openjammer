@@ -47,6 +47,7 @@ import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { chooseInput, openInput } from '../../core/coreInput';
 import { pressCard, RECORDER_KIND } from '../../core/takePress';
+import { openTakes } from '../../side/sideStore';
 import { hearYourself } from '../../core/hearYourself';
 import { InputString } from './drawn/InputString';
 import { MuteButton } from './MuteButton';
@@ -461,9 +462,13 @@ function RecorderPanel({ node }: { node: GraphNode }) {
                 </ListRow></Hint>;
             })}
         </List>}
+        {/* So long a take is the side of a record, or a whole set. */}
+        {session && !recording && (takes.at(-1)?.seconds ?? 0) + (takes.at(-2)?.seconds ?? 0) >= SIDE && <Button hint={HINTS.sideSplit} onClick={() => void openTakes(session, takes)}>Split into songs</Button>}
     </div>;
 }
 
+/** From here on, in seconds, takes may hold more than one song. */
+const SIDE = 300;
 const EMPTY_TAKES: readonly { constant: string; seconds: number }[] = [];
 
 /** A number input of a node, or its default when it has none. */

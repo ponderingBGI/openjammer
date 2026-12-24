@@ -40,13 +40,24 @@ interface Wav {
     at(frame: number, channel?: number): number;
 }
 
-/** Read a WAV that `audio.sample` plays, or say why it does not. */
-export function readWav(bytes: Uint8Array): Wav | string {
+/** Where the sound of a WAV lies in its bytes, and how it is written. */
+export interface WavData {
+    /** 1 for whole numbers, 3 for floats. */
+    format: number;
+    bits: number;
+    channels: number;
+    rate: number;
+    /** The first byte of the sound, and how many frames there are. */
+    body: number;
+    frames: number;
+}
+/** Read the head of a WAV, or say why it is none. */
+export function wavData(bytes: Uint8Array): WavData | string {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
     if (bytes.length < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return 'not a WAV file';
     let at = 12;
-    let fmt: { format: number; channels: number; rate: number; bits: number } | null = null;
+    let fmt: Pick<WavData, 'format' | 'channels' | 'rate' | 'bits'> | null = null;
     while (at + 8 <= bytes.length) {
         const id = tag(at);
         const size = view.getUint32(at + 4, true);
@@ -58,29 +69,35 @@ export function readWav(bytes: Uint8Array): Wav | string {
             if (format === 0xfffe && size >= 26) format = view.getUint16(body + 24, true);
             fmt = { format, channels: view.getUint16(body + 2, true), rate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) };
         } else if (id === 'data' && fmt) {
-            const { format, channels, rate, bits } = fmt;
-            const usable = (format === 1 && bits === 16) || (format === 3 && bits === 32);
-            if (!usable || channels < 1 || channels > 2) {
-                return `a WAV of ${bits}-bit ${format === 3 ? 'floats' : 'samples'} in ${channels} channels; audio.sample plays 16-bit or 32-bit float, mono or stereo`;
-            }
-            const width = bits / 8;
-            const length = Math.min(size, bytes.length - body);
-            const frames = Math.floor(length / (width * channels));
-            return {
-                channels,
-                rate,
-                frames,
-                format: format as 1 | 3,
-                at: (frame: number, channel = 0) => (format === 3 ? view.getFloat32(body + (frame * channels + channel) * 4, true) : view.getInt16(body + (frame * channels + channel) * 2, true) / 32768),
-            };
+            const width = Math.max(1, (fmt.bits / 8) * fmt.channels);
+            return { ...fmt, body, frames: Math.floor(Math.min(size, bytes.length - body) / width) };
         }
         at = body + size + (size & 1);
     }
     return 'a WAV with no sound in it';
 }
 
-/** The head of a WAV file of `length` bytes of 32-bit floats: the one `oj` writes (`oj_render::wav::bytes`). */
-export function wavHead(length: number, channels: number, rate: number): Uint8Array {
+/** Read a WAV that `audio.sample` plays, or say why it does not. */
+export function readWav(bytes: Uint8Array): Wav | string {
+    const data = wavData(bytes);
+    if (typeof data === 'string') return data;
+    const { format, bits, channels, rate, body, frames } = data;
+    const usable = (format === 1 && bits === 16) || (format === 3 && bits === 32);
+    if (!usable || channels < 1 || channels > 2) {
+        return `a WAV of ${bits}-bit ${format === 3 ? 'floats' : 'samples'} in ${channels} channels; audio.sample plays 16-bit or 32-bit float, mono or stereo`;
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return {
+        channels,
+        rate,
+        frames,
+        format: format as 1 | 3,
+        at: (frame: number, channel = 0) => (format === 3 ? view.getFloat32(body + (frame * channels + channel) * 4, true) : view.getInt16(body + (frame * channels + channel) * 2, true) / 32768),
+    };
+}
+
+/** The head of a WAV file of `length` bytes: of 32-bit floats the one `oj` writes (`oj_render::wav::bytes`), of `bits` fewer whole numbers. */
+export function wavHead(length: number, channels: number, rate: number, bits = 32): Uint8Array {
     const head = new Uint8Array(44);
     const view = new DataView(head.buffer);
     const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
@@ -88,12 +105,12 @@ export function wavHead(length: number, channels: number, rate: number): Uint8Ar
     view.setUint32(4, 36 + length, true);
     text(8, 'WAVEfmt ');
     view.setUint32(16, 16, true);
-    view.setUint16(20, 3, true);
+    view.setUint16(20, bits === 32 ? 3 : 1, true);
     view.setUint16(22, channels, true);
     view.setUint32(24, rate, true);
-    view.setUint32(28, rate * channels * 4, true);
-    view.setUint16(32, channels * 4, true);
-    view.setUint16(34, 32, true);
+    view.setUint32(28, rate * channels * (bits / 8), true);
+    view.setUint16(32, channels * (bits / 8), true);
+    view.setUint16(34, bits, true);
     text(36, 'data');
     view.setUint32(40, length, true);
     return head;

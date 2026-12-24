@@ -1,0 +1,41 @@
+/* The side of a record becomes songs, beside the canvas (`Beside/Beside.css`). */
+
+.side-split > .oj-panel-header { flex: none; border-bottom: 0; }
+.side-split__wait { display: grid; place-items: center; min-height: 56px; padding: var(--space-md); font: 500 var(--text-sm) / 1.4 var(--font-sans); color: var(--text-secondary); }
+.side-split__search { flex: none; margin: 0 var(--space-md) var(--space-sm); }
+.side-split__search input::-webkit-search-cancel-button { display: none; }
+.side-split__search .oj-input { height: 34px; padding-block: 0; }
+.side-split__said { margin: var(--space-sm) var(--space-xs) 0; font: 500 var(--text-sm) / 1.4 var(--font-sans); color: var(--text-secondary); }
+.side-split__sleeves { max-height: 200px; margin-top: var(--space-xs); overflow-y: auto; }
+.side-split__sleeves .oj-list-row { cursor: pointer; }
+.side-split__kind, .side-split__length { flex: none; font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--text-secondary); }
+
+.side-split__wave {
+    position: relative;
+    flex: none;
+    height: 88px;
+    margin: 0 var(--space-md) var(--space-sm);
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    cursor: pointer;
+    touch-action: none;
+}
+.side-split__wave svg { position: absolute; inset: 16px 0 0; width: 100%; height: 72px; fill: color-mix(in oklab, var(--text-primary) 45%, transparent); }
+.side-split__away { position: absolute; top: 0; bottom: 0; background: color-mix(in oklab, var(--bg-node) 70%, transparent); pointer-events: none; }
+.side-split__head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-primary); pointer-events: none; }
+/* The line is thin, and a hand takes hold of more than the line. */
+.side-split__cut { position: absolute; top: 0; bottom: 0; width: 14px; margin-left: -7px; cursor: ew-resize; touch-action: none; }
+.side-split__cut::before { content: ''; position: absolute; top: 0; bottom: 0; left: 6px; width: 2px; background: var(--accent-primary); }
+.side-split__cut > span { position: absolute; top: 0; left: 8px; padding: 2px 4px; border-radius: 0 0 var(--radius-sm) 0; background: var(--accent-primary); font: 600 var(--text-xs) / 1 var(--font-mono); color: var(--text-on-accent); }
+.side-split__cut:focus-visible { outline: none; }
+.side-split__cut:focus-visible::before, .side-split__cut.is-held::before { left: 5px; width: 4px; }
+
+.side-split__sides { display: flex; flex: none; flex-wrap: wrap; gap: var(--space-xs); margin: 0 var(--space-md) var(--space-sm); }
+.side-split__songs { min-height: 0; margin: 0 var(--space-xs); overflow-y: auto; }
+.side-split__number { flex: none; width: 2ch; font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--text-secondary); text-align: right; }
+.side-split__names { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.side-split__names .oj-input { height: 20px; padding: 0 var(--space-xs); border-color: transparent; background: none; font-size: var(--text-sm); }
+.side-split__names .oj-input:first-child { font-weight: 500; }
+.side-split__names .oj-input:last-child { color: var(--text-secondary); }
+.side-split__names .oj-input:focus { border-color: var(--accent-primary); background: var(--bg-node); }
+.side-split__foot { display: flex; flex: none; justify-content: flex-end; padding: var(--space-sm) var(--space-md) var(--space-md); }

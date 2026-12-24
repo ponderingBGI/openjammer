@@ -29,6 +29,7 @@ import { useDesktopOldSong } from '../../core/desktopOldSongStore';
 import { exportDesktopProject } from '../../core/desktopBridge';
 import { useImportReport } from '../Dialogs/importReportStore';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
+import { useSide } from '../../side/sideStore';
 import { LazyDialog } from '../Dialogs/LazyDialog';
 import { retryableLazy } from '../Dialogs/retryableLazy';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
@@ -45,6 +46,9 @@ const importReportDialog = retryableLazy(() =>
 );
 const coreRelinkDialog = retryableLazy(() =>
     import('../Dialogs/CoreRelinkDialog').then((m) => ({ default: m.CoreRelinkDialog })),
+);
+const sideSplit = retryableLazy(() =>
+    import('../Library/SideSplit').then((m) => ({ default: m.SideSplit })),
 );
 
 export function AppMenuBar() {
@@ -87,6 +91,8 @@ export function AppMenuBar() {
     const closeImportReport = useImportReport((s) => s.close);
     const relinkOpen = useCoreRelink((s) => s.open);
     const closeRelink = useCoreRelink((s) => s.close);
+    const sideOpen = useSide((s) => s.open);
+    const closeSide = useSide((s) => s.close);
     const servedPatch = useCoreRuntime((s) => s.engine?.patch);
     const missingSamples = useCoreLive((s) => s.missing.size);
     // What the desktop app remembers of the projects it served (Recent, Close).
@@ -450,6 +456,9 @@ export function AppMenuBar() {
             )}
             {relinkOpen && (
                 <LazyDialog dialog={coreRelinkDialog} title="Missing samples" onClose={closeRelink} />
+            )}
+            {sideOpen && (
+                <LazyDialog dialog={sideSplit} title="Split into songs" onClose={closeSide} />
             )}
 
             {/* Hidden File Input */}

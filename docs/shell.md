@@ -338,6 +338,20 @@ takes its place in the list by itself.
   A remaster, a radio edit or an extended mix is the same song, a remix or a live take is another. The name of its file
   counts too, where the list says it.
 
+### A record becomes songs
+
+`src/side/`, and `SideSplit.tsx` beside the canvas. A long take of the Recorder says `Split into songs`, and so do long
+WAVs chosen on the shelf, in the order they stand there. A side that filled several takes is one side again.
+
+- **Its songs begin where its pauses are** (`pauses.ts`), told from the groove's own noise, without its clicks and rumble.
+- **Artist and album name them** (`sleeves.ts`, [MusicBrainz](https://musicbrainz.org), no account). How long the songs of
+  each side are says which side this is, and finds the songs that run into each other.
+- **By hand**: a line is dragged to where a song begins and heard from there, a double press on the wave makes one,
+  `Delete` takes one away. `Ctrl+Z` in the panel is the step before of the side, not of the canvas. Closed and opened
+  again, a side is as it was left, until the app is closed.
+- **Kept, each song is a file in the folder `Songs`** with its title, artist, album and number: 24 bits, as loud as it was
+  recorded, without the groove after it. The take stays.
+
 ### The person's own folders
 
 The folder button adds one, and so does a folder let go on the shelf. Its files are listed, not copied. The names of
