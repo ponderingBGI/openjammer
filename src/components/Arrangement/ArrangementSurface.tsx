@@ -58,6 +58,7 @@ import { virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
 import { hearsOthers, isGroup } from '../../song/groups';
+import { doubleChosen } from './laneTools';
 import { chosenGroup, fold, groupChosen, inSight, tracksOfLanes, ungroupChosen } from './groupLanes';
 
 /** An empty timeline opens on this many bars, the width of the field. */
@@ -208,7 +209,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             ...['arrangement.delete', 'arrangement.deleteBackspace'].map((actionId) => ({ actionId, run: () => { const context = useEditingContextStore.getState(); const sectionIds = context.viewports.arrangement.selection.sectionIds; if (sectionIds.length) { useArrangementStore.getState().apply(sectionIds.map((locationId) => ({ kind: 'removeLocation' as const, locationId }))); context.clearSelection('arrangement'); } else deleteSelection(); return true; } })),
             { actionId: 'arrangement.group', run: () => { groupChosen(); return true; } },
             { actionId: 'arrangement.ungroup', run: () => { ungroupChosen(); return true; } },
-            { actionId: 'arrangement.duplicate', run: () => { duplicateSelection(); return true; } },
+            { actionId: 'arrangement.duplicate', run: () => { if (!duplicateSelection()) doubleChosen(); return true; } },
             ...([['arrangement.nudgeLeft', -1, 'grid'], ['arrangement.nudgeRight', 1, 'grid'], ['arrangement.nudgeLeftFine', -1, 'fine'], ['arrangement.nudgeRightFine', 1, 'fine']] as const).map(([actionId, way, step]) => ({ actionId, run: () => nudgeChosen(way, step) })),
             { actionId: 'arrangement.split', run: () => { if (!splitSelectedRange()) splitSelectionAt(editPoint()); return true; } },
             { actionId: 'arrangement.compare', defaultBinding: { key: 'c' }, guard: (event: KeyboardEvent) => !event.repeat, run: () => { void compare(); return true; } },

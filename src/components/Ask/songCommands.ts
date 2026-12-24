@@ -24,6 +24,7 @@ import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
 import { turnUp } from '../Arrangement/laneLevel';
+import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
 import { nameCard, nameTrack } from '../Nodes/naming';
 import { isAddonOn } from '../../core/addons';
@@ -152,6 +153,15 @@ export function songCommands(): Action[] {
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load', 'import midi', 'import audio', 'import a song'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
         command('card.rename', 'Rename', () => nameCard([...useGraphStore.getState().selectedNodeIds][0]!), { aka: ['name'], enabled: oneCard }),
         command('track.rename', 'Rename', () => nameTrack(chosenTracks().map((track) => track.id ?? track.ref)[0]!), { aka: ['name', 'rename track', 'name track'], enabled: () => !oneCard() && chosenTracks().length === 1 }),
+        ...([
+            ['group', 'Group tracks', ['group', 'make a group', 'bus']],
+            ['ungroup', 'Ungroup tracks', ['ungroup']],
+            ['duplicate', 'Duplicate track', ['duplicate', 'copy', 'copy track', 'double track', 'layer', 'twice']],
+            ['automation', 'Automation', ['automate', 'level line', 'volume line', 'draw the volume']],
+        ] as const).map(([id, title, aka]) => {
+            const tool = () => oneCard() ? undefined : laneTools().find((one) => one.id === id);
+            return command(`track.${id}`, title, () => tool()?.run(), { aka: [...aka], enabled: () => tool() !== undefined });
+        }),
         command('song.notes', 'Piano roll', onAll(openNotes), { aka: ['edit notes', 'edit the notes', 'open clip', 'open the clip', 'note editor', 'midi editor'], enabled: () => clipToOpen() !== undefined || justPlayed() }),
         command('view.timeline', 'Show timeline', () => useUiViewStore.getState().setDockOpen(true), { aka: ['timeline', 'open timeline', 'arrangement', 'tracks', 'mixer', 'mixing board'], enabled: () => isAddonOn('timeline') && !timelineOpen() }),
         command('view.timeline-away', 'Hide timeline', () => useUiViewStore.getState().setDockOpen(false), { aka: ['timeline', 'close timeline'], enabled: () => isAddonOn('timeline') && timelineOpen() }),

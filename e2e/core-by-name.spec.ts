@@ -353,3 +353,36 @@ test('the notes just played open in the piano roll, their track is renamed and n
     await byName(page, 'mixer', 'timeline');
     await expect(track).toBeVisible();
 });
+
+test('a track is doubled with an instrument of its own by name and by key, and goes into a group with the first', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await keyboardOn(page);
+    await page.keyboard.press('KeyZ', { delay: 180 });
+    await page.keyboard.press('Escape');
+    await byName(page, 'quantize');
+    const names = page.locator('.arrangement-track__name');
+    const voices = () => page.evaluate(() => {
+        const { nodes, wires } = (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> } } } }).__ojCore.session.patch;
+        return [...wires].flatMap(([to, from]) => (nodes.get(from.split('.')[0]!)?.kind === 'timeline.track' && from.endsWith('.notes') ? [nodes.get(to.split('.')[0]!)?.kind] : []));
+    });
+    await expect.poll(voices).toEqual(['instrument.synth']);
+    const before = await names.count();
+    await names.first().click();
+    await byName(page, 'duplicate track');
+    await expect(names).toHaveCount(before + 1);
+    await expect(names.nth(1)).toHaveText('Synth 2');
+    await expect.poll(voices).toEqual(['instrument.synth', 'instrument.synth']);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(names).toHaveCount(before);
+    await expect.poll(voices).toEqual(['instrument.synth']);
+
+    await names.first().click();
+    await page.keyboard.press('ControlOrMeta+d');
+    await expect(names.nth(1)).toHaveText('Synth 2');
+    await names.first().click({ modifiers: ['ControlOrMeta'] });
+    await byName(page, 'group tracks');
+    await expect(names).toHaveCount(before + 2);
+    await names.nth(1).click();
+    await byName(page, 'automation');
+    await expect(page.locator('.arrangement-automation__header').first()).toBeVisible();
+});

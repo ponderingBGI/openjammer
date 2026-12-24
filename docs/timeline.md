@@ -797,7 +797,7 @@ if the hand is on it, or else for the clip or note under the hand alone. On the 
 | Way | On clips | On notes | On a lane's head |
 |---|---|---|---|
 | Up | ask about it: the field opens above the timeline, over the hand | the same | the same |
-| Right | another right behind (`Ctrl+D`) | the same | another track of the same sounds |
+| Right | another right behind (`Ctrl+D`) | the same | another track with the same clips, and an instrument of its own (`Ctrl+D`) |
 | Down | remove | the same | the same; the instrument's card stays on the canvas |
 | Left | mute, or let it be heard again | | the same |
 | Up and left | cut it where the hand is | the same | its automation, or put it away |
