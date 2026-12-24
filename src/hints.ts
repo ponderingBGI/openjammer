@@ -143,6 +143,8 @@ export const HINTS = {
     inputLatency: { hint: 'Input delay' },
     speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
     speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
+    machine: { hint: 'The synth it plays', explain: 'One that is plugged in over MIDI. Its sound comes back through a microphone card, on the input it is plugged into.' },
+    machineAway: { hint: 'It is unplugged', explain: 'It is played again as soon as it is back.' },
     speakerLatency: { hint: 'Output delay', explain: 'How much later this output is heard than the patch is made.' },
     aboutKinds: { hint: 'Kinds', explain: 'The building blocks you can add to the canvas.' },
     loopRecord: { hint: 'Record', explain: 'Round after round, each a layer of its own, until you press again. A round in which you play nothing is not kept. Two quick presses stop the loop.' },

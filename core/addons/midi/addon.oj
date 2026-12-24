@@ -1,4 +1,4 @@
 addon midi
 title MIDI
-says  Play from a MIDI controller
+says  Play from a MIDI controller, and play your synthesizers and drum machines
 kind  midi.in
