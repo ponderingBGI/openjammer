@@ -8,7 +8,9 @@ import { loudness, settleField, showArrangement } from './journeys/coreSupport';
  */
 
 interface Track { id: string; name?: string; into?: string; gainDb?: number; clips: unknown[] }
-type Bridge = { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean }>; snapshot(): { tracks: Track[] } } };
+type Bridge = { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean }>; snapshot(): { tracks: Track[] }; graphSnapshot(): { connections: { sourceNodeId: string; targetNodeId: string }[] } } };
+/** The cables of sound the canvas shows, each from card to card: the keyboard goes along with the lane that is chosen. */
+const cables = (page: Page) => page.evaluate(() => (window as unknown as Bridge).__openjammerE2E.graphSnapshot().connections.map(({ sourceNodeId, targetNodeId }) => `${sourceNodeId} > ${targetNodeId}`).filter((cable) => !cable.startsWith('keys ')).sort());
 
 const lanes = (page: Page) => page.evaluate(() => (window as unknown as Bridge).__openjammerE2E.snapshot().tracks.map(({ into, name, clips }, _, all) => `${name}${into ? `<${all.find((track) => track.id === into)?.name}` : ''}${clips.length ? '' : '*'}`).join(' '));
 const heads = (page: Page) => page.locator('.arrangement-track__header');
@@ -28,6 +30,8 @@ async function carry(page: Page, name: string, to: string, part: number, stands 
 }
 
 test.beforeEach(async ({ page }) => {
+    // Room for five lanes in the dock.
+    await page.setViewportSize({ width: 1280, height: 1000 });
     await page.goto('/');
     await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
     // Three instruments that hold a chord for eight bars, so that each is as loud all the way.
@@ -74,20 +78,20 @@ test('one track held on another goes together with it, and one level turns them 
 });
 
 test('the canvas shows the same cables, and undo takes the group away again', async ({ page }) => {
-    const cables = () => page.locator('[data-connection-id]').count();
-    const before = await cables();
+    const before = await cables(page);
+    expect(before).toHaveLength(3);
     for (const name of ['One', 'Two', 'Three']) await head(page, name).click({ position: { x: 90, y: 14 }, modifiers: name === 'One' ? [] : ['ControlOrMeta'] });
     await page.keyboard.press('ControlOrMeta+g');
     await expect.poll(() => lanes(page)).toBe('One +2* One<One +2 Two<One +2 Three<One +2');
     await page.waitForTimeout(300);
-    expect(await cables()).toBe(before);
+    expect(await cables(page)).toEqual(before);
     await page.locator('.oj-transport__play').click();
     await expect.poll(() => loudness(page), { timeout: 5_000 }).toBeGreaterThan(0.005);
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => lanes(page)).toBe('One Two Three');
     await page.waitForTimeout(400);
     expect(await loudness(page)).toBeGreaterThan(0.005);
-    expect(await cables()).toBe(before);
+    expect(await cables(page)).toEqual(before);
 });
 
 test('a folded group is one lane: a stretch of it is a stretch of all in it', async ({ page }) => {
@@ -111,4 +115,36 @@ test('a folded group is one lane: a stretch of it is a stretch of all in it', as
     await expect(heads(page)).toHaveCount(4);
     await carry(page, 'Two', 'Three', 0.9);
     await expect.poll(() => lanes(page)).toBe('One + Two* One<One + Two Three Two');
+});
+
+test('an effect added to a group is on all in it, before its level, and stays with them when it is taken apart', async ({ page }) => {
+    await carry(page, 'Two', 'One', 0.5, 600);
+    await expect(heads(page)).toHaveCount(4);
+    const group = head(page, 'One \\+ Two');
+    await group.click({ position: { x: 105, y: 14 } });
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('reverb');
+    await expect(page.getByRole('option', { name: 'Reverb' }).first()).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[data-canvas-node-root]', { hasText: 'Reverb' })).toBeVisible();
+    const wet = await cables(page);
+    expect(wet.filter((cable) => / > .*reverb/.test(cable))).toHaveLength(2);
+    expect(wet.filter((cable) => /reverb.* > out$/.test(cable))).toHaveLength(1);
+    // Three is out of the way. The mute of the group is behind the reverb: no tail is left.
+    await head(page, 'Three').hover();
+    await head(page, 'Three').getByRole('button', { name: /^Mute/ }).click();
+    await page.locator('.oj-transport__play').click();
+    await expect.poll(() => loudness(page), { timeout: 5_000 }).toBeGreaterThan(0.005);
+    await page.waitForTimeout(500);
+    await group.hover();
+    await group.getByRole('button', { name: /^Mute/ }).click();
+    await page.waitForTimeout(300);
+    expect(await loudness(page)).toBeLessThan(0.0005);
+    await group.getByRole('button', { name: /^Mute/ }).click();
+    await expect.poll(() => loudness(page), { timeout: 5_000 }).toBeGreaterThan(0.005);
+    await page.keyboard.press('ControlOrMeta+Shift+g');
+    await expect.poll(() => lanes(page)).toBe('One Two Three');
+    await page.waitForTimeout(500);
+    expect(await cables(page)).toEqual(wet);
+    expect(await loudness(page)).toBeGreaterThan(0.005);
 });

@@ -66,7 +66,9 @@ import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
 import { faderLines } from './faderLast';
-import { closedLines } from './passes';
+import { songId } from './coreSongNotes';
+import { laneChosenLast } from '../song/chosen';
+import { closedLines, effectOf } from './passes';
 import { firstSets, playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
@@ -613,7 +615,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** Add it with its cables in one step; null when it has none to be given. */
     const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
         const pointed = ctx?.node?.id ?? (ctx?.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
-        const beside = pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
+        // An effect goes on the track whose head was chosen last, a group too, which has no card to point at.
+        const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : laneChosenLast();
+        const beside = lane !== undefined ? songId(lane) : pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
         let planned: PlannedEdit | undefined;
         const answer = await binding.applyEdit((model, claimed) => {
             const lines = playsAtOnce(model, claimed, kind, sets, beside);

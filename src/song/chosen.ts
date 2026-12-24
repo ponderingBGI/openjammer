@@ -17,12 +17,22 @@ export function chosenInSong(): ChosenInSong | undefined {
 
 /** Whether the last thing the person chose is on the timeline: a card may still be chosen beside it, and "duplicate" means what they chose last. */
 let onTimeline = false;
+/** The same for the head of a lane. */
+let onLane = false;
 useEditingContextStore.subscribe((now, was) => {
     const { clipIds, noteIds } = now.viewports.arrangement.selection;
     const before = was.viewports.arrangement.selection;
+    const { trackIds } = now.viewports.arrangement.selection;
+    if (trackIds !== before.trackIds && trackIds.length) onLane = true;
     if ((clipIds !== before.clipIds && clipIds.length) || (noteIds !== before.noteIds && noteIds.length)) onTimeline = true;
 });
 useGraphStore.subscribe((now, was) => {
-    if (now.selectedNodeIds !== was.selectedNodeIds && now.selectedNodeIds.size) onTimeline = false;
+    if (now.selectedNodeIds !== was.selectedNodeIds && now.selectedNodeIds.size) onTimeline = onLane = false;
 });
 export const choseInSongLast = (): boolean => onTimeline && chosenInSong() !== undefined;
+
+/** The one track whose head was chosen, and nothing on the canvas since: what is added goes on it. */
+export function laneChosenLast(): string | undefined {
+    const { trackIds } = useEditingContextStore.getState().viewports.arrangement.selection;
+    return onLane && trackIds.length === 1 ? trackIds[0] : undefined;
+}

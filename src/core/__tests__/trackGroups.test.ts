@@ -90,4 +90,15 @@ describe('a group in the patch', () => {
         const more = lead(effect, { node: 'bass', into: 'drums' });
         expect(seen(more, 'rev.audio')).toEqual(['b.audio', 'k.audio', 's.audio']);
     });
+
+    it('taken apart, leaves its effect on the tracks that were in it', () => {
+        const effect = patchAfter(drums, ['node rev audio.reverb', 'unwire drums-pan.audio', 'wire drums.audio -> rev.audio', 'wire rev.audio -> drums-pan.audio']);
+        const gone = patchAfter(effect, takenOutLines(effect, emptyDoc(), ['drums']));
+        expect(seen(gone, 'rev.audio')).toEqual(['k.audio', 's.audio']);
+        expect(seen(gone)).toEqual(['b.audio', 'rev.audio']);
+        // One that leaves it goes on without the effect.
+        const left = lead(effect, { node: 'snare' });
+        expect(ways(left, 'kick', 'snare')).toEqual(['kick > drums.sound', 'snare > out.audio']);
+        expect(seen(left, 'rev.audio')).toEqual(['k.audio']);
+    });
 });
