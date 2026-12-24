@@ -341,6 +341,11 @@ impl Deck {
         std::mem::take(&mut self.left)
     }
 
+    /// The song that is heard.
+    pub(crate) fn plays(&self) -> Option<Key> {
+        self.voice.map(|voice| voice.key)
+    }
+
     /// Where a hand put it while it stands, in seconds.
     pub(crate) fn place(&self) -> Option<f64> {
         self.place

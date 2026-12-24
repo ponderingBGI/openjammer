@@ -29,37 +29,28 @@ describe('the headphones', () => {
         expect(cueLines(wired, 'low')).toEqual(['unwire cue.audio', 'wire low.audio -> cue.audio']);
     });
 
-    it('listen to one song at a time, and to a song no more with a second press', async () => {
-        const session = { patch: docFromLines([...SET, 'node next audio.player', ...PHONES]), listens: '' };
+    it('are told to listen once the song is on them, and no more by a second press', async () => {
+        const patch = docFromLines([...SET, 'node next audio.player', ...PHONES]);
         const fired: string[] = [];
         const binding = {
-            session: {
-                get patch() { return session.patch; },
-                watch: async (ref: string) => ({ lines: [{ rest: `${ref} ${ref === `${session.listens}.listening` ? 1 : 0}` }] }),
-                fire: async (ref: string) => { fired.push(ref); },
-            },
+            session: { patch, fire: async (ref: string) => { fired.push(ref); } },
             applyEdit: async (build: (of: unknown) => string[] | null) => {
-                const lines = build({ kinds: KINDS, patch: session.patch, layout: docFromLines([]) });
-                for (const line of lines ?? []) {
-                    if (line.startsWith('unwire ')) session.patch.wires.delete(line.slice(7));
-                    else session.patch.wires.set(line.split(' -> ')[1]!, line.slice(5).split(' -> ')[0]!);
+                for (const line of build({ kinds: KINDS, patch, layout: docFromLines([]) }) ?? []) {
+                    if (line.startsWith('unwire ')) patch.wires.delete(line.slice(7));
+                    else patch.wires.set(line.split(' -> ')[1]!, line.slice(5).split(' -> ')[0]!);
                 }
             },
             addWanted: async () => null,
         } as unknown as Parameters<typeof cue>[0];
-        const card = (id: string) => ({ id }) as Parameters<typeof cue>[1];
-        await cue(binding, card('song'));
-        expect(fired).toEqual(['song.listen']);
-        session.listens = 'song';
-        await cue(binding, card('next'));
+        const press = (id: string) => cue(binding, { id } as Parameters<typeof cue>[1]);
+        await press('song');
+        await press('song');
+        await press('next');
         expect(fired).toEqual(['song.listen', 'song.listen', 'next.listen']);
-        session.listens = 'next';
-        await cue(binding, card('next'));
-        expect(fired).toEqual(['song.listen', 'song.listen', 'next.listen', 'next.listen']);
-        // Another card in its place: the song does not play on unheard.
-        await cue(binding, card('low'));
-        expect(fired).toHaveLength(5);
-        expect(session.patch.wires.get('cue.audio')).toBe('low.audio');
+        // No song: its sound goes there as it is.
+        await press('low');
+        expect(fired).toHaveLength(3);
+        expect(patch.wires.get('cue.audio')).toBe('low.audio');
     });
 
     it('are the one output that is called so, never one the room may hear', () => {

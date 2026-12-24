@@ -72,7 +72,7 @@ test('a card is heard in the headphones once they have an output', async ({ page
 test('the next song is listened to in time, and comes into the room from its start', async ({ page }, testInfo) => {
     test.setTimeout(120_000);
     const asked = await open(page, [
-        'node clock ctl.transport bpm=120 autoplay=1', 'node one audio.player start=1', 'node two audio.player start=1', 'node both audio.mix', 'node out audio.out', 'node cue audio.cue',
+        'node clock ctl.transport bpm=120 autoplay=1', 'node one audio.player start=1', 'node two audio.player start=1', 'node both audio.mix', 'node out audio.out',
         'wire one.audio -> both.a', 'wire two.audio -> both.b', 'wire both.audio -> out.audio',
     ]);
     const card = (id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
@@ -81,9 +81,17 @@ test('the next song is listened to in time, and comes into the room from its sta
         await page.locator(`[data-core-song-input="${id}"]`).setInputFiles({ name: `${id}.wav`, mimeType: 'audio/wav', buffer: madeSong(120, 60, id === 'one' ? 1 : 2) });
         await expect(card(id).locator('.song-deck')).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
     }
-    asked('audio route cue null-44100');
     await hideTimeline(page);
     const listen = (id: string) => card(id).getByRole('button', { name: /headphones/ });
+    await expect(listen('two')).toHaveCount(0);
+    // The headphones come by themselves, and each song has a button for them then.
+    await page.locator('.node-canvas').click({ position: { x: 100, y: 500 } });
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('cue');
+    await page.keyboard.press('Enter');
+    await expect(card('cue')).toBeVisible();
+    await expect(listen('one')).toBeVisible();
+    asked('audio route cue null-44100');
     const at = await listen('two').boundingBox();
     await listen('two').click();
     await expect(listen('two')).toHaveAttribute('aria-pressed', 'true');
@@ -95,6 +103,12 @@ test('the next song is listened to in time, and comes into the room from its sta
     expect([said('out.rms_left'), said('two.playing')]).toEqual([0, 0]);
     expect(said('two.position')).toBeLessThan(0.5);
     await page.screenshot({ path: testInfo.outputPath('listens.png'), clip: { x: 360, y: 50, width: 560, height: 310 } });
+
+    // An undo takes it off them, and the next press is heard again.
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => said('two.listening')).toBe(0);
+    await listen('two').click();
+    await expect.poll(() => said('two.listening')).toBe(1);
 
     // The other one in its place.
     await listen('one').click();

@@ -128,6 +128,8 @@ pub(crate) struct Settings {
 struct Pair {
     room: Deck,
     ears: Deck,
+    /// The cue in the block before.
+    cue: Option<f64>,
 }
 
 impl Pair {
@@ -305,9 +307,8 @@ impl Players {
             settings,
             rate: io.sample_rate as f64,
         };
-        let Pair { room, ears } = pair;
-        let place = room.place();
-        let was = room.now(&turn).playing;
+        let Pair { room, ears, cue } = pair;
+        let (place, was) = (room.place(), room.plays());
         play(
             room,
             &mut turn,
@@ -328,19 +329,25 @@ impl Players {
         );
         let now = room.now(&turn);
         // Listened to it is on the beat at once, from where it stands for the
-        // room, and it goes where a hand moves it. In the room the headphones
-        // hear it from there.
+        // room, and it goes where a hand moves that. It ends once the room
+        // hears the song, and where no cable takes it to anybody.
         turn.settings.start = Start::Now;
+        let taken = step.taken.get(OUT_EARS) == Some(&true);
+        if !taken || room.plays().is_some_and(|key| was != Some(key)) {
+            ears.act(Act::Stop, &turn);
+        }
+        let hand = !now.playing && ears.plays().is_some();
+        let before = std::mem::replace(cue, settings.cue);
+        if let Some(cue) = settings.cue.filter(|_| hand && before != settings.cue) {
+            ears.act(Act::Seek(cue), &turn);
+        }
         for (_, act) in acts.iter_mut() {
             *act = match *act {
-                Act::Listen => Act::Listened(place),
-                Act::Seek(seconds) if !now.playing && ears.now(&turn).playing => Act::Seek(seconds),
+                Act::Listen if taken => Act::Listened(place),
+                Act::Seek(seconds) if hand => Act::Seek(seconds),
                 Act::Bar(number) => Act::Bar(number),
                 _ => Act::Nothing,
             };
-        }
-        if now.playing && !was {
-            ears.act(Act::Stop, &turn);
         }
         play(ears, &mut turn, acts, OUT_EARS, step, io, |_, _, _| {});
         let listening = ears.now(&turn);

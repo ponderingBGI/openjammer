@@ -21,7 +21,7 @@ import { SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../../core/coreSam
 import { useSong } from '../../../core/coreSongs';
 import { inWebCore } from '../../../core/coreSwitch';
 import { transportRolling, useCoreTransport } from '../../../core/coreTransport';
-import { cue as cueCard, phonesIn } from '../../../core/cue';
+import { cue as cueCard, hasPhones } from '../../../core/cue';
 import { isKept, LENGTHS, lengthAt, rowOf } from '../../../core/decks';
 import { bringIn, pressSong } from '../../../core/decksRun';
 import { BLOB_DRAG_TYPE, CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
@@ -111,7 +111,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
     const [front, coming, next] = [rowIs('front'), rowIs('coming'), rowIs('waiting')];
     const heard = !place || front || coming;
     // The headphones are at the top of the patch, as this card must be then.
-    const phones = useMemo(() => Boolean(session && cables && !inWebCore() && session.patch.nodes.has(node.id) && phonesIn(session.patch)), [session, cables, node.id]);
+    const phones = useGraphStore(({ nodes }) => !node.parentId && !inWebCore() && hasPhones(nodes));
     const listens = Number(useCoreValue(phones ? `${node.id}.listening` : null) ?? 0) >= 0.5;
     const goes = Number(useCoreValue(`${node.id}.playing`) ?? 0) >= 0.5;
     const waiting = Number(useCoreValue(`${node.id}.waiting`) ?? 0) >= 0.5;

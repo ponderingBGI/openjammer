@@ -612,6 +612,13 @@ fn listened_to_it_is_in_time_and_the_room_hears_nothing_of_it() {
     let on = place(&song, &rig.ears, at).unwrap();
     assert!(on.abs_diff(at).is_multiple_of(RATE as usize / 2) && on > RATE as usize * 10);
     assert_eq!(rig.position(), 10.0);
+    rig.fire("stop", 1.0);
+    rig.set("cue", 15.0);
+    rig.seconds(1.0);
+    let at = rig.ears.len() - 1000;
+    let on = place(&song, &rig.ears, at).unwrap();
+    assert!(on.abs_diff(at).is_multiple_of(RATE as usize / 2) && on > RATE as usize * 15);
+    assert_eq!(rig.position(), 15.0);
 
     // Once more, and it is silent.
     rig.fire("listen", 1.0);
@@ -643,4 +650,28 @@ fn what_the_room_gets_is_the_same_whether_somebody_listened_before_or_not() {
         (rig.heard, rig.beats)
     };
     assert!(play(true) == play(false));
+}
+
+#[test]
+fn a_song_that_takes_over_in_the_room_leaves_the_headphones_and_nobody_at_them_hears_none() {
+    let (first, next) = (noise(RATE as usize * 20), sine(500.0, RATE, 20.0));
+    let mut rig = Rig::new(120.0, "start=3");
+    rig.song(SONG, RATE, 2, &first, grid(120.0, 0.0));
+    rig.song(OTHER, RATE, 2, &next, grid(120.0, 0.0));
+    rig.ask(Command::Play);
+    rig.fire("play", 1.0);
+    rig.seconds(3.0);
+    // The next one waits for its phrase, and is listened to meanwhile.
+    rig.name(Some(OTHER));
+    rig.fire("listen", 1.0);
+    rig.seconds(3.0);
+    assert!(rig.playing() && rig.waiting() && rig.listening());
+    rig.seconds(11.0);
+    assert!(rig.playing() && !rig.waiting() && !rig.listening());
+
+    let mut rig = Rig::with(120.0, "", false);
+    rig.song(SONG, RATE, 2, &first, grid(120.0, 0.0));
+    rig.fire("listen", 1.0);
+    rig.seconds(1.0);
+    assert!(!rig.listening());
 }

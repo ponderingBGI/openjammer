@@ -349,6 +349,10 @@ describe('a copy', () => {
         return [...all.wires].map(([to, from]) => `${from} -> ${to}`).filter((wire) => !patch.includes(`wire ${wire}`)).sort();
     };
 
+    it('of a song that somebody listened to is not in the headphones', () => {
+        expect(copied(['node song audio.player', 'node cue audio.cue', 'wire song.ears -> cue.audio'], 'song')).toEqual([]);
+    });
+
     it('of an instrument plays beside it, into the same place', () => {
         expect(copied(START, 'voice')).toEqual(['keys.notes -> voice2.notes', 'mix.audio -> out.audio', 'voice.audio -> mix.a', 'voice2.audio -> mix.b']);
         const room = [...START.slice(0, 4), 'node room audio.reverb', 'wire voice.audio -> room.audio', 'wire room.audio -> out.audio'];
