@@ -3576,7 +3576,7 @@ mod tests {
         let names: Vec<&str> = spec.ins.iter().map(|p| p.name.as_str()).collect();
         // The hidden parameter and the one with no range are not ports, and
         // a parameter called "Audio" does not take the audio port's name.
-        assert_eq!(names, ["audio", "state", "ramp", "mix", "audio_2"]);
+        assert_eq!(names, ["audio", "state", "ramp", "mix", "audio_2", "on"]);
         assert_eq!(
             plugin.params,
             [("mix".to_string(), 0), ("audio_2".to_string(), 2)]

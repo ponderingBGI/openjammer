@@ -101,7 +101,7 @@ fn oj(args: &[&str]) -> (bool, String) {
     )
 }
 
-const SOURCES: [(&str, &str, &str); 8] = [
+const SOURCES: [(&str, &str, &str); 9] = [
     // One sample of 1 at the very start, then silence.
     (
         "test.click",
@@ -119,6 +119,12 @@ const SOURCES: [(&str, &str, &str); 8] = [
         "test.cymbal",
         "kind test.cymbal\nout audio stream\n",
         "pub struct State { n: u32, seed: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    for out in p.output(OUT_AUDIO).iter_mut() {\n        s.seed = s.seed.wrapping_mul(1664525).wrapping_add(1013904223);\n        let left = 1.0 - (s.n % 6000) as f32 / 6000.0;\n        *out = (s.seed >> 8) as f32 / 8388608.0 * left * left - left * left;\n        s.n += 1;\n    }\n}\n",
+    ),
+    // An effect that does nothing but come 50 ms late.
+    (
+        "test.late",
+        "kind test.late\nlatency 2400\nin audio stream\nout audio stream fail=bypass\n",
+        "pub struct State { held: [f32; 2400], at: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    for (out, sound) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {\n        *out = core::mem::replace(&mut s.held[s.at as usize], *sound);\n        s.at = (s.at + 1) % 2400;\n    }\n}\n",
     ),
     // A value that is `low` until `at` seconds, then `high`.
     (
@@ -688,6 +694,57 @@ fn a_chord_has_a_colour_of_its_own_in_any_octave() {
     assert!(far(c, e) > 0.3, "{c:?} {e:?}");
     let up = colour("test.pressed a=79 b=48");
     assert!(far(c, up) < 0.02, "{c:?} {up:?}");
+}
+
+#[test]
+fn an_effect_is_taken_out_and_put_back_without_a_click_and_rings_out() {
+    let scratch = Scratch::new("switch");
+    let tone = "audio.sine freq=440 level=0.5";
+    let patch = |fx: &str, more: &str| format!("{}{more}", through(tone, fx));
+    let dry =
+        "node src audio.sine freq=440 level=0.5\nnode out audio.out\nwire src.audio -> out.audio\n";
+    let dry = scratch.render(dry, "0.5");
+    let fx = "audio.filter cutoff=200";
+    let wet = scratch.render(&patch(fx, ""), "0.5");
+    // On it is the effect, to the bit; off it is the sound as it came, once
+    // it is over there.
+    assert!(scratch.render(&patch(&format!("{fx} on=1"), ""), "0.5") == wet);
+    let off = scratch.render(&patch(&format!("{fx} on=0"), ""), "0.5");
+    assert!(off[4_800..] == dry[4_800..]);
+    // Taken out and put back by a wire, as a pad or a clip does.
+    let step = "node step test.step low=1 high=0 at=0.25\nwire step.value -> fx.on\n";
+    let turned = scratch.render(&patch(fx, step), "0.5");
+    assert!(turned[..11_900] == wet[..11_900]);
+    assert!(turned[14_400..] == dry[14_400..]);
+    let jump = |out: &[f32]| {
+        out.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
+    };
+    assert!(jump(&turned) < jump(&dry) * 1.1, "{}", jump(&turned));
+    // An echo of what went in before it was taken out still comes.
+    let echo = patch("audio.delay time=0.1 feedback=0.5 mix=1", step);
+    let echo = scratch.render(
+        &echo
+            .replace(tone, "test.click")
+            .replace("at=0.25", "at=0.05"),
+        "0.35",
+    );
+    assert!((echo[4_800] - 1.0).abs() < 1e-6 && (echo[9_600] - 0.5).abs() < 1e-6);
+    // The sound that goes past one that is late is as late.
+    let late = scratch.render(&patch("audio.master gain=12 on=0", ""), "0.5");
+    assert!(late[4_800..] == dry[4_800..]);
+    // One that is late falls silent later than it was taken out, and that is
+    // when the sound past it is heard: never both, and never neither.
+    let slow = scratch.render(&patch("test.late", ""), "0.6");
+    for (low, high) in [(1, 0), (0, 1)] {
+        let step = format!(
+            "node step test.step low={low} high={high} at=0.25\nwire step.value -> fx.on\n"
+        );
+        let turned = scratch.render(&patch("test.late", &step), "0.6");
+        let off = (turned.iter().zip(&slow)).map(|(a, b)| (a - b).abs());
+        assert!(off.fold(0.0, f32::max) < 1e-6);
+    }
 }
 
 #[test]

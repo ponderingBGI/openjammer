@@ -49,6 +49,7 @@ mod moved;
 pub mod order;
 mod patch;
 mod shared;
+mod switch;
 mod sync;
 mod tap;
 mod text;

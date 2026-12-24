@@ -7,7 +7,7 @@ use crate::patch::{Node, Patch, PortRef};
 use crate::text::{Const, Error};
 use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
@@ -143,11 +143,13 @@ pub struct Program {
     /// Kind ids in use, indexed by [`Step::kind`].
     pub kinds: Vec<String>,
     /// Where the outputs of the nodes that a patch was put in the place of
-    /// come from: `<node>.<port>`, and the output inside that runs.
+    /// come from: `<node>.<port>`, and the output inside that runs. The sound
+    /// of an effect that is taken out and put back in
+    /// ([`crate::KindSpec::switched`]) comes from behind it.
     pub leads: BTreeMap<String, PortRef>,
     /// Where the inputs of the patch's own nodes that a patch was put in the
     /// place of lead to: `<node>.<port>`, and every input inside that runs,
-    /// however deep.
+    /// however deep. That an effect is on leads to its switch.
     pub reaches: BTreeMap<String, Vec<PortRef>>,
     /// Every wire whose type has formats, with the one it carries: the
     /// output, the input, and the format in words.
@@ -220,14 +222,26 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         // was replaced, and the wire goes to the output inside.
         let flat = crate::inline::flatten(patch, kinds)?;
         let mut program = scheduled(&flat.patch, kinds, &flat.made)?;
+        // A port that leads to an effect with a switch leads to the switch.
         for ((node, port), to) in flat.ins {
-            program.reaches.insert(format!("{node}.{port}"), to);
+            let mut inside = Vec::new();
+            for to in to {
+                match program.reaches.get(&to.to_string()) {
+                    Some(switch) => inside.extend_from_slice(switch),
+                    None => inside.push(to),
+                }
+            }
+            program.reaches.insert(format!("{node}.{port}"), inside);
         }
         for node in flat.made {
-            let leads = node.outs.into_iter();
-            program
-                .leads
-                .extend(leads.map(|(port, from)| (format!("{}.{port}", node.id), from)));
+            for (port, from) in node.outs {
+                let from = program
+                    .leads
+                    .get(&from.to_string())
+                    .unwrap_or(&from)
+                    .clone();
+                program.leads.insert(format!("{}.{port}", node.id), from);
+            }
         }
         return Ok(program);
     }
@@ -244,18 +258,39 @@ fn scheduled(
     // Inputs that follow the patch's one node of a kind get their wire.
     let implied = crate::shared::implied(patch, kinds, made)?;
     let patch = implied.as_ref().unwrap_or(patch);
-    match build(patch, kinds, false)? {
-        Built::Program(program) => Ok(*program),
+    // Effects that are taken out and put back in get a way past them.
+    let (switched, moved) = if crate::switch::needed(patch, kinds) {
+        // A mistake is reported in the words its author used.
+        build(patch, kinds, true)?;
+        let (patch, moved) = crate::switch::around(patch, kinds);
+        (Some(patch), moved)
+    } else {
+        Default::default()
+    };
+    let patch = switched.as_ref().unwrap_or(patch);
+    let mut program = match build(patch, kinds, false)? {
+        Built::Program(program) => *program,
         // Wires whose ends share no format got a converter each. With
         // those in place every wire has a format, so this ends here.
         Built::Converted(with) => match build(&with, kinds, false)? {
-            Built::Program(program) => Ok(*program),
-            _ => Err(vec![Error::new(
-                "the converters did not settle the formats",
-            )]),
+            Built::Program(program) => *program,
+            _ => {
+                return Err(vec![Error::new(
+                    "the converters did not settle the formats",
+                )])
+            }
         },
-        Built::Checked => Err(Vec::new()),
+        Built::Checked => return Err(Vec::new()),
+    };
+    for (node, out) in moved {
+        let port = |port: &str| format!("{node}.{port}");
+        let on = vec![crate::switch::on(&node)];
+        program.reaches.insert(port(crate::kind::ON), on);
+        program
+            .leads
+            .insert(port(&out), crate::switch::sound(&node));
     }
+    Ok(program)
 }
 
 /// What [`build`] came to.
@@ -645,19 +680,9 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
             .map(|port| match port.fail {
                 Fail::Zero => Failed::Zero,
                 Fail::Hold => Failed::Hold,
-                // The input of the same name, else the first stream input.
                 // The kind's manifest was checked to have one.
                 Fail::Bypass => {
-                    let streams = || {
-                        spec.ins
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, p)| p.flow == Flow::Stream)
-                    };
-                    let found = streams()
-                        .find(|(_, p)| p.name == port.name)
-                        .or_else(|| streams().next());
-                    found.map_or(Failed::Zero, |(at, _)| Failed::Bypass(at as u32))
+                    (spec.passes(port)).map_or(Failed::Zero, |at| Failed::Bypass(at as u32))
                 }
             })
             .collect();

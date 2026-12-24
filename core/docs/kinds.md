@@ -302,6 +302,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.tremolo` | louder and softer, smooth or chopped, both sides together or from side to side |
 | `audio.compressor`, `audio.duck` | evens a sound out; makes one sound step back while another is heard, as a pad under a kick |
 | `audio.tuner` | the key a sound is nearest to and how many cents off, to tune a string or a voice by |
+| `audio.switch` | sends a sound one way or the other without a click; the engine puts one before an effect that is taken out ([below](#taking-an-effect-out)) |
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
 | `audio.vocoder` | a synth that speaks what is said into it, the robot voice |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
@@ -332,6 +333,16 @@ out audio  stream formats=as:audio   # gives what it was given
 | `clap.<plugin id>`, `vst3.<maker>.<name>`, `au.<maker>.<name>` | the plugins found on this computer by `oj plugins scan` (see [Plugins](plugins.md)) |
 
 `oj kinds` lists them with their ports. `examples/space.oj` uses the effects and the maths together.
+
+## Taking an effect out
+
+Every effect has an input `on` (1, or 0 to take it out) that its manifest does not have: every kind with one `audio` output that says `fail=bypass`, a hosted plugin too. It is a value like any other, so `set verb.on 0`, a wire, a pad or a line in the song can turn it.
+
+- The sound goes past the effect while it is off, over 10 ms, and what still rings in it rings out.
+- Past an effect that is late the sound is as late, so taking it out moves nothing, and there is no gap.
+- The effect keeps running while it is off, on silence.
+- A kind that has an input `on` of its own, a host kind and a kind made of a patch get none. `kind.rs` and `kind.sig` never see it. `oj kinds --json` says `"switched":true`.
+- A patch that neither sets nor wires it runs as if there were no such thing: the engine puts `audio.switch` and `audio.mix` around an effect only when it is asked for (`oj-core/src/switch.rs`).
 
 ## The transport
 

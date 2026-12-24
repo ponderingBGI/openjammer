@@ -53,6 +53,18 @@
         "default": 0.5,
         "min": 0,
         "max": 1
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -66,7 +78,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.click",
@@ -175,6 +188,18 @@
         "min": 0.01,
         "max": 2,
         "unit": "s"
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -190,7 +215,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.convolution",
@@ -227,6 +253,18 @@
         "default": 1,
         "min": 0,
         "max": 1
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -250,7 +288,8 @@
         "fail": "hold"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.crossfade",
@@ -336,6 +375,18 @@
         "default": 0.3,
         "min": 0,
         "max": 1
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -351,7 +402,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.distortion",
@@ -382,6 +434,18 @@
         "min": 0,
         "max": 2,
         "unit": "x"
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -397,7 +461,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.drummachine",
@@ -591,6 +656,18 @@
         "default": 0.1,
         "min": 0.001,
         "max": 1
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -606,7 +683,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.envelope",
@@ -694,6 +772,18 @@
         "min": 0.1,
         "max": 20,
         "unit": "Q"
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -709,7 +799,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.flanger",
@@ -943,6 +1034,18 @@
         "default": 0.999,
         "min": 0.01,
         "max": 1
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -958,7 +1061,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.looper",
@@ -1144,6 +1248,18 @@
           "off",
           "on"
         ]
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -1204,7 +1320,8 @@
     ],
     "memory": 512,
     "shipped": true,
-    "addon": "looper"
+    "addon": "looper",
+    "switched": true
   },
   {
     "id": "audio.lowpass",
@@ -1226,6 +1343,18 @@
         "min": 20,
         "max": 20000,
         "unit": "Hz"
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -1239,7 +1368,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.master",
@@ -1292,6 +1422,18 @@
           "off",
           "on"
         ]
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -1328,7 +1470,8 @@
         "fail": "zero"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.mix",
@@ -1815,6 +1958,18 @@
         "default": 0,
         "min": -1,
         "max": 1
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -1828,7 +1983,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.phaser",
@@ -1875,6 +2031,18 @@
         "default": 0.5,
         "min": 0,
         "max": 1
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -1888,7 +2056,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.pluck",
@@ -2120,6 +2289,18 @@
         "default": 0.3,
         "min": 0,
         "max": 1
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -2133,7 +2314,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.sample",
@@ -2791,6 +2973,58 @@
     "shipped": true
   },
   {
+    "id": "audio.switch",
+    "dir": "core/kinds/audio.switch",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "zero"
+      },
+      {
+        "name": "past",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
     "id": "audio.synth",
     "dir": "core/kinds/audio.synth",
     "in": [
@@ -3161,6 +3395,18 @@
         "default": 0,
         "min": 0,
         "max": 1
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -3174,7 +3420,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.tuner",
@@ -3430,6 +3677,18 @@
         "formats": [
           "1"
         ]
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -3448,7 +3707,8 @@
       "1",
       "2"
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "audio.width",
@@ -3469,6 +3729,18 @@
         "default": 1,
         "min": 0,
         "max": 2
+      },
+      {
+        "name": "on",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -3482,7 +3754,8 @@
         "fail": "bypass"
       }
     ],
-    "shipped": true
+    "shipped": true,
+    "switched": true
   },
   {
     "id": "colour.hsv",
