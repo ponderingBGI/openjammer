@@ -2,12 +2,13 @@
  * The card of `audio.player`: a song that runs into its one button. The wave
  * comes from the right and is heard where it meets the button's line; under
  * it lies the whole song. A start that waits is a ring that closes on the
- * line it waits for. The wave is dragged as a record is to say where the song
+ * line it waits for. Pulled to the right while the beat goes, the button
+ * brings the song in over as many bars (`BringCurve.tsx`). The wave is dragged as a record is to say where the song
  * begins, and a bar line is pulled onto the beat it missed
  * (`core/songGrid.ts`).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { Hint, NodeFold, useNodeRest } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { itemIdOf, shownName } from '../../../core/coreLibrary';
@@ -18,10 +19,12 @@ import { whenKept } from '../../../core/keptDrag';
 import { SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../../core/coreSamples';
 import { useSong } from '../../../core/coreSongs';
 import { transportRolling, useCoreTransport } from '../../../core/coreTransport';
+import { LENGTHS, lengthAt } from '../../../core/decks';
+import { bringIn } from '../../../core/decksRun';
 import { BLOB_DRAG_TYPE, CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { beginsSet, pressPlayer, takeTempo } from '../../../core/playerPress';
 import { loadSong, setSong } from '../../../core/playerSongs';
-import { BAR, barNear, beatAt, closed, COLUMNS, hitNear, lineBeats, PIXELS, Playhead, pulled, songName, tempoText, timeOf, type Grid } from '../../../core/songGrid';
+import { BAR, barNear, beatAt, COLUMNS, hitNear, lineBeats, PIXELS, Playhead, pulled, songName, tempoText, timeOf, type Grid } from '../../../core/songGrid';
 import { useCoreValue } from '../../../core/useCoreValue';
 import { useOnScreen } from '../../../core/useCorePicture';
 import { HINTS } from '../../../hints';
@@ -31,7 +34,9 @@ import { useLibraryStore } from '../../../store/libraryStore';
 import { EmptyCue } from '../EmptyCue';
 import { atOnce, useGestureBracket } from '../nodeControls';
 import { useDialled } from '../useDialled';
-import { loudest, paintWave, SHARP, SongTiles, type Palette } from './songTiles';
+import { BringCurve } from './BringCurve';
+import { useClosing, useColours } from './songHooks';
+import { loudest, paintWave, SHARP, SongTiles } from './songTiles';
 import './SongDeck.css';
 
 /** The card's drawing: how wide it is, where the line of the button is, and how high the wave and the whole song are. */
@@ -43,6 +48,8 @@ const AHEAD = WIDTH - LINE;
 /** How near a hand takes a bar line, and how near a hit takes the line, in pixels. */
 const REACH = 7;
 const HIT = 6;
+/** So far the button goes before it is pulled and not pressed. */
+const SHAKE = 6;
 /** So long after a hand moved the song the engine's own words of where it is are old, in milliseconds. */
 const OLD = 300;
 const LOOPS = [1, 2, 4, 8, 16];
@@ -51,13 +58,6 @@ const SCALE = [['½', 0.5, HINTS.songHalf], ['×2', 2, HINTS.songDouble]] as con
 /** The ring round the button. */
 const RING = 31;
 const ROUND = 2 * Math.PI * RING;
-
-interface Colours {
-    wave: Palette;
-    ink: string;
-    ground: string;
-    sound: string;
-}
 
 /** What the drawing reads each frame, kept beside React. */
 interface Drawn {
@@ -72,29 +72,6 @@ interface Drawn {
     /** The bar line under the hand, and whether it lies on a hit. */
     near: number | null;
     onHit: boolean;
-}
-
-/** The colours of the card as they are painted now. */
-function coloursOf(element: Element): Colours {
-    const style = getComputedStyle(element);
-    const of = (name: string) => style.getPropertyValue(name).trim();
-    return { wave: [of('--song-low'), of('--song-mid'), of('--song-high')], ink: of('--text-primary'), ground: of('--bg-tertiary'), sound: of('--audio-connection') };
-}
-
-/** Counts the changes of the page's colours. */
-function useColours(element: { current: Element | null }): Colours | null {
-    const [colours, setColours] = useState<Colours | null>(null);
-    useEffect(() => {
-        const read = () => setColours((was) => {
-            const now = element.current && coloursOf(element.current);
-            return now && was && JSON.stringify(now) === JSON.stringify(was) ? was : now;
-        });
-        read();
-        const watch = new MutationObserver(read);
-        watch.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
-        return () => watch.disconnect();
-    }, [element]);
-    return colours;
 }
 
 export function SongDeck({ node }: { node: GraphNode }) {
@@ -141,7 +118,6 @@ export function SongDeck({ node }: { node: GraphNode }) {
     const perBar = useCoreTransport((state) => state.status?.meter[0] ?? 4);
 
     const head = useRef(new Playhead());
-    const beats = useRef(new Playhead());
     const drawn = useRef<Drawn>({ grid: { bpm: 0, first: 0 }, seconds: 0, pace: 0, playing: false, loop: 0, from: null, near: null, onHit: false });
     const from = useRef(begins);
     useEffect(() => { from.current = begins; });
@@ -284,23 +260,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
     }, [song, colours]);
 
     // The ring closes with the transport.
-    const line = lineBeats(start, perBar);
-    useEffect(() => {
-        if (!hub || !seen || !waits || !transport || !(line > 0)) return undefined;
-        const [position, tempo] = [`${transport}.position`, `${transport}.bpm`];
-        beats.current.put(Number(hub.get(position)) || 0);
-        const offs = [
-            hub.subscribe(position, (value) => beats.current.hear(Number(value) || 0)),
-            hub.subscribe(tempo, () => {}),
-            everyFrame((seconds) => {
-                const rolls = transportRolling(useCoreTransport.getState());
-                const at = beats.current.go(seconds, rolls ? (Number(hub.get(tempo)) || 0) / 60 : 0, null);
-                ringRef.current?.style.setProperty('stroke-dashoffset', (ROUND * (1 - closed(at, line))).toFixed(2));
-                return false;
-            }),
-        ];
-        return () => offs.forEach((off) => off());
-    }, [hub, seen, waits, transport, line]);
+    useClosing(seen && waits, lineBeats(start, perBar), useCallback((share: number) => ringRef.current?.style.setProperty('stroke-dashoffset', (ROUND * (1 - share)).toFixed(2)), []));
 
     const [refused, setRefused] = useState('');
     const press = useCallback(async () => {
@@ -318,6 +278,57 @@ export function SongDeck({ node }: { node: GraphNode }) {
         setAsked(false); // eslint-disable-line react-hooks/set-state-in-effect -- the wait is over
         if (song) void pressPlayer(binding, node.id, { bpm, on: false, follow });
     }, [asked, read, song, binding, node.id, bpm, follow]);
+
+    // ── The button, pulled ──────────────────────────────────────────────────
+    const rolls = useCoreTransport(transportRolling);
+    const canBring = Boolean(song) && bpm > 0 && rolls && follow && !playing && !waits;
+    /** The bars that are chosen, 0 at the button; null while nothing is pulled. */
+    const [bars, setBars] = useState<number | null>(null);
+    const taken = useRef<number | null>(null);
+    const bring = async (over: number) => {
+        setBars(null);
+        if (!binding || !over) return;
+        setRefused('');
+        const answer = await bringIn(binding, node.id, over);
+        if (!answer.ok && !answer.gone) setRefused(answer.reasons.join('; '));
+    };
+    const xOn = (event: PointerEvent<HTMLElement>) => {
+        const wave = event.currentTarget.parentElement!.getBoundingClientRect();
+        return ((event.clientX - wave.left) / Math.max(1, wave.width)) * WIDTH;
+    };
+    const held = {
+        onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+            if (event.button !== 0) return;
+            taken.current = xOn(event);
+            event.currentTarget.setPointerCapture(event.pointerId);
+        },
+        onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
+            if (taken.current === null) return;
+            const x = xOn(event);
+            if (bars !== null || x - taken.current > SHAKE) setBars(lengthAt((x - LINE) / AHEAD));
+        },
+        onPointerUp: () => {
+            if (taken.current === null) return;
+            taken.current = null;
+            if (bars === null) void press();
+            else void bring(bars);
+        },
+        onPointerCancel: () => { taken.current = null; setBars(null); },
+        onClick: (event: MouseEvent<HTMLButtonElement>) => {
+            if (event.detail) return event.currentTarget.blur();
+            if (bars) void bring(bars);
+            else void press();
+        },
+        onBlur: () => setBars(null),
+        onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+            const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+            if (event.key === 'Escape' && bars !== null) setBars(null);
+            else if (by) setBars([0, ...LENGTHS][Math.min(LENGTHS.length, Math.max(0, [0, ...LENGTHS].indexOf(bars ?? 0) + by))]! || null);
+            else return;
+            event.preventDefault();
+            event.stopPropagation();
+        },
+    };
 
     // ── Files ───────────────────────────────────────────────────────────────
     const take = (file: File | undefined) => {
@@ -429,7 +440,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
 
     const problem = load?.stage === 'refused' ? load.reason : read && 'why' in read ? read.why : refused;
     const on = playing || waits || asked;
-    const says = playing ? HINTS.songStop : on ? HINTS.songWaits : HINTS.songPlay;
+    const says = playing ? HINTS.songStop : on ? HINTS.songWaits : canBring ? HINTS.songBring : HINTS.songPlay;
     const own = bpm > 0 && Math.abs(now - bpm) >= 0.05;
     const empty = !ref || missing;
     const keepKeys = (event: KeyboardEvent) => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); };
@@ -470,9 +481,10 @@ export function SongDeck({ node }: { node: GraphNode }) {
                     <div className={`song-deck__ahead${hand ? ` is-${hand}` : ''}${song && !playing && !waits ? ' is-loose' : ''}`} onClick={(event) => { if (turned.current) event.stopPropagation(); }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { if (!pull.current && !drag.current) { show(null); setHand(null); } }}>
                         <canvas ref={waveRef} {...canvases} aria-hidden="true" />
                     </div>
+                    {bars !== null && song && colours && <BringCurve song={song} bpm={bpm} begins={begins} bars={bars} width={AHEAD} height={HIGH} colours={colours} />}
                     <span className="song-deck__line" />
                     <Hint {...says}>
-                        <button type="button" className={`song-deck__press${playing ? ' is-playing' : on ? ' is-waiting' : ''}`} aria-label={`${node.id}: ${says.hint}`} aria-pressed={on} disabled={Boolean(read && 'why' in read)} data-player-press="" {...atOnce(() => void press())}>
+                        <button type="button" className={`song-deck__press${playing ? ' is-playing' : on ? ' is-waiting' : ''}`} aria-label={`${node.id}: ${says.hint}`} aria-pressed={on} disabled={Boolean(read && 'why' in read)} data-player-press="" {...(canBring ? held : atOnce(() => void press()))}>
                             <svg viewBox="0 0 68 68" width="68" height="68" aria-hidden="true" focusable="false">
                                 <circle className="song-deck__disc" cx="34" cy="34" r="27" />
                                 {on && !playing && <><circle className="song-deck__track" cx="34" cy="34" r={RING} /><circle ref={ringRef} className="song-deck__ring" cx="34" cy="34" r={RING} strokeDasharray={ROUND} strokeDashoffset={ROUND} transform="rotate(-90 34 34)" /></>}

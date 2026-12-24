@@ -6,7 +6,7 @@
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
  * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
- * `audio.looper` (`drawn/LoopTape.tsx`) and `audio.player` (`drawn/SongDeck.tsx`). A plugin kind has none: its editor,
+ * `audio.looper` (`drawn/LoopTape.tsx`), `audio.player` (`drawn/SongDeck.tsx`) and `audio.decks` (`drawn/DeckRows.tsx`). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
  *
@@ -60,6 +60,7 @@ import { LyricsPanel } from './CoreLyrics';
 import { TunerPanel } from './CoreTuner';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopTape } from './drawn/LoopTape';
+import { DeckRows } from './drawn/DeckRows';
 import { SongDeck } from './drawn/SongDeck';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
@@ -581,6 +582,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <LoopTape node={node} />;
         case 'audio.player':
             return <SongDeck node={node} />;
+        case 'audio.decks':
+            return <DeckRows node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
         case 'text.lyrics':

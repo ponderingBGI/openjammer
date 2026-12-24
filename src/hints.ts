@@ -162,6 +162,11 @@ export const HINTS = {
     songDouble: { hint: 'Twice the tempo' },
     songPlace: { hint: 'Where in the song' },
     songLoop: { hint: 'Go round', explain: 'From the beat it is on. Press again and the song goes on.' },
+    songBring: { hint: 'Play the song', explain: 'Press, and it comes in on the next line of the beat. Pull it to the right, and it takes over from what plays.' },
+    decksGo: { hint: 'Bring it in' },
+    decksBack: { hint: 'Call it off' },
+    decksBars: { hint: 'How long a change takes' },
+    decksLevel: { hint: 'What stays under the one in front', explain: 'Without its lows, which the one in front has.' },
     emptySampler: { hint: 'Drop a sample', explain: 'Drop a file, a clip or a library sample here.' },
 
     // ── The Picture card (generator kinds) ──────────────────────────────────

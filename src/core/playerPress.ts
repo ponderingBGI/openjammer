@@ -25,18 +25,25 @@ const GLIDE = 16;
 /** How long after an edit the engine surely plays it, in milliseconds. */
 const LANDED = 200;
 
-/** Make a tempo the patch's: at once while its transport stands, over four bars while it plays. */
-export async function takeTempo(binding: CoreGraphBinding, bpm: number): Promise<boolean> {
+/**
+ * Make a tempo the patch's: at once while its transport stands, over four bars
+ * (or `beats`) while it plays. `aside` is one the app takes by itself, which is
+ * no step of undo.
+ */
+export async function takeTempo(binding: CoreGraphBinding, bpm: number, { beats = GLIDE, aside = false }: { beats?: number; aside?: boolean } = {}): Promise<boolean> {
     const view = useCoreTransport.getState();
     const { node, status } = view;
     if (!node || status?.map || !(bpm > 0)) return false;
     if (status && Math.abs(status.bpm - bpm) < 0.001) return true;
-    const glide = transportRolling(view) ? GLIDE : 0;
+    const glide = transportRolling(view) ? beats : 0;
     const before = binding.session.patch.nodes.get(node)?.sets.get('ramp') ?? null;
     const other = Number(before ?? 0) !== glide;
-    const taken = await binding.setInput(node, 'bpm', formatNumber(Math.round(bpm * 1000) / 1000), 'Take the song\'s tempo', other ? { ramp: String(glide) } : {});
+    const tempo = formatNumber(Math.round(bpm * 1000) / 1000);
+    const taken = aside
+        ? (await binding.applyEdit(() => [...(other ? [`set ${node}.ramp ${glide}`] : []), `set ${node}.bpm ${tempo}`], '', { record: false, together: true, aside })).ok
+        : await binding.setInput(node, 'bpm', tempo, 'Take the song\'s tempo', other ? { ramp: String(glide) } : {});
     // Every other change of tempo is as it was set to be.
-    if (taken && other) setTimeout(() => void binding.applyEdit(() => [before === null ? `unset ${node}.ramp` : `set ${node}.ramp ${before}`], '', { record: false }), LANDED);
+    if (taken && other) setTimeout(() => void binding.applyEdit(() => [before === null ? `unset ${node}.ramp` : `set ${node}.ramp ${before}`], '', { record: false, aside }), LANDED);
     return taken;
 }
 
