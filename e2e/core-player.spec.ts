@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { bring } from './helpers/bringSong';
 import { keyboardOn } from './helpers/keyboardOn';
 import { openCard } from './helpers/openCard';
 import { askEngine, editsSaved, loudness, touchPage } from './journeys/coreSupport';
@@ -64,9 +65,9 @@ test('a song plays on the transport\'s beat, and is there after a reload', async
     await plays();
 });
 
-/** Clicks at 124 BPM, the first a fifth of a second in: a WAV file of 16 bits, `seconds` long. */
-function clicks(seconds: number): Buffer {
-    const [rate, beat] = [22_050, 60 / 124];
+/** Clicks, the first a fifth of a second in: a WAV file of 16 bits, `seconds` long. */
+function clicks(seconds: number, bpm = 124): Buffer {
+    const [rate, beat] = [22_050, 60 / bpm];
     const frames = Math.round(seconds * rate);
     const wav = Buffer.alloc(44 + frames * 2);
     wav.write('RIFF', 0);
@@ -83,11 +84,11 @@ function clicks(seconds: number): Buffer {
 }
 
 /** Let a file go on the canvas. */
-const letGo = (page: Page, file: Buffer, name: string) => page.evaluate(({ file, name }) => {
+const letGo = (page: Page, file: Buffer, name: string, x = 520) => page.evaluate(({ file, name, x }) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File([Uint8Array.from(atob(file), (c) => c.charCodeAt(0))], name));
-    for (const type of ['dragover', 'drop']) document.querySelector('.node-canvas')!.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: 520, clientY: 330 }));
-}, { file: file.toString('base64'), name });
+    for (const type of ['dragover', 'drop']) document.querySelector('.node-canvas')!.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: x, clientY: 330 }));
+}, { file: file.toString('base64'), name, x });
 
 test('Space plays a song let go in a fresh project, in its own tempo, and stops it', async ({ page }) => {
     await page.goto('/');
@@ -135,6 +136,74 @@ test('a song that was played to goes into the timeline with what was played, and
     expect(Math.abs(word('len') / 960 - (19.8 * 124) / 60)).toBeLessThan(0.01);
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
     expect(await said(page, 'playing', 'player')).toBe(0);
+});
+
+test('a song that was played to at another tempo is on the timeline too, and follows it', async ({ page }) => {
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await letGo(page, clicks(30), 'Long_Way_Home.wav');
+    const deck = node(page, 'player').locator('.song-deck');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await keyboardOn(page);
+    await page.keyboard.press('Space');
+    await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+    const clock = (await askEngine(page, 'patch')).map((line) => /node (\S+) ctl\.transport/.exec(line)?.[1]).find(Boolean)!;
+    expect(await page.evaluate((line) => (window as unknown as Core).__ojCore.session.edit([line]).then(({ ok }) => ok), `set ${clock}.bpm 110`)).toBe(true);
+    await expect.poll(async () => (await askEngine(page, 'transport')).join()).toContain('bpm=110 ');
+    await page.waitForTimeout(1500);
+    await page.keyboard.down('z');
+    await page.waitForTimeout(300);
+    await page.keyboard.up('z');
+    await page.waitForTimeout(1500);
+    await page.keyboard.press('Space');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready');
+
+    await page.keyboard.press('Space');
+    const lines = async (kind: string) => (await askEngine(page, 'song')).filter((line) => line.includes(` ${kind} `));
+    await expect.poll(async () => (await lines('clip')).length, { timeout: 15_000 }).toBe(2);
+    const song = (await lines('clip')).find((line) => line.includes('audio'))!;
+    const word = (line: string, name: string) => Number(new RegExp(` ${name}=(\\S+)`).exec(line)?.[1] ?? 0);
+    // One clip, beat on beat, although the tempo moved under it: 61.6 beats of it are left.
+    expect(word((await lines('audio'))[0]!, 'bpm')).toBeCloseTo(124, 1);
+    expect(Math.abs(((word(song, 'start') / 22_050 - 0.2) * 124) / 60 - word(song, 'at') / 960)).toBeLessThan(0.02);
+    expect(Math.abs((word(song, 'at') + word(song, 'len')) / 960 - (29.8 * 124) / 60)).toBeLessThan(0.5);
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+    expect(await said(page, 'playing', 'player')).toBe(0);
+});
+
+test('two songs that were played to lie on the timeline as the Decks brought them in, each with its fade', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const ready = async (id: string) => expect(node(page, id).locator('.song-deck')).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await letGo(page, clicks(60, 172), 'One.wav');
+    await ready('player');
+    await keyboardOn(page);
+    await page.keyboard.press('Space');
+    await expect.poll(() => said(page, 'playing', 'player')).toBe(1);
+    await letGo(page, clicks(60, 176), 'Two.wav', 900);
+    await ready('player2');
+    await bring(page, 'player2');
+    await expect(node(page, 'decks')).toBeVisible();
+    await expect.poll(() => said(page, 'coming', 'decks'), { timeout: 30_000 }).toBe(2);
+    await page.keyboard.down('z');
+    await expect.poll(() => said(page, 'front', 'decks'), { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => said(page, 'playing', 'player')).toBe(0);
+    await page.keyboard.up('z');
+    await page.keyboard.press('Space');
+    await expect.poll(() => said(page, 'playing', 'player2')).toBe(0);
+    await page.keyboard.press('Space');
+
+    const lines = async (kind: string) => (await askEngine(page, 'song')).filter((line) => line.includes(` ${kind} `));
+    const clips = async () => (await lines('clip')).filter((line) => line.includes('audio'));
+    await expect.poll(async () => (await clips()).length, { timeout: 15_000 }).toBe(2);
+    const word = (line: string, name: string) => Number(new RegExp(` ${name}=(\\S+)`).exec(line)?.[1] ?? 0);
+    const [first, second] = (await clips()).sort((a, b) => word(a, 'at') - word(b, 'at')) as [string, string];
+    // The change is four bars long, and both are heard in it from its first beat to its last.
+    expect([word(second, 'fade_in'), word(first, 'fade_out')]).toEqual([4 * 4 * 960, 4 * 4 * 960]);
+    expect([word(first, 'fade_in'), word(second, 'fade_out')]).toEqual([0, 0]);
+    expect(word(second, 'at') % (4 * 960)).toBe(0);
+    expect(word(first, 'at') + word(first, 'len')).toBe(word(second, 'at') + word(second, 'fade_in'));
 });
 
 test('a dropped song begins the set in its own tempo, has its bars pulled right and goes round', async ({ page }) => {

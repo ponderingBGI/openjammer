@@ -2,13 +2,15 @@
  * A stretch of the song carried to another place, or put there once more: a
  * verse behind the chorus, with all that sounds in it. The song is taken as
  * pieces of time in a new order. Clips are cut where a piece ends, a line has
- * in each piece the values it had there, and marks and sections go along.
+ * in each piece the values it had there, and so do the tempos and meters; marks and
+ * sections go along.
  */
 
 import { evaluateAutomation } from './automation';
 import { partOf } from './rounds';
 import { sectionSpans } from './sections';
 import { freshClipIds, markShift, type Piece } from './shiftTime';
+import { moveMeters, moveTempos, tempoAt } from './tempoMap';
 import { arrangementLengthTicks } from './time';
 import type { Arrangement, ArrangementClip, AutomationLane, AutomationPoint, Location } from './types';
 
@@ -47,6 +49,19 @@ export function moveTime(arr: Arrangement, move: MoveTime, trackIds: ReadonlySet
             ...(track.automation && { automation: track.automation.map((lane) => ({ ...lane, points: pointsIn(lane, pieces) })) }),
         })),
     };
+    if (moveLocations && arr.tempos) {
+        const tempos = moveTempos(arr, pieces);
+        if (tempos) next.tempos = tempos;
+        else delete next.tempos;
+        next.tempoBpm = tempos?.[0]!.bpm ?? tempoAt(arr, pieces[0]!.from);
+    }
+    if (moveLocations && arr.meters) {
+        const meters = moveMeters(arr, pieces);
+        if (meters) next.meters = meters;
+        else delete next.meters;
+        const { beats, unit } = meters?.[0] ?? arr.meters.filter(({ tick }) => tick <= pieces[0]!.from).at(-1)!;
+        next.timeSignature = [beats, unit];
+    }
     if (moveLocations && arr.locations) next.locations = locationsIn(arr, arr.locations, pieces, arrangementLengthTicks(next));
     return markShift(next, copy ? { at, by: to - from } : { pieces });
 }

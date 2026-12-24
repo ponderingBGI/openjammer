@@ -98,7 +98,8 @@ pub const STOP_PATIENCE: Duration = Duration::from_secs(8);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
     /// The wait before the first restart; it doubles each time. An engine
-    /// that ran well is started again at once: a set may be on.
+    /// that ran well, or for longer than `got_going`, is started again at
+    /// once: a set may be on.
     pub first_delay: Duration,
     /// The longest wait.
     pub max_delay: Duration,
@@ -107,6 +108,9 @@ pub struct Policy {
     pub max_attempts: u32,
     /// A run at least this long counts as good: the count starts over.
     pub healthy_after: Duration,
+    /// An engine that ran this long did not end because of how it started,
+    /// so waiting would mend nothing. It still counts as a restart in a row.
+    pub got_going: Duration,
     /// How long a polite stop is waited for before the engine is killed.
     pub stop_patience: Duration,
 }
@@ -118,6 +122,7 @@ impl Default for Policy {
             max_delay: Duration::from_secs(8),
             max_attempts: 5,
             healthy_after: Duration::from_secs(30),
+            got_going: Duration::from_secs(5),
             stop_patience: STOP_PATIENCE,
         }
     }
@@ -148,6 +153,9 @@ impl Backoff {
         self.failures += 1;
         if self.failures > self.policy.max_attempts {
             return None;
+        }
+        if ran_for >= self.policy.got_going {
+            return Some(Duration::ZERO);
         }
         let doubled = self
             .policy
@@ -586,6 +594,7 @@ mod tests {
             max_delay: Duration::from_millis(200),
             max_attempts: 3,
             healthy_after: Duration::from_secs(10),
+            got_going: Duration::from_secs(5),
             stop_patience: Duration::from_secs(3),
         }
     }
@@ -597,6 +606,7 @@ mod tests {
             max_delay: Duration::from_secs(2),
             max_attempts: 4,
             healthy_after: Duration::from_secs(30),
+            got_going: Duration::from_secs(5),
             stop_patience: Duration::from_secs(1),
         });
         let quickly = Duration::from_secs(1);
@@ -622,6 +632,15 @@ mod tests {
         );
         assert_eq!(backoff.failures(), 1);
         assert_eq!(backoff.failed(Duration::ZERO), Some(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn an_engine_that_had_got_going_is_started_again_at_once_but_not_for_ever() {
+        let mut backoff = Backoff::new(Policy::default());
+        for _ in 0..5 {
+            assert_eq!(backoff.failed(Duration::from_secs(6)), Some(Duration::ZERO));
+        }
+        assert_eq!(backoff.failed(Duration::from_secs(6)), None);
     }
 
     #[test]

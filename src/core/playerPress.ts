@@ -13,11 +13,11 @@ import type { CoreGraphBinding } from './coreGraph';
 import { tempoIsShared } from './coreClock';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { holdCoreSound, useCoreLive } from './coreLiveStore';
-import { rollCoreTransport, transportRolling, useCoreTransport } from './coreTransport';
+import { rollCoreTransport, setCoreTempo, transportRolling, useCoreTransport } from './coreTransport';
 import { formatNumber } from './protocol';
 import { phraseBegins } from './songGrid';
 import { beginSong } from '../song/beginSong';
-import { songTransportDriven } from '../store/arrangementStore';
+import { songTransportDriven, useArrangementStore } from '../store/arrangementStore';
 
 /** The bars a new tempo takes while something plays, in beats. */
 const GLIDE = 16;
@@ -29,11 +29,14 @@ const MADE = 2000;
 /**
  * Make a tempo the patch's: at once while its transport stands, over four bars
  * (or `beats`) while it plays. `aside` is one the app takes by itself, which is
- * no step of undo: a tempo that others share is not the app's to take.
+ * no step of undo: a tempo that others share is not the app's to take. A song
+ * whose tempo changes keeps its own, unless somebody asks for this one `byHand`:
+ * then all of it is as much faster or slower as makes it this one here.
  */
-export async function takeTempo(binding: CoreGraphBinding, bpm: number, { beats = GLIDE, aside = false }: { beats?: number; aside?: boolean } = {}): Promise<boolean> {
+export async function takeTempo(binding: CoreGraphBinding, bpm: number, { beats = GLIDE, aside = false, byHand = false }: { beats?: number; aside?: boolean; byHand?: boolean } = {}): Promise<boolean> {
     const view = useCoreTransport.getState();
     const { node, status } = view;
+    if (useArrangementStore.getState().arrangement?.tempos) return byHand && bpm > 0 && setCoreTempo(binding, bpm);
     if (!node || status?.map || !(bpm > 0) || (aside && tempoIsShared())) return false;
     if (status && Math.abs(status.bpm - bpm) < 0.001) return true;
     const glide = transportRolling(view) ? beats : 0;

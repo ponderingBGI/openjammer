@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closePatch, showPatch } from '../../core/__tests__/corePatch';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
-import { instrumentPlayed, laneOf, laneTrack } from '../beginSong';
+import { useEditingContextStore } from '../../store/editingContextStore';
+import { useUiViewStore } from '../../store/uiViewStore';
+import { addTrack, instrumentPlayed, laneOf, laneTrack } from '../beginSong';
 import { trackIsBound } from '../trackBinding';
 
 const tracks = () => useArrangementStore.getState().arrangement!.tracks;
@@ -59,5 +61,36 @@ describe('the track of a lane', () => {
         expect(song.graph.nodes).toEqual([]);
         expect(song.tracks.map((track) => trackIsBound(song, track))).toEqual([true, true]);
         expect(trackIsBound(song, { id: 'gone', ref: 'gone' })).toBe(false);
+    });
+});
+
+describe('a track asked for', () => {
+    const chosen = () => useEditingContextStore.getState().viewports.arrangement.selection.trackIds;
+
+    it('comes under the lane that was there, with an instrument of its own, and is chosen', () => {
+        act(() => addTrack({ name: 'Piano', voice: 'instrument.piano' }));
+        const [first, second] = tracks();
+        expect(tracks()).toHaveLength(2);
+        expect([first!.ref, first!.voice]).toEqual(['synth', undefined]);
+        expect([second!.name, second!.voice]).toEqual(['Piano', 'instrument.piano']);
+        expect(chosen()).toEqual([tracks()[1]!.id]);
+    });
+
+    it('is one step of undo, and the empty timeline is there again', () => {
+        act(() => addTrack({ name: 'Piano', voice: 'instrument.piano' }));
+        act(() => { useHistoryStore.getState().undo(); });
+        expect(tracks()).toEqual([]);
+    });
+
+    it('opens the timeline, where it is', () => {
+        act(() => useUiViewStore.getState().setDockOpen(false));
+        act(() => addTrack({ name: 'Piano', voice: 'instrument.piano' }));
+        expect(useUiViewStore.getState().dockOpen).toBe(true);
+    });
+
+    it('can be of a card on the canvas', () => {
+        act(() => addTrack({ card: 'kit' }));
+        expect(tracks().map(({ ref, voice }) => [ref, voice])).toEqual([['synth', undefined], ['kit', undefined]]);
+        expect(chosen()).toEqual([tracks()[1]!.id]);
     });
 });

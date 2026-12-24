@@ -148,6 +148,13 @@ interface HistoryState {
 const mergeScope = (a: HistoryScope, b: HistoryScope): HistoryScope => a === b ? a : 'mixed';
 /** What was chosen when an entry was undone, for its redo. Beside the entry: others know an entry by its identity. */
 const choseAfter = new WeakMap<HistoryEntry, ObjectSelection>();
+/** What an entry is a part of, when several are one thing the person asked for. Beside the entry too. */
+const deeds = new WeakMap<HistoryEntry, object>();
+/** Make `entries` parts of one `deed`: those that lie next to each other are undone and redone together. */
+export function partsOfDeed(entries: readonly HistoryEntry[], deed: object): void {
+    for (const entry of entries) deeds.set(entry, deed);
+}
+export const sameDeed = (a: HistoryEntry | undefined, b: HistoryEntry | undefined): boolean => Boolean(a && b && deeds.has(a) && deeds.get(a) === deeds.get(b));
 const chosen = (scope: HistoryScope): ObjectSelection | undefined => scope === 'graph' ? undefined : useEditingContextStore.getState().viewports.arrangement.selection;
 const choose = (selection: ObjectSelection | undefined): void => { if (selection) useEditingContextStore.getState().putSelection('arrangement', selection); };
 const selectionSurface = (scope: HistoryScope): SurfaceId => scope === 'graph' ? 'canvas' : 'arrangement';

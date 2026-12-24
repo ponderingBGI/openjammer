@@ -6,7 +6,7 @@
  * played by the instrument its name says, and by a piano when it says none.
  *
  * A song with no clip yet becomes the project, from the first bar on, at its
- * tempo. One that has some keeps its tempo, and gets the project where it was
+ * tempo, with every change of it. One that has some keeps its own, and gets the project where it was
  * let go: the notes follow the beat there, and the sounds keep their speed.
  */
 
@@ -17,6 +17,7 @@ import { useHistoryStore } from '../store/historyStore';
 import { outputStageRefs } from './automation';
 import { dropNotes, isMidiFile, type NotesPlace } from './dropNotes';
 import { emptySong } from './emptySong';
+import { buildTempoMap, secondsToTick, tickToSeconds } from './tempoMap';
 import { readDawproject, type DawNotes, type DawProject, type DawTrack } from './files/readDawproject';
 import type { ArrangementClip, AudioSource, AutomationLane } from './types';
 import type { Verb } from './verbs';
@@ -70,13 +71,17 @@ async function dropProject(file: File, tick: number, under?: string): Promise<{ 
     const begins = !song.tracks.some(({ clips }) => clips.length);
     const from = begins ? 0 : Math.max(0, Math.round(tick));
     const verbs: Verb[] = [];
-    const tempo = begins && project.tempoBpm ? Math.max(10, Math.min(999, project.tempoBpm)) : song.tempoBpm;
+    const { tempoBpm } = project;
     if (begins) {
-        if (project.tempoBpm) verbs.push({ kind: 'setTempo', tempoBpm: tempo });
-        if (project.timeSignature) verbs.push({ kind: 'setTimeSignature', timeSignature: project.timeSignature });
+        if (tempoBpm) verbs.push({ kind: 'setTempos', tempos: project.tempos ?? [{ tick: 0, bpm: Math.max(10, Math.min(999, tempoBpm)) }] });
+        if (project.timeSignature) verbs.push({ kind: 'setMeters', meters: project.meters ?? [{ tick: 0, beats: project.timeSignature[0], unit: project.timeSignature[1] }] });
     }
-    /** A sound lasts as long at any tempo, and so another number of beats. */
-    const paced = tempo / (project.tempoBpm ?? tempo);
+    /** A sound lasts as long at any tempo, and so another number of beats: those of `ticks` from `at` in the project. */
+    const lasts = ((): ((at: number, ticks: number) => number) => {
+        if (begins || !tempoBpm) return (_, ticks) => ticks;
+        const [here, there] = [buildTempoMap(song), buildTempoMap({ ppq: song.ppq, tempoBpm, tempos: project.tempos })];
+        return (at, ticks) => secondsToTick(here, tickToSeconds(here, from + at) + tickToSeconds(there, at + ticks) - tickToSeconds(there, at)) - from - at;
+    })();
 
     const known = new Set(Object.keys(song.sources ?? {}));
     const sourceOf = new Map<DawNotes, string>();
@@ -96,7 +101,7 @@ async function dropProject(file: File, tick: number, under?: string): Promise<{ 
         if (!source) return undefined;
         if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
         known.add(source.id);
-        const long = (ticks: number) => Math.max(1, Math.round(ticks * paced));
+        const long = (ticks: number) => Math.max(1, Math.round(lasts(startTick, ticks)));
         const start = Math.round(plays.start * source.sampleRate);
         return {
             ...at, ...level, sourceId: source.id, lengthTick: long(lengthTick), ...(start ? { sourceStart: start } : {}),

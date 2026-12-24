@@ -15,6 +15,10 @@
     font-family: var(--font-sans);
 }
 
+/* With nothing under the label, the two share one middle. */
+.oj-toggle:not(:has(.oj-toggle__desc)) { align-items: center; }
+.oj-toggle:not(:has(.oj-toggle__desc)) .oj-toggle__track { margin-top: 0; }
+
 /* The real control: present for keyboard + screen readers, visually hidden. */
 .oj-toggle__input {
     position: absolute;

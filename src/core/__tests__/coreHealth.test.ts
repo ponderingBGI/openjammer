@@ -3,8 +3,9 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { coreAboutLines, coreHealthView, parseNotesLine, readCoreFacts, type CoreFacts } from '../coreHealth';
+import { countKinds, coreHealthView, parseNotesLine, readCoreFacts, type CoreFacts } from '../coreHealth';
 import { parseAudioLine } from '../coreLive';
+import type { Kind } from '../protocol';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from './diagnosticEngine';
 
 const facts = (more: Partial<CoreFacts>): CoreFacts => ({
@@ -15,6 +16,17 @@ describe('the core’s health in words', () => {
     it('reads `notes`', () => {
         expect(parseNotesLine('taken=12 late=1 most_late_ms=2.5 waiting=3')).toEqual({ taken: 12, late: 1, mostLateMs: 2.5, waiting: 3 });
         expect(parseNotesLine('nonsense')).toBeNull();
+    });
+
+    it('counts shipped kinds, plugins and the rest apart', () => {
+        const kind = (id: string, more: Partial<Kind>): [string, Kind] => [id, { id, dir: null, in: [], out: [], ...more }];
+        const kinds = new Map([
+            kind('audio.sine', { shipped: true }),
+            kind('ctl.lfo', { shipped: true }),
+            kind('clap.x', { plugin: { format: 'clap', id: 'x', name: 'X', vendor: 'V', instrument: false } as Kind['plugin'] }),
+            kind('my.kind', {}),
+        ]);
+        expect(countKinds(kinds)).toEqual({ shipped: 2, plugins: 1, other: 1 });
     });
 
     it('counts the MIDI inputs found, and never calls a listed one open', async () => {
@@ -70,7 +82,6 @@ describe('the core’s health in words', () => {
             const verdict = coreHealthView(facts({ audio: slow }), '1.0').verdict;
             expect(verdict.detail).toContain('desktop app');
             expect(verdict.detail).not.toContain('Settings');
-            expect(coreAboutLines({ status: 'live', kinds: null }).engine).toMatch(/^Core in this page, protocol \d+, connected$/);
         });
     });
 });

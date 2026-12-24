@@ -2,11 +2,12 @@ import { useCallback, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
 import { TimeRuler, type TimeRulerMark } from '@openjammer/oj-ui';
 import type { Location } from '../../song/types';
-import { getGridLadder } from '../../song/rulerMarks';
+import { barsInSight } from '../../song/rulerMarks';
 import { shiftSong } from '../../song/editingActions';
+import { barOf, type Timebase } from '../../song/time';
 import { addMarker } from '../../song/ops';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { useEditingContextStore, gridTicks, snapTimeline, type GridUnit } from '../../store/editingContextStore';
+import { useEditingContextStore, gridAt, snapTimeline, type GridUnit } from '../../store/editingContextStore';
 import { scrollAtEdge } from './edgeScroll';
 import { LoopRoll } from './LoopRoll';
 import type { Opening } from './Seam';
@@ -14,6 +15,7 @@ import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLi
 import { PlayheadCap } from './PlayheadLayer';
 import { rulerHeight } from './rulerHeight';
 import { SectionsRow } from './SectionsRow';
+import { TempoLine } from './TempoLine';
 
 /** So long a hand holds still on the bars before the song opens under it. */
 export const HOLD_MS = 320;
@@ -30,8 +32,7 @@ interface RulerStackProps {
      */
     scrollRef?: RefObject<HTMLElement | null>;
     pxPerTick: number;
-    ticksPerBar: number;
-    beatsPerBar: number;
+    timebase: Timebase;
     gridUnit: GridUnit;
     snapOn: boolean;
     sections: Location[];
@@ -49,6 +50,9 @@ interface RulerStackProps {
     /** What stands left of the bars, above the track names. */
     corner?: ReactNode;
 }
+
+/** How wide a letter of the ruler is. */
+const NUMBER_PX = 7;
 
 /**
  * The ruler: where you are in time, and the one place that puts the playhead.
@@ -73,28 +77,36 @@ export function RulerStack(props: RulerStackProps) {
     const placedFrom = useRef(0);
     const loopEnabled = useArrangementStore((state) => state.loopEnabled);
     const punchEnabled = useArrangementStore((state) => state.punchEnabled);
+    const tempos = useArrangementStore((state) => state.arrangement?.tempos);
     const height = rulerHeight(props.sections);
 
-    const pxPerBar = props.pxPerTick * props.ticksPerBar;
-    const ladder = getGridLadder(pxPerBar, props.beatsPerBar, props.gridUnit);
-    const firstBar = Math.max(0, Math.floor(props.scrollLeft / pxPerBar));
-    const lastBar = Math.ceil((props.scrollLeft + props.fieldWidth) / pxPerBar);
+    const tb = props.timebase;
     const marks: TimeRulerMark[] = [];
-    for (let bar = firstBar; bar <= lastBar; bar++) {
-        const x = bar * pxPerBar;
-        if (bar % ladder.labelStride === 0) marks.push({ id: bar, x, label: String(bar + 1), level: 'bar' });
-        else if (bar % ladder.barStride === 0) marks.push({ id: bar, x, level: 'beat' });
-        if (ladder.drawBeats) for (let beat = 1; beat < props.beatsPerBar; beat++) marks.push({ id: `${bar}.${beat}`, x: x + beat * pxPerBar / props.beatsPerBar, level: 'sub' });
+    const meters: { tick: number; bar: number; says: string }[] = [];
+    /** Where the number before ends: one that would stand on it is left out. */
+    let free = -Infinity;
+    for (const { bar, tick, meter, ladder, drawn, numbered } of barsInSight(tb, props.scrollLeft, props.fieldWidth, props.pxPerTick, props.gridUnit)) {
+        const x = tick * props.pxPerTick;
+        const changes = tb.meters.length > 1 && bar === meter.bar;
+        const label = numbered && (changes || x >= free) ? String(bar) : undefined;
+        if (changes) {
+            // The number of the bar where the meter changes is worth more than the one before it.
+            const last = marks.filter((mark) => mark.label !== undefined).at(-1);
+            if (last && x < free) last.label = undefined;
+            meters.push({ tick, bar, says: `${meter.beatsPerBar}/${meter.unit}` });
+        }
+        if (label) free = x + 6 + (label.length + (changes ? 5 : 1)) * NUMBER_PX;
+        if (drawn || label) marks.push({ id: bar, x, ...(label && { label }), level: label ? 'bar' : 'beat' });
+        if (ladder.drawBeats) for (let beat = 1; beat < meter.beatsPerBar; beat++) marks.push({ id: `${bar}.${beat}`, x: x + beat * meter.ticksPerBeat * props.pxPerTick, level: 'sub' });
     }
 
     const locationTick = (event: Pick<PointerEvent, 'clientX' | 'ctrlKey' | 'metaKey'>, element: HTMLElement) => {
         const rect = element.closest('.arrangement-ruler-viewport')!.getBoundingClientRect();
         const raw = Math.max(0, (event.clientX - rect.left + (props.scrollRef?.current?.scrollLeft ?? props.scrollLeft)) / props.pxPerTick);
         const arrangement = useArrangementStore.getState().arrangement;
-        const step = gridTicks(props.gridUnit, props.ticksPerBar / props.beatsPerBar, props.ticksPerBar, props.pxPerTick, true);
         const context = useEditingContextStore.getState();
         const anchors = arrangement ? arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])])) : [];
-        const result = snapTimeline({ rawTick: raw, gridUnitTicks: step, anchorTicks: anchors, pxPerTick: props.pxPerTick, mode: props.snapOn ? 'magnetic' : 'off', invert: event.ctrlKey || event.metaKey, target: context.snapTarget });
+        const result = snapTimeline({ rawTick: raw, ...gridAt(tb, props.gridUnit, raw, props.pxPerTick, true), anchorTicks: anchors, pxPerTick: props.pxPerTick, mode: props.snapOn ? 'magnetic' : 'off', invert: event.ctrlKey || event.metaKey, target: context.snapTarget });
         context.setSnapIndicatorTick(result.indicatorTick);
         // A tick is a whole number in the song; snapping gives a fraction where it declines to snap.
         return Math.round(result.tick);
@@ -179,7 +191,7 @@ export function RulerStack(props: RulerStackProps) {
             props.onOpening?.({ at: seam.at, by: 0 });
         };
         const pull = (native: PointerEvent) => {
-            const step = props.snapOn && !(native.ctrlKey || native.metaKey) ? gridTicks(props.gridUnit, props.ticksPerBar / props.beatsPerBar, props.ticksPerBar, props.pxPerTick, true) ?? 1 : 1;
+            const step = props.snapOn && !(native.ctrlKey || native.metaKey) ? gridAt(tb, props.gridUnit, seam.at, props.pxPerTick, true).gridUnitTicks ?? 1 : 1;
             const by = Math.max(-seam.at, Math.round((under(native.clientX) - seam.held) / step) * step);
             if (by === seam.by) return;
             seam.by = by;
@@ -267,8 +279,9 @@ export function RulerStack(props: RulerStackProps) {
                   */}
                 <PlayheadCap pxPerTick={props.pxPerTick} offsetX={capOffsetX} />
                 <div className="arrangement-ruler-content" style={{ width: props.contentWidth, height, transform: `translateX(${-props.scrollLeft}px)`, clipPath: `inset(0 0 0 ${props.scrollLeft}px)` }}>
-                    {props.sections.length > 0 && <SectionsRow locations={props.sections} songEnd={props.songEnd} ticksPerBar={props.ticksPerBar} pxPerTick={props.pxPerTick} tickUnder={tickUnder} tickOnGrid={locationTick} clearGuide={clearGuide} />}
-                    <div className="arrangement-bars-row"><TimeRuler marks={marks} width={props.contentWidth} /></div>
+                    {props.sections.length > 0 && <SectionsRow locations={props.sections} songEnd={props.songEnd} timebase={tb} pxPerTick={props.pxPerTick} tickUnder={tickUnder} tickOnGrid={locationTick} clearGuide={clearGuide} />}
+                    <div className="arrangement-bars-row"><TimeRuler marks={marks} width={props.contentWidth} />{meters.map(({ tick, bar, says }) => <span key={bar} className="arrangement-meter" style={{ left: tick * props.pxPerTick + 6 + (String(bar).length + 1) * NUMBER_PX }}>{says}</span>)}</div>
+                    <TempoLine tempos={tempos} width={props.contentWidth} pxPerTick={props.pxPerTick} tickAt={locationTick} sayPlace={(tick) => `bar ${barOf(tb, tick)}`} />
                     <div className="arrangement-braces-row" onPointerDown={(event) => { if (event.target === event.currentTarget) beginRange(event, event.altKey ? 'punch' : 'loop', 'create'); }}>
                         {[props.loop, props.punch].filter((location): location is Location => Boolean(location?.endTick)).map((location) => {
                             const kind = location.kind as 'loop' | 'punch';

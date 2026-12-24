@@ -25,4 +25,16 @@ describe('a track of sound as one wave', () => {
         expect(loud(clip(0, { lengthTick: 3840, round: 960 }))).toEqual([1, 0, 1, 0, 1, 0, 1, 0]);
         expect(loud(clip(0, { lengthTick: 3840, round: 960, into: 480 }))).toEqual([0, 1, 0, 1, 0, 1, 0, 1]);
     });
+
+    it('is drawn as long as it sounds where the tempo changes, and by its beats where it follows', () => {
+        // Two beats of one second each and two of half a second: three seconds of a sound of three.
+        const three = { ...sources.a, frames: 300, peaks: 'ff00ff' };
+        const seen = (naturalBpm?: number) => {
+            const peaks = trackPeaks({ sources: { a: { ...three, ...(naturalBpm && { naturalBpm }) } }, tempoBpm: 60, tempos: [{ tick: 0, bpm: 60 }, { tick: 1920, bpm: 120 }] }, { id: 't', ref: 't', clips: [clip(0, { lengthTick: 3840 })] }, 8);
+            return Array.from({ length: 8 }, (_, x) => Math.round(peaks[x * 2 + 1]! * 100) / 100);
+        };
+        expect(seen()).toEqual([1, 1, 0, 0, 1, 1, 1, 1]);
+        // Made at 80, its three seconds are four beats, whatever the tempo.
+        expect(seen(80)).toEqual([1, 1, 1, 0, 0, 0, 1, 1]);
+    });
 });

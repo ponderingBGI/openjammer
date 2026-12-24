@@ -35,7 +35,7 @@ export function goTo(id: string, now = false): number | null {
         return span.fromTick;
     }
     const at = currentTick();
-    const line = nextLine(at, timebase(arrangement).ticksPerBar, partsOf(arrangement, loopEnabled), now);
+    const line = nextLine(at, timebase(arrangement), partsOf(arrangement, loopEnabled), now);
     bound = id;
     // Of the next song and another part of this one, what was pressed last comes.
     const { pressed } = useSetList.getState();

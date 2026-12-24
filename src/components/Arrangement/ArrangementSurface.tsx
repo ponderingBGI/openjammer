@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Hint, IconDownload } from '@openjammer/oj-ui';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { gridTicks, snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
 import { LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useBindingSet } from '../../keymap/useKeymap';
-import { arrangementLengthTicks, formatBarBeat, timebase } from '../../song/time';
+import { arrangementLengthTicks, barStart, formatBarBeat, meterAt, timebase } from '../../song/time';
 import { useFollowsDock } from '../Dock/dockMotion';
 import { TimelineNotices } from './TimelineNotices';
 import { RulerStack } from './RulerStack';
@@ -44,6 +44,8 @@ import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
 import { DragGhostLayer, LanesToBe } from './DragGhost';
+import { NextLane } from './NextLane';
+import { askOnOpenGround } from './openGround';
 import { Seam, type Opening } from './Seam';
 import { AUTOMATION_LANE_HEIGHT } from './automationLine';
 import { TAKE_HEIGHT } from './takeLane';
@@ -65,11 +67,12 @@ const FIRST_BARS = 16;
 const WAITING_LANE_HEIGHT = 34;
 
 /** A clip in the bar at `tick`, or in as much of it as the clips beside it leave free. */
-function clipInBar(song: Arrangement, trackId: string, tick: number, ticksPerBar: number): void {
+function clipInBar(song: Arrangement, trackId: string, tick: number): void {
     const clips = song.tracks.find((track) => (track.id ?? track.ref) === trackId)?.clips ?? [];
-    const bar = Math.floor(tick / ticksPerBar) * ticksPerBar;
+    const tb = timebase(song);
+    const bar = barStart(tb, tick);
     const from = Math.max(bar, ...clips.map((clip) => clip.startTick + clip.lengthTick).filter((end) => end <= tick));
-    const to = Math.min(bar + ticksPerBar, ...clips.map((clip) => clip.startTick).filter((start) => start > tick));
+    const to = Math.min(bar + meterAt(tb, bar).ticksPerBar, ...clips.map((clip) => clip.startTick).filter((start) => start > tick));
     const store = useArrangementStore.getState();
     const made = createClip(song, trackId, from, to - from, store.mintId);
     store.apply(made.verbs);
@@ -143,7 +146,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const activeClipDragIds = useEditingContextStore((state) => state.activeClipDragIds);
     const snapIndicatorTick = useEditingContextStore((state) => state.snapIndicatorTick);
     const master = useMaster();
-    const tb = timebase(arrangement);
+    const tb = useMemo(() => timebase(arrangement), [arrangement]);
     const lengthTicks = arrangementLengthTicks(arrangement);
     const sections = (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch');
     const ruler = rulerHeight(sections);
@@ -238,7 +241,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                 const loop = arr.locations?.find((location) => location.kind === 'loop');
                 const timing = timebase(arr);
                 const context = useEditingContextStore.getState();
-                const unit = gridTicks(context.gridUnit, timing.ticksPerBeat, timing.ticksPerBar, context.viewports.arrangement.pxPerTick, true) ?? timing.ticksPerBar;
+                const unit = gridAt(timing, context.gridUnit, store.currentTick(), context.viewports.arrangement.pxPerTick, true).gridUnitTicks ?? timing.ticksPerBar;
                 const range = loopRangeForEdge(loop, store.currentTick(), edge, unit);
                 store.apply({ kind: 'setLoopRange', location: { id: loop?.id ?? store.mintId('location'), name: loop?.name ?? 'Loop', kind: 'loop', ...range } });
                 return true;
@@ -312,9 +315,9 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
         const phrase = wet ?? phrases.find(({ id, kept, lies }) => kept && lies && before.phrases.some((one) => one.id === id && !one.kept));
         if (!phrase) return;
         const track = song?.tracks.find((one) => cardsOfTrack(one).includes(phrase.on));
-        live.current.bringIntoSight([wet ? phraseLies(wet, track, song ? timebase(song).ticksPerBar : tb.ticksPerBar) : phrase.lies!]);
+        live.current.bringIntoSight([wet ? phraseLies(wet, track, timebase(song ?? { tempoBpm: 120 })) : phrase.lies!]);
         showLane.current(phrase.on);
-    }), [tb.ticksPerBar]);
+    }), []);
     const { timeRange } = viewport.selection;
     /** The lanes the chosen time is in, first and last of each stretch of them. */
     const rangeLanes = trackIds.reduce<[number, number][]>((runs, id, at) => {
@@ -343,8 +346,9 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             >
                 <div
                     className="arrangement-timeline-content"
-                    style={{ width: headerWidth + contentWidth, minHeight: ruler + lanesEnd + view.height * 0.4 }}
+                    style={{ width: headerWidth + contentWidth, minHeight: `max(100%, ${ruler + lanesEnd + view.height * 0.4}px)` }}
                     onDoubleClick={(event) => {
+                        if (askOnOpenGround(event)) return;
                         // The press took the pointer, so the event names the whole field: what is under it is asked.
                         const under = document.elementFromPoint(event.clientX, event.clientY);
                         const { timeRange } = viewport.selection;
@@ -359,7 +363,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         if (!song || !trackId || Object.keys(openClips).length) return;
                         if (isGroup(song.tracks, trackId)) { pointBack(); return fold(trackId); }
                         if (hearsOthers(song.tracks, trackId)) return;
-                        clipInBar(song, trackId, (event.clientX - event.currentTarget.getBoundingClientRect().left - headerWidth) / viewport.pxPerTick, tb.ticksPerBar);
+                        clipInBar(song, trackId, (event.clientX - event.currentTarget.getBoundingClientRect().left - headerWidth) / viewport.pxPerTick);
                     }}
                     onPointerDown={(event) => {
                         useEditingContextStore.setState({ followPlayhead: false });
@@ -378,13 +382,12 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         const lane = (event.target as HTMLElement).closest<HTMLElement>('.arrangement-lane')!;
                         const trackId = lane.closest<HTMLElement>('[data-track-id]')?.dataset.trackId ?? '';
                         const context = useEditingContextStore.getState();
-                        const step = gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, viewport.pxPerTick);
                         const { timeRange: before, clipIds: had } = context.viewports.arrangement.selection;
                         const anchors = arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])])).concat(before ? [before.fromTick, before.toTick] : []);
                         /** Where a stretch ends: snapped, but where the hand is when snapping would shut it on its own start. */
                         const tickAt = (x: number, start?: number) => {
                             const rawTick = Math.max(0, (x - headerWidth) / viewport.pxPerTick);
-                            const result = snapTimeline({ rawTick, gridUnitTicks: step, anchorTicks: anchors, pxPerTick: viewport.pxPerTick, mode: context.snapMode, target: context.snapTarget });
+                            const result = snapTimeline({ rawTick, ...gridAt(tb, context.gridUnit, rawTick, viewport.pxPerTick), anchorTicks: anchors, pxPerTick: viewport.pxPerTick, mode: context.snapMode, target: context.snapTarget });
                             const shut = result.tick === start;
                             context.setSnapIndicatorTick(shut ? null : result.indicatorTick);
                             return shut ? Math.round(rawTick) : result.tick;
@@ -404,10 +407,11 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             if (event.detail > 1 || hearsOthers(arrangement.tracks, trackId)) return;
                             const { top, height } = lane.getBoundingClientRect();
                             const y = top - paper.getBoundingClientRect().top;
-                            let [startTick, lengthTick] = [tick, tb.ticksPerBar];
+                            const oneBar = meterAt(tb, tick).ticksPerBar;
+                            let [startTick, lengthTick] = [tick, oneBar];
                             const show = (x: number) => {
                                 const dragged = Math.abs(x - from.x) >= POINTER_DRAG_THRESHOLD_PX;
-                                const endTick = dragged ? tickAt(x, tick) : tick + tb.ticksPerBar;
+                                const endTick = dragged ? tickAt(x, tick) : tick + oneBar;
                                 [startTick, lengthTick] = [Math.min(tick, endTick), Math.max(1, Math.abs(endTick - tick))];
                                 setDrawGhost({ x: headerWidth + startTick * viewport.pxPerTick, y, width: Math.max(2, lengthTick * viewport.pxPerTick), height });
                             };
@@ -473,7 +477,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                 >
                     <RulerStack
                         fieldWidth={field} contentWidth={contentWidth} scrollLeft={view.left} scrollRef={scrollRef} pxPerTick={viewport.pxPerTick}
-                        ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'}
+                        timebase={tb} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'}
                         sections={sections} songEnd={lengthTicks} loop={loop} punch={punch}
                         onZoom={zoomBy} onFit={fitAll} onUnrolled={onUnrolled} onOpening={setOpening}
                         corner={<>
@@ -484,12 +488,13 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         </>}
                     />
                     <div className="arrangement-grid-anchor" style={{ transform: `translate3d(${view.left}px,${view.top}px,0)`, '--lanes-end': `${Math.max(0, lanesEnd - view.top)}px` } as CSSProperties}>
-                        <GridLayer width={field} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} sections={sections} />
+                        <GridLayer width={field} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} timebase={tb} gridUnit={gridUnit} sections={sections} />
                     </div>
                     <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(topLane), height: lanesEnd }}>
                         {arrangement.tracks.slice(topLane, lastLane).map((track, offset) => shown[topLane + offset] === 0 ? null : <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={topLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} takesHeight={takesHeight.get(track.id ?? track.ref)} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[topLane + offset + 1]} shown={shown[topLane + offset]} />)}
                         {more.map(({ lane, track }, at) => <TrackLaneView key={lane.instrument} track={track} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={waitingHeight(lane)} openHeight={openHeight} blank lane={lane} />)}
                         <LanesToBe top={lanesEnd} />
+                        {!inside && <NextLane top={lanesEnd} />}
                         <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />
                     </div>
                 </div>

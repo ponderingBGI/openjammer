@@ -31,7 +31,7 @@ import { useGraphStore } from '../store/graphStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
 import { useArrangementStore } from '../store/arrangementStore';
-import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
+import { registerHistoryDriver, sameDeed, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { dialTurned } from '../song/turns';
 import { cardsAt, placeInSight, placesOnCanvas } from '../utils/canvasInSight';
@@ -43,7 +43,9 @@ import type { PictureSource } from './corePictureFeed';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type OpenInput, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
-import { attachPageInput, inputFor } from './coreInput';
+import { attachPageInput, inputFor, openInput } from './coreInput';
+import { guitarLines, hearLines, hearYourself, takesInTheRoom } from './hearYourself';
+import { useCoreLive } from './coreLiveStore';
 import { attachSoundInk } from './coreSoundInk';
 import { attachTakeNames } from './coreLibrary';
 import { attachKeep } from './keepHeard';
@@ -80,11 +82,12 @@ import { goesOnAWire, kindActions } from './kindActions';
 import { attachAutoGain } from './autoGain';
 import { attachSongsAlong } from './songsAlong';
 import { attachDecks } from './decksRun';
-import { attachKeyboardInHand, handedOn } from './keyboardInHand';
+import { attachKeyboardInHand, handedOn, isInstrument } from './keyboardInHand';
 import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
 import { listenWith, useListening } from './morphStore';
 import { faderLines } from './faderLast';
 import { songId } from './coreSongNotes';
+import { addTrack } from '../song/beginSong';
 import { chosenClipIds, chosenLane } from '../song/chosen';
 import { effectOnClips, namesTaken, sameClipsAs, type OnClips } from './clipEffects';
 import { closedLines, effectOf } from './passes';
@@ -103,19 +106,20 @@ import {
     genericDefinition,
     hasPlace,
     keepUnchanged,
+    kindTitle,
     moveLines,
     nodeSize,
     numberOf,
     restingSize,
-    takeCopy,
     swapLines,
+    takeCopy,
     typeSwapLines,
     type CoreClip,
     type CoreModel,
     type CoreOverlay,
     type Refusal,
 } from './projection';
-import { recordedOf, type Choice } from './recorded';
+import { recordedOf, written, type Choice } from './recorded';
 import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, holdOf, leftToDo, patchAfter, swingsOn, tidyLines, withJoints } from './joins';
@@ -558,7 +562,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // One action per kind, offered on the canvas and found by name.
         registered.push(registerAll(kindActions([...session.kinds.values()].filter(works), (kind, ctx) => void addAndChoose(kind, ctx), isOn, knownFor(useMorePlugins.getState().offered))));
-        registered.push(registerAll(groupActions()));
+        registered.push(registerAll([...groupActions(), ...inputActions()]));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
         if (!app) return;
         const { offered } = useMorePlugins.getState();
@@ -566,6 +570,36 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         registered.push(registerAll(ownPluginActions(own, offered, (plugin, ctx) => void bringOwn(binding, plugin, ctx))));
         registered.push(registerAll(morePluginActions(offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx), own)));
     };
+    /** A guitar in the sound input, and hearing what goes into it while one plays or sings. */
+    const inputActions = () => [
+        {
+            id: 'input.guitar',
+            title: 'Add Guitar input',
+            group: 'Sound',
+            aka: ['guitar in', 'plug in guitar', 'plug in my guitar', 'my guitar', 'live guitar', 'real guitar', 'instrument input', 'audio interface', 'di'],
+            targets: ['global', 'canvasPoint', 'selection'] as const,
+            surfaces: ['palette'] as const,
+            run: async (ctx?: ActionCtx) => {
+                await openInput(session);
+                const { input } = useCoreLive.getState();
+                const id = await addPlanned((model, claimed) => guitarLines(model, claimed, input !== null && !takesInTheRoom(input.device)), viewed(), 'Add guitar', ctx?.point);
+                if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+            },
+        },
+        {
+            id: 'input.hear',
+            title: 'Hear yourself',
+            group: 'Sound',
+            aka: ['hear myself', 'hear me', 'monitor', 'input monitoring', 'hear my voice', 'hear my guitar', 'hear the microphone', 'listen to myself'],
+            targets: ['global', 'node', 'selection'] as const,
+            surfaces: ['palette'] as const,
+            enabled: () => viewed() === null && hearLines(model(), new Set()) !== null,
+            run: async (ctx: ActionCtx) => {
+                await openInput(session);
+                await hearYourself(binding, ctx.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
+            },
+        },
+    ];
     /** An empty node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
         {
@@ -659,8 +693,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const own = recordedOf(kind)?.sets;
         const sets = own && new Map(Object.entries(own));
         const holder = viewed();
+        const spec = session.kinds.get(kind);
+        if (ctx?.ownTrack && spec && isInstrument(spec)) {
+            bring(kind);
+            addTrack({ name: kindTitle(spec), voice: written({ kind, sets: own ?? Object.fromEntries(firstSets(kind) ?? []) }) });
+            return null;
+        }
         inputFor(kind, session);
-        const wire = chosenWire(kind);
+        const wire = ctx?.ownTrack ? null : chosenWire(kind);
         if (wire) {
             const into = store.getState().connections.get(wire)?.targetNodeId ?? '';
             const on = await binding.insertKind(kind, wire);
@@ -678,6 +718,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (!joined && id && size && place && viewed() === holder) stepBackFor({ ...place, ...size });
         if (!id || detached) return null;
         store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+        if (ctx?.ownTrack && kind === 'audio.in') addTrack({ card: id });
         // A new fader stands at its right end (`firstSets`) and takes the next dials that are turned.
         if (kind === MORPH_KIND) listenWith({ node: id, end: 'b' });
         return id;
@@ -1068,6 +1109,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** A move asked for: undo or redo the step at the cursor, or take back one step only while it is the newest (`takeBackStep`). */
     type Move = 'undo' | 'redo' | { only: HistoryEntry; done: (taken: boolean) => void };
     const waitingMoves: Move[] = [];
+    /** The first of them goes on with a deed of several steps, of which the one before was moved. */
+    let goingOn = false;
     /** Tell every `takeBackStep` among `moves` that its step was not taken back. */
     const notTaken = (moves: readonly Move[]) => {
         for (const move of moves) if (typeof move !== 'string') move.done(false);
@@ -1133,6 +1176,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return;
             }
             waitingMoves.shift();
+            goingOn = false;
             readFirst = false;
             songFirst = false;
             /** The steps of before the song began: they hold on the patch without it, and are moved there (`underSong.ts`). */
@@ -1167,6 +1211,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             } finally {
                 moving = null;
             }
+            const { entries, cursor } = useHistoryStore.getState();
+            if (!only && sameDeed(entry, entries[move === 'undo' ? cursor - 1 : cursor]) && entries[move === 'undo' ? cursor : cursor - 1] === entry) {
+                waitingMoves.unshift(move);
+                goingOn = true;
+            }
         }
     };
     /** An undo or redo was answered: what the step back expects is noted, or a refused one leaves the history as it was. */
@@ -1196,6 +1245,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return;
         }
         step.done?.(false);
+        if (goingOn) waitingMoves.shift();
+        goingOn = false;
         // The connection went away part way: nobody can say what the patch holds.
         if (result.unknown) return;
         const history = useHistoryStore.getState();

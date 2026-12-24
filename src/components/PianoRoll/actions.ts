@@ -7,11 +7,12 @@ import { shownNotes } from '../../song/playInk';
 import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, loosenNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes, withRoom } from '../../song/ops';
 import { SHUFFLE, swingIn } from '../../song/feel';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
-import { timebase } from '../../song/time';
+import { ticksPerMsAt } from '../../song/tempoMap';
+import { barStart, meterAt, timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import type { OpResult } from '../../song/ops';
 import { songTransportAudition, useArrangementStore } from '../../store/arrangementStore';
-import { gridTicks, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { findKey, invertChord, nextChord, readKey, type Key } from '../../music/key';
 import { PLAYED_BY_HAND } from '../../core/liveFaces';
@@ -76,11 +77,13 @@ export function toggleStepEntry(): void {
 /** How the notes of a clip lie on the grid. A note's own tick counts from the start of its source; `shift` later it is the song's, the first time it is heard. */
 function gridOf(arrangement: Arrangement, clip: ArrangementClip) {
     const { gridUnit, viewports } = useEditingContextStore.getState();
-    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
+    const tb = timebase(arrangement);
     return {
+        /** The bar line it is counted from. */
+        bar: barStart(tb, clip.startTick),
         shift: roundsOf(clip)[0]!.origin - (clip.sourceStart ?? 0),
         /** The square of the grid one sees; without one, a sixteenth. */
-        cell: gridTicks(gridUnit, ticksPerBeat, ticksPerBar, viewports.arrangement.pxPerTick, true) ?? ticksPerBeat / 4,
+        cell: gridAt(tb, gridUnit, clip.startTick, viewports.arrangement.pxPerTick, true).gridUnitTicks ?? tb.ppq / 4,
     };
 }
 
@@ -198,9 +201,9 @@ export function splitChosenNotes(atTick: number): void {
 }
 
 /** The chosen notes on the grid one sees; without one, on sixteenths. */
-export function quantizedNotes({ arrangement, noteIds, shift, cell }: Pick<NotesInHand, 'arrangement' | 'noteIds' | 'shift' | 'cell'>): OpResult {
+export function quantizedNotes({ arrangement, noteIds, shift, bar, cell }: Pick<NotesInHand, 'arrangement' | 'noteIds' | 'shift' | 'bar' | 'cell'>): OpResult {
     // The grid is the song's; a note counts from the start of its source.
-    return quantizeNotes(arrangement, noteIds, { startGrid: cell, position: shift });
+    return quantizeNotes(arrangement, noteIds, { startGrid: cell, position: shift - bar });
 }
 
 export function quantizeChosenNotes(): void {
@@ -245,12 +248,15 @@ export function swingTunes(): void {
     if (!arrangement) return;
     const places = clips.flatMap((clip) => {
         const source = arrangement.sources?.[clip.sourceId];
-        const { shift } = gridOf(arrangement, clip);
-        return source?.kind === 'midi' ? source.notes.flatMap(({ id, tick }) => (!chosen || chosen.has(id!) ? [tick + shift] : [])) : [];
+        const { shift, bar } = gridOf(arrangement, clip);
+        return source?.kind === 'midi' ? source.notes.flatMap(({ id, tick }) => (!chosen || chosen.has(id!) ? [tick + shift - bar] : [])) : [];
     });
-    const { step, late } = swingIn(places, timebase(arrangement).ticksPerBeat);
+    const { step, late } = swingIn(places, meterAt(timebase(arrangement), clips[0]?.startTick ?? 0).ticksPerBeat);
     // Asked twice, it is the same swing.
-    if (!late) editClips(clips, (song, noteIds, clip) => swingNotes(song, chosen ? [...chosen] : noteIds, { step, share: SHUFFLE, position: gridOf(song, clip).shift }));
+    if (!late) editClips(clips, (song, noteIds, clip) => {
+        const { shift, bar } = gridOf(song, clip);
+        return swingNotes(song, chosen ? [...chosen] : noteIds, { step, share: SHUFFLE, position: shift - bar });
+    });
 }
 
 /** How far beside the beat a hand is, in milliseconds, and how much softer or harder. */
@@ -261,8 +267,7 @@ export function loosenTunes(): void {
     const hand = notesInHand();
     const chosen = hand && hand.noteIds.length > 0 ? hand.noteIds : null;
     editClips(chosen ? [hand!.clip] : notesToQuantize(), (song, noteIds, clip) => {
-        const { tempoBpm, ppq } = timebase(song);
-        return loosenNotes(song, chosen ?? noteIds, { position: gridOf(song, clip).shift, from: clip.startTick, ticks: (LOOSE.ms * tempoBpm * ppq) / 60_000, hard: LOOSE.hard });
+        return loosenNotes(song, chosen ?? noteIds, { position: gridOf(song, clip).shift, from: clip.startTick, ticks: LOOSE.ms * ticksPerMsAt(song, clip.startTick), hard: LOOSE.hard });
     });
 }
 

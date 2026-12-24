@@ -680,7 +680,6 @@ test('the page asks for MIDI only on a click, and then the device takes the midi
 
     // Settings, Audio: the browser's sound, nothing to choose.
     await page.getByRole('button', { name: 'Settings' }).click();
-    await page.getByRole('tab', { name: 'Audio' }).click();
     await expect(page.getByText('This browser', { exact: true }).last()).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Devices' })).toHaveCount(0);
     await expect(page.getByRole('slider', { name: 'Key velocity' })).toBeVisible();
@@ -941,8 +940,8 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
         `song node gonec clip track="${track}" source="gonea"`,
     ])
         expect((await asked(page, line)).some((l) => l.startsWith('undo '))).toBe(true);
-    // The engine that plays is given the kept one decoded, and told that nobody holds the other: said once, and neither is asked for again.
-    await expect.poll(async () => (await asked(page, 'missing')).filter((l) => l.startsWith('missing sound:')), { timeout: 20_000 }).toEqual([]);
+    // The engine that plays is given the kept one decoded. It is told that nobody holds the other: said once as a problem, and named as missing for as long.
+    await expect.poll(async () => (await asked(page, 'missing')).filter((l) => l.startsWith('missing sound:')), { timeout: 20_000 }).toEqual([`missing sound:${gone}`]);
     const unplayable = () => page.evaluate(() => (window as unknown as { __problems: string[] }).__problems.filter((text) => text.includes('cannot be played')));
     await expect.poll(unplayable).toEqual([`the song plays blob:${gone}, which cannot be played: this page does not hold its bytes`]);
     expect(errors).toEqual([]);

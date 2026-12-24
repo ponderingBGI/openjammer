@@ -1,0 +1,60 @@
+/* The computer's keyboard, drawn sixteen letter keys wide. */
+
+.keyboard-picture {
+    display: grid;
+    grid-template-columns: repeat(64, minmax(0, 1fr));
+    row-gap: 3px;
+    user-select: none;
+}
+
+.keyboard-picture__key {
+    display: grid;
+    place-items: center;
+    aspect-ratio: auto;
+    height: 24px;
+    margin-inline: 1.5px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: color-mix(in oklab, var(--text-primary) 4%, transparent);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    line-height: 1;
+    color: var(--text-muted);
+    transition: background var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast), translate var(--motion-spring);
+}
+
+/* What does something stands up from the board. */
+.keyboard-picture__key.does {
+    background: var(--bg-tertiary);
+    box-shadow: 0 2px 0 var(--border-strong);
+    color: var(--text-primary);
+    cursor: pointer;
+}
+.keyboard-picture__key.is-own { color: var(--accent-ink); }
+.keyboard-picture__key.does:hover { background: color-mix(in oklab, var(--text-primary) 12%, var(--bg-tertiary)); }
+
+/* A key goes down as far as it stands up. */
+.keyboard-picture__key.does:active,
+.keyboard-picture__key.is-down {
+    box-shadow: 0 0 0 var(--border-strong);
+    translate: 0 2px;
+}
+.keyboard-picture__key.is-picked,
+.keyboard-picture__key.is-held {
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+}
+
+.keyboard-picture__key.is-holder {
+    box-shadow: 0 2px 0 var(--border-strong);
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.keyboard-picture__key.is-holder.is-held {
+    background: var(--accent-primary);
+    box-shadow: 0 0 0 var(--border-strong);
+    color: var(--text-on-accent);
+    translate: 0 2px;
+}
