@@ -23,7 +23,7 @@ import { opfsStorage, type ProjectMeta } from './webStorage';
 import { OLD_SONG_LOCK, bringOldSong, bringOldSongOnce, importOldSong, importReportFor, markImported, oldSongIn, oldSongWaiting, pageLock } from './webImportOld';
 import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useCoreRuntime } from '../coreRuntime';
-import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
+import { BlobDesk, givenBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
 import { VersionKeeper, readVersions, type Snapshot, type Version } from '../versions';
 import { useHistoryStore } from '../../store/historyStore';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -33,9 +33,11 @@ import { songEditsSent } from '../coreSongQueue';
 import { setPageSound } from '../audition';
 import { setRenderSource } from './webRender';
 import { engineKinds, soundDecoder } from './webDecode';
+import { MadeSounds } from './webMade';
 import { WebPictures } from './webPictures';
 import { WebInputs } from './webInputs';
-import { INPUT } from './webDoor';
+import { INPUT, WAVE } from './webDoor';
+import { SongReader } from './webWaves';
 import { unquoteDevice } from '../coreLive';
 import type { Kind } from '../protocol';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
@@ -165,6 +167,11 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             if (copy) node.port.postMessage({ type: 'give', hash, bytes: copy }, [copy.buffer]);
         }
     };
+    // What the patch records is put together and kept here, off the audio thread.
+    const made = new MadeSounds(async ({ node: by, bytes, seconds }) => {
+        const hash = await desk.make(bytes);
+        node.port.postMessage({ type: 'kept', node: by, hash, seconds });
+    });
     // The patch's pictures are made in a worker of their own, once it has any.
     const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
     pictures.named = (names) => node.port.postMessage({ type: 'videos', names });
@@ -184,6 +191,14 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             }
         }
     };
+
+    // The songs its players play are read off the audio thread too, and go to the engine a part at a time.
+    const songs = new SongReader(
+        engineBytes,
+        (hash) => desk.bytes(hash),
+        (hash, news) => node.port.postMessage({ type: 'song', hash, news }, 'part' in news ? [news.part.buffer] : []),
+        (line) => node.port.postMessage({ type: 'waved', line }),
+    );
 
     // Snapshots and steps back are asked of the engine and answered on its port.
     let asked = 0;
@@ -216,7 +231,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         stop('the engine in this page stopped');
     };
     // Going back gives the engine the sounds the version names first, so it never lacks them.
-    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (named) => give(namedBlobs(named).keys())) : null;
+    const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (named) => give(givenBlobs(named))) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
     // The first is what a new project is, so it is not offered beside it.
     showProject(project, writer, keeper, shownVersions, bundle.examples.filter((name) => name !== FIRST_EXAMPLE));
@@ -247,7 +262,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                     node.port.postMessage({ type: 'answered', ask: id, answer: sent }, moved);
                 };
                 const input = INPUT.exec(said.line)?.[1];
-                const answer = input !== undefined ? inputs.choose(unquoteDevice(input)).then(() => ({ text: 'ok' })) : said.line.startsWith('pixels ') ? pictures.answer(said.line) : desk.answer(said.line, said.context);
+                const answer = input !== undefined ? inputs.choose(unquoteDevice(input)).then(() => ({ text: 'ok' })) : said.line.startsWith('pixels ') ? pictures.answer(said.line) : WAVE.test(said.line) ? songs.answer(said.line) : desk.answer(said.line, said.context);
                 answer.then(
                     (answer) => answered(answer ?? { text: 'why not a request about blobs\nrefused' }),
                     (error: unknown) => answered({ text: `why ${error instanceof Error ? error.message : String(error)}\nrefused` }),
@@ -262,6 +277,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             } else if (said.type === 'snapshot' && said.patch !== undefined && said.layout !== undefined) {
                 // The project just before a destructive edit.
                 void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', own: said.own ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
+            } else if (said.type === 'made' && said.piece) {
+                made.take(said.piece);
             } else if (said.type === 'lacking' && said.hashes) {
                 void give(said.hashes);
             } else if (said.type === 'pictures') {
@@ -271,6 +288,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                 );
             } else if (said.type === 'sounds' && said.hashes) {
                 void decodeFor(said.hashes);
+            } else if (said.type === 'songs' && said.hashes) {
+                songs.play(said.hashes);
             } else if (said.type === 'addons' && said.chosen !== undefined) {
                 try {
                     localStorage.setItem(ADDONS, said.chosen);
@@ -286,6 +305,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                 // Its sounds go to the engine before anyone connects, so no one sees them missing.
                 void give(said.lacking ?? []).finally(() => resolve(said.problems ?? []));
                 void decodeFor(said.sounds ?? []);
+                songs.play(said.songs ?? []);
             } else if (said.type === 'failed') {
                 const why = (said.reasons ?? []).join('; ') || 'the engine did not start';
                 // Before it booted, `main.tsx` says why it did not start; after, it stopped, and is said here.
@@ -354,6 +374,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             setRenderSource(null);
             setPageSound(null);
             decoder.close();
+            songs.close();
             pictures.close();
             inputs.end();
             node.disconnect();
@@ -406,8 +427,10 @@ interface Said {
     line?: string;
     context?: BlobContext;
     hashes?: string[];
+    piece?: Uint8Array;
     lacking?: string[];
     sounds?: string[];
+    songs?: string[];
     text?: string;
     chosen?: string;
 }

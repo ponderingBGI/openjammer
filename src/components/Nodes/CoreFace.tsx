@@ -29,7 +29,7 @@ import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInput } from '../../core/projection';
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
-import { loadBlob, SOUND_ACCEPT, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
+import { loadBlob, SOUND_ACCEPT, soundLetGo, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
 import { colourOfHex, cssOfColour, hexOfColour } from '../../core/colourLight';
 import { splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { portWords, refWords } from '../../core/portWords';
@@ -41,7 +41,7 @@ import { useCoreValue } from '../../core/useCoreValue';
 import { padsOf, zonesOf } from '../../core/coreSampler';
 import { folded } from '../../core/liveFaces';
 import { faceInputs, onGenericFace } from '../../core/faceInputs';
-import { carriesFiles, droppedFiles } from '../../utils/droppedFiles';
+import { carriesFiles } from '../../utils/droppedFiles';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
@@ -162,10 +162,13 @@ export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), nam
         void loadBlob(binding, node.id, port.name, file, setLoad, WAV_KINDS.has(kind) ? 'wav' : 'raw');
     };
     const drop = (event: DragEvent) => {
+        setOver(false);
+        const sound = WAV_KINDS.has(kind) ? soundLetGo(event.dataTransfer) : null;
+        if (WAV_KINDS.has(kind) && !sound) return;
         event.preventDefault();
         event.stopPropagation();
-        setOver(false);
-        void droppedFiles(event.dataTransfer).then(([first]) => take(first?.file));
+        if (sound && 'file' in sound) void sound.file().then(take, () => undefined);
+        else take(event.dataTransfer.files[0]);
     };
     const busy = load && load.stage !== 'done' && load.stage !== 'refused';
     const shown = sending

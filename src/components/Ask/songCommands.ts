@@ -1,14 +1,17 @@
 /** What a hand does to the song all the time, by its name: typed or said, it is done at once and nobody is asked. */
 
-import { toggleTransport } from '../../core/toggleTransport';
+import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
 import { chosenClips, deleteSelection, duplicateSelection, editPoint, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { recordNow } from '../../song/recordNow';
+import { tapTempo } from '../../song/tapTempo';
 import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import type { Action } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { openFiles } from '../Canvas/filesToCanvas';
+import { showAll } from '../Canvas/showWhole';
 import { nameCard } from '../Nodes/naming';
 import { duplicateNotes, quantizeChosenClips, quantizeChosenNotes, splitChosenNotes } from '../PianoRoll/actions';
 
@@ -28,16 +31,21 @@ export function songCommands(): Action[] {
         command('edit.redo', 'Redo', () => useGraphStore.getState().redo()),
         command('transport.play', 'Play', toggleTransport, { aka: ['start'], enabled: () => !song().isPlaying }),
         command('transport.stop', 'Stop', toggleTransport, { aka: ['pause'], enabled: () => song().isPlaying }),
+        command('transport.record', 'Record', recordNow, { aka: ['start recording'], enabled: () => !song().isRecording }),
+        command('transport.record-stop', 'Stop recording', recordNow, { aka: ['record'], enabled: () => song().isRecording }),
+        command('transport.silence', 'Stop all sound', silence, { aka: ['panic', 'silence', 'quiet', 'shut up', 'kill', 'all notes off', 'stop everything'] }),
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
             song().setClick(!song().clickEnabled);
         }, { aka: ['click track'] }),
         command('transport.loop', 'Loop', () => song().setLoopEnabled(!song().loopEnabled), { enabled: loops }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up'] }),
+        command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         ...[[4, 4], [3, 4], [6, 8], [5, 4], [7, 8]].map(([beats, unit]) => meter(beats!, unit!)),
         command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
         command('card.rename', 'Rename', () => nameCard([...useGraphStore.getState().selectedNodeIds][0]!), { aka: ['name'], enabled: oneCard }),
+        command('view.show-all', 'Show everything', showAll, { aka: ['zoom to fit', 'zoom out', 'fit', 'reset view', 'show all'], keywords: ['lost', 'where'] }),
         command('view.full-screen', 'Full screen', () => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}), { aka: ['fullscreen'], enabled: () => document.fullscreenEnabled }),
         ...([
             ['duplicate', 'Duplicate', duplicateSelection, duplicateNotes, ['copy', 'repeat', 'twice']],

@@ -4,6 +4,7 @@ import { act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closePatch, showPatch } from '../../core/__tests__/corePatch';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { useHistoryStore } from '../../store/historyStore';
 import { instrumentPlayed, laneOf, laneTrack } from '../beginSong';
 import { trackIsBound } from '../trackBinding';
 
@@ -26,6 +27,18 @@ describe('the track of a lane', () => {
     it('is the first one when that is what was played', () => {
         const kept = keep('keys');
         expect(tracks().map(({ id, ref }) => [id, ref])).toEqual([[kept, 'synth']]);
+    });
+
+    it('goes with what was kept: one undo leaves no empty track, and a redo brings it back', () => {
+        keep('kit');
+        act(() => { useHistoryStore.getState().undo(); });
+        expect(tracks()).toEqual([]);
+        act(() => { useHistoryStore.getState().redo(); });
+        expect(tracks().map(({ ref }) => ref)).toEqual(['synth', 'kit']);
+        // Undone, the song begins again as if for the first time.
+        act(() => { useHistoryStore.getState().undo(); });
+        keep('keys');
+        expect(tracks().map(({ ref }) => ref)).toEqual(['synth']);
     });
 
     it('comes under the lane that was there, which stays', () => {

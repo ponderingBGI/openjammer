@@ -33,6 +33,8 @@ export interface CoreAudio {
     heldMs: number;
     /** Whether the card is given silence while the patch runs on. */
     muted: boolean;
+    /** Whether the engine plays the card itself, with nothing in between: such a card can run at a few turns of sound. */
+    direct: boolean;
     /**
      * Whether the patch is in use: sound reached the card in the last two
      * seconds. `null` from an engine that does not say.
@@ -41,6 +43,21 @@ export interface CoreAudio {
     /** Takes being recorded, and transports playing or counting in. */
     recording: number;
     rolling: number;
+    /** How often the card went away. Absent while it never did, or from an engine that does not say. */
+    losses?: CardLosses;
+}
+
+/** A card that lost its connection while the patch played on it: how often, and the last time. */
+export interface CardLosses {
+    count: number;
+    /** Whether it is away now. */
+    away: boolean;
+    /** How long it was away in all, and the last time, in ms. */
+    awayMs: number;
+    lastMs: number;
+    /** When it last went, in ms since 1970, and its name. */
+    at: number;
+    card: string;
 }
 
 function settings(rest: string): Map<string, string> {
@@ -80,9 +97,33 @@ export function parseAudioLine(rest: string): CoreAudio | null {
         heldMs: number('held_ms'),
         // An engine from before muting has no such field, and always plays.
         muted: s.get('muted') === 'yes',
+        direct: s.get('direct') === 'yes',
         sounding: s.has('sounding') ? s.get('sounding') === 'yes' : null,
         recording: number('recording'),
         rolling: number('rolling'),
+        ...(number('losses') > 0
+            ? { losses: { count: number('losses'), away: s.get('away') === 'yes', awayMs: number('away_ms'), lastMs: number('last_ms'), at: number('lost_at'), card: s.get('lost') ?? s.get('device')! } }
+            : {}),
+    };
+}
+
+/** What the computer's own choice of a card is called: PipeWire or another sound server, not a card with a cable. */
+const SYSTEM_DEFAULT = 'System Default';
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+
+/** A card that went away, in words: a few for the top bar, a title and a sentence for the toast. */
+export function describeLosses(losses: CardLosses): { short: string; title: string; detail: string } {
+    const { count, away, lastMs, at, card } = losses;
+    const system = card === SYSTEM_DEFAULT;
+    const name = system ? 'Sound output' : card;
+    const times = count === 1 ? '' : ` ${count} times`;
+    const when = count === 1 ? `At ${clock(at)}.` : `${count} times so far, last at ${clock(at)}.`;
+    return {
+        short: away ? `${name} is gone` : system ? `${name} stopped${times}` : `${name} was gone${times}`,
+        title: away ? `${name} is gone` : system ? `${name} stopped for ${seconds(lastMs)}` : `${name} lost its connection for ${seconds(lastMs)}`,
+        detail: `${when} ${away ? 'It plays again as soon as it is back.' : system ? 'It came back by itself.' : 'Check its cable.'}`,
     };
 }
 
@@ -273,7 +314,8 @@ export function describeAudio(audio: CoreAudio): string {
             ? 'no dropouts'
             : `${audio.underruns} dropout${audio.underruns === 1 ? '' : 's'} (${((audio.silent / audio.rate) * 1000).toFixed(0)} ms of silence)`,
     ];
-    return `${parts.join(', ')}.${audio.muted ? ' Held: the patch runs, the card is given silence.' : ''}`;
+    const lost = audio.losses ? ` ${audio.losses.card} went away ${audio.losses.count === 1 ? 'once' : `${audio.losses.count} times`}, last at ${clock(audio.losses.at)}.` : '';
+    return `${parts.join(', ')}.${lost}${audio.muted ? ' Held: the patch runs, the card is given silence.' : ''}`;
 }
 
 /** A note as `played` says it: `on 60 0.8`, `off 60`, `off all`, with `channel=` when set. */

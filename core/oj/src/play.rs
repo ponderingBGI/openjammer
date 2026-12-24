@@ -20,6 +20,12 @@ pub struct Player {
     beat: Beat,
 }
 
+/// The song's lanes can move what a knob of a device turns.
+fn part_hands(program: &mut Program, library: &Library) {
+    let spec = |kind: &str| library.kinds.get(kind).map(|found| &found.spec);
+    oj_timeline::host::part_hands(program, spec, oj_notes::by_hand);
+}
+
 impl Player {
     /// Load the kinds of `program` and stand at its start.
     pub fn new(program: Program, library: &Library, sample_rate: u32) -> Result<Player, String> {
@@ -29,11 +35,12 @@ impl Player {
     /// [`Player::new`] in a sandbox the caller made and set up (a live one
     /// for a served patch, one that only plans for `oj make --plan`).
     pub fn with_sandbox(
-        program: Program,
+        mut program: Program,
         library: &Library,
         sample_rate: u32,
         mut sandbox: Sandbox,
     ) -> Result<Player, String> {
+        part_hands(&mut program, library);
         sandbox.prepare(&program, library)?;
         let mut player = Player {
             beat: Beat::new(&program, sample_rate, MAIN_RATE),
@@ -215,19 +222,27 @@ impl Player {
 
     fn swap_with(
         &mut self,
-        program: Program,
+        mut program: Program,
         library: &Library,
         looked: &Looked,
         stock: impl FnOnce(&mut Player),
     ) -> Result<(), String> {
+        part_hands(&mut program, library);
+        // One that went into a group or came out of one plays on.
+        let plays = |kind: &str| library.kinds.get(kind).is_some_and(|k| !k.spec.job);
+        let moved = oj_core::moved(self.engine.program(), &program, plays);
+        self.rename(&moved);
         if let Err(reason) = self.sandbox.prepare_looked(&program, library, looked) {
             // Getting ready may have stopped half way: put the old plan back.
+            let back: Vec<_> = moved.into_iter().map(|(from, to)| (to, from)).collect();
+            self.rename(&back);
             let _ = self.sandbox.prepare(self.engine.program(), library);
             return Err(reason);
         }
         let fresh = self.beat.swap(self.engine.program(), &program);
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
         engine.carry(&self.engine);
+        oj_timeline::host::take_held(&mut self.sandbox.timeline, &mut engine);
         self.engine = engine;
         stock(self);
         self.start_plugins(!self.sandbox.plugins.live);
@@ -237,6 +252,14 @@ impl Player {
             self.run(clock, 0);
         }
         Ok(())
+    }
+
+    /// Call nodes by other names, each old one with its new one.
+    fn rename(&mut self, moved: &[(String, String)]) {
+        self.engine.rename(moved);
+        for (from, to) in moved {
+            self.sandbox.rename(from, to);
+        }
     }
 
     /// The sample rate the patch runs at.
@@ -269,7 +292,7 @@ impl Player {
         // Notes played live are given in the block that holds their frame.
         self.sandbox.notes.begin(self.beat.done(), frames);
         self.sandbox.transports.begin(self.beat.done(), frames);
-        self.sandbox.timeline.begin_block();
+        self.sandbox.timeline.begin_block(frames);
         self.engine.block(&mut self.sandbox, frames);
         self.sandbox.notes.end();
         if !self.sandbox.plugins.latencies.is_empty() {

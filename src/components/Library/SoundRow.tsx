@@ -62,8 +62,9 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
 
     const seconds = row.seconds ?? shape?.seconds;
     const ready = () => {
-        if (hash) void readySound(session, hash);
-        else if (file && isShort(file.sound)) void readyFile(row.id, () => fileOfSound(file.folder, file.sound.path, false));
+        if (hash) {
+            if (isShort({ seconds, size: kept!.blob.size })) void readySound(session, hash);
+        } else if (file && isShort(file.sound)) void readyFile(row.id, () => fileOfSound(file.folder, file.sound.path, false));
     };
     const partOf = (event: MouseEvent) => {
         const box = wave.current!.getBoundingClientRect();

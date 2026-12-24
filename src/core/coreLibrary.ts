@@ -12,7 +12,8 @@
  *   the trash live on those items, so they follow the bytes (the hash) from
  *   project to project, and are undone with `recordLibraryEdit`. Syncing the list is a fact about the engine, never an undo step.
  * - **Adding** a file keeps its bytes beside the patch with `keep` (a sound the
- *   kinds cannot read is made a WAV first, as a load on a node does); **using**
+ *   kinds cannot read is made a WAV first, as a load on a node does, and a song
+ *   stays as its file was made); **using**
  *   one is `placeSound` (`dropFiles.ts`), one step of undo.
  */
 
@@ -21,8 +22,9 @@ import { useGraphStore } from '../store/graphStore';
 import { TRASH, useLibraryStore, type LibraryItem } from '../store/libraryStore';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
-import { BLOB_MAX, blobName, sha256Hex, type StoredBlob } from './coreLive';
+import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type StoredBlob } from './coreLive';
 import { asWav, SOUND_FILE } from './coreSamples';
+import { asSample, songOf } from './playerSongs';
 import { splitRef } from './protocol';
 
 /** The library the core's blobs are items of, in `libraryStore`. */
@@ -91,6 +93,14 @@ export function syncCoreLibrary(list: readonly StoredBlob[], now = Date.now()): 
     if (changed) useLibraryStore.setState({ items });
 }
 
+/** A take a recorder made has its name from the first: nothing in the patch names it yet. Returns what stops listening. */
+export function attachTakeNames(session: CoreSession): () => void {
+    return session.on('recorded', (_node, constant) => {
+        const take = parseBlobRef(constant);
+        if (take) syncCoreLibrary([{ hash: take.hash, size: 0, where: 'here', name: take.name, readers: [] }]);
+    });
+}
+
 /** What a sound is called on the shelf: its name, without the ending of its file. */
 export const shownName = (item: LibraryItem): string => item.fileName.replace(SOUND_FILE, '');
 
@@ -128,6 +138,9 @@ export function readWords(words: string, had: readonly string[]): { name: string
 
 /** What the file of a blob is called: as the patch says, else as it was when it was added. Empty when nobody said. */
 export const fileOf = (blob: StoredBlob): string => blob.name || useLibraryStore.getState().items[itemIdOf(blob.hash)]?.relativePath || '';
+
+/** The ending of a kept sound's file, whatever a person calls it: a song keeps its own, every other sound is a WAV. */
+export const endingOf = (blob: StoredBlob): string => SOUND_FILE.exec(fileOf(blob))?.[0] ?? '.wav';
 
 /** Whether the patch or its song plays a sound. */
 export const inUse = (blob: StoredBlob): boolean => blob.readers.length > 0 || blob.name !== '';
@@ -170,23 +183,22 @@ export function libraryRows(
 
 /** The constant an input is set to for a row: `blob:<hash>:<name>`. */
 export function constantOf(row: Pick<CoreLibraryRow, 'blob' | 'item'>): string {
-    // Every sound that is kept is a WAV, whatever its file was and whatever a person calls it.
-    return `blob:${row.blob.hash}:${blobName(shownName(row.item))}.wav`;
+    return `blob:${row.blob.hash}:${blobName(shownName(row.item))}${endingOf(row.blob)}`;
 }
 
 /** What became of one file added to the library. */
 type AddResult = { file: string; hash: string } | { file: string; why: string };
 
 /**
- * Add files to the library: each sound file as the kinds read it (a WAV of
- * 16-bit whole numbers or 32-bit floats as it is, anything else the browser
- * decodes made one), kept beside the patch with `keep`. Files that are not
- * sound are left out and said. Resolves once each is kept or refused.
+ * Add files to the library: a song as its file was made, any other sound file
+ * as the kinds read it (a WAV of 16-bit whole numbers or 32-bit floats as it
+ * is, anything else the browser decodes made one), kept beside the patch with `keep`. Files that are not
+ * sound are left out and said. Without `songs`, for the timeline, a song is
+ * made a WAV too: its clips are read whole, which must not take time where the sound is made. Resolves once each is kept or refused.
  */
-export async function addToLibrary(session: CoreSession, files: readonly File[], progress?: (file: string) => void): Promise<AddResult[]> {
+export async function addToLibrary(session: CoreSession, files: readonly File[], songs = true): Promise<AddResult[]> {
     const results: AddResult[] = [];
     for (const file of files) {
-        progress?.(file.name);
         if (!SOUND_FILE.test(file.name) && !file.type.startsWith('audio/')) {
             results.push({ file: file.name, why: 'not a sound file' });
             continue;
@@ -197,7 +209,13 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
         }
         // A file that cannot be read is said, and the others are still added.
         const made = await file.arrayBuffer().then(
-            (bytes) => asWav(new Uint8Array(bytes), file.name),
+            async (buffer) => {
+                const bytes = new Uint8Array(buffer);
+                const song = songs ? await songOf(bytes, file.name) : null;
+                if (song) return song;
+                const sound = await asWav(bytes, file.name);
+                return typeof sound === 'string' ? sound : { ...sound, seconds: sound.wav.frames / sound.wav.rate };
+            },
             (error: unknown) => `could not be read: ${error instanceof Error ? error.message : String(error)}`,
         );
         if (typeof made === 'string') {
@@ -218,9 +236,7 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
             useLibraryStore.getState().updateItem(id, {
                 // As the file is written, not as a patch writes it; a name a person gave it stays.
                 fileName: item.fileName === item.relativePath ? file.name : item.fileName,
-                duration: made.wav.rate > 0 ? made.wav.frames / made.wav.rate : 0,
-                sampleRate: made.wav.rate,
-                channels: made.wav.channels,
+                duration: made.seconds,
             });
             // It was taken off the shelf once, and is brought again.
             useLibraryStore.getState().restoreItem(id);
@@ -230,7 +246,7 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
     return results;
 }
 
-/** Set a `bytes` input of a node to a row's bytes, one step of undo. */
-export function loadOnNode(binding: CoreGraphBinding, nodeId: string, port: string, row: Pick<CoreLibraryRow, 'blob' | 'item'>): Promise<boolean> {
-    return binding.setInput(nodeId, port, constantOf(row), `Load ${row.item.fileName}`);
+/** Set an input that plays a sample to a row's sound, one step of undo. */
+export async function loadOnNode(binding: CoreGraphBinding, nodeId: string, port: string, row: Pick<CoreLibraryRow, 'blob' | 'item'>): Promise<boolean> {
+    return binding.setInput(nodeId, port, await asSample(binding.session, constantOf(row)), `Load ${row.item.fileName}`);
 }

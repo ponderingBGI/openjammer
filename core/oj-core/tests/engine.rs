@@ -668,6 +668,7 @@ fn a_manifest_gives_each_type_a_default_it_can_hold() {
         .iter()
         .all(|p| p.default == Const::Nothing && p.is_blob()));
     let kind = KindSpec {
+        beside: false,
         ins: kind.ins[..4].to_vec(),
         ..kind
     };
@@ -1487,4 +1488,90 @@ fn a_whole_sound_is_heard_piece_by_piece_with_nothing_left_out() {
     let now = engine.overhear(0, 0, u64::MAX).unwrap();
     assert_eq!((now.frame, now.samples.len()), (since + 1900, 0));
     assert_eq!(now.say(1000), format!("{} 1000 1 -", since + 1900));
+}
+
+/// Runs `gain` beside the engine: it reads its input when it begins, and
+/// writes its output only when it is asked to finish.
+struct Beside {
+    inner: Native,
+    works: Vec<(u32, Vec<f32>)>,
+    said: Vec<String>,
+    nodes: Vec<String>,
+}
+
+impl Runner for Beside {
+    fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+        self.inner.run(step, io);
+    }
+
+    fn begin(&mut self, step: &Step, io: &mut Io<'_>) -> bool {
+        let beside = self.inner.kinds[step.kind as usize] == "gain";
+        self.said.push(self.nodes[step.node as usize].clone());
+        match beside {
+            true => {
+                let g = io.value(&step.ins[1]);
+                let made = io.stream(&step.ins[0]).iter().map(|i| i * g).collect();
+                self.works.push((step.node, made));
+            }
+            false => self.run(step, io),
+        }
+        beside
+    }
+
+    fn finish(&mut self, step: &Step, io: &mut Io<'_>) {
+        let at = self.works.iter().position(|(n, _)| *n == step.node);
+        let (_, made) = self.works.remove(at.expect("it was begun"));
+        io.stream_out(step.outs[0]).copy_from_slice(&made);
+        self.said
+            .push(format!("{}!", self.nodes[step.node as usize]));
+    }
+}
+
+#[test]
+fn nodes_that_work_beside_the_engine_do_so_at_the_same_time() {
+    // Two chains of two such nodes, and one that nobody listens to.
+    let text = "node a const value=1\nnode a1 gain gain=2\nnode a2 gain gain=3\n\
+                node b const value=5\nnode b1 gain gain=0.5\nnode b2 gain gain=0.1\n\
+                node lost gain gain=4\nnode m mix\nnode o out\n\
+                wire a.audio -> a1.audio\nwire a1.audio -> a2.audio\nwire a2.audio -> m.a\n\
+                wire b.audio -> b1.audio\nwire b1.audio -> b2.audio\nwire b2.audio -> m.b\n\
+                wire b.audio -> lost.audio\nwire m.audio -> o.audio";
+    let mut kinds = kinds();
+    kinds.get_mut("gain").unwrap().beside = true;
+    let program = compile(&Patch::parse(text).unwrap(), &kinds).unwrap();
+    let mut runner = Beside {
+        inner: Native {
+            kinds: program.kinds.clone(),
+            heard: Vec::new(),
+        },
+        works: Vec::new(),
+        said: Vec::new(),
+        nodes: program.nodes.clone(),
+    };
+    let mut engine = Engine::new(program.clone(), 48_000.0, 8);
+    let node = |name: &str| program.nodes.iter().position(|n| n == name).unwrap() as u32;
+    for (name, _) in [("a1", 2.0), ("b2", 0.25), ("lost", 20.0)] {
+        engine.overhear(node(name), 0, 0);
+    }
+    for _ in 0..3 {
+        runner.said.clear();
+        engine.block(&mut runner, 8);
+        assert!(runner.works.is_empty(), "all are done when the block ends");
+        // Every node that can is begun before the first is waited for.
+        let first = runner.said.iter().position(|s| s.ends_with('!')).unwrap();
+        for early in ["a1", "b1"] {
+            assert!(runner.said[..first].contains(&early.to_string()));
+        }
+        let at = |what: &str| runner.said.iter().position(|s| s == what).unwrap();
+        assert!(at("b2") < at("a2!"), "{:?}", runner.said);
+    }
+    assert_eq!(runner.inner.heard, vec![6.25; 24]);
+    // Whoever looks at an output sees what came, not what was there before.
+    for (name, value) in [("a1", 2.0), ("b2", 0.25), ("lost", 20.0)] {
+        let piece = engine.overhear(node(name), 0, 0).unwrap();
+        assert!(
+            piece.samples.iter().all(|s| *s == value),
+            "{name}: {piece:?}"
+        );
+    }
 }

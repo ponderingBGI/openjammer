@@ -88,6 +88,31 @@ describe('keymap arbiter', () => {
         expect(run).not.toHaveBeenCalled();
     });
 
+    it('Shift with a letter is that letter\'s shortcut, unless the two mean something together', () => {
+        const loop = vi.fn(() => true);
+        const zoom = vi.fn(() => true);
+        const plain = vi.fn(() => true);
+        registerBindingSet({ id: 'song', scope: 'surface', surface: 'canvas', entries: [
+            { actionId: 'test.loop', defaultBinding: { key: 'l' }, run: loop },
+            { actionId: 'test.plain', defaultBinding: { key: 'z' }, run: plain },
+        ] });
+        registerBindingSet({ id: 'app', scope: 'global', entries: [{ actionId: 'test.zoom', defaultBinding: { key: 'z', shift: true }, run: zoom }] });
+        const shifted = key('L', { shiftKey: true });
+        expect(resolveKeydown(shifted)).toBe(true);
+        expect(shifted.defaultPrevented).toBe(true);
+        expect(loop).toHaveBeenCalledOnce();
+        // What it means with Shift comes first, however far out.
+        expect(resolveKeydown(key('Z', { shiftKey: true }))).toBe(true);
+        expect(zoom).toHaveBeenCalledOnce();
+        expect(plain).not.toHaveBeenCalled();
+        // With Ctrl it is another shortcut.
+        expect(resolveKeydown(key('L', { shiftKey: true, ctrlKey: true }))).toBe(false);
+        // Under a dialog nothing of the page answers.
+        registerBindingSet({ id: 'dialog', scope: 'modal', entries: [] });
+        expect(resolveKeydown(key('L', { shiftKey: true }))).toBe(false);
+        expect(loop).toHaveBeenCalledOnce();
+    });
+
     it('G1: bare Tab yields to editable and dialog-focusable targets', () => {
         const run = vi.fn(() => true);
         registerBindingSet({ id: 'global', scope: 'global', entries: [{ actionId: 'view.toggleArrangement', run }] });
@@ -203,6 +228,26 @@ describe('keymap arbiter', () => {
         expect(resolveKeydown(key('z', { ctrlKey: true }, child))).toBe(true);
         expect(parentInherited).toHaveBeenCalledOnce();
         parent.remove();
+    });
+
+    it('keys about the song answer from the canvas while the timeline is in sight, after the canvas\' own', () => {
+        const loop = vi.fn(() => true);
+        const split = vi.fn(() => true);
+        const canvas = vi.fn(() => false);
+        registerBindingSet({ id: 'canvas', scope: 'surface', surface: 'canvas', entries: [{ actionId: 'arrangement.loop', defaultBinding: { key: 'l' }, run: canvas }] });
+        registerBindingSet({ id: 'timeline', scope: 'surface', surface: 'arrangement', entries: [
+            { actionId: 'arrangement.loop', defaultBinding: { key: 'l' }, fromCanvas: true, run: loop },
+            { actionId: 'arrangement.split', defaultBinding: { key: 's' }, run: split },
+        ] });
+        useUiViewStore.setState({ dockOpen: true });
+        expect(resolveKeydown(key('l'))).toBe(true);
+        expect(canvas).toHaveBeenCalledOnce();
+        expect(loop).toHaveBeenCalledOnce();
+        expect(resolveKeydown(key('s'))).toBe(false);
+        expect(split).not.toHaveBeenCalled();
+        useUiViewStore.setState({ dockOpen: false });
+        expect(resolveKeydown(key('l'))).toBe(false);
+        expect(loop).toHaveBeenCalledOnce();
     });
 
     it('Tab opens and closes the timeline every time, from wherever the hands are', () => {

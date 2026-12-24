@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { Hint, Knob, LaneButton } from '@openjammer/oj-ui';
+import { Hint, IconChevronRight, Knob, LaneButton } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
-import { TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
+import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
 import { trackRecordInput, trackRecordKind } from '../../song/recording';
 import { trackIsBound } from '../../song/trackBinding';
 import { songId } from '../../core/coreSongNotes';
@@ -12,6 +12,9 @@ import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { NameField } from '../Nodes/NameField';
+import { carryLane, type Pull } from './carryLane';
+import { fold } from './groupLanes';
+import { useSongValue } from '../Nodes/useSongValue';
 import { holdLevel, placeOfDb, placeOfGain, sayDb, sayPan, setLevel } from './laneLevel';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { registerTimelineLevelWriter } from './timelineSignalLevels';
@@ -35,65 +38,30 @@ function choose(event: ReactPointerEvent, arrangement: Arrangement, trackId: str
     } else context.setSelection('arrangement', { trackIds: [trackId] });
 }
 
-/** Where a hand on the header takes it, once it has gone far enough to tell. */
-interface Pull {
-    move: (event: PointerEvent) => void;
-    end: (kept: boolean) => void;
-}
-
-/** Carry a track up or down: it goes with the hand, and the others make room where it would land. */
-function carry(header: HTMLElement, pointerId: number, trackId: string, startY: number): Pull | null {
-    const row = header.closest<HTMLElement>('[data-track-id]');
-    const rows = row?.parentElement ? [...row.parentElement.querySelectorAll<HTMLElement>(':scope > [data-track-id]')] : [];
-    const from = row ? rows.indexOf(row) : -1;
-    if (!row || from < 0) return null;
-    const places = rows.map((item) => item.getBoundingClientRect());
-    const own = places[from]!;
-    let to = from;
-    // Only now: a pointer taken on the press would take the double click from the name.
-    try { header.setPointerCapture(pointerId); } catch { /* Window listeners own completion. */ }
-    row.classList.add('is-carried');
-    row.parentElement?.classList.add('is-sorting');
-    return {
-        move(event) {
-            const by = event.clientY - startY;
-            const middle = own.top + own.height / 2 + by;
-            to = places.filter((place, index) => index !== from && place.top + place.height / 2 < middle).length;
-            rows.forEach((item, index) => {
-                const makesRoom = index > from && index <= to ? -own.height : index < from && index >= to ? own.height : 0;
-                item.style.transform = item === row ? `translateY(${by}px)` : makesRoom ? `translateY(${makesRoom}px)` : '';
-            });
-        },
-        end(kept) {
-            for (const item of rows) item.style.transform = '';
-            row.classList.remove('is-carried');
-            row.parentElement?.classList.remove('is-sorting');
-            const target = rows[to]?.dataset.trackId;
-            const index = useArrangementStore.getState().arrangement?.tracks.findIndex((item) => idOf(item) === target) ?? -1;
-            if (kept && to !== from && index >= 0) useArrangementStore.getState().apply({ kind: 'moveTrack', trackId, index });
-        },
-    };
-}
-
 /**
  * What stands left of a lane: the name of its instrument, on the track's
  * colour. The colour reaches as far as the track is loud, and what it plays
  * runs along inside it. Pull the header sideways for its level, up or down for
- * its place. Mute, solo and where it stands between left and right come when
+ * its place, or onto another to go together with it. Mute, solo and where it stands between left and right come when
  * the hand does, and stay while they are on; the rest is in the ring of tools
  * (`laneTools.tsx`). The strip on its edge is pressed for another colour.
  */
-export function TrackHeader({ track, arrangement, laneHeight, blank = false, children }: {
+export function TrackHeader({ track, arrangement, laneHeight, blank = false, silent = track.mute === true, folded, children }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     laneHeight: number;
     /** Before there is a song: only a name. */
     blank?: boolean;
+    /** It is not heard: it is muted, or a group it is in is. */
+    silent?: boolean;
+    /** Of a group: how far its lanes are folded into it, 0 to 1. */
+    folded?: number;
     children?: ReactNode;
 }) {
     const trackId = idOf(track);
     const name = track.name ?? track.ref;
-    const gainDb = track.gainDb ?? 0;
+    // Where the song has it, when a line below the track moves it.
+    const gainDb = useSongValue(outputStageRefs(track).gain) ?? track.gainDb ?? 0;
     const pan = track.pan ?? 0;
     const armed = useArrangementStore((state) => state.armedTrackIds.includes(trackId));
     const isRecording = useArrangementStore((state) => state.isRecording);
@@ -136,7 +104,7 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, chi
                 const [dx, dy] = [Math.abs(native.clientX - startX), Math.abs(native.clientY - startY)];
                 if (!pull) {
                     if (Math.max(dx, dy) < POINTER_DRAG_THRESHOLD_PX) return;
-                    if (dy >= dx) pull = carry(header, pointerId, trackId, startY);
+                    if (dy >= dx) pull = carryLane(header, pointerId, trackId, startY);
                     else if (mixes) {
                         try { header.setPointerCapture(pointerId); } catch { /* Window listeners own completion. */ }
                         pull = holdLevel(trackId, faderRef.current!.getBoundingClientRect().width || 1, native.clientX);
@@ -167,7 +135,7 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, chi
     return (
         <div
             ref={headerRef}
-            className={`arrangement-track__header${laneHeight < 56 ? ' is-short' : ''}${blank ? ' is-blank' : ''}${track.mute ? ' is-silent' : ''}${turned ? ` is-turned is-turned-${turned}` : ''}`}
+            className={`arrangement-track__header${laneHeight < 56 ? ' is-short' : ''}${blank ? ' is-blank' : ''}${silent ? ' is-silent' : ''}${folded === undefined ? '' : ' is-group'}${turned ? ` is-turned is-turned-${turned}` : ''}`}
             onPointerDown={onPointerDown}
         >
             <div ref={faderRef} className="arrangement-track__fader" style={{ '--level': mixes ? placeOfDb(gainDb) : 0 } as CSSProperties}>
@@ -188,6 +156,7 @@ export function TrackHeader({ track, arrangement, laneHeight, blank = false, chi
             <span className="arrangement-track__stripe">
                 {!blank && <input type="color" aria-label={`Colour for ${name}`} value={swatchHex} onPointerDown={resolveSwatch} onFocus={resolveSwatch} onChange={(event) => useArrangementStore.getState().apply({ kind: 'setTrackColor', trackId, color: event.target.value })} />}
             </span>
+            {folded !== undefined && <Hint {...(folded > 0.5 ? HINTS.groupOpen : HINTS.groupFold)}><button type="button" className="arrangement-track__fold" aria-expanded={folded <= 0.5} aria-label={`${folded > 0.5 ? 'Open' : 'Fold'} ${name}`} onClick={() => fold(trackId)}><IconChevronRight size={16} style={{ transform: `rotate(${90 * (1 - folded)}deg)` }} /></button></Hint>}
             <span className="arrangement-track__title">
                 <span className="arrangement-track__name" onDoubleClick={() => { if (!blank) setNaming(true); }}>
                     {naming ? <NameField name={name} onName={(next) => { setNaming(false); void renameTrack(trackId, next); }} onLeave={() => setNaming(false)} /> : name}

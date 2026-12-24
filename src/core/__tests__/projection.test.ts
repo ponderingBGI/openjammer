@@ -181,9 +181,9 @@ describe('the face table', () => {
     });
 
     it('offers a button for each trigger input that follows nothing', () => {
-        // A looper's ring draws its own; the same kind under an id with no panel has a button for each.
+        // A looper's card draws its own; the same kind under an id with no panel has a button for each.
         const looper = { ...KINDS.get('audio.looper')!, id: 'test.triggers' };
-        expect(triggerInputs(looper).map((p) => p.name)).toEqual(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo']);
+        expect(triggerInputs(looper).map((p) => p.name)).toEqual(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back']);
         expect(triggerInputs(KINDS.get('ctl.transport')!).map((p) => p.name)).toEqual(['play', 'pause', 'stop', 'seek']);
         expect(triggerInputs(KINDS.get('audio.click')!)).toEqual([]);
         // The card makes room for them.
@@ -295,8 +295,8 @@ describe('projecting a patch onto the graph store', () => {
         expect(unknown.connections.get('out.audio')!.sourcePortId).not.toBe('audio');
     });
 
-    it('binds an existing face to the kind: the multiplier reads the gain', () => {
-        const slice = projectGraph(model(['node g audio.gain gain=0.8']), emptyOverlay());
+    it('binds an existing face to the kind: the multiplier reads its number', () => {
+        const slice = projectGraph(model(['node g ctl.multiply b=0.8']), emptyOverlay());
         const g = slice.nodes.get('g')!;
         expect(g.type).toBe('multiplier');
         expect(g.data).toMatchObject({ factor: 0.8 });
@@ -362,6 +362,9 @@ describe('intents become ops', () => {
             lines: ['node filter2 audio.filter cutoff=20000', 'layout node filter2 place x=10 y=21'],
         });
         expect(addNodeLines(m, 'audio.filter', { x: 0, y: 0 }, new Map(), new Set(['filter2'])).id).toBe('filter3');
+        // A distortion is no shock in the middle of a song, unless a level is asked for.
+        expect(addNodeLines(m, 'audio.distortion', undefined).lines).toEqual(['node distortion audio.distortion level=0.3']);
+        expect(addNodeLines(m, 'audio.distortion', undefined, new Map([['level', 1]])).lines).toEqual(['node distortion audio.distortion level=1']);
     });
 
     it('connects into an input, replacing its wire', () => {
@@ -386,6 +389,12 @@ describe('intents become ops', () => {
             'layout set b.x 50',
             'layout set b.y 60',
         ]);
+    });
+
+    it('gives a transport that is not shown no place when another card moves: it stays out of sight', () => {
+        const patch = ['node a ctl.lfo', 'node b ctl.lfo', 'node transport ctl.transport autoplay=0'];
+        const lines = moveLines(model(patch), emptyOverlay(), new Map([['b', { x: 50, y: 60 }]]));
+        expect(lines.map((line) => line.split(' ')[2])).toEqual(['a', 'b']);
     });
 
     it('puts every node back where it was when its first move is undone, whatever has been unwired since', () => {
@@ -414,9 +423,9 @@ describe('intents become ops', () => {
     });
 
     it('sets what a face turns, clamped to the input, and keeps the face fields with no input on screen', () => {
-        const m = model(['node f audio.gain', 'node o audio.out', 'node g audio.saw']);
+        const m = model(['node f ctl.multiply', 'node o audio.out', 'node g audio.saw']);
         const overlay = emptyOverlay();
-        expect(dataLines(m, overlay, 'f', { factor: 0.5 })).toEqual({ lines: ['set f.gain 0.5'], ui: {} });
+        expect(dataLines(m, overlay, 'f', { factor: 0.5 })).toEqual({ lines: ['set f.b 0.5'], ui: {} });
         expect(dataLines(m, overlay, 'o', { volume: 0.4 })).toEqual({ lines: ['set o.volume 0.4'], ui: {} });
         expect(dataLines(m, overlay, 'o', { isMuted: true, deviceId: 'usb' })).toEqual({ lines: ['set o.mute 1'], ui: { deviceId: 'usb' } });
         expect(dataLines(m, overlay, 'g', { freq: 50000, touchedParams: [0] })).toEqual({ lines: ['set g.freq 20000'], ui: { touchedParams: [0] } });
@@ -498,6 +507,13 @@ describe('intents become ops', () => {
         const cut = m.kinds.get('audio.lowpass')!.in.find((port) => port.name === 'cutoff')!;
         const kinds = new Map(m.kinds).set('clap.hall', { id: 'clap.hall', in: Array.from({ length: 40 }, (_, n) => ({ ...cut, name: `p${n}` })), out: [], plugin: { format: 'clap' } } as unknown as Kind);
         expect(restingSize({ ...m, kinds }, 'clap.hall').width).toBe(500);
+    });
+
+    it('keeps room for the dials under a picture, in height and not in width', () => {
+        const size = (kind: string) => restingSize(model([]), kind);
+        // As drawn: 262 by 288 with dials under the picture, 262 by 205 without.
+        for (const kind of ['audio.chorus', 'audio.flanger', 'audio.phaser', 'audio.tremolo']) expect(size(kind), kind).toEqual({ width: 258, height: 288 });
+        for (const kind of ['audio.compressor', 'audio.duck', 'audio.reverb']) expect(size(kind), kind).toEqual({ width: 258, height: 205 });
     });
 
     it('says which inputs a wire drives, and gives text and colour inputs to the generic face', () => {

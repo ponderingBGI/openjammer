@@ -62,6 +62,13 @@ impl Scratch {
         self.path(name)
     }
 
+    fn write_kind(&self, kind: &str, ports: &str, code: &str) {
+        std::fs::create_dir_all(self.0.join("kinds").join(kind)).unwrap();
+        self.write(&format!("kinds/{kind}/kind.oj"), ports);
+        self.write(&format!("kinds/{kind}/kind.rs"), code);
+        self.write(&format!("kinds/{kind}/README.md"), "A test kind.\n");
+    }
+
     /// Hold the turn at every file changed here so far, as another writer
     /// would, until what this gives is dropped. The locks are in the home of
     /// the engine under test, which is not the home of the test itself.
@@ -97,6 +104,8 @@ impl Scratch {
             .env_remove("OJ_TRUST")
             .env_remove("CLAP_PATH")
             .env_remove("OJ_CLAP_DIRS")
+            .env_remove("OJ_PLUGIN_HOMES")
+            .env_remove("XDG_CONFIG_HOME")
             // Editors are stubs without a display; a test that wants a
             // window names one.
             .env_remove("DISPLAY");
@@ -941,6 +950,37 @@ fn touching_a_control_while_learning_makes_it_a_port_the_patch_keeps() {
 }
 
 #[test]
+fn a_plugin_plays_on_with_its_editor_open_when_it_goes_into_a_group() {
+    let s = Scratch::new("grouped");
+    s.scan();
+    let patch = s.write(
+        "grouped.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    served.tell(&["editor-open", "m"]);
+    served.wait_for("plugins", "editor=open", Duration::from_secs(10));
+    let said = served.tell(&["group group.1 g m"]);
+    assert!(said.contains("undo del g"), "{said}");
+    let said = served.tell(&["plugins"]);
+    assert!(
+        said.contains("g/m") && said.contains("running") && said.contains("editor=open"),
+        "{said}"
+    );
+    let said = served.tell(&["ungroup g"]);
+    assert!(said.contains("undo "), "{said}");
+    let said = served.tell(&["plugins"]);
+    assert!(
+        !said.contains("g/m") && said.contains("running") && said.contains("editor=open"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_learn_taken_back_leaves_the_next_control_touched_in_more() {
     let s = Scratch::new("unlearn");
     s.scan();
@@ -1174,6 +1214,100 @@ fn a_plugin_host_reads_only_its_folder_and_opens_no_network() {
     let (state, report) = reached(&s, "open.oj", &open);
     assert!(report.contains("confined=no"), "{report}");
     assert!(state.ends_with(" read=ok write=ok net=ok"), "{state}");
+}
+
+/// The test plugin under the file name of `sfizz`, which has folders it
+/// shares with other programs.
+fn as_sfizz(s: &Scratch) {
+    let to = s.0.join("clap/sfizz.clap");
+    std::fs::rename(s.0.join("clap/oj-test.clap"), to).unwrap();
+    s.scan();
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_confined_plugin_has_a_home_that_lasts() {
+    let s = Scratch::new("home");
+    s.scan();
+    let homes = s.0.join("home/.local/share/openjammer/plugin-homes");
+    assert!(!homes.exists(), "a scan leaves nothing behind");
+    // The plugin reads the file, then writes it: only the second engine
+    // finds it.
+    let kept = [("OJ_TEST_SNOOP", "~/Documents/kept.written")];
+    let (state, report) = reached(&s, "first.oj", &kept);
+    assert!(state.contains(" read=denied write=ok "), "{state}");
+    let (state, _) = reached(&s, "second.oj", &kept);
+    assert!(state.contains(" read=ok write=ok "), "{state}");
+    assert!(homes.join("oj-test/Documents/kept.written").is_file());
+    assert!(!s.0.join("home/Documents").exists());
+
+    // An empty OJ_PLUGIN_HOMES means a home that goes with the host.
+    let none = [("OJ_PLUGIN_HOMES", ""), kept[0]];
+    for patch in ["third.oj", "fourth.oj"] {
+        let (state, _) = reached(&s, patch, &none);
+        assert!(state.contains(" read=denied write=ok "), "{state}");
+    }
+
+    // Unconfined, the plugin has the person's home, as in any other program.
+    std::fs::write(s.0.join("home/own.txt"), "the person's").unwrap();
+    let own = ("OJ_TEST_SNOOP", "~/own.txt");
+    let (state, _) = reached(&s, "open.oj", &[own, ("OJ_PLUGINS_UNCONFINED", "1")]);
+    assert!(state.contains(" read=ok write=ok "), "{state}");
+
+    if report.contains("confined=no") {
+        eprintln!("skipped the rest: this kernel cannot confine the plugin host");
+        return;
+    }
+    let own = s.path("home/own.txt");
+    let (state, _) = reached(&s, "shut.oj", &[("OJ_TEST_SNOOP", &own)]);
+    assert!(state.contains(" read=denied write=denied "), "{state}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_plugin_shares_the_folders_it_has_in_other_programs() {
+    let s = Scratch::new("shared-home");
+    as_sfizz(&s);
+    let person = s.0.join("home");
+    let settings = person.join(".config/SFZTools/sfizz");
+    let sounds = person.join("Dokumente/SFZ instruments");
+    for folder in [&settings, &sounds] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("theirs.txt"), "from another program").unwrap();
+    }
+    std::fs::write(person.join(".config/SFZTools/beside.txt"), "not its").unwrap();
+    // The person's desktop names the documents folder in their language.
+    let dirs = "# made by xdg-user-dirs-update\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n";
+    std::fs::write(person.join(".config/user-dirs.dirs"), dirs).unwrap();
+
+    let snoop = "~/.config/SFZTools/sfizz/theirs.txt";
+    let (state, report) = reached(&s, "a.oj", &[("OJ_TEST_SNOOP", snoop)]);
+    assert!(state.contains(" read=ok write=ok "), "{state}");
+    assert!(settings.join("theirs.written").is_file(), "in the person's");
+    let snoop = "~/Documents/SFZ instruments/theirs.txt";
+    let (state, _) = reached(&s, "b.oj", &[("OJ_TEST_SNOOP", snoop)]);
+    assert!(state.contains(" read=ok write=ok "), "{state}");
+    assert!(sounds.join("theirs.written").is_file(), "in the person's");
+    if report.contains("confined=no") {
+        eprintln!("skipped the rest: this kernel cannot confine the plugin host");
+        return;
+    }
+
+    // The folder beside the one it shares is not open to it.
+    let beside = s.path("home/.config/SFZTools/beside.txt");
+    let (state, _) = reached(&s, "c.oj", &[("OJ_TEST_SNOOP", &beside)]);
+    assert!(state.contains(" read=denied write=denied "), "{state}");
+
+    // A plugin that puts a link in its home does not get anything made
+    // where that leads.
+    let private = person.join("private");
+    std::fs::create_dir(&private).unwrap();
+    let home = person.join(".local/share/openjammer/plugin-homes/sfizz");
+    std::fs::remove_dir_all(home.join(".config")).unwrap();
+    std::os::unix::fs::symlink(&private, home.join(".config")).unwrap();
+    let (state, _) = reached(&s, "d.oj", &[("OJ_TEST_SNOOP", "~/.config/x.txt")]);
+    assert!(state.contains(" read=denied write=denied "), "{state}");
+    assert_eq!(std::fs::read_dir(&private).unwrap().count(), 0);
 }
 
 #[test]
@@ -1795,6 +1929,77 @@ fn a_late_plugin_is_let_go_for_its_block_and_counted() {
     served.stop();
 }
 
+#[test]
+fn a_plugin_that_is_late_now_and_then_is_heard_without_a_click() {
+    let s = Scratch::new("late-soft");
+    s.scan();
+    // The furthest a sound went from one sample to the next, so far.
+    s.write_kind(
+        "test.jump",
+        "kind test.jump\nin audio stream\nout most value\n",
+        "pub struct State {\n    last: f32,\n    most: f32,\n}\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             for sample in p.input(IN_AUDIO) {\n\
+                 state.most = state.most.max((*sample - state.last).abs());\n\
+                 state.last = *sample;\n\
+             }\n\
+             p.set(OUT_MOST, state.most);\n\
+         }\n",
+    );
+    // Upside down when it is done in time, and as it came when it is not.
+    let patch = s.write(
+        "soft.oj",
+        "node osc audio.sine freq=440 level=1\nnode w clap.org.openjammer.test.slow delay=0\n\
+         node jump test.jump\nnode words text.number digits=3\nnode say ctl.print\n\
+         node out audio.out\nwire osc.audio -> w.audio\nwire w.audio -> out.audio\n\
+         wire w.audio -> jump.audio\nwire jump.most -> words.value\nwire words.text -> say.text\n",
+    );
+    let deadline = [("OJ_PLUGIN_DEADLINE_MS", "2")];
+    let mut served = Serving::start_with(&s, &patch, &[], &deadline);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    // One block at a time: a sleep of 5 ms is over long before the next set.
+    for _ in 0..6 {
+        served.tell(&["set", "w.delay", "5"]);
+        served.tell(&["set", "w.delay", "0"]);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let said = served.tell(&["plugins"]);
+    let heard = listener.during(Duration::from_millis(300));
+    served.stop();
+    assert!(!said.contains("late=0"), "it was late: {said}");
+    let most = (heard.iter().filter(|l| l.contains("say")))
+        .filter_map(|l| l.split('"').nth(1)?.parse::<f32>().ok())
+        .fold(0.0, f32::max);
+    // The sine itself goes 0.058 from one sample to the next. A cut goes up
+    // to 2.
+    assert!((0.05..0.2).contains(&most), "{most}: {heard:#?}");
+}
+
+#[test]
+fn plugins_that_do_not_wait_for_each_other_work_at_the_same_time() {
+    let s = Scratch::new("beside");
+    s.scan();
+    // Each takes 20 ms for a block of 64 frames, 38 blocks in all.
+    let took = |count: usize| {
+        let mut patch = "node osc audio.sine freq=440\n".to_string();
+        for n in 0..count {
+            patch += &format!(
+                "node w{n} clap.org.openjammer.test.slow delay=20\nnode out{n} audio.out\n\
+                 wire osc.audio -> w{n}.audio\nwire w{n}.audio -> out{n}.audio\n"
+            );
+        }
+        let patch = s.write(&format!("beside{count}.oj"), &patch);
+        let wav = s.path("beside.wav");
+        let began = Instant::now();
+        let (ok, said) = s.oj(&["render", &patch, "--seconds", "0.05", "--out", &wav]);
+        assert!(ok, "{said}");
+        began.elapsed().as_secs_f64()
+    };
+    let (one, four) = (took(1), took(4));
+    assert!(four < one * 2.5, "one {one:.2} s, four {four:.2} s");
+}
+
 const DELAY: &str = "clap.org.openjammer.test.delay";
 
 /// A sine of 240 Hz through the delay plugin, which plays it 100 frames (half
@@ -2243,8 +2448,12 @@ fn a_plugin_that_takes_long_leaves_the_rest_of_the_patch_playing() {
     served.wait_for("plugins", "running", Duration::from_secs(20));
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(underruns(), before);
-    // It has taken the last of them.
-    served.tell(&["save", "p"]);
+    // It has taken the last of them: until then there is nothing to save.
+    let asked = Instant::now();
+    while !served.tell(&["save", "p"]).trim_end().ends_with("ok") {
+        assert!(asked.elapsed() < Duration::from_secs(20), "never saved");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
     assert!(
         state.starts_with("ojtest1 value=0.75 shape=1 played=0 given=1"),

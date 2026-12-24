@@ -51,6 +51,7 @@ import { useEditingContextStore, type GridUnit } from '../../store/editingContex
 import { copySelection, cutSelection, duplicateSelectedRange, paste } from '../../song/editingActions';
 import { useClipboardStore } from '../../store/clipboardStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { playSong } from '../../song/playInk';
 import { timebase } from '../../song/time';
 import { planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
 import type { Found } from './runTool';
@@ -98,7 +99,7 @@ function withMintedIds(verb: Verb, mint: (prefix: string) => string): Verb {
 const EMPTY_SONG: Arrangement = { name: 'Untitled song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
 
 /** How an agent names what a lane moves, said with every read of the song. */
-const LANE_HINT = 'A lane moves its track\'s gain (ref "<track ref>:output:gain", value in dB) or pan (ref "<track ref>:output:pan", -1..1), or one unwired number input of a node: ref "<node>.<port>" with param 0. Play sets the value on the first frame of each block, over the value set by hand; Off gives the input back. A wired input is not moved: the wire wins.';
+const LANE_HINT = 'A lane moves its track\'s gain (ref "<track ref>:output:gain", value in dB) or pan (ref "<track ref>:output:pan", -1..1), or one number input of a node: ref "<node>.<port>" with param 0. Play sets the value on the first frame of each block, over the value set by hand; Off gives the input back. A wired input is not moved, the wire wins; one a knob or fader of a device is wired to is, while no hand turns it.';
 
 /** Verbs the song on the engine does not hold: they would answer ok and change nothing that plays. */
 const NOT_HELD: Record<string, string> = {
@@ -155,7 +156,7 @@ export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: Reado
 }
 
 const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): Players => ({
-    chosen,
+    chosen, kindOf: (node) => patch.nodes.get(node)?.kind,
     whyNot: (node) => whyNoTrack(patch, node, kinds), taken: (id) => patch.nodes.has(id),
     whyNoLane: (node, port, values) => whyNoLane(patch, kinds, node, port, values),
     reaches: (track, node) => track.ref === node || coreTrackParams(patch, kinds, track).some(({ ref }) => ref.startsWith(`${node}.`)),
@@ -175,7 +176,7 @@ function whyNoLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, node: strin
 }
 
 /** Change the song by the lines of `music.ts`: all of them, or none. Done when the engine has it. */
-export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string, chosen?: ChosenInSong): Promise<Found> {
+export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string, chosen?: ChosenInSong): Promise<Found & { tracks?: ReadonlyMap<string, string> }> {
     const { patch, kinds } = binding.model();
     const store = useArrangementStore.getState();
     let plan: ReturnType<typeof planMusic> = { refused: '' };
@@ -183,7 +184,10 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         plan = planMusic(useArrangementStore.getState().arrangement!, ops, playersOf(patch, kinds, chosen), store.mintId);
         if ('refused' in plan) return { ok: false, summary: plan.refused };
         const queued = plan.verbs.length > 0 && store.apply(plan.verbs).status === 'queued';
-        for (const [track, lane] of plan.lanes) useTrackLaneViewStore.getState().showAutomationLane(track, lane);
+        const view = useTrackLaneViewStore.getState();
+        // One that goes only once they let go stays in view until then.
+        if (!queued) for (const [track, lane] of Object.entries(view.automationLaneByTrack)) if (plan.gone.includes(lane)) view.showAutomationLane(track, null);
+        for (const [track, lane] of plan.lanes) view.showAutomationLane(track, lane);
         if (plan.loop !== undefined) store.setLoopEnabled(plan.loop);
         return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };
     });
@@ -191,7 +195,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
     const { then, click } = plan as PlannedMusic;
     if (then && 'play' in then) {
         if (then.play && then.from !== undefined) store.seek(then.from);
-        if (then.play) store.play();
+        if (then.play) playSong();
         else store.stop();
     }
     // The next edit, and the next look, find the tracks in the patch; so do the click and the record.
@@ -207,7 +211,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
             if (recordError) refused = [recordError];
         }
     }
-    return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : written;
+    return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : { ...written, tracks: (plan as PlannedMusic).tracks };
 }
 
 /** Do something to the song as one step of the person's undo, on a new song when there is none. */

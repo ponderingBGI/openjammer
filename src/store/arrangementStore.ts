@@ -136,8 +136,8 @@ export interface SongTransportDriver {
     pause: () => void;
     /** Move the playhead to `tick`, playing or not. */
     seek: (arr: Arrangement, tick: number) => void;
-    /** Loop the song's loop range, or stop looping. */
-    loop: (arr: Arrangement, on: boolean) => void;
+    /** The song's loop was switched on or off (`loopEnabled`). */
+    loop: () => void;
     /** The tempo and meter it is at. Absent, or `null`: it has none of its own. */
     clock?: () => Pick<Arrangement, 'tempoBpm' | 'timeSignature'> | null;
     /** Why a feature is not on this transport yet, for the player to read. */
@@ -437,7 +437,8 @@ interface ArrangementStore {
 
     selectClip: (clipId: string | null) => void;
 
-    play: () => void;
+    /** Play from where the playhead stands, or from `from`; Stop goes back to the playhead's place. */
+    play: (from?: number) => void;
     stop: () => void;
     /** Ask the engine to start again after it never answered. See {@link transportAwaitingEngine}. */
     retryTransport: () => void;
@@ -823,19 +824,20 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
 
         selectClip: (clipId) => set({ selectedClipId: clipId }),
 
-        play: () => {
+        play: (from) => {
             if (get().isPlaying) return;
             const arr = get().arrangement;
             if (!arr) return;
             const state = get();
-            const origin = state.transportPending === 'seek' && state.pendingSeekSample !== null
+            const placed = state.transportPending === 'seek' && state.pendingSeekSample !== null
                 ? sampleToTick(buildTempoMap(arr), state.pendingSeekSample)
                 : state.playheadTick;
+            const origin = from ?? placed;
             try {
                 playCommandSample = tickToSample(buildTempoMap(arr), origin);
                 startPreview(arr, origin);
                 const generation = ++transportGeneration;
-                set({ isPlaying: true, playOriginTick: origin, transportPending: 'play', transportError: null, transportAwaitedCommand: null });
+                set({ isPlaying: true, playOriginTick: placed, transportPending: 'play', transportError: null, transportAwaitedCommand: null });
                 armPendingTransportTimeout(generation, 'play');
             } catch (error) {
                 stopPreview();
@@ -914,9 +916,8 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
 
         setLoopEnabled: (on) => {
             if (songTransport) {
-                const arr = get().arrangement;
                 set({ loopEnabled: on, loopOn: on, punchEnabled: false });
-                if (arr) songTransport.loop(arr, on);
+                songTransport.loop();
                 return;
             }
             // Nothing plays the song: only the switch moves.
@@ -930,10 +931,9 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                     return;
                 }
                 // The punch is the song's punch range, taken when recording starts.
-                const arr = get().arrangement;
                 const unlooped = on && get().loopEnabled;
-                if (unlooped && arr) songTransport.loop(arr, false);
                 set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled, loopOn: on ? false : get().loopOn });
+                if (unlooped) songTransport.loop();
                 return;
             }
             set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled });
@@ -1083,7 +1083,11 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 state.transportPending === 'play' || state.transportMotion !== 1) return playheadTick;
             const map = buildTempoMap(arrangement);
             const elapsedSamples = Math.max(0, visualNow() - transportFrameAtMs) * map.sample_rate / 1000;
-            return sampleToTick(map, state.transportSample + elapsedSamples);
+            const tick = sampleToTick(map, state.transportSample + elapsedSamples);
+            // Between two words of the engine the loop comes round too.
+            const loop = state.loopOn ? arrangement.locations?.find((location) => location.kind === 'loop') : undefined;
+            if (loop?.endTick === undefined || loop.endTick <= loop.startTick || playheadTick >= loop.endTick || tick < loop.endTick) return tick;
+            return loop.startTick + ((tick - loop.endTick) % (loop.endTick - loop.startTick));
         },
     };
 });

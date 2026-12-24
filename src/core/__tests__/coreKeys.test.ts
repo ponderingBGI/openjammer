@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { registerBindingSet } from '../../keymap/registry';
-import { installCoreKeys, KEYS_GONE_MS, keyForCode, labelForKey, modeNode, pressPedal, releasePedal, rowKeyForCode, setKeysMode, setKeysModes, setKeysRows, toggleKeys, useCoreKeys } from '../coreKeys';
+import { installCoreKeys, KEYS_GONE_MS, keyForCode, keysNow, labelForKey, modeNode, pressPedal, releasePedal, rowKeyForCode, setKeysMode, setKeysModes, setKeysRows, toggleKeys, useCoreKeys } from '../coreKeys';
 import { useAudioStore } from '../../store/audioStore';
 
 function fakeSession(sent: string[]): CoreSession {
@@ -100,19 +100,20 @@ describe('the keys of the computer', () => {
         expect(sent).toEqual(['note keys on 48 0.8']);
     });
 
-    it('leaves Enter, Space and Esc to a dropped file that asks, in a keyboard mode too, and still plays the letters', () => {
+    it('leaves Enter and Esc to a dropped file that asks, and Space to a button on it, in a keyboard mode too, and still plays the letters', () => {
         const sent: string[] = [];
         play(sent, { keys: 2 }, 2);
         const ask = document.createElement('div');
         ask.className = 'addon-ask';
         const add = ask.appendChild(document.createElement('button'));
         document.body.append(ask);
-        const on = (code: string) => {
+        const on = (code: string, target: HTMLElement = add) => {
             const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true });
-            add.dispatchEvent(event);
+            target.dispatchEvent(event);
             return event.defaultPrevented;
         };
         expect([on('Space'), on('Enter'), on('Escape')]).toEqual([false, false, false]);
+        expect([on('Enter', ask), on('Escape', ask)]).toEqual([false, false]);
         expect(useAudioStore.getState().currentMode).toBe(2);
         expect(on('KeyZ')).toBe(true);
         // Its Space comes up on the button too while a pointer holds the pedal, and the pedal stays down.
@@ -152,6 +153,31 @@ describe('the keys of the computer', () => {
         // One in a group too.
         toggleKeys('g/keys');
         expect(useCoreKeys.getState().played).toBe('g/keys');
+    });
+
+    it('counts a letter played while no keyboard is on, but no shortcut, no number and none without a keyboard', () => {
+        const missed = () => useCoreKeys.getState().missed;
+        const shortcut = (event: KeyboardEvent) => { if (event.code === 'KeyD') event.preventDefault(); };
+        window.addEventListener('keydown', shortcut);
+        vi.useFakeTimers();
+        const after = (code: string, extra?: KeyboardEventInit) => (press(code, 'keydown', extra), vi.runAllTimers(), missed());
+        try {
+            play([], {});
+            expect(after('KeyZ')).toBe(0);
+            setKeysModes(new Map([['keys', 2]]));
+            expect(after('KeyZ')).toBe(1);
+            expect(after('KeyZ', { repeat: true })).toBe(1);
+            expect(after('KeyZ', { ctrlKey: true })).toBe(1);
+            expect(after('KeyD')).toBe(1);
+            expect(after('Digit3')).toBe(1);
+            expect(after('KeyA')).toBe(1);
+            expect(after('KeyX')).toBe(2);
+            setKeysMode(2);
+            expect(after('KeyZ')).toBe(2);
+        } finally {
+            vi.useRealTimers();
+            window.removeEventListener('keydown', shortcut);
+        }
     });
 
     it('with the keyboard that is on gone, or none on a number, the keys are shortcuts', () => {
@@ -233,6 +259,34 @@ describe('the keys of the computer', () => {
             ]);
         } finally {
             window.removeEventListener('keydown', appMode);
+        }
+    });
+
+    it('leaves L to the loop of the song, but on a row that has it; with Shift no letter is a note', () => {
+        const sent: string[] = [];
+        play(sent, { piano: 2, split: 3 });
+        setKeysRows(new Map([['split', '23']]));
+        const reached: string[] = [];
+        const page = (event: KeyboardEvent) => { reached.push(event.code); };
+        window.addEventListener('keydown', page);
+        try {
+            expect(['L', 'E', 'A', 'Ctrl+Z', 'Tab'].map(keysNow)).toEqual(['L', 'E', 'A', 'Ctrl+Z', 'Tab']);
+            setKeysMode(2);
+            for (const code of ['KeyL', 'KeyE']) {
+                press(code);
+                press(code, 'keyup');
+                press(code, 'keydown', { shiftKey: true });
+                press(code, 'keyup', { shiftKey: true });
+            }
+            expect(sent).toEqual(['note piano on 64 0.8', 'note piano off 64']);
+            expect(reached).toEqual(['KeyL', 'KeyL', 'KeyE']);
+            // A shortcut is shown as it is pressed now: A is no key of a piano.
+            expect(['L', 'E', 'A', 'Ctrl+Z', 'Tab'].map(keysNow)).toEqual(['L', 'Shift+E', 'A', 'Ctrl+Z', 'Tab']);
+            // The row with the L is chosen, the one with the E is not.
+            setKeysMode(3);
+            expect(['L', 'E', 'A'].map(keysNow)).toEqual(['Shift+L', 'E', 'Shift+A']);
+        } finally {
+            window.removeEventListener('keydown', page);
         }
     });
 

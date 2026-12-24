@@ -100,7 +100,39 @@ impl Page {
     /// Say `blob <hash>` with these bytes as its body, as a page gives the
     /// bytes a `blob:` constant names.
     fn give(&mut self, hex: &str, bytes: &[u8]) -> String {
-        let mut request = format!("blob {hex}\n").into_bytes();
+        self.send(&format!("blob {hex}"), bytes)
+    }
+
+    /// Give it a song as a page does: another engine reads the file, and
+    /// this one takes it part by part.
+    fn give_song(&mut self, hex: &str, bytes: &[u8]) {
+        let mut reader = Page::new();
+        let head = reader.send(&format!("wave {hex}"), bytes);
+        let head = head.strip_suffix("\nok").expect(&head);
+        assert_eq!(self.send(head, &[]), "ok");
+        loop {
+            let said = reader.say("wave next");
+            let at = reader.call::<(), u32>("oj_bytes", ()) as usize;
+            let length = reader.call::<(), u32>("oj_bytes_len", ()) as usize;
+            let bytes = reader.memory.data(&reader.store)[at..at + length].to_vec();
+            if said == "part\nok" {
+                assert_eq!(self.send(&format!("wave {hex} part"), &bytes), "ok");
+                continue;
+            }
+            let found = |name: &str| {
+                let words = said.lines().next().unwrap().split(' ');
+                let mut values = words.filter_map(|word| word.strip_prefix(name));
+                values.next().expect(&said).to_string()
+            };
+            let end = format!("wave {hex} end {} {}", found("bpm="), found("first="));
+            assert_eq!(self.send(&end, &bytes), "ok");
+            return;
+        }
+    }
+
+    /// Say a request that has bytes as its body.
+    fn send(&mut self, request: &str, bytes: &[u8]) -> String {
+        let mut request = format!("{request}\n").into_bytes();
         request.extend_from_slice(bytes);
         let at = self.call::<u32, u32>("oj_request", request.len() as u32) as usize;
         self.memory.data_mut(&mut self.store)[at..at + request.len()].copy_from_slice(&request);
@@ -249,8 +281,15 @@ fn compare(path: &Path) -> bool {
     let mut store = oj::blobs::Store::beside(path);
     for hash in oj::blobs::named(&loaded.patch).keys() {
         let hex = oj::hash::hex(hash);
-        assert!(page.say("missing").contains(&hex), "{name}");
+        let missing = page.say("missing");
+        assert!(missing.contains(&hex), "{name}");
         let bytes = store.get(hash).unwrap();
+        // The file of a song is never given to the engine that sounds.
+        if missing.contains(&format!("missing wave:{hex}")) {
+            page.give_song(&hex, &bytes);
+            assert_eq!(page.say("missing"), "ok", "{name}");
+            continue;
+        }
         let mut wrong = bytes.to_vec();
         wrong[0] ^= 1;
         assert!(page.give(&hex, &wrong).ends_with("refused"), "{name}");
@@ -397,9 +436,12 @@ fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
     assert!(loud(&first) > 0.01, "{first:?}");
     assert_eq!(page.say("told"), "ok");
 
-    // An edit is taken in at the next block.
+    // An edit is taken in at the next block, where the sound goes on from the
+    // last sample without a step and is the new one 10 ms later.
     assert_eq!(page.say("set amp.gain 0"), "undo set amp.gain 0.5\nok");
-    assert_eq!(loud(&page.run(64)), 0.0);
+    let faded: Vec<f32> = (0..9).flat_map(|_| page.run(64)).collect();
+    assert!((faded[0] - first[63]).abs() < 0.05, "{faded:?}");
+    assert_eq!(loud(&faded[481..]), 0.0);
     assert_eq!(page.say("set amp.gain 0.5"), "undo set amp.gain 0\nok");
     assert!(loud(&page.run(64)) > 0.01);
 
@@ -424,7 +466,8 @@ fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
     assert!(loud(&filtered) < 0.05, "{filtered:?}");
     assert_eq!(page.say("told"), "ok");
     assert_eq!(page.say("unset lp.cutoff"), "undo set lp.cutoff 20\nok");
-    page.run(64);
+    // Until the sound from before the edit has died away.
+    (0..9).for_each(|_| drop(page.run(64)));
 
     // A kind that fails while it runs is silenced for good, and said so.
     page.breaks = Some(1);
@@ -444,6 +487,41 @@ fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
     page.run(64);
     assert!(loud(&page.run(64)) > 0.01);
     assert_eq!(page.say("told"), "ok");
+}
+
+#[test]
+fn what_a_page_plays_goes_on_when_it_is_put_into_a_group_and_taken_out_of_it() {
+    let library = oj::kinds::Library::discover(&oj::kinds::roots(None, &[]));
+    let patch =
+        "node osc audio.saw freq=110\nnode lp audio.lowpass cutoff=500\nnode out audio.out\n\
+                 wire osc.audio -> lp.audio\nwire lp.audio -> out.audio";
+    let mut pages = [(); 2].map(|()| page_with_kinds(&library));
+    for page in &mut pages {
+        assert_eq!(page.say(&format!("load\n{patch}")), "ok");
+        assert_eq!(page.say("run 48000"), "ok");
+    }
+    let [left, changed] = &mut pages;
+    let mut same = |changed: &mut Page, what: &str| {
+        for block in 0..40 {
+            let (want, got) = (left.run(oj::BLOCK), changed.run(oj::BLOCK));
+            assert_eq!(got, want, "block {block} after {what}");
+        }
+    };
+    same(changed, "the start");
+    let undo = changed.say("group group.1 g osc lp");
+    same(changed, "the group");
+    // Taken back as the app does it: its lines as one edit.
+    assert_eq!(changed.say("hold"), "ok");
+    for line in undo.lines().filter_map(|line| line.strip_prefix("undo ")) {
+        let said = changed.say(line);
+        assert!(said.ends_with("ok"), "{line}: {said}");
+    }
+    assert_eq!(changed.say("go"), "ok");
+    same(changed, "undo");
+    assert!(changed.say("group group.1 g osc lp").ends_with("ok"));
+    same(changed, "redo");
+    assert!(changed.say("ungroup g").ends_with("ok"));
+    same(changed, "taking the group apart");
 }
 
 #[test]
@@ -532,12 +610,13 @@ fn the_core_runs_as_one_module_with_no_imports() {
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let bytes = module();
     // Small enough to send to a page without a second thought: what is
-    // sent is gzipped, and what the page compiles is all of it.
-    assert!(bytes.len() < 1_500_000, "{} bytes", bytes.len());
+    // sent is gzipped, and what the page compiles is all of it. Half of it
+    // reads sound files: every format `oj-sound` knows.
+    assert!(bytes.len() < 3_000_000, "{} bytes", bytes.len());
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     std::io::Write::write_all(&mut gzip, bytes).unwrap();
     let sent = gzip.finish().unwrap().len();
-    assert!(sent < 525_000, "{sent} bytes gzipped");
+    assert!(sent < 1_050_000, "{sent} bytes gzipped");
 
     let engine = Engine::default();
     let module = Module::new(&engine, bytes).unwrap();

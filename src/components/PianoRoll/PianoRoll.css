@@ -41,8 +41,11 @@
 /* ── The notes ─────────────────────────────────────────────────────────── */
 .piano-roll__field { position: absolute; right: 0; left: 0; overflow: hidden; touch-action: none; }
 .piano-roll__row { position: absolute; right: 0; left: 0; opacity: var(--open); pointer-events: none; }
-.piano-roll__row.is-black { background: color-mix(in oklab, var(--timeline-lane-alt-bg) 70%, transparent); }
-.piano-roll__row.is-c { border-bottom: 1px solid var(--border-subtle); }
+.piano-roll__row.is-out { background: color-mix(in oklab, var(--timeline-lane-alt-bg) 70%, transparent); }
+.piano-roll__row.is-root { border-bottom: 1px solid var(--border-subtle); }
+
+/* What the other tracks play, behind the notes of this one. */
+.piano-roll__ghosts { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; opacity: calc(var(--open) * .26); pointer-events: none; }
 
 .piano-roll-note {
     position: absolute;
@@ -55,7 +58,7 @@
     background: color-mix(in oklab, color-mix(in oklab, var(--track-tint) var(--note-force, 80%), var(--timeline-lane-bg)) calc(var(--open) * 100%), var(--text-secondary));
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--piano-roll-note-ink) calc(var(--open) * 100%), var(--text-secondary));
     cursor: grab;
-    transition: box-shadow var(--motion-fast), filter var(--motion-unfold), opacity var(--motion-fast), scale var(--motion-fast), translate var(--motion-spring);
+    transition: background var(--motion-unfold), box-shadow var(--motion-fast), opacity var(--motion-fast), scale var(--motion-fast), translate var(--motion-spring);
 }
 /* Heard again, in a later round of a clip that repeats: the same note, a step back. */
 .piano-roll-note.is-again { opacity: calc(1 - .45 * var(--open)); }
@@ -63,8 +66,9 @@
 .piano-roll-note:active { cursor: grabbing; }
 .piano-roll-note:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .piano-roll-note.is-selected { z-index: 3; background: var(--accent-primary); box-shadow: 0 0 0 1px var(--timeline-lane-bg), 0 0 0 2.5px var(--timeline-selection); }
-/* As it sounds. */
-.piano-roll-note.is-sounding { z-index: 3; box-shadow: 0 0 0 1px var(--timeline-lane-bg), 0 0 14px 3px var(--track-tint); filter: brightness(1.15) saturate(1.25); transition: none; }
+/* As it sounds it is lit, flat and at once, and goes out a moment after: no light spills from it. */
+.piano-roll-note.is-sounding:not(.is-selected) { background: color-mix(in oklab, var(--track-tint) 55%, var(--text-primary)); transition: none; }
+.piano-roll-note.is-sounding.is-selected { background: color-mix(in oklab, var(--accent-primary) 65%, var(--text-primary)); transition: none; }
 
 /* Where a press would put one: faint while the hand only looks, clear with the pencil in it. */
 /* What the tool under the hand would do, shown by the note itself (`noteTools.tsx`). */
@@ -76,6 +80,16 @@
 
 .piano-roll-note--draw { z-index: 1; background: color-mix(in oklab, var(--track-tint) 16%, transparent); box-shadow: none; opacity: var(--open); pointer-events: none; }
 .piano-roll-note--draw.is-sure { background: color-mix(in oklab, var(--track-tint) 45%, transparent); box-shadow: inset 0 0 0 1px var(--track-tint); }
+/* What is chosen, taken as one: only its grips take the hand. */
+.piano-roll__hand { position: absolute; z-index: 4; box-sizing: border-box; border: 1px solid color-mix(in oklab, var(--timeline-selection) 45%, transparent); border-radius: 6px; pointer-events: none; }
+.piano-roll__hand > i { position: absolute; pointer-events: auto; touch-action: none; cursor: ew-resize; }
+.piano-roll__hand > i::before { position: absolute; border-radius: 2px; background: var(--timeline-selection); content: ''; }
+.piano-roll__hand > [data-grip="stretch"] { top: 50%; right: -9px; width: 16px; height: min(28px, 100%); transform: translateY(-50%); }
+.piano-roll__hand > [data-grip="stretch"]::before { inset: 3px 6px; }
+/* Its leaning edge says what it does. */
+.piano-roll__hand > [data-grip="strum"] { bottom: -9px; left: -9px; width: 18px; height: 18px; }
+.piano-roll__hand > [data-grip="strum"]::before { inset: 3px 7px; transform: skewX(-24deg); }
+@media (pointer: coarse) { .piano-roll__hand > [data-grip="stretch"] { right: -20px; width: 32px; height: 44px; } .piano-roll__hand > [data-grip="stretch"]::before { inset: 10px 14px; } .piano-roll__hand > [data-grip="strum"] { bottom: -20px; left: -20px; width: 40px; height: 40px; } .piano-roll__hand > [data-grip="strum"]::before { inset: 14px 18px; } }
 /* Where the next letter puts one. */
 .piano-roll__step { position: absolute; z-index: 1; border-left: 2px solid var(--accent-primary); background: color-mix(in oklab, var(--accent-primary) 14%, transparent); pointer-events: none; }
 /* A marquee is a proposal, so it stays neutral until it becomes a selection. */
@@ -113,3 +127,26 @@
 @media (prefers-reduced-motion: reduce) {
     .piano-roll-note { transition: none; }
 }
+
+/* ── The song's key, beside the clip's name ────────────────────────────── */
+.piano-roll__name .piano-roll__key { width: auto; padding: 0 6px; border-radius: var(--radius-pill); font: 500 var(--text-sm)/16px var(--font-sans); }
+.piano-roll__name .piano-roll__key.is-set { color: var(--text-primary); }
+.piano-roll__name .piano-roll__key.is-kept { background: color-mix(in oklab, var(--track-tint) 38%, transparent); color: var(--text-primary); }
+.key-panel { position: fixed; z-index: var(--z-popover); }
+.key-panel__body { display: grid; gap: 10px; width: 264px; padding: 10px; }
+.key-panel__keys { position: relative; height: 64px; }
+.key-panel__keys > button { position: absolute; box-sizing: border-box; padding: 0; border: 1px solid var(--oj-piano-black); cursor: pointer; }
+.key-panel__keys > .is-white { top: 0; bottom: 0; width: calc(100% / 7); border-radius: 0 0 4px 4px; background: var(--oj-piano-white); }
+.key-panel__keys > .is-black { z-index: 1; top: 0; width: 9%; height: 60%; border-radius: 0 0 3px 3px; background: var(--oj-piano-black); transform: translateX(-50%); }
+/* The keys of the scale are tinted, and its root is chosen. */
+.key-panel__keys > .is-in { background: color-mix(in oklab, var(--accent-primary) 38%, var(--oj-piano-white)); }
+.key-panel__keys > .is-black.is-in { background: color-mix(in oklab, var(--accent-primary) 45%, var(--oj-piano-black)); }
+.key-panel__keys > button[aria-checked="true"] { background: var(--accent-primary); }
+.key-panel__modes { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.key-panel__modes > button,
+.key-panel__foot > button { padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font: 500 var(--text-sm)/26px var(--font-sans); text-align: left; white-space: nowrap; cursor: pointer; }
+.key-panel__modes > button:hover,
+.key-panel__foot > button:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+.key-panel__modes > button[aria-checked="true"] { background: color-mix(in oklab, var(--accent-primary) 18%, transparent); color: var(--text-primary); }
+.key-panel__foot { display: flex; align-items: center; justify-content: space-between; }
+.key-panel button:focus-visible { z-index: 2; outline: none; box-shadow: var(--focus-ring); }

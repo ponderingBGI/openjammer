@@ -87,7 +87,7 @@ describe('a flick on a clip', () => {
     });
 
     it('on the fades that lie over a sound is about that sound, which has no inside', () => {
-        const shape = document.querySelector('.arrangement-clip-shape')!;
+        const shape = document.querySelector('[data-clip-shape="rain-1"]')!;
         hold(shape, 100);
         expect(chosen().clipIds).toEqual(['rain-1']);
         expect(screen.queryByRole('menuitem', { name: 'Go inside' })).toBeNull();

@@ -171,6 +171,11 @@ impl Segment {
 /// jumping: that jump is a click.
 const SETTLE: f32 = 0.0015;
 
+/// How long before its first note the gain of a clip of notes is given, in
+/// seconds: as long as a strip takes to go there, so that its first hit is
+/// not softened.
+const GAIN_LEAD: f64 = 0.01;
+
 /// What is left of a step when it is silent.
 const SETTLED: f32 = 1e-6;
 
@@ -400,6 +405,11 @@ struct Player {
     /// behind the playhead are then passed, not due (a track unmuted, a
     /// note written in behind).
     changed: bool,
+    /// The gain of the clip whose note began last, which the track's whole
+    /// sound is played at: a tail keeps the gain it began with until
+    /// another clip's note begins. 1 for what is played in by hand while
+    /// the transport stands.
+    clip_gain: f32,
     /// For each channel and key, how many notes it began on the node's
     /// output that it has not let go of. A note of a key another note of
     /// its channel still holds is let go with the last of them, not
@@ -459,6 +469,7 @@ impl Player {
             following: false,
             done: f64::NEG_INFINITY,
             changed: false,
+            clip_gain: 1.0,
             voices: [[0; 128]; 16],
             live: Vec::with_capacity(LIVE),
             last_end: None,
@@ -553,6 +564,9 @@ impl Player {
         let begins = status == 0x9 && velocity_of(&event) > 0.0;
         let ends = status == 0x8 || (status == 0x9 && !begins);
         if begins {
+            if !self.following {
+                self.clip_gain = 1.0;
+            }
             if self.live.len() < LIVE && self.room() >= 2 {
                 self.live.push((channel, key));
                 self.push(frame, 1, event);
@@ -627,6 +641,8 @@ pub struct Conductor {
     stands: Vec<Stand>,
     /// The blocks begun so far.
     block: u64,
+    /// The frames begun so far, this block's among them.
+    now: u64,
 }
 
 /// What a velocity on a note event is, from 0 to 1.
@@ -715,9 +731,15 @@ impl Conductor {
     }
 
     /// A block begins: what each transport says of where it stands from now
-    /// on is this block's.
-    pub fn begin_block(&mut self) {
+    /// on is this block's. It has `frames` frames.
+    pub fn begin_block(&mut self, frames: usize) {
         self.block = self.block.wrapping_add(1);
+        self.now += frames as u64;
+    }
+
+    /// How many frames were begun, whether anything played or not.
+    pub fn now(&self) -> u64 {
+        self.now
     }
 
     /// The transport `node` ran this block: its playhead was on beat `now`
@@ -978,10 +1000,12 @@ impl Conductor {
     ///
     /// A lane of the track's `gain` or `pan` that plays gives that value in
     /// place of the song's, as it has it on the first frame of the block.
+    /// On top of either comes the gain of the clip of notes that is heard.
     pub fn mix(&self, node: &str) -> Mix {
+        let clip = self.player(node).map_or(1.0, |p| p.clip_gain);
         match self.song.tracks.get(node) {
             Some(track) => Mix {
-                gain: self.track_lane(node, &Target::Gain).unwrap_or(track.gain),
+                gain: (self.track_lane(node, &Target::Gain).unwrap_or(track.gain) * clip).min(4.0),
                 pan: self.track_lane(node, &Target::Pan).unwrap_or(track.pan),
                 muted: !track.audible,
             },
@@ -1239,6 +1263,20 @@ impl Conductor {
         }
     }
 
+    /// A key that sounds on the instrument the track node `node` plays was
+    /// put down before the track was there, and is held on its input: it is
+    /// the track's now, so a note of the song on that key does not cut it.
+    /// Not called while a block runs.
+    pub fn take(&mut self, node: &str, channel: u8, key: u8) {
+        if let Some(player) = self.player_mut(node) {
+            if player.live.len() < LIVE {
+                player.live.push((channel, key));
+                let voices = &mut player.voices[channel as usize & 0xf][key as usize & 0x7f];
+                *voices = voices.saturating_add(1);
+            }
+        }
+    }
+
     /// Sound a note on the instrument the track node `node` plays, from the
     /// first frame of the next block it runs: a person hearing a note of the
     /// track as they draw or click it. It is given on as a note played into
@@ -1377,6 +1415,14 @@ impl Follower for Conductor {
                         off: note.off,
                     });
                 }
+            }
+            // The gain of the clip that is heard: of the note about to
+            // begin, or else of the last one begun or passed.
+            let next = notes.partition_point(|n| n.on <= player.done);
+            let soon = to + (map.rate() * GAIN_LEAD) as i64;
+            let near = notes.get(next).filter(|n| map.frame_at(n.on) < soon);
+            if let Some(note) = near.or_else(|| notes[..next].last()) {
+                player.clip_gain = note.gain;
             }
             // What is on where the take begins is let go there: what began
             // before it, not what begins after a punch that ends in the

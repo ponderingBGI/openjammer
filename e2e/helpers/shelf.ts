@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 
 /** What the tests of the library share: sounds to fill it with, its rows, and what the page plays. */
@@ -23,13 +25,21 @@ export function tone(hz: number, seconds: number): Buffer {
     return wav;
 }
 
+/** An MP3 of that many seconds, about: the frames of a short one, again and again. */
+export function mp3(seconds: number): Buffer {
+    const file = readFileSync(join(import.meta.dirname, '..', '..', 'core', 'oj-sound', 'tests', 'files', 'tone.mp3'));
+    const second = file.indexOf(Buffer.from([0xff, 0xfb]), file.indexOf(Buffer.from([0xff, 0xfb])) + 4);
+    const frames = file.subarray(second);
+    return Buffer.concat(Array.from({ length: Math.ceil((seconds * 32_000) / frames.length) }, () => frames));
+}
+
 type Core = { __ojCore: { session: { patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }>; wires: Map<string, string> } } }; heard?: () => number };
 
 export const row = (page: Page, name: string) => page.locator('[data-sound]', { hasText: name });
 
 export const patch = (page: Page) => page.evaluate(() => {
     const { nodes, wires } = (window as unknown as Core).__ojCore.session.patch;
-    return { samples: [...nodes].filter(([, { kind }]) => kind === 'audio.sample').map(([id, { sets }]) => `${id} ${sets.get('sample')?.split(':')[2]}`), wires: [...wires].flat().join(' ') };
+    return { players: [...nodes].filter(([, { kind }]) => kind === 'audio.player').map(([id, { sets }]) => `${id} ${sets.get('song')?.split(':')[2]}`), samples: [...nodes].filter(([, { kind }]) => kind === 'audio.sample').map(([id, { sets }]) => `${id} ${sets.get('sample')?.split(':')[2]}`), wires: [...wires].flat().join(' ') };
 });
 
 /** Hear what the page itself plays, beside its engine. Call it before the page is opened. */

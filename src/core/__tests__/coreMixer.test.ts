@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Arrangement } from '../../song/types';
+import type { Arrangement, ArrangementClip } from '../../song/types';
 import { meterOutputs, mixChanged, onlyLevelsMoved, sharedOut, stripLines } from '../coreMixer';
 import { dbFromGain, gainFromDb } from '../../song/automation';
 import { applyOp, cloneDoc, docFromLines, parseOp, splitRef, type CoreDoc, type Kind, type KindPort } from '../protocol';
@@ -66,10 +66,10 @@ describe('the mixer on the core', () => {
                 'wire lead.gain -> lead-out.volume',
                 'wire lead.muted -> lead-out.mute',
                 'node lead-pan audio.pan',
-                'unwire lead-out.audio',
                 'wire lead-voice.audio -> lead-pan.audio',
-                'wire lead-pan.audio -> lead-out.audio',
                 'wire lead.pan -> lead-pan.pan',
+                'unwire lead-out.audio',
+                'wire lead-pan.audio -> lead-out.audio',
             ],
             carried: 0.5,
         });
@@ -127,7 +127,19 @@ describe('the mixer on the core', () => {
         expect(onlyLevelsMoved(gain, { ...gain, tracks: [{ ...gain.tracks[0]!, pan: 0.2 }, gain.tracks[1]!] })).toBe(true);
         expect(onlyLevelsMoved(ARR, { ...ARR, tracks: [{ ...ARR.tracks[0]!, mute: true }, ARR.tracks[1]!] })).toBe(false);
         expect(onlyLevelsMoved(ARR, { ...ARR, tempoBpm: 90 })).toBe(false);
-        expect(onlyLevelsMoved(ARR, { ...ARR, tracks: [{ ...ARR.tracks[0]!, gainDb: -3, clips: [] }, ARR.tracks[1]!] })).toBe(false);
+        const clip = { id: 'c', sourceId: 'm', startTick: 0, lengthTick: 960 };
+        const withClip = (one: ArrangementClip): Arrangement => ({ ...ARR, sources: { m: { id: 'm', kind: 'midi', name: 'M', notes: [], lengthTick: 960 } }, tracks: [{ ...ARR.tracks[0]!, clips: [one] }, ARR.tracks[1]!] });
+        const before = withClip(clip);
+        expect(onlyLevelsMoved(ARR, before)).toBe(false);
+        // The level of a clip is one too; where it lies is not.
+        const louder = { ...before, tracks: [{ ...before.tracks[0]!, clips: [{ ...clip, gain: 2 }] }, before.tracks[1]!] };
+        expect(onlyLevelsMoved(before, louder)).toBe(true);
+        expect(onlyLevelsMoved(before, { ...before, tracks: [{ ...before.tracks[0]!, clips: [{ ...clip, gain: 2, startTick: 960 }] }, before.tracks[1]!] })).toBe(false);
+        // A clip of notes is heard at its level through its track's strip.
+        expect(mixChanged(before, louder)).toEqual([ARR.tracks[0]!.id ?? ARR.tracks[0]!.ref]);
+        // A point of its line in the hand is a level moving too: it is heard before it is let go.
+        const lined = (value: number): Arrangement => ({ ...ARR, tracks: [{ ...ARR.tracks[0]!, automation: [{ id: 'l', ref: 'lead:output:gain', param: 0, points: [{ tick: 0, value }] }] }, ARR.tracks[1]!] });
+        expect(onlyLevelsMoved(lined(-3), lined(-6))).toBe(true);
         expect(onlyLevelsMoved(ARR, ARR)).toBe(false);
         expect(onlyLevelsMoved(null, ARR)).toBe(false);
     });
@@ -195,11 +207,10 @@ describe('the mixer on the core', () => {
         expect(sharedOut(BUS, 'lead', 'out', kinds)).toBe(true);
         const edit = stripLines(BUS, 'lead', new Set(), kinds);
         expect(edit).toEqual({ lines: [
-            'unwire bus.a',
             'node lead-pan audio.pan', 'node lead-gain audio.gain glide=0.01',
             'wire lead-voice.audio -> lead-pan.audio', 'wire lead-pan.audio -> lead-gain.audio',
             'wire lead.pan -> lead-pan.pan', 'wire lead.level -> lead-gain.gain',
-            'wire lead-gain.audio -> bus.a',
+            'unwire bus.a', 'wire lead-gain.audio -> bus.a',
         ] });
         let patch = apply(BUS, edit.lines);
         // The bus is the other track's too: its output keeps its own volume, mute and input.

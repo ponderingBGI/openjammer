@@ -42,7 +42,7 @@
 //! is back, a stand-in gives silence on the same clock, so the patch and its
 //! time go on, as on the output side.
 
-use crate::sound::{ask, patience, Asked, Format, MIN_RATE, NULL};
+use crate::sound::{ask, patience, Asked, Format, Sound, MIN_RATE, NULL};
 use crate::BLOCK;
 use oj_wire::first;
 use std::path::PathBuf;
@@ -158,6 +158,27 @@ pub trait Source: Send {
     }
 }
 
+/// What the card the patch plays on hears: there is no ring to it.
+struct OfCard(String, Format);
+
+impl Source for OfCard {
+    fn name(&self) -> String {
+        self.0.clone()
+    }
+
+    fn format(&self) -> Format {
+        self.1
+    }
+
+    fn start(&mut self, _: Catch) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// Open the input `settings` names, at the patch's rate: the engine does
 /// not resample, so an input that cannot take sound at that rate is refused.
 pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Source>, String> {
@@ -230,7 +251,7 @@ impl Source for Unstartable {
 /// as `audio.in` can choose from.
 pub const MOST_CHANNELS: usize = 64;
 
-/// Read a WAV file to play as the input. One with more channels than a
+/// Read a sound file to play as the input. One with more channels than a
 /// patch can choose from is refused: the engine would take every one.
 pub fn read_file(file: &std::path::Path) -> Result<crate::wav::Sound, String> {
     let sound = crate::wav::read(file)?;
@@ -345,6 +366,8 @@ pub struct Input {
     /// The device changed without a client asking: it was lost, opened
     /// again or stood in for. Taken by [`Input::take_changed`].
     changed: bool,
+    /// Whether the card the patch plays on is heard, with no ring.
+    of_card: bool,
 }
 
 impl Input {
@@ -356,6 +379,35 @@ impl Input {
         let mut input = Input::new(open(settings, rate)?, rate, out);
         input.settings = settings.clone();
         Ok(input)
+    }
+
+    /// What the card the patch plays on hears itself, called `name`.
+    pub fn of(name: String, format: Format, settings: &Settings) -> Input {
+        let mut input = Input::new(Box::new(OfCard(name, format)), format.rate, format.period);
+        input.settings = settings.clone();
+        // What it hears is in the block made next: the way through is as long
+        // as the card's buffer, which the output says.
+        input.smooth = 0.0;
+        input.of_card = true;
+        input
+    }
+
+    /// Whether it is the card the patch plays on.
+    pub fn of_card(&self) -> bool {
+        self.of_card
+    }
+
+    /// Hear one turn of the card the patch plays on, or silence while it
+    /// is away.
+    pub fn hear(&self, sound: Option<&mut Sound>, frames: usize, block: &mut Block) {
+        if sound.is_some_and(|sound| sound.take_heard(block)) {
+            let taken = &self.stats.taken;
+            taken.fetch_add(frames as u64, Ordering::Relaxed);
+            return;
+        }
+        block.channels = self.format.channels;
+        block.samples.clear();
+        block.samples.resize(frames * block.channels, 0.0);
     }
 
     /// A ring for what `source` takes.
@@ -399,6 +451,7 @@ impl Input {
             look: None,
             unanswered: 0,
             changed: false,
+            of_card: false,
         }
     }
 
@@ -1584,7 +1637,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_with_more_channels_than_a_patch_can_choose_from_is_refused() {
+    fn a_file_with_more_channels_than_are_read_is_refused() {
         let dir = std::env::temp_dir().join(format!("oj-input-wide-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let settings = |channels: usize| {
@@ -1597,9 +1650,9 @@ mod tests {
                 ..Settings::default()
             }
         };
-        let wide = open(&settings(MOST_CHANNELS + 1), RATE).err().unwrap();
-        assert!(wide.contains("at most 64"), "{wide}");
-        for channels in [1, 2, MOST_CHANNELS] {
+        let wide = open(&settings(27), RATE).err().unwrap();
+        assert!(wide.contains("more than the 26"), "{wide}");
+        for channels in [1, 2, 26] {
             let format = open(&settings(channels), RATE).unwrap().format();
             assert_eq!(format.channels, channels);
         }

@@ -473,11 +473,12 @@ function takePlace(arrangement: Arrangement, verbs: Verb[]): Verb[] {
         const note = { ...was, ...verb.patch } as ArrangementNote;
         if (note.tick !== was.tick || note.durTick !== was.durTick || note.pitch !== was.pitch) place(sourceId, note, was);
     }
+    const gone = verbs.flatMap((verb) => (verb.kind === 'removeNote' ? [verb.noteId] : []));
     const room: Verb[] = [];
     for (const [sourceId, notes] of placed) {
         const source = arrangement.sources![sourceId]!;
         if (source.kind !== 'midi') continue;
-        const moved = new Set(notes.map(({ note }) => note.id));
+        const moved = new Set([...notes.map(({ note }) => note.id), ...gone]);
         const onKey = new Map<number, typeof notes>();
         for (const item of notes) onKey.set(item.note.pitch, [...(onKey.get(item.note.pitch) ?? []), item]);
         for (const still of source.notes) {
@@ -587,8 +588,33 @@ function placeInLoop(arrangement: Arrangement, sourceId: string): ((tick: number
     return (tick) => start + wrap(tick - start, loop.round!);
 }
 
+/** The clips that play a source, as long as it takes to hear a note that ends there. A loop keeps its round. */
+function roomFor(arrangement: Arrangement, sourceId: string, end: number): Verb[] {
+    return clipsForSource(arrangement, sourceId).flatMap((clip): Verb[] => {
+        const needed = end - (clip.sourceStart ?? 0);
+        return !clip.round && needed > clip.lengthTick ? [{ kind: 'setClipWindow', clipId: clip.id!, lengthTick: needed }] : [];
+    });
+}
+
+/** How far notes go up or down: all by as much, or each to where a rule puts it (a step of the key). */
+type PitchMove = number | ((pitch: number) => number);
+
+/** The move for each of these notes. By a number they keep their distances, so none leaves what a note can be. */
+function pitchMove(found: readonly LocatedNote[], by: PitchMove): (pitch: number) => number {
+    if (typeof by === 'function') return by;
+    const pitches = found.map(({ note }) => note.pitch);
+    const delta = Math.max(-Math.min(...pitches), Math.min(by, 127 - Math.max(...pitches)));
+    return (pitch) => pitch + delta;
+}
+
+/** Each of these notes on a pitch of its own. */
+export function placeNotes(arrangement: Arrangement, pitches: ReadonlyMap<string, number>): OpResult {
+    const verbs = [...pitches].flatMap(([noteId, pitch]): Verb[] => (findNote(arrangement, noteId) ? [{ kind: 'editNote', noteId, patch: { pitch } }] : []));
+    return { verbs: takePlace(arrangement, verbs) };
+}
+
 /** BC-31. A shared clamped delta preserves the selection's relative geometry. */
-export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], deltaTick = 0, deltaPitch = 0): OpResult {
+export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], deltaTick = 0, deltaPitch: PitchMove = 0): OpResult {
     const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
     if (!found.length) return { verbs: [], skipped: [...noteIds] };
     const places = new Map(found.map(({ sourceId }) => [sourceId, placeInLoop(arrangement, sourceId)]));
@@ -598,19 +624,14 @@ export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], 
         return starts.length ? Math.min(...starts) : 0;
     });
     const tickDelta = Math.max(deltaTick, ...found.map(({ note }, index) => sourceStarts[index]! - note.tick));
-    const pitchDelta = Math.max(-Math.min(...found.map(({ note }) => note.pitch)), Math.min(deltaPitch, 127 - Math.max(...found.map(({ note }) => note.pitch))));
+    const pitchOf = pitchMove(found, deltaPitch);
     const verbs: Verb[] = found.map(({ sourceId, note }) => {
         const tick = note.tick + tickDelta;
-        return { kind: 'editNote', noteId: note.id!, patch: { tick: places.get(sourceId)?.(tick) ?? tick, pitch: note.pitch + pitchDelta } };
+        return { kind: 'editNote', noteId: note.id!, patch: { tick: places.get(sourceId)?.(tick) ?? tick, pitch: pitchOf(note.pitch) } };
     });
     for (const sourceId of new Set(found.map((item) => item.sourceId))) {
         const sourceNotes = found.filter((item) => item.sourceId === sourceId);
-        const newEnd = Math.max(...sourceNotes.map(({ note }) => note.tick + tickDelta + note.durTick));
-        for (const clip of clipsForSource(arrangement, sourceId)) {
-            if (clip.round) continue;
-            const needed = newEnd - (clip.sourceStart ?? 0);
-            if (needed > clip.lengthTick) verbs.push({ kind: 'setClipWindow', clipId: clip.id!, lengthTick: needed });
-        }
+        verbs.push(...roomFor(arrangement, sourceId, Math.max(...sourceNotes.map(({ note }) => note.tick + tickDelta + note.durTick))));
     }
     return { verbs: takePlace(arrangement, verbs), skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
 }
@@ -619,25 +640,130 @@ export function copyNotes(
     arrangement: Arrangement,
     noteIds: readonly string[],
     deltaTick: number,
-    deltaPitch: number,
+    deltaPitch: PitchMove,
     mintId: (prefix: string) => string,
 ): OpResult {
     const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
     if (!found.length) return { verbs: [], skipped: [...noteIds] };
     const places = new Map(found.map(({ sourceId }) => [sourceId, placeInLoop(arrangement, sourceId)]));
     const tickDelta = Math.max(deltaTick, ...found.map(({ sourceId, note }) => (places.get(sourceId) ? Number.NEGATIVE_INFINITY : -note.tick)));
-    const pitchDelta = Math.max(-Math.min(...found.map(({ note }) => note.pitch)), Math.min(deltaPitch, 127 - Math.max(...found.map(({ note }) => note.pitch))));
+    const pitchOf = pitchMove(found, deltaPitch);
     const selectedNoteIds: string[] = [];
     const perSourceCount = new Map<string, number>();
     const verbs = found.map(({ sourceId, source, note }): Verb => {
         const tick = note.tick + tickDelta;
-        const copy = { ...note, id: mintId('note'), tick: places.get(sourceId)?.(tick) ?? tick, pitch: note.pitch + pitchDelta };
+        const copy = { ...note, id: mintId('note'), tick: places.get(sourceId)?.(tick) ?? tick, pitch: pitchOf(note.pitch) };
         selectedNoteIds.push(copy.id!);
         const index = source.notes.length + (perSourceCount.get(sourceId) ?? 0);
         perSourceCount.set(sourceId, (perSourceCount.get(sourceId) ?? 0) + 1);
         return { kind: 'addNote', sourceId, index, note: copy };
     });
     return { verbs: takePlace(arrangement, verbs), selectedNoteIds, skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
+}
+
+export type HeldNote = ArrangementNote & { id: string };
+
+/** Notes that are struck together, the earliest first and the lowest first in each. Played by hand they are a little apart; strummed, they still end together. */
+export function struckTogether(notes: readonly HeldNote[], ppq: number): HeldNote[][] {
+    const near = ppq / 16;
+    const chords: HeldNote[][] = [];
+    let last = Number.NEGATIVE_INFINITY;
+    for (const note of [...notes].sort((a, b) => a.tick - b.tick)) {
+        const end = note.tick + note.durTick;
+        if (note.tick - last <= near || chords.at(-1)?.some((other) => Math.abs(other.tick + other.durTick - end) <= near)) chords.at(-1)!.push(note);
+        else chords.push([note]);
+        last = note.tick;
+    }
+    return chords.map((chord) => chord.sort((a, b) => a.pitch - b.pitch));
+}
+
+/** Notes of one source, looked up and held to what is there. */
+function held(arrangement: Arrangement, noteIds: readonly string[]): { sourceId: string; notes: HeldNote[] } | null {
+    const found = noteIds.flatMap((id) => findNote(arrangement, id) ?? []);
+    const sourceId = found[0]?.sourceId;
+    return sourceId === undefined ? null : { sourceId, notes: found.filter((item) => item.sourceId === sourceId).map(({ note }) => note as HeldNote) };
+}
+
+/** Notes drawn apart or pushed together in time, from where the first of them begins: twice as long is half as fast. */
+export function stretchNotes(arrangement: Arrangement, noteIds: readonly string[], ratio: number): OpResult {
+    const hand = held(arrangement, noteIds);
+    if (!hand || !(ratio > 0)) return { verbs: [] };
+    const from = Math.min(...hand.notes.map((note) => note.tick));
+    const at = (tick: number) => Math.round(from + (tick - from) * ratio);
+    const placed = hand.notes.map((note) => ({ id: note.id, tick: at(note.tick), durTick: Math.max(1, at(note.tick + note.durTick) - at(note.tick)) }));
+    const verbs = placed.map(({ id, tick, durTick }): Verb => ({ kind: 'editNote', noteId: id, patch: { tick, durTick } }));
+    return { verbs: takePlace(arrangement, [...verbs, ...roomFor(arrangement, hand.sourceId, Math.max(...placed.map((note) => note.tick + note.durTick)))]) };
+}
+
+/** How far the notes of a chord are apart, from the first to the last: above 0 the lowest comes first, below 0 the highest. */
+export const spreadOf = (chord: readonly HeldNote[]): number => (chord.length < 2 ? 0 : chord.at(-1)!.tick - chord[0]!.tick);
+
+/** Chords strummed: their notes come one after the other over `spread` ticks, and end when they did. */
+export function strumNotes(arrangement: Arrangement, noteIds: readonly string[], spread: number): OpResult {
+    const hand = held(arrangement, noteIds);
+    if (!hand) return { verbs: [] };
+    const ppq = arrangement.ppq ?? 960;
+    const verbs = struckTogether(hand.notes, ppq).filter((chord) => chord.length > 1).flatMap((chord) => {
+        const from = Math.min(...chord.map((note) => note.tick));
+        return chord.map((note, index): Verb => {
+            const along = index / (chord.length - 1);
+            const end = note.tick + note.durTick;
+            const tick = Math.min(end - 1, Math.round(from + Math.abs(spread) * (spread < 0 ? 1 - along : along)));
+            return { kind: 'editNote', noteId: note.id, patch: { tick, durTick: end - tick } };
+        });
+    });
+    return { verbs: takePlace(arrangement, verbs) };
+}
+
+/** Notes cut into pieces of `cell`, each from its own start. What is no longer than one stays whole. */
+export function chopNotes(arrangement: Arrangement, noteIds: readonly string[], cell: number, mintId: (prefix: string) => string): OpResult {
+    const hand = held(arrangement, noteIds);
+    const piece = Math.max(1, Math.round(cell));
+    if (!hand) return { verbs: [] };
+    let index = 0;
+    const base = arrangement.sources![hand.sourceId] as MidiSource;
+    const selectedNoteIds: string[] = [];
+    const verbs = hand.notes.flatMap((note): Verb[] => {
+        selectedNoteIds.push(note.id);
+        if (note.durTick <= piece) return [];
+        const pieces: Verb[] = [{ kind: 'editNote', noteId: note.id, patch: { durTick: piece } }];
+        for (let at = piece; at < note.durTick; at += piece) {
+            const id = mintId('note');
+            selectedNoteIds.push(id);
+            pieces.push({ kind: 'addNote', sourceId: hand.sourceId, index: base.notes.length + index++, note: { ...note, id, tick: note.tick + at, durTick: Math.min(piece, note.durTick - at) } });
+        }
+        return pieces;
+    });
+    return { verbs, selectedNoteIds };
+}
+
+/**
+ * Notes joined: those on one key become one, from the first to the end of the
+ * last. Where each is on a key of its own, each is held until the next begins.
+ */
+export function joinNotes(arrangement: Arrangement, noteIds: readonly string[]): OpResult {
+    const hand = held(arrangement, noteIds);
+    if (!hand || hand.notes.length < 2) return { verbs: [] };
+    const onKey = new Map<number, HeldNote[]>();
+    for (const note of [...hand.notes].sort((a, b) => a.tick - b.tick)) onKey.set(note.pitch, [...(onKey.get(note.pitch) ?? []), note]);
+    // One key, or one chord, struck again and again. A tune that comes back to a note is a tune.
+    const chords = struckTogether(hand.notes, arrangement.ppq ?? 960);
+    const alike = chords.every((chord) => chord.map((note) => note.pitch).join() === chords[0]!.map((note) => note.pitch).join());
+    if (alike && chords.length > 1) {
+        const rows = [...onKey.values()];
+        return {
+            verbs: takePlace(arrangement, rows.flatMap(([first, ...rest]): Verb[] => [
+                ...rest.map((note): Verb => ({ kind: 'removeNote', noteId: note.id })),
+                { kind: 'editNote', noteId: first!.id, patch: { durTick: Math.max(...[first!, ...rest].map((note) => note.tick + note.durTick)) - first!.tick } },
+            ])),
+            selectedNoteIds: rows.map(([first]) => first!.id),
+        };
+    }
+    const verbs = chords.slice(0, -1).flatMap((chord, index) => {
+        const next = Math.min(...chords[index + 1]!.map((note) => note.tick));
+        return chord.flatMap((note): Verb[] => (next - note.tick === note.durTick ? [] : [{ kind: 'editNote', noteId: note.id, patch: { durTick: Math.max(1, next - note.tick) } }]));
+    });
+    return { verbs: takePlace(arrangement, verbs), selectedNoteIds: hand.notes.map((note) => note.id) };
 }
 
 /** BC-32. Hit-zone choice is UI geometry; this function implements its atomic resize. */

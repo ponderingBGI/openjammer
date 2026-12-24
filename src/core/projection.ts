@@ -19,7 +19,7 @@
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
-import { VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
+import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -31,7 +31,8 @@ import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { isKey, leastWord, portWords } from './portWords';
-import { backstage, isSoundTrack, stripsAfter, throughCables, trackHearing, TRACK_KIND } from './backstage';
+import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
+import { mixesOf, wayTo } from './faderLast';
 import { jointsOf, tidyLines, wireLines } from './joins';
 import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
 
@@ -481,7 +482,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, 'text.lyrics': 379 };
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.player': 296, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, 'text.lyrics': 379 };
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
 
@@ -503,7 +504,7 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
         const turned = dials.some((name) => name in wired);
         return groupCard(dials.length, Math.max([...shown.in].filter((name) => !dials.includes(name)).length, shown.out.size), turned);
     }
-    if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
+    if ((kind?.patch && !LIVE_FACES[kindId]) || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
     // Up to six dials of a card at rest stand in one row, those it keeps folded left out; a plugin's are those its face shows.
     const face = kind?.plugin && pluginFaceParams(kind, shown?.in ?? [], {});
     const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter((port) => (face ? face.has(port.name) : isDial(port) && onGenericFace(kind!, port)));
@@ -511,10 +512,22 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
     const dials = out + numbers.filter((port) => folded(kindId, port.name) && shown?.in.has(port.name)).length;
     const drawn = kind && shown ? faceInputs(kind) : new Set<string>();
     const rows = Math.max(1, [...shown?.in ?? []].filter((port) => !drawn.has(port)).length, shown?.out.size ?? 0);
+    const plain = kind && !kind.plugin && !faceForKind(kindId) && !(kindId in TALL_AT_REST) && (LIVE_FACES[kindId]?.extraHeight ?? PICTURE_HEIGHT) === PICTURE_HEIGHT ? plainAtRest(kind, dials) : undefined;
     return {
-        width: Math.max(width, WIDE_AT_REST[kindId] ?? 0, dials > 3 && dials <= KNOBS_IN_A_ROW ? 32 + 78 * dials : 0),
-        height: Math.min(height, TALL_AT_REST[kindId] ?? 240) + SOCKET_ROW * (rows - 1) + (dials && !out ? KNOB_ROW : 0) + (numbers.some((port) => shown?.in.has(port.name)) ? DIAL_SOCKET : 0),
+        width: Math.max(plain?.width ?? width, WIDE_AT_REST[kindId] ?? 0, dials > 3 && dials <= KNOBS_IN_A_ROW ? 32 + 78 * dials : 0),
+        height: (plain?.height ?? Math.min(height, TALL_AT_REST[kindId] ?? 240)) + SOCKET_ROW * (rows - 1) + (dials && !out ? KNOB_ROW : 0) + (numbers.some((port) => shown?.in.has(port.name)) ? DIAL_SOCKET : 0),
     };
+}
+
+/**
+ * A card at rest with no face of its own, as drawn: a row of sockets, the
+ * picture it may have, its dials in one row, under each other what chooses and
+ * the numbers with no ends, and what it reads.
+ */
+function plainAtRest(kind: Kind, dials: number): { width: number; height: number } {
+    const others = kind.in.filter((port) => onGenericFace(kind, port) && !isDial(port) && port.flow !== 'event' && !folded(kind.id, port.name)).length;
+    const picture = LIVE_FACES[kind.id];
+    return { width: picture?.width ?? 200, height: 93 + (picture ? PICTURE_HEIGHT - 4 : 0) + (dials ? 83 : 0) + 38 * others + outputsHeight(kind) };
 }
 
 /** What a keyboard brings along beside its notes. */
@@ -704,7 +717,7 @@ function projectNode(
 
 /** The whole store slice for a patch and its layout, without what is shown elsewhere ({@link backstage}). */
 export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice {
-    const hidden = backstage(model.patch);
+    const hidden = backstage(model.patch, model.layout);
     settle(model, overlay.auto, hidden);
     const nodes = new Map<string, GraphNode>();
     const driven = drivenByNode(model);
@@ -897,6 +910,16 @@ function clampToPort(kind: Kind | undefined, port: string, value: number): numbe
 }
 
 /**
+ * What a new node starts with where the kind's own start would be a shock in
+ * the middle of a song: a distortion raises what a synth plays by some 12 dB,
+ * and with this the sound stays about as loud as it was.
+ */
+const STARTS: Readonly<Record<string, ReadonlyArray<readonly [port: string, value: number]>>> = {
+    'audio.distortion': [['level', 0.3]],
+};
+export const startSets = <Value>(kind: string, sets?: ReadonlyMap<string, Value>): ReadonlyMap<string, number | Value> => new Map<string, number | Value>([...(STARTS[kind] ?? []), ...(sets ?? [])]);
+
+/**
  * Add a node of a kind where the pointer is: the node, then its place. With no
  * position the node gets no place, and is laid out under everything like any
  * node the layout does not know (`settle`).
@@ -912,7 +935,7 @@ export function addNodeLines(
     const id = freeId(model, kind, reserved);
     const spec = model.kinds.get(kind);
     const words = [
-        ...[...sets].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`),
+        ...[...startSets(kind, sets)].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`),
         ...[...texts].map(([port, text]) => `${port}=${quoteText(text)}`),
     ];
     return {
@@ -935,8 +958,8 @@ export function connectLines(model: CoreModel, from: string, to: string, reserve
 /** Remove nodes (and their places) and wires. Wires of removed nodes go with them. */
 export function deleteLines(model: CoreModel, nodeIds: Iterable<string>, inputs: Iterable<string> = []): string[] {
     const gone = new Set([...nodeIds].filter((id) => model.patch.nodes.has(id)));
-    // The pan and level of a track's mix have no card: they go with the instrument they were for.
-    for (const id of gone) for (const strip of stripsAfter(model.patch, id)) gone.add(strip);
+    // The pan and level of a track's mix have no card: they go with the instrument they were for, and the effects between.
+    for (const mix of mixesOf(model.patch)) if (wayTo(model.patch, model.kinds, mix).every((id) => gone.has(id))) gone.add(mix.pan).add(mix.gain);
     const lines: string[] = [];
     for (const to of inputs) {
         if (!model.patch.wires.has(to)) continue;
@@ -971,8 +994,10 @@ export function moveLines(model: CoreModel, overlay: CoreOverlay, positions: Rea
         const n = unkeptMode(model, id, modes);
         return n === undefined ? '' : ` key=${n}`;
     };
-    for (const id of model.patch.nodes.keys()) {
-        if (positions.has(id) || hasPlace(model, id)) continue;
+    // A transport that is not shown gets none: its place would say that the person put it there.
+    const hidden = backstage(model.patch, model.layout);
+    for (const [id, { kind }] of model.patch.nodes) {
+        if (positions.has(id) || hasPlace(model, id) || (kind === 'ctl.transport' && hidden.has(id))) continue;
         const at = positionOf(model, overlay, id);
         lines.push(`layout node ${id} place x=${round(at.x)} y=${round(at.y)}${key(id)}`);
     }

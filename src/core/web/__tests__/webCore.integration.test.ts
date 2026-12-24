@@ -18,7 +18,7 @@ import { PortSocket } from '../portSocket';
 import { loadBundle, loadExample, type Fetcher } from '../webAssets';
 import { bootProject, type ProjectStart } from '../webBoot';
 import { BlobDesk } from '../webBlobs';
-import { WebHub, lackingOf, servePort, snapshotOf, soundsOf, type HubOptions, type WebSound } from '../webDoor';
+import { WebHub, lackingOf, servePort, snapshotOf, type HubOptions, type WebSound } from '../webDoor';
 import { importOldSong, importReportFor } from '../webImportOld';
 import { BLOCK, WebEngine, kindsAnswer } from '../webEngine';
 import { engineKinds } from '../webDecode';
@@ -142,9 +142,83 @@ describe.skipIf(skip)('the engine in a page', () => {
     it('holds what is too loud below full scale, as a sound card does', async () => {
         const { engine, session } = await start();
         expect(await session.edit(['set osc.level 1', 'node loud audio.gain gain=4', 'wire osc.audio -> loud.audio', 'unwire out.audio', 'wire loud.audio -> out.audio'])).toMatchObject({ ok: true });
+        await session.request('here');
         const loud = loudest(engine, 400);
         expect(loud).toBeGreaterThan(0.9);
         expect(loud).toBeLessThanOrEqual(1);
+    });
+
+    it('has a new transport running at the `go`, so a loop asked for next is taken', async () => {
+        const { session } = await start();
+        expect((await session.request('transport transport loop 0 4')).ok).toBe(false);
+        // Nothing is played in between, as when both come in one turn of the audio thread.
+        const made = session.edit(['node transport ctl.transport', 'layout node transport place x=0 y=0']);
+        const looped = made.then(() => session.request('transport transport loop 0 4'));
+        expect(await looped).toMatchObject({ ok: true });
+    });
+
+    it('goes silent without a click when the last speaker is taken away, and none comes with it when it is back', async () => {
+        const { engine, session } = await start();
+        const played = () => {
+            const { samples, channels } = engine.block(BLOCK)!;
+            return Array.from({ length: BLOCK }, (_, at) => (channels ? samples[at * channels]! : 0));
+        };
+        const sound = Array.from({ length: 100 }, played).flat();
+        const step = (of: number[]) => Math.max(...of.slice(1).map((s, at) => Math.abs(s - of[at]!)));
+        const plain = step(sound);
+        // Taken out where the wave is high.
+        while (Math.abs(sound.at(-1)!) < 0.1) sound.push(...played());
+        const { undo } = await session.edit(['del out']);
+        const first = engine.block(BLOCK)!;
+        expect(first.channels).toBe(1);
+        const gone = [sound.at(-1)!, ...first.samples, ...Array.from({ length: 40 }, played).flat()];
+        expect(step(gone)).toBeLessThan(plain * 2);
+        expect(gone.slice(-BLOCK)).toEqual(Array(BLOCK).fill(0));
+        await session.edit(undo);
+        const back = played();
+        expect(Math.abs(back[0]!)).toBeLessThan(0.02);
+    });
+
+    it('plays on as before until every line of an edit is in, and does not wait for good', async () => {
+        const { engine, hub, session } = await start();
+        for (const word of ['hold', 'unwire out.audio']) await session.request(word);
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        await session.request('wire osc.audio -> out.audio');
+        await session.request('go');
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        // One who never says `go` holds it for five seconds.
+        for (const word of ['hold', 'unwire out.audio']) await session.request(word);
+        hub.tick(4 * RATE, RATE);
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        hub.tick(RATE, RATE);
+        loudest(engine, 100);
+        expect(loudest(engine, 20)).toBe(0);
+        // What they change after that is there at their late `go`, for what is asked next.
+        await session.request('node late ctl.transport');
+        await session.request('go');
+        expect(await session.request('transport late loop 0 4')).toMatchObject({ ok: true });
+        // Nor does one who left.
+        await session.request('wire osc.audio -> out.audio');
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        await session.request('hold');
+        await session.request('unwire out.audio');
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        session.close();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        loudest(engine, 100);
+        expect(loudest(engine, 20)).toBe(0);
+    });
+
+    it('takes in nodes that keep much and read bytes without keeping their memory twice', async () => {
+        const { engine, session } = await start();
+        const memory = (engine as unknown as { wasm: { memory: WebAssembly.Memory } }).wasm.memory;
+        const before = memory.buffer.byteLength;
+        // Each convolution keeps 16 MiB in its kind's memory, before the bytes of its impulse.
+        for (let i = 0; i < 4; i++) {
+            expect((await session.edit([`node hall${i} audio.convolution`])).ok).toBe(true);
+            engine.block(BLOCK);
+        }
+        expect(memory.buffer.byteLength - before).toBeLessThan(4 << 20);
     });
 
     it('refuses an edit that would break the patch, and keeps playing', async () => {
@@ -378,10 +452,10 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         // The next time the page opens: a new engine from the log, given what the project holds.
         const again = await bootEngine({ log: readLog(logOf(log)) }, 'page-e');
         expect(again.booted.problems).toEqual([]);
-        expect(lackingOf(again.engine)).toEqual([hash]);
+        expect(lackingOf(again.engine).lacking).toEqual([hash]);
         current = again.engine;
-        await kept.give(lackingOf(again.engine));
-        expect(lackingOf(again.engine)).toEqual([]);
+        await kept.give(lackingOf(again.engine).lacking);
+        expect(lackingOf(again.engine).lacking).toEqual([]);
     });
 
     it('takes a sample kept for the library, not named by the patch, and lets go of none a version names', async () => {
@@ -455,12 +529,12 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         // Kept from the start: its first lines name the song's ops.
         expect(booted.stamped.song?.length).toBeGreaterThan(5);
         // The take is a sound the song plays: decoded off the audio thread, in an engine of its own, and given decoded.
-        expect(lackingOf(engine)).toEqual([]);
-        expect(soundsOf(engine)).toEqual([hash]);
+        expect(lackingOf(engine).lacking).toEqual([]);
+        expect(lackingOf(engine).sounds).toEqual([hash]);
         const decoded = new WebEngine((await staged!).engine.slice(0)).decode(hash, take);
         if ('why' in decoded) throw new Error(decoded.why);
         expect(engine.giveSound(hash, decoded.sound)).toBe('ok');
-        expect(soundsOf(engine)).toEqual([]);
+        expect(lackingOf(engine).sounds).toEqual([]);
     });
 
     it('brings an old arrangement in whose canvas was empty, as a project with its song', async () => {
@@ -486,7 +560,7 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
 
     it('reads a WAV file whose chunk sizes are near 4 GB without stopping, in the engine that decodes', async () => {
         // A page's `usize` is 32 bits: a chunk size near 2^32 must neither wrap the data's end nor the reader's place.
-        const wav = (chunks: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([0, 0, 0, 0], [...'WAVE'].map((c) => c.charCodeAt(0)), chunks));
+        const wav = (chunks: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([255, 255, 255, 255], [...'WAVE'].map((c) => c.charCodeAt(0)), chunks));
         const id = (name: string) => [...name].map((c) => c.charCodeAt(0));
         const u32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
         const fmt = [...id('fmt '), ...u32(16), 1, 0, 1, 0, ...u32(48000), ...u32(96000), 2, 0, 16, 0];
@@ -537,8 +611,8 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect(booted.stamped.own?.length).toBeGreaterThan(1);
         const desk = new BlobDesk(world.storage, meta.id, true, () => {});
         await desk.open();
-        for (const lacking of lackingOf(engine)) expect(engine.give(lacking, (await desk.bytes(lacking))!)).toBe('ok');
-        expect(lackingOf(engine)).toEqual([]);
+        for (const lacking of lackingOf(engine).lacking) expect(engine.give(lacking, (await desk.bytes(lacking))!)).toBe('ok');
+        expect(lackingOf(engine).lacking).toEqual([]);
     });
 });
 
@@ -549,9 +623,9 @@ describe.skipIf(skip)('the examples a project can start from', () => {
         const { engine, booted } = await bootEngine({ patch: example.patch }, 'page-g');
         expect(booted.problems).toEqual([]);
         expect(booted.running).toBe(true);
-        expect(lackingOf(engine).sort()).toEqual(example.blobs.map((b) => b.hash).sort());
+        expect(lackingOf(engine).lacking.sort()).toEqual(example.blobs.map((b) => b.hash).sort());
         for (const blob of example.blobs) expect(engine.give(blob.hash, blob.bytes)).toBe('ok');
-        expect(lackingOf(engine)).toEqual([]);
+        expect(lackingOf(engine).lacking).toEqual([]);
         // A second of the step line: notes are played, and heard.
         expect(loudest(engine, Math.ceil(RATE / BLOCK))).toBeGreaterThan(0.01);
     });

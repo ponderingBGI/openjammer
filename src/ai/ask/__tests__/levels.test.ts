@@ -46,6 +46,11 @@ describe('an edit of a group', () => {
         expect(ops('unwire synth/:inputs.dark')).toEqual(['unwire synth.dark', 'inside group.1 remove in dark']);
     });
 
+    it('passes over what is said behind a line', () => {
+        expect(ops('set synth/osc.freq 110 # low', 'unwire synth/osc.audio -> synth/lp.audio # apart')).toEqual(ops('set synth/osc.freq 110', 'unwire synth/osc.audio -> synth/lp.audio'));
+        expect(ops('group both wob echo # one card')).toEqual(ops('group both wob echo'));
+    });
+
     it('lets go of a port whose node goes', () => {
         expect(ops('del synth/lp')).toEqual(expect.arrayContaining(['unwire synth.dark', 'inside group.1 remove in dark', 'unwire echo.audio', 'inside group.1 remove out audio', 'inside group.1 del lp']));
     });
@@ -99,6 +104,17 @@ describe('an edit of groups, line after line', () => {
         expect([...made.after.nodes.keys()].sort()).toEqual(['both', 'osc', 'synth_osc', 'wob']);
         expect(made.after.wires.get('both.audio')).toBe('synth_osc.audio');
         expect(made.after.wires.get('both.cutoff')).toBe('wob.value');
+    });
+});
+
+describe('what the words of an id say', () => {
+    it('is the name of a card, unless it is given another', () => {
+        const names = (...lines: string[]) => plan(...lines) as { lines: string[] };
+        const said = (...lines: string[]) => names(...lines).lines.flatMap((line) => /\.text (".*")$/.exec(line)?.[1] ?? []);
+        expect(said('node lead_volume audio.gain', 'node bass_volume2 audio.gain', 'node eq audio.gain', 'node a_b audio.gain')).toEqual(['"Lead volume"', '"Bass volume 2"']);
+        expect(said('node lead_volume audio.gain', 'name lead_volume Solo')).toEqual(['"Solo"']);
+        expect(said('group both_of_them wob echo')).toEqual(['"Both of them"']);
+        expect(said('group both_of_them wob echo', 'name both_of_them Two')).toEqual(['"Two"']);
     });
 });
 

@@ -15,7 +15,7 @@ import { classifyLatency, type LatencyClassification } from './latency';
 import { detectLowLatencyDevice } from '../utils/audioDeviceDetection';
 import { PROTOCOL_VERSION, type CoreSession, type CoreStatus } from './CoreSession';
 import { inWebCore } from './coreSwitch';
-import { formatRate, parseAudioLine, parseInputLine, type CoreAudio, type CoreInput, type CorePlugin } from './coreLive';
+import { describeLosses, formatRate, parseAudioLine, parseInputLine, type CoreAudio, type CoreInput, type CorePlugin } from './coreLive';
 import type { DesktopEngineStatus } from './desktopEngine';
 import { unquoteText, type Kind } from './protocol';
 
@@ -224,6 +224,15 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
             status: audio.underruns === 0 ? 'ok' : 'warn',
             hint: 'Times the card was given silence because the engine was late.',
         });
+        if (audio.losses) {
+            const lost = describeLosses(audio.losses);
+            rows.push({
+                label: 'Connection',
+                value: `${lost.short} (${(audio.losses.awayMs / 1000).toFixed(1)} s in all)`,
+                status: 'warn',
+                hint: lost.detail,
+            });
+        }
     }
     if (facts.notes) {
         const { taken, late, mostLateMs } = facts.notes;
@@ -285,6 +294,10 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
                 subtitle: 'The rest of the patch plays on.',
                 detail: 'Restart it from its node or from the Bench.',
             };
+        }
+        if (audio.losses) {
+            const lost = describeLosses(audio.losses);
+            return { variant: 'warning', title: lost.title, subtitle: 'Everything else works.', detail: lost.detail };
         }
         if (latencyHealth === 'warn' || audio.underruns > 0) {
             return {

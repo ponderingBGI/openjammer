@@ -16,35 +16,40 @@ interface LiveFace {
     width?: number;
 }
 
+/** What a picture of a sound (`Nodes/drawn`) adds to the height of its card. */
+export const PICTURE_HEIGHT = 116;
+
 export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'keys.in': { extraHeight: 150, width: 300 },
     'midi.in': { extraHeight: 300, width: 300 },
-    'audio.poly': { extraHeight: 116, width: 258 },
-    'audio.voice': { extraHeight: 116, width: 258 },
+    'audio.poly': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.voice': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.sampler': { extraHeight: 560, width: 280 },
     'audio.soundfont': { extraHeight: 80 },
-    'audio.string': { extraHeight: 116, width: 258 },
+    'audio.string': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.drums': { extraHeight: 188, width: 298 },
     'note.steps': { extraHeight: 190, width: 302 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 84, width: 258 },
-    'audio.tuner': { extraHeight: 116, width: 258 },
+    'audio.tuner': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
-    'audio.looper': { extraHeight: 220, width: 304 },
+    'audio.looper': { extraHeight: 216, width: 304 },
+    'audio.player': { extraHeight: 216, width: 384 },
     'picture.out': { extraHeight: 130, width: 224 },
     'video.in': { extraHeight: 190, width: 256 },
     'video.out': { extraHeight: 150, width: 256 },
     'text.lyrics': { extraHeight: 190, width: 300 },
+    'audio.gain': { extraHeight: 116, width: 258 },
     'audio.filter': { extraHeight: 160, width: 258 },
-    'audio.distortion': { extraHeight: 116, width: 258 },
-    'audio.delay': { extraHeight: 116, width: 258 },
-    'audio.reverb': { extraHeight: 116, width: 258 },
-    'audio.chorus': { extraHeight: 116, width: 258 },
-    'audio.flanger': { extraHeight: 116, width: 258 },
-    'audio.phaser': { extraHeight: 116, width: 258 },
-    'audio.tremolo': { extraHeight: 116, width: 258 },
-    'audio.compressor': { extraHeight: 116, width: 258 },
-    'audio.duck': { extraHeight: 116, width: 258 },
+    'audio.distortion': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.delay': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.reverb': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.chorus': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.flanger': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.phaser': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.tremolo': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.compressor': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.duck': { extraHeight: PICTURE_HEIGHT, width: 258 },
 };
 
 /** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */
@@ -67,6 +72,7 @@ export function liveFaceOf(kind: Kind | undefined, id: string | undefined): Live
 const SOCKETS_ONLY: Readonly<Record<string, ReadonlySet<string>>> = {
     'ctl.cycle': new Set(['position', 'bpm']),
     'note.arp': new Set(['position', 'bpm']),
+    'audio.player': new Set(['clock', 'tempo', 'beats', 'bar']),
     'ctl.transport': new Set(['play', 'pause', 'stop', 'seek', 'ramp', 'unit', 'loop_from', 'loop_to', 'autoplay', 'map']),
 };
 
@@ -106,6 +112,7 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
     'note.steps': STEP_INPUTS,
+    'audio.looper': ['length'],
     'text.lyrics': ['lyrics'],
     'video.in': ['from', 'live'],
     'video.out': ['picture', 'name'],
@@ -116,8 +123,8 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * face below gives them no dial, well or button of their own: a voice's
  * family by name, a sampler's zones, roots, gain and
  * envelope as the old Sampler card drew them, a recorder's start and stop
- * and its gate by its Record button, a microphone's mute by its button, a looper's pedals and mutes by its ring, a
- * sample's crop by the handles on its waveform, a device's map by the cables
+ * and its gate by its Record button, a microphone's mute by its button, a looper's pedals, mutes and length by its tape, a
+ * player's song, places, beats and loop by its wave, a sample's crop by the handles on its waveform, a device's map by the cables
  * from its controls, a sequencer's steps by their columns.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -125,8 +132,9 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.voice': new Set(['family']),
     'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
+    'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))]),
+    'audio.player': new Set(['song', 'press', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first']),
     'audio.in': new Set(['mute']),
-    'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))]),
     'audio.sample': new Set(['sample', 'start', 'end']),
     'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),
     'text.lyrics': new Set(['lyrics']),
@@ -149,13 +157,14 @@ export function panelDraws(kind: string, port: string): boolean {
  */
 const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
-    'audio.looper': new Set(['state', 'layers', 'position', 'loop']),
+    'audio.looper': new Set(['state', 'layers', 'kept', 'position', 'loop', 'level']),
+    'audio.player': new Set(['playing', 'waiting', 'position', 'length', 'rate']),
     'audio.in': new Set(['peak']),
     'audio.tuner': new Set(['key', 'cents']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'note.steps': new Set(['at']),
-    'text.lyrics': new Set(['line', 'along']),
+    'text.lyrics': new Set(['line', 'along', 'row']),
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
     // The transport of the app shows where the song is.
@@ -187,8 +196,10 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.tuner': new Set(['a4']),
     // With a short delay and feedback it is a flanger, which has a card of its own.
     'audio.chorus': new Set(['delay', 'feedback']),
+    'audio.gain': new Set(['glide']),
     'audio.filter': new Set(['mode']),
-    'audio.looper': new Set(['length', 'wet', 'dry']),
+    'audio.looper': new Set(['wet', 'dry']),
+    'audio.player': new Set(['speed', 'follow', 'keylock', 'start', 'repeat', 'level']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),
     'note.steps': new Set(['step', 'velocity', 'beats']),
@@ -212,6 +223,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['attack', 'release', 'level']),
     'audio.voice': new Set(['attack', 'decay', 'sustain', 'release', 'level']),
     'audio.string': new Set(['damping', 'attack', 'level']),
+    'audio.gain': new Set(['gain']),
     'audio.filter': new Set(['cutoff', 'resonance']),
     'audio.distortion': new Set(['drive', 'level']),
     'audio.delay': new Set(['time', 'feedback', 'mix']),

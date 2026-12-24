@@ -16,7 +16,7 @@ import { tauriBridge } from '../core/desktopBridge';
 import { SOUND_FILE } from '../core/coreSamples';
 import type { DroppedFolder } from '../utils/droppedFiles';
 import { verifyPermission } from '../utils/fileSystemAccess';
-import type { Bytes, ReadPart } from './soundFile';
+import type { Bytes, ReadPart } from '../core/soundFiles';
 
 /** A sound file of a folder: where it lies under it, and what tells it from another. */
 export interface Listed {

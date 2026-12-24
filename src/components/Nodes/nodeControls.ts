@@ -1,9 +1,8 @@
 /**
- * The two hooks every faceplate in the utility/IO family needs and none of them
- * should hand-roll.
+ * What faceplates share and none of them should hand-roll.
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
 import { useGraphStore } from '../../store/graphStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 
@@ -52,4 +51,21 @@ export function useGestureBracket() {
  */
 export function useNodeRefusal(nodeId: string): 'cable' | 'other' | undefined {
     return useUIFeedbackStore((s) => s.flashingNodes.get(nodeId));
+}
+
+/**
+ * Done as the finger comes down, not as it lifts: a loop is closed on the beat.
+ * What presses it without a pointer (a key, a screen reader) clicks.
+ */
+export function atOnce(run: () => void) {
+    return {
+        onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+            if (event.button === 0) run();
+        },
+        onClick: (event: MouseEvent<HTMLButtonElement>) => {
+            if (event.detail === 0) run();
+            // The keys stay with the music.
+            else event.currentTarget.blur();
+        },
+    };
 }

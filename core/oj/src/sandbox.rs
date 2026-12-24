@@ -66,6 +66,8 @@ enum Target {
     Recorder,
     /// The host's `ctl.transport`: plays, and gives beats.
     Transport,
+    /// The host's `audio.player`: plays a song in time with the transport.
+    Player,
     /// The timeline's `timeline.track`: gives a track's notes, and whether
     /// its output leads anywhere.
     Track(bool),
@@ -866,6 +868,8 @@ pub struct Sandbox {
     pub notes: crate::notes::Inbox,
     /// The transports of the patch, by node.
     pub transports: crate::transport::Transports,
+    /// The players of the patch and the songs they play.
+    pub songs: crate::songs::Songs,
     /// The timeline's conductor: the song, and the notes of each
     /// `timeline.track` node.
     pub timeline: crate::timeline::Conductor,
@@ -1034,6 +1038,7 @@ impl Sandbox {
             faults: Vec::new(),
             notes: crate::notes::Inbox::default(),
             transports: crate::transport::Transports::default(),
+            songs: crate::songs::Songs::default(),
             timeline: crate::timeline::Conductor::new(),
             track_arms: Vec::new(),
             aims: oj_timeline::host::Aims::default(),
@@ -1100,6 +1105,17 @@ impl Sandbox {
         self.prepare_looked(program, library, &looked)
     }
 
+    /// A node goes on under another name (see [`oj_core::moved`]): with its
+    /// state, or as the plugin it is, its window open.
+    pub(crate) fn rename(&mut self, from: &str, to: &str) {
+        self.wasm.rename(from, to);
+        self.plugins.rename(from, to);
+        self.songs.rename(from, to);
+        if let Some(fallen) = self.fallen.remove(from) {
+            self.fallen.insert(to.to_string(), fallen);
+        }
+    }
+
     /// [`Sandbox::prepare`] with the kinds looked at before.
     pub fn prepare_looked(
         &mut self,
@@ -1131,6 +1147,7 @@ impl Sandbox {
                 (None, _) if id == "keys.in" => Target::Notes(crate::notes::Source::Keys),
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
                 (None, _) if id == "ctl.transport" => Target::Transport,
+                (None, _) if id == "audio.player" => Target::Player,
                 (None, _) if id == GIVEN_KIND => Target::Given,
                 (None, _) if id == "picture.file" => Target::File,
                 (None, _) if id == "video.in" => Target::Video(true),
@@ -1417,6 +1434,11 @@ impl Sandbox {
         self.transports
             .prepare(transports.iter().map(String::as_str));
         self.timeline.transports(&transports);
+        let players = program.all_steps().filter_map(|step| {
+            let player = matches!(targets[step.kind as usize], Target::Player);
+            player.then(|| program.nodes[step.node as usize].as_str())
+        });
+        self.songs.prepare(players, program);
         let tracks = crate::timeline::tracks(
             program,
             &|kind| matches!(targets[kind as usize], Target::Track(_)),
@@ -1687,6 +1709,23 @@ impl Sandbox {
 }
 
 impl Runner for Sandbox {
+    /// A plugin works on its block in a process of its own, beside the nodes
+    /// that do not wait for it, other plugins too.
+    fn begin(&mut self, step: &Step, io: &mut Io<'_>) -> bool {
+        if !matches!(self.plan[step.node as usize].target, Target::Plugin) {
+            self.run(step, io);
+            return false;
+        }
+        self.aims.set(step.node, &self.timeline, io);
+        let node = &self.node_ids[step.node as usize];
+        self.plugins.post(node, step, io)
+    }
+
+    fn finish(&mut self, step: &Step, io: &mut Io<'_>) {
+        let node = &self.node_ids[step.node as usize];
+        self.plugins.collect(node, step, io);
+    }
+
     fn run(&mut self, step: &Step, io: &mut Io<'_>) {
         // The inputs the song's lanes move hold the lanes' values for this
         // block, or their own constants where a lane does not play.
@@ -1792,6 +1831,10 @@ impl Runner for Sandbox {
                 return;
             }
             Target::File => return self.run_file(step, io),
+            Target::Player => {
+                let node = &self.node_ids[step.node as usize];
+                return (self.songs).run(node, self.live, step, io, &mut self.faults);
+            }
             // A render has no camera, and shows nobody anything.
             Target::Video(_) if !self.live || io.frames == 0 => return,
             Target::Video(takes) => {

@@ -39,6 +39,12 @@ pub const MAPPED: [&str; 48] = [
     "b5", "b6", "b7", "b8",
 ];
 
+/// Whether an output of a kind is a control of a device that a hand moves:
+/// a knob, a fader, a pad or a button a `midi.in` has in its map.
+pub fn by_hand(kind: &str, output: &str) -> bool {
+    kind == "midi.in" && MAPPED.contains(&output)
+}
+
 /// What of a device a [`Mapped`] output follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Follows {

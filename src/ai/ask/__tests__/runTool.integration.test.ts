@@ -256,6 +256,23 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await edit('del lp', 'del hp', 'wire osc.audio -> out.audio');
     }, 60_000);
 
+    it('gives a group one input for one cable into many nodes, as the engine does, and lets an input be renamed with its cable', async () => {
+        const pads = [1, 2, 3].flatMap((n) => [`node pad${n} note.range low=${58 + n} high=${58 + n}`, `node chop${n} audio.poly`, `wire keys.notes -> pad${n}.notes`, `wire pad${n}.notes -> chop${n}.notes`, `wire wob.value -> chop${n}.level`, `wire chop${n}.audio -> out.audio`]);
+        expect(await edit('node keys keys.in', 'node wob ctl.lfo', ...pads)).toMatchObject({ ok: true });
+        await binding.idle();
+        history().clear();
+        expect(await edit('group chops pad1 pad2 pad3 chop1 chop2 chop3', 'wire chops/:inputs.hits -> chops/pad3.notes')).toMatchObject({ ok: true, text: 'Done.' });
+        await binding.idle();
+        const kind = () => binding.model().kinds.get(patchNow().nodes.get('chops')!.kind)!;
+        expect(kind().in.map(({ name, inside }) => [name, inside])).toEqual([['level', ['chop1.level', 'chop2.level', 'chop3.level']], ['notes', ['pad1.notes', 'pad2.notes']], ['hits', ['pad3.notes']]]);
+        expect(['level', 'notes', 'hits'].map((name) => patchNow().wires.get(`chops.${name}`))).toEqual(['wob.value', 'keys.notes', 'keys.notes']);
+        expect(history().entries).toHaveLength(1);
+        history().undo();
+        await binding.idle();
+        expect(patchNow().wires.get('pad3.notes')).toBe('keys.notes');
+        await edit(...[1, 2, 3].flatMap((n) => [`del pad${n}`, `del chop${n}`]), 'del keys', 'del wob');
+    }, 60_000);
+
     it('says how a node is wired and how loud it is', async () => {
         await given(['node wob ctl.lfo rate=3']);
         // The meters say what the last thirtieth of a second held: read until the sine is heard.
@@ -398,6 +415,12 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(told.filter((line) => /^node (beat|.*(pan|gain))/.test(line))).toEqual([]);
         expect(told).toContain('notes beat 1 x2 kick:0.5 -:1.5 kick:0.5 -:1.5');
 
+        // A track asked for by the name of what it plays gets another name; a wire to that node still goes there.
+        const same = await edit('node light colour.hsv', 'track drums -> drums', 'track more -> drums', 'notes more 1 kick', 'wire more.notes -> light.hue', 'set light.hue');
+        expect(same).toMatchObject({ ok: false, text: 'Nothing was changed: this is not an op: set light.hue' });
+        await binding.idle();
+        expect(patchNow().nodes.has('light')).toBe(false);
+
         // An effect goes between the drums and the speaker the agent sees, whatever is backstage there.
         expect((await edit('node dirt audio.distortion', 'wire drums.audio -> dirt.audio', 'wire dirt.audio -> box.audio')).ok).toBe(true);
         expect((await tool('look', { what: 'patch' })).text).toContain('wire drums.audio -> dirt.audio');
@@ -423,6 +446,29 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect((await tool('look', { what: 'patch' })).text).toContain('automate glue.ceiling 1=0.2 2=0.9');
         expect((await edit('del line', 'del acid', 'del glue', 'del box', 'del light', 'del glow')).ok).toBe(true);
         await until('the track gone', () => !patchNow().nodes.has('line'));
+        await binding.idle();
+    }, 30_000);
+
+    it('says nothing is unheard that a tuner listens to, and what the tuner reads', async () => {
+        const tuned = await edit('node guitar audio.sine freq=110', 'node tuner audio.tuner', 'wire guitar.audio -> tuner.audio');
+        expect(tuned).toMatchObject({ ok: true, text: 'Done.' });
+        expect((await edit('node loose audio.sine')).text).toContain('Not heard, since it reaches no audio.out: loose');
+        expect((await tool('look', { what: 'node', of: 'tuner' })).text).toMatch(/^tuner makes no sound, it reads key \S+, cents \S+\./);
+    });
+
+    it('wires what a new track of any name gives, in the order it was asked', async () => {
+        const start = ['node kit audio.drums', 'node box audio.out', 'node light colour.hsv', 'wire kit.audio -> box.audio', 'track kick_line -> kit', 'notes kick_line 1 kick'];
+        const both = await edit(...start, 'wire kick_line.notes -> light.hue', 'automate light.hue 1=0 2=1');
+        expect(both).toMatchObject({ ok: false, text: expect.stringContaining('light.hue has a wire in this edit') });
+        expect(patchNow().nodes.has('kit')).toBe(false);
+
+        const made = await edit(...start, 'wire kick_line.notes -> light.hue', 'wire kick_line.notes -> light.value', 'unwire light.value');
+        expect(made).toMatchObject({ ok: true, changed: true });
+        await until('the wire from the track', () => patchNow().wires.has('light.hue'));
+        expect([...patchNow().wires.values()]).toContain('kick-line.notes');
+        expect(wiresInto(patchNow(), 'light.value')).toEqual([]);
+        expect((await edit('del kick-line', 'del kit', 'del box', 'del light')).ok).toBe(true);
+        await until('the track gone', () => !patchNow().nodes.has('kick-line'));
         await binding.idle();
     }, 30_000);
 

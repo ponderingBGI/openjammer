@@ -121,7 +121,7 @@ function wholeVoice({ context, into, ended }: Hearing, buffer: AudioBuffer): Voi
 }
 
 /** A song, read as it plays. */
-function streamVoice({ context, into, ended }: Hearing, file: File): Voice {
+function streamVoice({ context, into, ended }: Hearing, file: Blob): Voice {
     const url = URL.createObjectURL(file);
     const element = new Audio(url);
     element.onended = ended;
@@ -186,9 +186,13 @@ async function begin(id: string, part: number, make: (hearing: Hearing) => Promi
     }
 }
 
-/** Play a kept sound, in place of the one that is heard. False when it cannot be played. */
-export const hear = (session: CoreSession, hash: string, part = 0): Promise<boolean> =>
+/** Play a kept sound, in place of the one that is heard: a short one whole, a song as it is read. False when it cannot be played. */
+export const hear = (session: CoreSession, hash: string, part = 0, short = true): Promise<boolean> =>
     begin(hash, part, async (hearing) => {
+        if (!short) {
+            const bytes = await keptBytes(session, hash);
+            return bytes && streamVoice(hearing, new Blob([bytes.slice()]));
+        }
         const buffer = await readySound(session, hash);
         return buffer && wholeVoice(hearing, buffer);
     });

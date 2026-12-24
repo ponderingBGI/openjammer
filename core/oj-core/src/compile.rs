@@ -54,7 +54,7 @@ pub struct Input {
 }
 
 /// One node in running order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Step {
     /// Index into [`Program::nodes`].
     pub node: u32,
@@ -109,7 +109,7 @@ pub struct Tick {
 }
 
 /// A compiled patch.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Program {
     /// The nodes of the audio clock, in an order where every node runs after
     /// its sources.
@@ -151,6 +151,11 @@ pub struct Program {
     /// How many frames late each node's sound comes out, as its kind's
     /// manifest says, indexed like [`Program::nodes`].
     pub latencies: Vec<u32>,
+    /// The number inputs that are wired and yet hold a value of their own,
+    /// for a host that moves them between what comes through the wire and
+    /// something else: each value with the one the wire carries. Empty until
+    /// the host parts them.
+    pub parted: Vec<(u32, u32)>,
 }
 
 impl Program {
@@ -160,6 +165,27 @@ impl Program {
             .iter()
             .chain(&self.main)
             .chain(self.ticks.iter().flat_map(|t| &t.steps))
+    }
+
+    /// Give every number input wired to one of `values` a value of its own,
+    /// which the host fills before the node runs ([`Program::parted`]). What
+    /// a clock reads of its rate stays: it is read before the clock runs.
+    pub fn part(&mut self, values: &[u32]) {
+        let ticks = self.ticks.iter_mut().flat_map(|tick| {
+            let clock = tick.node;
+            tick.steps.iter_mut().filter(move |s| s.node != clock)
+        });
+        let steps = self.steps.iter_mut().chain(&mut self.main).chain(ticks);
+        for input in steps.flat_map(|step| &mut step.ins) {
+            if let Slot::Value(wired) = input.slot {
+                if values.contains(&wired) {
+                    let own = self.values.len() as u32;
+                    self.values.push(self.values[wired as usize]);
+                    self.parted.push((own, wired));
+                    input.slot = Slot::Value(own);
+                }
+            }
+        }
     }
 }
 
@@ -389,22 +415,27 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
     let specs: Vec<_> = specs.into_iter().flatten().collect();
 
     // Order: Kahn's algorithm, lowest node index first so the result is stable.
+    // A node that works beside the engine is begun before any that waits for
+    // another such: those that can work at the same time do.
     let n = patch.nodes.len();
     let mut waiting: Vec<u32> = sources
         .iter()
         .map(|s| s.iter().flatten().count() as u32)
         .collect();
-    let mut ready: BinaryHeap<Reverse<u32>> = (0..n as u32)
+    let mut after = vec![0u32; n];
+    let mut ready: BinaryHeap<Reverse<(u32, u32)>> = (0..n as u32)
         .filter(|&i| waiting[i as usize] == 0)
-        .map(Reverse)
+        .map(|i| Reverse((0, i)))
         .collect();
     let mut order = Vec::with_capacity(n);
-    while let Some(Reverse(i)) = ready.pop() {
+    while let Some(Reverse((_, i))) = ready.pop() {
         order.push(i as usize);
+        let next = after[i as usize] + u32::from(specs[i as usize].beside);
         for &r in &readers[i as usize] {
+            after[r as usize] = after[r as usize].max(next);
             waiting[r as usize] -= 1;
             if waiting[r as usize] == 0 {
-                ready.push(Reverse(r));
+                ready.push(Reverse((after[r as usize], r)));
             }
         }
     }
@@ -667,6 +698,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
         leads: BTreeMap::new(),
         formats: carried,
         latencies: specs.iter().map(|spec| spec.latency).collect(),
+        parted: Vec::new(),
     })))
 }
 

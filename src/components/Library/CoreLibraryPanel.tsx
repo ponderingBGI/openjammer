@@ -25,7 +25,7 @@ import { HINTS } from '../../hints';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { hear, hearFile, hearFrom, isShort, keptBytes, keptInfo, stopHearing, useHearing } from '../../core/audition';
 import type { CoreGraphBinding } from '../../core/coreGraph';
-import { addToLibrary, constantOf, fileOf, inUse, itemIdOf, libraryRows, placesOf, syncCoreLibrary } from '../../core/coreLibrary';
+import { addToLibrary, constantOf, endingOf, fileOf, inUse, itemIdOf, libraryRows, placesOf, syncCoreLibrary } from '../../core/coreLibrary';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { parseBlobRef, type StoredBlob } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -183,7 +183,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
             if (!kept) return await fileOfSound(file!.folder, file!.sound.path);
             const bytes = await keptBytes(session, kept.blob.hash);
             if (!bytes) throw new Error('Cannot be read');
-            return new File([bytes.slice()], `${name}.wav`);
+            return new File([bytes.slice()], `${name}${endingOf(kept.blob)}`);
         } catch (error) {
             setRefusal({ id, words: wordsOf(error) });
             throw error;
@@ -194,7 +194,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
         choose(row.id);
         const { id, kept, file } = row;
         if (kept?.blob.where === 'missing') return;
-        const heard = kept ? hear(session, kept.blob.hash, part) : hearFile(id, isShort(file!.sound), () => fileOfRow(row), part);
+        const heard = kept ? hear(session, kept.blob.hash, part, isShort({ seconds: row.seconds, size: kept.blob.size })) : hearFile(id, isShort(file!.sound), () => fileOfRow(row), part);
         void heard.then((played) => { if (!played) setRefusal({ id, words: 'Cannot be read' }); }, () => undefined);
     }, [session, choose, fileOfRow]);
     const press = (row: ShelfRow, event: MouseEvent, part?: number) => {
@@ -302,11 +302,12 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     };
     const keepIn = (folder: Folder, constant: string) => {
         const { hash, name } = parseBlobRef(constant)!;
+        const [ending = '.wav'] = SOUND_FILE.exec(name) ?? [];
         const called = all.find(({ kept }) => kept?.blob.hash === hash)?.name ?? name.replace(SOUND_FILE, '');
         void keptBytes(session, hash)
             .then((bytes) => {
                 if (!bytes) throw new Error('Cannot be read');
-                return addToFolder(folder.id, `${called}.wav`, bytes.slice());
+                return addToFolder(folder.id, `${called}${ending}`, bytes.slice());
             })
             .catch((error: unknown) => toast.error(`Not kept in ${folder.name}`, { description: wordsOf(error) }));
     };

@@ -1,9 +1,10 @@
 import { useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
+import { removeTracks } from './groups';
 import { deleteRange, duplicateClips, pasteCutBuffer, splitAt, splitRange } from './ops';
 import { buildTempoMap, sampleToTick } from './tempoMap';
-import { timebase } from './time';
+import { arrangementLengthTicks, timebase } from './time';
 import type { ArrangementClip, ArrangementTrack } from './types';
 import type { Verb } from './verbs';
 
@@ -31,7 +32,7 @@ function removalVerbs(): Verb[] {
         if (selection.automationPointIds.some((id) => id === `${lane.id}:${point.tick}` || id === `${lane.id}@${point.tick}` || id === `${lane.id}/${point.tick}`)) verbs.push({ kind: 'removeAutomationPoint', laneId: lane.id, tick: point.tick });
     }
     // Tracks stay chosen beside what is pasted into them: they go only when nothing else is in the hand.
-    return verbs.length ? verbs : chosenTracks().map((track) => ({ kind: 'removeTrack', trackId: track.id ?? track.ref }));
+    return verbs.length ? verbs : removeTracks(arrangement, chosenTracks().map((track) => track.id ?? track.ref));
 }
 
 export function cutSelection(): boolean {
@@ -112,11 +113,26 @@ export function splitSelectedRange(): boolean {
     return true;
 }
 
+/**
+ * L: loop what is chosen, a stretch of time or clips, and with nothing chosen the
+ * whole song. Said again for the same stretch it turns the loop off, and on.
+ */
 export function loopFromSelection(): boolean {
     const store = useArrangementStore.getState();
-    const range = useEditingContextStore.getState().viewports.arrangement.selection.timeRange;
-    if (!store.arrangement || !range) return false;
-    store.apply([{ kind: 'setLoopRange', location: { id: store.mintId('location'), name: 'Loop', kind: 'loop', startTick: range.fromTick, endTick: range.toTick } }]);
+    const { arrangement } = store;
+    if (!arrangement) return false;
+    const { timeRange, clipIds } = useEditingContextStore.getState().viewports.arrangement.selection;
+    const chosen = arrangement.tracks.flatMap((track) => track.clips).filter((clip) => clip.id && clipIds.includes(clip.id));
+    const loop = arrangement.locations?.find((location) => location.kind === 'loop');
+    const range = timeRange ? [timeRange.fromTick, timeRange.toTick]
+        : chosen.length ? [Math.min(...chosen.map((clip) => clip.startTick)), Math.max(...chosen.map((clip) => clip.startTick + clip.lengthTick))]
+            : loop ? null : [0, arrangementLengthTicks(arrangement)];
+    if (loop && (!range || (range[0] === loop.startTick && range[1] === loop.endTick))) {
+        store.setLoopEnabled(!store.loopEnabled);
+        return true;
+    }
+    store.apply([{ kind: 'setLoopRange', location: { id: loop?.id ?? store.mintId('location'), name: loop?.name ?? 'Loop', kind: 'loop', startTick: range![0]!, endTick: range![1]! } }]);
+    useArrangementStore.getState().setLoopEnabled(true);
     return true;
 }
 

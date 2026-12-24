@@ -1,0 +1,53 @@
+/**
+ * The sound the patch makes to be kept (a recorder's take), put together on
+ * the main thread. The audio thread hands it over a piece at a time
+ * (`core/oj-web/src/pieces.rs`) and never holds or hashes a long sound. Each
+ * piece is a line, `<node> <number> <channels> <rate> more|end|gone`, then its
+ * samples as a WAV file holds them, so a file is a head and its pieces.
+ */
+
+import { wavHead } from '../coreSamples';
+import { decodeUtf8 } from './utf8';
+
+/** A sound a node made: a WAV file of 32-bit floats, the same bytes `oj` makes of the same samples. */
+export interface MadeSound {
+    node: string;
+    bytes: Uint8Array;
+    seconds: number;
+}
+
+/** Puts the pieces together and hands on each sound that is whole, one after another in the order they ended. */
+export class MadeSounds {
+    /** The pieces of each sound that is not whole yet, by its number. */
+    private readonly coming = new Map<string, Uint8Array[]>();
+    private last: Promise<void> = Promise.resolve();
+    private readonly whole: (sound: MadeSound) => Promise<void>;
+
+    constructor(whole: (sound: MadeSound) => Promise<void>) {
+        this.whole = whole;
+    }
+
+    /** Take the next piece, as the engine gave it. */
+    take(piece: Uint8Array): void {
+        const end = piece.indexOf(10);
+        const [node = '', number = '', channels = '', rate = '', then] = decodeUtf8(piece.subarray(0, end)).split(' ');
+        const parts = this.coming.get(number) ?? [];
+        parts.push(piece.subarray(end + 1));
+        if (then === 'more') {
+            this.coming.set(number, parts);
+            return;
+        }
+        this.coming.delete(number);
+        if (then !== 'end') return;
+        const length = parts.reduce((sum, part) => sum + part.length, 0);
+        const bytes = new Uint8Array(44 + length);
+        bytes.set(wavHead(length, Number(channels), Number(rate)));
+        let at = 44;
+        for (const part of parts) {
+            bytes.set(part, at);
+            at += part.length;
+        }
+        const seconds = length / (4 * Number(channels)) / Number(rate);
+        this.last = this.last.then(() => this.whole({ node, bytes, seconds })).catch((error: unknown) => console.warn(`[core] what ${node} recorded could not be kept:`, error));
+    }
+}

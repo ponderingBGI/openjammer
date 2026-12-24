@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
-import { heard, hearThePage, patch, row, tone } from './helpers/shelf';
+import { heard, hearThePage, mp3, patch, row, tone } from './helpers/shelf';
 import { loudness } from './journeys/coreSupport';
 
 /**
@@ -77,9 +77,8 @@ test('a folder is listed, narrowed by a tag, heard, used on the canvas and there
     expect(await patch(page)).toEqual(before);
     await tag(page, 'songs').click();
 
-    // Let go on the canvas it is what that file would be from anywhere: the add-on that plays it is asked for once.
+    // Let go on the canvas it is what that file would be from anywhere.
     await row(page, 'Kick Velvet').dragTo(page.locator('[data-surface-root="canvas"]'), { targetPosition: { x: 260, y: 120 } });
-    await page.locator('.addon-ask').getByRole('button', { name: 'Always' }).click();
     await expect.poll(async () => (await patch(page)).samples).toEqual(['sample Kick-Velvet.wav']);
     await expect.poll(async () => (await patch(page)).wires).toContain('sample.audio');
     const fire = page.getByRole('button', { name: 'sample: fire play' });
@@ -133,4 +132,37 @@ test('a sound of the project is kept in the folder by dragging it there', async 
     await row(page, 'Take').dragTo(tag(page, 'My Samples'));
     await expect.poll(() => inFolder(page)).toContain('Take.wav');
     await expect(rows(page)).toHaveCount(5);
+});
+
+test('a song goes on a player with its file as it was made, and is a sound of the project like any other', async ({ page }) => {
+    await putFile(page, 'Songs/Long Way.mp3', mp3(24));
+    await page.reload();
+    await openShelf(page);
+    const song = row(page, 'Long Way');
+    await song.dragTo(page.locator('[data-surface-root="canvas"]'), { targetPosition: { x: 260, y: 120 } });
+    await expect.poll(async () => (await patch(page)).players).toEqual(['player Long-Way.mp3']);
+    await expect(page.locator('[data-canvas-node-root="player"] .song-deck')).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await expect(page.locator('.addon-ask')).toHaveCount(0);
+
+    // It stands on the shelf once: drawn, heard from its middle, and used again with Enter.
+    await expect(song).toHaveCount(1);
+    await expect(song.locator('.sound-row__wave path').first()).not.toHaveAttribute('d', /^M0 11\.4H/);
+    await song.click({ position: { x: 60, y: 20 } });
+    await expect.poll(() => heard(page)).toBeGreaterThan(0.02);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await patch(page)).players.length).toBe(2);
+    expect((await patch(page)).players[1]).toMatch(/ Long-Way\.mp3$/);
+});
+
+test('an MP3 the project keeps stays one, and a sample reads a WAV of it', async ({ page }) => {
+    await page.locator('[data-core-library-files]').setInputFiles({ name: 'Rain.mp3', mimeType: 'audio/mpeg', buffer: mp3(14) });
+    const rain = row(page, 'Rain');
+    await expect(rain).toContainText('14');
+    await expect(rain.locator('.sound-row__wave path').first()).not.toHaveAttribute('d', /^M0 11\.4H/);
+    await rain.click({ position: { x: 60, y: 20 } });
+    await expect.poll(() => heard(page)).toBeGreaterThan(0.02);
+    await row(page, 'Hat').dragTo(page.locator('[data-surface-root="canvas"]'), { targetPosition: { x: 260, y: 120 } });
+    await expect.poll(async () => (await patch(page)).samples).toEqual(['sample Hat.wav']);
+    await rain.dragTo(page.locator('[data-canvas-node-root="sample"] [data-sample-state]'));
+    await expect.poll(async () => (await patch(page)).samples).toEqual(['sample Rain.wav']);
 });

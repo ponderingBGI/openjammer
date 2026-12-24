@@ -387,6 +387,13 @@ impl Wasm {
         })
     }
 
+    /// A node goes on under another name, with its state.
+    pub fn rename(&mut self, from: &str, to: &str) {
+        if let Some(state) = self.states.remove(from) {
+            self.states.insert(to.to_string(), state);
+        }
+    }
+
     /// The address of a node's state, allocating zeroed memory the first time.
     pub fn state_for(&mut self, node: &str, kind: usize) -> Result<usize, String> {
         // What the node's state held under the module this one replaced.
@@ -503,6 +510,7 @@ impl Wasm {
         let loaded = &self.loaded[k];
         let data = loaded.memory.data_mut(&mut self.store);
         loaded.layout.clear_outputs(step, io, data, 0, fresh);
+        loaded.placed.copy_into(data);
         loaded
             .layout
             .write_inputs(step, io, data, 0, &loaded.placed);

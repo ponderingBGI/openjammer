@@ -1,7 +1,8 @@
 /**
  * Sounds let go together, as what a person would make of them: samples of one
  * instrument, named by their notes, are that instrument over the keyboard; short
- * sounds are pads to hit, a kick first; long ones each stay a card of their own.
+ * sounds are pads to hit, a kick first; long ones each stay a card of their own,
+ * and a whole song or a long loop is played by an `audio.player`.
  */
 
 import { freePad, PAD_ROOTS, padsOf, rootPort, zonePort, zonesOf } from './coreSampler';
@@ -14,11 +15,25 @@ export interface KeptSound {
     seconds: number;
     /** The note the file itself says it is, if it does. */
     root: number | null;
+    /** It is a song or a long loop ({@link isSong}): how a player plays it. */
+    song?: { start: 'bar' | 'phrase'; repeat: boolean };
 }
+
+/** The longest a sound is that is a sample; what goes on for longer is played as a song. */
+const SAMPLE_MOST = 10;
+/** The longest a sound is that comes in on the next bar, as a loop does; a song comes in with a phrase. */
+export const LOOP_MOST = 20;
+export const isSong = (seconds: number) => seconds > SAMPLE_MOST;
+
+/** Whether files let go together are samples of one instrument, by their names: each a note of its own. */
+export const areNotes = (names: readonly string[]) => names.length > 1 && notesOf(names.map((name) => ({ name, root: null }))) !== null;
+
+/** The inputs of a player for a song: its choices are the numbers of its manifest. */
+const songSets = ({ constant, song }: KeptSound) => [`song=${constant}`, ...(song!.start === 'phrase' ? ['start=3'] : []), ...(song!.repeat ? ['repeat=1'] : [])].join(' ');
 
 /** A node to make of sounds. */
 export interface SoundNode {
-    kind: 'audio.sample' | 'audio.sampler';
+    kind: 'audio.sample' | 'audio.sampler' | 'audio.player';
     set: string;
     /** It is hit on its card, and leaves the keyboard to what that plays. */
     byHand?: boolean;
@@ -52,7 +67,7 @@ export function noteIn(name: string): { note: number; rest: string } | null {
 }
 
 /** The note of each sound when they are samples of one instrument: each a note of its own, said by its name or else by its file. */
-function notesOf(sounds: readonly KeptSound[]): number[] | null {
+function notesOf(sounds: ReadonlyArray<Pick<KeptSound, 'name' | 'root'>>): number[] | null {
     const named = sounds.map(({ name }) => noteIn(name));
     // `kick_a1` and `kick_a2` are two takes of a kick, and no A.
     const same = named.every((one) => one && one.rest === named[0]!.rest) && drumOf(sounds[0]!.name) === DRUMS.length;
@@ -67,7 +82,12 @@ const spread = <T>(items: readonly T[]): T[] =>
 const sampler = (zones: ReadonlyArray<readonly [constant: string, root: number]>, more: string) =>
     [...zones.flatMap(([constant, root], i) => [`${zonePort(i + 1)}=${constant}`, `${rootPort(i + 1)}=${root}`]), ...(more ? [more] : [])].join(' ');
 
-export function nodesOfSounds(sounds: readonly KeptSound[]): SoundNode[] {
+export function nodesOfSounds(all: readonly KeptSound[]): SoundNode[] {
+    const songs = all.filter(({ song }) => song).map((sound): SoundNode => ({ kind: 'audio.player', set: songSets(sound) }));
+    return [...nodesOfSamples(all.filter(({ song }) => !song)), ...songs];
+}
+
+function nodesOfSamples(sounds: readonly KeptSound[]): SoundNode[] {
     const alone = ({ constant }: KeptSound): SoundNode => ({ kind: 'audio.sample', set: `sample=${constant}` });
     if (sounds.length < 2) return sounds.map(alone);
     const notes = notesOf(sounds);
@@ -93,9 +113,10 @@ function padsIn(sets: ReadonlyMap<string, string>) {
     return { zones, pads: padsOf(zones, Number(sets.get('pedal'))) };
 }
 
-/** The input a sound let go anywhere on a card goes into: the one of a sample, the first of a sampler that is no card of pads. */
+/** The input a sound let go anywhere on a card goes into: the one of a sample or a player, the first of a sampler that is no card of pads. */
 export function soundInput(kind: string, sets: ReadonlyMap<string, string>): string | undefined {
     if (kind === 'audio.sample') return 'sample';
+    if (kind === 'audio.player') return 'song';
     return kind === 'audio.sampler' && !padsIn(sets).pads.length ? zonePort(1) : undefined;
 }
 

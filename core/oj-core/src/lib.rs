@@ -45,6 +45,7 @@ pub mod json;
 mod kind;
 mod layout;
 pub mod level;
+mod moved;
 pub mod order;
 mod patch;
 mod shared;
@@ -64,6 +65,7 @@ pub use layout::{
     check_layout, drawn as drawn_layout, layout_kinds, stale_places, taken_ids, tidy_layout,
     LAYOUT_KINDS,
 };
+pub use moved::moved;
 pub use patch::{fit, Node, Op, Patch, PortRef, Wire};
 pub use sync::{diff, diff_with, Clock, Doc, Stamp, Stamped};
 pub use tap::{Piece, Tap};

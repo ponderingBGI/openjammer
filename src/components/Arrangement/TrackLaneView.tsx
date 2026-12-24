@@ -11,7 +11,8 @@ import { TrackHeader } from './TrackHeader';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { betweenPitches, fitPitches, KeyBed, openingPitches, PianoRoll, playsDrums, VELOCITY_HEIGHT } from '../PianoRoll';
-import { AutomationLaneView, AUTOMATION_LANE_HEIGHT } from './AutomationLaneView';
+import { AutomationLaneView } from './AutomationLaneView';
+import { AUTOMATION_LANE_HEIGHT } from './automationLine';
 import { RecordGhost } from './RecordGhost';
 import { timebase, type Timebase } from '../../song/time';
 import { ownPointerGesture } from './pointerGestureLifetime';
@@ -21,6 +22,8 @@ import { CLIP_NAME_HEIGHT, meeting, NAMED_LANE, pitchRows, sharesOf, type Share 
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 import { clipName } from '../../song/clipName';
 import { cardsOfTrack } from './cardLanes';
+import { groupsOf, isGroup, membersOf } from '../../song/groups';
+import { GroupLane } from './GroupLane';
 
 const INK = 'ink';
 
@@ -50,7 +53,7 @@ function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phr
     }, [sounds, ppq, phrase, track, ticksPerBar, at]);
 }
 
-export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, soundOver = false, gap = 0 }: {
+export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, soundOver = false, gap = 0, shown = 1 }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     pxPerTick: number;
@@ -73,6 +76,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     soundOver?: boolean;
     /** The room under it for the tracks sounds are about to make. */
     gap?: number;
+    /** How much of it is in sight, 0 to 1, while a group it is in folds. */
+    shown?: number;
 }) {
     const trackId = track.id ?? track.ref;
     // A track that is new takes over from the lane its first notes were played into: they dry where they are.
@@ -117,7 +122,13 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
      * 55%. The eye should be able to answer "what am I listening to" without
      * reading a single S button.
      */
-    const dimmed = !track.solo && arrangement.tracks.some((item) => item.solo === true);
+    const { tracks } = arrangement;
+    /** The groups it is in, the outermost first, and, of a group, all that is in it: a solo of any of them lets it be heard. */
+    const ups = useMemo(() => groupsOf(tracks, trackId).reverse().flatMap((id) => tracks.find((item) => (item.id ?? item.ref) === id) ?? []), [tracks, trackId]);
+    const group = useMemo(() => isGroup(tracks, trackId), [tracks, trackId]);
+    const folded = useTrackLaneViewStore((state) => (group ? state.folds[trackId] ?? 0 : undefined));
+    const dimmed = tracks.some((item) => item.solo === true) && ![track, ...ups, ...(group ? membersOf(tracks, trackId) : [])].some((item) => item.solo === true);
+    const silent = [track, ...ups].some((item) => item.mute === true);
     /*
      * An instrument whose plugin stopped is silent, and the clips it plays must
      * say so. The engine names the plugin by its node, which is what a track's
@@ -150,11 +161,13 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const ghostStart = Math.max(recordStartTick ?? 0, punch?.startTick ?? 0);
     const ghostEnd = punch?.endTick ?? Number.POSITIVE_INFINITY;
     return (
-        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${cardChosen ? ' is-card-chosen' : ''}${at ? ' is-open' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0), marginBottom: gap, gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint, '--open': at } as CSSProperties}>
-            <TrackHeader track={track} arrangement={arrangement} laneHeight={laneHeight} blank={blank}>
+        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${cardChosen ? ' is-card-chosen' : ''}${at ? ' is-open' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}${shown < 1 ? ' is-folding' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: (laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0)) * shown, marginBottom: gap, gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint, '--open': at, '--in': ups.length } as CSSProperties}>
+            <TrackHeader track={track} arrangement={arrangement} laneHeight={laneHeight} blank={blank} silent={silent} folded={folded}>
+                {ups.map((up, depth) => <span key={up.id ?? up.ref} className="arrangement-track__into" style={{ left: `calc(${depth} * var(--step-in))`, background: trackTint(up) }} />)}
                 {at > 0 && <KeyBed trackRef={track.ref} pitches={pitches} top={4 + top} row={row} height={height - top - below} drums={drums} at={at} held={held} />}
             </TrackHeader>
-            <div className={`arrangement-lane${track.mute ? ' is-muted' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })}>
+            <div className={`arrangement-lane${silent ? ' is-muted' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })}>
+                {group && <GroupLane arrangement={arrangement} groupId={trackId} pxPerTick={pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight} folded={folded ?? 0} />}
                 {openSource?.kind === 'midi' && <div role="listitem" className="arrangement-lane__open">
                     <PianoRoll
                         key={openClip!.id} arrangement={arrangement} track={track} clip={openClip as typeof openClip & { id: string }} source={openSource} pxPerTick={pxPerTick}

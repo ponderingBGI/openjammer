@@ -45,7 +45,7 @@ export function StepGrid({ node }: { node: GraphNode }) {
     const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const steps = useSteps(node.id, from, data);
     const keys = steps.map(({ value }) => (value >= 0 ? Math.trunc(value) : REST));
-    const long = useDialled(node.id, from.length, Number(data.length ?? STEPS));
+    const long = useDialled(node.id, 'length', from.length, Number(data.length ?? STEPS));
     const length = Math.min(STEPS, Math.max(1, Math.trunc(long.value)));
     const playing = Number(useCoreValue(`${node.id}.at`) ?? 0) - 1;
 
@@ -260,7 +260,7 @@ function StepSockets({ from }: { from: Readonly<Record<string, string>> }) {
 
 /** What each step holds, and who sets it. */
 function useSteps(node: string, from: Readonly<Record<string, string>>, data: Readonly<Record<string, unknown>>): ReadonlyArray<ReturnType<typeof useDialled>> {
-    const of = (n: number): [string, string | undefined, number] => [node, from[stepInput(n)], Number(data[stepInput(n)] ?? (n === 1 ? 60 : REST))];
+    const of = (n: number): Parameters<typeof useDialled> => [node, stepInput(n), from[stepInput(n)], Number(data[stepInput(n)] ?? (n === 1 ? 60 : REST))];
     // There are always eight: a hook is asked for the same number of times.
     return [useDialled(...of(1)), useDialled(...of(2)), useDialled(...of(3)), useDialled(...of(4)), useDialled(...of(5)), useDialled(...of(6)), useDialled(...of(7)), useDialled(...of(8))];
 }

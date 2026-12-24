@@ -51,7 +51,7 @@ interface Door {
     leave(): void;
 }
 
-import { splitSongOps, type Addon } from '../protocol';
+import { splitOps, type Addon } from '../protocol';
 import { insidesText, stampsOf, type Stamped } from './webLog';
 import { ELSEWHERE, pixelsAnswer } from './webPixels';
 import type { BlobAnswer, BlobContext } from './webBlobs';
@@ -87,15 +87,17 @@ export interface HubOptions {
     /**
      * Answers the requests about blobs (`blobs`, `keep`, `blob`, `fetch`)
      * away from the audio thread (`webBlobs.ts`), `pixels` of a picture
-     * the engine says is `elsewhere` (`webPictures.ts`), and `audio input`
-     * (`webInputs.ts`). The client's later
+     * the engine says is `elsewhere` (`webPictures.ts`), `wave`
+     * (`webWaves.ts`), and `audio input` (`webInputs.ts`). The client's later
      * requests wait behind the answer.
      */
     aside?: (line: string, context: BlobContext) => Promise<BlobAnswer>;
-    /** The patch now names blobs the engine lacks (after an edit that names one, or a step back). */
+    /** The patch now names blobs the engine lacks (after an edit that names one, or a step back), or something reads a take of a recorder. */
     lacking?: (hashes: string[]) => void;
     /** The song plays sounds the engine has not been given decoded: they are decoded off the audio thread. */
     sounds?: (hashes: string[]) => void;
+    /** Players name songs the engine has not been given: they are read off the audio thread (`webWaves.ts`). */
+    songs?: (hashes: string[]) => void;
     /** The add-ons a page has, and where the person's choice of them is kept, as text (see {@link chosen}). */
     addons?: { all: Addon[]; get(): string; set(text: string): void };
 }
@@ -113,11 +115,14 @@ function chosen(text: string) {
 /** The requests about blobs, answered aside: `song sound` reads bytes the project holds. */
 const ASIDE = /^(blobs|keep|blob|fetch|song\s+sound)(\s|$)/;
 
+/** What was found in a song, asked of the page's {@link SongReader}. */
+export const WAVE = /^wave\s/;
+
 /** The page opens its sound input itself (`webInputs.ts`): which one, as `quoteDevice` wrote it. */
 export const INPUT = /^audio\s+input\s+(.+)$/;
 
-/** The hashes of the `missing blob:` (or `missing sound:`) lines of an answer. */
-function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
+/** The hashes of the `missing blob:` (or `missing sound:`, `missing wave:`, `missing take:`) lines of an answer. */
+function missingIn(answer: string, what: 'blob' | 'sound' | 'wave' | 'take'): string[] {
     const hashes: string[] = [];
     const head = new RegExp(`^missing ${what}:([0-9a-f]{64})`);
     for (const line of answer.split('\n')) {
@@ -127,14 +132,10 @@ function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
     return hashes;
 }
 
-/** The blobs the patch names whose bytes the engine lacks (`missing`). */
-export function lackingOf(engine: Engine): string[] {
-    return missingIn(engine.say('missing'), 'blob');
-}
-
-/** The sounds the song plays that the engine has not been given decoded (`missing`). */
-export function soundsOf(engine: Engine): string[] {
-    return missingIn(engine.say('missing'), 'sound');
+/** What the engine lacks (`missing`): the bytes the patch names, the sounds the song plays, and the songs its players play. */
+export function lackingOf(engine: Engine): { lacking: string[]; sounds: string[]; songs: string[] } {
+    const missing = engine.say('missing');
+    return { lacking: missingIn(missing, 'blob'), sounds: missingIn(missing, 'sound'), songs: missingIn(missing, 'wave') };
 }
 
 /** An edit that takes something away, in the patch or inside a group, which the version history keeps the project from before. */
@@ -156,7 +157,7 @@ const NEWS = /^(transport|record|took|song|problem) /;
 
 const isStamp = (line: string) => line.startsWith('stamped ') || line.startsWith('layout stamped ');
 
-/** What a change of groups says to tell every client, as it is. */
+/** What a change of groups, or of several ops, says to tell every client, as it is. */
 const GROUPED = /^(op|layout|inside|kinds changed|problem) /;
 
 interface Client {
@@ -180,15 +181,24 @@ function refusal(...why: string[]): string {
     return [...why.map((w) => `why ${w}`), 'refused'].join('\n');
 }
 
+/** An edit holds the sound before it for at most this long: a client that forgot to say `go` does not hold it for good. */
+const HELD_AT_MOST_S = 5;
+
 export class WebHub {
     private readonly clients = new Set<Client>();
     /** Held by a client (`audio mute`): the patch runs on and the page hears silence. */
     muted = false;
+    /** The clients in the middle of an edit of several lines (`hold`): the sound before it plays on until all of them say `go`. */
+    private readonly holding = new Set<Client>();
+    /** For how many frames it has been held. */
+    private held = 0;
     /** The cameras of the page, by name. */
     private videos: string[] = [];
     /** The sound input the page has open, and those there are. */
     private input: InputNow | null = null;
     private inputs: InputDevice[] = [];
+    /** Songs of players whose file the project does not hold. */
+    private readonly lost = new Set<string>();
     private sinceWatch = 0;
     private sinceTold = 0;
     /** Recording, or a pass still to put in the song: what the tracks recorded is asked for. */
@@ -226,6 +236,7 @@ export class WebHub {
             },
             leave: () => {
                 this.clients.delete(client);
+                if (this.holding.has(client)) this.go(client);
             },
         };
     }
@@ -239,6 +250,10 @@ export class WebHub {
     tick(frames: number, rate: number): void {
         this.sinceWatch += frames;
         this.sinceTold += frames;
+        if (this.holding.size && (this.held += frames) >= rate * HELD_AT_MOST_S) {
+            this.holding.clear();
+            this.engine.say('go');
+        }
         if (this.sinceWatch >= rate / WATCH_HZ) {
             this.sinceWatch = 0;
             this.readWatches();
@@ -250,6 +265,12 @@ export class WebHub {
             this.passOnTold();
             if (this.recording) this.collectTakes();
         }
+    }
+
+    /** A client's edit is whole, or the client is gone: what it changed is heard once nobody else is in the middle of one. */
+    private go(client: Client): void {
+        this.holding.delete(client);
+        if (!this.holding.size) this.engine.say('go');
     }
 
     /** Tell every client the news in an answer of the engine. */
@@ -338,6 +359,7 @@ export class WebHub {
         }
         if (line.trim() === 'bye') {
             this.clients.delete(client);
+            this.go(client);
             client.close();
             return;
         }
@@ -347,7 +369,7 @@ export class WebHub {
             client.send(refusal('a request is one line, with no carriage return inside it'));
             return;
         }
-        if (this.options.aside && (ASIDE.test(request) || INPUT.test(request))) {
+        if (this.options.aside && (ASIDE.test(request) || INPUT.test(request) || WAVE.test(request))) {
             this.answerAside(client, request, this.options.aside);
             return;
         }
@@ -361,7 +383,8 @@ export class WebHub {
         client.busy = true;
         // What the song and the groups name counts as named: those sounds are listed, fetched and kept as the patch's are.
         const snapshot = ASIDE.test(line) ? snapshotOf(this.engine) : null;
-        const context: BlobContext = !snapshot ? { patch: '', lacking: [] } : { patch: snapshot.patch + insidesText(snapshot.own) + snapshot.song, lacking: lackingOf(this.engine) };
+        const { lacking, songs } = snapshot ? lackingOf(this.engine) : { lacking: [], songs: [] };
+        const context: BlobContext = { patch: snapshot ? snapshot.patch + insidesText(snapshot.own) + snapshot.song : '', lacking, songs };
         aside(line, context)
             .then((answer) => {
                 let text = answer.text;
@@ -378,6 +401,8 @@ export class WebHub {
                 }
                 for (const told of answer.tell ?? []) this.tellAll(told);
                 client.send(text);
+                // The file of a song came: it is read now.
+                if (answer.song) this.options.songs?.([answer.song]);
             })
             .catch((error: unknown) => client.send(refusal(error instanceof Error ? error.message : String(error))))
             .finally(() => {
@@ -392,12 +417,24 @@ export class WebHub {
      * song it lacks decoded.
      */
     private lookForLacking(): void {
-        if (!this.options.lacking && !this.options.sounds) return;
-        const missing = this.engine.say('missing');
-        const hashes = missingIn(missing, 'blob');
-        if (hashes.length) this.options.lacking?.(hashes);
-        const sounds = missingIn(missing, 'sound');
+        if (!this.options.lacking && !this.options.sounds && !this.options.songs) return;
+        const { lacking, sounds, songs } = lackingOf(this.engine);
+        if (lacking.length) this.options.lacking?.(lacking);
         if (sounds.length) this.options.sounds?.(sounds);
+        if (songs.length) this.options.songs?.(songs);
+    }
+
+    /** The project does not hold the file of a song a player plays: whoever has it may give it. */
+    songLost(hash: string): void {
+        this.lost.add(hash);
+        this.tellAll(`missing blob:${hash}`);
+    }
+
+    /** `missing`: a song the players lack is on its way, unless the project does not hold its file. */
+    private missing(line: string): string {
+        const said = this.engine.say(line).split('\n');
+        const lost = said.map((l) => l.replace(/^missing wave:/, 'missing blob:'));
+        return lost.filter((l, n) => l === said[n] || this.lost.has(l.slice('missing blob:'.length))).join('\n');
     }
 
     /** The answer to one request, its last line `ok` or `refused`. Events it causes are told first. */
@@ -442,6 +479,8 @@ export class WebHub {
             case 'group':
             case 'ungroup':
                 return this.regroup(line);
+            case 'ops':
+                return this.edits(line);
             case 'addons':
                 if (words.length === 1) return this.addons();
                 break;
@@ -473,8 +512,15 @@ export class WebHub {
                 return 'you 1\nok';
             case 'here':
                 return 'ok';
+            case 'hold':
+                if (!this.holding.size) this.held = 0;
+                this.holding.add(client);
+                return this.engine.say('hold');
+            case 'go':
+                this.go(client);
+                return 'ok';
             case 'missing':
-                if (words.length === 1) return this.engine.say(line);
+                if (words.length === 1) return this.missing(line);
                 break;
             case 'note':
             case 'fire':
@@ -509,14 +555,16 @@ export class WebHub {
         }
         this.took(lines);
         // A node of a group brings what is inside it: its sounds may have left the engine with the last one.
-        if (line.includes('blob:') || (!layout && this.ofOwnKind(line))) this.lookForLacking();
+        if (line.includes('blob:') || (!layout && this.bringOwn([line]))) this.lookForLacking();
         return [...answer, 'ok'].join('\n');
     }
 
-    /** Whether an op brings a node of a kind of the project (a group) into the patch. */
-    private ofOwnKind(op: string): boolean {
-        const [word, , kind] = op.split(/\s+/);
-        return (word === 'node' || word === 'kind') && this.ownKinds().has(kind ?? '');
+    /** Whether ops bring a node of a kind of the project (a group) into the patch. */
+    private bringOwn(ops: readonly string[]): boolean {
+        const kinds = ops.flatMap((op) => (/^(node|kind) /.test(op) ? op.split(/\s+/, 3).slice(2) : []));
+        if (!kinds.length) return false;
+        const own = this.ownKinds();
+        return kinds.some((kind) => own.has(kind));
     }
 
     /** The kinds of the project: every other kind came with the page. */
@@ -541,6 +589,23 @@ export class WebHub {
         return [...lines.filter((l) => l.startsWith('undo ')), 'ok'].join('\n');
     }
 
+    /**
+     * `ops <op>; <op>; ...`: many ops of the patch as one edit, all or none.
+     * The engine says what to tell every client, which goes to each as one
+     * message; the answer keeps the `undo` lines and whose they are.
+     */
+    private edits(line: string): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        const ops = splitOps(line.replace(/^ops\s*/, ''));
+        if (ops.some((op) => DESTRUCTIVE.test(op))) this.options.before?.();
+        const { lines, ok } = body(this.engine.say(line));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        this.tellAll(lines.filter((l) => !isStamp(l) && GROUPED.test(l)).join('\n'));
+        this.took(lines);
+        if (line.includes('blob:') || this.bringOwn(ops)) this.lookForLacking();
+        return [...lines.filter((l) => /^undos? /.test(l)), 'ok'].join('\n');
+    }
+
     /** An op of the song: told to every client as `song <op>` and kept, as a served engine keeps it in the song file. */
     private songEdit(op: string): string {
         if (this.options.readOnly) return refusal(READ_ONLY);
@@ -563,7 +628,7 @@ export class WebHub {
         if (this.options.readOnly) return refusal(READ_ONLY);
         const { lines, ok } = body(this.engine.say(line));
         if (!ok) return [...lines, 'refused'].join('\n');
-        const ops = splitSongOps(line.replace(/^song\s+ops\s*/, ''));
+        const ops = splitOps(line.replace(/^song\s+ops\s*/, ''));
         const told = ops.map((op) => `song ${op}`).join('\n');
         for (const client of this.clients) if (client.greeted) client.send(told);
         this.options.keep?.({ patch: [], layout: [], song: ops });
@@ -589,28 +654,14 @@ export class WebHub {
     /**
      * `transport`: what a transport is doing, or a command for it. A change of
      * its tempo, meter, loop or count-in comes back as edits of the patch, made
-     * here like any other, so they are kept and undone: all of them, or
-     * none (what was taken is put back when a later one is refused).
+     * here like any other, so they are kept and undone: all of them, or none.
      */
     private transport(line: string): string {
         const { lines, ok } = body(this.engine.say(line));
         if (!ok) return [...lines, 'refused'].join('\n');
         const edits = lines.filter((l) => l.startsWith('edit ')).map((l) => l.slice('edit '.length));
         if (!edits.length) return [...lines, 'ok'].join('\n');
-        const answer: string[] = [];
-        /** What puts back the edits taken so far, last first. */
-        const back: string[] = [];
-        for (const op of edits) {
-            const { lines: said, ok: taken } = body(this.edit(op, false));
-            if (!taken) {
-                // All or none, as `oj serve` takes them: what was taken of the group is put back, kept and told as edits too.
-                for (const undo of back) this.edit(undo, false);
-                return [...said, 'refused'].join('\n');
-            }
-            back.unshift(...said.filter((l) => l.startsWith('undo ')).map((l) => l.slice('undo '.length)));
-            answer.push(...said);
-        }
-        return [...answer, 'ok'].join('\n');
+        return this.edits(`ops ${edits.join('; ')}`);
     }
 
     /** `time`: the frame heard now (what was made, less the browser's delay), the frames made, and the rate. */
@@ -793,8 +844,20 @@ export class WebHub {
         if (!ok) return;
         for (const line of lines) if (/^(print|failed|problem) /.test(line)) this.tellAll(line);
         // A sound the song came to play (a song loaded, a clip moved onto it) is said once.
-        const sounds = missingIn(lines.join('\n'), 'sound');
+        const said = lines.join('\n');
+        const sounds = missingIn(said, 'sound');
         if (sounds.length) this.options.sounds?.(sounds);
+        const songs = missingIn(said, 'wave');
+        if (songs.length) this.options.songs?.(songs);
+        // A take of a recorder that something reads now.
+        const takes = missingIn(said, 'take');
+        if (takes.length) this.options.lacking?.(takes);
+    }
+
+    /** The project keeps the sound a node made (`webMade.ts`): the engine and every client are told, as a served engine tells them. */
+    made(node: string, hash: string, seconds: number): void {
+        this.engine.say(`made ${node} ${hash}`);
+        this.tellAll(`recorded ${node} blob:${hash}:${node.split('/').pop()}.wav ${seconds.toFixed(3)}`);
     }
 
     /** The page's sound started or stopped: every client reads `audio` again. */

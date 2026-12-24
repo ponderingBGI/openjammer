@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { buildPaperSketch } from '../../../song/songs/paperSketch';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
+import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
 import { AutomationLaneView } from '../AutomationLaneView';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
 import { applyOp, cloneDoc, docFromLines, parseOp, type Kind } from '../../../core/protocol';
@@ -127,15 +128,17 @@ describe('AutomationLaneView on the core', () => {
         expect(view.container.querySelectorAll('button.arrangement-automation__point')).toHaveLength(2);
         expect(view.container.querySelector('.arrangement-automation__status')).toBeNull();
         expect(view.container.querySelector('.arrangement-automation__field')!.classList.contains('is-off')).toBe(false);
-        // The inputs the track's sound reaches are what the lane can be set to move.
-        expect(view.container.textContent).toContain('cutoff');
+        // It is called what the card calls it, and its value stands with its unit.
+        const picker = view.getByRole('combobox') as HTMLSelectElement;
+        expect(picker.selectedOptions[0]!.textContent).toBe('Cutoff');
+        expect(view.container.querySelector('.arrangement-automation__value')!.textContent).toBe('100 Hz');
     });
 
-    it('shows an Off lane by its switch and a dashed line, with no pill to read', () => {
+    it('shows a line that is off dashed, with nothing to read', () => {
         const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Off', points: [{ tick: 0, value: 100 }] });
         expect(view.container.querySelector('.arrangement-automation__status')).toBeNull();
         expect(view.container.querySelector('.arrangement-automation__field')!.classList.contains('is-off')).toBe(true);
-        expect(view.getByRole('tab', { name: 'Off' }).getAttribute('aria-selected')).toBe('true');
+        expect(view.queryByRole('tab')).toBeNull();
     });
 
     it('says Wired on a pill in the lane\'s header, where its value would be, and why in its hover hint', () => {
@@ -192,6 +195,86 @@ describe('AutomationLaneView on the core', () => {
         const lane = useArrangementStore.getState().arrangement!.tracks[0]!.automation![0]!;
         expect([lane.ref, lane.param]).toEqual(['lead-lp.cutoff', 0]);
         expect(useHistoryStore.getState().cursor).toBe(1);
+    });
+
+    const line = () => useArrangementStore.getState().arrangement!.tracks[0]!.automation![0]!;
+    /** The field, 20 px a beat, and a hand on it. */
+    function paper(view: ReturnType<typeof renderLane>) {
+        const field = view.container.querySelector<HTMLElement>('.arrangement-automation__field')!;
+        field.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 1200, bottom: 96, width: 1200, height: 96, toJSON: () => ({}) });
+        return field;
+    }
+    function draw(field: HTMLElement, way: [number, number][]) {
+        fireEvent.pointerDown(field, { button: 0, pointerId: 401, clientX: way[0]![0], clientY: way[0]![1] });
+        for (const [clientX, clientY] of way.slice(1)) fireEvent.pointerMove(window, { pointerId: 401, clientX, clientY });
+    }
+    const END = { pointerId: 401 };
+
+    it('goes where the hand draws, as one step of undo, and is as it was before and after', () => {
+        const view = renderLane({ id: 'loud', ref: 'lead-voice.level', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: 0.5 }] });
+        const field = paper(view);
+        const way = Array.from({ length: 41 }, (_, i): [number, number] => [100 + i * 5, 80 - i * 1.5]);
+        draw(field, way);
+        fireEvent.pointerUp(window, END);
+        const { points } = line();
+        expect(useHistoryStore.getState().cursor).toBe(1);
+        // From where the hand began to where it let go: 100 px and 300 px at 0.05 px a tick.
+        const drawn = points.filter(({ tick }) => tick >= 2000 && tick <= 6000);
+        expect(drawn[0]!.tick).toBe(2000);
+        expect(drawn.at(-1)!.tick).toBe(6000);
+        // A straight pull is a few points, not one for each move.
+        expect(drawn.length).toBeLessThan(6);
+        // Up the paper is up the dial.
+        expect(drawn.at(-1)!.value).toBeGreaterThan(drawn[0]!.value * 2);
+        // Before the hand and behind it: what it was.
+        expect(points[0]).toMatchObject({ tick: 0, value: 0.5 });
+        expect(points.at(-1)!.value).toBeCloseTo(0.5, 2);
+    });
+
+    it('draws a glide where it is heard: a frequency that goes evenly is soon near the top of its dial', () => {
+        const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: 20 }, { tick: 9600, value: 20000 }] });
+        const path = view.container.querySelector('.arrangement-automation__curve path')!.getAttribute('d')!;
+        const at = [...path.matchAll(/L ([\d.]+) ([\d.]+)/g)].map(([, x, y]) => [Number(x), Number(y)] as const);
+        expect(at.length).toBeGreaterThan(8);
+        // A quarter of the way it is at 5 kHz: four fifths up the paper.
+        const quarter = at.find(([x]) => x >= 120)!;
+        expect(quarter[1]).toBeLessThan(28);
+        expect(quarter[1]).toBeGreaterThan(20);
+    });
+
+    it('is as it was when a drawing is given up', () => {
+        const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: 1000 }] });
+        draw(paper(view), [[100, 80], [150, 40], [200, 20]]);
+        expect(line().points.length).toBeGreaterThan(1);
+        fireEvent.keyDown(window, { key: 'Escape' });
+        expect(line().points).toHaveLength(1);
+        expect(useHistoryStore.getState().cursor).toBe(0);
+    });
+
+    it('a press alone draws nothing', () => {
+        const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: 1000 }] });
+        draw(paper(view), [[100, 80], [101, 80]]);
+        fireEvent.pointerUp(window, END);
+        expect(line().points).toHaveLength(1);
+        expect(useHistoryStore.getState().cursor).toBe(0);
+    });
+
+    it('has a grip only where a hand can tell it from the next', () => {
+        const near = Array.from({ length: 50 }, (_, i) => ({ tick: i * 40, value: 500 + i * 10 }));
+        const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Play', interp: 'Linear', points: near });
+        // 2,000 ticks are 100 px wide here.
+        const grips = view.container.querySelectorAll('.arrangement-automation__point').length;
+        expect(grips).toBeGreaterThan(4);
+        expect(grips).toBeLessThan(11);
+    });
+
+    it('gives each dial a line of its own: picking another one leaves this one as it is', () => {
+        const view = renderLane({ id: 'cut', ref: 'lead-lp.cutoff', param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: 1000 }] });
+        fireEvent.change(view.getByRole('combobox'), { target: { value: 'lead-voice.level:0' } });
+        const lanes = useArrangementStore.getState().arrangement!.tracks[0]!.automation!;
+        expect(lanes.map(({ ref }) => ref)).toEqual(['lead-lp.cutoff', 'lead-voice.level']);
+        expect(lanes[0]!.points).toHaveLength(1);
+        expect(useTrackLaneViewStore.getState().automationLaneByTrack.lead).toBe(lanes[1]!.id);
     });
 
     it('moves a point as one step of undo, through the arrangement the core\'s song follows', () => {

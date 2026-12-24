@@ -344,6 +344,16 @@ describe('the song on the core', () => {
         expect(songOps(had, want)).toEqual(['set bass_1.name "B"']);
     });
 
+    it('keeps the key a song is set to, and says nothing of one that is not', () => {
+        const plain = songFromArrangement(SONG);
+        expect(plain.nodes.get('song')!.sets.has('key')).toBe(false);
+        expect(arrangementFromSong(plain, { patch: PATCH }).key).toBeUndefined();
+        const set = songFromArrangement({ ...SONG, key: 'E♭ minor' });
+        expect(songOps(plain, set)).toEqual(['set song.key "E♭ minor"']);
+        expect(songOps(set, plain)).toEqual(['unset song.key']);
+        expect(arrangementFromSong(set, { patch: PATCH }).key).toBe('E♭ minor');
+    });
+
     it('keeps the song node apart from a node of the arrangement called song', () => {
         const named: Arrangement = { ...SONG, tracks: [{ id: 'song', ref: 'song', clips: [] }] };
         const song = songFromArrangement(named);
@@ -552,7 +562,8 @@ describe('clip gain, fades and sound files on the core', () => {
             },
         } as unknown as Parameters<typeof bringSound>[0];
         const source = await bringSound(session, { blob: `blob:${HEX}:snare-2.wav` });
-        expect(asked).toEqual([`song sound ${HEX}`]);
+        // It is looked at first: a song that is kept as its file was made goes in as a WAV.
+        expect(asked).toEqual([`fetch ${HEX} kept`, `song sound ${HEX}`]);
         expect(source).toMatchObject({ id: `src:audio:${HEX}`, name: 'snare-2', frames: 48000, blob: `blob:${HEX}:snare-2.wav` });
         expect(await bringSound(session, { blob: `blob:${'0'.repeat(64)}:x.wav` })).toBe('no blob is kept beside the patch');
         expect(await bringSound(session, { blob: '/etc/passwd' })).toBe('not a sound of the library');

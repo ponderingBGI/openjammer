@@ -922,6 +922,16 @@
         "type": "trigger"
       },
       {
+        "name": "drop",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "back",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
         "name": "beat",
         "flow": "event",
         "type": "trigger",
@@ -1076,6 +1086,13 @@
         "fail": "hold"
       },
       {
+        "name": "kept",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
         "name": "position",
         "flow": "value",
         "type": "number",
@@ -1089,9 +1106,18 @@
         "default": 0,
         "unit": "s",
         "fail": "hold"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
       }
     ],
-    "shipped": true
+    "memory": 512,
+    "shipped": true,
+    "addon": "looper"
   },
   {
     "id": "audio.lowpass",
@@ -1389,6 +1415,240 @@
           "2"
         ],
         "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.player",
+    "dir": null,
+    "in": [
+      {
+        "name": "song",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "press",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "play",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "stop",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "seek",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "speed",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.5,
+        "max": 2,
+        "unit": "x"
+      },
+      {
+        "name": "follow",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      {
+        "name": "keylock",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      {
+        "name": "start",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 3,
+        "choices": [
+          "now",
+          "beat",
+          "bar",
+          "phrase"
+        ]
+      },
+      {
+        "name": "repeat",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      {
+        "name": "loop",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 128,
+        "unit": "beats"
+      },
+      {
+        "name": "cue",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 36000,
+        "unit": "s"
+      },
+      {
+        "name": "bpm",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 400,
+        "unit": "BPM"
+      },
+      {
+        "name": "first",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 36000,
+        "unit": "s"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      },
+      {
+        "name": "clock",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "from": "ctl.transport.playing"
+      },
+      {
+        "name": "tempo",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "from": "ctl.transport.bpm"
+      },
+      {
+        "name": "beats",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "from": "ctl.transport.position"
+      },
+      {
+        "name": "bar",
+        "flow": "event",
+        "type": "trigger",
+        "from": "ctl.transport.bar"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2",
+          "1"
+        ],
+        "fail": "zero"
+      },
+      {
+        "name": "playing",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "choices": [
+          "off",
+          "on"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "waiting",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "choices": [
+          "off",
+          "on"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "position",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "unit": "s",
+        "fail": "hold"
+      },
+      {
+        "name": "length",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "unit": "s",
+        "fail": "hold"
+      },
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "unit": "BPM",
+        "fail": "hold"
+      },
+      {
+        "name": "beat",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "line",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
       }
     ],
     "shipped": true
@@ -2435,7 +2695,7 @@
         "name": "release",
         "flow": "value",
         "type": "number",
-        "default": 0.03,
+        "default": 0.02,
         "min": 0.005,
         "max": 1,
         "unit": "s"
@@ -5761,6 +6021,13 @@
       },
       {
         "name": "along",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "row",
         "flow": "value",
         "type": "number",
         "default": 0,

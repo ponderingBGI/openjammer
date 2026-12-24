@@ -16,12 +16,21 @@ use oj_core::abi::{self, Layout, Placed, Shelf, PICTURE_HEAD, RGBA8};
 use oj_core::{Beat, Blob, Const, Engine, Io, Kinds, Program, Slot, Step, AUDIO};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+#[path = "arriving.rs"]
+mod arriving;
 #[path = "camera.rs"]
 mod camera;
 #[path = "photo.rs"]
 mod photo;
+#[path = "pieces.rs"]
+mod pieces;
+#[path = "player.rs"]
+mod player;
+#[path = "recorder.rs"]
+mod recorder;
 #[path = "split.rs"]
 mod split;
+pub use player::songs;
 pub use split::Half;
 
 /// The most frames one block may have: the size a page's audio thread asks for.
@@ -74,8 +83,7 @@ struct Module {
     /// Bytes this module may ask of the kind's memory, and the same in mebibytes.
     room: usize,
     mebibytes: u32,
-    /// A copy of the kind's memory from its table on: the ports, then room
-    /// that is not used here for the node states, then the blobs of a run.
+    /// A copy of the kind's memory from its table to the end of its ports.
     mirror: Vec<u8>,
     /// The input blobs runs left in the kind's memory.
     shelf: Shelf,
@@ -129,10 +137,14 @@ enum Target {
     Photo,
     /// `video.in`: gives what a camera of the page sees.
     Camera,
+    /// `audio.recorder`: hands what it records to the page.
+    Recorder,
     /// `ctl.probe`, which a page reads with `watch`.
     Quiet,
     /// `ctl.transport`: plays, and gives beats, as on the `oj` host.
     Transport,
+    /// `audio.player`: plays a song the page read, in time with the transport.
+    Player,
     /// `keys.in` or `midi.in`: gives the notes the page plays to it, as on
     /// the `oj` host (`note`).
     Notes(oj_notes::Source),
@@ -223,6 +235,12 @@ pub struct Stage {
     heard: Vec<f32>,
     /// The same as it reaches the speakers, see [`Stage::card`].
     card: Vec<f32>,
+    /// It holds the last block.
+    carded: bool,
+    /// Where the sound of the program before an edit goes over into the new one's.
+    seam: oj_core::level::Seam,
+    /// How many frames the last block of sound had.
+    length: usize,
     /// The fader and the meter of each `audio.out` node.
     outlets: BTreeMap<String, oj_core::level::Outlet>,
     /// What the page's input took for the next block: for each frame one
@@ -266,10 +284,18 @@ pub struct Stage {
     got: Vec<(usize, Vec<u8>)>,
     /// The bytes of `blob:` constants the page gave, checked, by hash.
     given: BTreeMap<[u8; 32], Blob>,
+    /// Such bytes that come a piece at a time.
+    arriving: BTreeMap<[u8; 32], arriving::Arriving>,
     /// The hashes whose bytes the page was told are missing.
     said_missing: BTreeSet<[u8; 32]>,
     /// The transports of the patch, by node, which go on across an edit.
     transports: oj_transport::Transports,
+    /// The players of the patch, by node, and the songs they play.
+    players: oj_player::Players,
+    /// The files its players name, each with whether only they read it.
+    songs: BTreeMap<[u8; 32], bool>,
+    /// The songs the page was told are missing.
+    said_songs: BTreeSet<[u8; 32]>,
     /// Notes the page played, waiting for the block that holds their frame.
     notes: oj_notes::Inbox,
     /// The song and what each `timeline.track` node plays of it, as the
@@ -299,6 +325,9 @@ pub struct Stage {
     photos: photo::Photos,
     /// What the page's cameras see, for the nodes that take it.
     cameras: camera::Cameras,
+    recorders: recorder::Recorders,
+    /// Sound its nodes made, for the page to take away and keep.
+    pieces: pieces::Pieces,
 }
 
 /// A picture of so many pixels, four bytes each, as the engine holds one.
@@ -436,6 +465,7 @@ impl Stage {
         // An output starts again at its volume, with its meter at rest.
         self.outlets.clear();
         self.inlets.clear();
+        self.drop_recorders(|_| false);
         self.pending = None;
         for module in self.modules.held.values_mut() {
             module.next_state = module.layout.end;
@@ -491,7 +521,10 @@ impl Stage {
 
     /// Put `program` in the place of the one that runs. Nodes that are in
     /// both keep their state, what they last gave and the beat of their clocks.
-    fn swap(&mut self, program: Program, kinds: &Kinds) {
+    fn swap(&mut self, mut program: Program, kinds: &Kinds) {
+        // The song's lanes can move what a knob of a device turns.
+        let spec = |kind: &str| kinds.get(kind);
+        oj_timeline::host::part_hands(&mut program, spec, oj_notes::by_hand);
         let mut plan = vec![
             Plan {
                 target: Target::Silent,
@@ -505,6 +538,21 @@ impl Stage {
         let mut named: HashMap<&str, usize> = HashMap::new();
         for (at, node) in program.nodes.iter().enumerate() {
             named.entry(node.as_str()).or_insert(at);
+        }
+        // One that went into a group or came out of one plays on.
+        if let Some(going) = &mut self.going {
+            let plays = |kind: &str| kinds.get(kind).is_some_and(|spec| !spec.job);
+            let moved = oj_core::moved(going.engine.program(), &program, plays);
+            going.engine.rename(&moved);
+            for (from, to) in moved {
+                self.players.rename(&from, &to);
+                if let Some(state) = self.states.remove(&from) {
+                    self.states.insert(to.clone(), state);
+                }
+                if let Some(module) = self.failed.remove(&from) {
+                    self.failed.insert(to, module);
+                }
+            }
         }
         // A node that is gone gives its state back, so that a node added
         // later under its id starts new and a long session does not grow.
@@ -579,9 +627,7 @@ impl Stage {
                 ("picture.out", _) => Target::Picture,
                 ("ctl.probe", _) => Target::Quiet,
                 ("audio.in", _) => Target::In,
-                // A take is made by an engine, which keeps it beside the
-                // patch: a page records nothing.
-                ("audio.recorder", _) => Target::Silent,
+                (recorder::KIND, _) => Target::Recorder,
                 // A page has no way to other programs.
                 ("video.out", _) => Target::Silent,
                 ("video.in", _) => Target::Camera,
@@ -591,6 +637,7 @@ impl Stage {
                 ("keys.in", _) => Target::Notes(oj_notes::Source::Keys),
                 ("midi.in", _) => Target::Notes(oj_notes::Source::Midi),
                 ("ctl.transport", _) => Target::Transport,
+                (player::PLAYER, _) => Target::Player,
                 // Whether its notes lead anywhere is known below.
                 (oj_timeline::TRACK_KIND, _) => Target::Track(false),
                 (_, Some(_)) if !same => {
@@ -652,6 +699,7 @@ impl Stage {
         self.transports
             .prepare(transports.iter().map(String::as_str));
         self.timeline.transports(&transports);
+        self.keep_players(&program);
         let tracks = oj_timeline::host::tracks(
             &program,
             &|kind| program.kinds[kind as usize] == oj_timeline::TRACK_KIND,
@@ -675,8 +723,12 @@ impl Stage {
             .collect();
         let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.timeline.prepare(&followed);
+        self.prepare_recorders(&program);
         let lanes = self.timeline.lanes();
-        self.aims.prepare(&program, |kind| kinds.get(kind), lanes);
+        // What a hand or a lane gives the pictures comes with their numbers.
+        if self.half != Half::Pictures {
+            self.aims.prepare(&program, |kind| kinds.get(kind), lanes);
+        }
         let sources = program.all_steps().filter_map(|step| {
             let id = &program.kinds[step.kind as usize];
             (id == "keys.in" || id == "midi.in").then(|| program.nodes[step.node as usize].as_str())
@@ -694,8 +746,10 @@ impl Stage {
         self.stock(&mut engine, &split);
         match self.going.take() {
             Some(mut going) => {
+                self.seam.changed();
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
                 engine.carry(&going.engine);
+                oj_timeline::host::take_held(&mut self.timeline, &mut engine);
                 // A clock that is new has not run yet: like at the start, it
                 // runs once for no frames so that its rate is known.
                 self.unprimed.extend(fresh);
@@ -721,6 +775,8 @@ impl Stage {
                 }));
             }
         }
+        // One of its recorders may be read now that was not.
+        self.want_takes();
     }
 
     /// The address of a node's state, or nothing when it does not fit.
@@ -897,9 +953,11 @@ impl Stage {
                 // A transport tells the frame its status holds from, as on the `oj` host.
                 self.transports.begin(going.beat.done(), frames);
                 // What each transport says of where it stands is this block's.
-                self.timeline.begin_block();
+                self.timeline.begin_block(frames);
                 self.heard.clear();
                 self.heard.resize(frames * going.channels, 0.0);
+                self.length = frames;
+                self.carded = false;
             }
             self.at = Some((clock, frames, 0));
             return true;
@@ -984,6 +1042,10 @@ impl Stage {
                 self.run_camera(step, io);
                 return false;
             }
+            Target::Recorder => {
+                self.run_recorder(step, io);
+                return false;
+            }
             Target::Quiet => return false,
             Target::Transport => {
                 let node = self.node(step);
@@ -1005,6 +1067,10 @@ impl Stage {
                 for problem in core::mem::take(&mut self.transports.problems) {
                     self.tell(format!("problem {problem}"));
                 }
+                return false;
+            }
+            Target::Player => {
+                self.run_player(step, io);
                 return false;
             }
             Target::Notes(source) => {
@@ -1067,9 +1133,6 @@ impl Stage {
                 self.fault(plan, step, io, &reason);
                 return false;
             }
-            if module.mirror.len() < module.placed.end - table {
-                module.mirror.resize(module.placed.end - table, 0);
-            }
         } else {
             module.placed.at.clear();
             module.placed.copy.clear();
@@ -1102,8 +1165,11 @@ impl Stage {
             let all = place(table, layout.end - table);
             queue.push_back(order(WRITE, k, all, 0));
         }
-        for (from, blob) in &module.placed.copy {
-            queue.push_back(order(WRITE, k, place(*from, blob.len()), 0));
+        // A blob goes over from where it lies, with no copy between: it is
+        // held in `placed` until the module's next run.
+        for (to, blob) in &module.placed.copy {
+            let bytes = [*to as u32, blob.as_ptr() as u32, blob.len() as u32];
+            queue.push_back(order(WRITE, k, bytes, 0));
         }
         let call = [planned.state as u32, table as u32, io.frames as u32];
         queue.push_back(order(CALL, k, call, io.sample_rate.to_bits()));
@@ -1202,13 +1268,14 @@ impl Stage {
     /// tell the page once about each it has not given.
     fn stock(&mut self, engine: &mut Engine, split: &split::Split) {
         for (hash, given) in engine.stored() {
-            // What only the other engine reads is asked for there.
-            if !split.needs(self.half, &hash) {
+            // What only the other engine reads is asked for there, and a
+            // song is read elsewhere (`player.rs`).
+            if !split.needs(self.half, &hash) || self.only_plays(&hash) {
                 continue;
             }
             match self.given.get(&hash) {
                 Some(blob) => drop(engine.give(&hash, blob)),
-                None if !given && self.said_missing.insert(hash) => {
+                None if !given && !self.holds(&hash) && self.said_missing.insert(hash) => {
                     self.tell(format!("missing blob:{}", oj_core::hash::hex(&hash)));
                 }
                 None => {}
@@ -1395,7 +1462,7 @@ impl Stage {
         let split = self.going.as_ref().map(|going| &going.split);
         let left = split.is_some_and(|split| !split.needs(self.half, hash));
         let there = self.half == Half::Pictures || self.elsewhere.contains(hash);
-        self.given.contains_key(hash) || (left && there)
+        self.holds(hash) || (left && there)
     }
 
     fn tell(&mut self, line: String) {
@@ -1410,12 +1477,26 @@ impl Stage {
         &self.heard
     }
 
-    /// [`Stage::heard`] as the speakers take it: held to full scale by the
-    /// soft ceiling of `oj serve`. A render writes what was heard.
+    /// [`Stage::heard`] as the speakers take it: an edit does not tear it,
+    /// and the soft ceiling of `oj serve` holds it to full scale. A render
+    /// writes what was heard.
     pub fn card(&mut self) -> &[f32] {
+        if self.carded {
+            return &self.card;
+        }
+        self.carded = true;
         self.card.clear();
-        self.card
-            .extend(self.heard.iter().map(|s| oj_core::level::clip(*s)));
+        self.card.extend_from_slice(&self.heard);
+        let mut wide = self.going.as_ref().map_or(1, |going| going.channels);
+        // A patch whose last output went is silent, but not from one sample to the next.
+        if wide == 0 {
+            wide = self.seam.wide();
+            self.card.resize(self.length * wide, 0.0);
+        }
+        (self.seam).pass(&mut self.card, wide, self.sample_rate as f32);
+        for sample in &mut self.card {
+            *sample = oj_core::level::clip(*sample);
+        }
         &self.card
     }
 

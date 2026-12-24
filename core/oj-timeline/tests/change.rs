@@ -268,7 +268,7 @@ fn the_ops_of_a_request_are_bounded_and_split_only_outside_quotes() {
     let why = parse_ops("node a track; node b track # \"").unwrap_err();
     assert_eq!(
         why,
-        ["op 2 ('node b track #'): song ops takes no comment, and a # outside quotes starts one (put a # that is text in quotes)"]
+        ["op 2 ('node b track #'): a request takes no comment, and a # outside quotes starts one (put a # that is text in quotes)"]
     );
     let ops = parse_ops(r##"set c0.name "a # b; c"; set c1.name "\"#\"""##).unwrap();
     assert_eq!(ops[0].to_string(), r#"set c0.name "a # b; c""#);

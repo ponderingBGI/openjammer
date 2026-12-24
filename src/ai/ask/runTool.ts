@@ -15,7 +15,7 @@ import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
 import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import type { CoreDoc, Kind } from '../../core/protocol';
+import type { CoreDoc, Kind, KindPort } from '../../core/protocol';
 import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
@@ -23,11 +23,12 @@ import { lookAtNode, lookAtSound, unseen } from './listen';
 import { placesOnCanvas } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
 import { planAll, printLevels } from './levels';
-import { KINDS_LEGEND, printKinds, type PlannedEdit } from './patchText';
+import { firstNoOp, KINDS_LEGEND, printKinds, type PlannedEdit } from './patchText';
 import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
 import { chosenInSong, type ChosenInSong } from '../../song/chosen';
+import type { Arrangement } from '../../song/types';
 import { heldOf } from './chosen';
-import { printChosen, printMusic, splitMusic, type MusicOp } from './music';
+import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './music';
 import { editSong, readSong, whyNoMusic, writeMusic } from './song';
 import { isAskToolName } from './toolbox';
 import { writeNode } from './writeNode';
@@ -123,33 +124,57 @@ const HEARD_AFTER_MS = 400;
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
     const music = splitMusic(lines, useArrangementStore.getState().arrangement, titleOf);
     if ('refused' in music) return no(`Nothing was changed: ${music.refused}`);
-    const { now, late } = afterTracks(music.rest, music.ops, binding);
+    const { now, late, wired: taken, made } = afterTracks(music.rest, music.ops, binding);
+    const wrong = firstNoOp(late);
+    if (wrong !== undefined) return no(`Nothing was changed: this is not an op: ${wrong}`);
+    const twice = music.ops.find((op) => op.op === 'automate' && op.points.length && taken.has(`${op.node}.${op.port}`));
+    if (twice?.op === 'automate') return no(`Nothing was changed: ${twice.node}.${twice.port} has a wire in this edit, which wins over the timeline: leave out one of the two`);
     const patch = now.trim() || !music.ops.length ? await editPatch(binding, now, music.ops, place) : { ok: true, text: '' };
     if (!patch.ok || !music.ops.length) return patch;
     const ops = renameNodes(music.ops, patch.renamed);
     const chosen = place.inSong ?? chosenInSong();
     const song = useArrangementStore.getState().arrangement;
     // What played the clips before they were changed: one that is taken out has no track to ask afterwards.
-    const held = song && chosen && ops.some((op) => op.op === 'chosen') ? heldOf(song, chosen).map(({ track }) => track.ref) : [];
+    const held = song && chosen && ops.some((op) => op.op === 'chosen' && !op.bars) ? heldOf(song, chosen).map(({ track }) => track.ref) : [];
     const written = await writeMusic(binding, ops, place.label ?? 'Ask', chosen);
     if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, but the music: ' : ''}${written.summary}` };
-    const wired = late ? await editPatch(binding, renamed(late, patch.renamed), [], place) : null;
+    const wired = late ? await editPatch(binding, renamed(late, new Map([...(patch.renamed ?? []), ...[...(written.tracks ?? [])].filter(([asked]) => made.has(asked))])), [], place) : null;
     if (wired && !wired.ok) return { ...patch, ok: false, changed: true, text: `All but the wires from the new track is in. ${wired.text}` };
-    const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : op.op === 'automate' ? [op.node] : []));
+    const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : op.op === 'automate' ? [op.node] : op.op === 'chosen' ? playersIn(song, op.bars) : []));
     return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...(wired?.touched ?? []), ...held, ...played])], changed: true };
 }
 
-/** A track is in the patch once the music is written: the wires from one the edit makes come after it. */
-function afterTracks(lines: string, ops: readonly MusicOp[], binding: CoreGraphBinding): { now: string; late: string } {
+/** What plays the tracks that a change of some bars is about. */
+const playersIn = (song: Arrangement | null, bars: Extract<MusicOp, { op: 'chosen' }>['bars']) =>
+    (bars && song ? song.tracks.filter((track) => !bars.tracks.length || bars.tracks.some((word) => isCalled(track, word))).map(({ ref }) => ref) : []);
+
+/**
+ * A track is in the patch once the music is written: the wires from one the
+ * edit makes come after it, and so does what the edit says of the same inputs
+ * later on. `wired`: the inputs that have a wire then; `made`: the new tracks
+ * that wires can come from, none of which has the name of a node.
+ */
+function afterTracks(lines: string, ops: readonly MusicOp[], binding: CoreGraphBinding): { now: string; late: string; wired: ReadonlySet<string>; made: ReadonlySet<string> } {
     const nodes = new Set([...binding.model().patch.nodes.keys(), ...[...lines.matchAll(/^\s*(?:node|group) (\S+) /gm)].map(([, id]) => id!)]);
     const made = new Set(ops.flatMap((op) => (op.op === 'track' && !nodes.has(op.id) ? [op.id] : [])));
-    const isLate = (line: string) => made.has(/^\s*wire ([^\s.]+)\./.exec(line)?.[1] ?? '');
-    const all = lines.split('\n');
-    return { now: all.filter((line) => !isLate(line)).join('\n'), late: all.filter(isLate).join('\n') };
+    const now: string[] = [];
+    const late: string[] = [];
+    const inputs = new Set<string>();
+    const wired = new Set<string>();
+    for (const line of lines.split('\n')) {
+        const [, op, first, to = first] = /^\s*(wire|unwire|set|unset) (\S+)(?: -> (\S+))?/.exec(line) ?? [];
+        const waits = (op === 'wire' && made.has(first!.split('.', 1)[0]!)) || inputs.has(to ?? '');
+        (waits ? late : now).push(line);
+        if (!waits) continue;
+        inputs.add(to!);
+        if (op === 'wire') wired.add(to!);
+        else if (op === 'unwire') wired.delete(to!);
+    }
+    return { now: now.join('\n'), late: late.join('\n'), wired, made };
 }
 
-/** Wires to nodes by the names they got. */
-const renamed = (lines: string, names?: ReadonlyMap<string, string>) => lines.replace(/(-> )([^\s.]+)/g, (whole, arrow: string, id: string) => (names?.has(id) ? arrow + names.get(id) : whole));
+/** Lines about wires and inputs, with the nodes by the names they got. */
+const renamed = (lines: string, names: ReadonlyMap<string, string>) => lines.replace(/^(\s*\S+ )([^\s.]+)|(-> )([^\s.]+)/gm, (whole, op?: string, one?: string, arrow?: string, other?: string) => (op ?? arrow ?? '') + (names.get(one ?? other ?? '') ?? one ?? other ?? whole));
 
 const titleOf = (id: string) => {
     const node = useGraphStore.getState().nodes.get(id);
@@ -222,11 +247,18 @@ function unheard(binding: CoreGraphBinding, { added, groups }: PlannedEdit): str
     }).join('');
 }
 
+const isSound = (port: KindPort) => port.flow === 'stream' && port.type === 'audio';
+
 function unheardAt({ model, prefix }: Scope, added: readonly string[], patch: CoreDoc, group: Kind | undefined): string {
-    const sounds = added.filter((id) => model.kinds.get(patch.nodes.get(id)?.kind ?? '')?.out.some((port) => port.flow === 'stream' && port.type === 'audio'));
+    const sounds = added.filter((id) => model.kinds.get(patch.nodes.get(id)?.kind ?? '')?.out.some(isSound));
     if (!sounds.length) return '';
     const outs = (group?.out ?? []).flatMap((port) => port.inside ?? []).map((lead) => lead.slice(0, lead.indexOf('.')));
-    const heard = new Set([...outs, ...[...patch.nodes].filter(([, node]) => node.kind === 'audio.out').map(([id]) => id)]);
+    // What takes a sound in and gives none is where that sound was meant to go: a speaker, a tuner, a recorder.
+    const ends = [...patch.nodes].flatMap(([id, node]) => {
+        const kind = model.kinds.get(node.kind);
+        return kind?.in.some(isSound) && !kind.out.some(isSound) ? [id] : [];
+    });
+    const heard = new Set([...outs, ...ends]);
     const wires = [...patch.wires].map(([to, from]) => [to.slice(0, to.indexOf('.')), from.slice(0, from.indexOf('.'))] as const);
     for (let grew = true; grew; ) {
         grew = false;

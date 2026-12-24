@@ -1,0 +1,154 @@
+/**
+ * What is drawn in the timeline is heard. The phrases its lanes show go into
+ * the song when it is played, and those played along with it before it comes
+ * to them again: each round of a loop is heard in the next. Each is one step
+ * of undo.
+ *
+ * Only while the timeline is open. What nobody sees is not put into the song:
+ * on a stage, with the canvas alone, a loop stays as it is under any solo.
+ */
+
+import { useArrangementStore } from '../store/arrangementStore';
+import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
+import { beginSong, laneOf, type OpenLane } from './beginSong';
+import { keepPhrase, phraseLies, shownPhrase, useInk, type Phrase } from './ink';
+import { DEFAULT_PPQ, timebase } from './time';
+import type { Location } from './types';
+
+/** So long before a loop ends what was played in it is kept: the engine has it when the next round begins. */
+const AHEAD_MS = 200;
+/** What is struck this little before a loop's end is the first beat of the next round, struck early. */
+const EARLY_MS = 60;
+/** A sound that is heard this soon after Play is waited for, for this long at most: keeping one takes a moment. */
+const SOON_MS = 1000;
+
+interface Shown {
+    phrase: Phrase;
+    on: string | OpenLane;
+    /** From where to where it is heard once it is in the song. */
+    lies: readonly [from: number, to: number];
+}
+
+/** The phrases the lanes show, their held notes until `at`. */
+function shownInk(at: number): Shown[] {
+    const { dockOpen, surface } = useUiViewStore.getState();
+    const ink = useInk.getState();
+    if (!dockOpen || coversCanvas(surface) || !ink.phrases.length) return [];
+    const { arrangement } = useArrangementStore.getState();
+    const { ticksPerBar } = timebase(arrangement ?? { tempoBpm: 120 });
+    return [...new Set(ink.phrases.map((phrase) => phrase.on))].flatMap((instrument) => {
+        const phrase = shownPhrase(ink, instrument);
+        const on = phrase && !phrase.keeping ? laneOf(instrument) : undefined;
+        const track = arrangement?.tracks.find((item) => (item.id ?? item.ref) === on);
+        return phrase && on ? [{ phrase, on, lies: phraseLies(phrase, track, ticksPerBar, at) }] : [];
+    });
+}
+
+/** Whether the timeline shows something played that is not in the song yet. */
+export const showsInk = (): boolean => shownInk(performance.now()).length > 0;
+
+type Loop = Location & { endTick: number };
+
+/** The loop the song is in at `tick`. */
+function loopAt(tick: number): Loop | undefined {
+    const { arrangement, loopEnabled } = useArrangementStore.getState();
+    const loop = loopEnabled ? arrangement?.locations?.find((location) => location.kind === 'loop') : undefined;
+    return loop?.endTick !== undefined && tick < loop.endTick ? (loop as Loop) : undefined;
+}
+
+/** Whether the song, from `tick` on, comes to what lies there. */
+function comesTo([from, to]: Shown['lies'], tick: number): boolean {
+    const loop = loopAt(tick);
+    return to > Math.min(tick, loop?.startTick ?? tick) && from < (loop?.endTick ?? Infinity);
+}
+
+/** The Play the engine has not answered yet: when it was asked for, and from where when that is not the playhead's place. */
+const asked: { at: number; from?: number } = { at: Infinity };
+
+/** The song has begun, and is at `tick`: what was struck since Play was asked for is where the song was then, or its first beat. */
+function begun(tick: number, origin: number): void {
+    const { phrases, begins } = useInk.getState();
+    const start = asked.from ?? origin;
+    for (const { id, along, take, startedAt, ticksPerMs } of phrases) {
+        if (along && !take && startedAt >= asked.at) begins(id, start, performance.now() - (tick - start) / ticksPerMs);
+    }
+    Object.assign(asked, { at: Infinity, from: undefined });
+}
+
+/**
+ * Play the song, with what its lanes show. It begins where the playhead
+ * stands, or with what was played last where there was no room for it there;
+ * Stop goes back to the playhead's place either way.
+ */
+export function playSong(): void {
+    if (useArrangementStore.getState().isPlaying) return;
+    beginSong();
+    const at = performance.now();
+    const { transportPending, playOriginTick, playheadTick } = useArrangementStore.getState();
+    const placed = transportPending === 'seek' ? playOriginTick : playheadTick;
+    const shown = shownInk(at);
+    const last = useInk.getState().phrases.at(-1);
+    const moved = shown.find(({ phrase, lies }) => phrase === last && !phrase.along && phrase.startTick === Math.round(placed) && lies[0] !== phrase.startTick);
+    const from = moved?.lies[0];
+    const begin = from ?? placed;
+    const soon = shown.filter(({ lies }) => comesTo(lies, begin)).flatMap(({ phrase, on, lies }) => {
+        const kept = keepPhrase(phrase, on, { at, choose: false });
+        return phrase.take && lies[0] - begin < SOON_MS * phrase.ticksPerMs ? [kept] : [];
+    });
+    const play = () => {
+        asked.from = from;
+        useArrangementStore.getState().play(from);
+    };
+    if (!soon.length) play();
+    else void Promise.race([Promise.allSettled(soon), new Promise((resolve) => setTimeout(resolve, SOON_MS))]).then(play);
+}
+
+/** While the song plays, keep what was played along with it before it comes there again. Returns what ends it. */
+export function followSong(): () => void {
+    const keep = (tick: number, which: (phrase: Phrase) => boolean, end?: number) => {
+        const now = performance.now();
+        for (const { phrase, on, lies } of shownInk(now)) {
+            if (!which(phrase) || !comesTo(lies, tick)) continue;
+            // What is held so near to the loop's end is held to it.
+            const at = end !== undefined && phrase.along ? phrase.startedAt + (end - phrase.startTick) / phrase.ticksPerMs : now;
+            void keepPhrase(phrase, on, { at, choose: false });
+        }
+    };
+    // What a microphone still hears is kept once it is over, which a loop's end makes it.
+    const isOver = ({ take }: Phrase) => !take || take.over;
+    const offs = [
+        useArrangementStore.subscribe((state, before) => {
+            if (state.transportPending !== before.transportPending && !state.isRecording) {
+                if (state.transportPending === 'play') asked.at = performance.now();
+                else if (before.transportPending === 'play' && state.isPlaying) begun(state.playheadTick, state.playOriginTick);
+            }
+            if (!state.isPlaying || state.transportMotion !== 1 || state.isRecording || !state.arrangement) return;
+            if (state.transportPending === 'seek') {
+                if (state.pendingSeekSample !== before.pendingSeekSample) keep(state.playOriginTick, isOver);
+                return;
+            }
+            const tick = state.playheadTick;
+            if (tick === before.playheadTick) return;
+            const now = performance.now();
+            const loop = loopAt(Math.min(tick, before.playheadTick));
+            const ticksPerMs = ((state.arrangement.ppq ?? DEFAULT_PPQ) * state.arrangement.tempoBpm) / 60000;
+            const isEarly = ({ along, startTick, take }: Phrase) => !take && along && loop !== undefined && startTick < loop.endTick && startTick >= loop.endTick - EARLY_MS * ticksPerMs;
+            if (tick < before.playheadTick) {
+                if (loop) for (const { phrase } of shownInk(now)) if (isEarly(phrase)) useInk.getState().begins(phrase.id, loop.startTick, now - (tick - loop.startTick) / ticksPerMs);
+                // What was struck since is of the round that has begun.
+                const isNow = ({ along, startTick, startedAt }: Phrase) => along && Math.abs(startTick + (now - startedAt) * ticksPerMs - tick) < AHEAD_MS * ticksPerMs;
+                keep(tick, (phrase) => isOver(phrase) && !isNow(phrase));
+            } else if (loop && loop.endTick - tick < AHEAD_MS * ticksPerMs) {
+                keep(loop.startTick, (phrase) => isOver(phrase) && !isEarly(phrase), loop.endTick);
+            }
+        }),
+        useInk.subscribe(({ phrases }, before) => {
+            const { isPlaying, isRecording, transportMotion, currentTick } = useArrangementStore.getState();
+            if (phrases === before.phrases || !isPlaying || isRecording || transportMotion !== 1) return;
+            // Told that it is over, and not that keeping it failed, which would be tried for ever.
+            const ended = phrases.filter((phrase) => phrase.take?.over && !phrase.kept && !phrase.keeping && before.phrases.some((was) => was !== phrase && was.id === phrase.id && !was.keeping));
+            if (ended.length) keep(currentTick(), (phrase) => ended.includes(phrase));
+        }),
+    ];
+    return () => { for (const off of offs) off(); };
+}

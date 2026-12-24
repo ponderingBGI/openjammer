@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import { pressKey, releaseKey } from '../../../core/coreKeys';
-import type { SampleInfo } from '../../../core/coreSamples';
+import { soundLetGo, type SampleInfo, type SoundLetGo } from '../../../core/coreSamples';
 import { parseBlobRef } from '../../../core/coreLive';
 import type { Zone } from '../../../core/coreSampler';
 import { useStruck } from '../../../core/useStruck';
@@ -27,7 +27,7 @@ interface SamplePadsProps {
     zoneOf: (key: number) => number | null;
     /** Whether a drag carries a sound. */
     carries: (event: DragEvent) => boolean;
-    onSound: (zone: number, event: DragEvent) => void;
+    onSound: (zone: number, sound: SoundLetGo) => void;
 }
 
 export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carries, onSound }: SamplePadsProps) {
@@ -144,10 +144,11 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
             const on = under(event);
             setOver(null);
             // Several are more pads, which the canvas makes (`dropFiles.ts`).
-            if (!on || event.dataTransfer.files.length > 1 || heldSounds(event.dataTransfer).length > 1) return;
+            const sound = on && soundLetGo(event.dataTransfer);
+            if (!on || !sound) return;
             event.preventDefault();
             event.stopPropagation();
-            onSound(zones[on.pad]!.n, event);
+            onSound(zones[on.pad]!.n, sound);
         }}
     >
         {pads.map((pad, i) => {

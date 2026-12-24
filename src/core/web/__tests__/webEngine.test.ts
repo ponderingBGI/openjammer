@@ -16,12 +16,22 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return 'ok';
         },
+        givePiece() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return 'ok';
+        },
         giveSound() {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return 'ok';
         },
         unplayable() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return 'ok';
+        },
+        giveSong() {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return 'ok';
@@ -35,6 +45,11 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return new Uint8Array([5]);
+        },
+        made() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return new Uint8Array([6]);
         },
         take() {
             engine.asked++;
@@ -55,6 +70,8 @@ describe('GuardedEngine', () => {
         const guarded = new GuardedEngine(trapping(), (why) => stops.push(why));
         expect(guarded.say('patch')).toBe('is node out audio.out\nok');
         expect(guarded.give('ab', new Uint8Array(1))).toBe('ok');
+        expect(guarded.givePiece('ab', 2, 0, new Uint8Array(1))).toBe('ok');
+        expect([...guarded.asks()!, ...guarded.made()!]).toEqual([5, 6]);
         expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toBe('ok');
         expect(guarded.unplayable('ab', 'no sound')).toBe('ok');
         expect([...guarded.pixels()]).toEqual([1, 2, 3, 4]);
@@ -78,6 +95,8 @@ describe('GuardedEngine', () => {
         expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toMatch(/refused$/);
         expect(guarded.unplayable('ab', 'no sound')).toMatch(/refused$/);
         expect(guarded.pixels()).toHaveLength(0);
+        expect(guarded.asks()).toBeNull();
+        expect(guarded.made()).toBeNull();
         expect(guarded.block(128)).toBeNull();
         expect(engine.asked).toBe(asked);
         expect(stops).toHaveLength(1);
@@ -186,6 +205,7 @@ function handEngine(todos: number[][]) {
         oj_tick: () => 0,
         oj_gives: () => 0,
         oj_take: () => {},
+        oj_made: () => 0,
         oj_message_len: () => 0,
     };
     return { exports, memory, failed, state };
@@ -244,6 +264,34 @@ describe.each([['two memories at once', undefined], ['one memory only, as in Saf
         expect(heard.channels).toBe(2);
         expect(heard.samples.length).toBe(256);
         expect(heard.samples[255]).toBe(0.25);
+    });
+
+    it('zeroes what was there, and not the memory it grows for it, which is zeros', () => {
+        const { engine, memory, failed } = start();
+        const page = 65536;
+        const filled: number[] = [];
+        const fill = vi.spyOn(Uint8Array.prototype, 'fill').mockImplementation(function (this: Uint8Array, value, from = 0, to = this.length) {
+            filled.push(Math.max(0, to - from));
+            for (let i = from; i < to; i++) this[i] = value;
+            return this;
+        });
+        try {
+            // From the last eight bytes the kind has into eight pages it has not; then the same again, all of it there.
+            const zero = [ZERO, 0, page - 8, 0, 8 * page, 0];
+            const ask = (list: number[][]) => {
+                todos.splice(0, Infinity, ...list);
+                engine.block(128);
+            };
+            const was = [...todos];
+            ask([[WRITE, 0, page - 8, FROM, 8, 0], zero]);
+            ask([[WRITE, 0, 8 * page, FROM, 8, 0], zero, [READ, 0, page - 8, BACK, 8, 0], [READ, 0, 8 * page, BACK + 8, 8, 0]]);
+            todos.splice(0, Infinity, ...was);
+        } finally {
+            fill.mockRestore();
+        }
+        expect(failed).toEqual([]);
+        expect(filled).toEqual([8, 8 * page]);
+        expect([...new Uint8Array(memory.buffer, BACK, 16)]).toEqual(Array(16).fill(0));
     });
 
     it('makes nothing per block once running: no view and no answer of its own', () => {

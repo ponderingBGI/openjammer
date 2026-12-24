@@ -1,11 +1,12 @@
 /**
  * Files dropped on the canvas. Each becomes a node of the kind that opens it,
- * where it was let go. When the add-on with that kind is not on, the file waits
- * there as the node it is about to become and asks (`AddonAsks`), unless the
- * person said always: then the add-on is added and the node is just there.
+ * where it was let go. When the add-on with that kind is not on, it is added:
+ * it came with the app. Only for one that works with something beside
+ * Openjammer (another program, a service) the file waits there as the node it is
+ * about to become and asks (`AddonAsks`), unless the person said always.
  *
  * One way in for every file: its bytes are kept beside the patch (a sound as a
- * WAV the kinds read, a picture as a PNG or JPEG) and the node's input names
+ * WAV the kinds read, or as it is where it is a song, a picture as a PNG or JPEG) and the node's input names
  * them; a ComfyUI workflow is a node of its own, and a picture ComfyUI made is
  * its workflow with that picture made already, or just a picture when ComfyUI is
  * closed. Sounds dropped together may be one sampler (`dropSounds.ts`). Files
@@ -26,6 +27,7 @@ import { change, dismissAsk, nothing, put, useAddonAsks, type NotTaken } from '.
 import { addAddon, COMFY_PICTURE, isAddonOn, openerOf, setAlways, type Opener } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
 import { BLOB_MAX, blobName, parseBlobRef, sha256Hex } from './coreLive';
+import { keptBytes } from './audition';
 import { askPromptFocus } from './corePictures';
 import { useCoreRuntime } from './coreRuntime';
 import { wavRoot } from './coreSampler';
@@ -38,10 +40,16 @@ import { findPlugins } from './corePlugins';
 import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { dropInSong, OPENS_SONG } from './dropSong';
-import { intoPads, nodesOfSounds, soundInput, type KeptSound } from './dropSounds';
+import { areNotes, intoPads, isSong, LOOP_MOST, nodesOfSounds, soundInput, type KeptSound } from './dropSounds';
 import { cameIn, installPlugins, pluginsIn, type DroppedPlugin } from './dropPlugin';
 import { fetchMissing } from './morePlugins';
 import { PHOTO_KIND } from './pictureRefs';
+import { findSong } from './coreSongs';
+import type { CoreSession } from './CoreSession';
+import { asSample, songLines, songOf } from './playerSongs';
+import { PLAYER } from './playsAtOnce';
+import { isLoop } from './songGrid';
+import { playerReads, soundLength } from './soundFiles';
 import { choose, chooseWire, placeNodes, placePlugins, STEP, type Making } from './placeNodes';
 import { quoteText, splitRef, type Addon } from './protocol';
 
@@ -50,6 +58,9 @@ const SAMPLER = 'audio.sampler';
 
 /** A page's engine runs nothing of the computer. */
 const opensOnDesktop = ({ addon }: Opener) => inWebCore() && addon.desktop;
+
+/** Whether an add-on works with something beside Openjammer. A plugin format does not ask: a plugin that is here was put here, and one that is not is asked about by the system. */
+const asksFirst = (addon: Addon) => addon.desktop && !addon.plugins.length;
 
 /** The node a file becomes once its bytes are kept: its kind, and what is set on it. */
 interface Becomes {
@@ -65,8 +76,32 @@ const UNDER = 64;
 /** The longest text an input takes from a file: a song's words are a few thousand characters. */
 const TEXT_MAX = 256 * 1024;
 
-/** Keep a file's bytes for the input its opener names, or write its text into one that takes a text, or say why not. */
-async function becomes(binding: CoreGraphBinding, file: File, into: string): Promise<Becomes | { why: string }> {
+/** How long a loop that was just kept is listened to for its beat, in milliseconds. */
+const LISTENS = 4000;
+
+/** How a song kept beside the patch comes in: with a phrase, or, as short as a loop, with a bar, and round and round where it is one. */
+async function comesIn(session: CoreSession, hash: string, seconds: number): Promise<NonNullable<KeptSound['song']>> {
+    if (seconds >= LOOP_MOST) return { start: 'phrase', repeat: false };
+    const found = await findSong(session, hash, LISTENS);
+    return { start: 'bar', repeat: Boolean(found && isLoop(found.seconds, found.bpm)) };
+}
+
+/** A sound as a song, its file as it was made, or null when it is short enough for a sample. */
+async function asSong(binding: CoreGraphBinding, raw: Uint8Array, fileName: string): Promise<Becomes | { why: string } | null> {
+    const song = await songOf(raw, fileName);
+    if (song === null) return null;
+    if (typeof song === 'string') return { why: song };
+    const { bytes, name, seconds } = song;
+    if (bytes.length > BLOB_MAX) return { why: 'larger than 256 MiB' };
+    const hash = await sha256Hex(bytes);
+    const kept = await binding.session.keepBlob(hash, bytes);
+    if (!kept.ok) return { why: kept.reasons[0] ?? 'the engine did not keep it' };
+    const constant = `blob:${hash}:${name}`;
+    return { kind: PLAYER, set: `song=${constant}`, sound: { name: fileName, constant, seconds, root: null, song: await comesIn(binding.session, hash, seconds) } };
+}
+
+/** Keep a file's bytes for the input its opener names, or write its text into one that takes a text, or say why not. `songs`: a long sound is a song. */
+async function becomes(binding: CoreGraphBinding, file: File, into: string, songs: boolean): Promise<Becomes | { why: string }> {
     if (into === OPENS_WORKFLOW) {
         const taken = await importWorkflow(binding.session, file);
         return 'kind' in taken ? { ...taken, set: '' } : taken;
@@ -80,6 +115,8 @@ async function becomes(binding: CoreGraphBinding, file: File, into: string): Pro
     }
     const raw = await file.arrayBuffer().then((buffer) => new Uint8Array(buffer), () => null);
     if (!raw) return { why: 'the file could not be read' };
+    const song = songs && kind === SAMPLE ? await asSong(binding, raw, file.name) : null;
+    if (song) return song;
     const made: { bytes: Uint8Array; name: string; wav?: { frames: number; rate: number } } | string = WAV_KINDS.has(kind) ? await asWav(raw, file.name) : kind === PHOTO_KIND ? await asStill(raw, file.name) : { bytes: raw, name: blobName(file.name) };
     if (typeof made === 'string') return { why: made };
     const hash = await sha256Hex(made.bytes);
@@ -104,14 +141,23 @@ const localId = (card: string | undefined, holder: string | null) => (holder && 
 const soundsOn = (card: string | undefined, holder: string | null, sounds: readonly KeptSound[]): Making => (patch) => {
     const id = localId(card, holder);
     const sets = id === undefined ? undefined : patch.nodes.get(id);
+    if (sets?.kind === PLAYER && sounds.length === 1 && !patch.wires.has(`${id}.song`)) return { wanted: [], set: { id: id!, lines: songLines(id!, sets.sets, sounds[0]!.constant) } };
     if (sets?.kind !== SAMPLER) return { wanted: nodesOfSounds(sounds) };
     const { set, rest } = intoPads(sets.sets, (port) => patch.wires.has(`${id}.${port}`), sounds);
     return { wanted: nodesOfSounds(rest), set: set.length ? { id: id!, lines: set.map(([port, value]) => `set ${id}.${port} ${value}`) } : undefined };
 };
 
+/** How a sound the project keeps plays as a song, when it is one. */
+async function storedSong(session: CoreSession, constant: string): Promise<KeptSound['song']> {
+    const hash = parseBlobRef(constant)!.hash;
+    const bytes = await keptBytes(session, hash);
+    const seconds = bytes && playerReads(bytes) ? await soundLength(bytes) : null;
+    return seconds !== null && isSong(seconds) ? comesIn(session, hash, seconds) : undefined;
+}
+
 /**
  * Put a sound the project keeps where it plays, as one step of undo, and choose
- * the card: into the sample or sampler it was let go on (`card`), as one more
+ * the card: into the sample, player or sampler it was let go on (`card`), as one more
  * of its pads, else as a card of its own. Resolves to the card, or null when refused.
  */
 export async function placeSound(binding: CoreGraphBinding, constant: string, at: Position, holder: string | null, card?: string): Promise<string | null> {
@@ -119,13 +165,20 @@ export async function placeSound(binding: CoreGraphBinding, constant: string, at
     if (name === undefined) return null;
     const addon = binding.session.kinds.get(SAMPLE)?.addon;
     const refused = addon && !isAddonOn(addon) ? await addAll([{ id: addon }]) : undefined;
-    const made = refused ? { why: refused } : await placeNodes(binding, (patch) => {
+    // One sound let go on a sample or on pads is meant for them, however long it is.
+    const plays = card === undefined ? undefined : binding.session.patch.nodes.get(card)?.kind;
+    const loads = plays !== undefined && WAV_KINDS.has(plays);
+    const song = loads ? undefined : await storedSong(binding.session, constant);
+    const read = await (song || refused ? Promise.resolve(constant) : asSample(binding.session, constant)).catch((error: Error) => error);
+    const why = read instanceof Error ? read.message : refused;
+    const sound: KeptSound = { name, constant: String(read), seconds: 0, root: null, song };
+    const made = why ? { why } : await placeNodes(binding, (patch) => {
         const id = localId(card, holder);
         const node = id === undefined ? undefined : patch.nodes.get(id);
         const input = node && soundInput(node.kind, node.sets);
-        if (input && !patch.wires.has(`${id}.${input}`)) return { wanted: [], set: { id: id!, lines: [`set ${id}.${input} ${constant}`] } };
-        // One sound let go on pads is meant for them, however long it is.
-        return soundsOn(card, holder, [{ name, constant, seconds: 0, root: null }])(patch);
+        if (node?.kind === PLAYER) return soundsOn(card, holder, [sound])(patch);
+        if (input && !patch.wires.has(`${id}.${input}`)) return { wanted: [], set: { id: id!, lines: [`set ${id}.${input} ${sound.constant}`] } };
+        return soundsOn(card, holder, [sound])(patch);
     }, `Add ${name}`, at, holder);
     if ('ids' in made) return made.ids[0]!;
     toast.error(made.why);
@@ -136,9 +189,11 @@ export async function placeSound(binding: CoreGraphBinding, constant: string, at
 async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null, kinds: ReadonlyMap<File, string>, card?: string): Promise<NotTaken[]> {
     const failed: NotTaken[] = [];
     const taken: Array<Becomes & { file: File }> = [];
+    // The long notes of a piano are no songs.
+    const songs = !areNotes(files.map(({ name }) => name));
     for (const file of files) {
         const kind = kinds.get(file);
-        const one = kind ? { kind, set: '' } : await becomes(binding, file, opener.opens.into);
+        const one = kind ? { kind, set: '' } : await becomes(binding, file, opener.opens.into, songs);
         if ('kind' in one) taken.push({ file, ...one });
         else failed.push({ file, why: one.why });
     }
@@ -266,7 +321,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
         // The room its nodes will need, also once the person says yes.
         row += rows;
         if (not) put({ ...ask, ...not });
-        else if (needs.length && !said.always) put({ ...ask, state: 'asking' });
+        else if (needs.some(asksFirst) && !said.always) put({ ...ask, state: 'asking' });
         else {
             const refused = await addAll(needs);
             if (refused) put({ ...ask, state: 'failed', why: refused });

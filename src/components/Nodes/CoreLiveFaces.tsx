@@ -6,7 +6,7 @@
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
  * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
- * and `audio.looper` (`drawn/LoopRing.tsx`). A plugin kind has none: its editor,
+ * `audio.looper` (`drawn/LoopTape.tsx`) and `audio.player` (`drawn/SongDeck.tsx`). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
  *
@@ -29,12 +29,12 @@ import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pr
 import { capOf, useKeyCaps } from '../../core/keyCaps';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
-import { carriesFiles, droppedFiles } from '../../utils/droppedFiles';
+import { carriesFiles } from '../../utils/droppedFiles';
 import { formatClock } from '../../utils/audioMetadata';
-import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, isBlobConstant, type MicTrack } from '../../core/nodeKeys';
-import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, type SampleLoad } from '../../core/coreSamples';
+import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, type MicTrack } from '../../core/nodeKeys';
+import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
+import { asSample } from '../../core/playerSongs';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
@@ -58,7 +58,8 @@ import { PictureOutPanel } from './CorePicture';
 import { LyricsPanel } from './CoreLyrics';
 import { TunerPanel } from './CoreTuner';
 import { DrumKit } from './drawn/DrumKit';
-import { LoopRing } from './drawn/LoopRing';
+import { LoopTape } from './drawn/LoopTape';
+import { SongDeck } from './drawn/SongDeck';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -178,6 +179,25 @@ function RowChoice({ node, rows }: { node: string; rows: string }) {
     })}</>;
 }
 
+/** The number that switches a keyboard on, nudged by each letter played while none is on. */
+function useNudge() {
+    const button = useRef<HTMLButtonElement>(null);
+    const missed = useCoreKeys((state) => state.missed);
+    const seen = useRef(missed);
+    useEffect(() => {
+        // A card that comes later has missed nothing, and another patch counts from 0 again.
+        const more = missed > seen.current;
+        seen.current = missed;
+        if (!more) return;
+        const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        button.current?.animate?.(
+            still ? [{ opacity: 1 }, { opacity: 0.4, offset: 0.3 }, { opacity: 1 }] : [{ scale: 1 }, { scale: 1.3, offset: 0.3 }, { scale: 1 }],
+            { duration: 260, easing: 'ease-out' },
+        );
+    }, [missed]);
+    return button;
+}
+
 /**
  * `keys.in` and `midi.in`: a piano, or the device it hears as it is. Where a
  * device takes the keyboard's seat its card grows into the device: the keys
@@ -191,6 +211,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     const number = useCoreKeys((state) => state.modes.get(node.id));
     const rows = useCoreKeys((state) => state.rows.get(node.id)) ?? '';
     const device = useDeviceFace(node);
+    const nudged = useNudge();
     const keyboard = kind === 'keys.in';
     // A page has to ask for the devices once; where that was allowed, or on the desktop, there is nothing to press.
     const ask = (access === 'unasked' || access === 'refused') && <Button variant="secondary" onClick={() => void openWebMidi()} {...HINTS.allowMidi}>MIDI</Button>;
@@ -200,6 +221,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         {keyboard && <div className="core-play__bar">
             <Button
+                ref={nudged}
                 variant={live ? 'primary' : 'secondary'}
                 aria-pressed={live}
                 aria-label={`Play ${node.id} with the keys of the computer`}
@@ -361,12 +383,6 @@ function RecorderPanel({ node }: { node: GraphNode }) {
             if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
         });
     };
-    // A take is made by an engine, which keeps it beside the patch: a page records nothing.
-    if (inWebCore()) {
-        return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder">
-            <StatusPill status="idle" hint={HINTS.pageNoRecord}>No takes</StatusPill>
-        </div>;
-    }
     return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     }}>
@@ -453,17 +469,15 @@ function SamplePanel({ node }: { node: GraphNode }) {
         void loadSample(binding, node.id, file, setLoad);
     };
     const drop = (event: DragEvent) => {
+        setOver(false);
+        const sound = soundLetGo(event.dataTransfer);
+        if (!sound) return;
         event.preventDefault();
         event.stopPropagation();
-        setOver(false);
-        // A row of the library: the input names its bytes, which are beside the patch already.
-        const constant = event.dataTransfer.getData(BLOB_DRAG_TYPE);
-        if (constant && binding) {
-            // A row that loads clears what a file that did not load left said.
-            if (isBlobConstant(constant)) void binding.setInput(node.id, 'sample', constant, 'Load sample').then((ok) => ok && setLoad(null));
-            return;
-        }
-        void droppedFiles(event.dataTransfer).then(([first]) => take(first?.file));
+        if ('file' in sound) return void sound.file().then(take, () => undefined);
+        // A row of the library: its bytes are beside the patch already. One that loads clears what a file that did not load left said.
+        if (binding) void asSample(binding.session, sound.constant).then((constant) => binding.setInput(node.id, 'sample', constant, 'Load sample'))
+            .then((ok) => ok && setLoad(null), (error: Error) => setLoad({ stage: 'refused', name: '', reason: error.message }));
     };
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
     const problem = load?.stage === 'refused' ? load.reason : null;
@@ -563,7 +577,9 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.recorder':
             return <RecorderPanel node={node} />;
         case 'audio.looper':
-            return <LoopRing node={node} />;
+            return <LoopTape node={node} />;
+        case 'audio.player':
+            return <SongDeck node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
         case 'text.lyrics':
@@ -572,6 +588,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <VideoInPanel node={node} sockets={sockets} />;
         case 'video.out':
             return <VideoOutPanel node={node} sockets={sockets} />;
+        case 'audio.gain':
         case 'audio.filter':
         case 'audio.distortion':
         case 'audio.delay':

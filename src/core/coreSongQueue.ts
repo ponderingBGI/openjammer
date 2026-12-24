@@ -13,12 +13,17 @@
 type Drain = () => Promise<string[]>;
 
 let drain: Drain | null = null;
+let pending = () => false;
 
-/** Set by the song binding while it runs; `null` when it stops (only if `was` is still the one set). */
-export function setSongQueue(next: Drain | null, was?: Drain): void {
+/** Set by the song binding while it runs, with whether any of its edits waits; `null` when it stops (only if `was` is still the one set). */
+export function setSongQueue(next: Drain | null, was?: Drain, waits = () => false): void {
     if (next === null && was !== undefined && drain !== was) return;
     drain = next;
+    pending = waits;
 }
+
+/** Whether a song edit is queued that the engine has not answered. */
+export const songEditsWait = (): boolean => pending();
 
 /**
  * Wait until every song edit queued before this call has been answered by the
@@ -42,6 +47,11 @@ export class EditLog {
     private refusals: Array<{ at: number; why: string }> = [];
     /** The `from` of each wait still running. */
     private readonly waiting: number[] = [];
+
+    /** Whether an edit has no answer yet. */
+    get busy(): boolean {
+        return this.done < this.last;
+    }
 
     /** Number the next edit queued. */
     queue(): number {

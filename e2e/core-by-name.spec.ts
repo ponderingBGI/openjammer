@@ -56,8 +56,6 @@ test('a file is opened by name, as the card that plays it', async ({ page }) => 
     const chosen = page.waitForEvent('filechooser');
     await byName(page, 'import', 'Open file');
     await (await chosen).setFiles({ name: 'Kick.wav', mimeType: 'audio/wav', buffer: wav });
-    // What plays a sample comes in with the first one, once the person says so.
-    await page.locator('.addon-ask').filter({ hasText: 'Kick.wav' }).getByRole('button', { name: 'Add', exact: true }).click();
     await expect(cards).toHaveCount(before + 1);
     await page.keyboard.press('ControlOrMeta+z');
     await expect(cards).toHaveCount(before);
@@ -134,4 +132,26 @@ test('what was just kept is what the next words are about, not the card that is 
     await byName(page, 'duplicate', 'Duplicate clip');
     await expect(clips).toHaveCount(2);
     expect(await cards.count()).toBe(before);
+});
+
+test('a copy of a card is heard beside the first, and one of an effect behind it', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    type Core = { __ojCore: { session: { patch: { wires: Map<string, string> } } } };
+    const wires = () => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.wires].map(([to, from]) => `${from} > ${to}`));
+    const card = (id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
+    const before = (await wires()).sort();
+
+    await card('synth').click({ position: { x: 60, y: 12 } });
+    await byName(page, 'duplicate');
+    await expect.poll(wires).toEqual(expect.arrayContaining(['synth.audio > mix.a', 'synth2.audio > mix.b', 'mix.audio > out.audio']));
+    await expect.poll(async () => (await card('synth2').boundingBox())!.y - (await card('synth').boundingBox())!.y).toBeGreaterThan(60);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(async () => (await wires()).sort()).toEqual(before);
+
+    await page.keyboard.press('Escape');
+    await byName(page, 'reverb');
+    await expect(card('reverb')).toBeVisible();
+    await byName(page, 'duplicate');
+    await expect.poll(wires).toEqual(expect.arrayContaining(['reverb.audio > reverb2.audio', 'reverb2.audio > out.audio']));
 });

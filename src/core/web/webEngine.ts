@@ -33,11 +33,25 @@ export interface OjWebExports {
     oj_tick(): number;
     oj_gives(): number;
     oj_take(): void;
+    oj_made(): number;
     oj_message_len(): number;
 }
 
 /** A photo decoded, four bytes a pixel, and what was read; or why it is not. */
 export type Photo = { width: number; height: number; rgba: Uint8Array; said: string } | { why: string };
+
+/**
+ * What is read of a song that players play, in order: its head, its parts
+ * (`f32` samples), and what was found in it (its tempo and first beat as the
+ * engine writes them, and the frames of its attacks, `u32`). Or why it cannot
+ * be read, or that the project does not hold its file.
+ */
+export type SongNews =
+    | { rate: number; channels: number; frames: number }
+    | { part: Uint8Array<ArrayBuffer> }
+    | { bpm: string; first: string; onsets: Uint8Array<ArrayBuffer> }
+    | { why: string }
+    | { lost: true };
 
 /** A sound of the song, decoded: for each frame one sample per channel. */
 export interface DecodedSound {
@@ -109,6 +123,11 @@ export class WebEngine {
         return this.askWithBody(`blob ${hash}`, bytes);
     }
 
+    /** The same a piece at a time, in order: `piece` of `size` bytes in all, from `offset` on. */
+    givePiece(hash: string, size: number, offset: number, piece: Uint8Array): string {
+        return this.askWithBody(`blob ${hash} ${size} ${offset}`, piece);
+    }
+
     /**
      * Decode a sound of the song from its file's bytes (`sound <hash>`): the
      * line the engine says of it (`sound <hash> frames=... peaks=...`) and
@@ -136,6 +155,44 @@ export class WebEngine {
     /** A sound of the song that could not be decoded: said once as a problem, not asked for again. */
     unplayable(hash: string, why: string): string {
         return this.askWithBody(`sound ${hash} unplayable`, encodeUtf8(why));
+    }
+
+    /**
+     * Read a song from its file's bytes (`wave <hash>`), a part at a time:
+     * what the engine that sounds is given, in order. The last has the lines
+     * that answer a client's `wave`. Done off the audio thread.
+     */
+    *readSong(hash: string, bytes: Uint8Array): Generator<{ news: SongNews; lines?: string }> {
+        const opened = this.askWithBody(`wave ${hash}`, bytes);
+        const head = /^wave \S+ (\d+) (\d+) (\d+)\nok$/.exec(opened);
+        if (!head) return yield { news: { why: reasons(opened).join('; ') || opened } };
+        yield { news: { rate: Number(head[1]), channels: Number(head[2]), frames: Number(head[3]) } };
+        for (;;) {
+            const answer = this.say('wave next');
+            const samples = () => {
+                const raw = this.bytesView();
+                const copy = new Uint8Array(raw.byteLength);
+                copy.set(raw);
+                return copy;
+            };
+            if (answer === 'part\nok') yield { news: { part: samples() } };
+            else if (!answer.endsWith('\nok')) return yield { news: { why: reasons(answer).join('; ') || answer } };
+            else {
+                const lines = answer.slice(0, -'\nok'.length);
+                const [, bpm = '0', first = '0'] = / bpm=(\S+) first=(\S+)/.exec(lines) ?? [];
+                return yield { news: { bpm, first, onsets: samples() }, lines };
+            }
+        }
+    }
+
+    /** What was read of a song, for the players that name it. */
+    giveSong(hash: string, news: SongNews): string {
+        const none = new Uint8Array(0);
+        if ('part' in news) return this.askWithBody(`wave ${hash} part`, news.part);
+        if ('onsets' in news) return this.askWithBody(`wave ${hash} end ${news.bpm} ${news.first}`, news.onsets);
+        if ('why' in news) return this.askWithBody(`wave ${hash} unplayable`, encodeUtf8(news.why));
+        if ('lost' in news) return 'ok';
+        return this.askWithBody(`wave ${hash} ${news.rate} ${news.channels} ${news.frames}`, none);
     }
 
     /** The bytes the last request left (`oj_bytes`): a copy. */
@@ -270,6 +327,11 @@ export class WebEngine {
         this.wasm.oj_take();
     }
 
+    /** The next piece of sound a node handed over in the last block (`webMade.ts`), or null when there is none left. */
+    made(): Uint8Array<ArrayBuffer> | null {
+        return this.message(this.wasm.oj_made());
+    }
+
     /** A photo file the patch reads that is not decoded yet, once. */
     photoWanted(): Uint8Array<ArrayBuffer> | null {
         const answer = this.say('photo');
@@ -326,8 +388,10 @@ export class WebEngine {
                     wasm.oj_failed(3);
                     continue;
                 }
+                // Memory that is new is zeros: a looper's 32 MiB are not filled again, which takes longer than a block lasts.
+                const old = kind.exports.memory.buffer.byteLength;
                 if (short > 0) kind.exports.memory.grow(Math.ceil(short / 65536));
-                if (what === ZERO) kind.views().bytes.fill(0, a, a + len);
+                if (what === ZERO) kind.views().bytes.fill(0, a, Math.min(a + len, old));
                 else if (kind.copier) {
                     if (what === WRITE) kind.copier.give(b, a, len);
                     else kind.copier.take(a, b, len);
@@ -469,10 +533,13 @@ export function modulesFor(kinds: readonly WebKind[], half: 'sound' | 'pictures'
 export interface RunsBlocks {
     say(text: string): string;
     give(hash: string, bytes: Uint8Array): string;
+    givePiece(hash: string, size: number, offset: number, piece: Uint8Array): string;
     giveSound(hash: string, sound: DecodedSound): string;
     unplayable(hash: string, why: string): string;
+    giveSong(hash: string, news: SongNews): string;
     pixels(): Uint8Array;
     asks(): Uint8Array<ArrayBuffer> | null;
+    made(): Uint8Array<ArrayBuffer> | null;
     take(given: Uint8Array): void;
     block(frames: number, input?: readonly Float32Array[]): Heard;
 }
@@ -505,6 +572,11 @@ export class GuardedEngine implements Required<Engine> {
         return this.guard(() => this.engine.give(hash, bytes));
     }
 
+    /** A piece of those bytes. */
+    givePiece(hash: string, size: number, offset: number, piece: Uint8Array): string {
+        return this.guard(() => this.engine.givePiece(hash, size, offset, piece));
+    }
+
     /** A sound of the song, decoded off the audio thread (`sound <hash> <rate> <channels>`). */
     giveSound(hash: string, sound: DecodedSound): string {
         return this.guard(() => this.engine.giveSound(hash, sound));
@@ -513,6 +585,11 @@ export class GuardedEngine implements Required<Engine> {
     /** A sound of the song that could not be decoded, said once. */
     unplayable(hash: string, why: string): string {
         return this.guard(() => this.engine.unplayable(hash, why));
+    }
+
+    /** What was read of a song a player plays. */
+    giveSong(hash: string, news: SongNews): string {
+        return this.guard(() => this.engine.giveSong(hash, news));
     }
 
     /** The pixels the last `pixels` request held, good until the next call; none once the engine stopped. */
@@ -528,9 +605,18 @@ export class GuardedEngine implements Required<Engine> {
 
     /** The ticks due for the engine that makes the pictures, or null. */
     asks(): Uint8Array<ArrayBuffer> | null {
+        return this.message(() => this.engine.asks());
+    }
+
+    /** The next piece of sound a node handed over, or null. */
+    made(): Uint8Array<ArrayBuffer> | null {
+        return this.message(() => this.engine.made());
+    }
+
+    private message(ask: () => Uint8Array<ArrayBuffer> | null): Uint8Array<ArrayBuffer> | null {
         if (this.why !== null) return null;
         try {
-            return this.engine.asks();
+            return ask();
         } catch (error) {
             this.stop(error);
             return null;

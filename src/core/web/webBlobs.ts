@@ -27,10 +27,11 @@ import type { DecodedSound } from './webEngine';
 /** Decode a sound file off the audio thread (`webDecode.ts`): what the engine says of it and its samples, or why not. */
 export type SoundDecoder = (hash: string, bytes: Uint8Array) => Promise<{ line: string; sound: DecodedSound } | { why: string }>;
 
-/** What the engine said, when a request was asked: the patch's text and the hashes it lacks. */
+/** What the engine said, when a request was asked: the patch's text, the hashes it lacks, and the songs its players lack. */
 export interface BlobContext {
     patch: string;
     lacking: readonly string[];
+    songs?: readonly string[];
 }
 
 /** An answer: its text (last line `ok` or `refused`), bytes for the engine, and lines for every client. */
@@ -40,6 +41,8 @@ export interface BlobAnswer {
     tell?: string[];
     /** Once the bytes are given, the engine's answer to this request is the answer. */
     ask?: string;
+    /** A song whose file came: the engine gets it read (`webWaves.ts`), never its bytes. */
+    song?: string;
     /** A sound of the song, decoded, for the engine to play: given before the text is the answer. */
     sound?: { hash: string; sound: DecodedSound };
 }
@@ -66,6 +69,13 @@ export function namedBlobs(patch: string): Map<string, { names: Set<string>; rea
         } else for (const word of words) if (word.startsWith('blob:')) add('', word);
     }
     return named;
+}
+
+/** The blobs the engine that sounds is given for a patch: all it names but the files that only players read. */
+export function givenBlobs(patch: string): string[] {
+    const players = new Set([...patch.matchAll(/^\s*node (\S+) audio\.player\b/gm)].map(([, node]) => `${node}.song`));
+    const plays = (readers: string[]) => readers.length > 0 && readers.every((reader) => players.has(reader));
+    return [...namedBlobs(patch)].filter(([, { readers }]) => !plays(readers)).map(([hash]) => hash);
 }
 
 const refuse = (...why: string[]): BlobAnswer => ({ text: [...why.map((w) => `why ${w}`), 'refused'].join('\n') });
@@ -243,6 +253,15 @@ export class BlobDesk {
         this.held.set(hash, bytes);
     }
 
+    /** Keep a sound the patch made, a recorder's take: in the library too, since nothing names it yet. Answers its hash. */
+    async make(bytes: Uint8Array): Promise<string> {
+        const hash = await sha256Hex(bytes);
+        await this.collecting;
+        await this.put(hash, bytes);
+        await this.remember(hash);
+        return hash;
+    }
+
     /**
      * Let go of every blob the project held when it was opened that no kept
      * version names, nor the library: `names` is every kept version's patch,
@@ -329,7 +348,8 @@ export class BlobDesk {
         if (!/^\d+$/.test(sizeWord) || !/^\d+$/.test(offsetWord)) return refuse('the size and the offset are whole numbers');
         const size = Number(sizeWord);
         const offset = Number(offsetWord);
-        const lacking = context.lacking.includes(hash);
+        const song = context.songs?.includes(hash) ?? false;
+        const lacking = song || context.lacking.includes(hash);
         if (!lacking && !this.keeping.has(hash)) return refuse(`the patch does not lack blob ${hash}`);
         if (size > BLOB_MAX) return refuse(`${size} bytes is more than a blob may hold (${BLOB_MAX} bytes)`);
         const piece = unbase64(text);
@@ -359,7 +379,7 @@ export class BlobDesk {
         const kept = this.keeping.delete(hash);
         if (kept) await this.remember(hash);
         if (!lacking) return { ...ok(), tell: [`kept ${hash}`] };
-        return { ...ok(), give: { hash, bytes } };
+        return { ...ok(), ...(context.lacking.includes(hash) ? { give: { hash, bytes } } : {}), ...(song ? { song: hash } : {}) };
     }
 
     /** `fetch`: the bytes of a blob the patch names, as `blob` lines. */

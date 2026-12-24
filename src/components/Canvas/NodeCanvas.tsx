@@ -29,8 +29,10 @@ import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVe
 import { landings } from '../Nodes/landing';
 import { getHintState, Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
+import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
 import { drawnSize } from './levelBounds';
+import { showAll } from './showWhole';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
@@ -781,7 +783,7 @@ export function NodeCanvas() {
 
             if (actionId === 'view.resetView') {
                 e.preventDefault();
-                useCanvasStore.getState().resetView();
+                showAll();
                 return;
             }
 
@@ -1749,6 +1751,7 @@ export function NodeCanvas() {
                             <NodeWrapper key={node.id} node={node} />
                         ))}
                         {AddonAsks && <AddonAsks />}
+                        <MoveTag />
                     </div>
 
                     {/* Collaboration presence overlay (U23): remote peer cursors +

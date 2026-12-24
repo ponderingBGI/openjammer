@@ -15,7 +15,7 @@
 import { createStore, delMany, get, getMany, keys, set } from 'idb-keyval';
 import { create } from 'zustand';
 import { pickFolder, samePlace, sourceOf, type FolderSource, type Listed, type Picked, type Place } from '../folders/folderSource';
-import { readDetails, type Bytes, type SoundDetails } from '../folders/soundFile';
+import { readDetails, type Bytes, type SoundDetails } from '../core/soundFiles';
 
 export interface FolderSound extends Listed, SoundDetails {
     /** What the file says of itself was read. */

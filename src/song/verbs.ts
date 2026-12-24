@@ -14,6 +14,7 @@ import type {
 } from './types';
 import { descriptorForLane, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from './automation';
 import type { SpecConn, SpecNode } from './spec';
+import { groupsOf } from './groups';
 import { partOf } from './rounds';
 
 export interface NotePatch {
@@ -39,6 +40,7 @@ export type Verb =
     | { kind: 'removeGraphNode'; ref: string }
     | { kind: 'setTrackGain'; trackId: string; gainDb: number }
     | { kind: 'setTrackPan'; trackId: string; pan: number }
+    | { kind: 'setTrackInto'; trackId: string; into?: string }
     | { kind: 'addClip'; trackId: string; clip: ArrangementClip }
     | { kind: 'removeClip'; clipId: string }
     | { kind: 'moveClip'; clipId: string; startTick: number; trackId?: string; index?: number }
@@ -74,6 +76,7 @@ export type Verb =
     | { kind: 'bounceClips'; trackId: string; fromTick: number; toTick: number; newSource: Source; newClip: ArrangementClip }
     | { kind: 'setTempo'; tempoBpm: number }
     | { kind: 'setTimeSignature'; timeSignature: [number, number] }
+    | { kind: 'setKey'; key?: string }
     | { kind: 'addAutomationLane'; trackId: string; index: number; lane: AutomationLane }
     | { kind: 'removeAutomationLane'; laneId: string }
     | { kind: 'setAutomationPoint'; laneId: string; point: AutomationPoint }
@@ -229,6 +232,14 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
         case 'setTrackSolo': {
             const { ti, track } = locateTrack(arr, verb.trackId);
             return { next: mapTrack(arr, ti, (item) => withOptional(item, 'solo', verb.solo ? true : undefined)), inverse: { kind: 'setTrackSolo', trackId: verb.trackId, solo: track.solo === true } };
+        }
+        case 'setTrackInto': {
+            const { ti, track } = locateTrack(arr, verb.trackId);
+            if (verb.into !== undefined) {
+                locateTrack(arr, verb.into);
+                if (verb.into === verb.trackId || groupsOf(arr.tracks, verb.into).includes(verb.trackId)) fail(`track "${verb.trackId}" cannot go into itself`);
+            }
+            return { next: mapTrack(arr, ti, (item) => withOptional(item, 'into', verb.into)), inverse: { kind: 'setTrackInto', trackId: verb.trackId, into: track.into } };
         }
         case 'setTrackName': {
             const { ti, track } = locateTrack(arr, verb.trackId);
@@ -625,6 +636,8 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
         }
         case 'setTempo':
             return { next: { ...arr, tempoBpm: verb.tempoBpm }, inverse: { kind: 'setTempo', tempoBpm: arr.tempoBpm } };
+        case 'setKey':
+            return { next: withOptional(arr, 'key', verb.key), inverse: { kind: 'setKey', key: arr.key } };
         case 'setTimeSignature': {
             const previous = arr.timeSignature ?? [4, 4];
             return { next: { ...arr, timeSignature: verb.timeSignature }, inverse: { kind: 'setTimeSignature', timeSignature: previous } };

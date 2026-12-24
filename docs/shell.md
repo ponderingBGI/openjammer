@@ -6,7 +6,9 @@ way. The rules, in the order they win:
 1. **The canvas is always there.** Nothing replaces it. The timeline is an add-on docked below
    it; the canvas runs on behind the dock and slides up to stay in view.
 2. **A bare start.** A new project is a keyboard, a synth and a speaker, an empty timeline, and
-   nothing to answer first. `2` switches its keyboard on, and the letters are notes.
+   nothing to answer first. `2` switches its keyboard on, and the letters are notes: those its
+   keys show, and not `L`, which loops the song. With Shift a letter is never a note and always its
+   shortcut (`Shift+E` goes inside), and a hint shows it so while the keyboard is on.
 3. **Show, then say.** A thing teaches by moving. Words and shortcuts live in one place, the
    hover hint and the Explain mode (`src/hints.ts`), never on the chrome.
 4. **What is fine says nothing.** Status shows only when something is wrong, or when there is
@@ -20,7 +22,8 @@ way. The rules, in the order they win:
 by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The letters of
 the computer are shortcuts. They are notes only while a Keyboard card (`keys.in`) is switched on, by
 its number (`2` to `9`) or a press on that number on the card, and only in the rows chosen on it;
-`Esc` or `1` switches it off (`src/core/coreKeys.ts`). A browser starts sound on a person's first
+`Esc` or `1` switches it off (`src/core/coreKeys.ts`). With none on, a letter that is a note and no
+shortcut nudges that number on the cards. A browser starts sound on a person's first
 touch, and that number is one.
 
 **Starter sets** to begin from instead, in File ▸ New from Example and in the field, in the page and in
@@ -68,6 +71,11 @@ A tuner takes nothing out of the way: it listens beside.
 grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
+
+**A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
+any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
+song ([timeline.md](timeline.md#automation-on-the-core)). One hook says where a dial stands and who
+turns it (`useDialled.ts`): a cable, the song, or the hand.
 
 **A control is what it is.** What is on or off is a switch, what chooses shows its choices, what counts
 goes by ones, and only an amount between two ends is a dial ([node-standards.md](node-standards.md)).
@@ -133,7 +141,8 @@ over the paper, until a word is typed.
   until a press of the pointer or `Escape` (`src/keymap/arbiter.ts`). Inside a dialog or a menu
   `Tab` is the browser's.
 - **Whose keys answer** is `surface`: where the hands were last. Opening the dock puts them in
-  the timeline, closing it puts them on the canvas, a press on either moves them there.
+  the timeline, closing it puts them on the canvas, a press on either moves them there. The keys
+  about the song itself, such as `L` for its loop, answer from the canvas too while the dock is open.
 - **The empty timeline** is already the timeline, a low strip with the instrument's lane that grows
   once there is a song ([timeline.md](timeline.md)).
 - **A shut dock is `hidden` and `inert`**, so it never holds the tab order.
@@ -167,6 +176,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
   chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen
   card to "rename". It is done at once, and no AI is asked.
+- **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
+  hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
@@ -188,7 +199,8 @@ same key closes it.
 - **`Enter`, a double press or a drag puts it to use**: a card of its own, wired to be heard, or into the sample,
   the sampler, the pad or the track it is let go on. The drum kit makes its own sounds and takes none. A folder's
   sound goes the way of a file let go there (`droppedFiles.ts`), and only then is it copied into the project: a set
-  does not depend on a disk that was unplugged. It still stands on the shelf once.
+  does not depend on a disk that was unplugged. It still stands on the shelf once. A song keeps its file as it was made
+  and goes on a player; where only a sample is played, a WAV of it is kept beside it.
 - **Several are chosen** with `Ctrl` or `Shift` and a press, `Shift` with the arrows, or `Ctrl+A`, and are used,
   dragged and tagged together.
 - **What is said of the chosen sounds stands under the list, in one field**: `Kick #drums` for one, the tags for
@@ -213,11 +225,11 @@ off the shelf; what was said of its sounds is there again when it comes back.
   the first press on a sound does that and then plays it. Firefox and Safari keep no folder: it is chosen once more.
 - **Name and tags belong to the folder and the path.** A file that was moved within its folder keeps them when one file
   alone has its name and size.
-- **Length, tempo, title and artist** come from the head of the file (`folders/soundFile.ts`: WAV, AIFF, MP3, FLAC, Ogg
+- **Length, tempo, title and artist** come from the head of the file (`core/soundFiles.ts`: WAV, AIFF, MP3, FLAC, Ogg
   and MP4), read in small parts after the list is there.
 - **A wave is drawn once** (`folders/waves.ts`), one at a time and only for a row that rests in sight or is heard, and
   kept. A file over 256 MiB, the most a project keeps of one, has none.
-- **A sound of the project is kept in a folder** by letting it go on that folder: a WAV with the name it has on the
+- **A sound of the project is kept in a folder** by letting it go on that folder: with the name it has on the
   shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
 
 ## The top corners
@@ -340,7 +352,7 @@ way up. It shows only what is **true**:
 | Part | When | Notes |
 |---|---|---|
 | Play / Stop | there is something to start or to hold | On the core that is a song, a `ctl.transport`, muted sound, or a patch that goes on by itself (`soundsByItself`). A patch only hands play has nothing to hold. Shows **Stop only once the engine has confirmed it**. Stop goes back to where the playhead was put. |
-| Record | a track is armed, or a take runs | What is played is kept without it ([timeline.md](timeline.md)). |
+| Record | a track is armed, or a take runs | What is played is heard with Play, without it ([timeline.md](timeline.md)). |
 | `bar.beat` | always, but in a patch that only sounds by itself | Click to type a position. Muted while a transport command is unconfirmed. |
 | Loop | the song has a loop | |
 | Click | there is a song | Hold or right-click for the count-in. |
@@ -348,6 +360,15 @@ way up. It shows only what is **true**:
 
 **One gesture.** The pill's play button and `Space` make the same call (`toggleTransport`), so they
 can never disagree.
+
+**Tap tempo.** `T` in time, four times, and the song has that tempo; each tap after that makes it truer
+(`src/song/tapTempo.ts`). The number beats with the hand, so one sees that it is heard.
+
+**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`).
+
+**Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
+every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls
+out mid-chord leaves its notes on. It is not an edit, and the next key plays.
 
 **Nothing here goes through React state per frame.** The `bar.beat` readout is written straight
 onto the DOM from the app's ONE shared animation frame (`Arrangement/sharedAnimationFrame`). A

@@ -21,6 +21,18 @@ pub type Blob = Arc<[u8]>;
 pub trait Runner {
     /// Run one node for `io.frames` frames: read its inputs, write its outputs.
     fn run(&mut self, step: &Step, io: &mut Io<'_>);
+
+    /// Begin one node, for a runner whose nodes may work beside the engine.
+    /// `true` says that what its streams carry comes later: it has read its
+    /// inputs, and [`Runner::finish`] is called for it before anything reads
+    /// them, at the latest when the block ends.
+    fn begin(&mut self, step: &Step, io: &mut Io<'_>) -> bool {
+        self.run(step, io);
+        false
+    }
+
+    /// Write the outputs of a node that was begun.
+    fn finish(&mut self, _step: &Step, _io: &mut Io<'_>) {}
 }
 
 /// The most events one output can carry in one block. More are dropped.
@@ -159,6 +171,14 @@ impl Io<'_> {
             };
             let to = (*to as usize + channel) * self.block;
             self.streams.copy_within(from..from + frames, to);
+        }
+    }
+
+    /// The number a value slot holds, as it is.
+    pub fn held(&self, slot: Slot) -> f32 {
+        match slot {
+            Slot::Value(v) => self.values[v as usize],
+            _ => 0.0,
         }
     }
 
@@ -373,6 +393,9 @@ pub struct Engine {
     /// next one of the current block to take a copy of.
     taps: Vec<Tap>,
     tapped: usize,
+    /// The steps of the current block that were begun and work beside, in
+    /// the order they were.
+    beside: Vec<usize>,
     /// The keys held on every wire of notes.
     held: Held,
 }
@@ -382,6 +405,7 @@ impl Engine {
     /// frames. This is the only place the engine allocates.
     pub fn new(program: Program, sample_rate: f32, max_block: usize) -> Engine {
         let own = program.latencies.clone();
+        let program_steps = program.steps.len();
         let mut engine = Engine {
             held: Held::new(&program),
             streams: vec![0.0; program.streams as usize * max_block],
@@ -404,6 +428,7 @@ impl Engine {
             filled: 0,
             taps: Vec::new(),
             tapped: 0,
+            beside: Vec::with_capacity(program_steps),
         };
         engine.line_up();
         engine
@@ -725,6 +750,17 @@ impl Engine {
         }
     }
 
+    /// Call nodes by other names, each old one with its new one: before
+    /// [`Engine::carry`] takes this engine over, for those that went into a
+    /// group or came out of one (see [`crate::moved`]).
+    pub fn rename(&mut self, moved: &[(String, String)]) {
+        for node in &mut self.program.nodes {
+            if let Some((_, to)) = moved.iter().find(|(from, _)| from == node) {
+                node.clone_from(to);
+            }
+        }
+    }
+
     /// Take over what the nodes of `old` last gave: every value, colour,
     /// text and other blob output of a node that is in both programs under
     /// the same id and kind. A patch that is edited while it runs keeps its
@@ -803,7 +839,9 @@ impl Engine {
     /// Take over the keys held on the wires of `old`. What a node still
     /// sounds from a wire that is gone is let go of on the first frame of
     /// the next block, unless a source further up holds it still: a cable
-    /// that is put through another node cuts no note.
+    /// that is put through another node cuts no note. Nor does one that is
+    /// put into another instrument: what it left sounds on until its key
+    /// comes up, and the next key sounds on the other.
     fn carry_held(&mut self, old: &Engine) {
         fn name<'a>(program: &'a Program, step: &Step) -> (&'a str, &'a str) {
             (
@@ -842,12 +880,26 @@ impl Engine {
             return;
         }
         let wires = self.note_wires();
+        let before: BTreeMap<_, _> = gathered(
+            (old.note_wires().into_iter())
+                .filter_map(|((step, input), source)| Some(((moved(step)?, input), source))),
+        );
+        // The sources whose cable went into another input with this edit.
+        let went = |source: usize| {
+            (wires.iter()).any(|(to, from)| {
+                *from == source && before.get(to).and_then(|was| now[*was]) != Some(source)
+            })
+        };
         let mut sounds: BTreeMap<(usize, usize), Keys> = BTreeMap::new();
-        for ((step, input), source) in old.note_wires() {
-            let Some(step) = moved(step) else { continue };
+        // What an input whose cable went elsewhere sounds on with: its source.
+        let mut left: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for (&(step, input), &source) in &before {
             let wire = wires.get(&(step, input)).copied();
             if wire.is_none() || wire != now[source] {
                 sounds.insert((step, input), sources[source].keys);
+                if let Some(source) = now[source].filter(|source| went(*source)) {
+                    left.insert((step, input), source);
+                }
             }
         }
         for kept in kept {
@@ -856,6 +908,9 @@ impl Engine {
             };
             let keys = sounds.entry((step, kept.input)).or_default();
             keys[kept.channel as usize] |= 1 << kept.key;
+            if let Some(source) = now[kept.source].filter(|_| kept.left) {
+                left.insert((step, kept.input), source);
+            }
         }
         let owed =
             (owed.iter()).filter_map(|&(step, input, event)| Some((moved(step)?, input, event)));
@@ -876,17 +931,21 @@ impl Engine {
             for (channel, key) in each(&keys) {
                 let holds =
                     |s: &&usize| self.held.sources[**s].keys[channel as usize] >> key & 1 == 1;
+                let left = left.get(&(step, input)).filter(holds);
                 match above.iter().find(holds) {
-                    None => self.held.owed.push((step, input, off(channel, key))),
                     // The wire itself says when it comes up.
                     Some(source) if above.first() == Some(source) => {}
-                    Some(&source) => self.held.kept.push(Kept {
-                        step,
-                        input,
-                        source,
-                        channel,
-                        key,
-                    }),
+                    found => match found.or(left) {
+                        None => self.held.owed.push((step, input, off(channel, key))),
+                        Some(&source) => self.held.kept.push(Kept {
+                            step,
+                            input,
+                            source,
+                            channel,
+                            key,
+                            left: found.is_none(),
+                        }),
+                    },
                 }
             }
         }
@@ -904,6 +963,44 @@ impl Engine {
                 self.give_event(node, input, event);
             }
         }
+    }
+
+    /// The keys that a node put into a note cable takes over: they sound
+    /// behind its output `out`, and what holds them is wired to its `input`
+    /// now. Each is given with the node, its channel and its key, and is the
+    /// node's to let go of from then on. `takes` says which kinds do that.
+    /// Call it after [`Engine::carry`].
+    pub fn hand_over(
+        &mut self,
+        takes: impl Fn(&str) -> bool,
+        input: usize,
+        out: usize,
+    ) -> Vec<(u32, u8, u8)> {
+        let mut taken = Vec::new();
+        if self.held.kept.is_empty() {
+            return taken;
+        }
+        let wires = self.note_wires();
+        let (program, held) = (&self.program, &mut self.held);
+        held.kept.retain(|kept| {
+            let Some(&near) = wires.get(&(kept.step, kept.input)) else {
+                return true;
+            };
+            let source = &mut held.sources[near];
+            let step = &program.steps[source.step];
+            let between = source.out == out
+                && takes(&program.kinds[step.kind as usize])
+                && wires.get(&(source.step, input)) == Some(&kept.source);
+            if between {
+                source.keys[kept.channel as usize] |= 1 << kept.key;
+                let key = (step.node, kept.channel, kept.key);
+                if !taken.contains(&key) {
+                    taken.push(key);
+                }
+            }
+            !between
+        });
+        taken
     }
 
     /// Which source of notes each input reads, by step and input.
@@ -1119,6 +1216,9 @@ impl Engine {
         self.next_block(frames);
         let mut io;
         for index in 0..self.program.steps.len() {
+            if !self.beside.is_empty() {
+                self.finish(runner, Some(index), frames);
+            }
             if !self.delays.is_empty() {
                 self.fill(index, frames);
             }
@@ -1132,8 +1232,49 @@ impl Engine {
                 counts: &mut self.counts,
                 blobs: &mut self.blobs,
             };
-            runner.run(&self.program.steps[index], &mut io);
+            if runner.begin(&self.program.steps[index], &mut io) {
+                self.beside.push(index);
+            }
             self.tap(index + 1);
+        }
+        self.finish(runner, None, frames);
+    }
+
+    /// Have the steps that work beside write what they made: those the step
+    /// `before` waits for, or all. It waits for one whose output it reads, or
+    /// whose buffer it takes, which it does when nothing reads that output.
+    fn finish(&mut self, runner: &mut dyn Runner, before: Option<usize>, frames: usize) {
+        let mut at = 0;
+        while let Some(&index) = self.beside.get(at) {
+            let step = &self.program.steps[index];
+            let needed = before.is_none_or(|before| {
+                let next = &self.program.steps[before];
+                next.from.contains(&Some(step.node))
+                    || next.outs.iter().any(|out| step.outs.contains(out))
+            });
+            if !needed {
+                at += 1;
+                continue;
+            }
+            self.beside.remove(at);
+            let mut io = Io {
+                frames,
+                sample_rate: self.sample_rate,
+                block: self.block,
+                streams: &mut self.streams,
+                values: &mut self.values,
+                events: &mut self.events,
+                counts: &mut self.counts,
+                blobs: &mut self.blobs,
+            };
+            runner.finish(step, &mut io);
+            // Whoever looks at it was passed over when it was begun.
+            let first = self.taps.partition_point(|tap| tap.step < index);
+            let mut taps = core::mem::take(&mut self.taps);
+            for tap in taps[first..].iter_mut().take_while(|t| t.step == index) {
+                self.hear(tap);
+            }
+            self.taps = taps;
         }
     }
 
@@ -1153,9 +1294,11 @@ impl Engine {
     #[inline]
     fn tap(&mut self, done: usize) {
         while self.tapped < self.taps.len() && self.taps[self.tapped].step < done {
-            let mut taps = core::mem::take(&mut self.taps);
-            self.hear(&mut taps[self.tapped]);
-            self.taps = taps;
+            if !self.beside.contains(&self.taps[self.tapped].step) {
+                let mut taps = core::mem::take(&mut self.taps);
+                self.hear(&mut taps[self.tapped]);
+                self.taps = taps;
+            }
             self.tapped += 1;
         }
         while (self.held.sources.get(self.held.next)).is_some_and(|source| source.step < done) {
