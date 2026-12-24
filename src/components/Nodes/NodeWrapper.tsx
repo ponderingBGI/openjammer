@@ -8,7 +8,8 @@ import { HINTS } from '../../hints';
 import type { GraphNode, Position } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
-import { makeRoomFor } from '../Canvas/cardRoom';
+import { makeRoomFor, stepBack } from '../Canvas/cardRoom';
+import { goInside } from '../Canvas/goInside';
 import { asideOf } from '../Canvas/stepAside';
 import { useIsAgentPending } from '../../store/askStore';
 import { beginConnectionFrom, completeConnectionAt } from './connectionVerbs';
@@ -130,15 +131,11 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const setCanvasDragging = useCanvasStore((s) => s.setDragging);
 
     const openedByHand = useCanvasStore((s) => s.openNodeId === node.id);
+    const isRoom = useCanvasStore((s) => s.roomNodeId === node.id);
     // Letting go of a card closes it, and the canvas slides along either way.
     useEffect(() => {
         if (openedByHand && !isSelected) useCanvasStore.getState().setOpenNode(null);
     }, [openedByHand, isSelected]);
-    useEffect(() => {
-        if (!openedByHand) return;
-        makeRoomFor(node.id);
-        return () => makeRoomFor(null);
-    }, [openedByHand, node.id]);
     // Highlighted while the AI agent's live run has just added this node.
     const isAgentPending = useIsAgentPending(node.id);
     const lane = useCardLane(node.id);
@@ -146,6 +143,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const coreBinding = useCoreRuntime((s) => s.binding);
     const coreKindId = (node.data as Record<string, unknown>)[CORE_KIND_KEY];
     const coreKind = typeof coreKindId === 'string' ? coreBinding?.session.kinds.get(coreKindId) : undefined;
+    // Another instrument on the card is another size.
+    useEffect(() => {
+        if (!openedByHand) return;
+        makeRoomFor(node.id);
+        return () => makeRoomFor(null);
+    }, [openedByHand, isRoom, coreKindId, node.id]);
     const isSchematic = SCHEMATIC_TYPES.includes(node.type);
     // A hosted plugin on the core: how its host runs, as the engine last said.
     const hosted = coreKind?.plugin;
@@ -214,8 +217,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const aimed = new Set(aimedAt ? aimedAt.split(' ') : []);
         // Under a cable the sockets that speak what it carries come out too, each where it stays.
         const offered = over !== null ? fit?.well : undefined;
-        return { open: isOpen, tucked, goesIn, aimed: (id: string) => aimed.has(id), offered: (id: string) => aimed.has(id) || Boolean(offered?.has(id)) };
-    }, [isOpen, tucked, goesIn, aimedAt, over, fit]);
+        return { open: isOpen, room: isRoom, tucked, goesIn, aimed: (id: string) => aimed.has(id), offered: (id: string) => aimed.has(id) || Boolean(offered?.has(id)) };
+    }, [isOpen, isRoom, tucked, goesIn, aimedAt, over, fit]);
 
     // A press that did not move the card opens it, and closes it again. What is on the card keeps its own press.
     const moved = useRef(false);
@@ -229,8 +232,14 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if ((e.target as Element).closest('button, input, select, textarea, a, label, [role="slider"], [role="button"], [data-port-id], [contenteditable]')) return;
         if (!useGraphStore.getState().selectedNodeIds.has(node.id)) selectNode(node.id);
         const canvas = useCanvasStore.getState();
+        const inside = canvas.roomNodeId === node.id;
+        // Twice goes inside, and out again; in there one press beside a dial closes nothing. Twice on its name renames it.
+        const twice = e.detail === 2 && !(e.target as Element).closest('.name-field');
+        if (inside) return twice ? void stepBack() : undefined;
+        // The second press takes back what the first one did.
         canvas.setOpenNode(canvas.openNodeId === node.id ? null : node.id);
-    }, [node.id, selectNode]);
+        if (twice && !hosted) goInside(node);
+    }, [node, hosted, selectNode]);
 
     // Handle node header drag
     const handleHeaderMouseDown = useCallback((e: React.MouseEvent) => {

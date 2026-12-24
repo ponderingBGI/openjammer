@@ -11,7 +11,7 @@
 
 import { faceForKind } from './faces';
 import { dialOf, holdOf } from './joins';
-import { MORPH_PLACES } from './liveFaces';
+import { MORPH_PLACES } from './kindPorts';
 import { isNumberInput, numberOf, type CoreModel } from './projection';
 import { formatNumber, parseConst, parseOp, splitRef, type KindPort } from './protocol';
 

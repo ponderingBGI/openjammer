@@ -14,24 +14,18 @@
 
 import type { InstrumentCategory } from '../audio/instrumentCatalog';
 import { VOICE_FAMILIES, voiceFamilyOf } from './liveFaces';
-import { DRUM_KITS, GM_PROGRAMS, RECORDED, RECORDED_FAMILIES, recordedOf, VOICE, wordsOf, type Choice } from './recorded';
+import { DRUM_KIT, DRUM_KITS, GM_PROGRAMS, playsProgram, RECORDED, recordedOf, VOICE, wordsOf, type Choice } from './recorded';
 
-/** One row of the picker: what it says and what choosing it sets. */
+/** One of what a card can play. */
 export interface PickerRow {
     key: string;
     label: string;
-    /** Said beside it. */
-    hint?: string;
+    /** The kind whose picture it wears. */
+    kind: string;
     /** The constants choosing it sets. */
     sets: Readonly<Record<string, number>>;
-    /** What it makes the node, for a row that is another kind. */
+    /** What it makes the node, for one that is another kind. */
     choice?: Choice;
-}
-
-/** A group of rows under a heading. */
-export interface PickerGroup {
-    label: string;
-    rows: PickerRow[];
 }
 
 const matches = (query: string, ...texts: string[]) => {
@@ -40,15 +34,10 @@ const matches = (query: string, ...texts: string[]) => {
     return words.every((word) => hay.includes(word));
 };
 
-/** The picker of an instrument: by family, found by any name people have for them. */
-export function instrumentRows(query: string): PickerGroup[] {
-    return RECORDED_FAMILIES.flatMap(({ label, choices }) => {
-        const rows = choices
-            .filter((choice) => !query.trim() || matches(query, ...wordsOf(choice)))
-            .map((choice): PickerRow => ({ key: choice.name, label: choice.name, sets: choice.sets, choice }));
-        return rows.length ? [{ label, rows }] : [];
-    });
-}
+/** What an instrument can play instead, family by family, found by any name people have for it. */
+export const instrumentRows = (query: string): PickerRow[] => RECORDED
+    .filter((choice) => !query.trim() || matches(query, ...wordsOf(choice)))
+    .map((choice) => ({ key: choice.name, label: choice.name, kind: choice.kind, sets: choice.sets, choice }));
 
 /** What an instrument is called by what it plays. */
 export const instrumentName = (kind: string, family = 0): string => recordedOf(kind)?.name ?? (kind === VOICE ? VOICE_FAMILIES[voiceFamilyOf(family)]! : 'Drums');
@@ -73,28 +62,16 @@ export function turned(kind: string, family: number, by: 1 | -1): Choice {
 /** The bank General MIDI fonts keep their drum kits in. */
 export const DRUM_BANK = 128;
 
-const CATEGORY_LABELS: Readonly<Record<InstrumentCategory, string>> = {
-    piano: 'Piano', strings: 'Strings', woodwinds: 'Woodwinds', brass: 'Brass', guitar: 'Guitar', bass: 'Bass', synth: 'Synth', percussion: 'Percussion', world: 'World',
-};
 const CATEGORY_ORDER: readonly InstrumentCategory[] = ['piano', 'strings', 'guitar', 'bass', 'woodwinds', 'brass', 'synth', 'percussion', 'world'];
 
-/**
- * The picker of an `audio.soundfont`: the General MIDI programs grouped by
- * the catalogue's families, and the drum kit, filtered by a search.
- */
-export function soundfontRows(query: string): PickerGroup[] {
-    const groups: PickerGroup[] = [];
-    for (const category of CATEGORY_ORDER) {
-        const rows = GM_PROGRAMS
-            .map((definition, program) => ({ definition, program }))
-            .filter(({ definition }) => definition.category === category && matches(query, definition.name, category))
-            .map(({ definition, program }): PickerRow => ({ key: definition.id, label: definition.name, sets: { bank: 0, preset: program } }));
-        if (rows.length) groups.push({ label: CATEGORY_LABELS[category], rows });
-    }
-    if (matches(query, 'drum kit drums percussion standard')) {
-        groups.push({ label: 'Drums', rows: [{ key: 'drums', label: 'Drum kit', hint: `bank ${DRUM_BANK}`, sets: { bank: DRUM_BANK, preset: 0 } }] });
-    }
-    return groups;
+/** What an `audio.soundfont` can play: the programs of General MIDI, family by family, and the drum kit. */
+export function soundfontRows(query: string): PickerRow[] {
+    const programs = GM_PROGRAMS.map((definition, program) => ({ ...definition, program }));
+    const rows = CATEGORY_ORDER.flatMap((category) => programs
+        .filter((one) => one.category === category && matches(query, one.name, category))
+        .map(({ id, name, program }): PickerRow => ({ key: id, label: name, kind: playsProgram(program).kind, sets: { bank: 0, preset: program } })));
+    if (matches(query, 'drum kit drums percussion standard')) rows.push({ key: 'drums', label: 'Drum kit', kind: DRUM_KIT.kind, sets: { bank: DRUM_BANK, preset: 0 } });
+    return rows;
 }
 
 /**

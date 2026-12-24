@@ -270,8 +270,8 @@ a bass can be written without a keyboard or a cable, and its track begins with t
 a sequencer or an arpeggiator plays has none. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
 
 On the canvas `E` goes into the one chosen node that can be entered (a Song opens the timeline)
-and `Q` comes out. A card with nothing inside, such as a MIDI device, comes close instead and fills
-the canvas, until `Q` (`cardRoom.ts`).
+and `Q` comes out. A card with nothing inside spreads out over the canvas instead, with all its
+dials, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
@@ -1000,11 +1000,10 @@ out from the song as the gesture found it, so what a drag only passes over is wh
 ### Key resolution and the `inherit` allowlist
 
 Resolution is inside-out and, in order: an editable target or a native text copy yields
-outright; a live pointer drag consumes everything except Escape; the top-most modal is
-exclusive; then the focused binding set, each enclosing DOM surface outward, the active app
-surface if it is not already in that ancestry, and finally the global sets. The first entry
-whose combo matches, whose `guard` does not return `false`, and whose `run` returns `true`
-wins and calls `preventDefault`.
+outright; a live pointer drag consumes everything except Escape; then the focused binding
+set, each enclosing DOM surface outward, the active app surface if it is not already in that
+ancestry, and finally the global sets. The first entry whose combo matches, whose `guard`
+does not return `false`, and whose `run` returns `true` wins and calls `preventDefault`.
 
 **Fall-through is allowlisted, not blanket.** Only the innermost surface runs its whole set.
 An enclosing surface contributes just the entries flagged `inherit: true` on the

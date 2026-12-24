@@ -9,7 +9,7 @@
 import { isMappedOutput } from '../midi/controls';
 import { faceFor, useDevices } from '../midi/deviceStore';
 import { textOf } from './deviceEdits';
-import { PADS } from './drumPads';
+import { PADS } from './kindPorts';
 import { dials, isInstrument, joins, playerOf } from './keyboardInHand';
 import { TRACK_KIND } from './backstage';
 import { isNotes, isSound, kindOf, notesReach, RANGE_KIND, wiresOut } from './passes';

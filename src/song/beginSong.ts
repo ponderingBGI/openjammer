@@ -12,7 +12,7 @@ import { newTints, toldApart } from '../components/Arrangement/trackTint';
 import { emptySong } from './emptySong';
 import { playedOn, useInk } from './ink';
 import type { Arrangement, ArrangementTrack } from './types';
-import { PADS } from '../core/drumPads';
+import { PADS } from '../core/kindPorts';
 import { RANGE_KIND } from '../core/passes';
 import type { Verb } from './verbs';
 
