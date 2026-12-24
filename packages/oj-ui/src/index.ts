@@ -119,6 +119,8 @@ export {
     IconFolder,
     IconGroup,
     IconKeep,
+    IconFold,
+    IconLoop,
     IconInside,
     IconKnob,
     IconRestart,
