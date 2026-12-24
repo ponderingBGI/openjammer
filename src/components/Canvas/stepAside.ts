@@ -210,9 +210,12 @@ export function stepAside(follow: () => void): () => void {
         for (const [id, one] of pushed) if (!ways.has(id)) one.to = { x: 0, y: 0 };
         for (const [id, to] of ways) {
             const one = pushed.get(id);
+            const before = one?.card;
             const { card } = cards.get(id)!;
             const next: Pushed = one ? Object.assign(one, { to, card }) : { card, to, at: known.has(id) ? { x: 0, y: 0 } : { ...to }, speed: { x: 0, y: 0 } };
             pushed.set(id, next);
+            // One that is new here is there at once: the cables ask where it is before the next frame, and keep that.
+            if (next.card !== before) draw(next);
             if (!grows) continue;
             for (const axis of ['x', 'y'] as const) {
                 const way = Math.sign(to[axis]);
