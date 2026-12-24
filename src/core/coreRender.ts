@@ -17,6 +17,7 @@
  */
 
 import type { CoreAnswer, CoreSession } from './CoreSession';
+import { toBase64 } from './base64';
 import { fetchBlob } from './coreSamples';
 import { songId } from './coreSongNotes';
 import type { Rendered, RenderNews } from './coreRenderNews';
@@ -181,7 +182,26 @@ export function saveRenderOnDesktop(invoke: DesktopInvoke, rendered: Rendered, f
     return invoke<string | null>('core_save_render', { file: rendered.path, name: fileName });
 }
 
+/** Files to save: where one lies in the patch's folder of stored bytes, or the bytes of one the page made. */
+type ToSave = ReadonlyArray<{ fileName: string; file: string | Blob }>;
+
+/** Files as the app takes them: `files` it copies, and `written`, which it is given. */
+async function filesToSave(all: ToSave) {
+    const files: { file: string; name: string }[] = [];
+    const written: { name: string; base64: string }[] = [];
+    for (const { fileName: name, file } of all) {
+        if (typeof file === 'string') files.push({ file, name });
+        else written.push({ name, base64: toBase64(new Uint8Array(await file.arrayBuffer())) });
+    }
+    return { files, written };
+}
+
 /** As {@link saveRenderOnDesktop} for several files: into a new folder `folder`, inside one the person picks. */
-export function saveRendersOnDesktop(invoke: DesktopInvoke, files: ReadonlyArray<{ rendered: Rendered; fileName: string }>, folder: string): Promise<string | null> {
-    return invoke<string | null>('core_save_renders', { files: files.map(({ rendered, fileName }) => ({ file: rendered.path, name: fileName })), folder });
+export async function saveRendersOnDesktop(invoke: DesktopInvoke, files: ToSave, folder: string): Promise<string | null> {
+    return invoke<string | null>('core_save_renders', { ...await filesToSave(files), folder });
+}
+
+/** As {@link saveRenderOnDesktop} for one file that is a zip of several, whose names are paths in it. */
+export async function savePackedOnDesktop(invoke: DesktopInvoke, files: ToSave, fileName: string): Promise<string | null> {
+    return invoke<string | null>('core_save_packed', { ...await filesToSave(files), name: fileName });
 }
