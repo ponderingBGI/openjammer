@@ -9,6 +9,7 @@ describe('a render in a page, before its worker', () => {
         let made = 0;
         setRenderSource({
             engine: new ArrayBuffer(8),
+            files: async () => new ArrayBuffer(8),
             kinds: [],
             snapshot: () => Promise.reject(new Error('the engine in this page stopped: unreachable')),
             bytes: async () => null,
@@ -27,6 +28,7 @@ describe('a render in a page, before its worker', () => {
         let give: (bytes: Uint8Array) => void = () => {};
         setRenderSource({
             engine: new ArrayBuffer(8),
+            files: async () => new ArrayBuffer(8),
             kinds: [],
             snapshot: async () => ({ patch: `set o.x blob:${a}\nset o.y blob:${b}\nset o.z blob:${c}\n`, song: '' }),
             bytes: (hash) => {
@@ -59,6 +61,7 @@ describe('a render in a page, before its worker', () => {
         const held: Record<string, Uint8Array> = { [deep]: new Uint8Array([1]), [other]: new Uint8Array([2]), [unused]: new Uint8Array([3]) };
         setRenderSource({
             engine: new ArrayBuffer(8),
+            files: async () => new ArrayBuffer(8),
             kinds,
             snapshot: async () => ({ patch: `node g group.1\nset o.x blob:${other}\n`, song: '', own: 'group.1\ngroup.1 node o t.outer\n' }),
             bytes: async (hash) => held[hash] ?? null,

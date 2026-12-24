@@ -10,6 +10,7 @@ import { useCoreLive } from '../coreLiveStore';
 import { readWav } from '../coreSamples';
 import type { CoreSession } from '../CoreSession';
 import { attachSoundInk, SongClock } from '../coreSoundInk';
+import { timebase } from '../../song/time';
 import { docFromLines } from '../protocol';
 
 const RATE = 48000;
@@ -82,7 +83,7 @@ describe('what a microphone hears', () => {
         const [phrase] = useInk.getState().phrases;
         expect(phrase).toMatchObject({ node: 'mic', along: false, startTick: 0, take: { over: true } });
         expect(seconds(phrase!.take)).toBe(1.9);
-        expect(phraseWindow(phrase!, undefined, 3840)).toMatchObject({ from: 0, to: Math.round(phrase!.take!.seconds * 1920) });
+        expect(phraseWindow(phrase!, undefined, timebase({ ppq: 960, tempoBpm: 120 }))).toMatchObject({ from: 0, to: Math.round(phrase!.take!.seconds * 1920) });
     });
 
     it('is no ink while the microphone only feeds a tuner', async () => {

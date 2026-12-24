@@ -113,7 +113,7 @@ seen from its first bar to its last. Each part becomes a track of its own, calle
 it, with an instrument of that name made for it on the canvas: the recorded instrument nearest to the one the file asks
 for (`src/core/recorded.ts`), by the octaves that bring its notes where that has a sound, a synth
 for a lead or a pad, and the drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
-that instrument. The file's tempo, with every change of it, and its first meter are taken by a song that has no clips yet; any other
+that instrument. The file's tempo, and its meter, with every change of them, are taken by a song that has no clips yet; any other
 song keeps its own. All of it is one step of undo, and the instruments made for it go and come
 back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
 in `src/core/coreSong.ts`). Each part is as loud beside the others, and as far to a side, as the file
@@ -126,7 +126,7 @@ save, is let go like a MIDI file: on the canvas or on the timeline. Its tracks c
 are in, with their names, colours, levels and pan, the lines that move those, their clips with loops,
 fades and levels, their notes, their sounds and the marks. A track of notes is played by the instrument
 its name says (`playsOld` in `src/core/recorded.ts`), and by a piano when it says none. In a song with no
-clip yet it begins at the first bar, at its own tempo, with every change of it, and its own meter; in any other it goes where it was let go,
+clip yet it begins at the first bar, at its own tempo and meter, with every change of them; in any other it goes where it was let go,
 the notes on that song's beat and the sounds at their own speed. All of it is one step of undo.
 What stays behind is said on the timeline: a sound that was stretched there plays at its own speed,
 and a sound that is not in the file is missing. Plugins,
@@ -289,8 +289,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **A song comes along.** A song that a Player played while something was played to it goes into the
   song with that, on a track of its own, from the beat it came in on (`src/core/songsAlong.ts`): the
   next Play has both, from the timeline, and so has the export. Stopped with its own button it ends
-  there; stopped with the transport it lies there to its end. Only what ran at the song's own tempo,
-  and not what went through a Decks. It is a step of undo of its own.
+  there; stopped with the transport it lies there to its end. The clip follows the song's tempo,
+  whatever it was then. Through a Decks a song lies there while its row was heard, with a fade where
+  the row came or went (the change of the lows is not in it), and a loop is one clip that goes round. It is a step of undo of its own.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
 - **Press it, or press `Enter`, and it is a clip.** One step of undo.
@@ -448,6 +449,24 @@ hundreds of them, those there is room for show.
 
 The song's sounds keep their speed; its notes, automation and loop follow the beat. While other
 programs or a machine lead, theirs is the tempo, and the song's comes back after them.
+
+## A song that changes its meter
+
+The song keeps its meters like its tempos (`meters` in `src/song/types.ts`): each begins on a bar line of
+the one before and holds up to the next, and a song of one meter has no list. They go into the same `map`
+of the transport, so the engine's click, its count-in and its bars are those of the ruler.
+
+**One says it**: "7/8 from here", "in 3 from bar 9", "4/4 all through" (`src/song/meterChanges.ts`). What is
+in the song stays where it is. "One bar of 2/4" is for a bar that is shorter or longer than the others:
+what is behind it comes up or makes room, and goes on in the meter it had. With several meters, one from
+the list ("3/4") is meant for where the playhead stands. The ruler shows a meter beside the number of the
+bar it begins. A part that is carried elsewhere takes its meters along.
+
+**`src/song/time.ts` is the one place that knows where bars lie.** Ask it for a bar (`barStart`, `barEnd`,
+`barOf`, `barToTick`, `barsOn`) and never divide by `ticksPerBar`: that of the timebase is the meter the
+song begins in. `meterAt` has the beat and bar of a place, `inMeterAt` counts how long something is.
+The grid begins anew at each bar line (`gridAt` in `editingContextStore.ts`), so an eighth in 7/8 and a
+quarter in the bar behind it are both on it.
 
 ## A loop played like a show
 

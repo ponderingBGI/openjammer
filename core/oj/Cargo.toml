@@ -86,6 +86,8 @@ seccompiler = "0.5"
 libc = "0.2"
 
 [dev-dependencies]
+# Reads a song for the page's engine as a page's worker does (`tests/web.rs`).
+oj-web-files = { path = "../oj-web-files" }
 # Holds the FLAC encoder of `oj render` to a decoder written by someone else.
 # Apache-2.0, no dependencies.
 claxon = "0.4.3"

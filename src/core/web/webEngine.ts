@@ -174,24 +174,6 @@ export class WebEngine {
     }
 
     /**
-     * Decode a sound of the song from its file's bytes (`sound <hash>`): the
-     * line the engine says of it (`sound <hash> frames=... peaks=...`) and
-     * its samples and attacks, or why not. Done off the audio thread, in an engine of
-     * its own.
-     */
-    decode(hash: string, bytes: Uint8Array): { line: string; sound: DecodedSound } | { why: string } {
-        const answer = this.askWithBody(`sound ${hash}`, bytes);
-        if (!answer.endsWith('ok')) return { why: reasons(answer).join('; ') || answer };
-        const line = answer.split('\n')[0]!;
-        const rate = Number(/ rate=(\d+)/.exec(line)?.[1]);
-        const channels = Number(/ channels=(\d+)/.exec(line)?.[1]);
-        const frames = Number(/ frames=(\d+)/.exec(line)?.[1]);
-        const raw = new Uint8Array(this.bytesView()).buffer;
-        const size = frames * channels * 4;
-        return { line, sound: { rate, channels, samples: new Float32Array(raw.slice(0, size)), attacks: new Uint32Array(raw.slice(size)) } };
-    }
-
-    /**
      * Give the song a sound decoded elsewhere, from the byte `offset` of its
      * samples on, `length` of them, in order (`sound <hash> <rate> <channels>
      * <size> <offset>`), and with the last of them its attacks (`sound <hash>
@@ -205,37 +187,9 @@ export class WebEngine {
         return this.askWithBody(`sound ${hash} attacks`, new Uint8Array(sound.attacks.buffer));
     }
 
-    /** A sound of the song that could not be decoded: said once as a problem, not asked for again. */
-    unplayable(hash: string, why: string): string {
-        return this.askWithBody(`sound ${hash} unplayable`, encodeUtf8(why));
-    }
-
-    /**
-     * Read a song from its file's bytes (`wave <hash>`), a part at a time:
-     * what the engine that sounds is given, in order. The last has the lines
-     * that answer a client's `wave`. Done off the audio thread.
-     */
-    *readSong(hash: string, bytes: Uint8Array): Generator<{ news: SongNews; lines?: string }> {
-        const opened = this.askWithBody(`wave ${hash}`, bytes);
-        const head = /^wave \S+ (\d+) (\d+) (\d+)\nok$/.exec(opened);
-        if (!head) return yield { news: { why: reasons(opened).join('; ') || opened } };
-        yield { news: { rate: Number(head[1]), channels: Number(head[2]), frames: Number(head[3]) } };
-        for (;;) {
-            const answer = this.say('wave next');
-            const samples = () => {
-                const raw = this.bytesView();
-                const copy = new Uint8Array(raw.byteLength);
-                copy.set(raw);
-                return copy;
-            };
-            if (answer === 'part\nok') yield { news: { part: samples() } };
-            else if (!answer.endsWith('\nok')) return yield { news: { why: reasons(answer).join('; ') || answer } };
-            else {
-                const lines = answer.slice(0, -'\nok'.length);
-                const [, bpm = '0', first = '0'] = / bpm=(\S+) first=(\S+)/.exec(lines) ?? [];
-                return yield { news: { bpm, first, onsets: samples() }, lines };
-            }
-        }
+    /** A sound of the song that could not be decoded: said once as a problem, not asked for again. One whose bytes are not here (`absent`) stays missing. */
+    unplayable(hash: string, why: string, absent = false): string {
+        return this.askWithBody(`sound ${hash} ${absent ? 'absent' : 'unplayable'}`, encodeUtf8(why));
     }
 
     /** What was read of a song, for the players that name it. */
@@ -692,7 +646,7 @@ export interface RunsBlocks {
     give(hash: string, bytes: Uint8Array): string;
     givePiece(hash: string, size: number, offset: number, piece: Uint8Array): string;
     giveSound(hash: string, sound: DecodedSound, offset?: number, length?: number): string;
-    unplayable(hash: string, why: string): string;
+    unplayable(hash: string, why: string, absent?: boolean): string;
     giveSong(hash: string, news: SongNews): string;
     pixels(): Uint8Array;
     asks(): Uint8Array<ArrayBuffer> | null;
@@ -742,8 +696,8 @@ export class GuardedEngine implements Required<Engine> {
     }
 
     /** A sound of the song that could not be decoded, said once. */
-    unplayable(hash: string, why: string): string {
-        return this.guard(() => this.engine.unplayable(hash, why));
+    unplayable(hash: string, why: string, absent?: boolean): string {
+        return this.guard(() => this.engine.unplayable(hash, why, absent));
     }
 
     /** What was read of a song a player plays. */

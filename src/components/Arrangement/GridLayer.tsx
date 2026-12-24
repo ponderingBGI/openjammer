@@ -1,15 +1,15 @@
 import { useEffect, useRef } from 'react';
 import type { Location } from '../../song/types';
 import { GRID_MIN_PX, gridTicks, type GridUnit } from '../../store/editingContextStore';
-import { crispLineX, getGridLadder } from '../../song/rulerMarks';
+import { barsInSight, crispLineX } from '../../song/rulerMarks';
+import type { Timebase } from '../../song/time';
 
 interface GridLayerProps {
     width: number;
     height: number;
     scrollLeft: number;
     pxPerTick: number;
-    ticksPerBar: number;
-    beatsPerBar: number;
+    timebase: Timebase;
     gridUnit: GridUnit;
     sections: Location[];
 }
@@ -27,13 +27,6 @@ export function GridLayer(props: GridLayerProps) {
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.clearRect(0, 0, props.width, props.height);
         const styles = getComputedStyle(canvas);
-        const pxPerBar = props.pxPerTick * props.ticksPerBar;
-        const ladder = getGridLadder(pxPerBar, props.beatsPerBar, props.gridUnit);
-        const ticksPerBeat = props.ticksPerBar / props.beatsPerBar;
-        // What a hand lands on is what is drawn: the same cell.
-        const cell = gridTicks(props.gridUnit, ticksPerBeat, props.ticksPerBar, props.pxPerTick);
-        const firstBar = Math.max(0, Math.floor(props.scrollLeft / pxPerBar));
-        const lastBar = Math.ceil((props.scrollLeft + props.width) / pxPerBar);
         const line = (x: number, color: string, width = 1) => {
             context.beginPath();
             context.strokeStyle = color;
@@ -42,21 +35,21 @@ export function GridLayer(props: GridLayerProps) {
             context.lineTo(crispLineX(x), props.height);
             context.stroke();
         };
-        for (let bar = firstBar; bar <= lastBar; bar++) {
-            const barX = bar * pxPerBar - props.scrollLeft;
-            if (bar % ladder.barStride === 0) {
+        const color = (name: string) => styles.getPropertyValue(name);
+        for (const { tick: from, meter, ladder, drawn } of barsInSight(props.timebase, props.scrollLeft, props.width, props.pxPerTick, props.gridUnit)) {
+            const xOf = (tick: number) => (from + tick) * props.pxPerTick - props.scrollLeft;
+            if (drawn) {
                 context.globalAlpha = props.gridUnit === 'none' ? 0.6 : 1;
-                line(barX, styles.getPropertyValue('--timeline-grid-bar'));
+                line(xOf(0), color('--timeline-grid-bar'));
                 context.globalAlpha = 1;
             }
-            if (ladder.drawBeats) {
-                for (let beat = 1; beat < props.beatsPerBar; beat++) {
-                    line(barX + beat * pxPerBar / props.beatsPerBar, styles.getPropertyValue('--timeline-grid-beat'));
-                }
-            }
+            const { ticksPerBeat, ticksPerBar, beatsPerBar } = meter;
+            if (ladder.drawBeats) for (let beat = 1; beat < beatsPerBar; beat++) line(xOf(beat * ticksPerBeat), color('--timeline-grid-beat'));
+            // What a hand lands on is what is drawn: the same cell.
+            const cell = gridTicks(props.gridUnit, ticksPerBeat, ticksPerBar, props.pxPerTick);
             if (cell && cell * props.pxPerTick >= GRID_MIN_PX) {
-                for (let tick = cell; tick < props.ticksPerBar - 0.5; tick += cell) {
-                    if (!ladder.drawBeats || Math.abs(tick - Math.round(tick / ticksPerBeat) * ticksPerBeat) > 0.5) line(barX + tick * props.pxPerTick, styles.getPropertyValue('--timeline-grid-sub'));
+                for (let tick = cell; tick < ticksPerBar - 0.5; tick += cell) {
+                    if (!ladder.drawBeats || Math.abs(tick - Math.round(tick / ticksPerBeat) * ticksPerBeat) > 0.5) line(xOf(tick), color('--timeline-grid-sub'));
                 }
             }
         }

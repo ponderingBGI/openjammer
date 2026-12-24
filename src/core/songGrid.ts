@@ -4,12 +4,16 @@
  * beats are counted from its first downbeat. No page and no engine here.
  */
 
+import { barOf, barsOn, type Timebase } from '../song/time';
+
 /** Columns of the wave in a second, as the engine says them (`wave`), and pixels in a second: at two device pixels each, a column is one. */
 export const COLUMNS = 150;
 export const PIXELS = 75;
 /** Beats in a bar of a song, and in a phrase. */
 export const BAR = 4;
 const PHRASE_BARS = 8;
+/** A position this near before a line, in ticks, is on it. */
+const ON_IT = 0.01;
 
 /** The tempo of a song and the second its first bar begins, 0 BPM when no beat is known. */
 export interface Grid {
@@ -82,14 +86,15 @@ export const phraseBegins = (position: number, perBar: number) => Math.floor(pos
 /**
  * The line that what comes next waits for: where the part of the song it is in
  * ends, or its next phrase before that. A phrase is counted from where its part
- * begins. With `now` it is the next bar line. `position`, `bar` (how long one is)
- * and the parts are in the same unit, beats or ticks.
+ * begins. With `now` it is the next bar line. All in ticks.
  */
-export function nextLine(position: number, bar: number, parts: readonly { from: number; to: number }[], now = false): number {
+export function nextLine(position: number, tb: Timebase, parts: readonly { from: number; to: number }[], now = false): number {
     const inside = parts.filter(({ from, to }) => from <= position && position < to);
     const from = Math.max(0, ...inside.map((part) => part.from));
-    const long = now ? bar : bar * PHRASE_BARS;
-    return Math.min(from + (Math.floor((position - from) / long + 1e-6) + 1) * long, ...inside.map((part) => part.to));
+    const long = now ? 1 : PHRASE_BARS;
+    let bars = Math.floor(Math.max(0, barOf(tb, position) - barOf(tb, from) - 1) / long) * long;
+    while (barsOn(tb, from, bars) <= position + ON_IT) bars += long;
+    return Math.min(barsOn(tb, from, bars), ...inside.map((part) => part.to));
 }
 
 /** Whether a sound is a loop: as long as a whole number of beats, a bar of them at least. */

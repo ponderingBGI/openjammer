@@ -18,7 +18,7 @@ import { laneOf, laneTrack, type OpenLane } from './beginSong';
 import { drawNotes, ownNotes, type OpResult } from './ops';
 import { lengthOfRound, roundAt, tickInSource } from './rounds';
 import { MOST_SAMPLES, type Take } from './soundInk';
-import { DEFAULT_PPQ, timebase } from './time';
+import { barEnd, barStart, meterAt, timebase, type Timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
 import { applyVerbs, type Verb } from './verbs';
 
@@ -86,7 +86,6 @@ const PHRASES_KEPT = 200;
 /** A phrase that goes on for longer than a long song, with no pause, goes on in another: each note is worked through at every key. */
 export const PHRASE_NOTES = 4000;
 /** A bar before there is a song. */
-const BAR = 4 * DEFAULT_PPQ;
 /** The most samples that wait to be kept, of all phrases together. */
 const SAMPLES_KEPT = 2 * MOST_SAMPLES;
 
@@ -267,13 +266,16 @@ function clipToJoin(clips: readonly ArrangementClip[], tick: number): Arrangemen
     return top && !top.locked && top.domain !== 'samples' ? top : undefined;
 }
 
+/** How long the bars from `from` on are that `ticks` fill. */
+const wholeBars = (tb: Timebase, from: number, ticks: number): number => barEnd(tb, barStart(tb, from) + ticks) - barStart(tb, from);
+
 /**
  * What was played along, or inside a clip, goes into the clips it was played over, so that all
  * that was heard together stays, and into new ones of whole bars between them.
  * The rest becomes one clip from the playhead on. What a count-in at the
  * song's start let sound early is on its first beat.
  */
-function landings(phrase: Phrase, clips: readonly ArrangementClip[], ticksPerBar: number, at: number): Landing[] {
+function landings(phrase: Phrase, clips: readonly ArrangementClip[], tb: Timebase, at: number): Landing[] {
     // A sound is a clip of its own, as long as it is.
     if (phrase.take && phrase.along) return [{ from: phrase.startTick, to: phrase.startTick + phraseTicks(phrase, at), notes: [] }];
     const placed = (from: number) => phrase.notes.map((note) => {
@@ -284,14 +286,18 @@ function landings(phrase: Phrase, clips: readonly ArrangementClip[], ticksPerBar
     if (!phrase.along && !phrase.inside) {
         // Its place is only where the playhead stood: with no room there, it goes on after what is.
         let from = phrase.startTick;
-        const size = phrase.take ? phraseTicks(phrase, at) : Math.ceil(phraseTicks(phrase, at) / ticksPerBar) * ticksPerBar;
+        const long = phraseTicks(phrase, at);
+        /** Whole bars from where it begins. */
+        const sizeAt = (tick: number) => (phrase.take ? long : wholeBars(tb, tick, long));
         for (const clip of [...clips].sort((a, b) => a.startTick - b.startTick)) {
-            if (clip.startTick < from + size && from < clipEnd(clip)) from = Math.ceil(clipEnd(clip) / ticksPerBar) * ticksPerBar;
+            if (clip.startTick < from + sizeAt(from) && from < clipEnd(clip)) from = barEnd(tb, clipEnd(clip));
         }
-        return [{ from, to: from + size, notes: placed(from) }];
+        return [{ from, to: from + sizeAt(from), notes: placed(from) }];
     }
     const found: Landing[] = [];
-    const last = phrase.startTick + phraseTicks(phrase, at) + ticksPerBar;
+    const { ticksPerBar } = meterAt(tb, phrase.startTick);
+    const until = phrase.startTick + phraseTicks(phrase, at);
+    const last = until + meterAt(tb, until).ticksPerBar;
     const heard = clips.filter((clip) => !clip.mute && clipEnd(clip) > phrase.startTick - ticksPerBar && clip.startTick < last);
     const place = (tick: number) => {
         const clip = clipToJoin(heard, tick);
@@ -306,38 +312,38 @@ function landings(phrase: Phrase, clips: readonly ArrangementClip[], ticksPerBar
         let { clip, before, next, landing } = place(note.tick);
         // Struck a little before a clip, its next round or the first bar of a new one begins, it is the first
         // note there, as the hand meant it: left where it was it would end there, and hardly be heard.
-        const begins = clip ? roundAt(clip, note.tick).to : Math.min(next, landing ? Infinity : (Math.floor(note.tick / ticksPerBar) + 1) * ticksPerBar);
+        const begins = clip ? roundAt(clip, note.tick).to : Math.min(next, landing ? Infinity : barEnd(tb, barStart(tb, note.tick) + 1));
         const over = note.tick + note.durTick - begins;
         const goesOn = () => struck.some((other) => other.tick >= begins) && !struck.some((other) => other.pitch === note.pitch && other.tick >= begins && other.tick <= begins + early);
         if (begins - note.tick <= early && (over > begins - note.tick || goesOn())) {
             note = { ...note, tick: begins, durTick: over > 0 ? over : note.durTick };
             ({ clip, before, next, landing } = place(begins));
         }
-        const end = Math.ceil((note.tick + note.durTick) / ticksPerBar) * ticksPerBar;
+        const end = barEnd(tb, note.tick + note.durTick);
         if (landing) {
             landing.notes.push(note);
             if (!clip) landing.to = Math.max(landing.to, Math.min(end, next));
         } else if (clip) found.push({ clip, from: clip.startTick, to: clipEnd(clip), notes: [note] });
-        else found.push({ from: Math.max(Math.floor(note.tick / ticksPerBar) * ticksPerBar, ...before), to: Math.min(end, next), notes: [note] });
+        else found.push({ from: Math.max(barStart(tb, note.tick), ...before), to: Math.min(end, next), notes: [note] });
     }
     return found;
 }
 
 /** From where to where a phrase goes when it is kept, and where its first note is. */
-export function phraseWindow(phrase: Phrase, track: Pick<ArrangementTrack, 'clips'> | undefined, ticksPerBar: number, at = phrase.startedAt): { from: number; to: number; notesAt: number } {
-    const found = landings(phrase, track?.clips ?? [], ticksPerBar, at);
+export function phraseWindow(phrase: Phrase, track: Pick<ArrangementTrack, 'clips'> | undefined, tb: Timebase, at = phrase.startedAt): { from: number; to: number; notesAt: number } {
+    const found = landings(phrase, track?.clips ?? [], tb, at);
     const from = Math.min(...found.map((landing) => landing.from));
     return { from, to: Math.max(...found.map((landing) => landing.to)), notesAt: phrase.along || phrase.inside ? phrase.startTick : from };
 }
 
 /** From where to where what was played is heard once it is kept: the phrase itself, not the clip it makes or joins. */
-export function phraseLies(phrase: Phrase, track: Pick<ArrangementTrack, 'clips'> | undefined, ticksPerBar: number, at = phrase.startedAt): [from: number, to: number] {
-    const { notesAt } = phraseWindow(phrase, track, ticksPerBar, at);
+export function phraseLies(phrase: Phrase, track: Pick<ArrangementTrack, 'clips'> | undefined, tb: Timebase, at = phrase.startedAt): [from: number, to: number] {
+    const { notesAt } = phraseWindow(phrase, track, tb, at);
     return [notesAt, notesAt + phraseTicks(phrase, at)];
 }
 
 /** The phrase in the song on `trackId`, one step of undo. */
-export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Phrase, ticksPerBar: number, at: number, mintId: (prefix: string) => string): OpResult {
+export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Phrase, tb: Timebase, at: number, mintId: (prefix: string) => string): OpResult {
     const track = arrangement.tracks.find((item) => (item.id ?? item.ref) === trackId);
     if (!track) return { verbs: [], rejected: `no track "${trackId}"` };
     const verbs: Verb[] = [];
@@ -345,7 +351,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
     const put = (more: Verb[]) => { verbs.push(...more); now = applyVerbs(now, more).next; };
     const selectedClipIds: string[] = [];
     const selectedNoteIds: string[] = [];
-    for (const { clip, from, to, notes } of landings(phrase, track.clips, ticksPerBar, at)) {
+    for (const { clip, from, to, notes } of landings(phrase, track.clips, tb, at)) {
         const source = clip && now.sources?.[clip.sourceId];
         if (clip && source?.kind === 'midi') {
             // A copy that shares its notes with others gets its own: each note is heard where it was played.
@@ -384,7 +390,7 @@ async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | und
     const { arrangement, mintId } = useArrangementStore.getState();
     const track = arrangement?.tracks.find((item) => (item.id ?? item.ref) === on);
     const name = (typeof on === 'object' ? on.name : track?.name) || 'Sound';
-    const { from, to } = phraseWindow(phrase, track, arrangement ? timebase(arrangement).ticksPerBar : BAR);
+    const { from, to } = phraseWindow(phrase, track, timebase(arrangement ?? { tempoBpm: 120 }));
     const file = new File([writeWav(take.sound(), take.rate) as Uint8Array<ArrayBuffer>], `${name}.wav`, { type: 'audio/wav' });
     const { clipIds, problems } = await dropSounds(() => {
         const { trackId, verbs } = laneTrack(on, mintId);
@@ -412,10 +418,10 @@ export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefin
     if (phrase.take) return keepSound(phrase, phrase.take, on, choose);
     const { mintId } = useArrangementStore.getState();
     const { song, trackId, verbs } = laneTrack(on, mintId);
-    const { ticksPerBar } = timebase(song);
-    const made = phraseEdit(song, trackId, phrase, ticksPerBar, at, mintId);
+    const tb = timebase(song);
+    const made = phraseEdit(song, trackId, phrase, tb, at, mintId);
     if (!made.selectedNoteIds) return;
-    const lies = phraseLies(phrase, song.tracks.find((track) => (track.id ?? track.ref) === trackId), ticksPerBar, at);
+    const lies = phraseLies(phrase, song.tracks.find((track) => (track.id ?? track.ref) === trackId), tb, at);
     // One step under one name, whether or not a track came with it.
     useHistoryStore.getState().begin('Keep what was played', 'arrangement');
     try {
