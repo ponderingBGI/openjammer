@@ -22,7 +22,7 @@
 import { isMappedOutput, outputsOf, readMap, widened, writeMap, type Entry } from '../midi/controls';
 import { boundTo, PEDAL, readDoes, writeDoes, type Does } from '../midi/does';
 import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, sameSource, type Control, type Heard } from '../midi/devices';
-import { deviceKey, faceFor, followButtons, heldButton, heldDial, heldIsJoined, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
+import { hearsPort, deviceKey, faceFor, followButtons, heldButton, heldDial, heldIsJoined, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
 import { followGamepads } from '../midi/gamepads';
 import { drawnSize, touched, type Sent } from '../midi/learn';
 import { openWebMidi, pluggedIn, webMidi } from '../midi/webMidi';
@@ -445,7 +445,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     const heardFrom = (port: string, bytes: number[]) => {
         const heard = readMessage(bytes);
         if (!heard) return;
-        const nodes = midiNodes(session).filter(({ name, any }) => any || nameMatches(name, port));
+        const nodes = midiNodes(session).filter(({ name, any }) => any || hearsPort(name, port));
         for (const { id } of nodes) (passes(port) ? pass : light)(id, bytes);
         if (heard.what === 'note') {
             const keys = down.get(port) ?? new Map<number, { bytes: number[]; nodes: string[] }>();
