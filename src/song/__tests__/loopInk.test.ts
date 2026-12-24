@@ -18,7 +18,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { loopFromSelection } from '../editingActions';
 import { useInk } from '../ink';
-import { barsPlayed, beatLength, oneRound, tempoOf } from '../loopInk';
+import { barsPlayed, beatHeard, beatLength, oneRound, tempoOf } from '../loopInk';
 import { buildTempoMap, tickToSample } from '../tempoMap';
 import type { Arrangement, ArrangementClip } from '../types';
 
@@ -171,6 +171,31 @@ beforeEach(() => {
 });
 afterEach(() => { detach(); setSongTransportDriver(null); vi.restoreAllMocks(); vi.useRealTimers(); });
 
+describe('the beat that is heard in strokes', () => {
+    const on = (bpm: number, beats: number[], jitter = 0) => beats.map((beat, i) => ({ ms: (beat * 60_000) / bpm + (i ? jitter * ((i * 7) % 3 - 1) : 0) }));
+    it.each([
+        ['a plain kick and snare', 120, [0, 1, 2, 3], 1],
+        ['one that ends on the next one', 100, [0, 1, 2, 3, 4], 1],
+        ['eighths', 84, [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], 1],
+        ['syncopes over two bars', 96, [0, 1, 1.75, 2.5, 3, 4, 5, 5.75, 6.5, 7], 2],
+        ['four on the floor with offbeats', 128, [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5], 2],
+        ['four rolled chords, two beats each', 93, [0, 0.03, 0.05, 2, 2.03, 4, 4.03, 6, 6.04], 2],
+        ['fast sixteenths', 110, [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.25, 2.5, 3], 1],
+    ])('is right for %s', (_, bpm, beats, bars) => {
+        const heard = beatHeard(on(bpm, beats, 9), 4, 120)!;
+        expect(Math.abs(heard.bpm / bpm - 1), `${heard.bpm}`).toBeLessThan(0.02);
+        expect(heard.bars).toBe(bars);
+    });
+
+    it('is the tempo somebody set, where the strokes lie on it', () => {
+        expect(beatHeard(on(90.4, [0, 1, 2, 3]), 4, 90)).toEqual({ bpm: 90, bars: 1 });
+    });
+
+    it('needs more than two strokes', () => {
+        expect(beatHeard([{ ms: 0 }, { ms: 900 }], 4, 120)).toBeNull();
+    });
+});
+
 describe('L while the song plays', () => {
     it('loops the bars that were played, late too, and the song goes back by whole rounds', () => {
         store().setArrangement(songWith());
@@ -243,6 +268,86 @@ describe('L while the song plays', () => {
         now += 500;
         loopFromSelection(now);
         expect(loop()).toEqual([0, BAR, false]);
+    });
+
+    it('with the canvas alone puts the last round of what was played over a loop into it, and turns it off when there is none', () => {
+        store().setArrangement(songWith());
+        store().play(0);
+        strike(60);
+        rollTo(100 * PER_MS, BAR);
+        loopFromSelection(now);
+        useUiViewStore.setState({ dockOpen: false });
+        const round = (...strokes: [tick: number, key: number, keys?: string][]) => {
+            let from = 0;
+            for (const [tick, key, keys] of strokes) {
+                rollTo(from, tick);
+                strike(key, 100, keys);
+                from = tick + 100 * PER_MS;
+            }
+            rollTo(from, BAR);
+        };
+        round([960, 72]);
+        round([1920, 64], [2880, 36, 'pads']);
+        // The hand is a little late: the next round has begun, with a stroke of its own.
+        rollTo(0, 240);
+        strike(65);
+        expect(notes(), 'nothing goes in by itself').toEqual([[60, 0]]);
+        expect(loopFromSelection(now)).toBe(true);
+        expect(loop()).toEqual([0, BAR, true]);
+        expect(notes().map(([pitch]) => pitch).sort()).toEqual([36, 60, 64, 65]);
+        expect(store().arrangement!.tracks.map(({ clips }) => clips.length), 'one clip, not one for each round').toEqual([1, 1]);
+        expect(useHistoryStore.getState().entries).toHaveLength(2);
+        loopFromSelection(now += 500);
+        expect(loop()).toEqual([0, BAR, false]);
+    });
+});
+
+describe('L over a loop of two bars, with the canvas alone', () => {
+    it('has the whole round in one clip though the hand began in the middle and was a little late', () => {
+        store().setArrangement(songWith());
+        store().apply([{ kind: 'setLoopRange', location: { id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 2 * BAR } }]);
+        store().setLoopEnabled(true);
+        useUiViewStore.setState({ dockOpen: false });
+        store().play(0);
+        const zero = now;
+        for (let i = 0; i < 8; i++) {
+            now = zero + (4 + i) * (960 / PER_MS);
+            at(((4 + i) % 8) * 960);
+            strike(60 + i);
+        }
+        now = zero + 12 * (960 / PER_MS) + 100;
+        at(BAR + 100 * PER_MS);
+        loopFromSelection(now);
+        expect(store().arrangement!.tracks[0]!.clips.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 2 * BAR]]);
+        const kept = notes().sort(([a], [b]) => a! - b!);
+        expect(kept.map(([pitch]) => pitch)).toEqual([60, 61, 62, 63, 64, 65, 66, 67]);
+        kept.forEach(([, tick], i) => { expect(Math.abs(tick! - ((i + 4) % 8) * 960)).toBeLessThan(5); });
+        useHistoryStore.getState().undo();
+        expect(notes()).toEqual([]);
+        loopFromSelection(now);
+        expect(notes(), 'what was undone does not come back').toEqual([]);
+    });
+
+    it('said in words is about the round that was over by then', () => {
+        store().setArrangement(songWith());
+        store().apply([{ kind: 'setLoopRange', location: { id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 2 * BAR } }]);
+        store().setLoopEnabled(true);
+        useUiViewStore.setState({ dockOpen: false });
+        store().play(0);
+        const zero = now;
+        const strikeAt = (beatAt: number, key: number) => {
+            now = zero + beatAt * (960 / PER_MS);
+            at((beatAt % 8) * 960);
+            strike(key);
+        };
+        for (let i = 0; i < 8; i++) strikeAt(i, 60 + i);
+        const said = zero + 8 * (960 / PER_MS) - 100;
+        // The words took five beats to be understood, and the hands went on.
+        now = zero + 13 * (960 / PER_MS);
+        at(5 * 960);
+        expect(loopFromSelection(now, said)).toBe(true);
+        expect(notes().map(([pitch]) => pitch).sort()).toEqual([60, 61, 62, 63, 64, 65, 66, 67]);
+        expect(loop()).toEqual([0, 2 * BAR, true]);
     });
 });
 
@@ -322,6 +427,19 @@ describe('L after the first beat of all', () => {
         expect(store().arrangement?.tempoBpm).toBe(120);
         expect(loop()).toEqual([0, 2 * BAR, true]);
         expect(driver.play).toHaveBeenCalledOnce();
+    });
+
+    it('said in words comes at any time: the strokes give the tempo, and it plays from the one', () => {
+        // 93 beats a minute, by hand.
+        const zero = beat([[0, 36], [640, 38], [980, 36], [1285, 36], [1940, 38], [2590, 36], [3215, 38], [3560, 36], [3870, 36], [4505, 38]]);
+        now = zero + 9000;
+        loopFromSelection(now, now);
+        expect(Math.abs(store().arrangement!.tempoBpm - 93)).toBeLessThanOrEqual(1);
+        expect(loop()).toEqual([0, 2 * BAR, true]);
+        expect(notes()).toHaveLength(10);
+        expect(vi.mocked(driver.play).mock.calls).toHaveLength(1);
+        expect(vi.mocked(driver.play).mock.calls[0]!.slice(1), 'nobody struck the one with it').toEqual([0]);
+        expect(useHistoryStore.getState().entries, 'one step back').toHaveLength(1);
     });
 
     it('is no beat when it is over in a moment', () => {

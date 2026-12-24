@@ -16,6 +16,7 @@ Notes from MIDI controllers plugged into the computer. The host provides this ki
 | `f1=bend@3` | the pitch bend of channel 3, from 0 to 1: how some mixers send a motor fader |
 | `k1=74@2` | controller 74 on channel 2 only |
 | `f1=82\|14` | controller 82 or 14, whichever comes: one fader of a device that sends another number in its other mode. `p1=n36\|44` is one pad of two banks |
+| `p1=n41@10t` | a switch: each press changes it from 0 to 1 or back. A pad or a button on a mute |
 | `k1=74r1` | an endless knob that sends 1 for a step up and 127 for one down; `r2` is 65 and 63, `r3` is 1 and 65. It turns on from where the value is and stops at the ends |
 | `k1=74:200..8000` | the control over a range: 200 at one end, 8000 at the other |
 | `k1=74:200..8000x` | the same by ratio, as pitch and time are heard: half way is 1265 |
@@ -23,7 +24,8 @@ Notes from MIDI controllers plugged into the computer. The host provides this ki
 
   A knob or a fader (`k` and `f`) that stands elsewhere than its output takes it along without a jump: its first message moves nothing, and from there both reach the end of their way together. That is so after `~440`, after `note <node> put k1 440`, and after an automation lane has moved what the knob turns. A pad and a button (`p` and `b`) give what they say at once.
 
-  The parts go together in this order: `k1=74|86@2r1:200..8000x~440`. A map that changes leaves the controls it kept where they stand.
+  The parts go together in this order: `k1=74|86@2r1:200..8000x~440`, with a `t` where the `r1` is for a switch. A map that changes leaves the controls it kept where they stand.
+- `does` names what a pad, a key or a button does outside the patch: `does="play=107 loop=n40@10"`, each entry a word and what is heard, as in `map`. The app runs `play`, `stop`, `loop`, `record`, `tap` and `click` ([docs/devices.md](../../../../docs/devices.md)); the engine only keeps a key named here from playing a note, and the pedal (`loop=64`) from holding any.
 - A client can play it too, as it plays a `keys.in`: `note <node> midi 90 3c 64` gives one message in hex as if a device sent it, through the same filters but `device`.
 - A served patch only: a render gets no notes.
 

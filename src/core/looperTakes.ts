@@ -17,6 +17,7 @@
  * the step.
  */
 
+import { useInk } from '../song/ink';
 import { registerHistoryDriver, useHistoryStore, type HistoryEntry, type LooperVerb } from '../store/historyStore';
 import { keptBytes } from './audition';
 import type { CoreGraphBinding } from './coreGraph';
@@ -33,6 +34,9 @@ import { alongLoop, layersIn, LoopMemory, LOOPING, type LooperNow } from './loop
 
 /** How long an undo asked for may take to be seen, in milliseconds: after that a change is somebody's own. */
 const ANSWERED = 2000;
+
+/** So long after a looper begins to record the page may hear of it, in milliseconds. */
+const HEARD_LATE_MS = 250;
 
 /** Quiet is seen too: the ear hears level by its ratio. */
 export const loudOf = (level: number): number => Math.min(1, Math.max(0, level || 0) ** 0.45);
@@ -132,6 +136,19 @@ export function goesIntoLoop({ patch, kinds }: Pick<CoreSession, 'patch' | 'kind
     return recording.size > 0 && soundReaches(patch, outermost(node), recording, kinds);
 }
 
+/**
+ * A looper has begun to record. What was struck just before the page heard of it
+ * (a hand plays on the beat it presses the pedal on) is in the loop as well: it
+ * is one phrase with what follows, and does not go into the song beside it.
+ */
+function takesAlong(session: Pick<CoreSession, 'patch' | 'kinds'>): void {
+    const { phrases, turned } = useInk.getState();
+    const since = performance.now() - HEARD_LATE_MS;
+    for (const { id, on, startedAt, looped, kept, keeping } of phrases) {
+        if (startedAt >= since && !looped && !kept && !keeping && goesIntoLoop(session, on)) turned(id, { looped: true });
+    }
+}
+
 /** Follow the loopers of a session. `edit` changes the patch with no step in the history. `stopTake` calls off what is being recorded, if that is the newest thing done. */
 export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit: CoreGraphBinding['applyEdit']): { detach: () => void; stopTake: () => boolean } {
     const all = new Map<string, Followed>();
@@ -141,8 +158,10 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
         if (!one.said) return;
         const now = looperNow(hub, node);
         one.memory.see(now, loudOf(Number(hub.get(`${node}.level`) ?? 0)));
+        const begins = records(now.state) && !records(one.state);
         if (now.state !== one.state) one.began = newest();
         one.state = now.state;
+        if (begins) takesAlong(session);
         // What a first take is recorded over is gone, files and all.
         if (now.state === LOOPING.firstTake) one.byFile = 0;
         if (one.kept === null) one.byFile &= ~now.kept;

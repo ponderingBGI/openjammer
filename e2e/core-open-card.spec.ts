@@ -52,7 +52,8 @@ test('a cable let go on a dial turns it, and pulled from there only that one com
     await expect.poll(() => wire(page, 'synth.release')).toBe('keys.wheel');
 
     // The dial is the cable's now: it stands where the wheel stands, and no key turns it.
-    const release = card(page, 'synth').getByRole('slider', { name: 'release' });
+    // The card folds up again now that no cable is held over it, and the dial goes on under the fold.
+    const release = card(page, 'synth').getByRole('slider', { name: 'release', includeHidden: true });
     await expect(release).toHaveAttribute('aria-readonly', 'true');
     await expect(release).toHaveAttribute('aria-valuenow', '0');
     // The rope into the synth goes in at its notes, as before.

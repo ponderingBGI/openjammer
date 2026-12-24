@@ -75,6 +75,7 @@ import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachAutoGain } from './autoGain';
+import { attachSongsAlong } from './songsAlong';
 import { attachDecks } from './decksRun';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
 import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
@@ -2002,7 +2003,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
     };
     useCoreRuntime.setState({ binding, hub, status: session.status, detail: undefined });
-    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding));
+    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding), attachSongsAlong(session, hub));
     return binding;
 }
 

@@ -6,6 +6,7 @@
  * later one can correct what it was taken for. Pure: no store, no engine.
  */
 
+import { ownDoes } from './does';
 import { controlFor, hears, readSource, sameSource, type Control, type ControlType, type Device, type Drawing, type Heard } from './devices';
 
 /** What a control has sent so far, newest last: enough to tell a knob from a button or a step. */
@@ -127,6 +128,8 @@ export interface Face {
     sticks?: Device['sticks'];
     look?: Device['look'];
     width?: number;
+    /** What its own transport presses (`does.ts`). */
+    does?: string;
     controls: Control[];
     /** What the controls send that an agent drew and no hand has touched yet: they may not be so. */
     guessed?: ReadonlySet<string>;
@@ -169,10 +172,10 @@ export function faceOf(device: Device | undefined, name: string, learned: readon
     if (device?.height === undefined) {
         if (drawing) return drawnFace(drawing, learned);
         const { controls, height } = layOut(learned, 3);
-        return { name: device?.name ?? name, height, controls };
+        return { name: device?.name ?? name, height, does: ownDoes(device?.id), controls };
     }
     const { screen, outline, sticks, look, width } = device;
-    const drawn = { name: device.name, height: device.height, screen, outline, sticks, look, width, controls: device.controls };
+    const drawn = { name: device.name, height: device.height, screen, outline, sticks, look, width, does: ownDoes(device.id), controls: device.controls };
     // What was learned before the drawing knew it is not shown twice.
     const more = learned.filter(([, , source]) => ![...device.controls.map((control) => control[2]), ...device.besides ?? []].some((known) => sameSource(known, source)));
     if (!more.length) return drawn;

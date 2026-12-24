@@ -65,3 +65,14 @@ test('the loop beside Play is there once something was played, and does the same
     await expect(loop(page)).toHaveAttribute('aria-pressed', 'true');
     expect((await song(page))!.locations).toMatchObject([{ kind: 'loop', startTick: 0 }]);
 });
+
+test('with the canvas alone L closes the loop too, and once more lays what was played over it', async ({ page }) => {
+    await page.keyboard.press('Tab');
+    await strike(page, [[0, 'z'], [500, 'c'], [1000, 'z'], [1500, 'c'], [2000, 'L']]);
+    await expect(loop(page)).toHaveAttribute('aria-pressed', 'true');
+    await strike(page, [[700, 'q'], [1200, 'e'], [1700, 'L']]);
+    await expect.poll(async () => Object.values((await song(page))?.sources ?? {}).flatMap(({ notes }) => notes).length).toBe(6);
+    await expect(loop(page), 'the beat goes on').toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Shift+L');
+    await expect(loop(page), 'nothing new was played').toHaveAttribute('aria-pressed', 'false');
+});

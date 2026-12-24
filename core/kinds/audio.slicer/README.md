@@ -1,9 +1,11 @@
 # audio.slicer
 
-Chops a sample into pieces of the same length and plays one per key or pad, as people do with a break or a phrase they have just recorded.
+Chops a sample into pieces at the hits of its beat and plays one per key or pad, as people do with a break or a phrase they have just recorded.
 
 - `sample` takes what `audio.sample` takes: a WAV file of 16-bit whole numbers or of 32-bit floats, mono or stereo, at any sample rate.
-- `slices` is how many pieces there are: a loop of two bars in 16 pieces is cut at every eighth note.
+- `slices` is how many pieces there are at most.
+- `hits` is when the hits of the sample begin, in seconds and the strongest first: `hits="0 0.5 0.25"`. One piece begins at the start and one at each of the strongest hits, so more `slices` give weaker hits a piece of their own. The interface writes it when a sample is put in, with what `wave <hash>` finds.
+- Without `hits`, or with `even` on, the pieces are of the same length: a loop of two bars in 16 pieces is cut at every eighth note.
 - `first` is the key of the first piece, 36 (C2), where the pads of most controllers begin. The keys past the last piece begin again at the first, so every key of a keyboard plays one.
 - `start` and `end` crop the sample first, as parts of its length: the pieces are cut from what is left.
 - A piece plays to its own end. With `held` on it stops when its key is let go.

@@ -1251,18 +1251,35 @@ export async function bringSound(session: CoreSession, what: SoundDrop): Promise
         file = `${blobName(what.file.name).replace(/\.[A-Za-z0-9]+$/, '')}.wav`;
         name = what.name ?? (what.file.name.replace(/\.[^.]+$/, '') || file);
     } else {
-        const ref = parseBlobRef(await asSample(session, what.blob));
+        const given = parseBlobRef(what.blob);
+        // The song plays a file as it was made, and a WAV of it where the core does not read that.
+        const read = given && await soundFacts(session, given.hash);
+        const ref = typeof read === 'string' ? parseBlobRef(await asSample(session, what.blob)) : given;
         if (!ref) return 'not a sound of the library';
         hash = ref.hash;
         file = ref.name || 'sound.wav';
         name = what.name || ref.name.replace(/\.[^.]+$/, '') || `blob ${ref.hash.slice(0, 12)}`;
     }
+    const facts = await soundFacts(session, hash);
+    return typeof facts === 'string' ? facts : soundSource(facts, file, name);
+}
+
+/** What the engine said of the sounds that were brought in: a whole song takes it a moment to read. */
+const soundsKnown = new WeakMap<CoreSession, Map<string, SoundFacts>>();
+
+/** What the engine says of a sound, or why it cannot play it. */
+async function soundFacts(session: CoreSession, hash: string): Promise<SoundFacts | string> {
+    let known = soundsKnown.get(session);
+    if (!known) soundsKnown.set(session, (known = new Map()));
+    const said = known.get(hash);
+    if (said) return said;
     const answer = await session.request(`song sound ${hash}`);
     if (!answer.ok) return answer.reasons.join('; ') || 'the engine cannot play it in the song';
     const line = answer.lines.find((l) => l.head === 'sound');
     const facts = line ? parseSoundLine(line.rest) : null;
-    if (!facts || facts.hash !== hash) return 'the engine said nothing of it';
-    return soundSource(facts, file, name);
+    if (facts?.hash !== hash) return 'the engine said nothing of it';
+    known.set(hash, facts);
+    return facts;
 }
 
 // ---- following the engine ------------------------------------------------------------
@@ -1270,6 +1287,14 @@ export async function bringSound(session: CoreSession, what: SoundDrop): Promise
 /** A transport's position in beats as the sample the arrangement's own tempo map puts it on. */
 function sampleOf(arr: Arrangement, beats: number): number {
     return tickToSample(buildTempoMap(arr), Math.max(0, beats) * (arr.ppq ?? PPQ));
+}
+
+/** The song `read` with the tracks of `made` after its own, or nothing where the two use one name for two things. */
+function besides(read: Arrangement, made: Arrangement): Arrangement | null {
+    const names = (arr: Arrangement) => [...arr.tracks.flatMap((track) => [trackOf(track), ...track.clips.map((clip) => clip.id)]), ...Object.keys(arr.sources ?? {})];
+    const there = new Set(names(read));
+    if (names(made).some((name) => there.has(name))) return null;
+    return { ...read, tracks: [...read.tracks, ...made.tracks], sources: { ...read.sources, ...made.sources } };
 }
 
 /** The arrangement is being set from the engine's song: a read, not a song started. */
@@ -1301,6 +1326,9 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     /** A song from the engine to take in once the open gesture closes. */
     let waiting = false;
     let loaded = false;
+    /** What a hand or an agent wrote before the song of this document was first read, on an arrangement that held nothing. */
+    let early: Arrangement | null = null;
+    let opening = !store.getState().arrangement?.tracks.length;
     /** Tracks whose nodes were asked for. */
     const asked = new Set<string>();
     /** Those of them whose edit is not answered yet: until it is, the track plays what it was made for. */
@@ -1353,7 +1381,20 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         readingSong = true;
         try {
             if (!loaded || !state.arrangement) {
-                const held = arr.tracks.length || arr.sources || arr.locations ? arr : null;
+                const read = arr.tracks.length || arr.sources || arr.locations ? arr : null;
+                const both = early && (read ? besides(read, early) : early);
+                early = null;
+                opening = false;
+                if (both) {
+                    // What was written while the song was on its way is an edit of it, and is sent as one.
+                    state.setArrangement(both, { history: 'keep' });
+                    loaded = true;
+                    waiting = false;
+                    follow(cloneDoc(session.song));
+                    send(store.getState().arrangement!, arr);
+                    return;
+                }
+                const held = read;
                 // The first read is a document opened, not an edit: no undo across it.
                 // Read again (the engine was away), it opens nothing: what was done here can still be undone.
                 if (!loaded || held) state.setArrangement(held, loaded ? { history: 'keep' } : undefined);
@@ -2116,7 +2157,11 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             frame(next.position, next.state);
         }),
         store.subscribe((state, before) => {
-            if (adopting || !loaded) return;
+            if (adopting) return;
+            if (!loaded) {
+                if (opening && state.arrangement !== before.arrangement) early = state.arrangement?.tracks.length ? state.arrangement : null;
+                return;
+            }
             // A gesture's previews are not edits yet: what it commits is. A
             // fader, a pan or a line of automation is heard as it moves, though: it is
             // sent while it moves, one request at a time, and the gesture is

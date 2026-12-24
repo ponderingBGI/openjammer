@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { keyboardOn } from './helpers/keyboardOn';
 import { askEngine, settleField, showArrangement } from './journeys/coreSupport';
 
 /**
@@ -67,4 +68,26 @@ test('rounds of a loop come out into the song as they were heard, and the music 
     const [last, long] = low.at(-1)!;
     expect(last + long).toBeLessThanOrEqual(end - 1);
     await expect(roll(page)).toHaveCount(0);
+});
+
+test('"loop this" loops what was just played by hand, at the tempo it was played', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    await keyboardOn(page);
+    // Eight strokes, 600 milliseconds from one to the next: 100 beats a minute.
+    const zero = Date.now();
+    for (let i = 0; i < 8; i++) {
+        await page.waitForTimeout(Math.max(0, zero + i * 600 - Date.now()));
+        await page.keyboard.press(i % 2 ? 'c' : 'z', { delay: 60 });
+    }
+    // Long after the beat is over, in words.
+    await page.waitForTimeout(1500);
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('loop this');
+    await page.keyboard.press('Enter');
+    // The first song brings the transport with it: until then there is none to ask.
+    await expect(async () => expect((await askEngine(page, 'transport')).join()).toMatch(/playing/)).toPass({ timeout: 10_000 });
+    expect(await loopEnd(page)).toBe(2);
+    const bpm = Number(/bpm=([\d.]+)/.exec((await askEngine(page, 'transport')).join('\n'))![1]);
+    expect(Math.abs(bpm - 100), `${bpm}`).toBeLessThan(4);
 });
