@@ -14,7 +14,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.organ': 'drawbars, tonewheel',
     'keys.in': 'keyboard',
     'midi.in': 'midi keyboard, controller, launchpad',
-    'audio.gain': 'volume, loudness, louder, quieter, softer, fader, boost, amplifier',
+    'audio.gain': 'volume, loudness, louder, quieter, softer, turn up, turn down, fader, boost, amplifier',
     'audio.filter': 'wah, high pass, highpass, band pass, low cut, high cut, tone',
     'audio.compressor': 'compression, compress, punch, glue, leveler, sustain pedal, dynamics',
     'audio.duck': 'sidechain, side chain, ducking, pump, pumping, ducker',

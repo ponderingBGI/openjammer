@@ -214,7 +214,7 @@ function buildAppCommands(): Array<Command | Action> {
 export function projectCommands(others: OtherProject[], examples: OtherProject[]): Action[] {
   const command = (id: string, title: string, keywords: string[], run: () => void): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run });
   return [
-    ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "load"], open)),
+    ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "next song", "set list", "setlist", "load"], open)),
     ...examples.map(({ id, name, open }) => command(`example.${id}`, `New from ${name}`, ["example", "demo", "template", "start", "new", "project"], open)),
     ...(inDesktopCore() ? [
       command("folder", "Open Project Folder…", ["open", "project", "song", "load"], () => askDesktopProjectOrSay("open")),

@@ -4,6 +4,7 @@ import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
 import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoint, fadeSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { removeTracks } from '../../song/groups';
 import { addMarker } from '../../song/ops';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
@@ -13,8 +14,9 @@ import type { Action } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
+import { turnUp } from '../Arrangement/laneLevel';
 import { nameCard } from '../Nodes/naming';
-import { duplicateNotes, quantizeChosenClips, quantizeChosenNotes, splitChosenNotes } from '../PianoRoll/actions';
+import { duplicateNotes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, transposeChosenNotes, transposeTunes, tunesInHand } from '../PianoRoll/actions';
 
 const song = () => useArrangementStore.getState();
 const loops = () => song().arrangement?.locations?.some(({ kind, endTick }) => kind === 'loop' && endTick !== undefined) ?? false;
@@ -53,7 +55,7 @@ export function songCommands(): Action[] {
         }, { aka: ['marker', 'mark this', 'cue point', 'mark here'], keywords: ['cue', 'section', 'verse', 'chorus part'] }),
         ...[[4, 4], [3, 4], [6, 8], [5, 4], [7, 8]].map(([beats, unit]) => meter(beats!, unit!)),
         command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
-        command('files.open', 'Open file…', openFiles, { aka: ['import', 'load'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
+        command('files.open', 'Open file…', openFiles, { aka: ['import', 'load', 'import midi', 'import audio', 'import a song'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
         command('card.rename', 'Rename', () => nameCard([...useGraphStore.getState().selectedNodeIds][0]!), { aka: ['name'], enabled: oneCard }),
         command('view.show-all', 'Show everything', showAll, { aka: ['zoom to fit', 'zoom out', 'fit', 'reset view', 'show all'], keywords: ['lost', 'where'] }),
         command('view.full-screen', 'Full screen', () => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}), { aka: ['fullscreen'], enabled: () => document.fullscreenEnabled }),
@@ -61,24 +63,40 @@ export function songCommands(): Action[] {
             ['duplicate', 'Duplicate', duplicateSelection, duplicateNotes, ['copy', 'repeat', 'twice']],
             ['remove', 'Remove', deleteSelection, deleteSelection, ['delete', 'erase']],
             ['split', 'Split', () => splitSelectionAt(editPoint()), () => splitChosenNotes(editPoint()), ['cut', 'chop', 'slice']],
-            ['quantize', 'Quantize', quantizeChosenClips, quantizeChosenNotes, ['tighten', 'on the grid', 'timing']],
+            ['quantize', 'Quantize', quantizeClips, quantizeChosenNotes, ['tighten', 'on the grid', 'timing']],
         ] as const).flatMap(([id, does, clips, notes, aka]) => [
-            command(`clip.${id}`, `${does} clip`, clips, { aka, enabled: clipsChosen }),
-            command(`note.${id}`, `${does} notes`, notes, { aka, enabled: notesChosen }),
+            command(`clip.${id}`, `${does} clip`, clips, { aka: aka.flatMap((word) => [word, `${word} clip`]), enabled: clipsChosen }),
+            command(`note.${id}`, `${does} notes`, notes, { aka: aka.flatMap((word) => [word, `${word} notes`]), enabled: notesChosen }),
         ]),
+        command('song.quantize', 'Quantize', quantizeClips, { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && notesToQuantize().length > 0 }),
+        ...([
+            ['Semitone up', 1, ['half step up', 'key up', 'transpose up']],
+            ['Semitone down', -1, ['half step down', 'key down', 'transpose down']],
+            ['Octave up', 12, ['up an octave', 'octave higher']],
+            ['Octave down', -12, ['down an octave', 'octave lower']],
+        ] as const).map(([title, by, aka]) =>
+            command(`song.transpose.${by}`, title, () => (notesChosen() ? transposeChosenNotes : transposeTunes)(by), {
+                aka: [...aka], keywords: ['transpose', 'key change', 'change key', 'pitch'], enabled: () => notesChosen() || tunesInHand().length > 0,
+            })),
         ...(['in', 'out'] as const).map((edge) =>
             command(`clip.fade-${edge}`, `Fade ${edge}`, () => fadeSelection(edge), { enabled: () => clipsChosen() && chosenSounds().length > 0 })),
         command('clip.mute', 'Mute clip', muteSelection, { aka: ['silence'], enabled: clipsChosen }),
     ];
 }
 
-/** Each track silenced, or heard alone, by its name: "mute drums". */
+/** What one asking for louder or quieter hears at once, in decibels. */
+const LOUDER_DB = 3;
+
+/** What is done to a track by its name: "mute drums", "turn up the bass". */
 export function trackCommands(tracks: Arrangement['tracks']): Action[] {
     return tracks.flatMap((track) => {
         const trackId = track.id ?? track.ref;
         return [
             command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, () => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute }), { aka: track.mute ? ['mute'] : ['silence'] }),
             command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, () => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo }), { aka: track.solo ? ['solo'] : ['only', 'alone'] }),
+            ...([['Turn up', LOUDER_DB, 'louder'], ['Turn down', -LOUDER_DB, 'quieter']] as const).map(([does, by, word]) =>
+                command(`track.${word}.${trackId}`, `${does} ${track.name}`, () => turnUp(trackId, by), { aka: [word, `${word} ${track.name}`, `${track.name} ${word}`] })),
+            command(`track.remove.${trackId}`, `Remove track ${track.name}`, () => song().apply(removeTracks(song().arrangement!, [trackId])), { aka: ['delete track', `delete track ${track.name}`, `delete ${track.name} track`] }),
         ];
     });
 }
