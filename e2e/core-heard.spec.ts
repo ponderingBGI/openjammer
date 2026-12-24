@@ -104,6 +104,26 @@ test('an empty pad with nothing to take opens the library, and a sound chosen th
     await expect.poll(() => loudness(page), { intervals: [30] }).toBeGreaterThan(0.005);
 });
 
+test('a pad that waits for the library still takes what is played meanwhile', async ({ page }) => {
+    await page.goto('/');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    expect(await edit(page, 'node pads audio.sampler', 'layout node pads place x=420 y=420')).toBe('ok');
+    await showCanvas(page);
+    await still(page, 'pads');
+    const empty = card(page, 'pads').locator('[data-empty-pad]');
+    await empty.click();
+    await expect(empty).toHaveClass(/is-drop-target/);
+    const say = (line: string) => page.evaluate((line) => (window as unknown as Core).__ojCore.session.request(line).then(({ ok }) => ok), line);
+    expect(await say('note keys on 60')).toBe(true);
+    await expect.poll(() => loudness(page), { intervals: [30] }).toBeGreaterThan(0.005);
+    expect(await say('note keys off 60')).toBe(true);
+    await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+    await expect(empty.locator('.pads__wave')).toHaveAttribute('d', /\d/);
+    await empty.click();
+    await expect.poll(async () => (await sets(page, 'pads')).zone1).toMatch(/^blob:[0-9a-f]{64}:Phrase\.wav$/);
+    await expect(empty).not.toHaveClass(/is-drop-target/);
+});
+
 test('two bars of a beat stand on the canvas as a loop of exactly two bars', async ({ page }) => {
     await page.goto('/');
     await expect(card(page, 'out')).toBeVisible({ timeout: 30_000 });

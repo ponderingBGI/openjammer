@@ -53,6 +53,8 @@ interface SamplePadsProps {
 
 /** Held longer than this, a pad takes what sounds while it is held, in milliseconds. */
 const HELD = 280;
+/** A peak of 255, rounded up: the tail of a sound that fades is no more, and nobody played it (`QUIET` in `past.rs`). */
+const QUIET = 1;
 
 export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carries, onSound, speaker, onKeep, onNew, onAsk, waits }: SamplePadsProps) {
     const count = zones.length + (speaker ? 1 : 0);
@@ -170,8 +172,7 @@ function useFill(speaker: string | null, onKeep: (what: HeardWhat) => Promise<bo
     /** The frame that is made now: asked for, as the last answer is up to half a second old. */
     const frame = async () => (session && speaker ? (await session.past(speaker, heard.to))?.to ?? null : null);
     const press = (pointer: number) => {
-        // The sound it waits for is chosen in the library: a second press of a double click changes nothing.
-        if (filling || waits) return;
+        if (filling) return;
         finger.current = { pointer, at: performance.now(), from: frame() };
         setFilling({ since: heard.frameAt(performance.now()), until: null });
     };
@@ -186,8 +187,10 @@ function useFill(speaker: string | null, onKeep: (what: HeardWhat) => Promise<bo
             const from = held ? await by.from : null;
             const since = from !== null && session && speaker ? await session.past(speaker, from) : null;
             // Held while nothing sounded, it was only a slow press.
-            if (since && since.to > from! && since.peaks.some((peak) => peak > 0)) return void await onKeep({ from: from!, to: since.to });
-            if (!await onKeep('phrase') && !heard.phrase) onAsk();
+            const live = since && since.to > from! && since.peaks.some((peak) => peak > QUIET);
+            const kept = await onKeep(live ? { from: from!, to: since.to } : 'phrase');
+            // With nothing to take it asks once, however often it is pressed; one that has its sound asks for none.
+            if (kept ? waits : !waits && !live && !heard.phrase) onAsk();
         })().finally(() => setFilling(null));
     };
     return { heard, filling, press, release };
