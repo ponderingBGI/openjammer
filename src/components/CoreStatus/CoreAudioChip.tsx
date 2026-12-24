@@ -12,7 +12,7 @@
 
 import { Hint, StatusPill } from '@openjammer/oj-ui';
 import { useCoreLive } from '../../core/coreLiveStore';
-import { describeAudio, describeLosses } from '../../core/coreLive';
+import { describeAudio, describeLosses, NO_CARD } from '../../core/coreLive';
 import './CoreAudioChip.css';
 
 const openHealth = () => window.dispatchEvent(new CustomEvent('openjammer:toggle-audio-health'));
@@ -20,7 +20,8 @@ const openHealth = () => window.dispatchEvent(new CustomEvent('openjammer:toggle
 export function CoreAudioChip() {
     const audio = useCoreLive((state) => state.audio);
     const known = useCoreLive((state) => state.audioKnown);
-    if (!known || (audio?.underruns === 0 && !audio.losses)) return null;
+    const none = !audio || audio.device === NO_CARD;
+    if (!known || (!none && audio.underruns === 0 && !audio.losses)) return null;
 
     const sentence = audio
         ? describeAudio(audio)
@@ -28,8 +29,8 @@ export function CoreAudioChip() {
     return (
         <Hint hint={sentence}>
             <button type="button" className="oj-core-audio" aria-label={sentence} data-testid="core-audio" onClick={openHealth}>
-                <StatusPill status={audio ? 'warn' : 'idle'}>
-                    {audio?.losses ? describeLosses(audio.losses).short : audio ? `${audio.underruns} dropout${audio.underruns === 1 ? '' : 's'}` : 'No sound card'}
+                <StatusPill status={none ? 'idle' : 'warn'}>
+                    {none ? NO_CARD : audio.losses ? describeLosses(audio.losses).short : `${audio.underruns} dropout${audio.underruns === 1 ? '' : 's'}`}
                 </StatusPill>
             </button>
         </Hint>

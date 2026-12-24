@@ -241,6 +241,9 @@ pub struct Stats {
     pub silent: AtomicU64,
     /// The longest run of silence, in frames.
     pub longest: AtomicU64,
+    /// A stand-in takes the sound: nobody hears what it misses, so that is
+    /// not counted.
+    unheard: AtomicBool,
     /// The thread that fills the ring, woken when there is room on it.
     pub maker: std::sync::OnceLock<std::thread::Thread>,
     /// Set by the engine when it lets the card go: the callback fades what
@@ -272,6 +275,7 @@ impl Default for Stats {
             underruns: AtomicU64::new(0),
             silent: AtomicU64::new(0),
             longest: AtomicU64::new(0),
+            unheard: AtomicBool::new(false),
             maker: Default::default(),
             fade: AtomicBool::new(false),
             faded: AtomicBool::new(false),
@@ -321,7 +325,7 @@ impl Feed {
         stats
             .played
             .fetch_add((ready / channels) as u64, Ordering::Relaxed);
-        if ready < want {
+        if ready < want && !stats.unheard.load(Ordering::Relaxed) {
             let missing = ((want - ready) / channels) as u64;
             stats.underruns.fetch_add(1, Ordering::Relaxed);
             stats.silent.fetch_add(missing, Ordering::Relaxed);
@@ -1049,6 +1053,7 @@ impl Sound {
         sound.muted = settings.muted;
         sound.level = if settings.muted { 0.0 } else { 1.0 };
         (sound.pending, sound.nowhere) = (true, true);
+        sound.stats.unheard.store(true, Ordering::Relaxed);
         sound
     }
 
@@ -1221,6 +1226,7 @@ impl Sound {
         self.block = vec![0.0; crate::BLOCK * format.channels];
         self.renew();
         (self.pending, self.nowhere) = (false, false);
+        self.stats.unheard.store(false, Ordering::Relaxed);
         self.last_loss = None;
         self.look = None;
         self.last_start = None;
@@ -1436,6 +1442,7 @@ impl Sound {
         self.block = vec![0.0; crate::BLOCK * self.format.channels];
         self.renew();
         (self.pending, self.nowhere, self.changed) = (false, false, true);
+        self.stats.unheard.store(false, Ordering::Relaxed);
     }
 
     /// Play on a stand-in for a device that is away: it takes the sound at
@@ -1450,6 +1457,7 @@ impl Sound {
         let old = std::mem::replace(&mut self.sink, Box::new(away));
         // Its callback counts on until it is stopped, on counts of its own.
         self.leave_counts();
+        self.stats.unheard.store(true, Ordering::Relaxed);
         self.renew();
         (self.pending, self.changed) = (true, true);
         old
@@ -3103,6 +3111,22 @@ mod tests {
         }
         assert!(played[2 * 2400..2 * 2500].iter().all(|s| *s == 0.0));
         assert_eq!(stats.underruns.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn what_a_stand_in_misses_is_no_dropout() {
+        let mut sound = Sound::nowhere(&Settings::default(), 48_000);
+        let mut out = [1.0f32; 200];
+        sound.feed.take().unwrap().fill(&mut out, |s| s);
+        assert_eq!(sound.counts()[1..], [0, 0, 0]);
+        // The card that comes is heard.
+        let card = Null::new(Format::new(48_000, 2, 10.0), None);
+        sound.settle(Box::new(card));
+        sound.feed.take().unwrap().fill(&mut out, |s| s);
+        assert_eq!(sound.counts()[1..], [1, 100, 100]);
+        sound.stand_in();
+        sound.feed.take().unwrap().fill(&mut out, |s| s);
+        assert_eq!(sound.counts()[1..], [1, 100, 100]);
     }
 
     #[test]

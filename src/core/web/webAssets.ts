@@ -7,11 +7,16 @@
  *
  * Nothing a patch says chooses what is fetched: the files are the index's,
  * and each name in it must be one of the few shapes below (`oj_web.wasm`,
- * `addons.json`, `kinds/<id>.oj|.wasm|.patch.oj`, `examples/<name>.oj` with its `.layout` and `.song`, `sounds/<hash>`), resolved under the
+ * `addons.json`, `kinds.pack`, `examples/<name>.oj` with its `.layout` and `.song`, `sounds/<hash>`), resolved under the
  * one folder on the page's own origin, with redirects refused.
+ *
+ * The kinds are one file: a page needs them all to start, and some 200 files
+ * keep it waiting longer than one of the same size. `kinds.pack` is their bytes one
+ * after another, in the order and lengths the index says, compressed (gzip).
  */
 
 import { isAddon, type Addon } from '../protocol';
+import { askedEarly } from './startFiles';
 import type { ModuleSize, WebKind } from './webEngine';
 
 /** A file the index lists: its path under the folder and the hash of its bytes. */
@@ -20,12 +25,20 @@ interface Listed {
     sha256: string;
 }
 
+/** How many bytes of the pack are a kind's manifest, its patch if it is made of one, and its module, in that order. */
+interface PackedKind {
+    id: string;
+    manifest: number;
+    inside?: number;
+    module?: ModuleSize & { bytes: number };
+}
+
 /** What `index.json` says. */
 interface WebIndex {
-    version: 1;
+    version: 2;
     engine: Listed;
     addons: Listed;
-    kinds: Array<{ id: string; manifest: Listed; inside?: Listed; module?: Listed & ModuleSize }>;
+    kinds: Listed & { parts: PackedKind[] };
     /** `unlisted`: there for the tests, offered to nobody. */
     examples: Array<{ name: string; patch: Listed; layout?: Listed; song?: Listed; blobs?: Listed[]; unlisted?: boolean }>;
     /** The sounds the shipped instruments name: fetched once a patch needs one (`shippedSounds.ts`). */
@@ -58,7 +71,7 @@ export interface WebBundle {
 }
 
 /** The shapes a listed file may have: nothing outside the folder, no other kind of file. */
-const SHAPE = /^(oj_web\.wasm|addons\.json|kinds\/[a-z0-9][a-z0-9._-]*\.(oj|wasm|patch\.oj)|examples\/[a-z0-9][a-z0-9_-]*\.oj(\.layout|\.song)?|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64}|sounds\/[0-9a-f]{64})$/;
+const SHAPE = /^(oj_web\.wasm|addons\.json|kinds\.pack|examples\/[a-z0-9][a-z0-9_-]*\.oj(\.layout|\.song)?|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64}|sounds\/[0-9a-f]{64})$/;
 const EXAMPLE = /^[a-z0-9][a-z0-9_-]*$/;
 const HASH = /^[0-9a-f]{64}$/;
 const KIND_ID = /^[a-z0-9][a-z0-9._-]*$/;
@@ -73,7 +86,7 @@ export interface Fetcher {
 export function pageFetcher(): Fetcher {
     return {
         async get(url) {
-            const answer = await fetch(url, { credentials: 'same-origin', redirect: 'error', cache: 'no-cache' });
+            const answer = await askedEarly(url);
             if (!answer.ok) throw new Error(`${url}: ${answer.status} ${answer.statusText}`);
             return answer.arrayBuffer();
         },
@@ -94,17 +107,17 @@ export function readIndex(text: string): WebIndex {
         }
         return what;
     };
-    if (index?.version !== 1) throw new Error('the engine’s index is not one this page reads (version 1)');
+    if (index?.version !== 2) throw new Error('the engine’s index is not one this page reads (version 2)');
     listed(index.engine, 'engine');
     if (index.engine.file !== 'oj_web.wasm') throw new Error('the engine’s index names another file as the engine');
     if (listed(index.addons, 'addons').file !== 'addons.json') throw new Error('the engine’s index names another file as the add-ons');
-    if (!Array.isArray(index.kinds) || !Array.isArray(index.examples)) throw new Error('the engine’s index has no lists of kinds and examples');
-    for (const kind of index.kinds) {
-        if (typeof kind.id !== 'string' || !KIND_ID.test(kind.id)) throw new Error(`the engine's index names a kind badly: ${String(kind.id)}`);
-        if (listed(kind.manifest, kind.id).file !== `kinds/${kind.id}.oj`) throw new Error(`${kind.id}: its manifest is not where a kind's is`);
-        if (kind.inside && listed(kind.inside, kind.id).file !== `kinds/${kind.id}.patch.oj`) throw new Error(`${kind.id}: its patch is not where a kind's is`);
-        if (kind.module && listed(kind.module, kind.id).file !== `kinds/${kind.id}.wasm`) throw new Error(`${kind.id}: its module is not where a kind's is`);
-        if (kind.module && ![kind.module.memory, kind.module.state].every((bytes) => Number.isSafeInteger(bytes) && bytes >= 0)) throw new Error(`${kind.id}: its module's size is not said`);
+    if (!Array.isArray(index.kinds?.parts) || !Array.isArray(index.examples)) throw new Error('the engine’s index has no lists of kinds and examples');
+    if (listed(index.kinds, 'kinds').file !== 'kinds.pack') throw new Error('the engine’s index names another file as the kinds');
+    const isSize = (bytes: unknown) => Number.isSafeInteger(bytes) && (bytes as number) >= 0;
+    for (const { id, manifest, inside, module } of index.kinds.parts) {
+        if (typeof id !== 'string' || !KIND_ID.test(id)) throw new Error(`the engine's index names a kind badly: ${String(id)}`);
+        if (!isSize(manifest) || (inside !== undefined && !isSize(inside))) throw new Error(`${id}: how long its texts are is not said`);
+        if (module && ![module.bytes, module.memory, module.state].every(isSize)) throw new Error(`${id}: its module's size is not said`);
     }
     for (const example of index.examples) {
         if (typeof example.name !== 'string' || !EXAMPLE.test(example.name)) throw new Error(`the engine's index names an example badly: ${String(example.name)}`);
@@ -174,6 +187,26 @@ async function checked(base: string, fetcher: Fetcher, listed: Listed): Promise<
 
 const decode = (bytes: ArrayBuffer) => new TextDecoder().decode(bytes);
 
+/** The kinds out of their pack (`kinds.pack`), each part as long as the index says, and nothing left over. */
+export async function unpackKinds(pack: ArrayBuffer, parts: readonly PackedKind[]): Promise<WebKind[]> {
+    const bytes = await new Response(new Response(pack).body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    let at = 0;
+    const next = (length: number) => bytes.slice(at, (at += length));
+    const kinds = parts.map(({ id, manifest, inside, module }): WebKind => {
+        const text = decode(next(manifest));
+        const outside = reachesOutside(text);
+        if (outside) throw new Error(`${id}: ${outside}, and a page runs no such kind`);
+        return {
+            id,
+            manifest: text,
+            ...(inside !== undefined ? { inside: decode(next(inside)) } : {}),
+            ...(module ? { module: next(module.bytes), size: { memory: module.memory, state: module.state } } : {}),
+        };
+    });
+    if (at !== bytes.byteLength) throw new Error('the engine’s kinds are not as long as its index says');
+    return kinds;
+}
+
 function readAddons(text: string): Addon[] {
     const addons: unknown = JSON.parse(text);
     if (!Array.isArray(addons) || !addons.every(isAddon)) throw new Error('addons.json does not list add-ons this page reads');
@@ -204,18 +237,7 @@ export async function loadBundle(base: string, example: string, fetcher: Fetcher
         checked(base, fetcher, index.engine),
         checked(base, fetcher, index.addons).then(decode).then(readAddons),
         exampleOf(base, fetcher, index, example),
-        Promise.all(
-            index.kinds.map(async (kind): Promise<WebKind> => {
-                const [manifest, inside, module] = await Promise.all([
-                    checked(base, fetcher, kind.manifest).then(decode),
-                    kind.inside ? checked(base, fetcher, kind.inside).then(decode) : Promise.resolve(undefined),
-                    kind.module ? checked(base, fetcher, kind.module) : Promise.resolve(undefined),
-                ]);
-                const outside = reachesOutside(manifest);
-                if (outside) throw new Error(`${kind.id}: ${outside}, and a page runs no such kind`);
-                return { id: kind.id, manifest, ...(inside !== undefined ? { inside } : {}), ...(module && kind.module ? { module, size: { memory: kind.module.memory, state: kind.module.state } } : {}) };
-            }),
-        ),
+        checked(base, fetcher, index.kinds).then((pack) => unpackKinds(pack, index.kinds.parts)),
     ]);
     return { engine, addons, kinds, patch: chosen.patch, example, blobs: chosen.blobs, examples: index.examples.filter((e) => !e.unlisted).map((e) => e.name), sounds: index.sounds.map((sound) => sound.sha256) };
 }
