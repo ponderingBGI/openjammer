@@ -2185,9 +2185,9 @@ fn a_plugin_that_is_late_now_and_then_is_heard_without_a_click() {
     }
     let said = served.tell(&["plugins"]);
     // The furthest may have been said before anyone listened, and is said
-    // again only when it grows. A new node says what it is now.
-    served.tell(&["node", "after", "ctl.print"]);
-    served.tell(&["wire", "words.text", "->", "after.text"]);
+    // again only when it grows. A new node says what it is now: it comes with
+    // its wire, or it says that it has heard nothing.
+    served.tell(&["ops node after ctl.print; wire words.text -> after.text"]);
     let heard = listener.until("print after ", Duration::from_secs(10));
     served.stop();
     assert!(!said.contains("late=0"), "it was late: {said}");
