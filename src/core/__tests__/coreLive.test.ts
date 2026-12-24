@@ -117,13 +117,13 @@ describe('the live lines', () => {
 
     it('cuts bytes into pieces the engine takes', () => {
         const bytes = new Uint8Array(BLOB_PIECE * 2 + 5).map((_, i) => i & 0xff);
-        const lines = blobLines(HASH, bytes);
+        const lines = [...blobLines(HASH, bytes)];
         expect(lines).toHaveLength(3);
         expect(lines[2]!.startsWith(`blob ${HASH} ${bytes.length} ${BLOB_PIECE * 2} `)).toBe(true);
         const back = Buffer.from(lines[0]!.split(' ')[4]!, 'base64');
         expect(back.length).toBe(BLOB_PIECE);
         expect(back[257]).toBe(1);
-        expect(blobLines(HASH, new Uint8Array())).toEqual([`blob ${HASH} 0 0`]);
+        expect([...blobLines(HASH, new Uint8Array())]).toEqual([`blob ${HASH} 0 0`]);
     });
 });
 

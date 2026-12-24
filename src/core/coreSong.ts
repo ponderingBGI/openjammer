@@ -1273,7 +1273,7 @@ async function soundFacts(session: CoreSession, hash: string): Promise<SoundFact
     if (!known) soundsKnown.set(session, (known = new Map()));
     const said = known.get(hash);
     if (said) return said;
-    const answer = await session.request(`song sound ${hash}`);
+    const answer = await session.askApart(`song sound ${hash}`);
     if (!answer.ok) return answer.reasons.join('; ') || 'the engine cannot play it in the song';
     const line = answer.lines.find((l) => l.head === 'sound');
     const facts = line ? parseSoundLine(line.rest) : null;
@@ -1815,7 +1815,14 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Held where someone else left it (a seek from another client, the place
         // it was in when this page came): the playhead shows it there.
         if (!rolling && !state.isPlaying && state.transportPending === null) {
-            store.setState({ playheadTick: Math.max(0, position) * (arr.ppq ?? PPQ), transportSample: sampleOf(arr, position) });
+            // Said before it came to the place it was last asked for: the playhead stays there, and the answer is on its way.
+            if (state.transportAwaitedCommand === 'seek' && Math.abs(sampleOf(arr, position) - state.transportSample) > 256) return;
+            store.setState({
+                playheadTick: Math.max(0, position) * (arr.ppq ?? PPQ),
+                transportSample: sampleOf(arr, position),
+                // The answer that was late: what was said of it is over.
+                ...(state.transportAwaitedCommand !== null && { transportAwaitedCommand: null, transportError: null }),
+            });
             return;
         }
         state.receiveTransportFrame({
@@ -1830,11 +1837,19 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         });
     };
 
+    /** Where the song goes next, in ticks. */
+    const sayNext = (goes: CoreTransportStatus['goes']) => {
+        const { arrangement: arr, comesNext } = store.getState();
+        const ppq = arr?.ppq ?? PPQ;
+        const next = goes ? { toTick: Math.round(goes.to * ppq), atTick: Math.round(goes.at * ppq) } : null;
+        if (next?.toTick !== comesNext?.toTick || next?.atTick !== comesNext?.atTick) store.setState({ comesNext: next });
+    };
+
     /** The transport went with the last track: nothing plays, and what it was asked last it does not answer. A play asked for makes the next one. */
     const standStill = () => {
         const { isPlaying, isRecording, transportPending, playOriginTick } = store.getState();
         if (isRecording || transportPending === 'play' || (!isPlaying && transportPending === null)) return;
-        store.setState({ isPlaying: false, playheadTick: playOriginTick, transportMotion: 0, transportPending: null, pendingSeekSample: null });
+        store.setState({ isPlaying: false, playheadTick: playOriginTick, transportMotion: 0, transportPending: null, pendingSeekSample: null, comesNext: null });
     };
 
     let reading: Promise<boolean> | null = null;
@@ -1864,7 +1879,10 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Where the transport is, and whether it loops, now that there is a song to show it on.
         loopDue = transportNode() !== null;
         followLoop();
-        if (status) frame(status.position, status.state);
+        if (status) {
+            frame(status.position, status.state);
+            sayNext(status.goes);
+        }
     };
 
     /** Takes being ended: a jump of the playhead before one has ended would begin another pass of it, so it waits. */
@@ -1927,6 +1945,11 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 if (made) await say(state.playOriginTick, made);
                 else standStill();
             });
+        },
+        goOn: (arr, toTick, atTick) => {
+            const node = transportNode();
+            const beat = (tick: number) => formatNumber(Math.round(tick) / (arr.ppq ?? PPQ));
+            if (node) void session.transport(toTick === null ? 'stay' : `seek ${beat(toTick)} at ${beat(atTick)}`, node);
         },
         loop: loopMoved,
         comeRound: (late) => {
@@ -2171,6 +2194,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             }
             followLoop();
             frame(next.position, next.state);
+            sayNext(next.goes);
         }),
         store.subscribe((state, before) => {
             if (adopting) return;

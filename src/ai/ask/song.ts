@@ -51,6 +51,7 @@ import { useEditingContextStore, type GridUnit } from '../../store/editingContex
 import { copySelection, cutSelection, duplicateSelectedRange, paste } from '../../song/editingActions';
 import { useClipboardStore } from '../../store/clipboardStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { goTo, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { playSong } from '../../song/playInk';
 import { timebase } from '../../song/time';
 import { planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
@@ -199,6 +200,14 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         if (then.play) playSong();
         else store.stop();
     }
+    let when = '';
+    if (then && 'stay' in then && !staying()) stayHere();
+    if (then && 'go' in then) {
+        const id = sectionNamed(then.go);
+        const at = id ? goTo(id, then.now) : null;
+        const { arrangement, isPlaying } = useArrangementStore.getState();
+        if (at !== null && isPlaying) when = `It goes there at bar ${Math.floor(at / timebase(arrangement!).ticksPerBar) + 1}.`;
+    }
     // The next edit, and the next look, find the tracks in the patch; so do the click and the record.
     let refused = await songEditsSent();
     if (!refused.length && click !== undefined) store.setClick(click);
@@ -212,7 +221,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
             if (recordError) refused = [recordError];
         }
     }
-    return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : { ...written, tracks: (plan as PlannedMusic).tracks };
+    return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : { ...written, summary: [written.summary, when].filter(Boolean).join(' '), tracks: (plan as PlannedMusic).tracks };
 }
 
 /** Do something to the song as one step of the person's undo, on a new song when there is none. */

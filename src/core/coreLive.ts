@@ -7,6 +7,7 @@
  * one reading of each line.
  */
 
+import { fromBase64, toBase64 } from './base64';
 import { unquoteText, words } from './protocol';
 
 /** What `audio` says of the device a patch plays on. */
@@ -418,7 +419,7 @@ export function parsePiece(rest: string): CorePiece | null {
     const [frame, rate, channels] = words.map(Number);
     const text = words[3];
     if (text === undefined || ![frame, rate, channels].every((n) => Number.isFinite(n))) return null;
-    const bytes = Uint8Array.from(text === '-' ? '' : atob(text), (c) => c.charCodeAt(0));
+    const bytes = fromBase64(text === '-' ? '' : text);
     return { frame: frame!, rate: rate!, channels: channels!, samples: new Float32Array(bytes.buffer, 0, Math.floor(bytes.length / 4)) };
 }
 
@@ -484,24 +485,13 @@ export async function sha256Hex(bytes: ArrayBuffer | Uint8Array): Promise<string
     return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Base64 of some bytes, in chunks so a large piece does not blow the stack. */
-function toBase64(bytes: Uint8Array): string {
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    }
-    return btoa(binary);
-}
-
-/** The `blob` lines that carry some bytes, in order. */
-export function blobLines(hash: string, bytes: Uint8Array): string[] {
-    if (bytes.length === 0) return [`blob ${hash} 0 0`];
-    const lines: string[] = [];
+/** The `blob` lines that carry some bytes, in order, each made when it is asked for. */
+export function* blobLines(hash: string, bytes: Uint8Array): Generator<string> {
+    if (bytes.length === 0) yield `blob ${hash} 0 0`;
     for (let offset = 0; offset < bytes.length; offset += BLOB_PIECE) {
         const piece = bytes.subarray(offset, offset + BLOB_PIECE);
-        lines.push(`blob ${hash} ${bytes.length} ${offset} ${toBase64(piece)}`);
+        yield `blob ${hash} ${bytes.length} ${offset} ${toBase64(piece)}`;
     }
-    return lines;
 }
 
 /** Where the bytes of a stored blob lie: beside the patch, in the shared folder, with Openjammer itself, or nowhere here. */

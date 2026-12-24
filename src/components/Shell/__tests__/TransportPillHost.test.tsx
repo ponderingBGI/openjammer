@@ -355,6 +355,16 @@ describe('TransportPillHost', () => {
             expect(transport).not.toHaveBeenCalled();
         });
 
+        it('shows the place asked for at once while nothing plays, before the engine is there', async () => {
+            onTestFinished(() => useArrangementStore.setState({ arrangement: null, playheadTick: 0, transportPending: null }));
+            useArrangementStore.setState({ arrangement: emptySong(), isPlaying: false, playheadTick: 4 * 3840, transportPending: 'seek', transportAwaitedCommand: null });
+            await act(async () => { render(<TransportPillHost />); });
+            expect(screen.getByLabelText('Playhead at 5.1')).toBeTruthy();
+            // Answered: the engine's own bar and beat again.
+            act(() => useArrangementStore.setState({ transportPending: null }));
+            expect(screen.getByLabelText('Playhead at 2.2')).toBeTruthy();
+        });
+
         it('plays and pauses the patch\'s transport, shows its tempo and its bar and beat', async () => {
             await act(async () => {
                 render(<TransportPillHost />);

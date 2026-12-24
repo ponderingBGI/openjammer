@@ -84,9 +84,10 @@ function clearPendingTransportTimer(): void {
 /**
  * What to SAY when a transport command goes unanswered.
  *
- * "The audio engine did not acknowledge the transport command" is honest about
- * the symptom and silent about the cause, and the cause a first-time player hits
- * is not the engine at all: a track whose `ref` names nothing cannot be voiced,
+ * The engine answers in the blocks of sound it makes, and a sound card that
+ * takes none (it starts slowly, or fell out) holds the answer up: what was asked
+ * then happens when the card goes on, so that is what is said. The cause a
+ * first-time player hits is another: a track whose `ref` names nothing cannot be voiced,
  * so there is nothing for the engine to play (FH-1 F11 — she was accused of a
  * broken engine while the fix was one chip away on her own track). When the song
  * has an unbound track we name that, and point at the gesture that fixes it. The
@@ -103,7 +104,7 @@ function transportTimeoutMessage(kind: TransportCommandKind): string {
         if (unbound.length === 1) return `${unbound[0]!.name} has no instrument yet — choose one on the track and it will play.`;
         if (unbound.length > 1) return `${unbound.length} tracks have no instrument yet (starting with ${unbound[0]!.name}) — choose one on each and they will play.`;
     }
-    return 'The audio engine did not acknowledge the transport command. The last confirmed position was preserved.';
+    return 'The sound has not answered yet. What you asked for happens as soon as it does. If it stays like this, look at the sound card.';
 }
 
 function armPendingTransportTimeout(generation: number, kind: TransportCommandKind): void {
@@ -148,6 +149,8 @@ export interface SongTransportDriver {
     pause: () => void;
     /** Move the playhead to `tick`, playing or not. */
     seek: (arr: Arrangement, tick: number) => void;
+    /** Go to `toTick` once the playhead gets to `atTick`; `null` calls it off. Absent: it goes there at once. */
+    goOn?: (arr: Arrangement, toTick: number | null, atTick: number) => void;
     /** The song's loop was switched on or off (`loopEnabled`). */
     loop: () => void;
     /** Be in the loop, as far into a round as it is now (`comeRound`). Absent: it plays on. */
@@ -392,6 +395,8 @@ interface ArrangementStore {
     lastQueuedEditResult: QueuedEditResult | null;
     pendingSeekSample: number | null;
     playOriginTick: number;
+    /** Where the song goes next, and the tick it goes there on: another part of it, asked for while it plays. */
+    comesNext: { toTick: number; atTick: number } | null;
     loopOn: boolean;
     loopEnabled: boolean;
     armedTrackIds: string[];
@@ -470,6 +475,8 @@ interface ArrangementStore {
     retryTransport: () => void;
     /** Move the playhead to a tick (keeps playing if it was playing). */
     seek: (tick: number) => void;
+    /** Go to `toTick` once the song gets to `atTick`; `null` calls that off. The engine says so (`comesNext`). */
+    goOn: (toTick: number | null, atTick?: number) => void;
     returnToStart: () => void;
     setTempo: (tempoBpm: number) => void;
     setLoopEnabled: (on: boolean) => void;
@@ -601,6 +608,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         lastQueuedEditResult: null,
         pendingSeekSample: null,
         playOriginTick: 0,
+        comesNext: null,
         loopOn: false,
         loopEnabled: false,
         armedTrackIds: [],
@@ -646,7 +654,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 docVersion: get().docVersion + 1,
                 arrangement: normalized,
                 selectedClipId: null,
-                ...(goesOn ? {} : { isPlaying: false, playheadTick: 0, transportSample: 0, transportMotion: 0, transportFrameAtMs: null, playOriginTick: 0 }),
+                ...(goesOn ? {} : { isPlaying: false, playheadTick: 0, transportSample: 0, transportMotion: 0, transportFrameAtMs: null, playOriginTick: 0, comesNext: null }),
                 transportPending: null,
                 transportError: null,
                 transportAwaitedCommand: null,
@@ -930,10 +938,18 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             set({ playOriginTick: clamped, transportPending: 'seek', transportError: null, transportAwaitedCommand: null, pendingSeekSample: samples });
             try {
                 songTransport.seek(arr, clamped);
+                // Nothing plays: the playhead is where it was put, however long the engine takes to say so.
+                if (!get().isPlaying) set({ playheadTick: clamped, transportSample: samples });
                 armPendingTransportTimeout(generation, 'seek');
             } catch (error) {
                 set({ transportPending: null, pendingSeekSample: null, transportError: `Seek failed: ${error instanceof Error ? error.message : String(error)}` });
             }
+        },
+        goOn: (toTick, atTick = 0) => {
+            const { arrangement, seek } = get();
+            if (!arrangement) return;
+            if (songTransport?.goOn) songTransport.goOn(arrangement, toTick, atTick);
+            else if (toTick !== null) seek(toTick);
         },
         returnToStart: () => get().seek(0),
         setTempo: (tempoBpm) => {
@@ -1113,6 +1129,8 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const map = buildTempoMap(arrangement);
             const elapsedSamples = Math.max(0, visualNow() - transportFrameAtMs) * map.sample_rate / 1000;
             const tick = sampleToTick(map, state.transportSample + elapsedSamples);
+            const next = state.comesNext;
+            if (next && playheadTick < next.atTick && tick >= next.atTick) return next.toTick + tick - next.atTick;
             // Between two words of the engine the loop comes round too.
             const loop = state.loopOn ? arrangement.locations?.find((location) => location.kind === 'loop') : undefined;
             if (loop?.endTick === undefined || loop.endTick <= loop.startTick || playheadTick >= loop.endTick || tick < loop.endTick) return tick;

@@ -67,7 +67,7 @@ A patch keeps time with one `ctl.transport` node: tempo (`bpm`, with `ramp` beat
 ```bash
 oj tell song.oj transport                # what it is doing: transport <node> playing position=... frame=...
 oj tell song.oj transport stop           # back to where play started; again for beat 0
-oj tell song.oj transport play           # also pause, continue, seek <beats>
+oj tell song.oj transport play           # also pause, continue, seek <beats>, seek <beats> at <beat>
 oj tell song.oj transport tempo 128 4    # an op: set bpm (and ramp), kept in the patch
 oj tell song.oj transport meter 6/8      # also loop <from> <to>, loop off, count <bars>
 ```
