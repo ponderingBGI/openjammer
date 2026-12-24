@@ -683,14 +683,20 @@ export class WebHub {
         }).join('\n');
     }
 
-    /** `time`: the frame heard now (what was made, less the browser's delay), the frames made, and the rate. */
-    private time(): string {
+    /** How many frames the engine made, and at what rate; null before it plays. */
+    private frames(): { made: number; rate: number } | null {
         const { lines, ok } = body(this.engine.say('time'));
         const said = ok ? lines.find((l) => l.startsWith('time ')) : undefined;
-        if (!said) return refusal('the patch does not play yet');
-        const [, , made = '0', rate = '0'] = said.split(' ');
-        const late = Math.round((this.sound().latencyMs / 1000) * Number(rate));
-        return `time ${Math.max(0, Number(made) - late)} ${made} ${rate}\nok`;
+        const [, , made, rate] = said?.split(' ') ?? [];
+        return Number(rate) > 0 ? { made: Number(made), rate: Number(rate) } : null;
+    }
+
+    /** `time`: the frame heard now (what was made, less the browser's delay), the frames made, and the rate. */
+    private time(): string {
+        const now = this.frames();
+        if (!now) return refusal('the patch does not play yet');
+        const late = Math.round((this.sound().latencyMs / 1000) * now.rate);
+        return `time ${Math.max(0, now.made - late)} ${now.made} ${now.rate}\nok`;
     }
 
     /** `layout tidy`: a place for every node that has none, told to everyone as layout ops. */
@@ -884,7 +890,10 @@ export class WebHub {
             return;
         }
         this.engine.say(`made ${node} ${hash}`);
-        this.tellAll(`recorded ${node} blob:${hash}:${past?.name ?? own}.wav ${seconds.toFixed(3)}${past ? ` past=${past.number}` : ''}${past?.keep === undefined ? '' : ` keep=${past.keep}`}`);
+        // The file was put together on the main thread: how long ago it ended is counted here, in the engine's own frames.
+        const now = past && this.frames();
+        const ended = now ? ` ended=${(Math.max(0, now.made - past.until) / now.rate).toFixed(3)}` : '';
+        this.tellAll(`recorded ${node} blob:${hash}:${past?.name ?? own}.wav ${seconds.toFixed(3)}${past ? ` past=${past.number}` : ''}${ended}${past?.keep === undefined ? '' : ` keep=${past.keep}`}`);
     }
 
     /** The page's sound started, stopped or has another delay: every client reads `audio` again. */

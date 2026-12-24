@@ -54,16 +54,27 @@ export function speakerOf(patch: CoreDoc, node?: string): string | null {
 
 /** Keep a stretch of what a speaker played, called as it is on the shelf. */
 export async function keepSound(binding: CoreGraphBinding, speaker: string, what: HeardWhat): Promise<KeptPast | null> {
-    // Asked right before it is kept: up to the last bar line that was.
-    const now = transportNow(binding.session);
     const kept = await binding.session.keepPast(speaker, what);
-    if (kept && what !== 'phrase' && 'bars' in what) sayWhere(kept, what.bars, await now);
     return kept && { ...kept, constant: namedKept(kept.constant) };
 }
 
-/** Say on the shelf with which bar of the transport kept bars began: there they go on when they come in for what they were kept from. */
-function sayWhere({ constant }: KeptPast, bars: number, now: CoreTransportStatus | null): void {
-    if (now) useLibraryStore.getState().updateItem(itemIdOf(parseBlobRef(constant)!.hash), { bar: Math.floor(now.position / now.meter[0]) - bars });
+/** The bar of the transport that so many bars began with which ended `ended` seconds ago, on a bar line. */
+export function barKept({ state, position, bpm, meter: [beats] }: CoreTransportStatus, ended: number, bars: number): number {
+    // One that stands is still in the bar that began with that line.
+    const line = state === 'playing' ? Math.round((position - (ended * bpm) / 60) / beats) : Math.floor(position / beats);
+    return line - bars;
+}
+
+/**
+ * Say on the shelf with which bar of the transport kept bars began: there they
+ * go on when they come in for what they were kept from, on whichever page.
+ * The transport is asked as the engine tells of them, ahead of all that a
+ * page asks to place them, so it is said by the time a loop is there.
+ */
+async function sayWhere(session: CoreSession, constant: string, ended: number | undefined): Promise<void> {
+    const bars = Number(/:(\d+)-bars?\.wav$/.exec(constant)?.[1] ?? 0);
+    const now = bars && ended !== undefined ? await transportNow(session) : null;
+    if (now) useLibraryStore.getState().updateItem(itemIdOf(parseBlobRef(constant)!.hash), { bar: barKept(now, ended!, bars) });
 }
 
 /**
@@ -171,13 +182,10 @@ export async function keepLast(bars: number): Promise<void> {
     if (kept) await place(binding, speaker, kept, bars);
 }
 
-/** The same for a press on a speaker's `keep` input, from a pad, a pedal or a key: the engine has kept it already. Returns what stops listening. */
-export const attachKeep = (session: CoreSession): (() => void) => session.on('recorded', (node, constant, seconds, _past, bars) => {
+/** Say where each stretch that is kept began, and place one that a press on a speaker's `keep` input asked for, from a pad, a pedal or a key: the engine has kept it already. Returns what stops listening. */
+export const attachKeep = (session: CoreSession): (() => void) => session.on('recorded', async (node, constant, seconds, _past, ended, bars) => {
+    await sayWhere(session, constant, ended);
     const { binding } = useCoreRuntime.getState();
     const speaker = binding && bars !== undefined && speakerFor(binding, node);
-    if (!speaker) return;
-    void transportNow(session).then((now) => {
-        if (bars) sayWhere({ constant, seconds }, bars, now);
-        return place(binding, speaker, { constant: namedKept(constant), seconds }, bars!);
-    });
+    if (speaker) await place(binding, speaker, { constant: namedKept(constant), seconds }, bars!);
 });

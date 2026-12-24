@@ -580,7 +580,7 @@ describe('CoreSession', () => {
         engine.answer = (line) => {
             if (line === 'past out') return ['past out rate=48000 from=0 to=1024 phrase=- whole=0 lines=- points=0:/w==', 'ok'];
             // A file may be there before its number is said, and another's comes between.
-            if (line === 'past out keep bars 2') return [`recorded out ${sound(6)} 1 past=6`, `recorded out ${sound(7)} 4 past=7`, 'keeping 7', 'ok'];
+            if (line === 'past out keep bars 2') return [`recorded out ${sound(6)} 1 past=6`, `recorded out ${sound(7)} 4 past=7 ended=0.25`, 'keeping 7', 'ok'];
             if (line === 'past out keep 10 20') return ['keeping 8', 'ok'];
             if (line === 'past out keep phrase') return ['why nothing was heard', 'refused'];
             return answer(line);
@@ -588,7 +588,7 @@ describe('CoreSession', () => {
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
         await session.connect();
         expect(await session.past('out')).toMatchObject({ to: 1024, peaks: Uint8Array.of(255) });
-        expect(await session.keepPast('out', { bars: 2 })).toEqual({ constant: sound(7), seconds: 4 });
+        expect(await session.keepPast('out', { bars: 2 })).toEqual({ constant: sound(7), seconds: 4, ended: 0.25 });
         expect(await session.keepPast('out', 'phrase')).toBeNull();
         const later = session.keepPast('out', { from: 10, to: 20 });
         await settle();
@@ -597,9 +597,9 @@ describe('CoreSession', () => {
         // One a pad or a pedal asked for says how many bars it is.
         const news: unknown[] = [];
         session.on('recorded', (...said) => news.push(said));
-        engine.doors[0]!.say(`recorded out ${sound(9)} 4 past=9 keep=2`);
+        engine.doors[0]!.say(`recorded out ${sound(9)} 4 past=9 ended=1.5 keep=2`);
         engine.doors[0]!.say(`recorded out ${sound(8)} 4 past=10`);
-        expect(news).toEqual([['out', sound(9), 4, 9, 2], ['out', sound(8), 4, 10, undefined]]);
+        expect(news).toEqual([['out', sound(9), 4, 9, 1.5, 2], ['out', sound(8), 4, 10, undefined, undefined]]);
     });
 
     it('hands on takes, stopped plugins and their notes, and reads the kinds again when the ports of a plugin change', async () => {

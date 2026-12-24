@@ -21,6 +21,8 @@ struct Keep {
     by_hand: bool,
     sound: Sound,
     cut: Cut,
+    /// The frame of the engine it ended at, as `time` counts them.
+    until: u64,
     /// How many of its frames were handed over.
     at: usize,
 }
@@ -29,7 +31,7 @@ impl Keep {
     fn new(
         node: &Rc<str>,
         (which, cut): (Which, Cut),
-        rate: u32,
+        (rate, until): (u32, u64),
         number: u32,
         by_hand: bool,
     ) -> Keep {
@@ -44,6 +46,7 @@ impl Keep {
             by_hand,
             sound,
             cut,
+            until,
             at: 0,
         }
     }
@@ -125,6 +128,7 @@ impl Stage {
     /// After a block of `frames`, whose sound came `late` frames after its
     /// beats: where bars began in it, and the next piece of what is kept.
     pub(super) fn remembered(&mut self, frames: usize, late: u32) {
+        let done = self.done();
         let (bars, long) = self.transports.bars();
         let pasts = &mut self.pasts;
         for (node, past) in &mut pasts.nodes {
@@ -138,9 +142,10 @@ impl Stage {
             };
             if pasts.keeps.len() < MOST {
                 let number = self.pieces.number();
+                let at = (past.rate(), done.saturating_sub(past.to() - cut.to));
                 pasts
                     .keeps
-                    .push_back(Keep::new(node, (which, cut), past.rate(), number, true));
+                    .push_back(Keep::new(node, (which, cut), at, number, true));
             }
         }
         let Some(keep) = pasts.keeps.front_mut() else {
@@ -155,10 +160,10 @@ impl Stage {
             Some(_) if keep.at < keep.cut.frames() => Then::More,
             Some(_) => Then::End,
         };
-        let (which, bars) = (keep.which, keep.which.bars());
+        let (which, until, bars) = (keep.which, keep.until, keep.which.bars());
         let name = match keep.by_hand {
-            true => format_args!("{which} {bars}"),
-            false => format_args!("{which}"),
+            true => format_args!("{which} {until} {bars}"),
+            false => format_args!("{which} {until}"),
         };
         (self.pieces).hand(&keep.node, keep.sound, &pasts.piece, then, Some(name));
         if !matches!(then, Then::More) {
@@ -184,12 +189,12 @@ impl Stage {
     pub fn keep_past(&mut self, node: &str, which: Which) -> Result<u32, String> {
         let past = self.past_of(node)?;
         let cut = past.cut(which).map_err(|why| why.to_string())?;
-        let rate = past.rate();
+        let at = (past.rate(), self.done().saturating_sub(past.to() - cut.to));
         if self.pasts.keeps.len() >= MOST {
             return Err(format!("{MOST} are being kept already"));
         }
         let number = self.pieces.number();
-        let keep = Keep::new(&node.into(), (which, cut), rate, number, false);
+        let keep = Keep::new(&node.into(), (which, cut), at, number, false);
         self.pasts.keeps.push_back(keep);
         Ok(number)
     }
@@ -251,8 +256,8 @@ mod tests {
         assert!(s.say("node x ctl.one", 0).ends_with("ok"));
         run(&mut s, 10, &mut kept, &mut heads);
         assert_eq!(heads.len(), 4, "{heads:?}");
-        assert_eq!(heads[0], "out 1 2 48000 more part");
-        assert_eq!(heads[3], "out 1 2 48000 end part");
+        assert_eq!(heads[0], "out 1 2 48000 more part 40000");
+        assert_eq!(heads[3], "out 1 2 48000 end part 40000");
         assert_eq!(kept.len(), 60_000);
         for i in 200..29_800 {
             let played = ((10_000 + i as u32) % 4096) as f32 / 4096.0 - 0.5;
@@ -261,7 +266,10 @@ mod tests {
         // A press on the speaker keeps what its bars say: with none, the phrase.
         assert!(s.say("fire out.keep", 0).ends_with("ok"));
         run(&mut s, 12, &mut kept, &mut heads);
-        assert_eq!(heads.last().unwrap(), "out 2 2 48000 end phrase 0");
+        let head = heads.last().unwrap();
+        let until = head.strip_prefix("out 2 2 48000 end phrase ").unwrap();
+        // It went on to the block it was asked for in.
+        assert_eq!(until, "52864 0", "{head}");
         // One whose speaker goes is let go.
         assert!(s.say("past out keep 0 50000", 0).starts_with("keeping 3"));
         run(&mut s, 1, &mut kept, &mut heads);

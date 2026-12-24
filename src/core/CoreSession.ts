@@ -129,6 +129,8 @@ export type HeardWhat = 'phrase' | { bars: number } | { from: number; to: number
 export interface KeptPast {
     constant: string;
     seconds: number;
+    /** How long ago it ended when the engine told of it, in seconds, where that is known. */
+    ended?: number;
 }
 
 /** The longest a kept stretch is waited for, in milliseconds. */
@@ -189,8 +191,8 @@ export interface CoreSessionEvents {
     missing: (rest: string) => void;
     /** A song asked for with `wave <hash>` was looked at: ask again for its beat and its drawing. */
     waved: (hash: string) => void;
-    /** A recorder kept a take beside the patch, or a speaker what it played (`past`, the number {@link CoreSession.keepPast} waits for; `keep` when it was a press on the speaker's `keep` input, for that many bars, 0 the phrase): `recorded <node> blob:<hash>:<name>.wav <seconds> [past=<n> [keep=<bars>]]`. */
-    recorded: (node: string, constant: string, seconds: number, past?: number, keep?: number) => void;
+    /** A recorder kept a take beside the patch, or a speaker what it played (`past`, the number {@link CoreSession.keepPast} waits for; `ended`, how many seconds ago the stretch ended; `keep` when it was a press on the speaker's `keep` input, for that many bars, 0 the phrase): `recorded <node> blob:<hash>:<name>.wav <seconds> [past=<n> [ended=<seconds>] [keep=<bars>]]`. */
+    recorded: (node: string, constant: string, seconds: number, past?: number, ended?: number, keep?: number) => void;
     /** The timeline started or stopped recording: `record on [punch=<from>-<to>]` or `record off`. */
     record: (on: boolean, punch: [from: number, to: number] | null) => void;
     /** A sound a node holds, asked for with `take <node> <number>`, is kept: `taken <node> <number> blob:<hash>:<name>.wav <seconds>`. */
@@ -848,7 +850,7 @@ export class CoreSession {
                 const [node, constant, seconds, ...more] = rest.split(' ');
                 const said = new Map(more.map((word) => word.split('=') as [string, string]));
                 const number = (key: string) => (said.has(key) ? Number(said.get(key)) : undefined);
-                if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0, number('past'), number('keep'));
+                if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0, number('past'), number('ended'), number('keep'));
                 return;
             }
             case 'taken': {
@@ -1432,9 +1434,9 @@ export class CoreSession {
         // Its file may be there before the answer is read.
         const made = new Map<number, KeptPast>();
         let look: () => void = () => {};
-        const off = this.on('recorded', (_node, constant, seconds, past) => {
+        const off = this.on('recorded', (_node, constant, seconds, past, ended) => {
             if (past === undefined) return;
-            made.set(past, { constant, seconds });
+            made.set(past, { constant, seconds, ended });
             look();
         });
         try {

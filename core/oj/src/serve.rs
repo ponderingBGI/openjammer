@@ -1243,9 +1243,10 @@ struct Service {
     /// The takes recorded by hand, kept on the disk as they record.
     /// Makes the files of what is kept of what the speakers played.
     heard: crate::pasts::Keeper,
-    /// How many bars a press on a speaker's `keep` asked for, by the number
-    /// of what is kept of them.
-    kept_by_hand: BTreeMap<u64, usize>,
+    /// Of each stretch whose file is being made, by its number: the frame of
+    /// its speaker it ended at, and how many bars it is when it was a press
+    /// on the speaker's `keep`.
+    stretches: BTreeMap<u64, (u64, Option<usize>)>,
     kept_takes: crate::kept_takes::Kept,
     /// Where the transports are, on the disk for an engine after this one.
     left_off: crate::left_off::LeftOff,
@@ -1817,7 +1818,7 @@ pub fn serve(
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
         heard: Default::default(),
-        kept_by_hand: BTreeMap::new(),
+        stretches: BTreeMap::new(),
         kept_takes: Default::default(),
         left_off: Default::default(),
         kept_by: Default::default(),
@@ -3924,9 +3925,7 @@ impl Service {
             self.stage.player.sandbox.pasts.collect();
             for (speaker, which) in self.stage.player.sandbox.pasts.asked() {
                 // Refused as a request is, when it was not played yet.
-                if let Ok(number) = self.keep_past(&speaker, which) {
-                    self.kept_by_hand.insert(number, which.bars());
-                }
+                let _ = self.keep_past(&speaker, which, true);
             }
             for take in self.heard.made() {
                 self.say_kept(&take);
@@ -4122,14 +4121,26 @@ impl Service {
     }
 
     /// Tell everyone of a stretch of what a speaker played that was kept:
-    /// a take's line, with the number its `keep` was answered with, and how
-    /// many bars were asked for when it was a press on the speaker's `keep`.
+    /// a take's line, with the number its `keep` was answered with, how long
+    /// ago it ended, and how many bars were asked for when it was a press on
+    /// the speaker's `keep`.
     fn say_kept(&mut self, take: &crate::recorder::Take) {
-        let by_hand = self.kept_by_hand.remove(&take.count);
+        let (until, by_hand) = self.stretches.remove(&take.count).unzip();
+        let past = self.stage.player.sandbox.pasts.get(&take.node);
+        // A speaker that came anew meanwhile counts anew.
+        let ended = past.zip(until).and_then(|(past, until)| {
+            let frames = past.to().checked_sub(until)?;
+            Some(format!(
+                " ended={:.3}",
+                frames as f64 / f64::from(past.rate())
+            ))
+        });
+        let ended = ended.unwrap_or_default();
+        let by_hand = by_hand.flatten();
         let by_hand = by_hand.map_or(String::new(), |bars| format!(" keep={bars}"));
         for line in self.recorded(take) {
             match line.starts_with("recorded ") {
-                true => self.tell_all(&format!("{line} past={}{by_hand}", take.count)),
+                true => self.tell_all(&format!("{line} past={}{ended}{by_hand}", take.count)),
                 false => self.tell_all(&line),
             }
         }
@@ -4137,20 +4148,30 @@ impl Service {
 
     /// Keep a stretch of what a speaker played as a sound: the number it is
     /// told under once its file is made.
-    fn keep_past(&mut self, node: &str, which: oj_core::past::Which) -> Result<u64, String> {
+    fn keep_past(
+        &mut self,
+        node: &str,
+        which: oj_core::past::Which,
+        by_hand: bool,
+    ) -> Result<u64, String> {
         let past = (self.stage.player.sandbox.pasts.get(node))
             .ok_or_else(|| format!("{node} is not an audio.out node that plays"))?;
         let cut = past.cut(which).map_err(|why| why.to_string())?;
         let (what, rate) = ((node, which.to_string()), past.rate());
         let folder = crate::blobs::own_dir(&self.path);
         let stage = &mut self.stage;
-        self.heard.keep(what, (cut, rate), folder, |cut, at, into| {
-            let past = stage.player.sandbox.pasts.get(node)?;
-            let copied = past.piece(cut, at, into);
-            // The sound has its turn between two pieces.
-            stage.leave();
-            copied
-        })
+        let number = self
+            .heard
+            .keep(what, (cut, rate), folder, |cut, at, into| {
+                let past = stage.player.sandbox.pasts.get(node)?;
+                let copied = past.piece(cut, at, into);
+                // The sound has its turn between two pieces.
+                stage.leave();
+                copied
+            })?;
+        let bars = by_hand.then(|| which.bars());
+        self.stretches.insert(number, (cut.to, bars));
+        Ok(number)
     }
 
     /// The `past` request: `past <node> [<frame>]` says what a speaker
@@ -4169,7 +4190,9 @@ impl Service {
             [] => 0,
             ["keep", rest @ ..] => {
                 let which = Which::parse(rest).ok_or_else(|| vec![USAGE.to_string()])?;
-                let kept = self.keep_past(node, which).map_err(|why| vec![why])?;
+                let kept = self
+                    .keep_past(node, which, false)
+                    .map_err(|why| vec![why])?;
                 return Ok(vec![format!("keeping {kept}")]);
             }
             [since] => since.parse().map_err(|_| vec![USAGE.to_string()])?,

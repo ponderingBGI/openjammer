@@ -1,7 +1,11 @@
 import { describe, expect, it as test } from 'vitest';
 import { Heard, parseHeard, POINT } from '../heard';
 import { lastOf, spanOf, stretchAt, wave, wordsOf } from '../../components/Nodes/drawn/strip';
-import { speakerOf } from '../keepHeard';
+import { attachTakeNames, itemIdOf } from '../coreLibrary';
+import type { CoreSession } from '../CoreSession';
+import { useCoreTransport } from '../coreTransport';
+import { useLibraryStore } from '../../store/libraryStore';
+import { attachKeep, barKept, speakerOf } from '../keepHeard';
 import { carryKept, whenKept } from '../keptDrag';
 import { docFromLines } from '../protocol';
 
@@ -73,6 +77,35 @@ describe('a place on the strip', () => {
     test('takes nothing where nothing was heard', () => {
         expect(stretchAt(new Heard(), 0)).toBeNull();
         expect(wave(new Heard(), -100, 0, 10, (frame) => frame, 38)).toBe('');
+    });
+});
+
+describe('where kept bars began', () => {
+    const at = (position: number, state: 'playing' | 'paused' = 'playing') => ({ node: 'clock', state, position, bar: 1, beat: 1, bpm: 120, meter: [4, 4] as [number, number], map: false, loop: false });
+
+    test('is counted back from now to the line they ended at', () => {
+        // Two bars up to beat 16; their file came right after it, a beat on, and past the next line.
+        expect([barKept(at(16.1), 0.05, 2), barKept(at(17), 0.5, 2), barKept(at(21), 2.5, 2)]).toEqual([2, 2, 2]);
+        // Heard a little after its beat, and one that was paused in the bar after.
+        expect([barKept(at(16), 0.02, 2), barKept(at(18, 'paused'), 9, 2)]).toEqual([2, 2]);
+    });
+
+    test('is said on the shelf, also when the file comes after the next line', async () => {
+        const hear: Array<(...said: unknown[]) => void> = [];
+        const session = {
+            on: (event: string, listener: (...said: unknown[]) => void) => { if (event === 'recorded') hear.push(listener); return () => {}; },
+            transport: async () => ({ ok: true, lines: [{ head: 'transport', rest: 'clock playing position=21 bar=6 beat=2 bpm=120 meter=4/4' }] }),
+        } as unknown as CoreSession;
+        useCoreTransport.setState({ node: 'clock' });
+        attachTakeNames(session);
+        attachKeep(session);
+        const [bars, phrase] = ['a'.repeat(64), 'b'.repeat(64)];
+        for (const listener of hear) listener('out', `blob:${bars}:2-bars.wav`, 4, 1, 2.5);
+        for (const listener of hear) listener('out', `blob:${phrase}:phrase.wav`, 4, 2, 2.5);
+        await new Promise((done) => { setTimeout(done); });
+        const { items } = useLibraryStore.getState();
+        expect([items[itemIdOf(bars)]!.bar, items[itemIdOf(phrase)]!.bar]).toEqual([2, undefined]);
+        useCoreTransport.setState({ node: null });
     });
 });
 

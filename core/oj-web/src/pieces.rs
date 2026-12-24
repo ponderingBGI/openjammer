@@ -76,7 +76,9 @@ impl Pieces {
     /// channel: at most [`PIECE`] frames. Where nobody takes them away, as
     /// in a render, what there is no room for is let go. `name` is what its
     /// file is called, or nothing for one called after its node; `<name>
-    /// <bars>` for bars that were asked for by a press on a speaker's `keep`.
+    /// <frame> [<bars>]` for a stretch a speaker played, with the frame of
+    /// the engine it ended at, and the bars that were asked for when it was a
+    /// press on the speaker's `keep`.
     pub fn hand(
         &mut self,
         node: &str,
