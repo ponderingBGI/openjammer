@@ -6,7 +6,7 @@ One fader that turns up to sixteen inputs at once, from one mood of the patch to
 - `glide` is how many seconds the fader takes for all of its way when `at` changes, and a part of the way takes that much less: with 0 it is there at once, with 8 one jump of `at` is a slow build-up. `now` is where it is on that way.
 - `log` says which outputs go by equal ratios, as a frequency is heard, and not in a straight line: a number made of 1 for `v1`, 2 for `v2`, 4 for `v3` and so on, added up. An output whose ends are not both above 0 goes straight all the same.
 - When the patch starts the fader stands at `at`.
-- To play it by hand, wire a fader of a MIDI device into `at`.
+- To play it by hand, wire a fader of a MIDI device into `at`. An automation lane of the song moves it with `target="<node>.at"`.
 
 ```
 node saw   audio.saw freq=110

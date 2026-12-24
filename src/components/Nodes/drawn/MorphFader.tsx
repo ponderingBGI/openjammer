@@ -25,6 +25,7 @@ import { useGraphStore } from '../../../store/graphStore';
 import { useGestureBracket } from '../nodeControls';
 import { useSocket } from '../sockets';
 import { useDialled } from '../useDialled';
+import { useSongValue } from '../useSongValue';
 import { clamp } from './drawing';
 import './MorphFader.css';
 
@@ -47,6 +48,7 @@ export function MorphFader({ node }: { node: GraphNode }) {
     const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const at = useDialled(node.id, 'at', from.at, Number(data.at ?? 0));
     const now = Number(useCoreValue(`${node.id}.now`) ?? at.value);
+    const inSong = useSongValue(`${node.id}.at`) !== undefined;
     const socket = useSocket('at');
     const lines = useJoined(node);
     const listening = useListening((state) => (state.listening?.node === node.id ? state.listening.end : null));
@@ -183,7 +185,8 @@ export function MorphFader({ node }: { node: GraphNode }) {
                     data-joined={line.to}
                     d={`M${FROM} ${yOf(line.a)}L${TO} ${yOf(line.b)}`}
                 />)}
-                {Math.abs(at.value - now) > 0.01 && <path className="morph-fader__goal" d={`M${xOf(clamp(at.value, 0, 1))} ${EDGE}V${HEIGHT - EDGE}`} />}
+                {/* Where a hand wants it. The song is always a little ahead. */}
+                {!inSong && Math.abs(at.value - now) > 0.01 && <path className="morph-fader__goal" d={`M${xOf(clamp(at.value, 0, 1))} ${EDGE}V${HEIGHT - EDGE}`} />}
                 <g transform={`translate(${x} 0)`}>
                     <rect className="morph-fader__handle" x={-HANDLE / 2} width={HANDLE} height={HEIGHT} rx={HANDLE / 2} />
                     {lines.map((line) => {

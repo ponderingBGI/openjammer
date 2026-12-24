@@ -207,6 +207,26 @@ describe('what a lane can move on the core', () => {
         expect(laneTrouble(patch, KINDS, 'out.volume')).toMatch(/^Wired/);
     });
 
+    it('offers what turns its dials by a cable: a slow wave\'s rate, a fader between two moods, and what turns those', () => {
+        const patch = docFromLines([
+            'node clock ctl.transport', 'node lead timeline.track', 'node lp audio.lowpass', 'node out audio.out', 'node far audio.lowpass',
+            'node morph ctl.morph', 'node wave ctl.lfo', 'node slower ctl.lfo', 'node span ctl.scale', 'node round ctl.cycle', 'node other ctl.lfo',
+            'wire lead.audio -> lp.audio', 'wire lp.audio -> out.audio', 'wire morph.v1 -> lp.cutoff', 'wire wave.value -> span.value', 'wire span.value -> out.volume',
+            'wire slower.value -> wave.rate', 'wire round.value -> span.high', 'wire clock.bpm -> round.beats', 'wire other.value -> far.cutoff',
+        ]);
+        const refs = coreTrackParams(patch, KINDS, { ...SONG.tracks[0]!, automation: [] }).map((p) => p.ref);
+        // The two ends of each dial it turns are the fader's own.
+        expect(refs.filter((ref) => ref.startsWith('morph.'))).toEqual(['morph.at', 'morph.glide']);
+        // The rate of the wave has a cable; that of the one behind it has none.
+        expect(refs).toContain('slower.rate');
+        expect(refs).not.toContain('wave.rate');
+        expect(refs).toContain('round.shape');
+        // No end is said for the two it goes between, the transport has the song's tempo, and the last one turns nothing that is heard here.
+        expect(refs.filter((ref) => /^(span|clock|other)\./.test(ref))).toEqual([]);
+        expect(refs).not.toContain('round.low');
+        expect(laneTrouble(patch, KINDS, 'morph.at')).toBeNull();
+    });
+
     it('offers the dials of a recorded instrument\'s card, not what its keyboard brings along', () => {
         const patch = docFromLines([
             'node lead timeline.track',

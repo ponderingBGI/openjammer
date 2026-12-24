@@ -14,6 +14,10 @@ export function portWords(name: string): string {
     return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** What a dial is called where its port's name says too little, by `<kind>.<input>`. */
+const DIALS: Readonly<Record<string, string>> = { 'ctl.morph.at': 'Fader' };
+export const dialWords = (kind: string, port: string): string => DIALS[`${kind}.${port}`] ?? portWords(port);
+
 /** What the least value of an input stands for, by `<kind>.<input>`, where its README gives that a meaning of its own. */
 const LEAST: Readonly<Record<string, string>> = {
     'keys.in.channel': 'all',

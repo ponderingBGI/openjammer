@@ -137,6 +137,10 @@ still the hand moves the whole line up or down. With the wheel or the keys the h
 moment after the last turn. Only a hand writes: what the assistant sets, an undo or a cable from
 another node does not.
 
+**What turns a dial by a cable goes into the song too**: the fader between two moods (`ctl.morph`), the
+rate of a slow wave. Slid while the song plays, the fader leaves one line, "Fader", and every dial it
+turns follows it. The line is on the first track whose sound a dial of it shapes.
+
 **A knob of a device does the same**, though it turns the dial through a cable. Its movement hangs under
 the card it turns, and knobs turned together are one movement. Once the dial has a line, the knob has
 the dial from its first move until 0.6 s after its last, and the line goes on from there within 0.2 s
@@ -149,7 +153,8 @@ along from where it is, also from where the line has it, so nothing jumps
 (in dB, as the head says it) or pan, or a number value input of a node on the canvas: the name of the
 dial is a menu of the inputs of the nodes the track's sound reaches (its instrument and what follows
 it), that nothing but a device's control is wired to; of a recorded instrument or a group, which are made
-of a patch, the dials its card shows. A line of one moves every input inside that the dial leads to,
+of a patch, the dials its card shows; then the inputs of what turns those by a cable, where they say
+from where to where they go (`turning` in `src/core/coreAutomation.ts`). A line of a group moves every input inside that the dial leads to,
 however deep. Each dial has a line of its own, and one of a track's lines is shown at a time.
 
 Pull across the paper and the line goes where the hand went; before and after, it is as it was. Up the
