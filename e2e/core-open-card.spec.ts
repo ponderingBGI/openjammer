@@ -160,19 +160,37 @@ test('a card laid on the edge of another slides off it, and one that lies there 
     await expect.poll(() => between('room', 'out')).toBeGreaterThan(0);
 });
 
-test('E on a built-in instrument brings its card close, for nobody can change what is inside', async ({ page }) => {
-    await page.setViewportSize({ width: 1920, height: 1400 });
+test('a card with nothing inside spreads out over the canvas, its dials beside its picture, and folds up again', async ({ page }) => {
     await page.goto('/?core=web');
-    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
-    await openCard(page, 'synth');
-    const before = (await card(page, 'synth').boundingBox())!;
-    await page.keyboard.press('e');
-    await expect.poll(async () => (await card(page, 'synth').boundingBox())!.height).toBeGreaterThan(before.height * 1.2);
-    // Still the same level: the ones it is joined to are there.
-    await expect(card(page, 'keys')).toHaveCount(1);
-    await expect(card(page, 'synth').getByRole('slider', { name: 'tone' })).toBeVisible();
-    await page.keyboard.press('q');
-    await expect.poll(async () => Math.round((await card(page, 'synth').boundingBox())!.width)).toBe(Math.round(before.width));
+    const synth = card(page, 'synth');
+    await expect(synth).toBeVisible({ timeout: 30_000 });
+    const box = async () => { const { x, y, width, height } = (await synth.boundingBox())!; return [x, y, width, height].map(Math.round); };
+    const twice = async () => { const head = (await synth.locator('.oj-node__header').boundingBox())!; await page.mouse.dblclick(head.x + head.width * 0.8, head.y + head.height / 2); };
+    const before = await box();
+    const dial = synth.getByRole('slider', { name: 'tone' });
+    await expect(dial).toBeHidden();
+
+    for (const [goIn, goOut] of [
+        [twice, () => page.keyboard.press('q')],
+        [() => page.keyboard.press('e'), twice],
+    ] as const) {
+        await goIn();
+        // All of it is over the timeline, and wider than high.
+        await expect.poll(async () => (await box())[2]!).toBeGreaterThan(before[2]! * 2);
+        const [, top, width, height] = await box();
+        expect(width).toBeGreaterThan(height! * 1.5);
+        const dock = (await page.locator('.arrangement-surface').boundingBox())!;
+        expect(top).toBeGreaterThan(0);
+        await expect.poll(async () => { const [, y, , high] = await box(); return y! + high!; }).toBeLessThan(dock.y);
+        const picture = (await synth.locator('.sound-picture').boundingBox())!;
+        expect((await dial.boundingBox())!.x).toBeGreaterThan(picture.x + picture.width);
+        // Still the same level: the ones it is joined to are there.
+        await expect(card(page, 'keys')).toHaveCount(1);
+
+        await goOut();
+        await expect.poll(box).toEqual(before);
+        await expect(dial).toBeHidden();
+    }
 });
 
 test('seen from far away a card says its name louder, and nothing on it moves', async ({ page }) => {

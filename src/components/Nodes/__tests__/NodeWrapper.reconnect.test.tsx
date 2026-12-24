@@ -167,3 +167,41 @@ describe('dragging a card', () => {
         expect(shown('one').position).toEqual({ x: 20, y: 0 });
     });
 });
+
+describe('going inside a card', () => {
+    beforeEach(async () => {
+        useCanvasStore.setState({ openNodeId: null, roomNodeId: null });
+        await openPatch(['node fx audio.filter', 'layout node fx place x=0 y=0']);
+    });
+    afterEach(closePatch);
+    const now = () => { const { openNodeId, roomNodeId } = useCanvasStore.getState(); return [openNodeId, roomNodeId]; };
+    /** What a browser says of a second press in the same place: `detail` counts them. */
+    const press = (detail: number) => {
+        const head = document.querySelector('.oj-node__header')!;
+        fireEvent.mouseDown(head, { button: 0, detail });
+        fireEvent.mouseUp(window);
+        fireEvent.click(head, { detail });
+    };
+
+    it('takes a double click, and another one to come out: the card is left as it was', () => {
+        const { container } = render(<NodeWrapper node={shown('fx')} />);
+        press(1);
+        expect(now()).toEqual(['fx', null]);
+        press(2);
+        expect(now()).toEqual(['fx', 'fx']);
+        expect(container.querySelector('.oj-node.is-room')).not.toBeNull();
+        press(1);
+        expect(now()).toEqual(['fx', 'fx']);
+        press(2);
+        expect(now()).toEqual([null, null]);
+        expect(container.querySelector('.oj-node.is-room')).toBeNull();
+    });
+
+    it('is folded up with the choice let go', () => {
+        render(<NodeWrapper node={shown('fx')} />);
+        press(1);
+        press(2);
+        act(() => useGraphStore.setState({ selectedNodeIds: new Set() }));
+        expect(now()).toEqual([null, null]);
+    });
+});

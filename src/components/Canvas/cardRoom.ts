@@ -2,7 +2,8 @@
  * Room for a card that is being opened. As it grows past the edge of what can
  * be seen, the canvas slides along with it, and steps back where the card is
  * taller than that. It goes back to where it was as the card closes. A card with
- * nothing inside to go into is come close to instead: it fills the canvas.
+ * nothing inside to go into is come close to instead: it opens, spreads out
+ * sideways and fills the canvas.
  */
 
 import { canvasCovered, useCanvasStore } from '../../store/canvasStore';
@@ -33,8 +34,10 @@ let mine: View | null = null;
 let frame = 0;
 /** Calls off the way back that waits for a press to end. */
 let stay = () => {};
-/** The card that fills the canvas now. */
-let close: string | null = null;
+/** Whether the card that fills the canvas now was open before. */
+let openBefore = false;
+/** How wide the card was that spreads out, or folds up again. */
+let wide: { nodeId: string; width: number } | null = null;
 
 /** The canvas is still sliding for a card that opens or closes. */
 export const makingRoom = (): boolean => frame !== 0;
@@ -76,29 +79,48 @@ function closeTo(card: HTMLElement): View {
     };
 }
 
+const cardOf = (nodeId: string) => document.querySelector<HTMLElement>(`[data-canvas-node-root="${CSS.escape(nodeId)}"] > *`);
+
 /** The card that was come close to, until it is left. */
-export const cardClose = (): string | null => close;
+export const cardClose = (): string | null => useCanvasStore.getState().roomNodeId;
 
 /** Come close to this card, until {@link stepBack} or it is closed. */
 export function comeClose(nodeId: string): void {
-    close = nodeId;
-    follow(nodeId, closeTo);
+    const { openNodeId, roomNodeId } = useCanvasStore.getState();
+    // A hand has moved the canvas since: back to it.
+    if (roomNodeId === nodeId) return makeRoomFor(nodeId);
+    openBefore = openNodeId === nodeId;
+    wide = { nodeId, width: cardOf(nodeId)?.offsetWidth ?? 0 };
+    useCanvasStore.setState({ openNodeId: nodeId, roomNodeId: nodeId });
 }
 
-/** Away from the card that fills the canvas, to where it was open before. False when none does, or a hand has moved on since. */
+/** Away from the card that fills the canvas, to how it was before. False when none does. */
 export function stepBack(): boolean {
-    const { pan, zoom } = useCanvasStore.getState();
-    const there = close !== null && mine !== null && pan === mine.pan && zoom === mine.zoom;
-    if (there) makeRoomFor(close);
-    close = null;
-    return there;
+    const nodeId = cardClose();
+    if (!nodeId) return false;
+    wide = { nodeId, width: cardOf(nodeId)?.offsetWidth ?? 0 };
+    useCanvasStore.getState().setOpenNode(openBefore ? nodeId : null);
+    return true;
 }
 
 /** Follow this card while it opens; with none, give the room back as the last one closes. */
 export function makeRoomFor(nodeId: string | null): void {
-    close = null;
-    if (nodeId) follow(nodeId, roomFor);
+    if (nodeId) follow(nodeId, nodeId === cardClose() ? closeTo : roomFor);
     else stay = whenLetGo(() => follow(null, roomFor));
+    spread();
+}
+
+/** A card that has become wider or narrower at once gets there as it unfolds. */
+function spread(): void {
+    const card = wide && cardOf(wide.nodeId);
+    if (!wide || !card || card.offsetWidth === wide.width) return;
+    const from = wide.width;
+    wide = null;
+    if (!from || prefersReducedMotion()) return;
+    card.animate(
+        [{ width: `${from}px`, overflow: 'clip' }, { width: `${card.offsetWidth}px`, overflow: 'clip' }],
+        { duration: UNFOLDING_MS, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+    );
 }
 
 function follow(nodeId: string | null, view: (card: HTMLElement, from: View) => View): void {
@@ -115,7 +137,7 @@ function follow(nodeId: string | null, view: (card: HTMLElement, from: View) => 
             home = mine = null;
             from = viewNow();
         }
-        const card = nodeId === null ? null : document.querySelector<HTMLElement>(`[data-canvas-node-root="${CSS.escape(nodeId)}"] > *`);
+        const card = nodeId === null ? null : cardOf(nodeId);
         if (card && !home) home = mine = viewNow();
         if (!home) return;
         const to = card ? view(card, home) : home;

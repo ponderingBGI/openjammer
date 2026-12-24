@@ -6,17 +6,15 @@ import { CORE_KIND_KEY } from '../../core/nodeKeys';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { nodeKeys } from '../Nodes/selectedNodeKeys';
+import { comeClose } from './cardRoom';
 
 const isTrack = (node: GraphNode) => (node.data as Record<string, unknown>)[CORE_KIND_KEY] === 'timeline.track';
 const holdsCards = (node: GraphNode) => resolveNodeDefinition(node).canEnter !== false && Boolean(node.childIds?.length);
 
-export const hasInside = (node: GraphNode): boolean => Boolean(nodeKeys(node.id)?.inside) || isTrack(node) || holdsCards(node);
-
-/** False when there is nothing in it. */
-export function goInside(node: GraphNode): boolean {
-    if (nodeKeys(node.id)?.inside?.()) return true;
+/** Into what it holds; with nothing in there the card itself spreads out over the canvas (`cardRoom.ts`). */
+export function goInside(node: GraphNode): void {
+    if (nodeKeys(node.id)?.inside?.()) return;
     if (isTrack(node)) useUiViewStore.getState().setSurface('arrangement');
     else if (holdsCards(node)) useCanvasNavigationStore.getState().enterNode(node.id);
-    else return false;
-    return true;
+    else comeClose(node.id);
 }

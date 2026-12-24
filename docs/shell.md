@@ -143,12 +143,15 @@ over the paper, until a word is typed.
 - **The inside is in there.** A card you can go inside has a window with its inside in it, small,
   each card where it stands inside. Going in is one straight zoom into that window; coming out is
   the same way back, and ends at the card you went into.
-- **Three hands on one door:** press the window, press `E` (on the chosen card, or
-  with none chosen on the one under the pointer), or pinch into the card. Out again with
-  `Escape`, the path in the top bar, or a pinch the other way.
-- **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
-  MIDI device can be read and turned at full size (`cardRoom.ts`), and a built-in
-  instrument, whose inside nobody can change, shows its dials.
+- **Many hands on one door:** a double click on the card, its window, `E` (on the chosen card, or
+  with none chosen on the one under the pointer), the ring, or a pinch into the card. Out again with
+  `Q`, `Escape`, the path in the top bar, or a pinch the other way (`goInside.ts`).
+- **Nothing in there?** Then the card itself is the room: it opens and spreads out sideways until it
+  fills the canvas, its picture on the left and every dial beside it, and the song stays in sight
+  below. `Q`, a double click or a press on the paper folds it up again, open or closed as it was, and
+  the canvas goes back to where it stood (`cardRoom.ts`). `.is-room` in `NodeShell.css` lays out any
+  card made of a face and a fold; a kind does nothing for it. A MIDI device keeps its own drawing and
+  only comes close.
 - **It never makes you wait.** The level you go to is live at once: only the one you leave is a
   still picture (`[data-ghost]`, `inert`). Turning round half way takes the speed along. A pinch
   holds the way in the hand, and let go early it falls back.

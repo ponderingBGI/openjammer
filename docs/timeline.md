@@ -247,8 +247,8 @@ a bass can be written without a keyboard or a cable, and its track begins with t
 a sequencer or an arpeggiator plays has none. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
 
 On the canvas `E` goes into the one chosen node that can be entered (a Song opens the timeline)
-and `Q` comes out. A card with nothing inside, such as a MIDI device, comes close instead and fills
-the canvas, until `Q` (`cardRoom.ts`).
+and `Q` comes out. A card with nothing inside spreads out over the canvas instead, with all its
+dials, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
