@@ -1,0 +1,53 @@
+kind ctl.morph
+in  at    value default=0 min=0 max=1
+in  glide value default=0.05 min=0 max=60 unit=s
+in  log   value default=0 min=0 max=65535 step=1
+in  a1    value default=0
+in  b1    value default=0
+in  a2    value default=0
+in  b2    value default=0
+in  a3    value default=0
+in  b3    value default=0
+in  a4    value default=0
+in  b4    value default=0
+in  a5    value default=0
+in  b5    value default=0
+in  a6    value default=0
+in  b6    value default=0
+in  a7    value default=0
+in  b7    value default=0
+in  a8    value default=0
+in  b8    value default=0
+in  a9    value default=0
+in  b9    value default=0
+in  a10   value default=0
+in  b10   value default=0
+in  a11   value default=0
+in  b11   value default=0
+in  a12   value default=0
+in  b12   value default=0
+in  a13   value default=0
+in  b13   value default=0
+in  a14   value default=0
+in  b14   value default=0
+in  a15   value default=0
+in  b15   value default=0
+in  a16   value default=0
+in  b16   value default=0
+out v1    value
+out v2    value
+out v3    value
+out v4    value
+out v5    value
+out v6    value
+out v7    value
+out v8    value
+out v9    value
+out v10   value
+out v11   value
+out v12   value
+out v13   value
+out v14   value
+out v15   value
+out v16   value
+out now   value

@@ -109,6 +109,15 @@ fn crop(frames: usize, start: f32, end: f32) -> (usize, usize) {
     (at(start), at(end))
 }
 
+/// The sample at `part` of the way from the second of four to the third, on a
+/// curve through them (Catmull-Rom). A line would dull a sound that is played
+/// faster or slower, and add tones that are not in it.
+fn curve([before, a, b, after]: [f32; 4], part: f32) -> f32 {
+    let bend = 3.0 * (a - b) + after - before;
+    let turn = 2.0 * before - 5.0 * a + 4.0 * b - after;
+    a + 0.5 * part * (b - before + part * (turn + part * bend))
+}
+
 pub fn process(state: &mut State, p: &Ports) {
     let bytes = p.bytes(IN_SAMPLE);
     let found = wav(bytes);
@@ -161,7 +170,11 @@ pub fn process(state: &mut State, p: &Ports) {
             if part == 0.0 || whole + 1 >= last {
                 return a;
             }
-            a + (wav.sample(bytes, whole + 1, channel) - a) * part
+            let b = wav.sample(bytes, whole + 1, channel);
+            // At either end of the part the last one there stands for the next.
+            let before = if whole > first { wav.sample(bytes, whole - 1, channel) } else { a };
+            let after = if whole + 2 < last { wav.sample(bytes, whole + 2, channel) } else { b };
+            curve([before, a, b, after], part)
         };
         if wide == 1 {
             let both = match wav.channels {

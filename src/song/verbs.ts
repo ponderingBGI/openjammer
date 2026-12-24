@@ -16,6 +16,7 @@ import { descriptorForLane, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from './autom
 import type { SpecConn, SpecNode } from './spec';
 import { groupsOf } from './groups';
 import { partOf } from './rounds';
+import { markShift, shiftTime, type Shift } from './shiftTime';
 
 export interface NotePatch {
     tick?: number;
@@ -25,7 +26,8 @@ export interface NotePatch {
 }
 
 export type Verb =
-    | { kind: 'compound'; verbs: Verb[] }
+    /** `shift`: it takes back time that was put in or taken out, and what plays goes along. */
+    | { kind: 'compound'; verbs: Verb[]; shift?: Shift }
     | { kind: 'addSource'; source: Source }
     | { kind: 'removeSource'; sourceId: string }
     | { kind: 'addTrack'; index: number; track: ArrangementTrack }
@@ -70,7 +72,7 @@ export type Verb =
     | { kind: 'setPunchRange'; location?: Location }
     | { kind: 'rippleTracks'; atTick: number; deltaTick: number; trackIds: string[]; excludeClipIds?: string[]; includeLocations: boolean; clipIds?: string[]; locationIds?: string[] }
     | { kind: 'ripple'; atTick: number; deltaTick: number; trackIds: string[]; excludeClipIds?: string[]; includeLocations: boolean; clipIds?: string[]; locationIds?: string[] }
-    | { kind: 'insertTime'; atTick: number; durationTick: number; trackIds: string[]; splitIntersected: boolean; moveLocations: boolean }
+    | { kind: 'insertTime'; atTick: number; durationTick: number; trackIds: string[]; moveLocations: boolean }
     | { kind: 'removeTime'; atTick: number; durationTick: number; trackIds: string[]; moveLocations: boolean }
     | { kind: 'stretchClip'; clipId: string; timeRatio: number; pitchRatio: number; anchor: 'start' | 'end'; newSource: Source; newClip: ArrangementClip }
     | { kind: 'bounceClips'; trackId: string; fromTick: number; toTick: number; newSource: Source; newClip: ArrangementClip }
@@ -176,18 +178,36 @@ function updateClip(arr: Arrangement, clipId: string, transform: (clip: Arrangem
     validateClip(changed);
     return mapTrack(arr, ti, (track) => ({ ...track, clips: sortedClips(replaceAt(track.clips, ci, changed)) }));
 }
-function restoreTracksInverse(before: Arrangement, after: Arrangement, trackIds: string[]): Verb {
+function restoreTracksInverse(before: Arrangement, after: Arrangement, trackIds: string[]): Extract<Verb, { kind: 'compound' }> {
     const ids = new Set(trackIds);
     const verbs: Verb[] = [];
     for (const track of after.tracks) if (track.id && ids.has(track.id)) for (const clip of track.clips) verbs.push({ kind: 'removeClip', clipId: clip.id! });
     for (const track of before.tracks) if (track.id && ids.has(track.id)) for (const clip of track.clips) verbs.push({ kind: 'addClip', trackId: track.id, clip });
     return { kind: 'compound', verbs };
 }
+/** The lines of dials and levels as they were. */
+function restoreLinesInverse(before: Arrangement, after: Arrangement): Verb[] {
+    return before.tracks.flatMap((track, ti) => (track.automation ?? []).flatMap((lane, index): Verb[] => (lane === after.tracks[ti]!.automation?.[index] ? [] : [
+        { kind: 'removeAutomationLane', laneId: lane.id! },
+        { kind: 'addAutomationLane', trackId: track.id!, index, lane },
+    ])));
+}
+/** Marks, sections and the loop as they were: those that are still there go back, and those that went come back in their place. */
+function restoreLocationsInverse(before: Arrangement, after: Arrangement): Verb[] {
+    const left = new Map((after.locations ?? []).map((location) => [location.id, location]));
+    return (before.locations ?? []).flatMap((location, index): Verb[] => {
+        const now = left.get(location.id);
+        if (!now) return [{ kind: 'addLocation', index, location }];
+        if (now === location) return [];
+        return [{ kind: 'moveLocation', locationId: location.id!, startTick: location.startTick, endTick: location.endTick }];
+    });
+}
 
 export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; inverse: Verb } {
     switch (verb.kind) {
         case 'compound': {
             const result = applyVerbs(arr, verb.verbs);
+            if (verb.shift) markShift(result.next, verb.shift);
             return { next: result.next, inverse: { kind: 'compound', verbs: result.inverse } };
         }
         case 'addSource': {
@@ -545,77 +565,15 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             if (arr.locations) next.locations = locations;
             return { next, inverse: { ...verb, deltaTick: -verb.deltaTick, clipIds: movedIds, locationIds } };
         }
-        case 'insertTime': {
-            if (!(verb.durationTick > 0) || verb.atTick < 0) fail('invalid insert range');
-            const ids = new Set(verb.trackIds);
-            for (const id of ids) locateTrack(arr, id);
-            const existingIds = new Set(arr.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
-            const tracks = arr.tracks.map((track) => {
-                if (!track.id || !ids.has(track.id)) return track;
-                const clips: ArrangementClip[] = [];
-                for (const clip of track.clips) {
-                    const end = clip.startTick + clip.lengthTick;
-                    if (clip.startTick >= verb.atTick) clips.push({ ...clip, startTick: clip.startTick + verb.durationTick });
-                    else if (end > verb.atTick && verb.splitIntersected) {
-                        let rightId = `${clip.id}.split`;
-                        let suffix = 2;
-                        while (existingIds.has(rightId)) rightId = `${clip.id}.split#${suffix++}`;
-                        existingIds.add(rightId);
-                        clips.push(partOf(arr, clip, clip.startTick, verb.atTick));
-                        clips.push({ ...partOf(arr, clip, verb.atTick, end), id: rightId, startTick: verb.atTick + verb.durationTick });
-                    } else clips.push(clip);
-                }
-                return { ...track, clips: sortedClips(clips) };
-            });
-            const locations = verb.moveLocations ? (arr.locations ?? []).map((location) => location.startTick >= verb.atTick && !location.locked ? withOptional({ ...location, startTick: location.startTick + verb.durationTick }, 'endTick', location.endTick === undefined ? undefined : location.endTick + verb.durationTick) : location) : arr.locations;
-            const next: Arrangement = { ...arr, tracks };
-            if (locations) next.locations = locations;
-            const inverse = restoreTracksInverse(arr, next, verb.trackIds) as Extract<Verb, { kind: 'compound' }>;
-            if (verb.moveLocations && arr.locations) for (const location of arr.locations) {
-                const changed = next.locations?.find((item) => item.id === location.id);
-                if (changed && (changed.startTick !== location.startTick || changed.endTick !== location.endTick)) inverse.verbs.push({ kind: 'moveLocation', locationId: location.id!, startTick: location.startTick, endTick: location.endTick });
-            }
-            return { next, inverse };
-        }
+        case 'insertTime':
         case 'removeTime': {
-            if (!(verb.durationTick > 0) || verb.atTick < 0) fail('invalid remove range');
-            const cutEnd = verb.atTick + verb.durationTick;
-            const ids = new Set(verb.trackIds);
-            for (const id of ids) locateTrack(arr, id);
-            const existingIds = new Set(arr.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
-            const tracks = arr.tracks.map((track) => {
-                if (!track.id || !ids.has(track.id)) return track;
-                const clips: ArrangementClip[] = [];
-                for (const clip of track.clips) {
-                    const end = clip.startTick + clip.lengthTick;
-                    if (end <= verb.atTick) clips.push(clip);
-                    else if (clip.startTick >= cutEnd) clips.push({ ...clip, startTick: clip.startTick - verb.durationTick });
-                    else if (clip.startTick >= verb.atTick && end <= cutEnd) continue;
-                    else if (clip.startTick < verb.atTick && end <= cutEnd) clips.push(partOf(arr, clip, clip.startTick, verb.atTick));
-                    else if (clip.startTick >= verb.atTick && end > cutEnd) clips.push({ ...partOf(arr, clip, cutEnd, end), startTick: verb.atTick });
-                    else {
-                        let rightId = `${clip.id}.remove-right`;
-                        let suffix = 2;
-                        while (existingIds.has(rightId)) rightId = `${clip.id}.remove-right#${suffix++}`;
-                        existingIds.add(rightId);
-                        clips.push(partOf(arr, clip, clip.startTick, verb.atTick));
-                        clips.push({ ...partOf(arr, clip, cutEnd, end), id: rightId, startTick: verb.atTick });
-                    }
-                }
-                return { ...track, clips: sortedClips(clips) };
-            });
-            const locations = verb.moveLocations ? (arr.locations ?? []).map((location) => {
-                if (location.locked || location.startTick < cutEnd) return location;
-                return withOptional({ ...location, startTick: location.startTick - verb.durationTick }, 'endTick', location.endTick === undefined ? undefined : location.endTick - verb.durationTick);
-            }) : arr.locations;
-            const next: Arrangement = { ...arr, tracks };
-            if (locations) next.locations = locations;
-            const inverse = restoreTracksInverse(arr, next, verb.trackIds) as Extract<Verb, { kind: 'compound' }>;
-            if (verb.moveLocations && arr.locations) for (const location of arr.locations) {
-                const changed = next.locations?.find((item) => item.id === location.id);
-                if (changed && (changed.startTick !== location.startTick || changed.endTick !== location.endTick)) inverse.verbs.push({ kind: 'moveLocation', locationId: location.id!, startTick: location.startTick, endTick: location.endTick });
-            }
-            return { next, inverse };
+            if (!(verb.durationTick > 0) || verb.atTick < 0) fail('invalid time range');
+            for (const id of verb.trackIds) locateTrack(arr, id);
+            const by = verb.kind === 'insertTime' ? verb.durationTick : -verb.durationTick;
+            const next = shiftTime(arr, verb.atTick, by, new Set(verb.trackIds), verb.moveLocations);
+            const inverse = restoreTracksInverse(arr, next, verb.trackIds);
+            inverse.verbs.push(...restoreLinesInverse(arr, next), ...restoreLocationsInverse(arr, next));
+            return { next, inverse: { ...inverse, shift: { at: verb.atTick, by: -by } } };
         }
         case 'stretchClip': {
             if (!(verb.timeRatio > 0) || !(verb.pitchRatio > 0)) fail('stretch ratios must be positive');
