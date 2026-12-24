@@ -64,22 +64,30 @@ export class WebInputs {
         void this.list();
     }
 
-    /** Hear `name` (a listed one, `default` for the browser's own choice, or `off`). Fails with why not, in words for a person, and the one before goes on. */
-    async choose(name: string): Promise<void> {
+    /**
+     * Hear `name` (a listed one, `default` for the browser's own choice, or
+     * `off`), and whether that is still the choice once it is open. Fails with
+     * why not, in words for a person, and the one before goes on.
+     */
+    async choose(name: string): Promise<boolean> {
         const choice = ++this.choices;
         if (name === 'off') {
             this.close();
             this.tell();
-            return;
+            return true;
         }
         let stream: MediaStream | null;
         try {
             stream = await this.open(name);
         } catch (error) {
+            if (choice !== this.choices) return false;
             throw new Error(whyNoMicrophone(error), { cause: error });
         }
         if (!stream) throw new Error(`${name} is not plugged in.`);
-        if (choice !== this.choices) return stop(stream);
+        if (choice !== this.choices) {
+            stop(stream);
+            return false;
+        }
         this.close();
         const track = stream.getAudioTracks()[0]!;
         const quiet = this.door.play(stream);
@@ -88,6 +96,7 @@ export class WebInputs {
             stop(stream);
         };
         await this.list();
+        if (choice !== this.choices) return false;
         const { channelCount = 1, latency = 0 } = track.getSettings() as MediaTrackSettings & { latency?: number };
         this.now = { device: this.nameOf(track.label), channels: channelCount, latencyMs: latency * 1000 };
         track.addEventListener('ended', () => {
@@ -98,6 +107,7 @@ export class WebInputs {
             this.tell();
         });
         this.tell();
+        return true;
     }
 
     /** Shut it, and listen to the browser no more. */

@@ -107,6 +107,16 @@ export async function changeAudio(
     bridge: DesktopBridge | null = inDesktopCore() ? tauriBridge() : null,
 ): Promise<boolean> {
     if (!session) return false;
+    if (what === 'input' && session.openInput) {
+        useCoreAudioSettings.setState({ refused: null });
+        try {
+            // Another choice since: that one says how it went.
+            if (!(await session.openInput(String(value)))) return true;
+        } catch (error) {
+            useCoreAudioSettings.setState({ refused: error instanceof Error ? error.message : String(error) });
+            return false;
+        }
+    }
     useCoreAudioSettings.setState({ changing: what, refused: null });
     const { audio, input, answer } = await session.changeAudio(what, value);
     if (!answer.ok) {

@@ -68,8 +68,8 @@ describe('plugins to fetch', () => {
         expect(offers(hall('Acme'))).toBe(1);
         expect(offers(hall('Michael Willis and Rob vd Berg', false))).toBe(1);
         // What found the pack finds each that came of it.
-        expect(knownFor([pack])(hall('Michael Willis and Rob vd Berg'))).toMatchObject({ keywords: expect.arrayContaining(['plate', 'room']), goodFor: GOOD_FOR.get('Dragonfly Reverb') });
-        expect(knownFor([pack])(KIND)).toBeUndefined();
+        expect(knownFor([pack])(hall('Michael Willis and Rob vd Berg').plugin!)).toMatchObject({ keywords: expect.arrayContaining(['plate', 'room']), goodFor: GOOD_FOR.get('Dragonfly Reverb') });
+        expect(knownFor([pack])(KIND.plugin!)).toBeUndefined();
     });
 
     it('that come first are all in the list the app carries', () => {

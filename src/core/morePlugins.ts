@@ -37,7 +37,8 @@ export interface Offered {
 /** The plugins the app can fetch for this computer. An app from before there were any has none. */
 export const offeredPlugins = (bridge: DesktopBridge): Promise<Offered[]> => bridge.invoke<Offered[]>('core_plugin_list').catch(() => []);
 
-const same = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+/** One name, however it is spelt: "Dragonfly Hall" and `DragonflyHall`. */
+export const sameName = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 /** What a plugin is made with, and no word for what it does: a clap is a sound. */
 const HOW = new Set(['au', 'aax', 'clap', 'dsp', 'juce', 'rust', 'vst', 'vst3']);
@@ -45,27 +46,27 @@ const HOW = new Set(['au', 'aax', 'clap', 'dsp', 'juce', 'rust', 'vst', 'vst3'])
 /** The words a person has for it: what it says it is, and what it is known to be good for. */
 const meant = ({ name, words }: Offered): string[] => [...words.filter((word) => !HOW.has(word)), ...Object.keys(GOOD_FOR.get(name) ?? {})];
 
-/** Which one of those offered a plugin came as: by a name and a maker it gives, else by its own name. */
+/** Which one of those offered a plugin came as: by a name and a maker it gives (a file says no maker), else by its own name. */
 function comesAs(offered: readonly Offered[]): (plugin: Pick<KindPlugin, 'name' | 'vendor'>) => Offered | undefined {
-    const given = (name: string, by: string) => `${same(name)} ${same(by)}`;
-    const gives = new Map(offered.flatMap((one) => (one.gives ?? []).map(([name, by]) => [given(name, by), one] as const)));
-    const named = new Map(offered.map((one) => [same(one.name), one]));
-    return ({ name, vendor }) => gives.get(given(name, vendor)) ?? named.get(same(name));
+    const given = (name: string, by: string) => `${sameName(name)} ${sameName(by)}`;
+    const gives = new Map(offered.flatMap((one) => (one.gives ?? []).flatMap(([name, by]) => [by, ''].map((maker) => [given(name, maker), one] as const))));
+    const named = new Map(offered.map((one) => [sameName(one.name), one]));
+    return ({ name, vendor }) => gives.get(given(name, vendor)) ?? named.get(sameName(name));
 }
 
 /** What finds a plugin that is here: the words that found it before it was. */
-export function knownFor(offered: readonly Offered[]): (kind: Kind) => Pick<Action, 'keywords' | 'goodFor'> | undefined {
+export function knownFor(offered: readonly Offered[]): (plugin: Pick<KindPlugin, 'name' | 'vendor'>) => Pick<Action, 'keywords' | 'goodFor'> | undefined {
     const from = comesAs(offered);
-    return ({ plugin }) => {
-        const one = plugin && from(plugin);
+    return (plugin) => {
+        const one = from(plugin);
         return one && { keywords: meant(one), goodFor: GOOD_FOR.get(one.name) };
     };
 }
 
-/** One action per plugin that is not here, found by its name, its maker and what it is. */
-export function morePluginActions(offered: readonly Offered[], kinds: Iterable<Kind>, fetch: (plugin: Offered, ctx?: ActionCtx) => void): Action[] {
+/** One action per plugin that is not here, found by its name, its maker and what it is. `own` are those here that no kind stands for yet. */
+export function morePluginActions(offered: readonly Offered[], kinds: Iterable<Kind>, fetch: (plugin: Offered, ctx?: ActionCtx) => void, own: ReadonlyArray<{ name: string }> = []): Action[] {
     const from = comesAs(offered);
-    const here = new Set([...kinds].map(({ plugin }) => (plugin && plugin.installed !== false ? from(plugin) : undefined)));
+    const here = new Set([...[...kinds].flatMap(({ plugin }) => (plugin && plugin.installed !== false ? plugin : [])), ...own.map(({ name }) => ({ name, vendor: '' }))].map(from));
     return offered.filter((one) => !here.has(one)).map((plugin) => ({
         id: `plugin.fetch.${plugin.id}`,
         title: `Add ${plugin.name}`,
@@ -133,16 +134,21 @@ const sayWhy = (name: string, at: Position, holder: string | null, why: string |
     if (why) put({ names: [name], needs: [], place: nothing, at, holder, state: 'failed', why });
 };
 
+/** Where a plugin picked in the field goes: at the point, at the level that is shown, and on the cable that is chosen. */
+export function wantedAt(ctx?: ActionCtx): { at: Position; holder: string | null; wire: string | undefined } {
+    const holder = useCanvasNavigationStore.getState().currentViewNodeId;
+    const [wire, ...others] = useGraphStore.getState().selectedConnectionIds;
+    return { at: placeInSight(ROOM, holder, ctx?.point), holder, wire: others.length ? undefined : wire };
+}
+
 /** Fetch a plugin and put it where it was wanted: on the sound cable that is chosen, else where the hand pointed. */
 export async function fetchPlugin(binding: CoreGraphBinding, plugin: Offered, bridge: DesktopBridge, ctx?: ActionCtx): Promise<void> {
     const { name } = plugin;
-    const holder = useCanvasNavigationStore.getState().currentViewNodeId;
-    const at = placeInSight(ROOM, holder, ctx?.point);
-    const [wire, ...others] = useGraphStore.getState().selectedConnectionIds;
+    const { at, holder, wire } = wantedAt(ctx);
     const came = await fetched(binding, plugin, bridge, at, holder, (kinds) => {
         // What came with the one that was picked is in the field from now on.
-        const picked = kinds.filter((kind) => kind.plugin && same(kind.plugin.name) === same(name));
-        return placePlugins(binding, picked.length === 1 ? picked : kinds, { at, holder, wire: others.length ? undefined : wire, label: `Add ${name}` });
+        const picked = kinds.filter((kind) => kind.plugin && sameName(kind.plugin.name) === sameName(name));
+        return placePlugins(binding, picked.length === 1 ? picked : kinds, { at, holder, wire, label: `Add ${name}` });
     });
     sayWhy(name, at, holder, came?.why);
 }
