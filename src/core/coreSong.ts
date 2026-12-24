@@ -1251,18 +1251,35 @@ export async function bringSound(session: CoreSession, what: SoundDrop): Promise
         file = `${blobName(what.file.name).replace(/\.[A-Za-z0-9]+$/, '')}.wav`;
         name = what.name ?? (what.file.name.replace(/\.[^.]+$/, '') || file);
     } else {
-        const ref = parseBlobRef(await asSample(session, what.blob));
+        const given = parseBlobRef(what.blob);
+        // The song plays a file as it was made, and a WAV of it where the core does not read that.
+        const read = given && await soundFacts(session, given.hash);
+        const ref = typeof read === 'string' ? parseBlobRef(await asSample(session, what.blob)) : given;
         if (!ref) return 'not a sound of the library';
         hash = ref.hash;
         file = ref.name || 'sound.wav';
         name = what.name || ref.name.replace(/\.[^.]+$/, '') || `blob ${ref.hash.slice(0, 12)}`;
     }
+    const facts = await soundFacts(session, hash);
+    return typeof facts === 'string' ? facts : soundSource(facts, file, name);
+}
+
+/** What the engine said of the sounds that were brought in: a whole song takes it a moment to read. */
+const soundsKnown = new WeakMap<CoreSession, Map<string, SoundFacts>>();
+
+/** What the engine says of a sound, or why it cannot play it. */
+async function soundFacts(session: CoreSession, hash: string): Promise<SoundFacts | string> {
+    let known = soundsKnown.get(session);
+    if (!known) soundsKnown.set(session, (known = new Map()));
+    const said = known.get(hash);
+    if (said) return said;
     const answer = await session.request(`song sound ${hash}`);
     if (!answer.ok) return answer.reasons.join('; ') || 'the engine cannot play it in the song';
     const line = answer.lines.find((l) => l.head === 'sound');
     const facts = line ? parseSoundLine(line.rest) : null;
-    if (!facts || facts.hash !== hash) return 'the engine said nothing of it';
-    return soundSource(facts, file, name);
+    if (facts?.hash !== hash) return 'the engine said nothing of it';
+    known.set(hash, facts);
+    return facts;
 }
 
 // ---- following the engine ------------------------------------------------------------

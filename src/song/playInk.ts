@@ -13,6 +13,7 @@
 import { useArrangementStore, type BeatGoingOn } from '../store/arrangementStore';
 import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { beginSong, laneOf, type OpenLane } from './beginSong';
+import { songsComing } from '../core/songsAlong';
 import { EARLY_MS, keepPhrase, phraseLies, shownPhrase, useInk, type Phrase } from './ink';
 import { DEFAULT_PPQ, timebase } from './time';
 import type { Location } from './types';
@@ -107,6 +108,8 @@ export function playSong(): void {
         const kept = keepPhrase(phrase, on, { at, choose: false });
         return phrase.take && lies[0] - begin < SOON_MS * phrase.ticksPerMs ? [kept] : [];
     });
+    const songs = songsComing();
+    if (songs) soon.push(songs);
     const play = () => { playFrom(from); };
     if (!soon.length) play();
     else void Promise.race([Promise.allSettled(soon), new Promise((resolve) => setTimeout(resolve, SOON_MS))]).then(play);

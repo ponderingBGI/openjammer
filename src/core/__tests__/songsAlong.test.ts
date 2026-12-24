@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { Following, lastHeard, type Stretch } from '../songsAlong';
+
+/** 120 BPM: two beats a second, the first downbeat half a second in. */
+const GRID = { bpm: 120, first: 0.5 };
+
+/** Both places as they are said 30 times a second, the song's `late` seconds after the transport's. */
+function plays(following: Following, { beat, seconds, long, late = 0.03 }: { beat: number; seconds: number; long: number; late?: number }) {
+    for (let at = 0; at <= long; at += 1 / 30) following.hear(beat + at * 2, Math.max(0, seconds + at - late));
+}
+function follow() {
+    const told: Stretch[] = [];
+    return { told, following: new Following(GRID, (stretch) => told.push(stretch)) };
+}
+
+describe('a song that is played along with the timeline', () => {
+    it('lies beat on beat, from the beat it came in on to where it stopped, however late its words come', () => {
+        const { told, following } = follow();
+        // Its first downbeat on bar 3, for ten seconds.
+        plays(following, { beat: 8, seconds: 0.5, long: 10 });
+        following.end(true);
+        expect(told).toHaveLength(1);
+        expect(told[0]).toMatchObject({ from: 8, at: 0.5, goesOn: true });
+        expect(told[0]!.to).toBeCloseTo(28, 0);
+    });
+
+    it('begins with its file where that begins before a beat, and never before the timeline', () => {
+        const { told, following } = follow();
+        plays(following, { beat: 7, seconds: 0, long: 5 });
+        following.end();
+        expect(told[0]).toMatchObject({ from: 7, at: 0 });
+        const early = follow();
+        early.following.hear(0, 0.4);
+        plays(early.following, { beat: 0, seconds: 0.5, long: 5 });
+        early.following.end();
+        expect(early.told[0]!.from).toBeGreaterThanOrEqual(0);
+    });
+
+    it('is another part after a jump of either, and one word from before is none', () => {
+        const { told, following } = follow();
+        plays(following, { beat: 8, seconds: 0.5, long: 4 });
+        // The hand goes to another place in the song: sixteen beats on.
+        plays(following, { beat: 16, seconds: 12.5, long: 4 });
+        following.hear(24, 0.5);
+        plays(following, { beat: 24, seconds: 16.5, long: 2 });
+        following.end();
+        expect(told.map(({ from, at }) => ({ from, at }))).toEqual([{ from: 8, at: 0.5 }, { from: 16, at: 12.5 }]);
+        expect(told[1]!.to).toBeCloseTo(28, 0);
+    });
+
+    it('is nothing when it was only touched', () => {
+        const { told, following } = follow();
+        plays(following, { beat: 8, seconds: 0.5, long: 0.3 });
+        following.end();
+        expect(told).toEqual([]);
+    });
+
+    it('is kept once where a loop brought it back to the same place', () => {
+        const rounds = [0, 1, 2].map((round) => ({ node: 'deck', from: 0, to: 16, at: round * 8, goesOn: false }));
+        const other = { node: 'other', from: 4, to: 8, at: 0, goesOn: false };
+        expect(lastHeard([...rounds, other])).toEqual([other, rounds[2]]);
+    });
+});
