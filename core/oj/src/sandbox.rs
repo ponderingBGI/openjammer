@@ -3533,11 +3533,11 @@ fn stored_before(program: &Program, plan: &[Plan]) -> Vec<Vec<Slot>> {
             let Some(step) = steps.get(node as usize).copied().flatten() else {
                 continue;
             };
-            for input in &step.ins {
-                match input.slot {
+            for slot in step.ins.iter().flat_map(|input| input.slots()) {
+                match slot {
                     Slot::Blob(b) if stored.contains(&b) => {
-                        if !slots.contains(&input.slot) {
-                            slots.push(input.slot);
+                        if !slots.contains(&slot) {
+                            slots.push(slot);
                         }
                     }
                     slot => {
@@ -3705,6 +3705,7 @@ impl Sandbox {
                     slot: *slot,
                     min: 0.0,
                     max: 0.0,
+                    offset: None,
                     channels: 1,
                 };
                 io.blob(&input).is_empty()

@@ -18,6 +18,25 @@ export const CORE_KIND_KEY = 'coreKind';
  */
 export const CORE_DRIVEN_KEY = 'coreDriven';
 
+/**
+ * The `data` key that says what moves a dial around where the hand has it, by
+ * input. Such an input is wired and still the hand's: its constant counts.
+ */
+export const CORE_SWAYS_KEY = 'coreSways';
+/** One dial's movement: what stands on its cable (a `ctl.sway`, by its id at this level) and what that is set to. */
+export interface Sway {
+    node: string;
+    /** How much of the dial's way it takes, from -1 to 1. */
+    depth: number;
+    /** What the source is when nothing moves. */
+    rest: number;
+    /** The dial's ends. */
+    min: number;
+    max: number;
+}
+/** What moves the dial of `port`, off its node's `data`. */
+export const swayOf = (data: unknown, port: string): Sway | undefined => (data as Record<typeof CORE_SWAYS_KEY, Record<string, Sway> | undefined> | undefined)?.[CORE_SWAYS_KEY]?.[port];
+
 /** On a microphone with a track in the song: that track, and whether what is sung now is heard with it ({@link MicTrack}). */
 export const CORE_MIC_TRACK_KEY = 'coreMicTrack';
 export interface MicTrack {

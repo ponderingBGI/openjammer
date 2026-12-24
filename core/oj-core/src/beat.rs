@@ -61,7 +61,7 @@ fn tie_order(program: &Program) -> Vec<usize> {
     };
     let reads_from = |reader: usize, writer: usize| {
         let mut ins = steps(program, reader).iter().flat_map(|s| &s.ins);
-        reader != writer && ins.any(|input| writes(writer, input.slot))
+        reader != writer && ins.any(|input| input.slots().any(|slot| writes(writer, slot)))
     };
     let mut order = Vec::with_capacity(n);
     while order.len() < n {
@@ -174,7 +174,8 @@ impl Beat {
         let rate = match k {
             0 => self.main_rate,
             _ => self.rates[k]
-                .and_then(|input| Some(engine.value(input.slot)?.clamp(input.min, input.max)))
+                .filter(|input| matches!(input.slot, Slot::Value(_)))
+                .map(|input| input.number(|slot| engine.value(slot).unwrap_or(0.0)))
                 .filter(|rate| *rate > 0.0)
                 .unwrap_or(50.0),
         };
@@ -301,6 +302,45 @@ mod tests {
             }
         }
         assert!(ticks >= 600, "{ticks}");
+    }
+
+    #[test]
+    fn what_moves_a_rate_moves_the_beat_and_its_clock_goes_first() {
+        let mut kinds = Kinds::new();
+        for text in [
+            "kind t.tone\nout audio stream",
+            "kind t.clock\nclock own\nin rate value default=50 min=0 max=100\nout move value as=offset",
+        ] {
+            let kind = parse_kind(text).unwrap();
+            kinds.insert(kind.id.clone(), kind);
+        }
+        /// Every output is a half.
+        struct Half;
+        impl Runner for Half {
+            fn run(&mut self, step: &Step, io: &mut crate::Io<'_>) {
+                for slot in &step.outs {
+                    io.set_value(*slot, 0.5);
+                }
+            }
+        }
+        let text = "node t t.tone\nnode late t.clock rate=10\nnode first t.clock\nwire first.move -> late.rate";
+        let program = compile(&Patch::parse(text).unwrap(), &kinds).unwrap();
+        let mut beat = Beat::new(&program, 48_000, 60.0);
+        let named = |clock: u32| {
+            let tick = &program.ticks[(clock - MAIN) as usize - 1];
+            program.nodes[tick.node as usize].as_str()
+        };
+        let order: Vec<&str> = beat.clocks().into_iter().map(named).collect();
+        assert_eq!(order, ["first", "late"]);
+        let mut engine = Engine::new(program.clone(), 48_000.0, 64);
+        for clock in beat.clocks() {
+            engine.tick(&mut Half, clock as usize - 2, 0);
+        }
+        engine.block(&mut Half, 64);
+        beat.pass(64);
+        let due = core::iter::from_fn(|| beat.tick(&engine)).find(|due| named(due.clock) == "late");
+        // 10 a second, and half of the way from 0 to 100.
+        assert_eq!(due.unwrap().frames, 48_000 / 60);
     }
 
     #[test]
