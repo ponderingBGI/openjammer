@@ -974,8 +974,8 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
     const [hash] = await keptBlobs(page);
 
     // What the canvas asks of a file dropped on a track: its length and peaks, decoded off the audio thread.
-    const said = await asked(page, `song sound ${hash}`);
-    expect(said.find((l) => l.startsWith(`sound ${hash} `))).toMatch(/ frames=4800 rate=48000 channels=1 peaks="/);
+    // The file is there a moment before the door knows of it.
+    await expect.poll(async () => (await asked(page, `song sound ${hash}`)).find((l) => l.startsWith(`sound ${hash} `)) ?? '').toMatch(/ frames=4800 rate=48000 channels=1 peaks="/);
     expect(workers.some((url) => url.includes('ojEngineWorker'))).toBe(true);
 
     // A song that plays it, and a sound the project does not hold.
