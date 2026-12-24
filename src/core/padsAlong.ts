@@ -18,26 +18,41 @@ import type { CoreModel } from './projection';
 
 const KEPT = 'openjammer.pads-along';
 
-/** Hand on what the pads press here, or nothing: a project from outside the set has its own. */
+const kept = () => JSON.parse(sessionStorage.getItem(KEPT) ?? '{}') as Record<string, unknown>;
+
+/** Hand on what the pads press here, or nothing: a project from outside the set has its own. What the song before put on a pad goes on through this one, also where it has no card of the device, or the pad turns something here. */
 export function takePadsAlong(session: Pick<CoreSession, 'patch' | 'insides'>, along: boolean): void {
     const { library } = useDevices.getState();
-    const by: Record<string, string> = {};
-    if (along) for (const { name, does } of midiNodes(session)) if (name && does) by[deviceKey(library, name)] ??= does;
     try {
-        sessionStorage.setItem(KEPT, JSON.stringify(by));
+        const here: Record<string, string> = {};
+        // Joined here as well: the card may have come in this moment, with nothing on it yet.
+        if (along) for (const { name, does } of midiNodes(session)) if (name && does) here[deviceKey(library, name)] ??= writeDoes(withPadsBefore(readDoes(does), padsBefore(name), ownOf(name), () => false));
+        sessionStorage.setItem(KEPT, JSON.stringify(along ? { ...kept(), ...here } : {}));
     } catch {
         // No storage: the next song has the pads it was made with.
     }
 }
 
+/** What a device presses as it comes, which nobody chose. */
+const ownOf = (name: string): Does => readDoes(faceFor(useDevices.getState(), name)?.does ?? '');
+
 /** What the pads of a device pressed in the song before. */
 export function padsBefore(name: string): Does {
     try {
-        const by = JSON.parse(sessionStorage.getItem(KEPT) ?? '{}') as Record<string, unknown>;
-        const does = by[deviceKey(useDevices.getState().library, name)];
+        const does = kept()[deviceKey(useDevices.getState().library, name)];
         return readDoes(typeof does === 'string' ? does : '');
     } catch {
         return new Map();
+    }
+}
+
+/** A hand changed what the pads of a device press here: the song before has no more say, also when the page is loaded again. */
+export function forgetPadsBefore(name: string): void {
+    try {
+        const { [deviceKey(useDevices.getState().library, name)]: _, ...by } = kept();
+        sessionStorage.setItem(KEPT, JSON.stringify(by));
+    } catch {
+        // No storage: nothing was handed over.
     }
 }
 
@@ -65,7 +80,7 @@ export function withPadsBefore(does: Does, before: Does, own: Does, busy: (sourc
 export function doesHere(model: Pick<CoreModel, 'patch'>, local: string, before: boolean): string | null {
     const name = textOf(model, local, 'name');
     const written = model.patch.nodes.get(local)?.sets.has('does') ? textOf(model, local, 'does') : null;
-    const own = readDoes(faceFor(useDevices.getState(), name)?.does ?? '');
+    const own = ownOf(name);
     const wired = new Set(model.patch.wires.values());
     const busy = [...readMap(textOf(model, local, 'map'))].filter(([output]) => wired.has(`${local}.${output}`)).map(([, { source }]) => source);
     const does = written === null ? own : readDoes(written);

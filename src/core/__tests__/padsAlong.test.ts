@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useDevices } from '../../midi/deviceStore';
 import { readDoes, writeDoes } from '../../midi/does';
 import { MINILAB_3 } from '../../midi/minilab3';
-import { doesHere, takePadsAlong, withPadsBefore } from '../padsAlong';
+import { doesHere, forgetPadsBefore, takePadsAlong, withPadsBefore } from '../padsAlong';
 import { docFromLines, quoteText } from '../protocol';
 
 const PORT = 'Minilab3 MIDI';
@@ -25,6 +25,25 @@ describe('the pads of the song before', () => {
         expect(here(`${OWN} next=n40@10`)).toBeNull();
         expect(doesHere(song(OWN), 'keys', false)).toBeNull();
         takePadsAlong(song(`${OWN} next=n40@10`), false);
+        expect(here(OWN)).toBeNull();
+    });
+
+    it('go on through a song that has no card of the device', () => {
+        takePadsAlong(song(`${OWN} next=n40@10`), true);
+        takePadsAlong({ patch: docFromLines(['node out audio.out']), insides: new Map() }, true);
+        expect(here(OWN)).toBe(`${OWN} next=n40@10`);
+        // Its card has come, and nothing is on it yet.
+        takePadsAlong(song(OWN), true);
+        expect(here(OWN)).toBe(`${OWN} next=n40@10`);
+        takePadsAlong(song(`${OWN} next=n41@10`), true);
+        expect(here(OWN)).toBe(`${OWN} next=n41@10`);
+    });
+
+    it('have no more say once a hand changed a pad of that device here', () => {
+        takePadsAlong(song(`${OWN} next=n40@10`), true);
+        forgetPadsBefore('nanoKONTROL2');
+        expect(here(OWN)).toBe(`${OWN} next=n40@10`);
+        forgetPadsBefore(PORT);
         expect(here(OWN)).toBeNull();
     });
 

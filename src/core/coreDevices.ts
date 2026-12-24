@@ -41,7 +41,7 @@ import { arriveLines, midiNodes, takeDials, textOf } from './deviceEdits';
 import { flips } from './flips';
 import { dialOf, holdOf } from './joins';
 import { morphAt } from './morph';
-import { doesHere, padsBefore } from './padsAlong';
+import { doesHere, forgetPadsBefore, padsBefore } from './padsAlong';
 import { emptyOverlay, type CoreModel } from './projection';
 import { press } from './presses';
 import { formatNumber, quoteText } from './protocol';
@@ -318,13 +318,14 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     };
 
     /** Hold a button on the screen and hit a pad, a button or the pedal: that presses it from now on, and hit once more it does not. */
-    const joinButton = (word: string, id: string, does: Does, heard: Heard): void => {
+    const joinButton = (word: string, id: string, does: Does, port: string, heard: Heard): void => {
         const { local, holder } = splitStoreId(id);
         const level = scopeOf(binding.model(), session.insides, holder);
         const controls = level ? controlsOf(level.model, local) : [];
         const [type, , source] = controls[controlFor(controls, heard)] ?? (heard.what === 'cc' && String(heard.number) === PEDAL ? ['button', '', PEDAL] as const : []);
         if (!source || (type !== 'pad' && type !== 'button')) return;
         heldIsJoined();
+        forgetPadsBefore(port);
         void binding.applyEdit(() => [`set ${local}.does ${quoteText(writeDoes(boundTo(does, word, source)))}`], 'Connect', { holder });
     };
 
@@ -335,7 +336,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const done = new Set<string>();
         for (const { id, does: written } of nodes) {
             const does = readDoes(written ?? faceFor(useDevices.getState(), port)?.does ?? '');
-            if (word) joinButton(word, id, does, heard);
+            if (word) joinButton(word, id, does, port, heard);
             else for (const [each, source] of does) if (!done.has(each) && hears(readSource(source)!, heard)) {
                 done.add(each);
                 press(each, does);
@@ -414,9 +415,9 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
                 offering = setTimeout(offerDials, RESTS_MS);
             }
             if (!named.length) {
-                // A pad the song before gave a button presses it here too, also with the touch that brings its device.
+                // A pad the song before gave a button presses it here too, also with the touch that brings its device; not while a button is held for it.
                 const does = padsBefore(port);
-                const word = !arrived.has(port) && pressed(heard) && [...does].find(([, source]) => hears(readSource(source)!, heard))?.[0];
+                const word = !arrived.has(port) && pressed(heard) && !heldButton() && [...does].find(([, source]) => hears(readSource(source)!, heard))?.[0];
                 if (!arrived.has(port) && !(heard.what === 'note' && heard.raw === 0)) void arrive(port);
                 if (word) press(word, does);
                 const held = coming.get(port);

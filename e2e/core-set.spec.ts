@@ -123,8 +123,12 @@ test('a set', async ({ page }, testInfo) => {
 test('a pad', async ({ page }, testInfo) => {
     await open(page, testInfo.outputPath('p'));
     // What the engine would say of a controller: there is none here.
-    const says = (line: string) => page.evaluate((said) => (window as unknown as { __say(line: string): void }).__say(said), line);
-    const pad = async () => { await says('heard "Minilab3 MIDI" 99 28 5a'); await says('heard "Minilab3 MIDI" 89 28 00'); };
+    const says = async (...lines: string[]) => {
+        await page.waitForFunction(() => '__say' in window);
+        await page.evaluate((said) => said.forEach((line) => (window as unknown as { __say(line: string): void }).__say(line)), lines);
+    };
+    // Hit and let go of in one go: the hit may bring the next song.
+    const pad = () => says('heard "Minilab3 MIDI" 99 28 5a', 'heard "Minilab3 MIDI" 89 28 00');
     await name(page).click();
     for (const song of ['Noon', 'Dusk']) await page.getByTestId('set-add').filter({ hasText: song }).click();
     await page.keyboard.press('Escape');
@@ -151,4 +155,27 @@ test('a pad', async ({ page }, testInfo) => {
     await says('midi here 1 "Minilab3 MIDI"');
     await pad();
     await expect(name(page)).toHaveText('Dusk', { timeout: 15_000 });
+
+    // Let go of in one song, it stays so when the page is loaded again.
+    await page.keyboard.press('PageUp');
+    await expect(name(page)).toHaveText('Noon', { timeout: 15_000 });
+    const named = async (has: boolean) => {
+        await page.mouse.move(5, 300);
+        await next(page).hover();
+        const hint = page.getByRole('tooltip', { includeHidden: true });
+        await (has ? expect(hint).toContainText('Pad 5') : expect(hint).not.toContainText('Pad 5'));
+    };
+    await says('midi opened 1 "Minilab3 MIDI"');
+    await expect(page.getByRole('group', { name: 'Arturia MiniLab 3' })).toBeVisible({ timeout: 10_000 });
+    await named(true);
+    await page.mouse.down();
+    await pad();
+    await page.waitForTimeout(150);
+    await page.mouse.up();
+    await named(false);
+    await page.reload();
+    await expect(name(page)).toHaveText('Noon', { timeout: 15_000 });
+    await says('midi here 1 "Minilab3 MIDI"');
+    await page.waitForTimeout(500);
+    await named(false);
 });
