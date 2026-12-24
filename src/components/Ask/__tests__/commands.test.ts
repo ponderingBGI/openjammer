@@ -195,6 +195,22 @@ describe('the commands that fit', () => {
         expect(pitches().filter((pitch, i) => pitch === before[i]!)).toHaveLength(1);
     });
 
+    it('make the notes of the song swing, and leave them there when asked twice', () => {
+        registerAll(songCommands());
+        const song = structuredClone(SONG);
+        const at = song.ppq! / 2;
+        const { notes } = song.sources!.line as unknown as { notes: Array<{ tick: number }> };
+        notes.forEach((note, i) => { note.tick = i * at; });
+        const { getState } = useArrangementStore;
+        getState().setArrangement(song);
+        const places = () => (getState().arrangement!.sources!.line as unknown as { notes: Array<{ tick: number }> }).notes.map(({ tick }) => tick);
+        const say = (words: string) => commandNamed(words, buildPaletteCtx())!.run(buildPaletteCtx());
+        say('swing');
+        expect(places()).toEqual([0, at * 4 / 3, at * 2]);
+        say('shuffle');
+        expect(places()).toEqual([0, at * 4 / 3, at * 2]);
+    });
+
     it('mean the whole song where nothing is chosen, and the clip one is inside of', () => {
         registerAll(songCommands());
         const song = structuredClone(SONG);
