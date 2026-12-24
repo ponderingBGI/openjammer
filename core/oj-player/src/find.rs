@@ -243,7 +243,7 @@ impl Finder {
             }
             // Of two that are as strong the first counts.
             let last = attacks.last().map_or(f64::MIN, |a| a.at);
-            let begins = self.begins(at * STEP);
+            let begins = self.begins(at * STEP, &steps[at]);
             if (begins - last) < 0.03 * self.rate as f64 {
                 continue;
             }
@@ -255,20 +255,28 @@ impl Finder {
         attacks
     }
 
-    /// The frame that a rise around the hop `at` begins on.
-    fn begins(&self, at: usize) -> f64 {
+    /// The frame that a rise around the hop `at` begins on, looked for in the
+    /// band that rises the most: in the others what sounded before may still
+    /// ring, and go up and down with its own waves.
+    fn begins(&self, at: usize, rises: &[f32; 3]) -> f64 {
+        let band = (1..3).fold(0, |most, band| match rises[band] > rises[most] {
+            true => band,
+            false => most,
+        });
         let from = at.saturating_sub(2 * STEP);
         let hops = &self.loud[from..(at + 2 * STEP).min(self.loud.len())];
-        // In the band where it rises the most, by how loud it is and not by
-        // its power, so that the band's loudness before counts for little.
-        let level = |hop: &[f32; 3]| -> f32 { hop.iter().map(|p| p.sqrt()).sum() };
+        // By how loud it is and not by its power, so that the band's loudness
+        // before counts for little.
+        let level = |hop: &[f32; 3]| hop[band].sqrt();
         let mut most = 0;
         for (n, hop) in hops.iter().enumerate() {
             if level(hop) > level(&hops[most]) {
                 most = n;
             }
         }
-        let floor = hops[..=most].iter().map(level).fold(f32::MAX, f32::min);
+        // Before the first of the song there was silence.
+        let silence = if at < 2 * STEP { 0.0 } else { f32::MAX };
+        let floor = hops[..=most].iter().map(level).fold(silence, f32::min);
         let line = floor + 0.15 * (level(&hops[most]) - floor);
         let first = (0..=most).rev().find(|n| level(&hops[*n]) <= line);
         let first = first.map_or(0, |n| n + 1).min(most);
