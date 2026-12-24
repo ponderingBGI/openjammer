@@ -7,7 +7,6 @@
  * (`strips` in `core/oj-timeline/src/song.rs`).
  */
 
-import { evaluateAutomation } from './automation';
 import type { AutomationPoint, MidiSource } from './types';
 
 /** Named as the outputs of a keyboard and the inputs of an instrument are. */
@@ -23,7 +22,19 @@ const RESTED = 60;
 const NEAR = 0.004;
 
 /** Where a strip is at `tick` of its line; at rest when it has none. */
-export const stripAt = (line: Line | undefined, tick: number): number => evaluateAutomation(line ?? [], tick, 'Linear') ?? 0;
+export function stripAt(line: Line | undefined, tick: number): number {
+    if (!line?.length) return 0;
+    // Asked for every other pixel of a clip that is drawn.
+    let [before, after] = [-1, line.length];
+    while (after - before > 1) {
+        const middle = (before + after) >> 1;
+        if (line[middle]!.tick < tick) before = middle;
+        else after = middle;
+    }
+    const [a, b] = [line[before], line[after]];
+    if (!a || !b) return (a ?? b)!.value;
+    return a.value + (b.value - a.value) * ((tick - a.tick) / (b.tick - a.tick));
+}
 
 /** The way a strip went, now that it is pushed to `value`. It stood at `was` before there was a line. */
 export function pushed(line: Line | undefined, tick: number, value: number, was = 0): Line {

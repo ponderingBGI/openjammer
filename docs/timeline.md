@@ -132,7 +132,8 @@ song keeps its own. All of it is one step of undo, and the instruments made for 
 back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
 in `src/core/coreSong.ts`). Each part is as loud beside the others, and as far to a side, as the file
 has it when the part begins (volume, expression and pan), and all of them are turned down together by
-the root of how many they are, so a song of ten parts is about as loud as one instrument.
+the root of how many they are, so a song of ten parts is about as loud as one instrument. Its bends
+and its modulation wheel stay with the notes.
 
 **A project of another program into the song** (`src/song/dropProject.ts`,
 `src/song/files/readDawproject.ts`). A DAWproject, the open format Bitwig Studio, Studio One and Cubase
@@ -346,7 +347,8 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
   as it is and heard with the new one; a copy that shares its notes with others gets its own.
 - **Bends and vibrato stay with the notes** (`src/song/strips.ts`). Where the pitch strip and the
   mod strip went is kept in the notes' source, so it goes wherever the clip goes. Over a clip only
-  what the hand moved is written over what was there.
+  what the hand moved is written over what was there. In the clip a bent note is drawn where it goes,
+  and one with vibrato quivers (`clipPaint.ts`).
 - **Struck a hair early, it is not lost.** A note that comes up to 60 ms before a clip, the next round
   of a loop or the first bar of a new clip begins, and is held over that line, is the first note
   there.
@@ -1142,8 +1144,8 @@ else: as one zip in a page, into a new folder on the desktop. A track's file is 
 song, through its effects, its level and its groups, and without the master. All files begin at bar 1
 and are as long as the song's, so they line up wherever they are put, and laid on each other they are
 the song before its master. A track that is not heard, a group (its tracks have files) and a finished
-song to compare with have none (`src/components/Export/trackFiles.ts`). A MIDI file with the notes, the
-tempos, the meters and the marks lies beside them (`src/song/files/writeMidi.ts`): Pro Tools, Ableton Live
+song to compare with have none (`src/components/Export/trackFiles.ts`). A MIDI file with the notes and
+their bends, the tempos, the meters and the marks lies beside them (`src/song/files/writeMidi.ts`): Pro Tools, Ableton Live
 and any other program take the song from these.
 
 **Other program** writes one file, a DAWproject, which Bitwig Studio, Studio One and Cubase open as
