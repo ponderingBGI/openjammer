@@ -3269,6 +3269,8 @@ fn a_plugin_that_is_waited_for_is_there_before_the_scan_ends() {
     let wanted = s.0.join("clap/z last.clap");
     std::fs::copy(&built().1, &wanted).unwrap();
     let wanted = wanted.canonicalize().unwrap().display().to_string();
+    // The other one, by a name that is not the one the scan has for it.
+    let other = format!("{}/../clap/oj-test.clap", s.path("clap"));
     let clap = s.path("clap");
     let addons = s.path("addons");
     // Its name is known without loading it.
@@ -3281,14 +3283,18 @@ fn a_plugin_that_is_waited_for_is_there_before_the_scan_ends() {
     let listener = Listener::join(&patch);
     served.tell(&["addon", "add", "clap"]);
     for probed in [2, 0] {
-        served.tell(&["scan", "first", &wanted]);
-        let heard = listener.until("found ", Duration::from_secs(60));
-        let found = heard.last().unwrap();
-        assert!(
-            found.starts_with(&format!("found {} ", oj_core::Const::Text(wanted.clone())))
-                && found.split(' ').any(|kind| kind == GAIN),
-            "{found}"
-        );
+        let [first, second] =
+            [&wanted, &other].map(|file| oj_core::Const::Text(file.clone()).to_string());
+        served.tell(&["scan", "first", &first, &second]);
+        for file in [first, second] {
+            let heard = listener.until("found ", Duration::from_secs(60));
+            let found = heard.last().unwrap();
+            assert!(
+                found.starts_with(&format!("found {file} "))
+                    && found.split(' ').any(|kind| kind == GAIN),
+                "{found}"
+            );
+        }
         let heard = listener.until("scanned ", Duration::from_secs(60));
         assert_eq!(
             heard.last().unwrap(),
@@ -3301,7 +3307,7 @@ fn a_plugin_that_is_waited_for_is_there_before_the_scan_ends() {
     let added = served.tell(&["node", "g", GAIN]);
     assert!(added.trim_end().ends_with("ok"), "{added}");
     // One that is not there is not waited for.
-    served.tell(&["scan", "first", "/not/there.clap"]);
+    served.tell(&["scan", "first", "\"/not/there.clap\""]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(heard.iter().all(|l| !l.starts_with("found ")), "{heard:#?}");
 }

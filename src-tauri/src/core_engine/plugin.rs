@@ -37,14 +37,25 @@ struct Way<'a> {
 pub struct Installed {
     /// The kinds the plugins make; none when the person said no.
     pub kinds: Vec<String>,
+    /// The files they are in now, for the engine to read before others.
+    pub files: Vec<String>,
     /// The plugins that are not installed though nobody said no: the name, and why.
     pub refused: Vec<(String, String)>,
+}
+
+impl Installed {
+    /// Take in one that was installed.
+    pub(super) fn put(&mut self, told: Told) {
+        self.kinds.extend(told.kinds);
+        self.files.push(told.to);
+    }
 }
 
 /// What `oj plugins install --json` says.
 #[derive(Debug, serde::Deserialize)]
 pub(super) struct Told {
     pub(super) there: String,
+    pub(super) to: String,
     #[serde(default)]
     pub(super) kinds: Vec<String>,
 }
@@ -258,7 +269,7 @@ pub fn install(
     }
     for (name, (plugin, _folder), _) in &ready {
         match tell(oj, plugin, Some("--replace")) {
-            Ok(told) => done.kinds.extend(told.kinds),
+            Ok(told) => done.put(told),
             Err(why) => done.refused.push((name.to_string(), why)),
         }
     }
@@ -359,9 +370,9 @@ pub(crate) mod tests {
 name=$(basename "$3") is=$(cat "$3")
 echo "$4 $name" >> '{}'
 [ $is = windows ] && {{ echo "it is made for Windows" >&2; exit 1; }}
-[ $4 = --show ] && {{ [ $is = broken ] && is=none; echo "{{\"there\":\"$is\"}}"; exit; }}
+[ $4 = --show ] && {{ [ $is = broken ] && is=none; echo "{{\"to\":\"/own/$name\",\"there\":\"$is\"}}"; exit; }}
 [ $is = broken ] && {{ echo "it does not load" >&2; exit 1; }}
-echo "{{\"there\":\"$is\",\"kinds\":[\"clap.$name\"]}}"
+echo "{{\"to\":\"/own/$name\",\"there\":\"$is\",\"kinds\":[\"clap.$name\"]}}"
 "#,
             log.display()
         );
@@ -436,6 +447,10 @@ echo "{{\"there\":\"$is\",\"kinds\":[\"clap.$name\"]}}"
         assert_eq!(
             done.kinds,
             ["clap.Hall.vst3", "clap.Room.clap", "clap.Plate.clap"]
+        );
+        assert_eq!(
+            done.files,
+            ["/own/Hall.vst3", "/own/Room.clap", "/own/Plate.clap"]
         );
         let refused: Vec<&str> = done.refused.iter().map(|(name, _)| &**name).collect();
         assert_eq!(refused, ["Win.clap", "Torn.clap"]);

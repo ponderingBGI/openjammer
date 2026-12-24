@@ -38,6 +38,7 @@ import {
     printOp,
     editRequests,
     songOpsRequest,
+    quoteText,
     unquoteText,
     type Addon,
     type CoreDoc,
@@ -245,7 +246,7 @@ export interface CoreSessionEvents {
      * or why it could not scan. The session reads the kinds again by itself.
      */
     scanned: (result: CoreScan) => void;
-    /** The file a scan was to read first is read (`scan first <file>`), and the scan goes on: its kinds, which the session has read by now. */
+    /** A file a scan was to read first is read (`scan first "<file>"`), and the scan goes on: its kinds, which the session has read by now. */
     found: (file: string, kinds: readonly string[]) => void;
     /**
      * The patch or layout inside a kind made of a patch changed, or its ports
@@ -1677,11 +1678,11 @@ export class CoreSession {
     /**
      * Look for plugins on the engine's computer (`scan`), probing again a file
      * that was left out (`retry` its path) or every one (`'all'`). Resolves
-     * once the engine started; the result comes as a `scanned` event. The file
-     * `first` is read before the others, and said by itself (`found`).
+     * once the engine started; the result comes as a `scanned` event. The files
+     * `first` are read before the others, and said by themselves (`found`).
      */
-    scan(retry?: string, first?: string): Promise<CoreAnswer> {
-        return this.request(retry ? `scan retry ${retry}` : first ? `scan first ${first}` : 'scan');
+    scan(retry?: string, first: readonly string[] = []): Promise<CoreAnswer> {
+        return this.request(retry ? `scan retry ${retry}` : ['scan', ...(first.length ? ['first', ...first.map(quoteText)] : [])].join(' '));
     }
 
     /** The add-ons and which are on, and whether one a file needs is added without asking (`addons`). Throws why when the engine refused. */
