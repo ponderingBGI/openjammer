@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { loadBundle, loadExample, reachesOutside, readIndex, type Fetcher } from '../src/core/web/webAssets';
+import { loadBundle, loadExample, readIndex, type Fetcher } from '../src/core/web/webAssets';
 
 // The staged folder; another (a test's copy) when named.
 const out = resolve(process.argv[2] ?? join(import.meta.dir, '..', 'public', 'core-web'));
@@ -44,7 +44,7 @@ try {
   fail(`index.json: ${error instanceof Error ? error.message : String(error)}`);
 }
 
-const listed = [index.engine, index.addons, ...index.kinds.flatMap((k) => [k.manifest, k.inside, k.module]), ...index.examples.flatMap((e) => [e.patch, e.layout, e.song, ...(e.blobs ?? [])]), ...index.sounds].filter((f) => f !== undefined);
+const listed = [index.engine, index.addons, index.kinds, ...index.examples.flatMap((e) => [e.patch, e.layout, e.song, ...(e.blobs ?? [])]), ...index.sounds].filter((f) => f !== undefined);
 const named = new Set(listed.map((f) => f.file));
 
 // Every file listed is there, and its bytes are the ones listed.
@@ -65,14 +65,8 @@ for (const file of walk(out)) if (file !== 'index.json' && !named.has(file)) dif
 
 if (differ.length) fail(`public/core-web does not match its index:\n  ${differ.join('\n  ')}`);
 
-// No kind that runs a worker program or reaches outside itself (`needs net`, ...): those stay out of a page.
-const outside = index.kinds.flatMap((kind) => {
-  const why = reachesOutside(readFileSync(join(out, kind.manifest.file), 'utf8'));
-  return why ? [`${kind.id}: ${why}`] : [];
-});
-if (outside.length) fail(`public/core-web holds kinds a page may not run:\n  ${outside.join('\n  ')}`);
-
-// As the page loads it: the engine, every kind and the example it starts with.
+// As the page loads it: the engine, every kind and the example it starts with. It refuses a kind that runs a
+// worker program or reaches outside itself (`needs net`, ...).
 const first = index.examples[0]?.name;
 if (!first) fail('index.json lists no example for a page to start with');
 try {

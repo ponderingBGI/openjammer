@@ -28,6 +28,12 @@ describe('the sockets of a card at rest', () => {
         expect([...restSockets('in', plugin, ends({ audio: ['mic'] })).shown]).toEqual(['audio']);
     });
 
+    it('are the sound of a plugin that also gives notes, until those have a cable', () => {
+        const synth = [{ id: 'audio', value: false }, { id: 'notes:out', value: false, notes: true, aside: true }];
+        expect([...restSockets('out', synth, new Map()).shown]).toEqual(['audio']);
+        expect([...restSockets('out', synth, ends({ 'notes:out': ['piano'] })).shown]).toEqual(['notes:out']);
+    });
+
     it('keep the way in for notes when only a dial has a cable left', () => {
         expect([...restSockets('in', KEYS, ends({ bend: ['keys'] })).shown].sort()).toEqual(['bend', 'notes']);
         expect([...restSockets('out', KEYS, ends({ bend: ['synth'] })).shown].sort()).toEqual(['bend', 'notes']);

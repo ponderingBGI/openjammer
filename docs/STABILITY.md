@@ -45,6 +45,7 @@ A kind says what it needs in its `kind.oj`, one line each: `limit`, `latency`, a
 | A controller drops out | Its held notes and pedal are let go. It plays again within a second of being back. |
 | The engine ends in the middle of a recording | What was recorded up to the last moment is kept as a take when the project is opened again. |
 | The engine ends while a song plays | The next one, started at once, plays on where the song would be by then, in time with whoever played on, with no count-in. Loops and the player's songs play on with it. When that one ends within five seconds too, the next stands where the song was. |
+| The engine hangs and nothing sounds (Linux) | It ends itself after 10 seconds and is started again, as above. An engine that hangs but is still heard plays on. |
 | The desktop app crashes while it plays (Linux) | The engine plays on, with everything that is plugged in, and the app takes it over when it is opened again. The desktop says so and offers to stop the sound. An engine nobody comes back for ends after five minutes with no sound, no recording and nothing playing, and in any case 30 minutes after the last key played. Closing the app, or asking it to end, still ends the sound. On macOS and Windows a crash of the app is not covered. |
 | The disk is full | An edit is made and heard, and everyone is told once. The patch file gets it as soon as there is room, looked at every two seconds and when the engine ends. |
 | A pinned kind changed | The patch is refused until someone looks at it and pins it again. |

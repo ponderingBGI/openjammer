@@ -23,3 +23,6 @@ out bpm         value
 out bar_number  value
 out beat_number value
 out phase       stream
+out bar_start   value
+out per_bar     value
+out unit        value
