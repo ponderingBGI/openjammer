@@ -1,5 +1,6 @@
 //! A second's fifth of two sines (440 Hz left, 660 Hz right), kept as each
 //! format a person may have it in.
+#![allow(clippy::disallowed_methods)]
 
 use oj_sound::{decode, Reader, Sound};
 use std::f64::consts::TAU;

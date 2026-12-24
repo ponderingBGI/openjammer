@@ -483,7 +483,7 @@ fn steps(loud: &[[f32; 3]]) -> Vec<[f32; 3]> {
     // own waves, which are no attacks.
     let mut before = [[0.0f32; 3]; 6];
     let mut steps = Vec::with_capacity(count);
-    for hops in loud.chunks_exact(STEP) {
+    for hops in loud.as_chunks::<STEP>().0 {
         let mut now = [0.0f32; 3];
         let mut rise = [0.0f32; 3];
         for band in 0..3 {

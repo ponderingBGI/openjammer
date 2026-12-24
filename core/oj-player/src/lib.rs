@@ -21,6 +21,7 @@ mod find;
 mod read;
 mod reading;
 mod song;
+mod stretch;
 
 pub use find::{Finder, Found};
 pub use reading::{find, Reading};
@@ -30,6 +31,7 @@ use deck::{Act, Deck, Turn};
 use oj_core::{Event, Io, Step, EVENTS_PER_BLOCK};
 use read::Kernel;
 use std::collections::{BTreeMap, BTreeSet};
+use stretch::Search;
 
 /// The kind's manifest.
 pub const KIND: &str = include_str!("../kind.oj");
@@ -102,7 +104,7 @@ pub struct Players {
     /// A player came to name another song, or let go of one.
     news: bool,
     /// Made with the first player.
-    kernel: Option<Kernel>,
+    tools: Option<(Kernel, Search)>,
 }
 
 impl Players {
@@ -114,7 +116,8 @@ impl Players {
         self.decks.retain(|node, _| nodes.contains(&node.as_str()));
         self.news |= self.decks.len() < had;
         for node in nodes {
-            self.kernel.get_or_insert_with(Kernel::new);
+            self.tools
+                .get_or_insert_with(|| (Kernel::new(), Search::new()));
             if !self.decks.contains_key(node) {
                 self.decks.insert(node.to_string(), Deck::default());
             }
@@ -214,7 +217,8 @@ impl Players {
 
     /// Run one `audio.player` node for a block.
     pub fn run(&mut self, node: &str, step: &Step, io: &mut Io<'_>) {
-        let (Some(deck), Some(kernel)) = (self.decks.get_mut(node), &mut self.kernel) else {
+        let (Some(deck), Some((kernel, search))) = (self.decks.get_mut(node), &mut self.tools)
+        else {
             return;
         };
         let value = |at: usize| step.ins.get(at).map_or(0.0, |input| io.value(input));
@@ -247,6 +251,7 @@ impl Players {
         let mut turn = Turn {
             songs: &self.songs,
             kernel,
+            search,
             settings,
             rate: io.sample_rate as f64,
         };

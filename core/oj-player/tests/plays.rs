@@ -1,4 +1,5 @@
 //! What a player plays, when, and how clean it is.
+#![allow(clippy::disallowed_methods)]
 
 mod rig;
 
@@ -178,9 +179,10 @@ fn it_follows_for_ten_minutes_without_drifting() {
     for n in 0..beats {
         // A smooth bump, which is found to a part of a frame.
         let at = n as f64 * long;
-        for frame in (at as usize).saturating_sub(12)..(at as usize + 13).min(frames) {
+        let from = (at as usize).saturating_sub(12);
+        for (frame, s) in song.iter_mut().enumerate().skip(from).take(25) {
             let x = (frame as f64 - at) / 4.0;
-            song[frame] = (-x * x).exp() as f32 * 0.8;
+            *s = (-x * x).exp() as f32 * 0.8;
         }
     }
     rig.song(SONG, RATE, 1, &song, grid(123.45, 0.0));

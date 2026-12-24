@@ -74,6 +74,12 @@ impl Song {
         self.head.rate as f64
     }
 
+    /// The first attack from the frame `at` on.
+    pub(crate) fn attack(&self, at: f64) -> Option<f64> {
+        let next = self.onsets.partition_point(|onset| (*onset as f64) < at);
+        self.onsets.get(next).map(|onset| *onset as f64)
+    }
+
     /// Whether all of it is here, and looked at.
     pub(crate) fn whole(&self) -> bool {
         self.whole

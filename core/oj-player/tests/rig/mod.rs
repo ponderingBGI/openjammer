@@ -1,11 +1,14 @@
 //! A patch of a transport and a player, run by the engine as a host does it.
 #![allow(dead_code)]
 
+pub mod tune;
+
 use oj_core::{compile, parse_kind, Engine, Io, Kinds, Patch, Runner, Step};
 use oj_player::{Grid, Head, Key, Players, PART};
 use oj_transport::{Command, Transports};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub const RATE: u32 = 48_000;
 pub const BLOCK: usize = 128;
@@ -15,6 +18,9 @@ struct Hosts {
     transports: Transports,
     players: Players,
     key: Option<Key>,
+    /// The longest a block of the player took, and all of them.
+    worst: Duration,
+    spent: Duration,
 }
 
 impl Runner for Hosts {
@@ -22,7 +28,11 @@ impl Runner for Hosts {
         match step.outs.len() {
             8 => {
                 self.players.name("p", self.key);
+                let begun = Instant::now();
                 self.players.run("p", step, io);
+                let took = begun.elapsed();
+                self.worst = self.worst.max(took);
+                self.spent += took;
             }
             _ => self.transports.run("t", step, io),
         }
@@ -64,6 +74,8 @@ impl Rig {
             transports: Transports::default(),
             players: Players::default(),
             key: Some(SONG),
+            worst: Duration::ZERO,
+            spent: Duration::ZERO,
         };
         hosts.transports.prepare(["t"].into_iter());
         hosts.players.prepare(["p"].into_iter());
@@ -160,6 +172,16 @@ impl Rig {
         self.value(3)
     }
 
+    /// The longest a block of the player took since this was asked last, and
+    /// what they took together.
+    pub fn took(&mut self) -> (Duration, Duration) {
+        let hosts = &mut self.hosts;
+        (
+            std::mem::take(&mut hosts.worst),
+            std::mem::take(&mut hosts.spent),
+        )
+    }
+
     pub fn frame(&self) -> u64 {
         self.frame
     }
@@ -190,7 +212,7 @@ impl Rig {
                 for (out, list) in [(6, beats), (7, lines)] {
                     let input = oj_core::Input {
                         slot: step.outs[out],
-                        ..step.ins[1].clone()
+                        ..step.ins[1]
                     };
                     list.extend(io.events(&input).iter().map(|e| frame + e.frame as u64));
                 }
