@@ -4,7 +4,9 @@ node late   ctl.add b=0.12
 node tail   ctl.multiply b=0.7
 node space  audio.reverb size=0.7 damping=0.5
 node loud   audio.gain glide=0.02
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire late.value   -> player.attack
 wire tail.value   -> player.release
 wire player.audio -> space.audio

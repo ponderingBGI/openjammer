@@ -225,6 +225,7 @@ fn the_beats_of_a_song_come_on_their_time() {
                 part(0.9),
                 part(1.0)
             );
+            assert!(part(0.5) < 0.75 && part(0.9) < 1.5, "{name} at {by}");
         }
     }
 }

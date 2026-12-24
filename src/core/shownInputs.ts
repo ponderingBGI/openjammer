@@ -16,8 +16,8 @@ import { RECORDED } from './recorded';
 
 const HIDDEN: Readonly<Record<string, readonly string[]>> = {
     ...fromCards((card) => card.inputsWhenWired),
-    // A keyboard brings its bend and its pedal along.
-    ...Object.fromEntries(RECORDED.map(({ kind }) => [kind, ['pedal', 'bend', 'transpose']])),
+    // A keyboard brings its wheels and its pedal along.
+    ...Object.fromEntries(RECORDED.map(({ kind }) => [kind, ['pedal', 'bend', 'wheel', 'transpose']])),
 };
 
 /**

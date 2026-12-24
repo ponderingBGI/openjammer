@@ -108,6 +108,15 @@ test('chords go before the instrument by their name, and when they go the cable 
     await expect.poll(async () => (await patch()).wires.sort()).toEqual([...before.wires].sort());
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(async () => (await patch()).wires).toEqual(expect.arrayContaining(['keys.notes > chord.notes', `chord.notes > ${played}`]));
+
+    // In the key of the song, and one string after the other.
+    await page.keyboard.press('Delete');
+    await expect(chord).toHaveCount(0);
+    await byName(page, 'a minor');
+    await byName(page, 'strum');
+    const strum = page.locator('[data-canvas-node-root="strum"]');
+    await expect(strum.getByRole('tab', { name: 'Minor' })).toHaveAttribute('aria-selected', 'true');
+    await expect(strum).toContainText('Strum');
 });
 
 test('playing together opens by its name', async ({ page }) => {
@@ -249,6 +258,9 @@ test('two cards, or a card and what goes on it, by their names', async ({ page }
     await expect.poll(() => kind('synth')).toBe('instrument.piano');
     expect(await wires()).toContain('synth.audio > reverb.audio');
     await expect(page.locator('[data-canvas-node-root="synth"]')).toContainText('Piano');
+    // Any guitar is one.
+    await byName(page, 'replace piano with guitar', 'Electric guitar');
+    await expect.poll(() => kind('synth')).toBe('instrument.guitar');
 
     // A cable that was pulled out is plugged in again.
     await page.locator('[data-canvas-node-root="drums"]').click({ position: { x: 60, y: 10 } });

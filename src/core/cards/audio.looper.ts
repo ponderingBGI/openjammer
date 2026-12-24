@@ -6,7 +6,7 @@ const LAYERS = Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1
 const SHOWN = ['state', 'layers', 'kept', 'old', 'position', 'loop', 'level', 'resume'];
 
 export default {
-    words: 'loop pedal, loop station, loops, overdub, live looping',
+    words: 'loop, loop pedal, loop station, loops, overdub, live looping',
     panel: { extraHeight: 216, width: 304 },
     tallAtRest: 309,
     panelDials: ['length'],

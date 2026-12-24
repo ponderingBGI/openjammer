@@ -254,6 +254,16 @@ describe('a control taken to another dial', () => {
         expect(after.nodes.get('f')?.sets.get('resonance')).toBe('0.3');
         expect(after.nodes.get('m')?.sets.get('map')).toMatch(/^"k1=74:20\.\.20000x~\d+ k1! k2=71~0\.5"$/);
     });
+    it('no longer moves what is played, when it is a wheel', () => {
+        const wheels: Control[] = [['wheel', 'Pitch', 'bend'], ['wheel', 'Mod', '1']];
+        const played = [...patch, 'wire m.bend -> synth.bend', 'node lead instrument.synth', 'wire m.wheel -> lead.wheel'];
+        const given = (control: Control, to: string) => [...patchAfter(model(played).patch, takenTo(model(played), 'm', wheels, control, to) as string[]).wires];
+        const before = [...model(played).patch.wires];
+        expect(given(wheels[1]!, 'f.cutoff')).toEqual([...before.filter(([to]) => to !== 'lead.wheel'), ['f.cutoff', expect.stringMatching(/^m\.k\d$/)]]);
+        expect(given(wheels[0]!, 'f.cutoff').map(([to]) => to)).not.toContain('synth.bend');
+        // Given back to what it is made for, it is as it was.
+        expect(given(wheels[1]!, 'lead.wheel')).toEqual(before);
+    });
     it('takes out what stood between it and a button it pressed', () => {
         const pressing = [...patch.filter((line) => !line.includes('m.k3 ->')), 'node p audio.player', 'node t ctl.trigger', 'wire m.k3 -> t.value', 'wire t.trigger -> p.play'];
         const lines = takenTo(model(pressing), 'm', controls, controls[0]!, 'f.cutoff') as string[];

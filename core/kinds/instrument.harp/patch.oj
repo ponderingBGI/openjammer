@@ -1,5 +1,7 @@
 # A concert harp, in a room.
 node player audio.multisample sound=blob:1c05e160016c52c4f4c015d3aa3be6f33f62797a03207ee429bafe6ca9f7c834:harp
 node space  audio.reverb size=0.7 damping=0.55
+node hands  ctl.vibrato
 
+wire hands.bend   -> player.bend
 wire player.audio -> space.audio
