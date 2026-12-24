@@ -16,7 +16,7 @@ import { skipWithoutOj } from '../../__tests__/ojBinary';
 import { MadeSounds, type MadeSound } from '../webMade';
 import { readWav, writeWav } from '../../coreSamples';
 import { loadBundle, type Fetcher, type WebBundle } from '../webAssets';
-import { WebEngine } from '../webEngine';
+import { SoundFiles } from '../soundFiles';
 
 const STAGED = join(process.cwd(), 'public', 'core-web');
 const skip = skipWithoutOj(existsSync(join(STAGED, 'index.json')), 'the engine for a page: stage it with `bun run build:core-web`');
@@ -197,7 +197,7 @@ describe.skipIf(skip)('the engine in a page, on its audio thread', () => {
         await client.next<string>((m) => m === 'ok oj 1');
 
         let parts = 0;
-        for (const { news } of new WebEngine(bundle.engine.slice(0)).readSong(hash, wav)) {
+        for (const { news } of new SoundFiles(await bundle.files()).readSong(hash, wav)) {
             if ('part' in news) parts++;
             processor.far.postMessage({ type: 'song', hash, news });
         }

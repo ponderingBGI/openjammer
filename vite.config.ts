@@ -250,8 +250,8 @@ export default defineConfig({
       },
       workbox: {
         inlineWorkboxRuntime: true,
-        // `core-web/` is the engine for a page (`oj_web.wasm`, matched by the
-        // first pattern) with its kinds, examples and
+        // `core-web/` is the engine for a page (`oj_web.wasm` and `oj_web_files.wasm`, matched by
+        // the first pattern) with its kinds, examples and
         // their bytes: precached with the page that was built with it, so the
         // page runs offline and an installed worker serves one build's page
         // and engine together (the page also checks the index's hash).
