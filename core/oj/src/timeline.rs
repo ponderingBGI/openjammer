@@ -128,6 +128,10 @@ fn apply(
 /// one whose input is wired is not heard, since the wire wins.
 pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<String> {
     let mut notes = Vec::new();
+    let by_hand = |from: &oj_core::PortRef| {
+        let source = patch.nodes.iter().find(|n| n.id == from.node);
+        source.is_some_and(|n| oj_notes::by_hand(&n.kind, &from.port))
+    };
     for lane in song.nodes.iter().filter(|n| n.kind == "automation") {
         let target = lane.sets.iter().rev().find(|(port, _)| port == "target");
         let Some((_, oj_core::Const::Text(target))) = target else {
@@ -140,19 +144,12 @@ pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<St
         let kind = (patch.nodes.iter().find(|n| n.id == node)).and_then(|n| kinds.get(&n.kind));
         let spec = kind.and_then(|kind| kind.ins.iter().find(|p| p.name == port));
         let number = spec.is_some_and(|p| p.flow == oj_core::Flow::Value && p.ty == "number");
-        if kind.is_some_and(|kind| kind.patch.is_some()) {
-            // A kind made of a patch plays as the nodes inside it, and a lane
-            // moves only an input of one that runs.
-            notes.push(format!(
-                "note: lane {} moves {target}, an input of a group: a lane cannot move one yet, it moves nothing",
-                lane.id
-            ));
-        } else if !number {
+        if !number {
             notes.push(format!(
                 "note: lane {} moves {target}, which is no number value input of the patch: it moves nothing",
                 lane.id
             ));
-        } else if patch.wires.iter().any(|w| w.to.to_string() == target) {
+        } else if (patch.wires.iter()).any(|w| w.to.to_string() == target && !by_hand(&w.from)) {
             notes.push(format!(
                 "note: lane {} moves {target}, which is wired: the wire wins and the lane is not heard",
                 lane.id

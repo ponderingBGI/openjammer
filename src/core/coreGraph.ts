@@ -68,13 +68,16 @@ import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
-import { closedLines } from './passes';
+import { faderLines } from './faderLast';
+import { songId } from './coreSongNotes';
+import { laneChosenLast } from '../song/chosen';
+import { closedLines, effectOf } from './passes';
 import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
-import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
 import {
     addNodeLines,
     againLines,
+    becomeLines,
     connectLines,
     CORE_PLUGIN_PREFIX,
     dataLines,
@@ -93,7 +96,10 @@ import {
     type CoreClip,
     type CoreModel,
     type CoreOverlay,
+    type Refusal,
 } from './projection';
+import { recordedOf, type Choice } from './recorded';
+import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
 import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
@@ -258,6 +264,8 @@ export interface CoreGraphBinding {
      * mark). Resolves to the engine's answer, with its reasons when refused.
      */
     swapKind(nodeId: string, kind: string, label?: string): Promise<CoreEditResult>;
+    /** Make a node another instrument, with what goes with that (`becomeLines`), as one step of undo. */
+    become(nodeId: string, choice: Choice): Promise<CoreEditResult>;
     /**
      * Confirm at a node (`make <node>`): the engine runs every worker's job at
      * it and downstream of it, for the inputs they have once every edit asked
@@ -322,8 +330,9 @@ export interface CoreGraphBinding {
     /**
      * Call the node `nodeId` (a store id) by `name`, or by none what it is
      * called by itself. With `record: false` the step of undo is the caller's.
+     * `as`: another instrument in the same step.
      */
-    rename(nodeId: string, name: string, record: boolean, sets?: Readonly<Record<string, number>>): Promise<CoreEditResult & { lines: string[] }>;
+    rename(nodeId: string, name: string, record: boolean, as?: Choice): Promise<CoreEditResult & { lines: string[] }>;
     /** Choose a row (1 to 3) of the computer's keyboard for the `keys.in` `nodeId`, or leave it out. One step of undo. */
     turnRow(nodeId: string, row: number): Promise<CoreEditResult & { lines: string[] }>;
     /**
@@ -499,7 +508,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // One action per kind, offered on the canvas and found by name.
         registered.push(registerAll(kindActions([...session.kinds.values()].filter(works), (kind, ctx) => void addAndChoose(kind, ctx), isOn)));
-        if (session.kinds.has('audio.voice')) registered.push(registerAll(instrumentActions((kind, sets, ctx) => void addAndChoose(kind, ctx, sets))));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
         if (app) registered.push(registerAll(morePluginActions(useMorePlugins.getState().offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx))));
@@ -555,6 +563,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 settleNoted();
                 readGroups();
                 schedule();
+                // The dials of its card are told by what is inside: they are what a lane can move.
+                trackParamsChanged();
             }
             return inside !== null;
         } finally {
@@ -591,7 +601,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * new": on the sound cable that is chosen, else joined to what is there
      * where that is plain ({@link playsAtOnce}).
      */
-    const addAndChoose = async (kind: string, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>) => {
+    const addAndChoose = async (kind: string, ctx?: ActionCtx) => {
+        const own = recordedOf(kind)?.sets;
+        const sets = own && new Map(Object.entries(own));
         const holder = viewed();
         inputFor(kind, session);
         const wire = chosenWire(kind);
@@ -615,7 +627,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** Add it with its cables in one step; null when it has none to be given. */
     const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
         const pointed = ctx?.node?.id ?? (ctx?.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
-        const beside = pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
+        // An effect goes on the track whose head was chosen last, a group too, which has no card to point at.
+        const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : laneChosenLast();
+        const beside = lane !== undefined ? songId(lane) : pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
         const id = await addPlanned((model, claimed) => playsAtOnce(model, claimed, kind, sets, beside), holder, `Add ${kind}`, ctx?.point);
         if (id) bring(kind);
         return id;
@@ -768,7 +782,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         useHistoryStore.getState().record(verbs, inverse, label, 'graph');
     };
 
-    /** `lines` with what they leave over of two cables in one socket taken away (`joins.ts`), at every level they edit. */
+    /** `lines` with what they leave over of two cables in one socket taken away (`joins.ts`), at every level they edit, and each track's mix behind its effects (`faderLast.ts`). */
     const tidied = (lines: string[]): string[] => {
         const levels = new Map<string | null, string[]>();
         for (const line of lines) {
@@ -778,7 +792,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }
         return [...lines, ...[...levels].flatMap(([kind, ops]) => {
             const patch = kind === null ? session.patch : session.insides.get(kind)?.patch;
-            return patch ? scopedLines(kind, tidyLines(patch, ops)) : [];
+            if (!patch) return [];
+            const tidy = tidyLines(patch, ops);
+            return scopedLines(kind, [...tidy, ...(kind === null ? faderLines(patch, session.kinds, [...ops, ...tidy]) : [])]);
         })];
     };
 
@@ -1197,15 +1213,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         return [...kept, ...lines];
     };
 
-    /** Write what a node's place keeps, `lines` made from it as it then is, and the numbers `sets` it holds from then on. */
-    const keep = (nodeId: string, label: string, record: boolean, kept: (level: Scope, local: string) => string, sets: Readonly<Record<string, number>> = {}) => new Promise<CoreEditResult & { lines: string[] }>((resolve) => {
+    /** Write what a node's place keeps, `kept` made from it as it then is, and the instrument `as` that it is from then on. */
+    const keep = (nodeId: string, label: string, record: boolean, kept: (level: Scope, local: string) => string, as?: Choice) => new Promise<CoreEditResult & { lines: string[] }>((resolve) => {
         const { holder, local } = splitStoreId(nodeId);
         enqueue({
             build: () => {
                 const level = scope(holder);
                 if (!level?.model.patch.nodes.has(local)) return [];
                 const places = hasPlace(level.model, local) ? [] : moveLines(level.model, overlayOf(levelOf(level)), new Map());
-                return scopedLines(level.kind, [...Object.entries(sets).map(([port, value]) => `set ${local}.${port} ${value}`), ...places, `layout set ${local}.${kept(level, local)}`]);
+                const other = as ? becomeLines(level.model, local, as) : [];
+                if ('refused' in other) return [];
+                return scopedLines(level.kind, [...other, ...places, `layout set ${local}.${kept(level, local)}`]);
             },
             record,
             batch: null,
@@ -1215,7 +1233,27 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     });
 
     /** Call a node by a name, which is the text of its place; by none, it is called what it is by itself. */
-    const rename = (nodeId: string, name: string, record: boolean, sets?: Readonly<Record<string, number>>) => keep(nodeId, 'Rename', record, () => `text ${quoteText(name)}`, sets);
+    const rename = (nodeId: string, name: string, record: boolean, as?: Choice) => keep(nodeId, as ? `Play ${as.name}` : 'Rename', record, () => `text ${quoteText(name)}`, as);
+
+    /** Make a node another kind, by the lines `linesOf` has for it when its turn comes. */
+    const swap = (nodeId: string, linesOf: (model: CoreModel, local: string) => string[] | Refusal, label: string) => {
+        const { holder, local } = splitStoreId(nodeId);
+        return new Promise<CoreEditResult>((resolve) => {
+            // Refused here (no such node, a kind the engine does not have): said as refused, not as done.
+            let refusedHere: string | null = null;
+            const build = () => {
+                const level = scope(holder);
+                if (!level) {
+                    refusedHere = `there is no node '${nodeId}'`;
+                    return [];
+                }
+                const lines = linesOf(level.model, local);
+                if ('refused' in lines) refusedHere = lines.refused;
+                return 'refused' in lines ? [] : scopedLines(level.kind, lines);
+            };
+            enqueue({ build, record: true, label, node: nodeId, answered: (result) => resolve(refusedHere === null ? result : { ok: false, undo: [], reasons: [refusedHere] }) });
+        });
+    };
 
     /** Choose a row of the computer's keyboard for a `keys.in`, or leave it out (`keysModes.rowsOf`). */
     const turnRow = (nodeId: string, row: number) => keep(nodeId, 'Rows', true, (level, local) => `rows ${rowsWith(rowsOf(level, local), row)}`);
@@ -1717,24 +1755,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 });
             });
         },
-        swapKind(nodeId, kind, label = 'Change kind') {
-            const { holder, local } = splitStoreId(nodeId);
-            return new Promise<CoreEditResult>((resolve) => {
-                // Refused here (no such node, a kind the engine does not have): said as refused, not as done.
-                let refusedHere: string | null = null;
-                const build = () => {
-                    const level = scope(holder);
-                    if (!level) {
-                        refusedHere = `there is no node '${nodeId}'`;
-                        return [];
-                    }
-                    const lines = swapLines(level.model, local, kind);
-                    if ('refused' in lines) refusedHere = lines.refused;
-                    return 'refused' in lines ? [] : scopedLines(level.kind, lines);
-                };
-                enqueue({ build, record: true, label, node: nodeId, answered: (result) => resolve(refusedHere === null ? result : { ok: false, undo: [], reasons: [refusedHere] }) });
-            });
-        },
+        swapKind: (nodeId, kind, label = 'Change kind') => swap(nodeId, (level, local) => swapLines(level, local, kind), label),
+        become: (nodeId, choice) => swap(nodeId, (level, local) => becomeLines(level, local, choice), `Play ${choice.name}`),
         async groupSelected() {
             const picked = [...store.getState().selectedNodeIds].filter((id) => !isPanel(splitStoreId(id).local));
             if (!picked.length) return null;

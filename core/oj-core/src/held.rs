@@ -53,6 +53,9 @@ pub(crate) struct Kept {
     pub source: usize,
     pub channel: u8,
     pub key: u8,
+    /// Its cable went into another input: no source leads here any more, and
+    /// the key still says when it is over.
+    pub left: bool,
 }
 
 #[derive(Default)]

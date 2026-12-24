@@ -225,8 +225,11 @@ export default defineConfig({
         // their bytes: precached with the page that was built with it, so the
         // page runs offline and an installed worker serves one build's page
         // and engine together (the page also checks the index's hash).
+        // The shipped instruments' sounds (`core-web/sounds/`) are left out on
+        // purpose: 50 MB for someone who may never play one. The page keeps
+        // each in a cache of its own once it is used (`shippedSounds.ts`).
         // Only when it is staged: a pattern that matches nothing is a build warning.
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}', ...(CORE_WEB_STAGED ? ['core-web/*.json', 'core-web/**/*.oj', 'core-web/examples/*.blobs/*'] : [])],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}', ...(CORE_WEB_STAGED ? ['core-web/*.json', 'core-web/**/*.oj', 'core-web/examples/*.{layout,song}', 'core-web/examples/*.blobs/*'] : [])],
         // The recogniser's runtime is only for who talks: the browser keeps it when it is first used.
         globIgnores: ['**/node_modules/**/*', '**/ort-wasm-*', '**/recogniser.worker-*'],
         // Allow larger files (audio samples can be big)

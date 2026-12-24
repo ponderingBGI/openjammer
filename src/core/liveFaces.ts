@@ -8,6 +8,7 @@
  */
 
 import type { Kind } from './protocol';
+import { DRUM_KITS, RECORDED } from './recorded';
 
 interface LiveFace {
     /** Height the panel adds to the generic card. */
@@ -15,6 +16,9 @@ interface LiveFace {
     /** Card width, when the panel needs more than the generic 200. */
     width?: number;
 }
+
+/** One thing for every instrument that ships, and another for those whose card is hit. */
+const forRecorded = <T>(value: T, kits = value): Record<string, T> => Object.fromEntries(RECORDED.map(({ kind }) => [kind, DRUM_KITS.has(kind) ? kits : value]));
 
 /** What a picture of a sound (`Nodes/drawn`) adds to the height of its card. */
 export const PICTURE_HEIGHT = 116;
@@ -27,6 +31,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.sampler': { extraHeight: 560, width: 280 },
     'audio.soundfont': { extraHeight: 80 },
     'audio.string': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    ...forRecorded({ extraHeight: PICTURE_HEIGHT, width: 258 }, { extraHeight: 188, width: 298 }),
     'audio.drums': { extraHeight: 188, width: 298 },
     'note.steps': { extraHeight: 190, width: 302 },
     'audio.sample': { extraHeight: 104, width: 240 },
@@ -54,7 +59,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
 };
 
 /** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */
-export const PLAYED_BY_HAND: ReadonlySet<string> = new Set(['audio.drums']);
+export const PLAYED_BY_HAND: ReadonlySet<string> = new Set(['audio.drums', ...DRUM_KITS]);
 
 /** What every plugin kind (`clap.<id>`, `vst3.…`, `au.…`) adds to the generic card: its bar and footer (`CorePluginFace`). */
 const PLUGIN_FACE: LiveFace = { extraHeight: 64, width: 240 };
@@ -125,11 +130,13 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a microphone's mute by its button, a looper's pedals, mutes and length by its tape, a
  * sample's crop by the handles on its waveform, a device's map by the cables
- * from its controls, a sequencer's steps by their columns.
+ * from its controls, a sequencer's steps by their columns. What a hand on a
+ * keyboard does to a recorded instrument, and its transposing, are for a cable.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['device', 'cc', 'map']),
     'audio.voice': new Set(['family']),
+    ...forRecorded(new Set(['pedal', 'bend', 'transpose'])),
     'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))]),
@@ -207,6 +214,8 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
     'audio.string': new Set(['transpose', 'release', 'pedal']),
+    // The organ keeps the speed of its speaker out: it is played with.
+    ...forRecorded(new Set(['touch', 'tone', 'attack', 'release', 'percussion', 'vibrato', 'drive', 'room', 'level']), new Set(['touch', 'tone', 'attack', 'release', 'kit', 'tune', 'decay', 'snap', 'drive', 'room', 'level'])),
     // The kit is what is played: how it sounds is set when its card is open.
     'audio.drums': new Set(['tune', 'decay', 'drive', 'level']),
     'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
@@ -222,6 +231,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['attack', 'release', 'level']),
     'audio.voice': new Set(['attack', 'decay', 'sustain', 'release', 'level']),
     'audio.string': new Set(['damping', 'attack', 'level']),
+    ...forRecorded(new Set(['attack', 'release', 'level']), new Set()),
     'audio.gain': new Set(['gain']),
     'audio.isolator': new Set(['low', 'mid', 'high']),
     'audio.filter': new Set(['cutoff', 'resonance']),

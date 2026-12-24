@@ -1,0 +1,23 @@
+kind audio.organ
+in  notes      event note
+in  pedal      value default=0 min=0 max=1
+in  bend       value default=0 min=-1 max=1
+in  transpose  value default=0 min=-48 max=48 unit=semitones
+in  tone       value default=0 min=-1 max=1
+in  d16        value default=8 min=0 max=8
+in  d513       value default=8 min=0 max=8
+in  d8         value default=8 min=0 max=8
+in  d4         value default=3 min=0 max=8
+in  d223       value default=0 min=0 max=8
+in  d2         value default=0 min=0 max=8
+in  d135       value default=0 min=0 max=8
+in  d113       value default=0 min=0 max=8
+in  d1         value default=2 min=0 max=8
+in  click      value default=0.5 min=0 max=1
+in  percussion value default=0 min=0 max=2
+in  vibrato    value default=0 min=0 max=1
+in  drive      value default=0.3 min=0 max=1
+in  rotor      value default=0 min=0 max=1
+in  rotary     value default=1 min=0 max=1
+in  level      value default=1 min=0 max=4 unit=x
+out audio      stream formats=2

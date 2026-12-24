@@ -140,7 +140,7 @@ describe('File > New Canvas', () => {
         expect(kindsNow()).toEqual([]);
 
         await play();
-        expect(kindsNow()).toEqual(['audio.out', 'audio.poly', 'midi.in']);
+        expect(kindsNow()).toEqual(['audio.out', 'instrument.synth', 'midi.in']);
         expect(engine.patch.wires.size).toBeGreaterThanOrEqual(2);
 
         useHistoryStore.getState().undo();

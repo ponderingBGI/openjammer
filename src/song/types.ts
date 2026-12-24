@@ -108,7 +108,7 @@ export interface ArrangementTrack {
     ref: string;
     /** Other instruments the same keys play, for a track being made: it plays them all. The patch holds it after that. */
     also?: string[];
-    /** The instrument to make with a track being made, as the patch writes one (`audio.voice family=7`), named after the track. It goes and comes back with the track. */
+    /** The instrument to make with a track being made, as the patch writes one (`instrument.bass`), named after the track. It goes and comes back with the track. */
     voice?: string;
     /** Optional authored identity tint; timeline headers fall back to the paper palette. */
     color?: string;
@@ -121,6 +121,8 @@ export interface ArrangementTrack {
     gainDb?: number;
     /** Mixer output pan: -1 left, 0 centre, +1 right. */
     pan?: number;
+    /** The group it is in: the id of the track its sound goes through (`groups.ts`). */
+    into?: string;
 }
 
 export type LocationKind = 'mark' | 'range' | 'section' | 'loop' | 'punch' | 'songRange';

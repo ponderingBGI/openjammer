@@ -1,0 +1,5 @@
+# One trumpet with vibrato, in a room.
+node player audio.multisample sound=blob:bf35fe149e6c6d941bd8ffe682953af875d4064870f7419f6d8144529df55073:trumpet
+node space  audio.reverb size=0.7 damping=0.55
+
+wire player.audio -> space.audio

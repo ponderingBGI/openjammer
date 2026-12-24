@@ -31,7 +31,7 @@ export const HINTS = {
     transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
     transportLoop: { hint: 'Loop', keys: 'L', explain: 'Plays the chosen clips over and over, or the whole song.' },
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
-    transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it; double-click to type.' },
+    transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it, double-click to type, or tap T in time.' },
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
@@ -64,6 +64,9 @@ export const HINTS = {
     clipUnmute: { hint: 'Let it be heard' },
     splitHere: { hint: 'Split here' },
     laneLevel: { hint: 'Level', explain: 'Drag the head of the track sideways; Shift for fine steps, double-click here for 0 dB. All chosen tracks go along.' },
+    laneGroup: { hint: 'Group', explain: 'One level and one set of effects for all of them. Or hold one track on the middle of another.' },
+    groupFold: { hint: 'Fold', keys: 'E' },
+    groupOpen: { hint: 'Open', keys: 'E' },
     laneArm: { hint: 'Record into it', explain: 'Then press Record beside Play.' },
     laneDisarm: { hint: 'No longer record into it' },
     keepMove: { hint: 'Keep it in the song', explain: 'The song turns the dial like this from now on.' },
@@ -295,7 +298,10 @@ export const HINTS = {
     pageNotSaved: { hint: 'Not saved', explain: 'This browser keeps no files for the page, so edits last until it closes.' },
     pageNoEngine: { hint: 'No engine', explain: 'The engine in this page did not start.' },
     pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },
+    pageUpdate: { hint: 'Update', explain: 'A new version is ready. The page reloads, so take it at a break.' },
     pageOldSong: { hint: 'Bring in the old song', explain: 'As a new project. The old one is left as it is.' },
+    pageSoundLoading: { hint: 'Loading', explain: 'Its sound is on its way. Once here it stays, with no network too.' },
+    pageSoundFailed: { hint: 'Not loaded', explain: 'Its sound could not be fetched. The page tries again by itself.' },
     pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
     pageNoRecord: { hint: 'No sound takes in a page', explain: 'A page keeps no files, so this recorder takes nothing here. The desktop app records sound.' },
 

@@ -202,6 +202,7 @@ node kick audio.sample sample=blob:e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a5
 
 - The constant is `blob:` and the 64 small hex digits of the hash, and after another colon a name for people, which may be left out. It fits a `bytes` input. Two constants with the same hash name the same bytes, whatever their names.
 - The bytes lie beside the patch in `song.oj.blobs/`, one file each, named by its hash. A folder that many patches share is looked in after it: `OJ_BLOBS`, or `~/.local/share/openjammer/blobs` (an empty `OJ_BLOBS` means none). A stored file may be up to 1 GiB locally. Sending it over a link is limited to 256 MiB. A file is checked against its name each time it is read, so a damaged or swapped file is never given to a kind.
+- Last come the sounds that ship with Openjammer (see [Shipped sounds](#shipped-sounds)).
 - **A patch loads before its bytes.** When the bytes a constant names are not there, or are damaged, the input is empty, as an unwired one is, and the rest runs. `oj render` says so in a note, and a served patch says `missing blob:<hash>...` once to its clients. When the bytes come, the input holds them from the next run of its node on. A job made from such an input, directly or through the nodes before it, is not asked while the bytes are missing (it could cost, and would run from the rest alone): it waits, and runs once they come (see [Jobs](jobs.md#jobs)).
 - **Read beside the engine.** A served patch reads a file of more than 1 MiB that an edit names, and checks it against its hash, on a thread of its own, so a large sample or photo never holds up the sound: until it is read its inputs are empty, as for bytes that are not here, and no job made from it is asked. A smaller file is read at once, so a node put in has its bytes from its first run.
 - A kind reads them with `p.bytes(port)`. They are copied into the kind's memory once and stay there while an input reads them, so two nodes that play two samples do not copy them again on every block. They count against the kind's memory limit (256 MiB unless `limit memory` says otherwise) once, however many of its nodes read them. A 50 MB sample fits five times; a kind that holds a large set of samples raises its `limit memory`. The copy is made on the clock of the node that reads them, the audio clock too, when the bytes first arrive.
@@ -212,16 +213,25 @@ node kick audio.sample sample=blob:e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a5
 oj blob add song.oj kick.wav kick.sample   # keep the file in song.oj.blobs and set kick.sample to it
 oj blob add song.oj kick.wav               # keep it and print the constant, for an op of your own
 oj blob add song.oj kick.wav --shared      # keep it in the shared folder instead
-oj blob list song.oj                       # each blob the patch names: size, where it lies, who reads it
+oj blob list song.oj                       # each blob the patch or an instrument in it names: size, where it lies, who reads it
 oj blob check song.oj                      # missing or damaged ones (exit 1), shared ones, unnamed files
 oj blob gc song.oj                         # remove the files beside the patch that nothing names
 ```
 
-`oj blob gc` keeps what the patch or its merge log names, since a merge may bring that back. Nothing else removes stored bytes. A sound file a served patch rendered (see [Rendering to a file](service.md#rendering-to-a-file)) lies in the same folder and nothing names it, so `oj blob gc` removes it: copy it out first.
+`oj blob gc` keeps what the patch or its merge log names, since a merge may bring that back. What the kinds frozen beside the patch name is kept too. Nothing else removes stored bytes. A sound file a served patch rendered (see [Rendering to a file](service.md#rendering-to-a-file)) lies in the same folder and nothing names it, so `oj blob gc` removes it: copy it out first.
 
 `audio.recorder` makes them: a served patch keeps each take in `song.oj.blobs` as it is made and says `recorded <node> blob:<hash>:<node>.wav <seconds>`, and `oj render --takes DIR` writes them out. A take is made off the audio clock, which is why that host kind may give bytes from a node with a stream port: its manifest says `host`, which only the kinds `oj` runs itself may say.
 
 `audio.sample` is the shipped kind that reads them: it plays a WAV of 16-bit whole numbers or 32-bit floats, mono or stereo, from its `start` to its `end` (parts of its length; the whole by default) each time a trigger arrives. `examples/kick.oj` plays a kick drum kept in `examples/kick.oj.blobs`. `audio.convolution` reads an impulse response the same way (`examples/room.oj`).
+
+## Shipped sounds
+
+An instrument that ships with Openjammer is a kind made of a patch, and its sound is a stored file like any other: `patch.oj` names it by its hash (`sound=blob:<hash>:grand-piano.ojs`). The files lie in [`core/sounds`](../sounds/README.md), beside `core/kinds`. They are found with no one doing anything, and a project that uses the instrument never holds a copy.
+
+- **`oj` and the desktop app** look in the shipped folder last, after the patch's own and the shared one: the folder in `OJ_SOUNDS`, else `sounds` beside the shipped `kinds`. So a sound is there from the first note of a render and of a patch as it is served. The installers and the headless download carry it beside the kinds. An instrument put into a patch that plays gets its sound as any large file does, read beside the engine.
+- `oj blob list` says `shipped` of such a file, and `oj blob check` counts it as here. `oj blob gc` never looks at the folder. `oj freeze` does copy the file beside the patch: a frozen instrument stays as it is, and a later Openjammer may ship another sound in place of the one it names. Nothing else copies it. A patch given to someone with an older Openjammer that lacks the sound says it is missing.
+- **A page** (`src/core/web/shippedSounds.ts`) lists the files in its index and fetches one from its own origin when its engine says the patch lacks it, never at the start. It is checked, given to the engine, and kept in a cache of the browser's (`openjammer-sounds`), so another project, a reload and a page with no network have it from the first note. While it is on its way the instrument is silent and its card says `Loading`. When the fetch fails the card says `Not loaded`, and the page tries again once the browser is online, or after half a minute. `missing` does not name it, for there is no file for the person to look for. A render in the page waits for it. A page on a computer's own engine fetches nothing: that engine has its own.
+- A file in the folder that no shipped kind names, one a kind names that is not there, and one whose bytes are not its name fail `bun run build:core-bundle` and `bun run build:core-web`.
 
 ## Events
 
@@ -275,8 +285,13 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.sampler` | plays notes on up to eight WAV blobs spread across the keyboard: pitch from a root note, loops, an envelope, sixteen voices (the old app's Sampler) |
 | `audio.slicer` | chops a sample into pieces of the same length, one per key or pad |
 | `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
-| `audio.voice` | the old app's drawn instrument voices (keys, piano, strings, reed, ...) in sixteen families, played across the keyboard with no sample file (the old keys, strings and winds nodes) |
-| `audio.drums` | a drum kit drawn from sines, squares and noise, played by the General MIDI drum keys (36 kick, 38 snare, 42 closed hat, ...) |
+| `instrument.piano`, `instrument.drums` and 26 more | recorded instruments with their sounds, ready to play: a grand piano, electric pianos, guitars, basses, strings, brass, winds, mallets and a drum kit ([where the recordings come from](../sounds/SOURCES.md)) |
+| `audio.multisample` | plays the recorded instrument it is given: strengths, turns, pedal, loops, what is heard as a key goes up ([its format](../kinds/audio.multisample/README.md)) |
+| `audio.synth`, `instrument.synth` and 6 more | a synthesizer: two oscillators with unison, a sub and noise into a ladder filter, sixteen voices, or one with glide; and finished sounds made of it: a warm poly, a bass, a lead, a pad, a pluck, brass and strings |
+| `audio.organ`, `instrument.organ` | a tonewheel organ: nine drawbars, percussion, chorus, a tube and a rotary speaker; and that in a room |
+| `audio.drummachine`, `instrument.drum-machine` | two analogue drum machines, a deep one and a punchy one, on the General MIDI drum keys; and those in a room |
+| `audio.voice` | drawn instrument voices in sixteen families, played across the keyboard with no sample file, in older songs: the `instrument.*` kinds took their place |
+| `audio.drums` | a drum kit drawn from sines, squares and noise, played by the General MIDI drum keys (36 kick, 38 snare, 42 closed hat, ...), in older songs: `instrument.drums` is the recorded one |
 | `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
 | `audio.looper` | records a phrase and loops it, round after round, each a layer over the others, until `press` comes again; `drop` and `back` take one layer away and bring it back, beside `undo`, `stop`, `play`, `pause`, `clear` and a mute for each layer that fades; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
 | `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |

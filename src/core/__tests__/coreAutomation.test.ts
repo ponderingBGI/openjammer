@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
-import { docFromLines, type Kind } from '../protocol';
+import { docFromLines, type Kind, type KindPort } from '../protocol';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, laneTarget, laneTrouble, readPoints, writePoints } from '../coreAutomation';
 import { arrangementFromSong, hiddenNodes, keepHidden, songFromArrangement } from '../coreSong';
 import { normalizeArrangement } from '../../song/normalize';
@@ -194,25 +194,64 @@ describe('what a lane can move on the core', () => {
         expect(laneTrouble(bus, KINDS, 'lead-gain.gain')).toBe('Wired: the wire wins, so this lane is not heard');
     });
 
-    it('offers no input of a group, which plays as what is inside it, and says a lane of one is not heard', () => {
-        const kinds = new Map(KINDS);
-        kinds.set('group.1', { id: 'group.1', dir: null, patch: true, in: [{ name: 'audio', flow: 'stream', type: 'audio' }, { name: 'cut', flow: 'value', type: 'number', min: 20, max: 20000, default: 1000 }], out: [{ name: 'audio', flow: 'stream', type: 'audio' }] });
+    it('offers an input a device\'s knob turns: a hand has it while it moves, the lane the rest of the time', () => {
+        const patch = docFromLines([
+            'node lead timeline.track', 'node lp audio.lowpass', 'node out audio.out', 'node box midi.in map="k1=74:20..20000x"',
+            'wire lead.audio -> lp.audio', 'wire lp.audio -> out.audio', 'wire box.k1 -> lp.cutoff', 'wire box.wheel -> out.volume',
+        ]);
+        const refs = coreTrackParams(patch, KINDS, { ...SONG.tracks[0]!, automation: [] }).map((p) => p.ref);
+        expect(refs).toContain('lp.cutoff');
+        expect(laneTrouble(patch, KINDS, 'lp.cutoff')).toBeNull();
+        // The wheel has no place of its own to rest: it wins as any other wire.
+        expect(refs).not.toContain('out.volume');
+        expect(laneTrouble(patch, KINDS, 'out.volume')).toMatch(/^Wired/);
+    });
+
+    it('offers the dials of a recorded instrument\'s card, not what its keyboard brings along', () => {
         const patch = docFromLines([
             'node lead timeline.track',
-            'node lead-voice audio.poly',
-            'node g group.1',
-            'node lead-out audio.out',
-            'wire lead.notes -> lead-voice.notes',
-            'wire lead-voice.audio -> g.audio',
-            'wire g.audio -> lead-out.audio',
+            'node piano instrument.piano',
+            'node out audio.out',
+            'wire lead.notes -> piano.notes',
+            'wire piano.audio -> out.audio',
         ]);
-        const track = { ...SONG.tracks[0]!, automation: [{ id: 'g', ref: 'g.cut', param: 0, points: [] }] };
-        const params = coreTrackParams(patch, kinds, { ...track, automation: [] });
-        expect(params.some((p) => p.ref === 'g.cut')).toBe(false);
-        // What follows the group is still offered.
-        expect(params.some((p) => p.ref === 'lead-out.mute')).toBe(true);
-        expect(laneTrouble(patch, kinds, 'g.cut')).toBe('Group: a lane cannot move an input of a group yet');
-        expect(coreTrackParams(patch, kinds, track).find((p) => p.ref === 'g.cut')?.status).toBe('Group: a lane cannot move an input of a group yet');
+        const params = coreTrackParams(patch, KINDS, { ...SONG.tracks[0]!, automation: [] });
+        const dials = params.map((p) => p.ref).filter((ref) => ref.startsWith('piano.'));
+        expect(dials).toEqual(['piano.touch', 'piano.tone', 'piano.attack', 'piano.release', 'piano.room', 'piano.level']);
+        expect(params.find((p) => p.ref === 'piano.level')).toMatchObject({ id: 0, min: 0, max: 4, default: 1 });
+        expect(laneTrouble(patch, KINDS, 'piano.level')).toBeNull();
+    });
+
+    it('offers the dials of a group\'s card, and hears a lane of any number of it that has no wire', () => {
+        const number = (name: string, inside: string[]): KindPort => ({ name, flow: 'value', type: 'number', min: 0, max: 20000, default: 1000, inside });
+        const kinds = new Map(KINDS);
+        kinds.set('group.1', { id: 'group.1', dir: null, patch: true, in: [number('cut', ['lp.cutoff']), number('bend', ['voice.bend']), number('level', ['voice.level'])], out: [{ name: 'audio', flow: 'stream', type: 'audio', inside: ['lp.audio'] }] });
+        // A group in a group, its dial the one inside.
+        kinds.set('group.2', { id: 'group.2', dir: null, patch: true, in: [{ name: 'notes', flow: 'event', type: 'note', inside: ['in.notes'] }, number('dark', ['in.cut']), number('loud', ['in.level'])], out: [{ name: 'audio', flow: 'stream', type: 'audio', inside: ['in.audio'] }] });
+        const layout = docFromLines([]);
+        const insides = new Map([
+            ['group.1', { patch: docFromLines(['node voice audio.poly', 'node lp audio.lowpass', 'wire voice.audio -> lp.audio']), layout }],
+            ['group.2', { patch: docFromLines(['node in group.1']), layout }],
+        ]);
+        const lines = [
+            'node lead timeline.track',
+            'node g group.2',
+            'node lead-out audio.out',
+            'wire lead.notes -> g.notes',
+            'wire g.audio -> lead-out.audio',
+        ];
+        const patch = docFromLines(lines);
+        const track = { ...SONG.tracks[0]!, automation: [] };
+        const offered = (doc: typeof patch) => coreTrackParams(doc, kinds, track, undefined, insides).map((p) => p.ref).filter((ref) => ref.startsWith('g.'));
+        expect(offered(patch)).toEqual(['g.dark', 'g.loud']);
+        expect(laneTrouble(patch, kinds, 'g.dark')).toBeNull();
+        // One whose card would not show a dial still plays; one that is wired does not, and is not offered.
+        const wired = docFromLines([...lines, 'node lfo audio.saw', 'wire lfo.audio -> g.dark']);
+        expect(offered(wired)).toEqual(['g.loud']);
+        expect(laneTrouble(wired, kinds, 'g.dark')).toBe('Wired: the wire wins, so this lane is not heard');
+        expect(laneTrouble(patch, kinds, 'g.notes')).toBe('Unusable: this lane moves only a number value input');
+        // Its inside not read yet: its numbers, until it is.
+        expect(coreTrackParams(patch, kinds, track).map((p) => p.ref)).toContain('g.loud');
     });
 
     it('lists a lane\'s target the track\'s sound does not reach, with why it is not heard', () => {

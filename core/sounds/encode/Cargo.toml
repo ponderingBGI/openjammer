@@ -1,0 +1,9 @@
+[package]
+name = "encode"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Makes the recordings of an instrument small, for audio.multisample"
+
+# Not part of the engine: only `core/sounds/make` runs it.
+[workspace]

@@ -331,7 +331,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * edge when it is as loud as it can be. The hand may take hold anywhere on the
  * header, not only of the handle, which keeps below the name.
  */
-.arrangement-track__fader { position: absolute; inset: 0; --reach: color-mix(in oklab, var(--track-tint) 17%, var(--timeline-chrome-bg)); }
+.arrangement-track__fader { position: absolute; inset: 0 0 0 calc(var(--in) * var(--step-in)); --reach: color-mix(in oklab, var(--track-tint) 17%, var(--timeline-chrome-bg)); }
 .arrangement-track__fader::before { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--level) * 100%); background: var(--reach); transition: background var(--motion-fast); }
 /* Chosen here or by its card on the canvas: both wear more of the colour they share. */
 .arrangement-track:is(.is-selected, .is-card-chosen) .arrangement-track__header { background: color-mix(in oklab, var(--track-tint) 10%, var(--timeline-chrome-bg)); }
@@ -395,6 +395,39 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-lanes.is-sorting .arrangement-track { transition: transform var(--motion-fast); }
 .arrangement-lanes .arrangement-track.is-carried { z-index: 6; transition: none; box-shadow: var(--shadow-overlay); }
 .arrangement-track.is-carried .arrangement-track__header { cursor: grabbing; }
+/* Held on the middle of another the two go together; a group it would land in says so the same way. */
+.arrangement-lanes .arrangement-track.is-joining { opacity: .75; }
+.arrangement-track.is-taking .arrangement-track__header { background: color-mix(in oklab, var(--track-tint) 26%, var(--timeline-chrome-bg)); box-shadow: inset 0 0 0 2px var(--track-tint); }
+.arrangement-track.is-taking .arrangement-lane { background: color-mix(in oklab, var(--track-tint) 14%, transparent); }
+
+/*
+ * A group. Its colour runs on down the edge of all in it, which stand in by a
+ * step, and folded they slide up under it into the one lane that shows them
+ * small.
+ */
+.arrangement-track { --step-in: 9px; --in: 0; }
+.arrangement-track.is-folding { overflow: clip; align-content: end; content-visibility: visible; }
+.arrangement-track__into { position: absolute; top: 0; bottom: 0; width: 5px; pointer-events: none; }
+.arrangement-group { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.arrangement-group > span { position: absolute; border-radius: 2px; }
+.arrangement-group > .is-muted { opacity: .3; }
+.arrangement-track__fold {
+    position: absolute;
+    top: calc(50% - 12px);
+    left: calc(11px + var(--in) * var(--step-in));
+    display: grid;
+    width: 22px;
+    height: 24px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.arrangement-track__fold:hover { background: color-mix(in oklab, var(--track-tint) 22%, transparent); color: var(--text-primary); }
+.arrangement-track__fold:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /*
  * The strip is the track's colour, the same one its clips carry. Under the
@@ -402,7 +435,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  */
 .arrangement-track__stripe {
     position: absolute;
-    inset: 0 auto 0 0;
+    inset: 0 auto 0 calc(var(--in) * var(--step-in));
     width: 5px;
     overflow: hidden;
     background: var(--track-tint);
@@ -413,7 +446,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track__stripe input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 
 /* At rest a name in the middle; it steps up when what it carries shows below it. */
-.arrangement-track__title { position: absolute; top: calc(min(100%, 72px) / 2 - 12px); right: 8px; left: 18px; height: 24px; display: flex; align-items: center; gap: 6px; transition: transform var(--motion-fast); pointer-events: none; }
+.arrangement-track__title { position: absolute; top: calc(min(100%, 72px) / 2 - 12px); right: 8px; left: calc(18px + var(--in) * var(--step-in)); height: 24px; display: flex; align-items: center; gap: 6px; transition: transform var(--motion-fast); pointer-events: none; }
 .arrangement-track__name { min-width: 0; overflow: hidden; color: var(--text-primary); font: 600 var(--text-md)/24px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; pointer-events: auto; }
 .arrangement-track__name:has(.name-field) { flex: 1; }
 .arrangement-track__name > .name-field { max-width: 100%; }
@@ -421,7 +454,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 /* What a hand turns says how far, beside the name, for as long as it is turned. */
 .arrangement-track__value { flex: none; margin-left: auto; color: var(--text-primary); font: 500 var(--text-xs)/24px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .arrangement-track__header:not(.is-turned, :has(.arrangement-track__volume:focus-visible)) .arrangement-track__value { display: none; }
-.arrangement-track__controls { position: absolute; top: calc(min(100%, 72px) / 2 + 2px); right: 8px; left: 16px; display: flex; pointer-events: none; align-items: center; gap: 4px; }
+.arrangement-track__controls { position: absolute; top: calc(min(100%, 72px) / 2 + 2px); right: 8px; left: calc(16px + var(--in) * var(--step-in)); display: flex; pointer-events: none; align-items: center; gap: 4px; }
+.arrangement-track__header.is-group :is(.arrangement-track__title, .arrangement-track__controls) { left: calc(35px + var(--in) * var(--step-in)); }
 .arrangement-track__controls > * { pointer-events: auto; opacity: 0; transition: opacity var(--motion-fast); }
 .arrangement-track__controls > :is([aria-pressed="true"], .is-on),
 .arrangement-track__header:is(:hover, :focus-within, .is-turned) .arrangement-track__controls > *,
@@ -933,6 +967,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-ink__notes > i[data-held] { background: var(--accent-primary); animation: none; }
 @keyframes arrangement-ink-dry { from { background: var(--accent-primary); } }
 .arrangement-ink__wave { position: absolute; top: 0; pointer-events: none; }
+/* A looper has it, and it is heard from there: Play leaves this one, a press still keeps it. */
+.arrangement-ink.is-looped > :is(.arrangement-ink__notes, .arrangement-ink__wave) { opacity: .4; }
 /* Pressed, it is on its way into the song. */
 .arrangement-ink.is-keeping { pointer-events: none; }
 .arrangement-ink.is-keeping .arrangement-ink__keep { border-color: color-mix(in oklab, var(--track-tint) 50%, transparent); background: color-mix(in oklab, var(--track-tint) 24%, transparent); }

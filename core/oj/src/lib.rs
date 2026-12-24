@@ -58,6 +58,7 @@ pub mod trust;
 pub mod video;
 mod wasm;
 pub mod wav;
+mod windows;
 pub mod worker;
 pub mod ws;
 
@@ -713,7 +714,7 @@ pub fn render_as(
         .stock(&mut store)
         .iter()
         .map(|(hash, lack)| {
-            let named = blobs::named(&loaded.patch);
+            let named = blobs::named_within(&loaded.patch, &loaded.library.specs());
             blobs::say_lack(&loaded.path, &store, hash, named.get(hash), lack)
         })
         .collect();

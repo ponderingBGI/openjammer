@@ -720,7 +720,9 @@ fn a_served_patch_takes_a_workflow_and_learns_when_nothing_is_missing_any_more()
         )
     };
     let until = |what: &str, is: &dyn Fn() -> bool| {
-        let end = Instant::now() + Duration::from_secs(20);
+        // Before the engine takes a changed kind it builds all that ship and
+        // are not built yet: 20 s on a slow machine where none is.
+        let end = Instant::now() + Duration::from_secs(60);
         while !is() {
             assert!(Instant::now() < end, "never came: {what}");
             std::thread::sleep(Duration::from_millis(50));

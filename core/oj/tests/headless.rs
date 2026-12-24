@@ -157,6 +157,19 @@ fn an_unpacked_oj_finds_its_kinds_beside_itself_and_oj_home_still_wins() {
     );
     assert!(!beside.contains(r#""id":"audio.sine""#), "{beside}");
 
+    // So do the sounds of its instruments, in share/sounds.
+    let bytes = b"a sound";
+    let hex = oj::hash::hex(&oj::hash::of(bytes));
+    place.write(&format!("oj-1/share/sounds/{hex}"), "a sound");
+    let patch = place.write("song.oj", &format!("node p test.paint image=blob:{hex}\n"));
+    let ran = Ran::of(bare(&oj, &place).args(["blob", "list", &patch]));
+    assert!(
+        ran.out.contains("7 bytes, shipped"),
+        "{}{}",
+        ran.out,
+        ran.err
+    );
+
     // OJ_HOME still wins over what lies beside it.
     let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let named = listed(bare(&oj, &place).env("OJ_HOME", &home));

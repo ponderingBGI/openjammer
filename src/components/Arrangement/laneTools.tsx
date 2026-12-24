@@ -4,11 +4,12 @@
  * down throws away, left makes it still.
  */
 
-import { IconAutomation, IconBin, IconClose, IconDuplicate, IconMute, IconRecord, IconSpeaker, IconSteps } from '@openjammer/oj-ui';
+import { IconAutomation, IconBin, IconClose, IconDuplicate, IconGroup, IconMute, IconRecord, IconSpeaker, IconSteps, IconUngroup } from '@openjammer/oj-ui';
 import { doubleTracks } from '../../core/coreSong';
 import { songId } from '../../core/coreSongNotes';
 import { inWebCore } from '../../core/coreSwitch';
 import { HINTS } from '../../hints';
+import { isGroup } from '../../song/groups';
 import { chosenTracks, deleteSelection } from '../../song/editingActions';
 import { trackRecordKind } from '../../song/recording';
 import { trackIsBound } from '../../song/trackBinding';
@@ -17,6 +18,7 @@ import { keysOf } from '../../store/keybindingsStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import type { RingTool } from '../Ring/ToolRing';
 import { wouldBe } from '../Ring/wouldBe';
+import { canGroup, groupChosen, ungroupChosen } from './groupLanes';
 import { showLine } from './automationLine';
 
 /** Show the line a track's level follows, a new one when it has none, or put it away again. */
@@ -41,11 +43,15 @@ export function laneTools(): RingTool[] {
     const silent = tracks.every((track) => track.mute);
     const armed = armedTrackIds.includes(ids[0]!);
     // A page's engine takes no sound in for an armed track.
-    const canArm = only && !(trackRecordKind(arrangement, only) === 'audio' && inWebCore() && !armed);
+    const isOneGroup = only && isGroup(arrangement.tracks, ids[0]!);
+    const canArm = only && !isOneGroup && !(trackRecordKind(arrangement, only) === 'audio' && inWebCore() && !armed);
     const ofSound = tracks.every((track) => track.clips.length > 0 && track.clips.every((clip) => arrangement.sources?.[clip.sourceId]?.kind === 'audio'));
     const lanes = () => ids.flatMap((id) => document.querySelector<HTMLElement>(`.arrangement-track[data-track-id="${CSS.escape(id)}"]`) ?? []);
 
     const tools: (RingTool | false | undefined)[] = [
+        isOneGroup
+            ? { id: 'ungroup', way: 45, icon: <IconUngroup />, hint: { ...HINTS.cardUngroup, keys: keysOf('arrangement.ungroup') }, run: ungroupChosen }
+            : canGroup() && { id: 'group', way: 45, icon: <IconGroup />, hint: { ...HINTS.laneGroup, keys: keysOf('arrangement.group') }, run: groupChosen },
         ofSound && { id: 'duplicate', way: 90, icon: <IconDuplicate />, hint: HINTS.cardDuplicate, run: () => doubleTracks(ids.map((id) => songId(id))) },
         canArm && { id: 'arm', way: 135, icon: <IconRecord />, hint: armed ? HINTS.laneDisarm : HINTS.laneArm, run: () => void armTrack(ids[0]!, !armed) },
         { id: 'remove', way: 180, icon: <IconBin />, hint: { ...HINTS.cardRemove, keys: keysOf('arrangement.delete') }, run: deleteSelection },

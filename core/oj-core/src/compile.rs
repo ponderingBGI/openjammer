@@ -145,12 +145,21 @@ pub struct Program {
     /// Where the outputs of the nodes that a patch was put in the place of
     /// come from: `<node>.<port>`, and the output inside that runs.
     pub leads: BTreeMap<String, PortRef>,
+    /// Where the inputs of the patch's own nodes that a patch was put in the
+    /// place of lead to: `<node>.<port>`, and every input inside that runs,
+    /// however deep.
+    pub reaches: BTreeMap<String, Vec<PortRef>>,
     /// Every wire whose type has formats, with the one it carries: the
     /// output, the input, and the format in words.
     pub formats: Vec<(String, String, String)>,
     /// How many frames late each node's sound comes out, as its kind's
     /// manifest says, indexed like [`Program::nodes`].
     pub latencies: Vec<u32>,
+    /// The number inputs that are wired and yet hold a value of their own,
+    /// for a host that moves them between what comes through the wire and
+    /// something else: each value with the one the wire carries. Empty until
+    /// the host parts them.
+    pub parted: Vec<(u32, u32)>,
 }
 
 impl Program {
@@ -160,6 +169,27 @@ impl Program {
             .iter()
             .chain(&self.main)
             .chain(self.ticks.iter().flat_map(|t| &t.steps))
+    }
+
+    /// Give every number input wired to one of `values` a value of its own,
+    /// which the host fills before the node runs ([`Program::parted`]). What
+    /// a clock reads of its rate stays: it is read before the clock runs.
+    pub fn part(&mut self, values: &[u32]) {
+        let ticks = self.ticks.iter_mut().flat_map(|tick| {
+            let clock = tick.node;
+            tick.steps.iter_mut().filter(move |s| s.node != clock)
+        });
+        let steps = self.steps.iter_mut().chain(&mut self.main).chain(ticks);
+        for input in steps.flat_map(|step| &mut step.ins) {
+            if let Slot::Value(wired) = input.slot {
+                if values.contains(&wired) {
+                    let own = self.values.len() as u32;
+                    self.values.push(self.values[wired as usize]);
+                    self.parted.push((own, wired));
+                    input.slot = Slot::Value(own);
+                }
+            }
+        }
     }
 }
 
@@ -188,9 +218,12 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         // which holds the nodes inside kinds too, at every depth. A node of
         // a kind made of a patch was replaced, so it is counted from what
         // was replaced, and the wire goes to the output inside.
-        let (flat, made) = crate::inline::flatten(patch, kinds)?;
-        let mut program = scheduled(&flat, kinds, &made)?;
-        for node in made {
+        let flat = crate::inline::flatten(patch, kinds)?;
+        let mut program = scheduled(&flat.patch, kinds, &flat.made)?;
+        for ((node, port), to) in flat.ins {
+            program.reaches.insert(format!("{node}.{port}"), to);
+        }
+        for node in flat.made {
             let leads = node.outs.into_iter();
             program
                 .leads
@@ -670,8 +703,10 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
         nodes: patch.nodes.iter().map(|n| n.id.clone()).collect(),
         kinds: kind_ids,
         leads: BTreeMap::new(),
+        reaches: BTreeMap::new(),
         formats: carried,
         latencies: specs.iter().map(|spec| spec.latency).collect(),
+        parted: Vec::new(),
     })))
 }
 
