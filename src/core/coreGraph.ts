@@ -53,6 +53,7 @@ import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
+import { attachCoreLink } from './coreLink';
 import { followedNames } from './coreSongNotes';
 import { songEditsSent, songEditsWait } from './coreSongQueue';
 import { movesUnderSong, stepUnderSong, withoutSong } from './underSong';
@@ -666,6 +667,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
+        attachCoreLink(session),
         attachCoreSong(session, (line, undo) => passOver(line, undo, true)),
         attachCoreInk(session),
         attachSoundInk(session),
