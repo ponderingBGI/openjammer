@@ -21,6 +21,8 @@
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
  *   { type: 'decoded', hash, sound | why }    a sound the song plays, decoded off this thread
+ *   { type: 'song', hash, news }    what was read of a song a player plays (`webWaves.ts`): a part a block goes to the engine
+ *   { type: 'waved', line }    a line for every client: a song was looked at
  *   { type: 'input', now, devices }    the page's sound input that is open, and those there are (`webInputs.ts`)
  *   { type: 'pictures', port | why }    the worker that makes the pictures is at the other end of `port`, or it stopped
  * and to it:
@@ -38,15 +40,16 @@
  *   { type: 'addons', chosen }    which add-ons are on now, to keep in this browser
  *   { type: 'pictures' }    the patch has pictures: a worker is to make them (`pictureLink.ts`)
  *   { type: 'sounds', hashes }    the song plays sounds to decode; `booted` says them too
+ *   { type: 'songs', hashes }    players name songs to read; `booted` says them too
  */
 
 import type { Addon } from '../protocol';
 import { bootProject, type ProjectStart } from './webBoot';
-import { WebHub, lackingOf, servePort, snapshotOf, soundsOf } from './webDoor';
+import { WebHub, lackingOf, servePort, snapshotOf } from './webDoor';
 import type { BlobAnswer } from './webBlobs';
 import type { InputDevice, InputNow } from './webInputs';
 import { PictureLink } from './pictureLink';
-import { BLOCK, GuardedEngine, WebEngine, modulesFor, type DecodedSound, type WebKind } from './webEngine';
+import { BLOCK, GuardedEngine, WebEngine, modulesFor, type DecodedSound, type SongNews, type WebKind } from './webEngine';
 
 /**
  * The AudioWorklet's own globals, read from the scope rather than declared
@@ -84,6 +87,8 @@ type Message =
     | { type: 'videos'; names: string[] }
     | { type: 'input'; now: InputNow | null; devices: InputDevice[] }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
+    | { type: 'song'; hash: string; news: SongNews }
+    | { type: 'waved'; line: string }
     | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string };
 
 /** A destructive edit keeps the project from before it at most this often, so one delete of many nodes is one version. */
@@ -107,6 +112,8 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
     /** Requests about blobs sent to the main thread, waiting for their answer. */
     private asked = new Map<number, (answer: BlobAnswer) => void>();
     private asks = 0;
+    /** What was read of songs, waiting for its block: a part is copied into the engine, and one is all a block has time for. */
+    private songs: { hash: string; news: SongNews }[] = [];
     /** Clients that connected before the engine was up: they are let in once it is. */
     private waiting: MessagePort[] = [];
 
@@ -159,7 +166,9 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         } else if (data.type === 'decoded') {
             if (data.sound) this.engine?.giveSound(data.hash, data.sound);
             else this.engine?.unplayable(data.hash, data.why ?? 'it could not be decoded');
-        } else if (data.type === 'pictures') {
+        } else if (data.type === 'song') this.song(data.hash, data.news);
+        else if (data.type === 'waved') this.hub?.said([data.line]);
+        else if (data.type === 'pictures') {
             if (data.port) this.pictures?.connect(data.port);
             else this.pictures?.ended(data.why ?? 'the browser did not say why');
         } else if (data.type === 'videos') this.hub?.videosAre(data.names);
@@ -171,6 +180,19 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             const why = this.why ?? (this.hub ? this.hub.restore(data.patch, data.layout, data.song ?? '', data.own ?? '') : 'the engine is not up');
             this.port.postMessage({ type: 'restored', ask: data.ask, why });
         }
+    }
+
+    /**
+     * What was read of a song. Its head goes in at once, so the engine no
+     * longer asks for it; the rest a block at a time (`process`).
+     */
+    private song(hash: string, news: SongNews): void {
+        if ('lost' in news) this.hub?.songLost(hash);
+        else if ('rate' in news) {
+            // Read again: what is left of the time before is let go.
+            this.songs = this.songs.filter((song) => song.hash !== hash);
+            this.engine?.giveSong(hash, news);
+        } else this.songs.push({ hash, news });
     }
 
     private boot(boot: Boot): void {
@@ -220,6 +242,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                     },
                     lacking: (hashes) => this.port.postMessage({ type: 'lacking', hashes }),
                     sounds: (hashes) => this.port.postMessage({ type: 'sounds', hashes }),
+                    songs: (hashes) => this.port.postMessage({ type: 'songs', hashes }),
                     before: () => {
                         const now = Date.now();
                         if (now - before < BEFORE_EVERY_MS) return;
@@ -230,7 +253,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                     },
                 },
             );
-            this.port.postMessage({ type: 'booted', problems, stamped: booted.stamped, lacking: lackingOf(engine), sounds: soundsOf(engine) });
+            this.port.postMessage({ type: 'booted', problems, stamped: booted.stamped, ...lackingOf(engine) });
             for (const port of this.waiting) this.connect(port);
             this.waiting = [];
         } catch (error) {
@@ -277,6 +300,8 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             for (let f = 0; f < frames; f++) channel[f] = samples[f * channels + from]!;
         }
         this.played += frames;
+        const song = this.songs.shift();
+        if (song) engine.giveSong(song.hash, song.news);
         this.pictures?.ran();
         this.hub?.tick(frames, scope.sampleRate);
         return true;

@@ -6800,7 +6800,8 @@ impl Service {
             let listener = crate::songs::Listener::start(&self.path, waves);
             self.song_listener = Some(listener.map_err(|why| vec![why])?);
         }
-        let answer = (self.song_listener.as_ref()).map_or(Ok(Vec::new()), |listener| listener.wave(&hash));
+        let answer =
+            (self.song_listener.as_ref()).map_or(Ok(Vec::new()), |listener| listener.wave(&hash));
         answer.map_err(|why| vec![format!("blob {hex} cannot be drawn: {why}")])
     }
 

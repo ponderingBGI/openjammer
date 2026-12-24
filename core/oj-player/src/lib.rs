@@ -142,8 +142,12 @@ impl Players {
     /// The songs players name that are not here, nor failed.
     pub fn wanted(&self) -> BTreeSet<Key> {
         let named = self.decks.values().filter_map(Deck::names);
-        let lacks = |key: &Key| !self.songs.contains_key(key) && !self.failed.contains(key);
-        named.filter(lacks).collect()
+        named.filter(|key| self.lacks(key)).collect()
+    }
+
+    /// Whether nothing of this song came, nor that it cannot be played.
+    pub fn lacks(&self, key: &Key) -> bool {
+        !self.songs.contains_key(key) && !self.failed.contains(key)
     }
 
     /// Whether a player names this song, or still plays it.

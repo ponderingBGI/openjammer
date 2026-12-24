@@ -26,6 +26,11 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return 'ok';
         },
+        giveSong() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return 'ok';
+        },
         pixels() {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');

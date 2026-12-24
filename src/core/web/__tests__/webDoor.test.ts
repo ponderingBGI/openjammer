@@ -524,7 +524,7 @@ describe('WebHub', () => {
         release({ text: 'stored x\nok' });
         await new Promise((done) => setTimeout(done, 0));
         expect(a.heard.slice(1)).toEqual(['stored x', 'ok', 'op set s.level 0', 'undo set s.level 1', 'ok']);
-        expect(contexts).toEqual([{ patch: 'node s audio.sample\n', lacking: ['a'.repeat(64)] }]);
+        expect(contexts).toEqual([{ patch: 'node s audio.sample\n', lacking: ['a'.repeat(64)], songs: [] }]);
     });
 
     it('gives the engine the bytes an aside answer brings, tells everyone, and says when the engine refused them', async () => {
@@ -810,5 +810,34 @@ describe('WebHub', () => {
         expect(sounds).toEqual([[hash], [other]]);
         // Said to no client: it is the page's to do.
         expect(a.heard.join('\n')).not.toMatch(/missing sound/);
+    });
+
+    it('asks for the songs its players lack, and says as missing only one whose file the project does not hold', async () => {
+        const a = 'a'.repeat(64);
+        const b = 'b'.repeat(64);
+        const songs: string[][] = [];
+        const asides: string[] = [];
+        const table = engine({ missing: `missing blob:${b}\nmissing wave:${a}\nok`, told: `missing wave:${a}\nok`, set: 'ok', news: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, {
+            songs: (hashes) => songs.push(hashes),
+            aside: async (line) => (asides.push(line), { text: `wave ${a} waits\nok` }),
+        });
+        const c = client(hub);
+        hub.tick(SOUND.rate, SOUND.rate);
+        expect(songs).toEqual([[a]]);
+        c.say(`set deck.song blob:${a}`);
+        expect(songs).toEqual([[a], [a]]);
+        c.heard.length = 0;
+        c.say('missing');
+        expect(c.heard).toEqual([`missing blob:${b}`, 'ok']);
+        hub.songLost(a);
+        c.say('missing');
+        expect(c.heard.slice(2)).toEqual([`missing blob:${a}`, `missing blob:${b}`, `missing blob:${a}`, 'ok']);
+        c.heard.length = 0;
+        c.say(`wave ${a}`);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(asides).toEqual([`wave ${a}`]);
+        expect(c.heard).toEqual([`wave ${a} waits`, 'ok']);
     });
 });

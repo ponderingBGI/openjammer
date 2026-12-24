@@ -87,8 +87,8 @@ export interface HubOptions {
     /**
      * Answers the requests about blobs (`blobs`, `keep`, `blob`, `fetch`)
      * away from the audio thread (`webBlobs.ts`), `pixels` of a picture
-     * the engine says is `elsewhere` (`webPictures.ts`), and `audio input`
-     * (`webInputs.ts`). The client's later
+     * the engine says is `elsewhere` (`webPictures.ts`), `wave`
+     * (`webWaves.ts`), and `audio input` (`webInputs.ts`). The client's later
      * requests wait behind the answer.
      */
     aside?: (line: string, context: BlobContext) => Promise<BlobAnswer>;
@@ -96,6 +96,8 @@ export interface HubOptions {
     lacking?: (hashes: string[]) => void;
     /** The song plays sounds the engine has not been given decoded: they are decoded off the audio thread. */
     sounds?: (hashes: string[]) => void;
+    /** Players name songs the engine has not been given: they are read off the audio thread (`webWaves.ts`). */
+    songs?: (hashes: string[]) => void;
     /** The add-ons a page has, and where the person's choice of them is kept, as text (see {@link chosen}). */
     addons?: { all: Addon[]; get(): string; set(text: string): void };
 }
@@ -113,11 +115,14 @@ function chosen(text: string) {
 /** The requests about blobs, answered aside: `song sound` reads bytes the project holds. */
 const ASIDE = /^(blobs|keep|blob|fetch|song\s+sound)(\s|$)/;
 
+/** What was found in a song, asked of the page's {@link SongReader}. */
+export const WAVE = /^wave\s/;
+
 /** The page opens its sound input itself (`webInputs.ts`): which one, as `quoteDevice` wrote it. */
 export const INPUT = /^audio\s+input\s+(.+)$/;
 
-/** The hashes of the `missing blob:` (or `missing sound:`) lines of an answer. */
-function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
+/** The hashes of the `missing blob:` (or `missing sound:`, `missing wave:`) lines of an answer. */
+function missingIn(answer: string, what: 'blob' | 'sound' | 'wave'): string[] {
     const hashes: string[] = [];
     const head = new RegExp(`^missing ${what}:([0-9a-f]{64})`);
     for (const line of answer.split('\n')) {
@@ -127,14 +132,10 @@ function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
     return hashes;
 }
 
-/** The blobs the patch names whose bytes the engine lacks (`missing`). */
-export function lackingOf(engine: Engine): string[] {
-    return missingIn(engine.say('missing'), 'blob');
-}
-
-/** The sounds the song plays that the engine has not been given decoded (`missing`). */
-export function soundsOf(engine: Engine): string[] {
-    return missingIn(engine.say('missing'), 'sound');
+/** What the engine lacks (`missing`): the bytes the patch names, the sounds the song plays, and the songs its players play. */
+export function lackingOf(engine: Engine): { lacking: string[]; sounds: string[]; songs: string[] } {
+    const missing = engine.say('missing');
+    return { lacking: missingIn(missing, 'blob'), sounds: missingIn(missing, 'sound'), songs: missingIn(missing, 'wave') };
 }
 
 /** An edit that takes something away, in the patch or inside a group, which the version history keeps the project from before. */
@@ -196,6 +197,8 @@ export class WebHub {
     /** The sound input the page has open, and those there are. */
     private input: InputNow | null = null;
     private inputs: InputDevice[] = [];
+    /** Songs of players whose file the project does not hold. */
+    private readonly lost = new Set<string>();
     private sinceWatch = 0;
     private sinceTold = 0;
     /** Recording, or a pass still to put in the song: what the tracks recorded is asked for. */
@@ -366,7 +369,7 @@ export class WebHub {
             client.send(refusal('a request is one line, with no carriage return inside it'));
             return;
         }
-        if (this.options.aside && (ASIDE.test(request) || INPUT.test(request))) {
+        if (this.options.aside && (ASIDE.test(request) || INPUT.test(request) || WAVE.test(request))) {
             this.answerAside(client, request, this.options.aside);
             return;
         }
@@ -380,7 +383,8 @@ export class WebHub {
         client.busy = true;
         // What the song and the groups name counts as named: those sounds are listed, fetched and kept as the patch's are.
         const snapshot = ASIDE.test(line) ? snapshotOf(this.engine) : null;
-        const context: BlobContext = !snapshot ? { patch: '', lacking: [] } : { patch: snapshot.patch + insidesText(snapshot.own) + snapshot.song, lacking: lackingOf(this.engine) };
+        const { lacking, songs } = snapshot ? lackingOf(this.engine) : { lacking: [], songs: [] };
+        const context: BlobContext = { patch: snapshot ? snapshot.patch + insidesText(snapshot.own) + snapshot.song : '', lacking, songs };
         aside(line, context)
             .then((answer) => {
                 let text = answer.text;
@@ -397,6 +401,8 @@ export class WebHub {
                 }
                 for (const told of answer.tell ?? []) this.tellAll(told);
                 client.send(text);
+                // The file of a song came: it is read now.
+                if (answer.song) this.options.songs?.([answer.song]);
             })
             .catch((error: unknown) => client.send(refusal(error instanceof Error ? error.message : String(error))))
             .finally(() => {
@@ -411,12 +417,24 @@ export class WebHub {
      * song it lacks decoded.
      */
     private lookForLacking(): void {
-        if (!this.options.lacking && !this.options.sounds) return;
-        const missing = this.engine.say('missing');
-        const hashes = missingIn(missing, 'blob');
-        if (hashes.length) this.options.lacking?.(hashes);
-        const sounds = missingIn(missing, 'sound');
+        if (!this.options.lacking && !this.options.sounds && !this.options.songs) return;
+        const { lacking, sounds, songs } = lackingOf(this.engine);
+        if (lacking.length) this.options.lacking?.(lacking);
         if (sounds.length) this.options.sounds?.(sounds);
+        if (songs.length) this.options.songs?.(songs);
+    }
+
+    /** The project does not hold the file of a song a player plays: whoever has it may give it. */
+    songLost(hash: string): void {
+        this.lost.add(hash);
+        this.tellAll(`missing blob:${hash}`);
+    }
+
+    /** `missing`: a song the players lack is on its way, unless the project does not hold its file. */
+    private missing(line: string): string {
+        const said = this.engine.say(line).split('\n');
+        const lost = said.map((l) => l.replace(/^missing wave:/, 'missing blob:'));
+        return lost.filter((l, n) => l === said[n] || this.lost.has(l.slice('missing blob:'.length))).join('\n');
     }
 
     /** The answer to one request, its last line `ok` or `refused`. Events it causes are told first. */
@@ -500,7 +518,7 @@ export class WebHub {
                 this.go(client);
                 return 'ok';
             case 'missing':
-                if (words.length === 1) return this.engine.say(line);
+                if (words.length === 1) return this.missing(line);
                 break;
             case 'note':
             case 'fire':
@@ -819,8 +837,11 @@ export class WebHub {
         if (!ok) return;
         for (const line of lines) if (/^(print|failed|problem) /.test(line)) this.tellAll(line);
         // A sound the song came to play (a song loaded, a clip moved onto it) is said once.
-        const sounds = missingIn(lines.join('\n'), 'sound');
+        const said = lines.join('\n');
+        const sounds = missingIn(said, 'sound');
         if (sounds.length) this.options.sounds?.(sounds);
+        const songs = missingIn(said, 'wave');
+        if (songs.length) this.options.songs?.(songs);
     }
 
     /** The page's sound started or stopped: every client reads `audio` again. */

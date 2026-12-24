@@ -369,7 +369,9 @@ mod tests {
         // One let go of half way is as one never looked at, and is news.
         waves.news();
         let bytes = Blob::from(sound.as_slice());
-        read([0; 32], bytes, &waves, |said| matches!(said, Said::Begin(_)));
+        read([0; 32], bytes, &waves, |said| {
+            matches!(said, Said::Begin(_))
+        });
         assert!(waves.answer(&[0; 32]).is_none());
         assert_eq!(waves.news(), [[0; 32]]);
     }
