@@ -19,7 +19,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import kindsJson from './fixtures/kinds';
 import { TAKE_ASSET, TAKE_FRAMES } from './fixtures/old/songFixture';
 import { useHistoryStore } from '../../store/historyStore';
@@ -28,6 +28,7 @@ import { CoreSession } from '../CoreSession';
 import { applyImport, importIntoCore, planImport } from '../coreImport';
 import { readWav, writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
+import { keepFree } from '../keptFree';
 import { importOldProject, type CoreImport, type ImportOptions } from '../importOld';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import { NodeSocket } from './nodeSocket';
@@ -320,6 +321,8 @@ describe.skipIf(SKIP)('an old song into a served patch', () => {
 });
 
 describe.skipIf(SKIP)('an import while the engine keeps its sounds', () => {
+    // Each test has the plain names, as if no other had used them before it.
+    beforeEach(() => keepFree(new Set()));
     let dir = '';
     let patchFile = '';
     let engine: ChildProcess | null = null;

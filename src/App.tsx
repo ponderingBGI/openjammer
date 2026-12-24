@@ -7,6 +7,7 @@ import { Toaster } from 'sonner';
 import { NodeCanvas } from './components/Canvas/NodeCanvas';
 import { LiveAnnouncer } from './a11y/LiveAnnouncer';
 import { Topbar } from './components/Shell/Topbar';
+import { useSteps } from './steps/view';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
 import { FirstTime } from './components/Show/FirstTime';
 import { HelpPanel } from './components/Toolbar/HelpPanel';
@@ -27,6 +28,7 @@ const StudioSurface = lazy(() => import('./components/Studio/StudioSurface'));
 // The timeline is a chunk of its own too, but rendered from the first frame:
 // React asks for it right after first paint. Until then the dock shows its bare
 // ground (`TimelinePending`), in the same box.
+const StepsLine = lazy(() => import('./components/Steps/StepsLine').then((m) => ({ default: m.StepsLine })));
 const ArrangementSurface = lazy(() =>
     import('./components/Arrangement/ArrangementSurface').then((m) => ({ default: m.ArrangementSurface })),
 );
@@ -111,6 +113,7 @@ function App() {
   const CoreStatusHost = coreParts()?.CoreStatusHost;
   // On the core the engine keeps the samples: its own library.
   const CoreLibraryHost = coreParts()?.CoreLibraryHost;
+  const stepsOpen = useSteps((s) => s.open && s.keeper !== null);
   const toasts = useFollowsDock<HTMLDivElement>();
   const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
     getSavedThemeId() === 'dark' ? 'dark' : 'light',
@@ -182,6 +185,7 @@ function App() {
         },
       },
       { actionId: 'transport.tap', guard: (event: KeyboardEvent) => !event.repeat, run: (event: KeyboardEvent) => { tapTempo(event.timeStamp); return true; } },
+      { actionId: 'panel.steps', guard: (event: KeyboardEvent) => !event.repeat, run: () => { if (!useSteps.getState().keeper) return false; useSteps.getState().toggle(); return true; } },
       { actionId: 'transport.silence', run: () => { silence(); return true; } },
       { actionId: 'heard.pad', guard: (event: KeyboardEvent) => !event.repeat, run: () => { void coreParts()?.keepLast(0); return true; } },
       ...[1, 2, 4, 8].map((bars) => ({
@@ -251,6 +255,11 @@ function App() {
 
       {/* The app's few controls, in the top corners, and the one transport, riding on the dock. Neither with `?chrome=0`. */}
       {!chromeless && <Topbar />}
+      {!chromeless && stepsOpen && !coversCanvas(surface) && (
+        <Suspense fallback={null}>
+          <StepsLine />
+        </Suspense>
+      )}
       {/* Studio is pictures, not music: no transport there. */}
       {showsTransport(surface, chromeless) && <TransportPillHost />}
 

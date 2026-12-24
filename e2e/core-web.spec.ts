@@ -18,7 +18,7 @@ import { keyboardOn } from './helpers/keyboardOn';
  *
  * Its project is the page's own (step 2): kept in the page's files as it is
  * edited, back after a reload with its layout, even when the last write was
- * cut short; with versions to go back to; read only in a second tab; and
+ * cut short; with every step to go back to; read only in a second tab; and
  * still playing, with a pill that says so, when the page may keep no files.
  *
  * Its sounds are the project's too (step 3): a sample loaded on a node is
@@ -193,19 +193,18 @@ test('the project is kept as it is edited: a reload brings the value and the lay
     expect(await levelOf(page)).toBe('0');
     expect(await placeOf(page)).toBe(place);
 
-    // Back to the first version: the synth is heard again; the step back is a version of its own.
-    await page.getByRole('button', { name: 'Versions' }).click();
-    const rows = page.getByTestId('web-version');
-    await expect(rows.first()).toBeVisible();
-    const before = await rows.count();
-    await rows.last().click();
-    await page.getByRole('button', { name: 'Go back' }).click();
+    // Back to the start: the synth is heard again, and the steps since wait, also after a reload.
+    await page.getByRole('button', { name: 'History' }).click();
+    await page.getByRole('button', { name: 'The start' }).click();
+    await page.getByRole('button', { name: 'Go here' }).click();
     await expect.poll(() => levelOf(page)).toBeUndefined();
-    await expect(rows).toHaveCount(before + 1);
-    await expect(rows.first()).toContainText('Back to');
+    await expect.poll(async () => (await asked(page, 'steps')).some((line) => line.includes('"k":"at"'))).toBe(true);
+    await page.evaluate(() => (window as unknown as { __ojWebCore: { saved(): Promise<unknown> } }).__ojWebCore.saved());
     await page.reload();
     await opened(page);
     expect(await levelOf(page)).toBeUndefined();
+    await page.getByRole('button', { name: 'Back to now' }).click();
+    await expect.poll(() => levelOf(page)).toBe('0');
     expect(errors).toEqual([]);
 });
 
@@ -252,8 +251,6 @@ test('with no files for the page, it still plays and says once that it cannot sa
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await quieten(page);
-    // No versions and no projects to open: there is nowhere to keep them.
-    await expect(page.getByRole('button', { name: 'Versions' })).toHaveCount(0);
     expect(warned).toHaveLength(1);
 });
 
@@ -320,7 +317,7 @@ test('a sample loaded on a node is kept with the project and plays after a reloa
     await expect(node(page, 'smp').locator('.sampler-clip')).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.missingBlobs())).toEqual([]);
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.patch.nodes.get('smp')?.sets.get('sample'))).toContain(`blob:${hash}`);
-    // A version names it, so opening again does not let it go.
+    // The patch names it, so opening again does not let it go.
     expect(await keptBlobs(page)).toEqual([hash]);
     expect(errors).toEqual([]);
 });
@@ -338,7 +335,7 @@ test('the song this browser kept before comes in by itself, once, as a project o
     await page.goto('/?core=web');
     const offer = page.getByTestId('web-old-song');
 
-    // The page brings it in on its first open and opens the new project, whose first version is the import.
+    // The page brings it in on its first open and opens the new project.
     await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(3);
     await expect(offer).toHaveCount(0);
@@ -348,8 +345,6 @@ test('the song this browser kept before comes in by itself, once, as a project o
     await expect(report.getByRole('list', { name: 'Left behind' })).toContainText('not-here.wav');
     await report.getByRole('button', { name: 'Done' }).click();
     await expect(report).toHaveCount(0);
-    await page.getByRole('button', { name: 'Versions' }).click();
-    await expect(page.getByTestId('web-version').last()).toContainText('Imported');
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
 
     // It stays: the reload opens it again, and the old song is not offered twice.
@@ -738,7 +733,7 @@ const asked = (page: Page, line: string) =>
 const paperSketch = (page: Page) =>
     page.evaluate(() => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture('paperSketch'));
 
-test('a song in a page: the arrangement is a surface, its tracks play on the patch, are kept, and a version goes back to before them', async ({ page }) => {
+test('a song in a page: the arrangement is a surface, its tracks play on the patch, are kept, and the steps go back to before them', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?core=web');
@@ -769,15 +764,14 @@ test('a song in a page: the arrangement is a surface, its tracks play on the pat
     // The patch came back with it: every node it had, as the canvas showed them before the reload.
     await expect.poll(async () => (await asked(page, 'patch')).filter((l) => START.some((id) => l.startsWith(`is node ${id} `))).length).toBe(START.length);
 
-    // The first version is from before the song: going back to it takes the song away, as one more version.
-    await page.getByRole('button', { name: 'Versions' }).click();
-    const rows = page.getByTestId('web-version');
-    await expect(rows.first()).toBeVisible();
-    await rows.last().click();
-    await page.getByRole('button', { name: 'Go back' }).click();
+    // The start is from before the song: going back to it takes the song away until the way back to now.
+    await page.getByRole('button', { name: 'History' }).click();
+    await page.getByRole('button', { name: 'The start' }).click();
+    await page.getByRole('button', { name: 'Go here' }).click();
     await expect.poll(async () => (await asked(page, 'song')).length).toBe(0);
     await expect.poll(async () => (await asked(page, 'patch')).filter((l) => l.includes(' timeline.track')).length).toBe(0);
-    await expect(rows.first()).toContainText('Back to');
+    await page.getByRole('button', { name: 'Back to now' }).click();
+    await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length).toBe(tracks);
     expect(errors).toEqual([]);
 });
 
@@ -1024,9 +1018,5 @@ test('an engine that stops is said as No engine and plays silence', async ({ pag
     await expect(page.getByTestId('web-engine-pill')).toHaveText('No engine');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.0001);
     expect(said.some((line) => line.includes('[core] the engine in this page stopped'))).toBe(true);
-
-    // Naming a version asks nothing of the engine: the page still works around it.
-    await page.getByRole('button', { name: 'Versions' }).click();
-    await expect(page.getByTestId('web-version').first()).toBeVisible();
     expect(errors).toEqual([]);
 });

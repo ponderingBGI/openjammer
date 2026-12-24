@@ -34,6 +34,7 @@
 
 import { songId, type SongNames } from './coreSongNotes';
 import { holdOf } from './joins';
+import { isKeptFree } from './keptFree';
 import { mixesOf, wayTo } from './faderLast';
 import { BESIDE, MASTER } from './master';
 import { playedBy } from './passes';
@@ -229,7 +230,7 @@ export function sharedOut(patch: CoreDoc, node: string, out: string, kinds?: Rea
 
 function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
     let id = base;
-    for (let n = 2; patch.nodes.has(id) || taken.has(id); n++) id = `${base}-${n}`;
+    for (let n = 2; patch.nodes.has(id) || taken.has(id) || isKeptFree(id); n++) id = `${base}-${n}`;
     taken.add(id);
     return id;
 }
