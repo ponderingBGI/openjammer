@@ -18,7 +18,7 @@ import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize,
 import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { restSockets, sidePort } from '../../core/restSockets';
-import { BELOW, cardsBehind, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
+import { BELOW, cableBetween, freePlace, isBehind, type Behind, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
@@ -417,13 +417,27 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
                 (placed.has(id) ? placed : pushed).set(id, box);
             }
         }
-        // How many cards the cables of the group would pass behind, from a place.
-        const behind = ({ x, y }: Position) => {
+        // How often a cable would pass behind a card with the group at a place. What it goes to may just have moved on.
+        const goes = fed.map(({ from, to }) => ({ from, box: boxes.get(to)! }));
+        const there = joins.flatMap(({ from, to }) => (boxes.has(from) && boxes.has(to) ? [cableBetween(boxes.get(from)!, boxes.get(to)!)] : []));
+        const others = [...boxes.values()];
+        const behind: Behind = ({ x, y }, most) => {
             const put = (id: string) => ({ ...spots.get(id)!, x: x + spots.get(id)!.x, y: y + spots.get(id)!.y });
-            const past = (...ends: CardBox[]) => [...boxes.values()].filter((box) => !ends.includes(box));
-            return heard.reduce((sum, { to, box }) => sum + cardsBehind(box, put(to), past(box)), 0) + fed.reduce((sum, { from, box }) => sum + cardsBehind(put(from), box, past(box)), 0);
+            let count = 0;
+            for (const id of group) {
+                const card = put(id);
+                for (const cable of there) if (isBehind(cable, card) && ++count >= most) return count;
+            }
+            for (const [box, cable] of [...heard.map(({ to, box }) => [box, cableBetween(box, put(to))] as const), ...goes.map(({ from, box }) => [box, cableBetween(put(from), box)] as const)]) {
+                for (const other of others) if (other !== box && isBehind(cable, other) && ++count >= most) return count;
+            }
+            return count;
         };
-        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view, heard.length ? { after: before } : { before: next }, place.cables, behind);
+        const taken = [...others, ...(place.kept ?? [])];
+        // In the middle there is room now, in sight or not, unless another stands there.
+        const middle = between && !taken.some((box) => overlap(box, { ...wish, ...size }));
+        const order = { ...(heard.length ? { after: before } : {}), ...(between || !heard.length ? { before: Math.min(...goes.map(({ box }) => box.x)) } : {}) };
+        const at = middle ? wish : freePlace(wish, size, taken, place.view, order, place.cables, behind);
         for (const [id, spot] of spots) {
             const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
             boxes.set(id, box);

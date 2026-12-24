@@ -5,7 +5,7 @@ import type { GraphNode } from '../../engine/types';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { placeInSight } from '../canvasInSight';
-import { cardsBehind, freePlace, type CardBox } from '../spawnPlacement';
+import { cableBetween, freePlace, isBehind, type CardBox } from '../spawnPlacement';
 
 describe('the placement rule', () => {
     const CARD = { width: 200, height: 150 };
@@ -52,7 +52,7 @@ describe('the placement rule', () => {
 
     it('goes where its own cable passes behind no card, though there is a nearer place', () => {
         const [looper, speaker] = [{ x: 600, y: 300, ...CARD }, { x: 1100, y: 300, ...CARD }];
-        const behind = (at: { x: number; y: number }) => cardsBehind({ ...at, ...CARD }, speaker, [looper]);
+        const behind = (at: { x: number; y: number }) => Number(isBehind(cableBetween({ ...at, ...CARD }, speaker), looper));
         const near = freePlace({ x: 300, y: 300 }, CARD, [looper, speaker], VIEW, { before: 1100 });
         expect([near, behind(near)]).toEqual([{ x: 300, y: 300 }, 1]);
         const clear = freePlace({ x: 300, y: 300 }, CARD, [looper, speaker], VIEW, { before: 1100 }, [], behind);

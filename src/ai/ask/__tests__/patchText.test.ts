@@ -343,6 +343,26 @@ describe('where new nodes go', () => {
             }
         });
 
+        it('go beside the column, not down it, where that puts a card on the way to the speaker', () => {
+            // As drums, bass, a looper and a reverb stand when they were added by name.
+            const there: Record<string, { kind: string; x: number; y: number; width: number; height: number }> = {
+                keys: { kind: 'keys.in', x: 0, y: 60, width: 298, height: 207 }, synth: { kind: 'audio.poly', x: 366, y: 60, width: 260, height: 203 },
+                drums: { kind: 'audio.drums', x: 266, y: 303, width: 300, height: 273 }, bass: { kind: 'audio.poly', x: 368, y: 608, width: 260, height: 203 },
+                looper: { kind: 'audio.looper', x: 696, y: 608, width: 298, height: 283 }, verb: { kind: 'audio.reverb', x: 1063, y: 608, width: 260, height: 203 },
+                out: { kind: 'audio.out', x: 1372, y: 60, width: 230, height: 170 },
+            };
+            const wires = ['synth.audio -> out.audio', 'bass.audio -> looper.audio', 'looper.audio -> verb.audio'].map((wire) => `wire ${wire}`);
+            const made = planEdit(model([...Object.entries(there).map(([id, { kind }]) => `node ${id} ${kind}`), ...wires]), new Set(), 'node piano audio.poly\nwire keys.notes -> piano.notes\nwire piano.audio -> out.audio', {
+                view: { left: -700, top: 0, right: 2300, bottom: 1000 }, placeOf: (id) => there[id], sizeOf: (id) => there[id],
+            });
+            if ('refused' in made) throw new Error(made.refused);
+            const { x, y } = placeOf(made, 'piano');
+            // Right of the drums, over the looper, under the synth's cable to the speaker.
+            expect(x).toBeGreaterThanOrEqual(there.drums!.x + there.drums!.width);
+            expect(y).toBeGreaterThan(124);
+            expect(y).toBeLessThan(there.looper!.y - 200);
+        });
+
         it('cover no card, at the size it is really drawn', () => {
             const { x, y } = placeOf(seen('node s audio.saw', { x: 100, y: 20 }), 's');
             expect(x >= CARD.width || y >= CARD.height).toBe(true);
