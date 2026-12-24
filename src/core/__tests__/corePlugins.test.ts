@@ -30,6 +30,13 @@ describe('a plugin node\'s face', () => {
         expect([...face]).toEqual(Array.from({ length: FACE_FIRST }, (_, i) => `level_${i + 1}`));
     });
 
+    it('has no dial for the pedal and the wheels of a keyboard, where the plugin is played', () => {
+        const hands = ['pedal', 'bend', 'wheel'].map(param);
+        expect([...pluginFaceParams({ ...kind, in: [...hands, ...kind.in] }, [], { bend: 'keys.bend' })].slice(0, 3)).toEqual(['pedal', 'bend', 'wheel']);
+        const played = { ...kind, in: [{ name: 'notes', flow: 'event', type: 'note' }, ...hands, ...kind.in] } as Kind;
+        expect([...pluginFaceParams(played, [], { bend: 'keys.bend' })]).toEqual(Array.from({ length: FACE_FIRST }, (_, i) => `level_${i + 1}`));
+    });
+
     it('adds every parameter the patch sets, a wire drives, or a person put there', () => {
         const face = pluginFaceParams(kind, ['level_20', 'ramp', 'state'], { level_30: 'lfo.value' }, ['level_35', 'gone']);
         expect(face.size).toBe(FACE_FIRST + 3);

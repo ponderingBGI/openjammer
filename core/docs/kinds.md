@@ -329,6 +329,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
 | `ctl.morph` | one fader that turns up to sixteen inputs from one mood of the patch to another |
 | `ctl.sway` | moves an input around what it is set to: by a slow wave, an envelope or how loud a sound is |
+| `ctl.vibrato` | a keyboard's two wheels as one: the pitch wheel as it is, and a vibrato as far as the modulation wheel is up; in every shipped instrument with a pitch |
 | `colour.hsv`, `colour.mix`, `colour.split`, `note.colour` | colours, described above; a colour for each chord |
 | `note.number` | a number from the last key that went down: by how high it is, or counted along the white keys to choose with |
 | `text.join`, `text.number` | texts, described above |

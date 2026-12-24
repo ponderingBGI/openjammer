@@ -27,6 +27,9 @@ const LETTER: Readonly<Record<ControlType, string>> = { knob: 'k', fader: 'f', p
 /** What an output of a `midi.in` always gives, map or not. */
 const ALWAYS: Readonly<Record<string, string>> = { bend: 'bend', wheel: '1' };
 
+/** The output a control has with no map, or none: the pitch and the modulation wheel play what the keys play. */
+export const outputWithoutMap = (source: string): string | undefined => Object.keys(ALWAYS).find((output) => sameSource(ALWAYS[output]!, source));
+
 /** An entry of a map: what is heard, the range it gives, and what it gives until it is first moved. */
 export interface Entry {
     source: string;
@@ -116,7 +119,7 @@ export function outputsOf(controls: readonly Control[], map: ReadonlyMap<string,
     };
     const without = controls.flatMap(([type, , source], at) => {
         if (type === 'keys' || outputs[at]!.length) return [];
-        const always = Object.keys(ALWAYS).find((output) => ALWAYS[output] === source);
+        const always = outputWithoutMap(source);
         if (always) outputs[at]!.push(always);
         return always ? [] : [at];
     });

@@ -1,7 +1,8 @@
 kind instrument.strings
 in  notes     event note                                           -> player.notes
 in  pedal     value default=0 min=0 max=1                          -> player.pedal
-in  bend      value default=0 min=-1 max=1                         -> player.bend
+in  bend      value default=0 min=-1 max=1                         -> hands.bend
+in  wheel     value default=0 min=0 max=1                          -> hands.wheel
 in  transpose value default=0 min=-48 max=48 unit=semitones        -> player.transpose
 in  touch     value default=1 min=0 max=2                          -> player.touch
 in  tone      value default=0 min=-1 max=1                         -> player.tone

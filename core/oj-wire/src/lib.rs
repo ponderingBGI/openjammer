@@ -79,6 +79,9 @@ pub mod kind {
     /// A note ends, with the same fields as [`NOTE_ON`]. In what a plugin
     /// made, a key over 127 is every key, and a channel over 15 every channel.
     pub const NOTE_OFF: u32 = 3;
+    /// A message of MIDI 1.0 that is no note, a pedal or a pitch bend: `a` is
+    /// its status byte, `b` its two data bytes, the second one eight bits up.
+    pub const MIDI: u32 = 4;
 }
 
 /// One event of a block, on its frame.

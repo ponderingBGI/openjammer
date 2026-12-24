@@ -13,6 +13,8 @@ kind  audio.mix
 kind  note.mix
 kind  ctl.probe
 kind  ctl.print
+# Inside the instruments: the wheels of a keyboard.
+kind  ctl.vibrato
 # Put on wires by the compiler.
 kind  audio.mono
 kind  audio.widen

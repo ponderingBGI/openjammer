@@ -526,7 +526,7 @@ function plainAtRest(kind: Kind, dials: number): { width: number; height: number
 }
 
 /** What a keyboard brings along beside its notes. */
-const PLAYED_ALONG = new Set(['bend', 'pedal', 'sustain']);
+const PLAYED_ALONG = new Set(['bend', 'pedal', 'sustain', 'wheel']);
 
 /** The numbers a group's card has a dial for, as far as they can be told without reading what is inside (`groupDials`). */
 const dialsOutside = (kind: Kind, wired: Readonly<Record<string, string>>): string[] =>
