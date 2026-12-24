@@ -311,6 +311,10 @@ export interface CoreGraphBinding {
      * and still stops at that.
      */
     pluginStateNamed(line: string, was: { value: string | undefined } | undefined, step?: HistoryEntry): void;
+    /** What a plugin did to its node with no step of undo for it (`line`), told as it comes: it goes with the step before it. */
+    onPluginAlone(listener: (line: string) => void): () => void;
+    /** Whether a step of undo is what a plugin did: a knob turned in its window, a sound it loaded. */
+    byPlugin(entry: HistoryEntry): boolean;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /** Whether an edit waits for its answer, or a gesture is under way. */
@@ -918,6 +922,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     /** What is known of the steps made in plugins' own windows. */
     const pluginSteps = new WeakMap<HistoryEntry, { bare: Set<string>; owes: boolean }>();
+    /** What plugins did, of the steps of undo: a step may have more in it, the name of a track. */
+    const pluginVerbs = new WeakSet<EditVerb>();
+    const aloneListeners = new Set<(line: string) => void>();
+    const alone = (line: string) => { for (const listener of aloneListeners) listener(line); };
     const linesOf = (verbs: readonly EditVerb[] = []): string[] => coreVerbs(verbs).flatMap((verb) => verb.lines);
     /**
      * The steps that meet the input `line` sets as it is now: back to the last
@@ -934,8 +942,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         return [...upTo(entries.slice(0, cursor).reverse(), 'inverse'), ...upTo(entries.slice(cursor), 'verbs')];
     };
 
-    const recordEntry = (doLines: string[], undoLines: string[], label: string, noted?: Map<string, string>) => {
+    const recordEntry = (doLines: string[], undoLines: string[], label: string, noted?: Map<string, string>, byPlugin = false) => {
         const verbs: EditVerb[] = [{ domain: 'core', verb: { lines: doLines } }];
+        if (byPlugin) pluginVerbs.add(verbs[0]!);
         const inverse: EditVerb[] = [{ domain: 'core', verb: { lines: undoLines } }];
         expect(inverse, noted ?? noteHolds(guardModel(), touchedBy([...doLines, ...undoLines])));
         useHistoryStore.getState().record(verbs, inverse, label, 'graph');
@@ -1888,13 +1897,16 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return taken !== null;
         },
         changedByPlugin(lines, undo, label) {
-            if (label) recordEntry([...lines], [...undo], label);
-            else for (const line of lines) passOver(line, undo);
+            if (label) return recordEntry([...lines], [...undo], label, undefined, true);
+            for (const line of lines) {
+                passOver(line, undo);
+                alone(line);
+            }
         },
         recordPluginStep({ lines, undo, bare, owes }, onto) {
             const into = onto && useHistoryStore.getState().takeOut(onto) ? onto : undefined;
             const had = into && pluginSteps.get(into);
-            recordEntry(lastPerInput([...linesOf(into?.verbs), ...lines]), lastPerInput([...undo, ...linesOf(into?.inverse)]), 'Change the plugin');
+            recordEntry(lastPerInput([...linesOf(into?.verbs), ...lines]), lastPerInput([...undo, ...linesOf(into?.inverse)]), 'Change the plugin', undefined, true);
             const { entries, cursor } = useHistoryStore.getState();
             const entry = entries[cursor - 1]!;
             // What the step it goes into gave first is not bare for being given again.
@@ -1906,7 +1918,13 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             passOver(line, [], false, stepsOn(line), (noted) => !was || expects(noted, line, was.value));
             const plugin = step && pluginSteps.get(step);
             if (plugin) plugin.owes = false;
+            alone(line);
         },
+        onPluginAlone(listener) {
+            aloneListeners.add(listener);
+            return () => aloneListeners.delete(listener);
+        },
+        byPlugin: (entry) => entry.verbs.some((verb) => pluginVerbs.has(verb)),
         async insertKind(kind, wire, position, sets = new Map(), called = kind) {
             // A wire at the level it is on: `g/lp.audio` is the wire into lp.audio inside g.
             const lead = parseLeadConnection(wire);

@@ -101,6 +101,14 @@ describe('the steps of a project', () => {
         expect(read.steps[1]!.name).toBe('Chorus');
     });
 
+    it('give way to one that has in it what they did, and keep their places', () => {
+        const steps = recipe(['set lp.cutoff 500'], ['set osc.freq 330'], ['set lp.cutoff 600']);
+        const whole: Note = { k: 'step', id: 4, t: 4, says: 'All of it', lines: ['set lp.cutoff 600', 'set lp.q 2'], for: [1, 3] };
+        for (const note of readNotes(writeNotes([whole, { k: 'off', ids: [4] }], 1)).notes) steps.add(note);
+        expect(steps.steps.filter((step) => !step.quiet).map(({ id }) => id)).toEqual([2, 4]);
+        expect([value(steps.now(), 'lp', 'cutoff'), value(steps.now(), 'osc', 'freq')]).toEqual(['800', '330']);
+    });
+
     it('fit in the lines the engine keeps, whatever they are written in, with every name of a sound whole', () => {
         const blob = `blob:${'0a'.repeat(32)}`;
         const words = `"${'さくら\\n'.repeat(9000)}${Array.from({ length: 400 }, (_, n) => `${'x'.repeat(n)}${blob}`).join(' ')}"`;
