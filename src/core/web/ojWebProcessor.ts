@@ -21,7 +21,7 @@
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
  *   { type: 'kept', node, hash, seconds, past?, held? }    the project keeps the sound `node` made, or the one of its sounds that was asked for
- *   { type: 'decoded', hash, sound | why, absent? }    a sound the song plays, decoded off this thread
+ *   { type: 'decoded', hash, sound | why, absent? | lost }    a sound the song plays, decoded off this thread; `absent`: not read yet; `lost`: the project does not hold its file
  *   { type: 'song', hash, news }    what was read of a song a player plays (`webWaves.ts`): a part a block goes to the engine
  *   { type: 'waved', line }    a line for every client: a song was looked at
  *   { type: 'input', now, devices }    the page's sound input that is open, and those there are (`webInputs.ts`)
@@ -95,7 +95,7 @@ type Message =
     | { type: 'answered'; ask: number; answer: BlobAnswer }
     | { type: 'song'; hash: string; news: SongNews }
     | { type: 'waved'; line: string }
-    | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string; absent?: boolean };
+    | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string; absent?: true; lost?: true };
 
 /** A destructive edit keeps the project from before it at most this often, so one delete of many nodes is one version. */
 const BEFORE_EVERY_MS = 5_000;
@@ -171,6 +171,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             const said = this.pictures?.give(data.hash, data.bytes) ?? 'refused';
             if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
         } else if (data.type === 'kept') this.hub?.made(data);
+        else if (data.type === 'decoded' && data.lost) this.hub?.fileLost(data.hash);
         else if (data.type === 'decoded') {
             const given = data.sound && this.pictures ? this.pictures.giveSound(data.hash, data.sound) : `why ${data.why ?? 'it could not be decoded'}`;
             // Refused (no room for it): said, and not decoded again at every edit.
@@ -196,7 +197,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
      * longer asks for it; the rest a block at a time (`process`).
      */
     private song(hash: string, news: SongNews): void {
-        if ('lost' in news) this.hub?.songLost(hash);
+        if ('lost' in news) this.hub?.fileLost(hash);
         else if ('rate' in news) {
             // Read again: what is left of the time before is let go.
             this.songs = this.songs.filter((song) => song.hash !== hash);

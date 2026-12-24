@@ -150,6 +150,9 @@ arrangement cannot show (a clip whose track or source is missing, a note whose s
 missing, a location type it has no mark for, a kind it does not know) are left as they are:
 an edit here changes and deletes only what the arrangement wrote or shows.
 
+**A clip whose file is not in the project** is silent, and says so where it lies: dashed, with its
+name, and one press on it goes to find the file (`ClipView.tsx`, from the engine's `missing`).
+
 ### Automation (on the core)
 
 **A dial turned while the song plays can stay in the song** (`src/song/turns.ts`). Nothing is armed

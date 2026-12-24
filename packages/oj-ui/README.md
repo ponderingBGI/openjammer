@@ -63,7 +63,7 @@ Marquee, OffscreenPointer.
 **Transport & signal** — **TransportPill**, **Meter**, TimeRuler, LaneButton,
 Waveform, WaveformView, WaveformCanvas.
 
-**Surfaces & feedback** — Surface, Modal, Menu (+ MenuItem, MenuCategory,
+**Surfaces & feedback** — Surface, Menu (+ MenuItem, MenuCategory,
 MenuSeparator), PanelHeader, Callout, Banner, Chip, StatusPill, Kbd, Spinner,
 ProgressBar, List, ListRow, CodeBlock, DeviceSelect, EditableLabel, Hint.
 

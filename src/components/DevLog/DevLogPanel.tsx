@@ -1,10 +1,9 @@
 /**
  * DevLogPanel (L4, Layer 2) — the in-app developer log surface.
  *
- * An oj-ui {@link Modal} overlay (portal + scrim + Escape + focus-trap +
- * click-outside are owned by the Modal) toggled with Ctrl/Cmd+Shift+L and via
- * the "DevLog" command in the Ctrl/Cmd+K palette. It tails the bounded
- * {@link useLogStore} ring and offers:
+ * It stands beside the canvas ({@link Beside}), toggled with Ctrl/Cmd+Shift+L
+ * and by its name in the field. It tails the bounded {@link useLogStore} ring
+ * and offers:
  *   • a header with a visible "N dropped" badge (ships day one — the ring drops
  *     under load and without this the panel would silently lie), a Clear button
  *     and a Close button;
@@ -24,11 +23,10 @@
 
 import { inWebCore } from '../../core/coreSwitch';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
+import { useBindingSet } from '../../keymap/useKeymap';
 import { useDebounce } from 'use-debounce';
 import type { Severity } from '../../core/wire';
 import {
-    Modal,
     PanelHeader,
     Button,
     Input,
@@ -47,6 +45,7 @@ import {
     type LogEntry,
     type LogView,
 } from '../../store/logStore';
+import { Beside } from '../Beside/Beside';
 import './DevLogPanel.css';
 import { openAsk } from '../Ask/openAsk';
 
@@ -85,8 +84,7 @@ const OVERSCAN = 8;
 /**
  * The DevLog ships in EVERY build — including production.
  *
- * It is a hidden-until-toggled portal overlay (Ctrl/Cmd+Shift+L or the palette),
- * so it costs nothing in the live UX, but it is exactly the surface a performer
+ * It is hidden until toggled, so it costs nothing in the live UX, but it is exactly the surface a performer
  * needs when something breaks on stage: the structured tail of engine xruns,
  * node faults, MIDI, and asset/plugin events. The AI assistant reads the SAME
  * {@link useLogStore} ring via its `get_logs` tool, so "help me get sound back"
@@ -112,10 +110,6 @@ export function DevLogPanel() {
 
 function DevLogPanelInner() {
     const [open, setOpen] = useState(false);
-    const modalEntries = useMemo(() => [{
-        actionId: 'panel.devLog', run: () => { setOpen(false); return true; },
-    }], []);
-    useModalKeymap('dev-log', open, modalEntries);
     useBindingSet(useMemo(() => ({
         id: 'dev-log-toggle',
         scope: 'global' as const,
@@ -134,8 +128,6 @@ function DevLogPanelInner() {
     const droppedCount = useLogStore((s) => s.droppedCount);
     const clear = useLogStore((s) => s.clear);
 
-    // Global Ctrl/Cmd+Shift+L toggle + the command bridge. (Escape-to-close is
-    // owned by the Modal once the panel is open.)
     useEffect(() => {
         const onCommand = (event: Event) => {
             const correlation = (event as CustomEvent<{ correlation?: number }>).detail?.correlation;
@@ -222,9 +214,9 @@ function DevLogPanelInner() {
         );
     }, [filtered]);
 
+    if (!open) return null;
     return (
-        <Modal open={open} onClose={close} ariaLabel="Developer Log" align="bottom" size="auto">
-            <div className="devlog-panel">
+        <Beside label="Developer Log" size="table" onClose={close} className="devlog-panel">
                 {/* ── Header ─────────────────────────────────────────────── */}
                 <PanelHeader
                     title="DevLog"
@@ -347,8 +339,7 @@ function DevLogPanelInner() {
 
                 {/* ── Windowed log list ──────────────────────────────────── */}
                 <LogList entries={filtered} onRowClick={onRowClick} onResetFilters={resetFilters} hasRing={entries.length > 0} />
-            </div>
-        </Modal>
+        </Beside>
     );
 }
 

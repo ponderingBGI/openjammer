@@ -2,25 +2,29 @@
  * HelpPanel — explain mode: what the thing under the pointer does, the
  * shortcuts, and the honest answer to "which keyboard am I on?".
  *
- * Like Ableton Live's Info View, it is one fixed card in the corner: point at
- * any control and its words show here, in the same place every time, so
- * nothing jumps around the patch. While it is open, hover bubbles stay away
- * (they would say the same thing twice); when it is closed, they come back.
- * Point at nothing and it shows the keys. Both read the same entries
- * (`src/hints.ts`, through oj-ui's `Hint`).
+ * Point at a thing and a hand plays what can be done with it, on that thing
+ * (`Show/GhostHand.tsx`). Like Ableton Live's Info View, one fixed card in the
+ * corner has the few words to it, in the same place every time. While it is
+ * open, hover bubbles stay away (they would say the same thing twice); when it
+ * is closed, they come back. Both read the same entries (`src/hints.ts`,
+ * through oj-ui's `Hint`).
  *
  * It starts closed: the `?` in the corner opens it, and the choice is kept.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Chip, Hint, IconButton, Kbd, setExplainMode, useHintState, useModalOpen } from '@openjammer/oj-ui';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Chip, Hint, IconButton, Kbd, setExplainMode, useHintState, type HintEntry } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { keysNow } from '../../core/coreKeys';
 import { inWebCore } from '../../core/coreSwitch';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { useAudioStore } from '../../store/audioStore';
 import { useFollowsDock } from '../Dock/dockMotion';
+import { useSettingsPanel } from '../Settings/settingsOpen';
+import type { Shown } from '../Show/shown';
 import './HelpPanel.css';
+
+const GhostHand = lazy(() => import('../Show/GhostHand').then((m) => ({ default: m.GhostHand })));
 
 const HELP_DISMISSED_KEY = 'openjammer:help-dismissed';
 
@@ -35,23 +39,6 @@ function readChoice(): boolean | null {
     }
 }
 
-const SHORTCUTS: { keys: string[]; label: string }[] = [
-    { keys: ['Space'], label: 'Play and stop' },
-    { keys: ['2–9'], label: 'Switch a keyboard on' },
-    { keys: ['Esc'], label: 'Switch it off' },
-    { keys: ['Enter'], label: 'Keep what you played' },
-    { keys: ['Right click'], label: 'Add a node' },
-    { keys: ['E', 'Q'], label: 'Go inside, come out' },
-    { keys: ['Drag'], label: 'Box select' },
-    { keys: ['Alt', 'Drag'], label: 'Pan the canvas' },
-    { keys: ['Scroll'], label: 'Zoom' },
-    { keys: ['Tab'], label: 'Timeline' },
-    { keys: ['Ctrl+B'], label: 'Library' },
-    { keys: ['Del'], label: 'Remove selected' },
-    { keys: ['Ctrl+Z'], label: 'Undo' },
-    { keys: ['Ctrl+K'], label: 'Ask or find' },
-];
-
 export function HelpPanel() {
     const [choice, setChoice] = useState<boolean | null>(readChoice);
     const follow = useFollowsDock<HTMLElement>();
@@ -59,11 +46,8 @@ export function HelpPanel() {
 
     const isVisible = choice ?? false;
     const { target } = useHintState();
-    // A dialog's scrim would cover the panel, and while it is open no bubble
-    // shows: so the panel rises over every dialog and stays the one place to read.
-    const overModal = useModalOpen();
-    // The general list is folded away: one row opens it.
-    const [keysOpen, setKeysOpen] = useState(false);
+    // What the hand shows right now: its name, where the control has no words of its own.
+    const [shown, setShown] = useState<Shown | null>(null);
 
     // The open panel IS explain mode: the bubbles step aside while it speaks.
     useEffect(() => {
@@ -102,12 +86,13 @@ export function HelpPanel() {
     // A control that left the page (the "?" that opened this) explains nothing.
     // The page chip in the head is the exception: its words are what it is for.
     const own = (element: HTMLElement) => element.closest('.oj-help') && !element.closest('.oj-help__page');
-    const pointed = target && target.element.isConnected && !own(target.element) ? target : null;
+    const pointed: HintEntry | null = target && target.element.isConnected && !own(target.element) ? target : shown && { ...HINTS[shown.says], keys: shown.key?.cap };
 
-    return (
+    return (<>
+        <Suspense fallback={null}><GhostHand onShow={setShown} /></Suspense>
         <aside
             ref={follow}
-            className={`oj-help${overModal ? ' is-over-modal' : ''}`}
+            className="oj-help"
             aria-label="Explain"
         >
             <header className="oj-help__head">
@@ -130,38 +115,14 @@ export function HelpPanel() {
                 </p>
             )}
 
-            {/* Something pointed at: only its words. Nothing: the keys, folded. */}
             {!pointed && (
-                <>
-                    <button
-                        type="button"
-                        className="oj-help__fold"
-                        aria-expanded={keysOpen}
-                        aria-controls="oj-help-keys"
-                        onClick={() => setKeysOpen((open) => !open)}
-                    >
-                        Shortcuts
-                        <span className="oj-help__fold-mark" aria-hidden="true">{keysOpen ? '−' : '+'}</span>
-                    </button>
-                    {keysOpen && (
-                        <ul id="oj-help-keys" className="oj-help__list" aria-label="Keys">
-                            {SHORTCUTS.map((row) => (
-                                <li key={row.label}>
-                                    <span className="oj-help__keys">
-                                        {row.keys.map((key) => (
-                                            <Kbd key={key}>{keysNow(key)}</Kbd>
-                                        ))}
-                                    </span>
-                                    <span className="oj-help__label">{row.label}</span>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </>
+                <button type="button" className="oj-help__shortcuts" onClick={() => useSettingsPanel.getState().show('keybindings')}>
+                    Shortcuts
+                </button>
             )}
 
             {/* Last, where the card is anchored: pointing at it changes the card above it, never where it is. */}
-            {inWebCore() && (
+            {inWebCore() && (!pointed || target?.element.closest('.oj-help__page')) && (
                 <div className="oj-help__foot">
                     <Hint {...HINTS.pageCannot}>
                         <span className="oj-help__page" data-testid="help-page-cannot" tabIndex={0}>
@@ -171,5 +132,5 @@ export function HelpPanel() {
                 </div>
             )}
         </aside>
-    );
+    </>);
 }

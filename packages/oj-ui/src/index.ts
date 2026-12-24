@@ -166,9 +166,6 @@ export type { IconProps } from './components/Icons/Icons';
 export { IconButton } from './components/IconButton/IconButton';
 export type { IconButtonProps, IconButtonVariant } from './components/IconButton/IconButton';
 
-export { Modal } from './components/Modal/Modal';
-export { useModalOpen } from './components/Modal/modalStore';
-export type { ModalProps, ModalAlign, ModalSize } from './components/Modal/Modal';
 
 export { PanelHeader } from './components/PanelHeader/PanelHeader';
 export type { PanelHeaderProps } from './components/PanelHeader/PanelHeader';

@@ -1,7 +1,6 @@
 /*
- * IssueReporter — layout glue only. The overlay chrome (scrim / panel / header /
- * close), the fields, the redaction notice, the preview block and the action
- * buttons are all oj-ui primitives (Modal / PanelHeader / Field / Input /
+ * IssueReporter — layout glue only. The panel is `Beside`; the header, the fields, the redaction notice, the preview block and the action
+ * buttons are all oj-ui primitives (PanelHeader / Field / Input /
  * Textarea / Callout / CodeBlock / Button), which own their tokens. This file is
  * the body spacing and the footer row.
  */

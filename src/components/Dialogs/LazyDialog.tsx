@@ -11,9 +11,11 @@
  */
 
 import { Component, Suspense, useState, type ReactNode } from 'react';
-import { Button, Modal, PanelHeader } from '@openjammer/oj-ui';
+import { Button, PanelHeader } from '@openjammer/oj-ui';
+import { Beside } from '../Beside/Beside';
 import { HINTS } from '../../hints';
 import type { RetryableLazy } from './retryableLazy';
+import './RelinkSamplesDialog.css';
 
 interface HoldProps {
     title: string;
@@ -37,12 +39,14 @@ class Hold extends Component<HoldProps, { failed: boolean }> {
         if (!this.state.failed) return this.props.children;
         const { title, onRetry, onClose } = this.props;
         return (
-            <Modal open onClose={onClose} ariaLabel={title} size="sm">
+            <Beside label={title} onClose={onClose}>
                 <PanelHeader title={title} onClose={onClose} />
-                <Button variant="primary" hint={HINTS.dialogRetry} onClick={onRetry}>
-                    Retry
-                </Button>
-            </Modal>
+                <footer className="relink-dialog-footer">
+                    <Button variant="primary" hint={HINTS.dialogRetry} onClick={onRetry}>
+                        Retry
+                    </Button>
+                </footer>
+            </Beside>
         );
     }
 }
