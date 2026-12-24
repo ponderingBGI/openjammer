@@ -746,8 +746,11 @@ what is chosen afterwards.
 
 **Below the last lane** a clip, or a copy of one, gets a track of its own, which rolls out under the hand
 before it lets go (`LanesToBe`). It sounds as it did: the track brings a copy of its instrument as it is
-set now, turned by what turns that one, and is heard where the track it comes from is, behind the same
-effects (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`). Clips of several tracks get one each.
+set now, turned by what turns that one, and is heard where the track it comes from is, behind effects of
+its own, set and turned alike (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`,
+`src/core/effectsLike.ts`), as is a track doubled with **Ctrl/Cmd+D**: the two are two channels, and the
+fader of one moves nothing of the other. What more than one sound goes through stays shared, and as much
+of the new track goes to the effects that tracks share. Clips of several tracks get one each.
 
 **At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
 timeline along for as long as it is held there: a clip, a note, a frame, a stretch of time,

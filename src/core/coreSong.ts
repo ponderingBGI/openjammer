@@ -1051,16 +1051,18 @@ export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: Readonl
  * The patch ops that take the track nodes `gone` out, those of `withTheirs`
  * with the instrument made for them, and those of `withCards` with the
  * instrument whose card went. One of `shared` goes with its effect, and what
- * others let go there goes nowhere.
+ * others let go there goes nowhere; one made `like` another goes with the
+ * effects it got, but for those that clips bring (`named`).
  */
-export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly string[], withTheirs: readonly string[] = [], withCards: ReadonlySet<string> = new Set(), shared: { of: readonly string[]; kinds: ReadonlyMap<string, Kind> } = { of: [], kinds: new Map() }): string[] {
+export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly string[], withTheirs: readonly string[] = [], withCards: ReadonlySet<string> = new Set(), shared: { of: readonly string[]; kinds: ReadonlyMap<string, Kind>; like?: readonly string[]; named?: ReadonlySet<string> } = { of: [], kinds: new Map() }): string[] {
     const lines = idleTransportLines(patch, layout, new Set(gone));
     let after = patch;
     for (const node of gone) {
         const goes = withCards.has(node) || withTheirs.includes(node);
         const reach = goes ? notesReach(wiresOut(after), node) : undefined;
         const theirs = shared.of.includes(node) ? effectsOn(after, shared.kinds, node) : reach ? [...reach.on, ...reach.ends] : [];
-        const played = theirs.flatMap((id) => [`del ${id}`, ...((withCards.has(node) || shared.of.includes(node)) && layout.nodes.has(id) ? [`layout del ${id}`] : [])]);
+        const made = shared.like?.includes(node) ? effectsOn(after, shared.kinds, node).filter((id) => !theirs.includes(id) && !shared.named?.has(id)) : [];
+        const played = [...made, ...theirs].flatMap((id) => [`del ${id}`, ...((withCards.has(node) || shared.of.includes(node)) && layout.nodes.has(id) ? [`layout del ${id}`] : [])]);
         const one = [...withoutSends(after, node)];
         one.push(...played);
         one.push(...untrackLines(patchAfter(after, one), node));
@@ -1735,9 +1737,17 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const left = (before?.tracks ?? []).filter((track) => !stay.has(trackOf(track)));
         const gone = left.map((track) => songId(trackOf(track), names));
         const withTheirs = left.filter((track) => track.voice).map((track) => songId(trackOf(track), names));
+        // The effects that clips alone go through are where the clips are, behind the mix of the track.
+        const alongside = before && before.tracks !== arr.tracks ? effectsAlong(before, arr) : undefined;
+        const goAlong = () => {
+            if (alongside && (alongside.come.length || alongside.go.length)) patchEdit(() => effects.lines(session, alongside, placesOnCanvas()), (lines) => effects.done(alongside, lines, session.patch.wires));
+        };
+        // Those of a track that goes are taken off it first: an undo has the track before them, cabled as it is without them.
+        const goFirst = gone.length > 0 && !alongside?.come.length;
+        if (goFirst) goAlong();
         if (gone.length) {
             for (const id of gone) asked.delete(id);
-            patchEdit(() => handedOn(session, takenOutLines(session.patch, session.layout, gone, withTheirs, goWithTheirs, { of: left.filter((track) => track.shared).map((track) => songId(trackOf(track), names)), kinds: session.kinds })), (back) => {
+            patchEdit(() => handedOn(session, takenOutLines(session.patch, session.layout, gone, withTheirs, goWithTheirs, { of: left.filter((track) => track.shared).map((track) => songId(trackOf(track), names)), like: left.filter((track) => track.beside !== undefined).map((track) => songId(trackOf(track), names)), named: effectsNamed(before), kinds: session.kinds })), (back) => {
                 for (const id of gone) wasThere.set(id, { with: gone, lines: back });
             });
         }
@@ -1811,12 +1821,10 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Into another group, or out of one: its sound goes there, after its own mix.
         const were = new Map(before?.tracks.map((track) => [trackOf(track), track.into]));
         const moved = arr.tracks.filter((track) => track.into !== were.get(trackOf(track)));
-        // The effects that clips alone go through are where the clips are, behind the mix of the track.
-        const alongside = before && before.tracks !== arr.tracks ? effectsAlong(before, arr) : undefined;
         const strips = [...new Set([...mixed, ...moved.map(trackOf), ...alongside?.come.map(({ track }) => track) ?? []])];
         if (strips.length) giveStrips(strips);
         if (moved.length) patchEdit(() => groupLines(session, moved.map((track) => ({ node: nodeOf(track), into: track.into === undefined ? undefined : songId(track.into, names) })), (base, patch) => freeId(patch, base, new Set())));
-        if (alongside && (alongside.come.length || alongside.go.length)) patchEdit(() => effects.lines(session, alongside, placesOnCanvas()), (lines) => effects.done(alongside, lines, session.patch.wires));
+        if (!goFirst) goAlong();
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);

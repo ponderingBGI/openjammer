@@ -1,7 +1,7 @@
 /** A track doubled, in the patch alone: a channel of its own, as on a mixing desk. */
 
 import { describe, expect, it } from 'vitest';
-import { instrumentLines, soundCardLines } from '../coreSong';
+import { instrumentLines, soundCardLines, takenOutLines } from '../coreSong';
 import { effectsAlone } from '../effectsLike';
 import { patchAfter } from '../joins';
 import { docFromLines, splitRef, type CoreDoc, type Kind } from '../protocol';
@@ -75,6 +75,15 @@ describe('a doubled track', () => {
     it('leaves out the effects its clips bring', () => {
         const { patch } = doubled(docFromLines(BASS), [], new Set(['filter']));
         expect(way(patch, 'bass-2.audio')).toEqual(['audio.distortion', 'audio.pan', 'audio.gain', 'audio.mix', 'audio.out']);
+    });
+
+    it('goes with its effects, and leaves the one it was made like as it was', () => {
+        const was = docFromLines(BASS);
+        const { patch } = doubled(was);
+        const gone = patchAfter(patch, takenOutLines(patch, docFromLines([]), ['more'], ['more'], new Set(), { of: [], kinds, like: ['more'] }));
+        const left = patchAfter(was, ['del more']);
+        expect([...gone.nodes.keys()].sort()).toEqual([...left.nodes.keys()].sort());
+        expect([...gone.wires].sort()).toEqual([...left.wires].sort());
     });
 
     it('has a sound of its own where the track plays sounds', () => {
