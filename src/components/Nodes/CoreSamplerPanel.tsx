@@ -31,7 +31,7 @@ import { Button, Callout, Hint, IconButton, IconClose, Knob, List, ListRow, Node
 import { HINTS } from '../../hints';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { nodeName } from '../../engine/registry';
-import { parseBlobRef } from '../../core/coreLive';
+import { parseBlobRef, soundCalled } from '../../core/coreLive';
 import { sentShare, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleInfo, type SampleLoad, type SoundLetGo } from '../../core/coreSamples';
@@ -255,7 +255,7 @@ const ZoneRow = memo(function ZoneRow({ node, zone, pad, loader, from, rootFrom,
     const [over, setOver] = useState(false);
     const fileRef = useRef<HTMLInputElement>(null);
     const ref = parseBlobRef(zone.constant);
-    const name = from ? `← ${from}` : ref ? ref.name || `${ref.hash.slice(0, 8)}…` : 'no sample';
+    const name = from ? `← ${from}` : ref ? soundCalled(ref) : 'no sample';
     const load = loader.loads[zone.n];
     return <ListRow
         className={`core-sampler__zone${over ? ' is-drop-target' : ''}${missing ? ' is-missing' : ''}`}
@@ -290,7 +290,7 @@ const ZoneRow = memo(function ZoneRow({ node, zone, pad, loader, from, rootFrom,
         </>}
     >
         {!pad && <span className="core-sampler__zone-n">{zone.n}</span>}
-        <Hint hint={load?.stage === 'refused' ? load.reason : zone.constant || undefined}><span className="core-sampler__zone-name">
+        <Hint hint={load?.stage === 'refused' ? load.reason : from || (ref && soundCalled(ref)) || undefined}><span className="core-sampler__zone-name">
             {load && load.stage !== 'done' && load.stage !== 'refused' ? `${load.stage}…` : load?.stage === 'refused' ? 'refused' : name}
         </span></Hint>
         {zone.constant && (!pad || rootFrom) && <RootValue node={node} zone={zone} from={rootFrom} label="" />}

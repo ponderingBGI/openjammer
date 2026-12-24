@@ -13,7 +13,7 @@
 
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
-import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type MissingBlob } from './coreLive';
+import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, soundCalled, type MissingBlob } from './coreLive';
 import { refreshMissing, setSending } from './coreLiveStore';
 import { BLOB_DRAG_TYPE, isBlobConstant } from './nodeKeys';
 import { wavRoot } from './coreSampler';
@@ -295,8 +295,7 @@ export function peaksOf(session: CoreSession, hash: string): Promise<Shape | nul
 
 /** What to say on a node whose sample is missing. */
 export function sampleProblem(missing: MissingBlob): string {
-    const name = missing.name || `blob ${missing.hash.slice(0, 12)}…`;
-    return `The patch plays ${name}, but its bytes are not beside the patch, so the node is silent. Supply the same file and it plays; another file replaces it.`;
+    return `The patch plays ${soundCalled(missing)}, but its bytes are not beside the patch, so the node is silent. Supply the same file and it plays; another file replaces it.`;
 }
 
 /**
