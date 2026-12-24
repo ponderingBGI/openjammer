@@ -12,7 +12,7 @@ pub fn write(path: &Path, samples: &[f32], channels: u16, sample_rate: u32) -> s
     std::fs::File::create(path)?.write_all(&out)
 }
 
-pub use oj_render::wav::{bytes, whole_bytes};
+pub use oj_render::wav::{bytes, whole_bytes, with_beats};
 
 /// Read a sound file's bytes, all its channels.
 pub fn parse(bytes: &[u8]) -> Result<Sound, String> {

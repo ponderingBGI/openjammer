@@ -13,7 +13,7 @@ import { useCanvasStore } from '../store/canvasStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
 import { canvasInSight, cardsAt, cardsOnScreen } from './canvasInSight';
-import type { CardBox, SpawnBounds } from './spawnPlacement';
+import type { CardBox, CardSize, SpawnBounds } from './spawnPlacement';
 
 /** Room to the edge, and how far it steps back at most: past that nothing could be read. */
 const EDGE = 24;
@@ -100,16 +100,17 @@ export function stepBackFor(made: CardBox): void {
 /** How long a card that was just made may take to be drawn, in frames. */
 const DRAWN_WITHIN = 60;
 
-/** The same for cards that just came, or moved for one that did, once they are drawn. */
-export function stepBackForCards(ids: readonly string[], frames = 0): void {
+/** The same for cards that just came, or moved for one that did, once they are drawn. `grows` has how large one gets that is not all drawn at first. */
+export function stepBackForCards(ids: readonly string[], grows: ReadonlyMap<string, CardSize> = new Map(), frames = 0): void {
     const drawn = cardsOnScreen();
     const boxes = ids.flatMap((id) => {
         const size = drawn.get(id);
         const at = useGraphStore.getState().nodes.get(id)?.position;
-        return size && at ? { ...at, ...size } : [];
+        const whole = grows.get(id);
+        return size && at ? { ...at, width: Math.max(size.width, whole?.width ?? 0), height: Math.max(size.height, whole?.height ?? 0) } : [];
     });
     if (boxes.length < ids.length && frames < DRAWN_WITHIN) {
-        requestAnimationFrame(() => stepBackForCards(ids, frames + 1));
+        requestAnimationFrame(() => stepBackForCards(ids, grows, frames + 1));
         return;
     }
     if (!boxes.length) return;

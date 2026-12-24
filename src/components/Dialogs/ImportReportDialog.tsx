@@ -13,7 +13,7 @@
 
 import { Button, Callout, List, ListRow, PanelHeader } from '@openjammer/oj-ui';
 import { Beside } from '../Beside/Beside';
-import { reportHasGaps, useImportReport } from './importReportStore';
+import { reportHasGaps, useImportReport, type SongReport } from './importReportStore';
 import { ScrollContainer } from '../common/ScrollContainer';
 import type { SongCarried } from '../../core/importOldSong';
 import './RelinkSamplesDialog.css';
@@ -67,14 +67,53 @@ function SongSection({ song }: { song: SongCarried }) {
     );
 }
 
+/** What a project of another program left behind: a sound that is missing first, by its name. */
+function SongGaps({ report }: { report: SongReport }) {
+    const { missing, lost } = report;
+    const reasons = [...new Set(missing.map(({ why }) => why))];
+    return <>
+        <Callout variant="warning" className="relink-banner">
+            {`${count(report.tracks, 'track')}, ${count(report.clips, 'clip')}${missing.length ? `. ${count(missing.length, 'sound')} missing` : ''}. Ctrl+Z undoes it.`}
+        </Callout>
+        {missing.length > 0 && (
+            <section className="import-report-section" aria-label="Missing sounds">
+                <h3 className="import-report-heading">Missing sounds</h3>
+                {reasons.map((why) => (
+                    <div key={why} className="import-report-section">
+                        <p className="import-report-lead">{why}</p>
+                        <ul className="import-report-names">
+                            {missing.filter((one) => one.why === why).map(({ name }, index) => <li key={`${name}-${index}`} className="import-report-name">{name}</li>)}
+                        </ul>
+                    </div>
+                ))}
+            </section>
+        )}
+        {lost.length > 0 && (
+            <section className="import-report-section" aria-label="Not as it was there">
+                <h3 className="import-report-heading">Not as it was there</h3>
+                {lost.map((words) => <p key={words} className="import-report-lead">{words}</p>)}
+            </section>
+        )}
+    </>;
+}
+
 export function ImportReportDialog() {
     const report = useImportReport((state) => state.report);
     const close = useImportReport((state) => state.close);
     if (!report) return null;
 
+    const title = `Imported ${report.name}`;
+    if ('missing' in report) {
+        return (
+            <Beside label={title} size="form" onClose={close}>
+                <PanelHeader title={title} onClose={close} />
+                <ScrollContainer mode="dropdown" className="oj-beside__body relink-dialog-body"><SongGaps report={report} /></ScrollContainer>
+            </Beside>
+        );
+    }
+
     const carried = report.carried.length;
     const gaps = reportHasGaps(report);
-    const title = `Imported ${report.name}`;
 
     return (
         <Beside label={title} size="form" onClose={close}>

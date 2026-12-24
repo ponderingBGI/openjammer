@@ -12,6 +12,7 @@ import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
+import { openSongs } from '../Songs/door';
 import { attachTouch } from './touch';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
@@ -42,6 +43,7 @@ import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import { cardsDrawn, waysAround, type CableRun, type CableWay, type WaysFound } from './cableWays';
 import type { CableFeed } from './cableSignal';
 import { stepBack } from './cardRoom';
+import { useIntoCable } from './intoCable';
 import { leanWhileCarried, tilt, useLean } from './leanIn';
 import { feelPresses } from './pressed';
 import { stepAside } from './stepAside';
@@ -739,7 +741,8 @@ export function NodeCanvas() {
                     exitToParent();
                     return;
                 }
-                // At the root there is nowhere to go, silently.
+                // One step further back is all the songs.
+                openSongs();
                 e.preventDefault();
                 return;
             }
@@ -1351,13 +1354,24 @@ export function NodeCanvas() {
         // At once: a press may follow in the same frame.
         if (nearest !== undefined && nearest !== raised) flushSync(() => setRaised(nearest));
     }, [raised]);
+    // A cable under an effect in the hand parts, and runs through it (`intoCable.ts`).
+    const into = useIntoCable((s) => s.into);
+    const renderParted = () => {
+        if (!into) return null;
+        // What goes into the card is seen behind it as well: it will, once this is let go.
+        const { card, wire } = into;
+        return ([[wire.sourceNodeId, wire.sourcePortId, card, into.input], [card, into.output, wire.targetNodeId, wire.targetPortId]] as const).map(([from, output, to, input]) => {
+            const [start, end] = [getPortPosition(from, output), getPortPosition(to, input)];
+            return start && end && <LiveCable key={to} temp start={start} end={end} kind={wire.type} feeds={feedsOf([wire], start, end)} />;
+        });
+    };
     const renderCables = () => {
         const all = cableLayout
             ? [...cableLayout.single.map((wire) => ({ key: wire.id, drawn: renderConnection(wire) })), ...cableLayout.ropes.map((rope) => ({ key: rope.key, drawn: renderRope(rope) }))]
             : Array.from(connections.values(), (wire) => ({ key: wire.id, drawn: renderConnection(wire) }));
         const top = raised === null ? -1 : all.findIndex(({ key }) => key === raised);
         if (top >= 0) all.push(...all.splice(top, 1));
-        return all.map(({ key, drawn }) => drawn && <g key={key} data-cable={key}>{drawn}</g>);
+        return all.map(({ key, drawn }) => drawn && <g key={key} data-cable={key} className={into?.cable === key ? 'is-parted' : undefined}>{drawn}</g>);
     };
 
     // The bundle in hand: from its sockets (a cable being moved) or its handle, to the pointer.
@@ -1791,6 +1805,7 @@ export function NodeCanvas() {
                             {renderTempConnection()}
                             {renderBundleInHand()}
                             {renderReach()}
+                            {renderParted()}
                             {loose && <LooseCable key={`${[...loose.ids].join()} ${loose.end.x} ${loose.end.y}`} start={loose.start} end={loose.end} kind={loose.kind} onGone={() => setLoose(null)} />}
                         </svg>
                     </div>

@@ -55,8 +55,10 @@ export function controlName([type, label]: Control): string {
     return /^\w?\d*$/.test(label) ? `${WORDS[type]} ${label}`.trim() : label;
 }
 
-/** Ports a system or a driver adds that no one plays from. */
-const NOT_PLAYED = /midi through|\bthru\b|\bdin\b|\bmcu\b|\bhui\b|\balv\b|\bdaw\b|midiin[2-9]|\bctrl\b/i;
+/** Words that name a port no one plays from: one of a driver, or a controller's for a program. The engine has the same (`core/oj-notes`). */
+const NOT_PLAYED = /^(thru|through|din|mcu|hui|alv|daw|ctrl|midiin[2-9])$/i;
+
+const notPlayed = (port: string) => port.split(/[^a-z0-9]/i).filter((word) => NOT_PLAYED.test(word)).length;
 
 /**
  * The parts of a port's name that say what device it is. Linux says
@@ -78,10 +80,22 @@ export function keptName(port: string): string {
     return first && own.toLowerCase().includes(first) ? own : whole;
 }
 
-/** Whether a `midi.in` whose `name` is `want` hears a port: the whole name or a part of it, case aside, as the engine takes it. */
+/** Whether a port is of the device a `midi.in` names `want`: the whole name or a part of it, case aside. */
 export function nameMatches(want: string, port: string): boolean {
     const part = want.trim().toLowerCase();
     return part !== '' && port.trim().toLowerCase().includes(part);
+}
+
+/**
+ * The port a `midi.in` whose `name` is `want` hears, as the engine takes it
+ * (`named`): the one of that name, else of those that hold it the one that is
+ * played from.
+ */
+export function portNamed(want: string, ports: readonly string[]): string | undefined {
+    const whole = want.trim().toLowerCase();
+    const some = ports.filter((port) => nameMatches(want, port));
+    return some.find((port) => port.toLowerCase() === whole)
+        ?? some.reduce<string | undefined>((best, port) => best !== undefined && notPlayed(best) <= notPlayed(port) ? best : port, undefined);
 }
 
 /** What to call a port that no device of the library matches. */
@@ -111,7 +125,7 @@ export function playedPorts(library: readonly Device[], ports: readonly string[]
         const device = deviceOf(library, port);
         const { own } = namesIn(port);
         if (!device) {
-            if (!NOT_PLAYED.test(own)) played.push(port);
+            if (!notPlayed(own)) played.push(port);
             continue;
         }
         // The device's own name can hold the word it avoids (a "DIN" box): what is left of the port's says which port.

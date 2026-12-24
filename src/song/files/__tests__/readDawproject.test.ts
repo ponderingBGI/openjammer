@@ -38,7 +38,7 @@ describe('a DAWproject', () => {
         const warped = `<Warps contentTimeUnit="seconds" timeUnit="beats">${HIT}<Warp time="0" contentTime="0"/><Warp time="8" contentTime="2"/></Warps>`;
         const outside = '<Audio duration="2" sampleRate="48000" channels="1"><File path="/home/me/voice.wav" external="true"/></Audio>';
         const read = await readDawproject(project(`<Clips><Clip time="0" duration="8">${warped}</Clip><Clip time="8" duration="2" contentTimeUnit="seconds">${outside}</Clip></Clips>`));
-        expect(read.lost).toEqual(['voice.wav is not in the file.']);
+        expect([read.missing, read.lost]).toEqual([['voice.wav'], []]);
         expect([...read.paces]).toEqual([['audio/hit.wav', 240]]);
         expect(read.tracks[0]!.clips.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 8 * 960]]);
     });
@@ -69,9 +69,11 @@ describe('a DAWproject', () => {
     });
 
     it('takes a level in decibels, a folder that is no group, and leaves empty tracks behind', async () => {
-        const structure = `<Track contentType="tracks" id="f" name="Folder"><Track id="in" name="In it"><Channel role="regular" id="c2"/></Track></Track><Track id="e" name="Empty"><Channel role="regular" id="c3"/></Track>`;
+        const structure = `<Track contentType="tracks" id="f" name="Folder"><Track id="in" name="In it"><Channel role="regular" id="c2"/></Track></Track><Track id="e" name="Choir"><Channel role="regular" id="c3"/></Track><Track id="n" name="4-Audio"><Channel role="regular" id="c4"/></Track>`;
         const read = await readDawproject(project(`<Notes>${NOTE}</Notes></Lanes><Lanes track="in"><Clips><Clip time="0" duration="1"><Notes>${NOTE}</Notes></Clip></Clips>`, { structure }));
         expect(read.tracks.map(({ name, gainDb, into }) => [name, gainDb, into])).toEqual([['One', -6, undefined], ['In it', 0, undefined]]);
+        // One that nobody named is not missed.
+        expect(read.lost).toEqual(['Choir: nothing is on it, so it stayed behind.']);
     });
 
     it('has the tracks of a group whose channel is a master, on the group as Bitwig writes it or on a track in it as Reaper does', async () => {

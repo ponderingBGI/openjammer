@@ -24,9 +24,10 @@ import { TRASH, useLibraryStore, type LibraryItem } from '../store/libraryStore'
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type StoredBlob } from './coreLive';
-import { asWav, SOUND_FILE } from './coreSamples';
+import { asWav, in24Bits, SOUND_FILE } from './coreSamples';
 import { keptName } from './keptName';
 import { asSample, songOf } from './playerSongs';
+import { playerReads } from './soundFiles';
 import { songName } from './songGrid';
 import { splitRef } from './protocol';
 
@@ -229,28 +230,27 @@ type AddResult = { file: string; hash: string } | { file: string; why: string };
 /**
  * Add files to the library: a song as its file was made, any other sound file
  * as the kinds read it (a WAV of 16-bit whole numbers or 32-bit floats as it
- * is, anything else the browser decodes made one), kept beside the patch with `keep`. Files that are not
- * sound are left out and said. Without `songs`, for the timeline, a song is
- * made a WAV too: its clips are read whole, which must not take time where the sound is made. Resolves once each is kept or refused.
+ * is, any other made one), kept beside the patch with `keep`. Files that are not
+ * sound are left out and said. For the `song`, whose engine reads any file, each
+ * stays as it was made; for a `pad` each is a WAV. Resolves once each is kept or refused.
  */
-export async function addToLibrary(session: CoreSession, files: readonly File[], songs = true): Promise<AddResult[]> {
+export async function addToLibrary(session: CoreSession, files: readonly File[], goes: 'shelf' | 'song' | 'pad' = 'shelf'): Promise<AddResult[]> {
     const results: AddResult[] = [];
     for (const file of files) {
         if (!SOUND_FILE.test(file.name) && !file.type.startsWith('audio/')) {
             results.push({ file: file.name, why: 'not a sound file' });
             continue;
         }
-        if (file.size > BLOB_MAX) {
-            results.push({ file: file.name, why: 'larger than a blob may be (256 MiB)' });
-            continue;
-        }
         // A file that cannot be read is said, and the others are still added.
         const made = await file.arrayBuffer().then(
             async (buffer) => {
-                const bytes = new Uint8Array(buffer);
-                const song = songs ? await songOf(bytes, file.name) : null;
+                const raw = new Uint8Array(buffer);
+                const bytes = raw.length > BLOB_MAX ? in24Bits(raw) : raw;
+                if (!bytes || bytes.length > BLOB_MAX) return 'it is larger than 256 MiB';
+                if (goes === 'song' && playerReads(bytes)) return { bytes, name: blobName(file.name), seconds: 0, raw };
+                const song = goes === 'shelf' ? await songOf(bytes, file.name) : null;
                 if (typeof song === 'string') return song;
-                if (song) return { ...song, raw: bytes };
+                if (song) return { ...song, raw };
                 const sound = await asWav(bytes, file.name);
                 return typeof sound === 'string' ? sound : { ...sound, seconds: sound.wav.frames / sound.wav.rate };
             },
@@ -266,7 +266,7 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
             results.push({ file: file.name, why: answer.reasons.join('; ') || 'the engine did not keep it' });
             continue;
         }
-        if ('raw' in made) rememberSong(hash, made.raw, file.name);
+        if ('raw' in made && made.raw) rememberSong(hash, made.raw, file.name);
         // The name and the length are the page's to keep: nothing in the patch names it yet.
         const id = itemIdOf(hash);
         syncCoreLibrary([{ hash, size: made.bytes.length, where: 'here', name: made.name, readers: [] }]);
@@ -275,7 +275,7 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
             useLibraryStore.getState().updateItem(id, {
                 // As the file is written, not as a patch writes it; a name a person gave it stays.
                 fileName: item.fileName === item.relativePath ? file.name : item.fileName,
-                duration: made.seconds,
+                duration: made.seconds || item.duration,
             });
             // It was taken off the shelf once, and is brought again.
             useLibraryStore.getState().restoreItem(id);

@@ -1,7 +1,7 @@
 /**
  * The song of an `audio.player`: its file is kept as it is, in the quality it
  * was made in, where the core reads it (`core/oj-sound`), and as a WAV of what
- * the browser hears in it where it does not (Opus).
+ * the browser hears in it where it does not (WebM).
  */
 
 import { rememberSong } from '../artists/plays';

@@ -155,6 +155,43 @@ test('a song that was played to goes into the timeline with what was played, and
     expect(await said(page, 'playing', 'player')).toBe(0);
 });
 
+test('a song that was only listened to stays out of the timeline when another is played to at the same bars', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const deck = (id: string) => node(page, id).locator('.song-deck');
+    await letGo(page, clicks(20), 'Heard_Before.wav');
+    await expect(deck('player')).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await page.keyboard.press('Space');
+    await expect(deck('player')).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+    await page.waitForTimeout(3500);
+    await page.keyboard.press('Space');
+    await expect(deck('player')).toHaveAttribute('data-player-state', 'ready');
+
+    // The next one from the first bar again, and only now somebody plays.
+    expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['del player']).then(({ ok }) => ok))).toBe(true);
+    await letGo(page, clicks(24), 'Played_To.wav');
+    const next = page.locator('.song-deck');
+    await expect(next).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await keyboardOn(page);
+    await page.keyboard.press('Space');
+    await expect(next).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+    await page.waitForTimeout(1500);
+    await page.keyboard.down('z');
+    await page.waitForTimeout(300);
+    await page.keyboard.up('z');
+    await page.waitForTimeout(1000);
+    await page.keyboard.press('Space');
+    await expect(next).toHaveAttribute('data-player-state', 'ready');
+    await page.keyboard.press('Space');
+
+    const songs = async () => (await askEngine(page, 'song')).filter((line) => / audio .*sound=/.test(line)).map((line) => /name="([^"]*)"/.exec(line)?.[1]);
+    await expect.poll(songs, { timeout: 15_000 }).toEqual(['Played To']);
+    // Both would have been put in one after the other.
+    await page.waitForTimeout(1500);
+    expect(await songs()).toEqual(['Played To']);
+});
+
 test('a song that was played to at another tempo is on the timeline too, and follows it', async ({ page }) => {
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });

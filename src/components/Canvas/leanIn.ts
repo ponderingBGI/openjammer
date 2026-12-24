@@ -18,6 +18,7 @@ import { Spring } from '../../motion/spring';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
+import { carriedTo, letGoIntoCable, useIntoCable } from './intoCable';
 
 export interface Lean {
     source: string;
@@ -121,9 +122,11 @@ const upright = new Spring(0, {
 });
 
 function letGo(join: boolean): void {
+    clearTimeout(rests);
+    const into = letGoIntoCable(join);
     const { lean } = useLean.getState();
     if (!lean || lean.over) return;
-    const joined = join && lean.near >= 1;
+    const joined = join && !into && lean.near >= 1;
     if (joined) {
         const graph = useGraphStore.getState();
         for (const [output, input] of lean.pairs) graph.addConnection(lean.source, output, lean.target, input);
@@ -133,17 +136,32 @@ function letGo(join: boolean): void {
     upright.to(0);
 }
 
+/** A hand that rests says nothing more: what was only now shaken loose is looked at again after this many milliseconds. */
+const RESTS = 100;
+let rests: ReturnType<typeof setTimeout> | undefined;
+
+/** The card in the hand is here now: what it goes into, or leans to. */
+function follow(id: string): void {
+    clearTimeout(rests);
+    // One that goes into a cable leans to no card.
+    const goes = carriedTo(id);
+    if (!goes) rests = setTimeout(() => follow(id), RESTS);
+    const had = useIntoCable.getState().into;
+    const into = goes?.into ?? null;
+    if (into?.cable !== had?.cable || into?.card !== had?.card) useIntoCable.setState({ into });
+    const lean = goes && !into ? lookAround(id) : null;
+    const was = useLean.getState().lean;
+    if (lean) upright.stop();
+    if (lean || (was && !was.over)) useLean.setState({ lean });
+}
+
 /** Follow every card that is carried, until the canvas goes. */
 export function leanWhileCarried(): () => void {
     const offs = [
         useGraphStore.subscribe((now, before) => {
             if (now.nodes === before.nodes || !useCanvasStore.getState().isDragging || now.selectedNodeIds.size !== 1) return;
             const [id] = now.selectedNodeIds;
-            if (now.nodes.get(id!)?.position === before.nodes.get(id!)?.position) return;
-            const lean = lookAround(id!);
-            const was = useLean.getState().lean;
-            if (lean) upright.stop();
-            if (lean || (was && !was.over)) useLean.setState({ lean });
+            if (now.nodes.get(id!)?.position !== before.nodes.get(id!)?.position) follow(id!);
         }),
         // The drag says it is over before it closes its step of undo, so the cables belong to that step.
         useCanvasStore.subscribe((now, before) => { if (before.isDragging && !now.isDragging) letGo(true); }),
@@ -154,6 +172,7 @@ export function leanWhileCarried(): () => void {
     return () => {
         for (const off of offs) off();
         window.removeEventListener('blur', lost, true);
+        clearTimeout(rests);
         upright.stop();
         useLean.setState({ lean: null });
     };

@@ -717,6 +717,8 @@ struct Taking {
     /// Which of the node's sounds, counted from 1.
     number: usize,
     held: crate::wasm::Held,
+    /// How many beats it has, 0 when that is not known.
+    beats: f32,
     samples: Vec<f32>,
 }
 
@@ -1237,6 +1239,8 @@ struct Service {
     gave_way: Vec<String>,
     /// How often the card went away while the patch played on it.
     losses: Losses,
+    /// Which of the computer's own jobs ran when the sound had a gap.
+    timers: crate::timers::Timers,
     /// Whether the sound itself says that its card is away.
     card_away: bool,
     /// Hears of a card that goes away behind PipeWire.
@@ -1872,6 +1876,7 @@ fn serve_one(
         back,
         gave_way,
         losses: Losses::default(),
+        timers: Default::default(),
         card_away: false,
         watch,
         nowhere,
@@ -4127,12 +4132,14 @@ impl Service {
         if self.taking.iter().any(|t| same(t) && t.held == held) {
             return Ok(Vec::new());
         }
+        let beats = self.stage.player.sandbox.beats(node, number - 1);
         self.taking.retain(|t| !same(t));
         self.stage.leave();
         self.taking.push_back(Taking {
             node: node.to_string(),
             number,
             held,
+            beats,
             samples: Vec::with_capacity(held.frames * held.channels),
         });
         Ok(Vec::new())
@@ -4158,6 +4165,7 @@ impl Service {
             node,
             number,
             held,
+            beats,
             samples,
         } = taking;
         if !same {
@@ -4173,6 +4181,7 @@ impl Service {
                 crate::background::give_way();
                 let kept = crate::wav::bytes(&samples, held.channels as u16, rate)
                     .map_err(|e| e.to_string())
+                    .map(|bytes| crate::wav::with_beats(bytes, beats, held.frames, rate))
                     .and_then(|bytes| crate::blobs::put_in(&dir, &bytes))
                     .map(|hash| (hash, held.frames as f64 / rate as f64));
                 let _ = said.send(Said::Taken(of, number, kept));
@@ -4505,7 +4514,14 @@ impl Service {
             let (said, sides) = self.stage.sides.news();
             news.extend(said);
             let losses = self.follow_losses();
-            if output || input || sides || losses {
+            let gap = self.stage.sound.as_ref().and_then(Sound::take_dropped);
+            if let Some(at) = gap {
+                self.timers.gap(at);
+                // Asking starts a thread, and the sound does not wait for that.
+                self.stage.leave();
+            }
+            let job = self.timers.news();
+            if output || input || sides || losses || job {
                 news.push("audio changed".to_string());
             }
             for line in news {
@@ -6872,7 +6888,12 @@ impl Service {
     /// ([`oj_wire::first`]).
     fn audio_line(&self) -> String {
         let said = match &self.stage.sound {
-            Some(sound) => format!("{} {}", sound.describe(), self.losses.describe()),
+            Some(sound) => format!(
+                "{} {}{}",
+                sound.describe(),
+                self.losses.describe(),
+                self.timers.describe()
+            ),
             None => "audio off".to_string(),
         };
         format!(

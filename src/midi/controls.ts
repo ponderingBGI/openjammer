@@ -37,17 +37,21 @@ export interface Entry {
     start: number | null;
     /** Each press changes it from one end to the other, as a switch does: a pad on a mute. */
     toggle?: true;
+    /** Somebody gave the control to what it turns (`k3!`, a word the engine passes over): it stays there when the app's own go on to another instrument. */
+    byHand?: true;
 }
 
 /** Read a map as the engine does: an entry it would not understand is left out, the last one for an output counts. */
 export function readMap(text: string): Map<string, Entry> {
     const map = new Map<string, Entry>();
-    for (const word of text.split(/[\s,;]+/)) {
+    const words = text.split(/[\s,;]+/);
+    for (const word of words) {
         const found = /^([kfpb]\d+)=([^:~t]+)(t?)(?::(-?[\d.]+)\.\.(-?[\d.]+)(x?))?(?:~(-?[\d.]+))?$/.exec(word);
         if (!found || !MAPPED.has(found[1]!) || !readSource(found[2]!)) continue;
         const [low, high] = found[4] === undefined ? [0, 1] : [Number(found[4]), Number(found[5])];
         map.set(found[1]!, { source: found[2]!, low, high, ratio: found[6] === 'x', start: found[7] === undefined ? null : Number(found[7]), ...(found[3] && { toggle: true }) });
     }
+    for (const [output, entry] of map) if (words.includes(`${output}!`)) entry.byHand = true;
     return map;
 }
 
@@ -57,8 +61,30 @@ export function writeMap(map: ReadonlyMap<string, Entry>): string {
         const entry = map.get(output);
         if (!entry) return [];
         const range = entry.low === 0 && entry.high === 1 && !entry.ratio ? '' : `:${formatNumber(entry.low)}..${formatNumber(entry.high)}${entry.ratio ? 'x' : ''}`;
-        return [`${output}=${entry.source}${entry.toggle ? 't' : ''}${range}${entry.start === null ? '' : `~${formatNumber(entry.start)}`}`];
+        return [`${output}=${entry.source}${entry.toggle ? 't' : ''}${range}${entry.start === null ? '' : `~${formatNumber(entry.start)}`}`, ...(entry.byHand ? [`${output}!`] : [])];
     }).join(' ');
+}
+
+const alike = (a: Entry | undefined, b: Entry | undefined, but: Partial<Entry> = {}) => a !== undefined && b !== undefined && writeMap(new Map([['k1', { ...a, ...but }]])) === writeMap(new Map([['k1', { ...b, ...but }]]));
+
+/**
+ * The map a step back leaves: only the controls the step changed (`after` it,
+ * `before` it) go back. The others may have gone on to another instrument
+ * since, and one that turns what it did then stays where the hand left it.
+ */
+export function mapBack(now: string, after: string, before: string): string {
+    const [is, left, was] = [readMap(now), readMap(after), readMap(before)];
+    const next = new Map<string, Entry>();
+    for (const output of MAPPED_OUTPUTS) {
+        const there = is.get(output);
+        const then = was.get(output);
+        const stood = left.get(output);
+        const untouched = alike(stood, then) || (!stood && !then);
+        const moved = alike(there, then, { start: null }) && !alike(stood, then, { start: null });
+        const entry = untouched || moved ? there : then;
+        if (entry) next.set(output, entry);
+    }
+    return writeMap(next);
 }
 
 /**
@@ -155,7 +181,7 @@ export function joined(options: {
     const source = map.get(output)?.source ?? ALWAYS[output] ?? controls[at]?.[2];
     if (!source) return null;
     const pressed = /^[pb]\d/.test(output) || ['pad', 'button'].includes(controls[at]?.[0] ?? '');
-    const entry: Entry = { ...entryFor(source, input), ...(input.flips && pressed && { toggle: true }) };
+    const entry: Entry = { ...entryFor(source, input), ...(input.flips && pressed && { toggle: true }), byHand: true };
     const fits = (other: Entry | undefined) => other !== undefined && sameSource(other.source, source) && other.low === entry.low && other.high === entry.high && other.ratio === entry.ratio && other.toggle === entry.toggle;
     const next = new Map(map);
     if (MAPPED.has(output) && (!read(output) || fits(map.get(output)))) {

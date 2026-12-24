@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { useWebProject } from '../../../core/web/webProjectStore';
+import { useUiViewStore } from '../../../store/uiViewStore';
 
 
 const { Topbar } = await import('../Topbar');
@@ -33,16 +35,19 @@ describe('Topbar chrome focus', () => {
         expect(document.activeElement).toBe(settings);
     });
 
-    it('does not steal focus from a menu the same click just opened', () => {
+    it('steps back to all the songs from the name of the app, where songs are kept', () => {
         render(<Topbar />);
-        const view = screen.getByRole('button', { name: /^View/ });
-        view.focus();
+        const name = screen.getByRole('button', { name: 'OpenJammer' });
+        fireEvent.click(name, { detail: 1 });
+        expect(useUiViewStore.getState().surface).toBe('canvas');
 
-        fireEvent.click(view, { detail: 1 });
+        window.history.replaceState(null, '', '/?core=web');
+        useWebProject.setState({ actions: {} as never });
+        fireEvent.click(name, { detail: 1 });
+        expect(useUiViewStore.getState().surface).toBe('songs');
 
-        // The menu panel takes the keyboard on open; the release policy must not
-        // dump the player back on the stage with a menu hanging in front of them.
-        expect(screen.getByText('Pause loopers')).toBeInTheDocument();
-        expect(document.activeElement).not.toBe(document.body);
+        useUiViewStore.getState().setSurface('canvas');
+        useWebProject.setState({ actions: null });
+        window.history.replaceState(null, '', '/');
     });
 });

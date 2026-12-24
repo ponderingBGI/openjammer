@@ -81,6 +81,14 @@ describe('the import report', () => {
         expect(section.textContent).not.toMatch(/\(new\)/);
     });
 
+    it('names each sound a project of another program lost, under why', () => {
+        act(() => useImportReport.getState().show({ name: 'Night', tracks: 3, clips: 1, lost: ['Choir: nothing is on it, so it stayed behind.'], missing: [{ name: 'kick.wav', why: 'Not in the folder' }, { name: 'long.wav', why: 'it is larger than 256 MiB' }, { name: 'hat.wav', why: 'Not in the folder' }] }));
+        render(<ImportReportDialog />);
+        expect(screen.getByRole('region', { name: 'Imported Night' }).textContent).toContain('3 tracks, 1 clip. 3 sounds missing.');
+        expect(screen.getByRole('region', { name: 'Missing sounds' }).textContent).toBe('Missing soundsNot in the folderkick.wavhat.wavit is larger than 256 MiBlong.wav');
+        expect(screen.getByRole('region', { name: 'Not as it was there' }).textContent).toContain('Choir');
+    });
+
     it('has no song section when the file had no song', () => {
         act(() => useImportReport.getState().show(report()));
         render(<ImportReportDialog />);

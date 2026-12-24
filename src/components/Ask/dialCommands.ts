@@ -102,6 +102,8 @@ const WISH = new RegExp(`^(?:make )?(?:it |${THE}(?!(?:${FAR}) )(.+?) )?${HOW_FA
 
 /** All that is heard, louder or quieter: "louder", "turn it down a bit", "master volume up". */
 const LOUD = new RegExp(`^(?:make )?(?:(it|everything|the song|(?:the )?master) )?${HOW_FAR}(louder|quieter|softer)$`);
+/** One card louder or quieter: "drums louder", "make the bass a bit quieter", "louder drums". */
+const ITS_LOUDNESS = new RegExp(`^(?:make )?(?:${THE}(.+?) ${HOW_FAR}(louder|quieter|softer)|(louder|quieter|softer) ${THE}(.+))$`);
 const VOLUME = /^(?:turn (up|down) (it|everything|the song|(?:the )?(?:master )?volume|(?:the )?master)|(?:turn )?(it|everything|the song|(?:the )?(?:master )?volume|(?:the )?master) (up|down))(?: (a bit|a little|a touch|a lot))?$/;
 
 /** The chosen instrument or effect, where it has a level of its own and not all is meant; else the speaker. */
@@ -126,9 +128,11 @@ export function dialSaid(words: string): Action | undefined {
     const wish = WISH.exec(said);
     const loud = LOUD.exec(said);
     const volume = VOLUME.exec(said);
+    const its = loud ? null : ITS_LOUDNESS.exec(said);
     const of = loud?.[1] ?? volume?.[2] ?? volume?.[3];
     if (loud) [far, way] = [loud[2] ?? '', loud[3] === 'louder' ? 1 : -1];
     else if (volume) [far, way] = [volume[5] ?? '', (volume[1] ?? volume[4]) === 'up' ? 1 : -1];
+    else if (its) [far, what, way] = [its[2] ?? '', (its[1] ?? its[5])!, (its[3] ?? its[4]) === 'louder' ? 1 : -1];
     else if (wish) [far, [what, way], where] = [wish[2] ?? '', WISHES[wish[3]!]! as [string, number], wish[1] ?? wish[4]];
     else if (more) [far, what, where, way] = [more[1] ?? '', more[3]!, more[4], more[2] === 'more' ? 1 : -1];
     else if (turn) [what, where, way] = [turn[3]!, turn[4], turn[1] === 'up' || turn[2] ? 1 : -1];

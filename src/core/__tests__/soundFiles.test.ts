@@ -13,10 +13,12 @@ describe('what a player reads as it is', () => {
         expect(playerReads(bytes([0xff, 0xfb, 0x90, 0]))).toBe(true);
         expect(playerReads(bytes([0, 0, 0, 32], 'ftypM4A '))).toBe(true);
         expect(playerReads(bytes('OggS', Array(24).fill(0), '\x01vorbis'))).toBe(true);
+        expect(playerReads(bytes('OggS', Array(24).fill(0), 'OpusHead'))).toBe(true);
+        expect(playerReads(bytes([0xff, 0xf1, 0x50, 0x80]))).toBe(true);
+        expect(playerReads(bytes('caff', [0, 1]))).toBe(true);
     });
-    it('leaves Opus, bare AAC and what is no sound to the browser', () => {
-        expect(playerReads(bytes('OggS', Array(24).fill(0), 'OpusHead'))).toBe(false);
-        expect(playerReads(bytes([0xff, 0xf1, 0x50, 0x80]))).toBe(false);
+    it('leaves WebM and what is no sound to the browser', () => {
+        expect(playerReads(bytes([0x1a, 0x45, 0xdf, 0xa3]))).toBe(false);
         expect(playerReads(bytes('hello'))).toBe(false);
         expect(playerReads(new Uint8Array())).toBe(false);
     });

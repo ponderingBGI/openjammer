@@ -32,6 +32,34 @@ pub fn bytes(samples: &[f32], channels: u16, sample_rate: u32) -> std::io::Resul
     Ok(out)
 }
 
+/// A WAV file of a loop that says how many beats it has, `frames` long: an
+/// `acid` chunk behind its samples, which other programs that make music read
+/// too. As it was for a sound of no beat.
+pub fn with_beats(mut wav: Vec<u8>, beats: f32, frames: usize, sample_rate: u32) -> Vec<u8> {
+    const CHUNK: u32 = 24;
+    let size = wav.len() as u64 + CHUNK as u64;
+    if beats <= 0.0 || frames == 0 || size > u32::MAX as u64 {
+        return wav;
+    }
+    let tempo = 60.0 * beats as f64 * sample_rate as f64 / frames as f64;
+    wav.extend(b"acid");
+    wav.extend(CHUNK.to_le_bytes());
+    // It goes round, and is stretched.
+    wav.extend(4u32.to_le_bytes());
+    // The note it is in, which is not known, and two that nobody uses.
+    wav.extend(60u16.to_le_bytes());
+    wav.extend(0x8000u16.to_le_bytes());
+    wav.extend(0f32.to_le_bytes());
+    wav.extend((beats.round().max(1.0) as u32).to_le_bytes());
+    // In quarters, four to a bar.
+    wav.extend(4u16.to_le_bytes());
+    wav.extend(4u16.to_le_bytes());
+    wav.extend((tempo as f32).to_le_bytes());
+    let riff = wav.len() as u32 - 8;
+    wav[4..8].copy_from_slice(&riff.to_le_bytes());
+    wav
+}
+
 /// The bytes of a WAV file of whole-number samples, `width` bytes (2 for 16
 /// bits, 3 for 24) each, low byte first: for each frame one sample per
 /// channel.
@@ -143,6 +171,20 @@ mod tests {
         let even = whole_bytes(&[1, 2], 1, 48_000, 3).unwrap();
         assert_eq!(even.len(), 50);
         assert_eq!(u32::from_le_bytes(even[4..8].try_into().unwrap()), 42);
+    }
+
+    /// The page writes the same bytes (`withBeats` in `src/core/coreSamples.ts`).
+    #[test]
+    fn a_loop_says_how_many_beats_it_has_behind_its_sound() {
+        let plain = bytes(&[1.0; 8000], 1, 8000).unwrap();
+        let out = with_beats(plain.clone(), 2.0, 8000, 8000);
+        let mut chunk = b"acid".to_vec();
+        chunk.extend([24, 0, 0, 0, 4, 0, 0, 0, 60, 0, 0, 0x80, 0, 0, 0, 0]);
+        chunk.extend([2, 0, 0, 0, 4, 0, 4, 0, 0, 0, 0xF0, 0x42]);
+        assert_eq!(out[plain.len()..], chunk);
+        assert_eq!(out[4..8], (out.len() as u32 - 8).to_le_bytes());
+        assert_eq!(out[8..plain.len()], plain[8..]);
+        assert_eq!(with_beats(plain.clone(), 0.0, 8000, 8000), plain);
     }
 
     #[test]

@@ -1,12 +1,13 @@
 /**
  * What the interface shows of the page's own project (`?core=web`): its name,
  * whether its edits reach the disk, the other projects, and
- * what the File menu can do with them. Set by the engine
+ * what the songs' sheets can do with them. Set by the engine
  * in the page (`webCore.ts`); empty otherwise. No imports beyond the store, so
  * the always-loaded shell reads it without pulling in the engine.
  */
 
 import { create } from 'zustand';
+import type { KeptFiles, KeptSong } from '../sheetLook';
 
 /**
  * `saved` and `saving` show nothing: saving is never the person's concern.
@@ -20,13 +21,21 @@ export interface WebProjectActions {
     /** Open project `id` (a reload), once this one's edits are written; `commit`, asked right before the reload, may keep the page instead. */
     open(id: string, commit?: () => boolean): Promise<void>;
     rename(name: string): Promise<void>;
+    /** Throw another project away: it is gone from the songs, and erased a month later. */
+    throwAway(id: string): Promise<void>;
+    bringBack(id: string): Promise<void>;
     /** Bring the song this browser kept before into a new project, and open it. */
     importOld(): Promise<void>;
     /** A new project that starts from one of the page's examples, opened in this tab. */
     createFrom(example: string): Promise<void>;
+    /** What is kept of project `id`, to draw it without opening it; null when there is nothing yet. */
+    look(id: string): Promise<KeptSong | null>;
+    lookAtExample(example: string): Promise<KeptFiles>;
 }
 
 export interface WebProjectState {
+    /** Which project this is; null until the page knows it, or when it keeps none. */
+    id: string | null;
     /** The project's name; null until the page knows it, or when it keeps none. */
     name: string | null;
     save: WebSaveState | null;
@@ -34,7 +43,9 @@ export interface WebProjectState {
     why?: string;
     /** The other projects, the last opened first. */
     recent: Array<{ id: string; name: string }>;
-    /** What the File menu does; null when there is no storage to do it in. */
+    /** Those thrown away that can be brought back, the last thrown first. */
+    thrown: Array<{ id: string; name: string }>;
+    /** What the songs' sheets do; null when there is no storage to do it in. */
     actions: WebProjectActions | null;
     /** This browser kept a song before the core, not brought in yet. */
     oldSong: boolean;
@@ -49,4 +60,4 @@ export interface WebProjectState {
 /** An example's file name as a person reads it: `loop-station` is `Loop station`. */
 export const exampleTitle = (id: string): string => id.slice(0, 1).toUpperCase() + id.slice(1).replaceAll('-', ' ');
 
-export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], actions: null, oldSong: false, examples: [], sounding: false, update: null }));
+export const useWebProject = create<WebProjectState>(() => ({ id: null, name: null, save: null, recent: [], thrown: [], actions: null, oldSong: false, examples: [], sounding: false, update: null }));

@@ -112,7 +112,7 @@ export function AskHost() {
     const { held: keyHeld, press } = useHold();
     const [pebbleHeld, setPebbleHeld] = useState(false);
     // ComfyUI's page has its own things in the corners, and the words of the song have the screen to themselves.
-    const aside = useUiViewStore((state) => state.surface === 'comfyui' || state.surface === 'words');
+    const aside = useUiViewStore((state) => state.surface === 'comfyui' || state.surface === 'words' || state.surface === 'songs');
 
     useEffect(drawUnknownDevices, []);
 
@@ -207,7 +207,9 @@ export function AskHost() {
             event.preventDefault();
             event.stopPropagation();
             if (event.repeat) return;
-            if (!document.querySelector('.ask-field textarea')) {
+            const field = document.querySelector<HTMLElement>('.ask-field textarea');
+            if (field) field.focus({ preventScroll: true });
+            else {
                 useAskStore.getState().drop();
                 openAt(pointerNow());
             }

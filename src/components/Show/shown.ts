@@ -8,6 +8,7 @@
 import { cableHang, cablePath, type CablePoint } from '@openjammer/oj-ui';
 import { keysNow, modeNode, useCoreKeys } from '../../core/coreKeys';
 import { useGraphStore } from '../../store/graphStore';
+import { cablesFor, inACable } from '../Canvas/intoCable';
 import { landsFrom } from '../Nodes/landing';
 
 type Point = CablePoint;
@@ -21,7 +22,7 @@ export interface Box {
 
 export interface Shown {
     /** Its name in `HINTS`, for the card in the corner. */
-    says: 'shownWire' | 'shownTurn' | 'shownMove' | 'shownInside' | 'shownAdd' | 'shownPlay' | 'shownSwitch' | 'shownLevel' | 'shownRepeat' | 'shownJump' | 'shownRoom' | 'shownDock' | 'shownOut';
+    says: 'shownWire' | 'shownTurn' | 'shownMove' | 'shownInside' | 'shownAdd' | 'shownPlay' | 'shownSwitch' | 'shownLevel' | 'shownRepeat' | 'shownJump' | 'shownRoom' | 'shownDock' | 'shownOut' | 'shownShake' | 'shownLay';
     /** The key that does it, and on what it is drawn. */
     key?: { cap: string; on: Box };
     /** Where the hand presses, unless it is only a key. */
@@ -30,8 +31,8 @@ export interface Shown {
     to?: Point;
     /** The way between the two, when that is not straight. */
     way?: string;
-    /** It presses twice, or holds still before it pulls. */
-    press?: 'twice' | 'long';
+    /** It presses twice, holds still before it pulls, or shakes what it holds along `way`. */
+    press?: 'twice' | 'long' | 'shake';
     /** What the cable carries that it pulls along its way. */
     cable?: string;
     /** This one comes out of its input with the hand: how it hangs before, when it is taken, and after. */
@@ -52,6 +53,8 @@ export interface Shown {
 export const TURN_MS = 2400;
 /** How far a pull goes that has no goal of its own. */
 const PULL = 72;
+/** The way of what is shaken, from where it is taken: to and fro, and off. */
+export const SHAKES = `h 34 h -68 h 68 h -68 l 34 ${PULL}`;
 
 const boxOf = (element: Element): Box => {
     const { x, y, width, height } = element.getBoundingClientRect();
@@ -142,6 +145,26 @@ function bead(picture: Element, pointer: Point): Shown[] {
     }];
 }
 
+/** An effect comes out of its cable when it is shaken; out of one, it goes into the nearest that it is laid on. */
+function effect(id: string, body: Element, at: Point): Shown[] {
+    const node = useGraphStore.getState().nodes.get(id);
+    if (!node) return [];
+    if (inACable(node)) {
+        const to = { x: at.x, y: at.y + PULL };
+        return [{ says: 'shownShake', at, to, way: `M ${at.x} ${at.y} ${SHAKES}`, press: 'shake', carries: body as HTMLElement }];
+    }
+    const [box, room] = [boxOf(body), paper()];
+    const centre = middle(box);
+    const middles = (cablesFor(node)?.cables ?? []).flatMap(({ line }) => {
+        const screen = line.getScreenCTM?.();
+        const on = screen && line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(screen);
+        return on && holds(room, on) ? [{ x: on.x, y: on.y }] : [];
+    });
+    const goal = middles.sort((a, b) => far(a, centre) - far(b, centre))[0];
+    // The card's middle comes to lie on it.
+    return goal ? [{ says: 'shownLay', at, to: { x: at.x + goal.x - centre.x, y: at.y + goal.y - centre.y }, carries: body as HTMLElement }] : [];
+}
+
 /** Into it and, with the hand, somewhere else. */
 function card(frame: HTMLElement, pointer: Point): Shown[] {
     const body = frame.querySelector<HTMLElement>('.oj-node') ?? frame;
@@ -153,6 +176,7 @@ function card(frame: HTMLElement, pointer: Point): Shown[] {
     return [
         { says: 'shownInside', key: { cap: keysNow('E'), on: boxOf(body) }, opens: { card: body, room } },
         { says: 'shownMove', at, to: { x: to.x, y: to.y + 18 }, carries: body },
+        ...effect(frame.dataset.canvasNodeRoot!, body, at),
     ];
 }
 

@@ -108,7 +108,7 @@ test('what is heard is counted, and each artist is paid on their own page', asyn
     await expect(artist(page, 'Lea')).toContainText('Paid');
     await expect(page.getByRole('button', { name: 'Bandcamp of Lea' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Bandcamp of Mo' })).toBeVisible();
-    await page.getByRole('button', { name: 'Library' }).click();
+    await page.getByRole('region', { name: 'Artists' }).getByRole('button', { name: 'Library' }).click();
     await expect(row(page, 'Nacht')).toBeVisible();
 });
 

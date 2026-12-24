@@ -1,0 +1,216 @@
+/*
+ * All the songs, one step back from the open one. The paper is the canvas's
+ * own. A sheet has the shape of the window, for that is what it becomes.
+ */
+
+.stage { display: contents; }
+
+/* Seen from among the songs: all of the app in one piece, on its sheet. */
+.stage[data-away] {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    display: block;
+    overflow: clip;
+    transform-origin: 0 0;
+    will-change: transform;
+    background: var(--bg-primary);
+}
+
+.songs {
+    position: fixed;
+    inset: 0;
+    overflow: clip;
+    background: var(--bg-primary);
+    user-select: none;
+}
+
+.songs__world {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    transform-origin: 0 0;
+    will-change: transform;
+}
+
+:where(.songs) ul { margin: 0; padding: 0; list-style: none; }
+
+.songs__all {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    align-content: safe center;
+    justify-content: center;
+    gap: 22px 44px;
+    padding: 36px 72px 12px;
+    overflow: hidden auto;
+    scrollbar-width: none;
+}
+
+.songs__fresh {
+    position: relative;
+    flex: none;
+    display: flex;
+    justify-content: center;
+    gap: var(--space-lg);
+    padding: var(--space-sm) var(--space-lg) var(--space-lg);
+}
+.songs__fresh li { display: grid; justify-items: center; gap: var(--space-xs); }
+
+.song-sheet {
+    position: relative;
+    display: block;
+    overflow: clip;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sheet-round, var(--radius-lg));
+    outline: 0;
+    background: var(--bg-primary);
+    box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-raised);
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: translate var(--motion-spring), box-shadow var(--motion-spring);
+}
+/* It comes up to the hand. The open song stays where it is: it lies on its sheet and would be left behind. */
+.song-sheet:not([data-song="now"]):is(:hover, :focus-visible) { translate: 0 -4px; box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-overlay); }
+.song-sheet:focus-visible { box-shadow: var(--focus-ring), var(--shadow-overlay); }
+.song-sheet:active { translate: 0 0; }
+/* In the hand it comes along, and where it lay stays free. */
+.songs__all .song-sheet { touch-action: pan-y; }
+.song-sheet[popover] { z-index: 1; translate: none; transition: none; box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-overlay); cursor: grabbing; }
+.song-empty {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: color var(--motion-fast), background var(--motion-fast);
+    animation: song-comes var(--motion-unfold) both;
+}
+.song-empty:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--text-primary); }
+/* Until it comes, it is held up. */
+.song-sheet.is-held { translate: 0 -8px; box-shadow: 0 0 0 2px var(--accent-primary), var(--shadow-overlay); }
+.songs__fresh .song-sheet { border-radius: var(--radius-md); }
+.song-sheet > .oj-icon { position: absolute; inset: 0; margin: auto; }
+
+.songs__all > li { display: flex; flex-direction: column; }
+.songs__row {
+    position: relative;
+    /* The name stays when its sheet is taken up. */
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 44px;
+}
+.songs__name {
+    overflow: hidden;
+    max-width: 100%;
+    padding: 4px var(--space-sm);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-primary);
+    font: 500 var(--text-md)/1.3 var(--font-sans);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+button.songs__name { cursor: text; }
+button.songs__name:is(:hover, :focus-visible) { background: var(--bg-hover); }
+.songs__fresh .songs__name { color: var(--text-secondary); font-size: var(--text-sm); }
+.songs__naming { width: min(260px, 100%); }
+.songs__row > .songs__name, .songs__row > .oj-hint, .songs__naming { min-width: 0; }
+/* Beside the name, which stays in the middle. */
+.songs__out { position: absolute; right: 0; display: inline-flex; }
+.songs__away { opacity: 0; transition: opacity var(--motion-fast); }
+li:is(:hover, :focus-within) > .songs__row > .songs__away { opacity: 1; }
+/* The set is on the one side of the name, the table on the other. */
+.songs__in-set { right: auto; left: 0; opacity: 0; transition: opacity var(--motion-fast); }
+li:is(:hover, :focus-within) > .songs__row > .songs__in-set { opacity: 1; }
+
+/* The set: a cable from each song to the one that comes after it, under the sheets. */
+.songs__all > .songs__set { position: absolute; top: 0; left: 0; display: block; pointer-events: none; }
+.songs__set svg { display: block; width: 1px; height: 1px; overflow: visible; }
+.set-cable, .set-cable__fills { fill: none; stroke: var(--control-connection); stroke-width: 3; stroke-linecap: round; }
+.songs__set circle { fill: var(--bg-node); stroke: var(--control-connection); stroke-width: 2.5; }
+/* It fills up until the line on which the next song begins. */
+.set-cable__fills { stroke: var(--accent-primary); stroke-width: 5; stroke-dasharray: 1; animation: set-cable-fills var(--set-wait) linear both; }
+@keyframes set-cable-fills { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+/* ---- what is on a sheet ------------------------------------------------- */
+
+.song-picture {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: clip;
+    transform-origin: 0 0;
+    pointer-events: none;
+    text-align: left;
+    animation: song-comes var(--motion-unfold) both;
+}
+@keyframes song-comes { from { opacity: 0; } }
+
+.song-picture__world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.song-picture__cables { position: absolute; top: 0; left: 0; overflow: visible; fill: none; stroke: var(--control-connection); stroke-width: 3; }
+.song-picture__cables .is-sound { stroke: var(--audio-connection); }
+
+.song-picture__card {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    overflow: clip;
+    border-radius: var(--radius-lg);
+    background: var(--bg-node);
+    box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-raised);
+}
+.song-picture__name {
+    flex: none;
+    overflow: hidden;
+    padding: 10px 14px;
+    background: var(--bg-node-header);
+    color: var(--text-primary);
+    font: 600 var(--text-lg)/1.3 var(--font-sans);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.song-picture__toy { position: relative; flex: 1; display: grid; place-items: center; min-height: 0; }
+
+.song-picture__toy .kind-toy { width: 62%; height: 78%; }
+
+/* The timeline: a bare ruler, bars, and as many lanes as are in sight there. */
+.song-picture__tracks {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: clip;
+    border-top: 1px solid var(--border-subtle);
+    background: repeating-linear-gradient(90deg, var(--timeline-grid-line) 0 1px, transparent 1px var(--bar)) 148px 0 no-repeat, var(--timeline-bg);
+}
+.song-picture__tracks::before { content: ''; flex: none; height: 28px; border-bottom: 1px solid var(--border-subtle); background: var(--timeline-chrome-bg); }
+.song-picture__track { display: flex; flex: none; height: 71px; border-bottom: 1px solid var(--timeline-lane-divider); }
+.song-picture__head {
+    flex: none;
+    box-sizing: border-box;
+    width: 148px;
+    overflow: hidden;
+    padding: 0 8px 0 14px;
+    border-left: 4px solid var(--track-tint);
+    background: var(--timeline-chrome-bg);
+    color: var(--text-primary);
+    font: 600 var(--text-md)/1.4 var(--font-sans);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    align-content: center;
+}
+.song-picture__lane { position: relative; flex: 1; background: color-mix(in oklab, var(--timeline-lane-bg) 70%, transparent); }
+.song-picture__clip { position: absolute; top: 4px; bottom: 4px; box-sizing: border-box; overflow: clip; border: 1px solid var(--timeline-clip-border); border-left: 2px solid var(--track-tint); border-radius: var(--radius-sm); background: color-mix(in oklab, var(--track-tint) 12%, var(--timeline-clip-bg)); }
+.song-picture__track.is-muted .song-picture__lane { opacity: .35; }
