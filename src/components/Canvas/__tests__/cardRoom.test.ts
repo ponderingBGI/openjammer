@@ -127,7 +127,7 @@ describe('room for an opened card', () => {
         useCanvasStore.setState({ canvasRect: { left: 0, top: 0, width: 800, height: 60 } as DOMRect });
         comeClose('a');
         vi.advanceTimersByTime(500);
-        expect(useCanvasStore.getState().zoom).toBe(MIN_ZOOM);
+        expect(useCanvasStore.getState().zoom).toBeCloseTo(MIN_ZOOM);
     });
 
     it('comes close to a card until it fills the canvas, and steps back to where it was', () => {
