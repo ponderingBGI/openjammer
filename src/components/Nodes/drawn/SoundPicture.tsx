@@ -136,13 +136,13 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
         if (index === null) return;
         event.preventDefault();
         event.stopPropagation();
-        event.currentTarget.setPointerCapture?.(event.pointerId);
         const bead = drawing.beads[index]!;
+        setNear(index);
+        if (holdDial(node.id, (bead.x ?? bead.y)!.port, event.currentTarget.querySelector(`[data-bead="${index}"]`) ?? event.currentTarget)) return;
+        event.currentTarget.setPointerCapture?.(event.pointerId);
         const [x, y] = bead.at(drawing.pose(values));
         hold.current = { pointer: event.pointerId, bead: index, x, y, lastX: at[0], lastY: at[1] };
-        setNear(index);
         setInHand(true);
-        holdDial(node.id, (bead.x ?? bead.y)!.port);
     };
     const move = (event: PointerEvent<SVGSVGElement>) => {
         const at = place(event);

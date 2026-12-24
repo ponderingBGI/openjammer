@@ -32,9 +32,11 @@ import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
 import { nameCard, nameTrack } from '../Nodes/naming';
 import { isAddonOn } from '../../core/addons';
+import { useDevices } from '../../midi/deviceStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { cardsTaking, endTakes } from './cardCommands';
+import { endMidiLearn, midiLearn } from './midiLearn';
 import { openAsk } from './openAsk';
 import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
 
@@ -181,6 +183,11 @@ export function songCommands(): Action[] {
             apply(addMarker(arrangement ?? beginSong(), currentTick(), mintId).verbs);
         }, { aka: ['marker', 'mark this', 'cue point', 'mark here'], keywords: ['cue', 'section', 'verse', 'chorus part'] }),
         ...[[4, 4], [3, 4], [6, 8], [5, 4], [7, 8]].map(([beats, unit]) => meter(beats!, unit!)),
+        command('midi.learn', 'MIDI learn', () => void midiLearn(), {
+            aka: ['midi map', 'midi mapping', 'map midi', 'learn midi', 'map a knob', 'assign a knob', 'assign a pad', 'map a pad', 'map controller', 'control mapping'],
+            keywords: ['controller', 'bind'], enabled: () => !useDevices.getState().learning,
+        }),
+        command('midi.learn-off', 'MIDI learn off', endMidiLearn, { aka: ['midi learn', 'midi map', 'stop learning', 'done'], enabled: () => useDevices.getState().learning }),
         command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load', 'import midi', 'import audio', 'import a song'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
         command('card.rename', 'Rename', () => nameCard([...useGraphStore.getState().selectedNodeIds][0]!), { aka: ['name'], enabled: oneCard }),

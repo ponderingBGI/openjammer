@@ -45,12 +45,14 @@ import { morphAt } from './morph';
 import { doesHere, forgetPadsBefore, padsBefore } from './padsAlong';
 import { emptyOverlay, type CoreModel } from './projection';
 import { press } from './presses';
-import { formatNumber, quoteText } from './protocol';
+import { formatNumber, quoteText, splitRef } from './protocol';
 
 const log = logger('midi');
 
 /** Ports of one device open one after another: the best of them is chosen once they all have. */
 const TOGETHER_MS = 250;
+/** How long a control stands still before it can be given to the next dial, while controls are learned. */
+const STILL_MS = 400;
 /** How long a knob rests before where it stands is written into the patch. */
 const RESTS_MS = 900;
 /** How long after a knob's last word what it gives is still its hand's: less than the engine leaves its dial to it (`HOLDS` in `oj-timeline`'s `host.rs`). */
@@ -251,9 +253,19 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
 
     /** How often a control moved while one dial was held: a brush past a knob is no wish. */
     let moved = { dial: null as ReturnType<typeof heldDial>, control: -1, times: 0, left: new Map<string, number>() };
+    /** When a control last moved, while they are learned. */
+    const movedAt = new Map<string, number>();
     /** Hold a dial on the screen and move a control: that control turns it from now on, and nothing else. */
     const join = (id: string, map: string, heard: Heard): void => {
         const dial = heldDial();
+        const { learning } = useDevices.getState();
+        if (learning && heard.what !== 'note') {
+            // Dials pressed one after the other: a control still on its way from the last one is not meant for this one.
+            const [key, now] = [`${id} ${heard.what} ${heard.number}`, performance.now()];
+            const still = now - (movedAt.get(key) ?? -Infinity) >= STILL_MS;
+            movedAt.set(key, now);
+            if (!still && moved.dial !== dial) return;
+        }
         const { local, holder } = splitStoreId(id);
         if (!dial || splitStoreId(dial.node).holder !== holder) return;
         const level = scopeOf(binding.model(), session.insides, holder);
@@ -262,18 +274,27 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         if (!level || control < 0 || controls[control]![0] === 'keys') return;
         const [target, type] = [level.model.patch.nodes.get(splitStoreId(dial.node).local), controls[control]![0]];
         const input = level.model.kinds.get(target?.kind ?? '')?.in.find(({ name }) => name === dial.port);
-        // A pad that hits a switch means it at once.
-        const hit = (type === 'pad' || type === 'button') && input !== undefined && flips(input);
+        const presses = input?.flow === 'event' && input.type === 'trigger';
+        // A pad that hits a switch or a button means it at once.
+        const hit = (type === 'pad' || type === 'button') && input !== undefined && (presses || flips(input));
+        // A knob presses nothing.
+        if (presses && !hit) return;
         if (heard.what === 'note' ? !hit || heard.raw === 0 : hit && !pressed(heard)) return;
         moved = moved.dial === dial && moved.control === control ? { ...moved, times: moved.times + 1 } : { dial, control, times: 1, left: new Map(turned.get(id)) };
         if (moved.times !== (hit ? 1 : 3)) return;
         const outputs = outputsOf(controls, readMap(map), control)[control]!;
-        const now = level.model.patch.wires.get(holdOf(level.model.patch, `${splitStoreId(dial.node).local}.${dial.port}`));
+        const into = level.model.patch.wires.get(holdOf(level.model.patch, `${splitStoreId(dial.node).local}.${dial.port}`));
+        // A pad presses a button through what makes a press of a number.
+        const now = presses && into ? level.model.patch.wires.get(`${splitRef(into)[0]}.value`) ?? into : into;
         if (outputs.some((output) => now === `${local}.${output}`)) {
             // The pad that switches it already lets go of it, as one does of a button.
             const { connections, removeConnection } = useGraphStore.getState();
             const wire = hit && [...connections].find(([, { targetNodeId, targetPortId }]) => targetNodeId === dial.node && targetPortId === dial.port);
-            if (!wire) return;
+            if (!wire) {
+                // Nothing to change, and nothing to wait for.
+                if (learning) heldIsJoined();
+                return;
+            }
             removeConnection(wire[0]);
             heldIsJoined();
             return;
@@ -295,6 +316,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             return 'refused' in lines ? null : lines;
         }, 'Connect', { together: true, holder }).then(({ ok }) => {
             if (!ok || !taken) return;
+            if (heldDial() === dial) heldIsJoined();
             // What it gave on its way here was for the dial it left.
             for (const output of outputs) {
                 turned.get(id)?.delete(output);

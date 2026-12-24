@@ -17,6 +17,8 @@ import { stepLine } from './wordsOpen';
 
 const rolling = () => useArrangementStore.getState().isPlaying || transportRolling(useCoreTransport.getState());
 
+const trackOf = (about: string) => useArrangementStore.getState().arrangement?.tracks.find(({ id, ref }) => (id ?? ref) === about);
+
 const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
     /** Beside a Stop of its own Play only ever plays: pressed twice on a stage, it must not end the song. */
     play: (does) => {
@@ -42,14 +44,24 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
         const id = sectionOf(about)?.id;
         if (id) goToSection(id);
     },
+    mute: (_, about) => {
+        const track = trackOf(about);
+        if (track) useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId: about, mute: !track.mute });
+    },
+    solo: (_, about) => {
+        const track = trackOf(about);
+        if (track) useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId: about, solo: !track.solo });
+    },
     stay: () => stayHere(),
     /** The next line of the words that are open: it starts now while tapping along, and the song goes there while it stands. */
     line: () => void stepLine(1),
 };
 
-/** What a button is called: a part of the song by its own name. */
+/** What a button is called: a part of the song and a track by their own names. */
 export function pressName(word: string): string {
     const [name = '', about = ''] = word.split('.');
+    const track = name === 'mute' || name === 'solo' ? trackOf(about) : undefined;
+    if (track) return `${name === 'mute' ? 'Mute' : 'Solo'} ${track.name}`;
     return NAMES[name] ?? (name === 'section' ? sectionOf(about)?.name : undefined) ?? word;
 }
 
