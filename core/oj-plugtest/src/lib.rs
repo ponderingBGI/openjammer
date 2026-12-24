@@ -27,7 +27,9 @@
 //!   the shape, and says so as such a plugin does (its values are others,
 //!   its state is dirty), with no gesture. Its state is of [`STATE_BYTES`],
 //!   takes it [`STATE_TAKES`] to say, and counts how often it was given one.
-//!
+//!   It says that it has the sound `Warm Pad` in itself and those named `*.sound` in the
+//!   folder `sounds` of its `HOME`, and loads each as its editor does; one
+//!   whose file is gone it refuses.
 //! - `org.openjammer.test.chord`, which makes notes and no sound: each key it is
 //!   played comes out with those four and seven half steps above it, the last
 //!   as MIDI 1.0. It aborts its process in block number `After`.
@@ -126,6 +128,8 @@ use clack_extensions::params::{
     HostParams, ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, ParamRescanFlags,
     PluginAudioProcessorParams, PluginMainThreadParams, PluginParams,
 };
+use clack_extensions::preset_discovery::prelude::*;
+use clack_extensions::preset_discovery::{HostPresetLoad, PluginPresetLoad};
 use clack_extensions::state::{HostState, PluginState, PluginStateImpl};
 use clack_extensions::timer::{HostTimer, PluginTimer, PluginTimerImpl, TimerId};
 use clack_plugin::entry::prelude::*;
@@ -359,6 +363,7 @@ impl Plugin for Test {
         builder.register::<PluginLatency>();
         builder.register::<PluginGui>();
         builder.register::<PluginTimer>();
+        builder.register::<PluginPresetLoad>();
     }
 }
 
@@ -991,6 +996,117 @@ impl PluginGuiImpl for Main<'_> {
     }
 }
 
+impl Main<'_> {
+    /// Take a preset: another value and another shape, and say so.
+    fn pick(&self, id: u32, to: f64) {
+        self.shared.set(id, to);
+        self.shared.shape.store(1, Ordering::Relaxed);
+        if let Some(params) = self.host.get_extension::<HostParams>() {
+            params.rescan(&self.host, ParamRescanFlags::VALUES);
+        }
+        if let Some(state) = self.host.get_extension::<HostState>() {
+            state.mark_dirty(&self.host);
+        }
+    }
+}
+
+/// The sound in the plugin itself, by its key.
+const WARM: &CStr = c"warm";
+
+impl PluginPresetLoadImpl for Main<'_> {
+    fn load_from_location(
+        &self,
+        location: Location,
+        load_key: Option<&CStr>,
+    ) -> Result<(), PluginError> {
+        let there = match location {
+            Location::Plugin => load_key == Some(WARM),
+            Location::File { path } => std::path::Path::new(&*path.to_string_lossy()).is_file(),
+        };
+        let touched = self.shared.which.touched();
+        let Some((index, to)) = touched.filter(|_| there && self.shared.which == Which::Preset)
+        else {
+            if let Some(load) = self.host.get_extension::<HostPresetLoad>() {
+                load.on_error(&self.host, location, load_key, 0, Some(c"no such sound"));
+            }
+            return Err(PluginError::Message("no such sound"));
+        };
+        self.pick(index + 1, to);
+        Ok(())
+    }
+}
+
+/// What says which sounds the preset plugin has.
+struct Sounds {
+    descriptor: ProviderDescriptor,
+}
+
+impl PresetDiscoveryFactoryImpl for Sounds {
+    fn provider_count(&self) -> u32 {
+        1
+    }
+
+    fn provider_descriptor(&self, index: u32) -> Option<&ProviderDescriptor> {
+        (index == 0).then_some(&self.descriptor)
+    }
+
+    fn create_provider<'a>(
+        &'a self,
+        host_info: IndexerInfo<'a>,
+        provider_id: &CStr,
+    ) -> Option<ProviderInstance<'a>> {
+        if self.descriptor.id() != Some(provider_id) {
+            return None;
+        }
+        Some(ProviderInstance::new(
+            host_info,
+            &self.descriptor,
+            |mut to: Indexer| {
+                to.declare_filetype(FileType {
+                    name: c"Sound",
+                    description: None,
+                    file_extension: Some(c"sound"),
+                })?;
+                to.declare_location(LocationInfo {
+                    name: c"In it",
+                    flags: Flags::IS_FACTORY_CONTENT,
+                    location: Location::Plugin,
+                })?;
+                let home = std::env::var("HOME").unwrap_or_default();
+                if let Ok(path) = std::ffi::CString::new(format!("{home}/sounds")) {
+                    to.declare_location(LocationInfo {
+                        name: c"Files",
+                        flags: Flags::IS_USER_CONTENT,
+                        location: Location::File { path: &path },
+                    })?;
+                }
+                Ok(Reader)
+            },
+        ))
+    }
+}
+
+struct Reader;
+
+impl ProviderImpl<'_> for Reader {
+    fn get_metadata(
+        &mut self,
+        location: Location,
+        receiver: &mut MetadataReceiver,
+    ) -> Result<(), PluginError> {
+        let (name, key) = match location {
+            Location::Plugin => (Some(c"Warm Pad"), Some(WARM)),
+            Location::File { .. } => (None, None),
+        };
+        receiver
+            .begin_preset(name, key)?
+            .add_plugin_id(UniversalPluginId::clap(c"org.openjammer.test.preset"))
+            .add_creator(c"Openjammer")
+            .add_feature(c"pad");
+        Ok(())
+    }
+}
+
 impl PluginTimerImpl for Main<'_> {
     /// The editor's hand: one move every tick, as a person turns a knob.
     fn on_timer(&self, timer_id: TimerId) {
@@ -1012,14 +1128,7 @@ impl PluginTimerImpl for Main<'_> {
             if let Some(ext) = self.host.get_extension::<HostTimer>() {
                 let _ = ext.unregister_timer(&self.host, timer);
             }
-            self.shared.set(id, to);
-            self.shared.shape.store(1, Ordering::Relaxed);
-            if let Some(params) = self.host.get_extension::<HostParams>() {
-                params.rescan(&self.host, ParamRescanFlags::VALUES);
-            }
-            if let Some(state) = self.host.get_extension::<HostState>() {
-                state.mark_dirty(&self.host);
-            }
+            self.pick(id, to);
             return;
         }
         let done = {
@@ -1118,6 +1227,7 @@ impl PluginNotePortsImpl for Main<'_> {
 
 struct TestEntry {
     factory: PluginFactoryWrapper<TestFactory>,
+    sounds: PresetDiscoveryFactoryWrapper<Sounds>,
 }
 
 impl Entry for TestEntry {
@@ -1135,11 +1245,15 @@ impl Entry for TestEntry {
         }
         Ok(Self {
             factory: PluginFactoryWrapper::new(TestFactory::new()),
+            sounds: PresetDiscoveryFactoryWrapper::new(Sounds {
+                descriptor: ProviderDescriptor::new("org.openjammer.test.sounds", "Test sounds"),
+            }),
         })
     }
 
     fn declare_factories<'a>(&'a self, builder: &mut EntryFactories<'a>) {
         builder.register_factory(&self.factory);
+        builder.register_factory(&self.sounds);
     }
 }
 

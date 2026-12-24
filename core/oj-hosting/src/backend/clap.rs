@@ -43,6 +43,10 @@
 //! returns a process error and produces silence rather than forcing a per-block
 //! conversion/allocation path into the realtime graph.
 
+mod sounds;
+
+pub(super) use sounds::sounds;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -85,6 +89,8 @@ struct HostSignals {
     state_changed: AtomicBool,
     /// The plugin said its parameters have new values, and not which.
     values_changed: AtomicBool,
+    /// Why the plugin did not load a sound, as it said it.
+    refused: std::sync::Mutex<String>,
     /// The descriptors and timers the plugin asked its host's main loop to
     /// wait on. Only the main thread touches them; the lock is never
     /// contended.
@@ -157,6 +163,27 @@ impl clack_extensions::params::HostParamsImplMainThread for OjMainThread {
 impl clack_extensions::state::HostStateImpl for OjMainThread {
     fn mark_dirty(&self) {
         self.0.state_changed.store(true, Ordering::Release);
+    }
+}
+
+impl clack_extensions::preset_discovery::HostPresetLoadImpl for OjMainThread {
+    fn on_error(
+        &self,
+        _: clack_extensions::preset_discovery::preset_data::Location,
+        _: Option<&std::ffi::CStr>,
+        _: i32,
+        message: Option<&std::ffi::CStr>,
+    ) {
+        if let Ok(mut why) = self.0.refused.lock() {
+            *why = cstr_to_string(message);
+        }
+    }
+
+    fn loaded(
+        &self,
+        _: clack_extensions::preset_discovery::preset_data::Location,
+        _: Option<&std::ffi::CStr>,
+    ) {
     }
 }
 
@@ -306,6 +333,7 @@ impl HostHandlers for OjClapHost {
         builder.register::<clack_extensions::tail::HostTail>();
         builder.register::<clack_extensions::gui::HostGui>();
         builder.register::<clack_extensions::state::HostState>();
+        builder.register::<clack_extensions::preset_discovery::HostPresetLoad>();
         builder.register::<clack_extensions::timer::HostTimer>();
         #[cfg(unix)]
         builder.register::<clack_extensions::posix_fd::HostPosixFd>();
@@ -321,6 +349,10 @@ fn host_info() -> HostInfo {
         "0.0.0",
     )
     .expect("static host info has no interior NUL")
+}
+
+fn text_of(name: Option<&std::ffi::OsStr>) -> String {
+    name.unwrap_or_default().to_string_lossy().into_owned()
 }
 
 fn cstr_to_string(s: Option<&std::ffi::CStr>) -> String {
@@ -1168,6 +1200,26 @@ impl MainSide for Arc<MainThread> {
 
     fn save_state(&self) -> Result<Vec<u8>, String> {
         self.state()
+    }
+
+    fn load_sound(&self, file: Option<&Path>, key: Option<&str>) -> Result<(), String> {
+        use clack_extensions::preset_discovery::prelude::{Location, PluginPresetLoad};
+        let text = |text: &str| std::ffi::CString::new(text).map_err(|e| e.to_string());
+        let path = file.map(|f| text(&f.to_string_lossy())).transpose()?;
+        let key = key.map(text).transpose()?;
+        let mut guard = self.borrow_mut();
+        let instance = guard.as_mut().ok_or("the plugin is closed")?;
+        let load = (instance.plugin_shared_handle())
+            .get_extension::<PluginPresetLoad>()
+            .ok_or("the plugin takes no sound from its host")?;
+        let location = path.as_deref().map_or(Location::Plugin, |path| Location::File { path });
+        self.signals.refused.lock().map(|mut why| why.clear()).ok();
+        // CLAP [main-thread]
+        let loaded = load.load_from_location(&instance.plugin_handle(), location, key.as_deref());
+        loaded.map_err(|_| match self.signals.refused.lock() {
+            Ok(why) if !why.is_empty() => why.clone(),
+            _ => "the plugin could not load it".to_string(),
+        })
     }
 }
 

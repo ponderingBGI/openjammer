@@ -2618,6 +2618,50 @@ fn a_preset_picked_in_a_plugin_is_kept_by_itself_and_costs_no_block() {
 }
 
 #[test]
+fn the_sounds_a_plugin_says_it_has_are_listed_and_loaded_by_name() {
+    let s = Scratch::new("sounds");
+    // A sound the person saved, in the home its plugin sees, and one more file.
+    let (home, homes) = (s.path("homes/oj-test"), s.path("homes"));
+    std::fs::create_dir_all(format!("{home}/sounds/Basses")).unwrap();
+    s.write("homes/oj-test/sounds/Basses/My \"low\" one.sound", "");
+    s.write("homes/oj-test/sounds/Basses/notes.txt", "");
+    let env = [("OJ_PLUGIN_HOMES", homes.as_str())];
+    let (ok, said) = s.oj_with(&["plugins", "scan", "--dir", &s.path("clap")], &env);
+    assert!(ok, "{said}");
+    let patch = preset_patch(&s);
+    let served = Serving::start_with(&s, &patch, &[], &env);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let sounds = served.tell(&["sounds"]);
+    let lines: Vec<&str> = sounds.lines().filter(|l| l.starts_with("sound ")).collect();
+    let [warm, low] = lines[..] else {
+        panic!("{sounds}");
+    };
+    assert_eq!(
+        warm,
+        format!("sound {PRESET} \"Warm Pad\" \"Openjammer pad\" \"\" \"warm\"")
+    );
+    let begins = format!(r#"sound {PRESET} "My \"low\" one" "Basses Openjammer pad" ""#);
+    let file = low.strip_prefix(&begins).unwrap_or_else(|| panic!("{low}"));
+
+    // One that is not there is said to be missing, and changes nothing.
+    let listener = Listener::join(&patch);
+    served.tell(&["sound", "p", "\"/not/there.sound\"", "\"\""]);
+    let heard = listener.until("problem", Duration::from_secs(10));
+    assert_eq!(heard.last().unwrap(), "problem node 'p': no such sound");
+    // Its window was never opened, and what it holds is kept all the same.
+    served.tell(&["sound", "p", "\"\"", "\"warm\""]);
+    let heard = listener.until("op set p.state blob:", Duration::from_secs(20));
+    assert!(heard.contains(&"op set p.gain 0.25".to_string()), "{heard:#?}");
+    let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
+    assert!(state.starts_with("ojtest1 value=0.25 shape=1 "), "{state}");
+    // From a file, by what the list said.
+    served.tell(&["set", "p.gain", "0.5"]);
+    listener.until("op set p.gain 0.5", Duration::from_secs(10));
+    served.tell(&[&format!(r#"sound p "{file}"#)]);
+    listener.until("op set p.gain 0.25", Duration::from_secs(20));
+}
+
+#[test]
 fn a_preset_is_kept_in_its_turn_and_never_over_what_came_after_it() {
     let s = Scratch::new("preset-turns");
     s.scan();
