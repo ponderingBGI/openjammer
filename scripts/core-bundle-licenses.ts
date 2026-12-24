@@ -29,7 +29,7 @@ export const LIVE_VIDEO_LICENSE_FILES = [
 ] as const;
 
 /** The licences of Ableton Link and of the library it carries, in this repository; their names in `licenses/ableton-link/` are the same. */
-export const LINK_LICENSE_FILES = ['Ableton-Link-LICENSE.md', 'GNU-GPL-v2.0.md', 'Asio-LICENSE_1_0.txt'].map((name) => ({ from: `core/oj-link/licenses/${name}`, to: name }));
+export const LINK_LICENSE_FILES = ['Ableton-Link-LICENSE.md', 'GNU-GPL-v2.0.md', 'GNU-GPL-v3.0.txt', 'Asio-LICENSE_1_0.txt'].map((name) => ({ from: `core/oj-link/licenses/${name}`, to: name }));
 
 /** One licence text from the JUCE tree: where it is in the tree, and its name in `licenses/JUCE/`. */
 interface JuceLicenseFile {
