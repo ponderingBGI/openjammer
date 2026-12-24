@@ -201,4 +201,8 @@ test('a beat played while nothing runs goes round at its own tempo, whole, and i
     await expect.poll(async () => Math.abs(Number(await tempo()) - Number(bpm))).toBeLessThan(0.01);
     // The loop plays it, and the song does not as well.
     await expect(page.getByTestId('ink').and(page.locator(':not(.is-looped)'))).toHaveCount(0);
+    // One step back.
+    await page.keyboard.press('Control+z');
+    await expect(card(page, id)).toHaveCount(0);
+    expect(await tempo()).not.toBe(bpm);
 });

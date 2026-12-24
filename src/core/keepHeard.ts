@@ -8,6 +8,7 @@ import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
 import { useLibraryStore } from '../store/libraryStore';
 import { stepBackForCards } from '../utils/stepBack';
+import { tempoIsShared } from './coreClock';
 import type { CoreGraphBinding } from './coreGraph';
 import { splitStoreId } from './coreGroups';
 import { useCoreRuntime } from './coreRuntime';
@@ -20,7 +21,7 @@ import { playsByItself, transportNow, transportRolling, useCoreTransport, type C
 import { tempoOfBars } from './keptName';
 import { choose, freeNear, placeNodes } from './placeNodes';
 import { addNodeLines, connectLines, restingSize } from './projection';
-import { pressPlayer } from './playerPress';
+import { haveTransport, pressPlayer } from './playerPress';
 import { PLAYER } from './playsAtOnce';
 import { formatNumber, splitRef, type CoreDoc } from './protocol';
 import { useInk } from '../song/ink';
@@ -90,7 +91,7 @@ async function sayWhere(session: CoreSession, constant: string, ended: number | 
  * by itself is still heard and would be doubled, so its loop stands ready, and
  * a press on its button brings it in, in place of that (`decksRun.ts`).
  */
-async function placeLoop(binding: CoreGraphBinding, speaker: string, kept: KeptPast, bars: number, begins?: (id: string) => void): Promise<void> {
+async function placeLoop(binding: CoreGraphBinding, speaker: string, kept: KeptPast, bars: number, set?: { lines: string[]; begins: (id: string) => void }): Promise<void> {
     const byHand = !(await playsByItself(binding.session));
     const from = useGraphStore.getState().nodes.get(speaker)?.position ?? { x: 400, y: 200 };
     const card = loopCard(kept, bars);
@@ -104,10 +105,10 @@ async function placeLoop(binding: CoreGraphBinding, speaker: string, kept: KeptP
         id = made.id;
         reserved.add(id);
         made.lines[0] += ` ${card.set}`;
-        return [...made.lines, ...connectLines(model, `${id}.audio`, `${speaker}.audio`, reserved)];
+        return [...set?.lines ?? [], ...made.lines, ...connectLines(model, `${id}.audio`, `${speaker}.audio`, reserved)];
     }, 'Keep a loop');
     if (!result.ok) return;
-    if (begins) begins(id);
+    if (set) set.begins(id);
     else if (byHand) void binding.session.fire(`${id}.press`);
     if (useCanvasNavigationStore.getState().currentViewNodeId !== null) return;
     choose([id], null);
@@ -138,10 +139,17 @@ async function keepByHand(binding: CoreGraphBinding, speaker: string, most: numb
     const kept = await session.keepPast(speaker, { from, to });
     if (!kept) return false;
     callBars(kept.constant, bars, kept.seconds);
-    await placeLoop(binding, speaker, { ...kept, constant: namedKept(kept.constant) }, bars, (id) => {
-        // The loop plays it from here on, and the song does not as well.
-        for (const phrase of round.phrases) useInk.getState().turned(phrase, { looped: true });
-        void pressPlayer(binding, id, { bpm, on: false, follow: true });
+    // The tempo is of one step with the loop.
+    await haveTransport();
+    const { node, status } = useCoreTransport.getState();
+    const lines = node && !status?.map && !tempoIsShared() && status?.bpm !== bpm ? [`set ${node}.bpm ${formatNumber(bpm)}`] : [];
+    await placeLoop(binding, speaker, { ...kept, constant: namedKept(kept.constant) }, bars, {
+        lines,
+        begins: (id) => {
+            // The loop plays it from here on, and the song does not as well.
+            for (const phrase of round.phrases) useInk.getState().turned(phrase, { looped: true });
+            void pressPlayer(binding, id, { bpm: lines.length ? 0 : bpm, on: false, follow: true });
+        },
     });
     return true;
 }
