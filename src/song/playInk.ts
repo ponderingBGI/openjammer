@@ -5,7 +5,8 @@
  * of undo.
  *
  * Only while the timeline is open. What nobody sees is not put into the song:
- * on a stage, with the canvas alone, a loop stays as it is under any solo.
+ * on a stage, with the canvas alone, a loop stays as it is under any solo,
+ * until L says that it belongs there (`loopInk.ts`).
  * And not what a looper recorded, which is heard from there: a press still
  * puts it into the song.
  */
@@ -29,11 +30,16 @@ interface Shown {
     lies: readonly [from: number, to: number];
 }
 
+/** Whether the lanes are there to show what is played. */
+export function lanesInSight(): boolean {
+    const { dockOpen, surface } = useUiViewStore.getState();
+    return dockOpen && !coversCanvas(surface);
+}
+
 /** The phrases the lanes show, their held notes until `at`. */
 function shownInk(at: number): Shown[] {
-    const { dockOpen, surface } = useUiViewStore.getState();
     const ink = useInk.getState();
-    if (!dockOpen || coversCanvas(surface) || !ink.phrases.length) return [];
+    if (!lanesInSight() || !ink.phrases.length) return [];
     const { arrangement } = useArrangementStore.getState();
     const { ticksPerBar } = timebase(arrangement ?? { tempoBpm: 120 });
     return [...new Set(ink.phrases.map((phrase) => phrase.on))].flatMap((instrument) => {
@@ -53,7 +59,7 @@ export function keepShown(): void {
 /** Whether the timeline shows something played that is not in the song yet. */
 export const showsInk = (): boolean => shownInk(performance.now()).length > 0;
 
-type Loop = Location & { endTick: number };
+export type Loop = Location & { endTick: number };
 
 /** The loop the song is in at `tick`. */
 export function loopAt(tick: number): Loop | undefined {

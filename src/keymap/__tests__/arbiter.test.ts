@@ -230,7 +230,7 @@ describe('keymap arbiter', () => {
         parent.remove();
     });
 
-    it('keys about the song answer from the canvas while the timeline is in sight, after the canvas\' own', () => {
+    it('keys about the song answer from the canvas, the timeline in sight or not, after the canvas\' own', () => {
         const loop = vi.fn(() => true);
         const split = vi.fn(() => true);
         const canvas = vi.fn(() => false);
@@ -246,8 +246,10 @@ describe('keymap arbiter', () => {
         expect(resolveKeydown(key('s'))).toBe(false);
         expect(split).not.toHaveBeenCalled();
         useUiViewStore.setState({ dockOpen: false });
-        expect(resolveKeydown(key('l'))).toBe(false);
-        expect(loop).toHaveBeenCalledOnce();
+        expect(resolveKeydown(key('l'))).toBe(true);
+        expect(loop).toHaveBeenCalledTimes(2);
+        expect(resolveKeydown(key('s'))).toBe(false);
+        expect(split).not.toHaveBeenCalled();
     });
 
     it('Tab opens and closes the timeline every time, from wherever the hands are', () => {

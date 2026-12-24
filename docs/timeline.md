@@ -251,6 +251,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
   the loop is the bars that were played. Pressed late, the song goes back by whole rounds, so the beat
   goes on; within 150 ms what began in the round meanwhile is heard at once. A stroke that is only the
   first beat of the next round is not doubled.
+- **Over a loop that runs, L is another layer** while the timeline is away: the last round of what was
+  played goes into the loop, which goes on, as one step of undo. With nothing new played it turns the
+  loop off. With the timeline open each round goes in by itself (below).
 - **The first beat there is sets the tempo.** In a song with nothing in it, played while it stands,
   the time from the first stroke to L is one, two, four or more bars, whichever is nearest to the
   tempo that was set, or to 105. The song goes on from where the hand is, however long the engine
