@@ -851,7 +851,7 @@ impl Session {
             return Ok(problems);
         }
         let next = match self.owed {
-            None => fits.ready(&mut self.song, self.stage.song())?,
+            None => fits.ready(&self.song, self.stage.song())?,
             Some(_) => None,
         };
         self.stage.cue(next);

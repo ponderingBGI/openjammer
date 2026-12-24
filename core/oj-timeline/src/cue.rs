@@ -102,7 +102,7 @@ impl Cue {
     /// before. `None` when nothing waits.
     ///
     /// [`Conductor::cue`]: crate::Conductor::cue
-    pub fn ready(&self, patch: &mut Patch, playing: &Song) -> Result<Next, Vec<String>> {
+    pub fn ready(&self, patch: &Patch, playing: &Song) -> Result<Next, Vec<String>> {
         let next = self.next();
         next.map(|waits| Ok((waits.beat, waits.song(patch, playing)?)))
             .transpose()
@@ -118,20 +118,18 @@ impl Cue {
 
 impl Waits {
     /// The song from its beat on: `playing`, which plays the sound song
-    /// `patch`, with this edit made. `patch` stays as it was.
-    pub fn song(&self, patch: &mut Patch, playing: &Song) -> Result<Song, Vec<String>> {
-        let changed = change_known(patch, &self.ops, true)?;
-        let song = match &changed.touched {
+    /// `patch`, with this edit made.
+    pub fn song(&self, patch: &Patch, playing: &Song) -> Result<Song, Vec<String>> {
+        let mut then = patch.clone();
+        let changed = change_known(&mut then, &self.ops, true)?;
+        Ok(match &changed.touched {
             Some((before, after)) => {
                 let mut song = playing.clone();
-                song.update(patch, before, after);
+                song.update(&then, before, after);
                 song
             }
-            None => Song::from_patch(patch),
-        };
-        let back = patch.apply_all(&changed.undo);
-        back.map_err(|(_, why)| vec![why.to_string()])?;
-        Ok(song)
+            None => Song::from_patch(&then),
+        })
     }
 }
 

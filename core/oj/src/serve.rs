@@ -6748,13 +6748,13 @@ impl Service {
     /// Play this song, which `patch` is, from now on, or from when the edit it
     /// is part of is whole. What waits for a beat waits in it from the same
     /// block on.
-    fn play_song(&mut self, song: crate::timeline::Song, mut patch: Patch) {
+    fn play_song(&mut self, song: crate::timeline::Song, patch: Patch) {
         if !self.holding.is_empty() {
             self.owed_song = Some((song, patch));
             return;
         }
         self.owed_song = None;
-        let next = self.cue.ready(&mut patch, &song).unwrap_or_default();
+        let next = self.cue.ready(&patch, &song).unwrap_or_default();
         let sandbox = &mut self.stage.player.sandbox;
         match next {
             // Its beat came while this song was made: it plays on, and is
@@ -6794,7 +6794,7 @@ impl Service {
     fn wait_for(&mut self, cue: oj_timeline::cue::Cue) -> Result<Option<Vec<String>>, Vec<String>> {
         // The song is read while the sound goes on.
         self.stage.leave();
-        let (_, mut song) = crate::timeline::read_file(&crate::timeline::file(&self.path))?;
+        let (_, song) = crate::timeline::read_file(&crate::timeline::file(&self.path))?;
         let (fits, problems) = cue.fitting(&song);
         if !problems.is_empty() && cue != self.cue {
             return Ok(Some(problems));
@@ -6804,7 +6804,7 @@ impl Service {
             return Ok(None);
         }
         let next = match self.owed_song {
-            None => fits.ready(&mut song, sandbox.song())?,
+            None => fits.ready(&song, sandbox.song())?,
             Some(_) => None,
         };
         sandbox.cue(next);

@@ -411,10 +411,9 @@ fn cued(text: &str, beat: f64, mute: u8) -> Option<(f64, Song)> {
 /// The song `text` with `ops` done, to come on `beat`.
 fn edited(text: &str, beat: f64, ops: &str) -> Option<(f64, Song)> {
     let cue = Cue::default().after(&format!("{beat} {ops}")).unwrap();
-    let mut patch = read("song", text).unwrap();
+    let patch = read("song", text).unwrap();
     let playing = Song::from_patch(&patch);
-    let song = cue.next().unwrap().song(&mut patch, &playing).unwrap();
-    assert_eq!(patch, read("song", text).unwrap());
+    let song = cue.next().unwrap().song(&patch, &playing).unwrap();
     Some((beat, song))
 }
 
