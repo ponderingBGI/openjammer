@@ -1417,13 +1417,13 @@ pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, Stri
     scan_retrying(dirs, index, host, &FORMATS, &|_| false, None)
 }
 
-/// A file that somebody waits for: it is read before all others, and `found`
-/// hears its kinds as soon as they are in the index.
+/// Files that somebody waits for: they are read before all others, and
+/// `found` hears their kinds as soon as they are in the index.
 pub struct First<'a> {
-    /// The file, as [`files`] names it.
-    pub file: &'a Path,
-    /// Told the kinds it holds.
-    pub found: &'a dyn Fn(&[String]),
+    /// The files. One the scan does not come by is passed over.
+    pub files: &'a [PathBuf],
+    /// Told, once, each file that loaded with the kinds it holds.
+    pub found: &'a dyn Fn(Vec<(PathBuf, Vec<String>)>),
 }
 
 /// Write the kind a plugin makes into the index: its id.
@@ -1463,33 +1463,44 @@ pub fn scan_retrying(
         candidates(dir, &formats, 0, &mut files, &mut scanned.unread);
     }
     files.dedup();
-    // Probed once: the scan takes this when it comes to the file, so which of
-    // two files with one plugin wins does not depend on who was waited for.
-    let mut ahead = None;
-    if let Some(first) = first.filter(|first| files.iter().any(|file| file == first.file)) {
-        let known = seen.get(first.file).filter(|known| {
-            let there = |kind: &String| index.join(kind).join(PLUGIN_FILE).is_file();
-            known.stamp == stamp(first.file)
-                && known.failed.is_none()
-                && known.kinds.iter().chain(&known.others).all(there)
-        });
-        match known {
-            Some(known) => (first.found)(&[known.kinds.clone(), known.others.clone()].concat()),
-            None => {
-                let probed = probe(host, first.file);
-                if let Ok(found) = &probed {
-                    let mut kinds = Vec::new();
-                    for probed in found {
-                        let id = kind_id(&probed.plugin.format, &probed.plugin.id);
-                        if !index.join(&id).join(PLUGIN_FILE).is_file() {
-                            write_kind(index, probed).map_err(cannot)?;
-                        }
-                        kinds.push(id);
-                    }
-                    (first.found)(&kinds);
-                }
-                ahead = Some((first.file.to_path_buf(), probed));
+    // Probed once: the scan takes these when it comes to the files, so which
+    // of two files with one plugin wins does not depend on who was waited for.
+    let mut ahead = BTreeMap::new();
+    if let Some(first) = first {
+        let mut read = Vec::new();
+        for wanted in first.files {
+            // As the scan names it, which goes through no link.
+            let real = wanted.canonicalize().unwrap_or_default();
+            let Some(file) = files.iter().find(|file| *file == wanted || **file == real) else {
+                continue;
+            };
+            let known = seen.get(file).filter(|known| {
+                let there = |kind: &String| index.join(kind).join(PLUGIN_FILE).is_file();
+                known.stamp == stamp(file)
+                    && known.failed.is_none()
+                    && known.kinds.iter().chain(&known.others).all(there)
+            });
+            if let Some(known) = known {
+                let kinds = [known.kinds.clone(), known.others.clone()].concat();
+                read.push((wanted.clone(), kinds));
+                continue;
             }
+            let probed = probe(host, file);
+            if let Ok(found) = &probed {
+                let mut kinds = Vec::new();
+                for probed in found {
+                    let id = kind_id(&probed.plugin.format, &probed.plugin.id);
+                    if !index.join(&id).join(PLUGIN_FILE).is_file() {
+                        write_kind(index, probed).map_err(cannot)?;
+                    }
+                    kinds.push(id);
+                }
+                read.push((wanted.clone(), kinds));
+            }
+            ahead.insert(file.clone(), probed);
+        }
+        if !read.is_empty() {
+            (first.found)(read);
         }
     }
     let mut list = String::new();
@@ -1544,10 +1555,7 @@ pub fn scan_retrying(
             _ => {}
         }
         scanned.probed += 1;
-        let probed = match ahead.take_if(|(first, _)| *first == file) {
-            Some((_, probed)) => probed,
-            None => probe(host, &file),
-        };
+        let probed = ahead.remove(&file).unwrap_or_else(|| probe(host, &file));
         match probed {
             Ok(found) => {
                 let mut kinds = Vec::new();

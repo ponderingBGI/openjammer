@@ -40,8 +40,11 @@ export async function lowerTimeline(page: Page): Promise<void> {
 
 /** The timeline away, so the whole canvas is free. */
 export async function hideTimeline(page: Page): Promise<void> {
-    if (!(await dockShut(page))) await page.keyboard.press('Tab');
-    await expect(page.locator('[data-surface-root="arrangement"]')).toBeHidden();
+    // A project that was left with it down puts it down by itself as it opens: the key then pulled it up.
+    await expect(async () => {
+        if (!(await dockShut(page))) await page.keyboard.press('Tab');
+        await expect(page.locator('[data-surface-root="arrangement"]')).toBeHidden({ timeout: 2000 });
+    }).toPass({ timeout: 15_000 });
     await dockAtRest(page);
 }
 

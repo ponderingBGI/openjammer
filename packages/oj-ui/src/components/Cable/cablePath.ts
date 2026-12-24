@@ -8,22 +8,70 @@ export interface CablePoint {
 export interface CableHang {
     a: CablePoint;
     b: CablePoint;
+    /** One that is laid around something: where it runs, point by point, and `a` and `b` say only how it leaves its sockets. */
+    along?: readonly CablePoint[];
 }
 
 /** The rope a cable has to spare beyond the straight way, and how fast a longer way takes it up. */
 const SLACK = 46;
 const TAUT = 520;
 
+/** Whether two cables are laid the same way. */
+export const sameWay = (a: readonly CablePoint[] = [], b: readonly CablePoint[] = []): boolean =>
+    a === b || (a.length === b.length && a.every((point, i) => point.x === b[i]!.x && point.y === b[i]!.y));
+
+/** Into how many pieces a cable is cut that is laid around something. */
+const PIECES = 96;
+
+/** The curve through these points, level at each of them, in pieces of nearly one length. */
+function laid(points: readonly CablePoint[]): CablePoint[] {
+    const parts = points.slice(1).map((end, i) => {
+        const start = points[i]!;
+        const reach = Math.min((end.x - start.x) / 2, 100);
+        return { start, end, hang: { a: { x: start.x + reach, y: start.y }, b: { x: end.x - reach, y: end.y } }, long: Math.hypot(end.x - start.x, end.y - start.y) };
+    });
+    const fine = parts.flatMap(({ start, end, hang, long }) => {
+        const steps = Math.max(2, Math.ceil(long / 6));
+        return Array.from({ length: steps }, (_, i) => cablePoint(start, end, hang, i / steps));
+    });
+    fine.push({ ...points.at(-1)!, nx: 0, ny: 1 });
+    const far = [0];
+    for (let i = 1; i < fine.length; i++) far.push(far[i - 1]! + Math.hypot(fine[i]!.x - fine[i - 1]!.x, fine[i]!.y - fine[i - 1]!.y));
+    let at = 1;
+    return Array.from({ length: PIECES + 1 }, (_, i) => {
+        const want = (far.at(-1)! * i) / PIECES;
+        while (at < fine.length - 1 && far[at]! < want) at++;
+        const [a, b] = [fine[at - 1]!, fine[at]!];
+        const part = Math.min(1, (want - far[at - 1]!) / (far[at]! - far[at - 1]! || 1));
+        return { x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part };
+    });
+}
+
+/** The same cable as points, to be moved one by one. */
+export const cableAlong = (start: CablePoint, end: CablePoint, hang: CableHang): CablePoint[] =>
+    Array.from({ length: PIECES + 1 }, (_, i) => {
+        const { x, y } = cablePoint(start, end, hang, i / PIECES);
+        return { x, y };
+    });
+
 /**
  * Where a cable between two sockets comes to rest. It leaves each socket
  * sideways, as a plug does, and hangs between them: most when they are a
  * hand apart, less the further it is pulled, and hardly at all when they
- * nearly touch.
+ * nearly touch. One that is laid some `way` around things goes through its points.
  */
-export function cableHang(start: CablePoint, end: CablePoint): CableHang {
+export function cableHang(start: CablePoint, end: CablePoint, way?: readonly CablePoint[]): CableHang {
+    if (way?.length) {
+        const [first, last] = [way[0]!, way.at(-1)!];
+        return {
+            a: { x: start.x + Math.min((first.x - start.x) / 2, 100), y: start.y },
+            b: { x: end.x - Math.min((end.x - last.x) / 2, 100), y: end.y },
+            along: laid([start, ...way, end]),
+        };
+    }
     const reach = Math.min(Math.abs(end.x - start.x) / 2, 100);
-    const way = Math.hypot(end.x - start.x, end.y - start.y);
-    const sag = SLACK * Math.min(1, way / 160) * Math.exp(-Math.max(0, way - 160) / TAUT);
+    const far = Math.hypot(end.x - start.x, end.y - start.y);
+    const sag = SLACK * Math.min(1, far / 160) * Math.exp(-Math.max(0, far - 160) / TAUT);
     return {
         a: { x: start.x + reach, y: start.y + sag },
         b: { x: end.x - reach, y: end.y + sag },
@@ -34,12 +82,34 @@ export function cableHang(start: CablePoint, end: CablePoint): CableHang {
  * The one home of a cable's `d`: from socket to socket, at rest unless `hang`
  * says where it swings now.
  */
-export function cablePath(start: CablePoint, end: CablePoint, { a, b }: CableHang = cableHang(start, end)): string {
-    return `M ${start.x} ${start.y} C ${a.x} ${a.y}, ${b.x} ${b.y}, ${end.x} ${end.y}`;
+export function cablePath(start: CablePoint, end: CablePoint, { a, b, along }: CableHang = cableHang(start, end)): string {
+    return along ? smoothPath([start, ...along.slice(1, -1), end]) : `M ${start.x} ${start.y} C ${a.x} ${a.y}, ${b.x} ${b.y}, ${end.x} ${end.y}`;
+}
+
+/** A tenth of a pixel is enough, and a short number is quick to write and to read. */
+const tenth = (at: number) => Math.round(at * 10) / 10;
+
+/** A smooth line past these points, from the first to the last. */
+export function smoothPath(points: readonly CablePoint[]): string {
+    const last = points.at(-1)!;
+    let path = `M ${points[0]!.x} ${points[0]!.y}`;
+    for (let i = 1; i < points.length - 1; i++) {
+        const [at, next] = [points[i]!, points[i + 1]!];
+        const to = next === last ? last : { x: tenth((at.x + next.x) / 2), y: tenth((at.y + next.y) / 2) };
+        path += ` Q ${tenth(at.x)} ${tenth(at.y)} ${to.x} ${to.y}`;
+    }
+    return path;
 }
 
 /** The point of the cable at `t` (0 at its start, 1 at its end), and its unit normal there. */
-export function cablePoint(start: CablePoint, end: CablePoint, { a, b }: CableHang, t: number): CablePoint & { nx: number; ny: number } {
+export function cablePoint(start: CablePoint, end: CablePoint, { a, b, along }: CableHang, t: number): CablePoint & { nx: number; ny: number } {
+    if (along) {
+        const at = t * (along.length - 1);
+        const i = Math.min(along.length - 2, Math.floor(at));
+        const [from, to] = [along[i]!, along[i + 1]!];
+        const long = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+        return { x: from.x + (to.x - from.x) * (at - i), y: from.y + (to.y - from.y) * (at - i), nx: (from.y - to.y) / long, ny: (to.x - from.x) / long };
+    }
     const s = 1 - t;
     const at = (p: number, q: number, r: number, z: number) => s * s * s * p + 3 * s * s * t * q + 3 * s * t * t * r + t * t * t * z;
     const slope = (p: number, q: number, r: number, z: number) => s * s * (q - p) + 2 * s * t * (r - q) + t * t * (z - r);

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const placed = vi.hoisted(() => ({ placePlugins: vi.fn(async (): Promise<string | undefined> => undefined) }));
 vi.mock('../placeNodes', () => placed);
-const looked = vi.hoisted(() => ({ findPlugins: vi.fn(async () => undefined) }));
+const looked = vi.hoisted(() => ({ findPlugins: vi.fn(async () => undefined), readPlugins: vi.fn(async () => ({ kinds: new Map() })) }));
 vi.mock('../corePlugins', async (original) => ({ ...(await original<typeof import('../corePlugins')>()), ...looked }));
 
 import list from '../../../src-tauri/plugins/list.json';
@@ -30,7 +30,7 @@ const asks = () => useAddonAsks.getState().asks;
 
 /** An app whose fetch ends when it is told to. */
 function app() {
-    let end!: { yes: (said: { kinds: string[]; refused: Array<[string, string]> }) => void; no: (why: string) => void };
+    let end!: { yes: (said: { kinds: string[]; files: string[]; refused: Array<[string, string]> }) => void; no: (why: string) => void };
     let tell!: (told: { id: string; done: number }) => void;
     const invoke = vi.fn((command: string) => (command === 'core_fetch_plugin' ? new Promise((yes, no) => { end = { yes, no }; }) : Promise.resolve()));
     const unlisten = vi.fn();
@@ -99,7 +99,7 @@ describe('plugins to fetch', () => {
         // What is chosen meanwhile is something else's.
         useGraphStore.setState({ selectedConnectionIds: new Set(['w2']) });
         // Another came with it: the one that was picked is meant.
-        end().yes({ kinds: [WITH_IT.id, KIND.id], refused: [] });
+        end().yes({ kinds: [WITH_IT.id, KIND.id], files: ['/own/Dexed.clap'], refused: [] });
         await fetched;
         expect(placed.placePlugins).toHaveBeenCalledExactlyOnceWith(binding, [KIND], { at, holder: null, wire: 'w1', label: 'Add Dexed' });
         expect(asks()).toEqual([]);
@@ -112,14 +112,14 @@ describe('plugins to fetch', () => {
         await fetchPlugin(binding, DEXED, bridge);
         await settled();
         expect(invoke).toHaveBeenCalledOnce();
-        end().yes({ kinds: [], refused: [] });
+        end().yes({ kinds: [], files: ['/own/Dexed.clap'], refused: [] });
         await fetched;
         // A no says nothing.
         expect(asks()).toEqual([]);
         const again = fetchPlugin(binding, DEXED, bridge);
         await settled();
         expect(invoke).toHaveBeenCalledTimes(2);
-        end().yes({ kinds: [], refused: [] });
+        end().yes({ kinds: [], files: ['/own/Dexed.clap'], refused: [] });
         await again;
     });
 
@@ -171,7 +171,7 @@ describe('a plugin a song uses that is not here', () => {
         expect(invoke).toHaveBeenCalledWith('core_fetch_plugin', { id: DEXED.id });
         expect(asks()).toMatchObject([{ names: ['Dexed'], at: AT, done: 0.5 }]);
         kinds.set(KIND.id, { ...KIND, plugin: { ...KIND.plugin!, installed: true } });
-        end().yes({ kinds: [KIND.id], refused: [] });
+        end().yes({ kinds: [KIND.id], files: ['/own/Dexed.clap'], refused: [] });
         await fetched;
         expect(placed.placePlugins).not.toHaveBeenCalled();
         expect(asks()).toEqual([]);
@@ -182,7 +182,7 @@ describe('a plugin a song uses that is not here', () => {
         const missing = stub('vst3.dexed', 'Dexed', 'vst3');
         const fetched = fetchFor({ session: { kinds: new Map([[missing.id, missing], [KIND.id, KIND]]) } } as unknown as CoreGraphBinding, DEXED, missing, bridge, AT, null);
         await settled();
-        end().yes({ kinds: [KIND.id], refused: [] });
+        end().yes({ kinds: [KIND.id], files: ['/own/Dexed.clap'], refused: [] });
         await fetched;
         expect(asks()).toMatchObject([{ state: 'failed', names: ['Dexed'], why: 'it is here now, but not as the VST3 this song plays' }]);
     });

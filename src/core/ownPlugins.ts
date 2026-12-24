@@ -8,7 +8,7 @@
 import type { Action, ActionCtx } from '../store/commandRegistry';
 import { change, dismissAsk, nothing, put } from './addonAsks';
 import type { CoreGraphBinding } from './coreGraph';
-import { readPlugin } from './corePlugins';
+import { readPlugins, useCorePlugins } from './corePlugins';
 import type { DesktopBridge } from './desktopBridge';
 import { knownFor, sameName, wantedAt, type Offered } from './morePlugins';
 import { placePlugins } from './placeNodes';
@@ -71,10 +71,11 @@ export function ownPluginActions(own: readonly OwnPlugin[], offered: readonly Of
 export async function bringOwn(binding: CoreGraphBinding, { name, path, addon }: OwnPlugin, ctx?: ActionCtx): Promise<void> {
     const { at, holder, wire } = wantedAt(ctx);
     const waits = put({ names: [name], needs: [], place: nothing, at, holder, state: 'adding' });
-    const read = await readPlugin(path, addon.id);
-    const kinds = read.kinds.flatMap((id) => binding.session.kinds.get(id) ?? []);
+    const read = await readPlugins([path], [addon.id]);
+    const { result } = useCorePlugins.getState().scan;
+    const kinds = (read.kinds.get(path) ?? []).flatMap((id) => binding.session.kinds.get(id) ?? []);
     const picked = kinds.filter(({ plugin }) => plugin && sameName(plugin.name) === sameName(name));
-    const why = kinds.length ? await placePlugins(binding, picked.length === 1 ? picked : kinds, { at, holder, wire, label: `Add ${name}` }) : read.why ?? 'there is no plugin in it';
+    const why = kinds.length ? await placePlugins(binding, picked.length === 1 ? picked : kinds, { at, holder, wire, label: `Add ${name}` }) : read.refused ?? result?.failed ?? result?.leftOut.find(({ file }) => file === path)?.why ?? 'there is no plugin in it';
     if (why) change(waits.id, { state: 'failed', why });
     else dismissAsk(waits.id);
 }

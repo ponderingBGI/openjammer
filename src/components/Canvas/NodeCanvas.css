@@ -10,6 +10,8 @@
     /* A drag here moves things and never marks text: WebKit paints the gaps
        between marked text too, which laid the accent over half the canvas. */
     user-select: none;
+    /* Fingers are read in `touch.ts`; the browser would zoom the whole page. */
+    touch-action: none;
 }
 
 .node-canvas :is(input, textarea) {
