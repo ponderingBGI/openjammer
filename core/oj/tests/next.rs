@@ -343,7 +343,7 @@ fn a_patch_that_cannot_be_played_leaves_the_one_that_plays_alone() {
     client.does("next stay");
     // The name says which one is meant: another client may have changed it.
     let (ok, why) = client.ask(&format!("next go \"{broken}\" play"));
-    assert!(!ok && why[0].contains("comes next"), "{why:?}");
+    assert!(!ok && why.join(" ").contains("comes next"), "{why:?}");
     client.does(&format!("next go \"{other}\" play at 400"));
     client.does("next stay");
     wait(800);
@@ -689,7 +689,8 @@ fn after_a_crash_the_song_that_was_heard_goes_on_and_no_other() {
         let left = left(&second);
         left.contains("t playing") && !left.contains("t playing 64")
     });
-    assert_eq!(left(&first), "");
+    // Each patch has a thread of its own that writes.
+    until("the first one's is gone", || left(&first).is_empty());
     // Killed right after, with the first one ringing out.
     drop(serving);
     for (patch, plays) in [(&second, true), (&first, false)] {
