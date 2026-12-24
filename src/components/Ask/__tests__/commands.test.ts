@@ -82,7 +82,9 @@ describe('the commands that fit', () => {
         expect(fitting('undo')[0]).toEqual(['Undo', true]);
         expect(fitting('metro')[0]).toEqual(['Metronome', true]);
         expect(fitting('import')[0]).toEqual(['Open file…', true]);
-        expect(fitting('stop')).toEqual([]);
+        expect(fitting('stop')).toEqual([['Stop all sound', true]]);
+        expect(fitting('panic')).toEqual([['Stop all sound', true]]);
+        expect(fitting('record')[0]).toEqual(['Record', true]);
         // Said out loud, by another name for it too, and only in full.
         expect(commandNamed('Import.', ctx)?.title).toBe('Open file…');
         expect(commandNamed('Imp', ctx)).toBeUndefined();
