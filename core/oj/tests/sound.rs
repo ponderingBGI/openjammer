@@ -2900,3 +2900,35 @@ fn a_route_is_refused_where_nothing_is_played() {
     assert!(!ok && said.contains("nothing is played"), "{said}");
     serving.stop(&patch);
 }
+
+/// Making a group reads every kind there is again, those of all plugins too:
+/// that is no reason to hold up what plays.
+#[test]
+fn a_group_is_made_while_the_sound_goes_on_however_many_kinds_there_are() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("many-kinds");
+    let patch = scratch.write(
+        "p.oj",
+        "node a audio.sine\nnode b audio.sine\nnode out audio.out\nwire a.audio -> out.audio\n",
+    );
+    for n in 0..1_500 {
+        let ports: String = (0..20)
+            .map(|p| format!("in p{p} value default=0 min=0 max=1\n"))
+            .collect();
+        let dir = Path::new(&patch).with_file_name(format!("kinds/test.many{n}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("kind.oj"),
+            format!("kind test.many{n}\n{ports}out audio stream\n"),
+        )
+        .unwrap();
+    }
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    let (ok, said) = oj(&["tell", &patch, "group group.1 g a"]);
+    assert!(ok, "{said}");
+    let (_, said) = oj(&["tell", &patch, "audio"]);
+    let held = said.split("held_ms=").nth(1).unwrap();
+    let held: f64 = held.split(' ').next().unwrap().parse().unwrap();
+    assert!(held < 60.0, "held up for {held} ms");
+    serving.stop(&patch);
+}
