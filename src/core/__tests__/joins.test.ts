@@ -125,6 +125,13 @@ it('leaves out of a step of undo the cables that are as it asks already', () => 
     expect(leftToDo(patch, swap)).toEqual(swap);
 });
 
+it('a step back that fills a socket with a new node\'s cable, and empties it again, keeps both', () => {
+    // An effect put in with the mix moved behind it: taken back, the mixer hears the effect for a moment.
+    const patch = docFromLines(['node synth audio.voice', 'node fx audio.chorus', 'node gain audio.gain', 'node mix audio.mix', 'wire synth.audio -> fx.audio', 'wire fx.audio -> gain.audio', 'wire gain.audio -> mix.a']);
+    const back = ['unwire gain.audio', 'unwire mix.a', 'unwire fx.audio', 'wire synth.audio -> gain.audio', 'wire fx.audio -> mix.a', 'wire gain.audio -> fx.audio', 'unwire mix.a', 'wire gain.audio -> mix.a', 'unwire fx.audio', 'del fx'];
+    expect(leftToDo(patch, back)).toEqual(back);
+});
+
 describe('a cable between two sorts of signal', () => {
     const PATCH = docFromLines(['node bass audio.voice', 'node keys keys.in', 'node lfo ctl.lfo', 'node dot picture.shape size=0.3', 'node full picture.shape size=1', 'node change picture.pick', 'wire keys.notes -> bass.notes']);
     const loud = connect(PATCH, 'bass.audio', 'dot.size');
