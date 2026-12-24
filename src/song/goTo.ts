@@ -70,9 +70,9 @@ export function goToSection(id: string): void {
     else goTo(id);
 }
 
-/** A press on a part's name in the song: while it plays, that is where to go. */
+/** A press on a part's name in the song: while it plays, that is where to go. A take being recorded stays whole. */
 export function goWhilePlaying(id: string): void {
-    if (song().isPlaying) goToSection(id);
+    if (song().isPlaying && !song().isRecording) goToSection(id);
 }
 
 /** Whether the song goes round the part it is in. */

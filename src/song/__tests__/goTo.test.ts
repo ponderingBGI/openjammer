@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished } from 'vitest';
 import { nextLine } from '../../core/songGrid';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
-import { goTo, goToSection, sectionNamed, stayHere, staying } from '../goTo';
+import { goTo, goToSection, goWhilePlaying, sectionNamed, stayHere, staying } from '../goTo';
 import type { Arrangement } from '../types';
 
 const BAR = 3840;
@@ -88,4 +88,15 @@ it('leaves the loop where it is when a jump is called off', () => {
     expect(asked.at(-1)).toEqual([null, 0]);
     useArrangementStore.setState({ comesNext: null });
     expect([loop()?.startTick, song().loopEnabled]).toEqual([0, true]);
+});
+
+it('a press on a name leaves a take alone', () => {
+    plays(3 * BAR);
+    onTestFinished(() => useArrangementStore.setState({ isRecording: false }));
+    useArrangementStore.setState({ isRecording: true });
+    goWhilePlaying('chorus');
+    expect(asked).toEqual([]);
+    useArrangementStore.setState({ isRecording: false });
+    goWhilePlaying('chorus');
+    expect(asked).toEqual([[12 * BAR, 8 * BAR]]);
 });
