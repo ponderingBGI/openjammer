@@ -598,8 +598,14 @@ push the canvas further away than one more column does, it begins a column, and 
 to the right (`nextColumn`). So eight instruments are not one long column that is seen from far away.
 
 **From far away a card says its name louder.** As on a map, the names grow while the cards get smaller,
-in three steps (`farness.ts`), and the cables get wider with them. No card changes its size, so nothing
+in steps (`farness.ts`), and the cables get wider with them. No card changes its size, so nothing
 moves. What could not be read any more, the names of the dials, goes.
+
+**From further away it is a tile** (`FarCards.tsx`, below a zoom of 0.22): the picture of what it is, in the
+colour of its lane, and its name wherever that lies on nothing else, those with a lane first
+(`farNames.ts`). The one pointed at always says its name, and its picture moves. Any part of it is its
+handle, and pressed the canvas flies to it. The card itself is still there, only not seen, so a cable
+finds it. A device drawn by hand, a picture and a video are seen as they are.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
@@ -635,14 +641,16 @@ can never disagree.
 out the canvas goes comes from its cards, not from a number (`zoomBy.ts`), and every way to zoom goes through there:
 the wheel, a pinch, fingers, the keys and words.
 
-**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`). A
+**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`), and
+pressed again there, back to that place. A
 control reached with `Tab` off the screen or under the dock is panned to, card and all (`showFocused`).
 
 **Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
 every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls
 out mid-chord leaves its notes on. It is not an edit, and the next key plays.
 
-**Nothing here goes through React state per frame.** The `bar.beat` readout is written straight
+**Nothing here goes through React state per frame.** The canvas is moved and zoomed by one style on
+`.node-canvas-content`; a cable is drawn again only when it comes into sight or leaves it. The `bar.beat` readout is written straight
 onto the DOM from the app's ONE shared animation frame (`Arrangement/sharedAnimationFrame`). A
 rolling transport costs zero renders.
 

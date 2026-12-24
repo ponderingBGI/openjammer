@@ -1,10 +1,13 @@
 /** Every card of the level in view: asked for, or because something that was just put on it is not seen. */
 
 import { Spring } from '../../motion/spring';
-import { canvasCovered, useCanvasStore } from '../../store/canvasStore';
+import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
+import { canvasCovered, useCanvasStore, wholeView } from '../../store/canvasStore';
+import { useGraphStore } from '../../store/graphStore';
 import { canvasInSight } from '../../utils/canvasInSight';
-import { between } from './camera';
-import { fitLevel, levelBounds } from './levelBounds';
+import { between, type Camera } from './camera';
+import { isFar } from './farness';
+import { drawnSizes, levelBounds } from './levelBounds';
 
 export function showWhole(): void {
     const bounds = levelBounds();
@@ -14,23 +17,50 @@ export function showWhole(): void {
     showAll();
 }
 
-/** Glide to where every card is seen, from wherever the canvas was left. With no card, to where it began. */
-export function showAll(): void {
-    if (!levelBounds()) return useCanvasStore.getState().resetView();
-    const before = useCanvasStore.getState();
-    fitLevel();
-    const whole = useCanvasStore.getState();
-    const [from, to] = [before, whole].map(({ pan, zoom }) => ({ ...pan, k: zoom }));
-    let mine = before.pan;
-    const draw = (part: number) => {
-        // A hand that moves the canvas meanwhile has it.
+const viewNow = (): Camera => {
+    const { pan, zoom } = useCanvasStore.getState();
+    return { ...pan, k: zoom };
+};
+
+/** Glide to where the canvas is seen like this. A hand that moves it meanwhile has it. */
+function glideTo(to: Camera): void {
+    const from = viewNow();
+    let mine = useCanvasStore.getState().pan;
+    const spring = new Spring(0, { response: 0.5, rest: 0.001, onFrame: (part) => {
         if (useCanvasStore.getState().pan !== mine) return spring.stop();
-        const { x, y, k } = part === 1 ? to! : between(from!, to!, part);
+        const { x, y, k } = part === 1 ? to : between(from, to, part);
         useCanvasStore.setState({ pan: (mine = { x, y }), zoom: k });
-    };
-    const spring = new Spring(0, { response: 0.5, rest: 0.001, onFrame: draw });
-    useCanvasStore.setState({ pan: before.pan, zoom: before.zoom });
+    } });
     spring.to(1);
+}
+
+/** Where the canvas was before all of it was shown, on its level. */
+let left: { level: string | null; at: Camera } | null = null;
+
+/**
+ * Glide to where every card is seen, from wherever the canvas was left. Asked
+ * for again there, back to that place. With no card, to where it began.
+ */
+export function showAll(): void {
+    const bounds = levelBounds();
+    if (!bounds) return useCanvasStore.getState().resetView();
+    const level = useCanvasNavigationStore.getState().currentViewNodeId;
+    const now = viewNow();
+    const { pan, zoom } = wholeView(bounds, window.innerWidth, window.innerHeight);
+    const there = Math.hypot(pan.x - now.x, pan.y - now.y) < 1 && Math.abs(zoom / now.k - 1) < 0.001;
+    if (there) return left?.level === level ? glideTo(left.at) : undefined;
+    left = { level, at: now };
+    glideTo({ ...pan, k: zoom });
+}
+
+/** Glide to this card, so near that it can be read and used, in the middle of what is free. */
+export function flyTo(nodeId: string): void {
+    const node = useGraphStore.getState().nodes.get(nodeId);
+    if (!node) return;
+    const { width, height } = drawnSizes()(node);
+    const { x, y } = node.position;
+    const { pan, zoom } = wholeView({ x, y, width, height, centerX: x + width / 2, centerY: y + height / 2 }, window.innerWidth, window.innerHeight);
+    glideTo({ ...pan, k: zoom });
 }
 
 /** What was off the screen comes this far in. */
@@ -49,6 +79,8 @@ export function showFocused(canvas: HTMLElement, control: Element): void {
     // A field that opens has the focus before it has its place.
     requestAnimationFrame(() => {
         if (document.activeElement !== control) return;
+        const root = control.closest<HTMLElement>('[data-canvas-node-root]');
+        if (root && isFar(useCanvasStore.getState().zoom)) return flyTo(root.dataset.canvasNodeRoot!);
         const box = canvas.getBoundingClientRect();
         const covered = canvasCovered();
         const [top, bottom] = [box.top + covered.top, box.bottom - covered.bottom];

@@ -35,7 +35,8 @@ import { bundleGeometry, getHintState, Hint, type CableBundleWire } from '@openj
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
-import { farness } from './farness';
+import { FarCards } from './FarCards';
+import { farness, isFar } from './farness';
 import { drawnSizes } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
 import { WayBack } from './WayBack';
@@ -166,6 +167,7 @@ export function NodeCanvas() {
     const startConnecting = useCanvasStore((s) => s.startConnecting);
     const stopConnecting = useCanvasStore((s) => s.stopConnecting);
     const ghostMode = useCanvasStore((s) => s.ghostMode);
+    const far = useCanvasStore((s) => isFar(s.zoom));
     const toggleGhostMode = useCanvasStore((s) => s.toggleGhostMode);
     const followDock = useFollowsDock<HTMLButtonElement>();
     const setCanvasRect = useCanvasStore((s) => s.setCanvasRect);
@@ -998,6 +1000,7 @@ export function NodeCanvas() {
             const far = farness(zoom);
             if (far) content.dataset.far = `${far}`;
             else delete content.dataset.far;
+            content.toggleAttribute('data-tiles', isFar(zoom));
         };
         put(useCanvasStore.getState());
         return useCanvasStore.subscribe((state, before) => {
@@ -1720,6 +1723,7 @@ export function NodeCanvas() {
                         {AddonAsks && <AddonAsks />}
                         <MoveTag />
                     </div>
+                    {far && <FarCards nodes={nodes} />}
 
                     {/* Collaboration presence overlay (U23): remote peer cursors +
                         selection rings. Renders nothing when not in a session. */}

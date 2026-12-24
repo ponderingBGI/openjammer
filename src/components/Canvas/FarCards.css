@@ -1,0 +1,52 @@
+/* Cards seen from far away. `--px` is a pixel of the screen, in the canvas's own units. */
+
+.node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn]),
+.node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn]) > .oj-node {
+    opacity: 0;
+    transition: none;
+}
+/* All of a card is one thing to press, and nothing on it. */
+.node-canvas-content[data-tiles] .oj-node::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    cursor: pointer;
+}
+
+.far-cards { position: absolute; inset: 0; pointer-events: none; }
+
+.far-card {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    border-radius: calc(var(--px) * 3);
+    background: color-mix(in oklab, var(--track-tint, var(--bg-node)) 42%, var(--bg-node));
+    box-shadow: 0 0 0 var(--px) color-mix(in oklab, var(--track-tint, var(--border-strong)) 80%, var(--border-strong));
+}
+.far-card.is-chosen { box-shadow: 0 0 0 calc(var(--px) * 1.5) var(--accent-primary); }
+.far-card .kind-toy { width: 74%; height: 74%; }
+
+.far-card__name {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    overflow: hidden;
+    max-width: calc(var(--px) * 116);
+    color: var(--text-primary);
+    font: 600 calc(var(--px) * 11) / calc(var(--px) * var(--line)) var(--font-sans);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* The one pointed at says its name over whatever is there. */
+.is-pointed .far-card__name {
+    z-index: 1;
+    max-width: none;
+    padding: 0 calc(var(--px) * 4);
+    border-radius: calc(var(--px) * 4);
+    background: var(--bg-node);
+    font-size: calc(var(--px) * 13);
+    line-height: calc(var(--px) * 18);
+}
+.far-card.is-pointed { z-index: 1; }
