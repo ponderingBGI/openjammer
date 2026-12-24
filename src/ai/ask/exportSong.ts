@@ -35,7 +35,7 @@ export async function exportSong(binding: CoreGraphBinding, args: Record<string,
         const peak = Number.isFinite(data.maxSamplePeakDbfs) ? `${data.maxSamplePeakDbfs.toFixed(2)} dBFS` : 'silence';
         return {
             ok: true,
-            summary: `Exported the song: ${(data.frames / data.sampleRate).toFixed(2)} s, peak ${peak}, ${data.clippedSampleCount} clipped sample(s), ${inPage ? `downloaded as ${data.path}` : `at ${data.path}`}.${notes}`,
+            summary: `Exported the song: ${(data.frames / data.sampleRate).toFixed(2)} s, ${data.lufs === null ? '' : `${data.lufs.toFixed(1)} LUFS, `}peak ${peak}, ${data.clippedSampleCount} clipped sample(s), ${inPage ? `downloaded as ${data.path}` : `at ${data.path}`}.${notes}`,
             data,
         };
     } catch (error) {

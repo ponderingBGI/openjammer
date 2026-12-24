@@ -44,6 +44,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
 import { attachPageInput, inputFor } from './coreInput';
 import { attachSoundInk } from './coreSoundInk';
+import { attachTakeNames } from './coreLibrary';
 import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
@@ -70,7 +71,7 @@ import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
-import { asHeld, MORPH_KIND, morphLines, morphWire } from './morph';
+import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
 import { listenWith, useListening } from './morphStore';
 import { faderLines } from './faderLast';
 import { songId } from './coreSongNotes';
@@ -106,7 +107,7 @@ import {
 import { recordedOf, type Choice } from './recorded';
 import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
-import { cardsOn, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
+import { cardsOn, holdOf, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
 import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
@@ -658,6 +659,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     const offs = [
         attachCoreLive(session),
+        attachTakeNames(session),
         attachAddons(session),
         // An add-on added or removed: its kinds come into the menus, or leave them.
         useAddons.subscribe(() => registerKinds()),
@@ -1428,6 +1430,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             // One that joins a fader goes there, and is not the song's to keep.
             if (!ear) dialTurned(nodeId, fields, store.getState().nodes.get(nodeId)?.data ?? {});
             const sets = showSets(key, asked.lines, local);
+            // What a fader holds shows what the fader gives: that comes back from the engine.
+            const going = () => queue.some((item) => sets.some((set) => item.sets?.includes(set)));
+            for (const [port, value] of Object.entries(fields)) {
+                const from = level.model.patch.wires.get(holdOf(level.model.patch, `${local}.${port}`));
+                if (typeof value === 'number' && morphAt(level.model, from)) hub.turned(`${level.prefix}${from}`, value, going);
+            }
             const swap = asked.lines.some((line) => line.startsWith('kind '));
             // Made again when its turn comes, against the patch without what this
             // screen shows ahead of the engine, so nothing is skipped as "unchanged".
@@ -1657,7 +1665,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     });
 
     const hub = new CoreValueHub(session);
-    const loopers = attachLooperTakes(session, hub);
+    const loopers = attachLooperTakes(session, hub, (build, label, options) => binding.applyEdit(build, label, options));
     const binding: CoreGraphBinding = {
         session,
         model,

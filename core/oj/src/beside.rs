@@ -324,7 +324,7 @@ fn tick(
         let ran = engine.step(clock, index, frames, |step, io: &mut Io<'_>| {
             let runs = nodes.get_mut(&step.node)?;
             let ran = match std::mem::replace(runs, Runs::No) {
-                Runs::At(kind, state) => match wasm.run((kind, state), false, step, io) {
+                Runs::At(kind, state) => match wasm.run((kind, state), (false, false), step, io) {
                     Ok(()) => {
                         *runs = Runs::At(kind, state);
                         Ok(step.outs.clone())

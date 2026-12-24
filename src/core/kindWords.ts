@@ -48,6 +48,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.recorder': 'recording, tape',
     'audio.tuner': 'tune, tuning, guitar tuner, pitch, in tune, chromatic tuner',
     'audio.sample': 'sound file, audio file, one shot, wav, mp3',
+    'audio.player': 'song, track, deck, dj, playback, backing track, play along, music file, loop, turntable, cdj, mp3, flac',
     'audio.sampler': 'mpc, pads',
     'audio.slicer': 'chop, slice, chopper, mpc, pads, break, breakbeat, sample chop',
     'audio.soundfont': 'sf2, general midi',

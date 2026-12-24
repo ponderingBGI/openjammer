@@ -1,5 +1,5 @@
 //! CLAP plugins for the tests of the `oj` plugin path, so that they need no
-//! plugin from anyone else. One library holds nine:
+//! plugin from anyone else. One library holds eleven:
 //!
 //! - `org.openjammer.test.gain`, an effect: stereo in and out, each sample
 //!   times the parameter `Gain` (0 to 2), applied on the frame its change
@@ -27,6 +27,10 @@
 //!   the shape, and says so as such a plugin does (its values are others,
 //!   its state is dirty), with no gesture. Its state is of [`STATE_BYTES`],
 //!   takes it [`STATE_TAKES`] to say, and counts how often it was given one.
+//!
+//! - `org.openjammer.test.chord`, which makes notes and no sound: each key it is
+//!   played comes out with those four and seven half steps above it, the last
+//!   as MIDI 1.0. It aborts its process in block number `After`.
 //!
 //! The gain, the tone, the delay, the many and the preset have an editor that floats in
 //! a window of its own: a real X11 window when a display can be reached, and
@@ -145,9 +149,10 @@ enum Which {
     MidiTone,
     Preset,
     Song,
+    Chord,
 }
 
-const IDS: [&str; 10] = [
+const IDS: [&str; 11] = [
     "org.openjammer.test.gain",
     "org.openjammer.test.tone",
     "org.openjammer.test.crash",
@@ -158,8 +163,9 @@ const IDS: [&str; 10] = [
     "org.openjammer.test.miditone",
     "org.openjammer.test.preset",
     "org.openjammer.test.song",
+    "org.openjammer.test.chord",
 ];
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 11] = [
     "Test Gain",
     "Test Tone",
     "Test Crash",
@@ -170,8 +176,9 @@ const NAMES: [&str; 10] = [
     "Test MIDI Tone",
     "Test Preset",
     "Test Song",
+    "Test Chord",
 ];
-const WHICH: [Which; 10] = [
+const WHICH: [Which; 11] = [
     Which::Gain,
     Which::Tone,
     Which::Crash,
@@ -182,6 +189,7 @@ const WHICH: [Which; 10] = [
     Which::MidiTone,
     Which::Preset,
     Which::Song,
+    Which::Chord,
 ];
 
 /// How many parameters `org.openjammer.test.many` has: more than a kind
@@ -213,6 +221,7 @@ impl Which {
     fn features(self) -> &'static [&'static CStr] {
         match self {
             Which::Tone | Which::MidiTone => &[c"instrument", c"synthesizer", c"mono"],
+            Which::Chord => &[c"note-effect"],
             _ => &[c"audio-effect", c"stereo"],
         }
     }
@@ -232,7 +241,12 @@ impl Which {
             Which::Tone => Some((0, 0.125)),
             Which::Delay => Some((0, 0.5)),
             Which::Many => Some((149, 0.75)),
-            Which::Crash | Which::Slow | Which::Hang | Which::MidiTone | Which::Song => None,
+            Which::Crash
+            | Which::Slow
+            | Which::Hang
+            | Which::MidiTone
+            | Which::Song
+            | Which::Chord => None,
         }
     }
 
@@ -243,6 +257,7 @@ impl Which {
             Which::Gain | Which::Preset => (b"Gain", 0.0, 2.0, 1.0),
             Which::Tone | Which::MidiTone => (b"Level", 0.0, 1.0, 0.5),
             Which::Crash => (b"After", 0.0, 100_000.0, 100.0),
+            Which::Chord => (b"After", 0.0, 100_000.0, 100_000.0),
             Which::Slow => (b"Delay", 0.0, 100.0, 0.0),
             Which::Delay | Which::Song => (b"Level", 0.0, 1.0, 1.0),
             Which::Many => (b"Level 1", 0.0, 1.0, 1.0),
@@ -402,7 +417,8 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
         let which = self.shared.which;
         self.blocks += 1;
         self.thread = Some(std::thread::current().id());
-        let ends = which == Which::Crash && self.blocks as f64 >= self.shared.value();
+        let ends = matches!(which, Which::Crash | Which::Chord)
+            && self.blocks as f64 >= self.shared.value();
         // Its sound breaks instead when a test asks for that.
         let breaks = ends && std::env::var_os("OJ_TEST_BREAKS").is_some();
         if ends && !breaks {
@@ -425,6 +441,36 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
         }
         // What the editor did goes to the host first, on the first frame.
         give_hand(self.shared, events.output);
+        if which == Which::Chord {
+            for event in events.input {
+                let time = event.header().time();
+                let (on, key, velocity) = if let Some(on) = event.as_event::<NoteOnEvent>() {
+                    (true, on.as_raw().key, on.velocity())
+                } else if let Some(off) = event.as_event::<NoteOffEvent>() {
+                    (false, off.as_raw().key, 0.0)
+                } else {
+                    if let Some(change) = event.as_event::<ParamValueEvent>() {
+                        self.shared.set(1, change.value());
+                    }
+                    continue;
+                };
+                for key in [key, key + 4] {
+                    let pckn = Pckn::from_raw(0, 0, key, -1);
+                    let _ = match on {
+                        true => events
+                            .output
+                            .try_push(NoteOnEvent::new(time, pckn, velocity)),
+                        false => events.output.try_push(NoteOffEvent::new(time, pckn, 0.0)),
+                    };
+                }
+                let message = match on {
+                    true => [0x90, key as u8 + 7, (velocity * 127.0) as u8],
+                    false => [0x80, key as u8 + 7, 0],
+                };
+                let _ = events.output.try_push(MidiEvent::new(time, 0, message));
+            }
+            return Ok(ProcessStatus::Continue);
+        }
         let frames = audio.frames_count() as usize;
         let mut next = 0u32;
         let count = events.input.len();
@@ -1015,7 +1061,7 @@ impl PluginTimerImpl for Main<'_> {
 impl PluginAudioPortsImpl for Main<'_> {
     fn count(&self, is_input: bool) -> u32 {
         match (self.shared.which, is_input) {
-            (Which::Tone | Which::MidiTone, true) => 0,
+            (Which::Tone | Which::MidiTone, true) | (Which::Chord, _) => 0,
             _ => 1,
         }
     }
@@ -1042,17 +1088,18 @@ impl PluginAudioPortsImpl for Main<'_> {
 
 impl PluginNotePortsImpl for Main<'_> {
     fn count(&self, is_input: bool) -> u32 {
-        u32::from(self.shared.which.tone() && is_input)
+        let which = self.shared.which;
+        u32::from(which == Which::Chord || which.tone() && is_input)
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
-        if index == 0 && is_input && self.shared.which.tone() {
+        if index < PluginNotePortsImpl::count(self, is_input) {
             let (supported_dialects, preferred) = match self.shared.which {
                 Which::MidiTone => (NoteDialects::MIDI, NoteDialect::Midi),
                 _ => (NoteDialects::CLAP, NoteDialect::Clap),
             };
             writer.set(&NotePortInfo {
-                id: ClapId::new(1),
+                id: ClapId::new(if is_input { 1 } else { 2 }),
                 name: b"Notes",
                 supported_dialects,
                 preferred_dialect: Some(preferred),

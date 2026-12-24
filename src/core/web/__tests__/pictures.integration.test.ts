@@ -123,7 +123,7 @@ async function page(patch: string, held: Record<string, Uint8Array> = {}, door?:
     });
     ends.push(() => (session.close(), pictures.close()));
     await session.connect();
-    give(lackingOf(engine));
+    give(lackingOf(engine).lacking);
     /** Play until `done`, a hundredth of a second and a turn of the event loop at a time; the loudest sample heard. */
     const play = async (done: () => boolean, most = 400): Promise<number> => {
         let loudest = 0;
@@ -292,7 +292,7 @@ describe.skipIf(skip)('the pictures of a page', () => {
         session.on('failed', (why) => failed.push(why));
         const seen = follow('me.picture');
         await play(() => String(colourOf(seen.at(-1))) === '255,0,0,255');
-        expect(lackingOf(engine)).toEqual([]);
+        expect(lackingOf(engine).lacking).toEqual([]);
         // Until the bytes of a new file are here there is no picture.
         expect((await session.edit([`set me.file blob:${b}`])).ok).toBe(true);
         await play(() => failed.length > 0);

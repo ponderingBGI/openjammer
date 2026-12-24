@@ -206,6 +206,9 @@ pub struct Loaded {
     /// `oj_kept(state)`, which a module may export: called on a node's
     /// state when it is the state the module this one replaced left.
     kept: Option<TypedFunc<i32, ()>>,
+    /// `oj_sound(state, number)`, which a kind that holds sound exports:
+    /// where one of its sounds lies, or 0.
+    sound: Option<TypedFunc<(i32, i32), i32>>,
     /// Where its ports lie in its memory.
     pub layout: Layout,
     /// The input blobs runs left in memory. A run that reads one that is
@@ -228,6 +231,24 @@ pub struct Loaded {
     /// The states whose sound holds no numbers now, and for how many frames.
     lost: Vec<(usize, usize)>,
 }
+
+/// A sound a node holds in its state, as its kind says (`pub fn sound`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Held {
+    /// Where its samples lie: for each frame one per channel.
+    at: usize,
+    pub frames: usize,
+    pub channels: usize,
+    /// The frame it starts at and how many it has, round the end: the
+    /// others are silence.
+    from: usize,
+    held: usize,
+    /// Another number whenever it is another sound.
+    mark: u32,
+}
+
+/// The most channels a held sound may have.
+const HELD_CHANNELS: usize = 32;
 
 /// Loaded kinds and the states of their nodes, in one store.
 pub struct Wasm {
@@ -278,6 +299,66 @@ impl Wasm {
             let state = at..at + loaded.state_bytes;
             loaded.memory.data_mut(&mut self.store)[state].fill(0);
         }
+    }
+
+    /// Where the sound `number` (from 0) of a node lies, if it holds one.
+    pub fn sound(&mut self, node: &str, number: usize) -> Option<Held> {
+        let &(k, state) = self.states.get(node)?;
+        let loaded = &self.loaded[k];
+        let (sound, memory) = (loaded.sound.clone()?, loaded.memory);
+        let seconds = loaded.seconds;
+        self.allow(seconds);
+        let number = i32::try_from(number).ok()?;
+        let said = sound.call(&mut self.store, (state as i32, number)).ok()?;
+        let data = memory.data(&self.store);
+        let words = data
+            .get(said as u32 as usize..)?
+            .get(..24)?
+            .as_chunks::<4>();
+        let word = |i: usize| u32::from_le_bytes(words.0[i]) as usize;
+        let held = Held {
+            at: word(0),
+            frames: word(1),
+            channels: word(2),
+            from: word(3),
+            held: word(4),
+            mark: word(5) as u32,
+        };
+        let samples = held.frames.checked_mul(held.channels)?;
+        let there = samples.checked_mul(4)?.checked_add(held.at)? <= data.len();
+        let sound = (1..=HELD_CHANNELS).contains(&held.channels) && held.frames > 0;
+        (said != 0 && there && sound).then_some(held)
+    }
+
+    /// Read on in a sound a node holds, at most `most` samples, behind what
+    /// is in `samples` already. False when it is not the same sound any more.
+    pub fn read_sound(
+        &mut self,
+        (node, number): (&str, usize),
+        held: &Held,
+        most: usize,
+        samples: &mut Vec<f32>,
+    ) -> bool {
+        if self.sound(node, number) != Some(*held) {
+            return false;
+        }
+        let k = self.states[node].0;
+        let data = self.loaded[k].memory.data(&self.store);
+        let from = samples.len();
+        let to = (from + most).min(held.frames * held.channels);
+        let bytes = data[held.at + from * 4..held.at + to * 4]
+            .as_chunks::<4>()
+            .0;
+        samples.extend(bytes.iter().enumerate().map(|(i, bytes)| {
+            let frame = (from + i) / held.channels;
+            let into = (frame + held.frames - held.from % held.frames) % held.frames;
+            let sample = f32::from_le_bytes(*bytes);
+            match into < held.held && sample.is_finite() {
+                true => sample,
+                false => 0.0,
+            }
+        }));
+        true
     }
 
     /// The version of a kind that new nodes of it get.
@@ -359,6 +440,12 @@ impl Wasm {
             })?),
             None => None,
         };
+        let sound = match instance.get_func(&mut self.store, "oj_sound") {
+            Some(sound) => Some(sound.typed(&self.store).map_err(|_| {
+                format!("kind '{id}' exports oj_sound, which must take a state and a number")
+            })?),
+            None => None,
+        };
         // Layout, placed after everything the module brought with it.
         let table = memory.data_size(&self.store);
         let layout = Layout::new(spec, table, self.max_block);
@@ -372,6 +459,7 @@ impl Wasm {
             memory,
             process,
             kept,
+            sound,
             layout,
             replaces: None,
             free: Vec::new(),
@@ -454,11 +542,13 @@ impl Wasm {
     }
     /// Run one node of a loaded kind: lay out its inputs, call it, and check
     /// and publish what it wrote. The outputs of a `fresh` run start clean.
-    /// When it fails it says why, and has published nothing it may not.
+    /// When it fails it says why, and has published nothing it may not. In
+    /// a `hurry`, as where the sound waits for it, a large blob it reads is
+    /// copied over several runs and is empty until then.
     pub fn run(
         &mut self,
         (k, state): (usize, usize),
-        fresh: bool,
+        (fresh, hurry): (bool, bool),
         step: &Step,
         io: &mut Io<'_>,
     ) -> Result<(), String> {
@@ -474,6 +564,8 @@ impl Wasm {
                 .iter()
                 .filter(|i| matches!(i.slot, Slot::Blob(_)))
                 .map(|i| io.blob(i));
+            // What it makes lies over what it read, so it reads it whole.
+            let hurry = hurry && !loaded.layout.publishes_blobs;
             if loaded.layout.publishes_blobs {
                 loaded.shelf.clear();
             }
@@ -485,10 +577,8 @@ impl Wasm {
                     loaded.shelf.clear();
                 }
                 let have = loaded.memory.data_size(&self.store);
-                let fits =
-                    loaded
-                        .shelf
-                        .place(arena, blobs.clone(), loaded.room, &mut loaded.placed);
+                let (room, placed) = (loaded.room, &mut loaded.placed);
+                let fits = (loaded.shelf).place(arena, blobs.clone(), room, hurry, placed);
                 let pages = loaded.placed.end.saturating_sub(have).div_ceil(PAGE) as u64;
                 grown = fits && (pages == 0 || loaded.memory.grow(&mut self.store, pages).is_ok());
                 if grown || !fits {

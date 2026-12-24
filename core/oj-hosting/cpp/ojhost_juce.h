@@ -63,6 +63,7 @@ typedef struct OjPluginDesc {
     OjPluginFormat format;
     int32_t is_instrument;
     int32_t accepts_midi;
+    int32_t makes_midi;
     int32_t has_editor;
     uint16_t main_in;       /* channels of the main input and output bus */
     uint16_t main_out;
@@ -114,6 +115,10 @@ void ojhost_queue_param(OjPlugin* plugin, uint32_t index, float value);
 
 /* [audio] A MIDI 1.0 message on `frame` of the next block. */
 void ojhost_queue_midi(OjPlugin* plugin, int32_t frame, uint8_t status, uint8_t data1, uint8_t data2);
+
+/* [audio] The next of the short MIDI 1.0 messages the plugin made in the block
+ * processed last: 1 and the message, or 0 when there are no more. */
+int32_t ojhost_next_midi(OjPlugin* plugin, int32_t* frame, uint8_t message[3]);
 
 /* [audio] Where the song is on the first frame of the next block: its tempo in
  * quarter notes a minute, and the quarter notes and frames since its start.

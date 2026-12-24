@@ -13,7 +13,7 @@ import { useLogStore } from '../../store/logStore';
 import { gatherDiagnostics } from '../../utils/diagnostics';
 import type { Found } from './runTool';
 
-const SINK_KIND = 'audio.out';
+export const SINK_KIND = 'audio.out';
 const SCREEN_KIND = 'picture.out';
 /** Below this a level counts as silence. */
 const SILENCE = 1e-3;
@@ -78,7 +78,7 @@ export async function lookAtSound(binding: CoreGraphBinding): Promise<Found> {
 }
 
 /** The level a node is at, for `g/lp` the inside of `g`: an empty one when there is no such group. */
-function levelOf(binding: CoreGraphBinding, nodeId: string) {
+export function levelOf(binding: CoreGraphBinding, nodeId: string) {
     const { holder, local } = splitStoreId(nodeId);
     const root = binding.model();
     const level = scopeOf(root, binding.session.insides, holder);
@@ -167,7 +167,7 @@ const OUT_METERS = ['peak_left', 'peak_right'];
 const LEVEL_OUTPUTS = ['peak', 'level', 'rms', 'value'];
 
 /** Read a value output once: what a watch already holds, else a `watch` and an `unwatch`. */
-async function readValue(binding: CoreGraphBinding, ref: string): Promise<string | null> {
+export async function readValue(binding: CoreGraphBinding, ref: string): Promise<string | null> {
     const session = binding.session;
     // A face watches it already: read what it holds, and leave its watch alone.
     if (session.watched.has(ref)) return session.values.get(ref) ?? null;

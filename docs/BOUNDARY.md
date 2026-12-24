@@ -10,7 +10,7 @@
 Ask in this order:
 
 1. Can a kind do it? Then it is a kind. A kind has no imports, so it can break nothing but itself.
-2. Must it be the same in a page and on the desktop? Then it goes in a crate that both `oj` and `oj-web` use (`oj-core`, `oj-timeline`, `oj-transport`, `oj-notes`, `oj-render`).
+2. Must it be the same in a page and on the desktop? Then it goes in a crate that both `oj` and `oj-web` use (`oj-core`, `oj-timeline`, `oj-transport`, `oj-notes`, `oj-render`, `oj-sound`, `oj-player`).
 3. Does it reach the computer (files, devices, processes)? Then it goes in `oj`, or in the shell when it is about the app and not the patch.
 4. Is it about how something looks or is edited? Then it stays in TypeScript.
 
