@@ -42,13 +42,15 @@ export interface Fitting {
 const plain = (words: string) => words.trim().toLowerCase().replace(/[-\s]+/g, ' ');
 const bare = (title: string) => plain(title).replace(/^(add|toggle|open)\s+/, '').replace(/…$/, '');
 
+/** Taking an add-on out is named by "take out" and its name: not by that name alone, nor by "take". */
+const takesOut = (title: string) => /^take out\s/i.test(title);
+
 /** 2 when the words are the command's name, 1 when a word of the name begins with them, else 0. */
 function names(query: string, title: string): 0 | 1 | 2 {
     const said = plain(query);
     if (!said) return 0;
     const name = bare(title);
-    // Taking an add-on out is named by "take out" and its name: not by that name alone, nor by "take".
-    if (/^take out\s/i.test(title) && !(said.startsWith('take out ') && plain(title).startsWith(said))) return 0;
+    if (takesOut(title) && !(said.startsWith('take out ') && plain(title).startsWith(said))) return 0;
     if (name === said || plain(title) === said) return 2;
     return plain(title).startsWith(said) || name.split(' ').some((word) => word.startsWith(said)) || name.startsWith(said) ? 1 : 0;
 }
@@ -72,7 +74,7 @@ function isSuch(said: string, { title, keywords = [] }: Action): boolean {
     if (keywords.some((word) => plain(word).startsWith(words))) return true;
     // Fewer letters begin too many words to mean one.
     if (words.length < 3) return false;
-    const all = [bare(title), ...keywords.map(plain)];
+    const all = [...(takesOut(title) ? [] : [bare(title)]), ...keywords.map(plain)];
     if (all.some((word) => together(word).startsWith(together(said)))) return true;
     const own = all.flatMap((word) => word.split(' '));
     return words.split(' ').every((word) => own.some((one) => one.startsWith(word)));
