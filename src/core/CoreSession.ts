@@ -460,6 +460,8 @@ export class CoreSession {
     private socket: SocketLike | null = null;
     private waiting: Waiting[] = [];
     private greeting: ((ok: boolean, line: string) => void) | null = null;
+    /** The node whose plugin's state the next op names by itself. */
+    private naming = '';
     private tries = 0;
     private retryTimer: ReturnType<typeof setTimeout> | null = null;
     private closedByUs = false;
@@ -687,6 +689,7 @@ export class CoreSession {
         // What was read inside kinds may have changed while the engine was away.
         this.insides.clear();
         this.arriving.clear();
+        this.naming = '';
         if (this.autoLoad) await this.load();
     }
 
@@ -761,6 +764,9 @@ export class CoreSession {
                 if (!op) return;
                 applyOp(this.patch, op);
                 this.emit('op', op, rest, this.isEcho(rest));
+                const named = this.naming;
+                this.naming = '';
+                if (named) this.emit('named', named);
                 return;
             }
             case 'layout': {
@@ -938,7 +944,9 @@ export class CoreSession {
                 return;
             }
             case 'named':
-                if (rest) this.emit('named', rest);
+                // Told with the op that comes right after it, so that nothing done here comes between the two.
+                if (rest.endsWith(' next')) this.naming = rest.slice(0, -' next'.length);
+                else if (rest) this.emit('named', rest);
                 return;
             case 'edited': {
                 const gap = rest.indexOf(' ');

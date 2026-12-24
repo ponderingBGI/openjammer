@@ -136,8 +136,10 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         bass!.action.run(buildPaletteCtx());
         await until('the step', () => steps() === at + 1);
         expect(presets()).toHaveLength(1);
-        expect(sets(node).gain).toBe('0.25');
-        expect(called(node)).toBe('Deep "one"');
+        // What it moves follows once it is still, in that same step.
+        await until('the value', () => sets(node).gain === '0.25');
+        expect(steps()).toBe(at + 1);
+        await until('its name', () => called(node) === 'Deep "one"');
         history().undo();
         await until('the value before', () => sets(node).gain === '1.5');
         await binding.idle();
@@ -167,6 +169,26 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         await new Promise((resolve) => setTimeout(resolve, 4000));
         expect([steps(), sets(node).gain]).toEqual([at, '1.5']);
         history().undo();
+        history().undo();
+        await until('the node to go', () => !session.patch.nodes.has(node));
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
+    it('leave nothing behind when they are taken back just as the values they moved come', async () => {
+        const node = (await binding.addWanted(PRESET))!;
+        useGraphStore.getState().selectNodes([node]);
+        const at = steps();
+        const off = session.on('op', (op) => {
+            if (op.op !== 'set' || op.ref !== `${node}.gain`) return;
+            off();
+            // Its step is not told yet.
+            history().undo();
+        });
+        say('deep bass');
+        await until('the value', () => sets(node).gain === '0.25');
+        await until('no value', () => !sets(node).gain);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        expect([steps(), sets(node).gain]).toEqual([at, undefined]);
         history().undo();
         await until('the node to go', () => !session.patch.nodes.has(node));
         expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
@@ -341,7 +363,7 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         expect(steps()).toBe(at + 1);
         history().undo();
         await until('the value before', () => !sets(node).gain);
-        expect(called(node)).not.toBe('Deep "one"');
+        await until('the name before', () => called(node) !== 'Deep "one"');
         expect(conflicts()).toEqual([]);
     }, 90_000);
 

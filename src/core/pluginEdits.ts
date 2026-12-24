@@ -19,7 +19,7 @@ import { playerOf } from './names';
 import { takeAsked, usePluginSounds, type AskedSound } from './pluginSounds';
 import { splitRef } from './protocol';
 
-export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphBinding, 'recordPluginStep' | 'pluginStateNamed' | 'changedByPlugin' | 'rename'>): () => void {
+export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphBinding, 'recordPluginStep' | 'takeBack' | 'pluginStateNamed' | 'changedByPlugin' | 'rename'>): () => void {
     /** The step whose lines are being told. */
     let coming: (PluginStep & { node: string; count: number; more: boolean }) | null = null;
     /** The last step of each node, for what is told of it later. */
@@ -48,7 +48,14 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
             binding.changedByPlugin(step.lines, step.undo);
             return;
         }
-        const entry = binding.recordPluginStep({ ...step, ...(sound && { label: sound.sound.name }) }, sound?.step ?? (more ? last.get(node) : undefined), also);
+        const onto = (more || comes ? sound?.step : undefined) ?? (more ? last.get(node) : undefined);
+        const { entries, cursor } = useHistoryStore.getState();
+        // More of what was taken back meanwhile goes back too.
+        if (onto && !entries.slice(0, cursor).includes(onto)) {
+            binding.takeBack(step.undo);
+            return;
+        }
+        const entry = binding.recordPluginStep({ ...step, ...(sound && { label: sound.sound.name }) }, onto, also);
         last.set(node, entry);
         if (sound) sound.step = entry;
     };

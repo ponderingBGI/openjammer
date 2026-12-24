@@ -2538,10 +2538,12 @@ fn a_step_is_told_to_the_client_whose_window_it_was_done_in() {
     let heard = mine.until("edited g ", patience);
     let from = heard.iter().position(|l| l.starts_with("step ")).unwrap();
     assert_eq!(heard[from], "step g 1 bare=gain");
-    // Its state follows by itself, which is said to be nobody's doing.
-    mine.until("op set g.state blob:", patience);
-    mine.until("named g", patience);
-    let heard = other.until("named g", patience);
+    // Its state follows by itself, which is said to be nobody's doing right
+    // before it does.
+    mine.until("named g next", patience);
+    let next = mine.until("op ", patience);
+    assert!(next[0].starts_with("op set g.state blob:"), "{next:#?}");
+    let heard = other.until("named g next", patience);
     assert!(heard.iter().any(|l| l.starts_with("edited g ")));
     assert!(!heard.iter().any(|l| l.starts_with("step ")), "{heard:#?}");
     // A preset is its values and the state from before, at once, and what
@@ -2552,11 +2554,14 @@ fn a_step_is_told_to_the_client_whose_window_it_was_done_in() {
         heard.contains(&"step p 2 owes bare=gain,state".to_string()),
         "{heard:#?}"
     );
+    mine.until("named p next", patience);
     mine.until("op set p.state blob:", patience);
-    mine.until("named p", patience);
-    other.until("op set p.state blob:", patience);
-    let heard = other.during(Duration::from_millis(500));
-    assert!(!heard.contains(&"named p".to_string()), "{heard:#?}");
+    let mut heard = other.until("op set p.state blob:", patience);
+    heard.extend(other.during(Duration::from_millis(500)));
+    assert!(
+        !heard.iter().any(|l| l.starts_with("named p")),
+        "{heard:#?}"
+    );
 }
 
 #[test]
@@ -2577,11 +2582,14 @@ fn a_sound_is_a_step_of_the_client_that_asked_for_it_once_it_is_there() {
     mine.ask("sound p \"\" \"warm\"");
     mine.until("sounded p \"\" \"warm\"", patience);
     // Not when the plugin has been still for a while, but now.
-    let heard = mine.until("edited p set p.state blob:", Duration::from_millis(400));
-    assert!(
-        heard.contains(&"step p 2 owes bare=gain".to_string()),
-        "{heard:#?}"
-    );
+    let heard = mine.until("edited p set p.state blob:", Duration::from_millis(300));
+    assert!(heard.contains(&"step p 1 owes".to_string()), "{heard:#?}");
+    // The values it moved are part of it, and no op comes long before that.
+    let heard = mine.until("op set p.gain 0.25", Duration::from_secs(2));
+    assert!(!heard.iter().any(|l| l.starts_with("step ")), "{heard:#?}");
+    let heard = mine.until("edited p ", Duration::from_millis(300));
+    let step = heard.iter().find(|l| l.starts_with("step "));
+    assert_eq!(step.unwrap(), "step p 1 more owes bare=gain");
     let heard = mine.until("named p", patience);
     assert!(!heard.iter().any(|l| l.starts_with("step ")), "{heard:#?}");
     let heard = theirs.during(Duration::from_secs(1));
@@ -2591,6 +2599,26 @@ fn a_sound_is_a_step_of_the_client_that_asked_for_it_once_it_is_there() {
             .any(|l| l.starts_with("step ") || l.starts_with("named ")),
         "{heard:#?}"
     );
+}
+
+#[test]
+fn a_value_outside_its_range_stays_in_the_plugin_and_is_no_trouble() {
+    let s = Scratch::new("editor-sound-wide");
+    s.scan();
+    let patch = preset_patch(&s);
+    let served = Serving::start(&s, &patch, &["--latency", "300"]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let patience = Duration::from_secs(20);
+    let mut mine = Listener::join(&patch);
+    mine.ask("sound p \"\" \"wide\"");
+    let mut heard = mine.until("named p next", patience);
+    heard.extend(mine.during(Duration::from_secs(1)));
+    assert!(
+        heard.contains(&"step p 1 owes bare=state".to_string()),
+        "{heard:#?}"
+    );
+    let wrong = |l: &String| l.contains("not made") || l.starts_with("op set p.gain");
+    assert!(!heard.iter().any(wrong), "{heard:#?}");
 }
 
 #[test]
@@ -2604,9 +2632,8 @@ fn a_preset_picked_after_a_sound_was_taken_back_at_once_is_a_step() {
     let mut mine = Listener::join(&patch);
     mine.during(Duration::from_secs(1));
     mine.ask("sound p \"\" \"warm\"");
-    mine.until("op set p.gain 0.25", patience);
-    let heard = mine.until("op set p.state blob:", patience);
-    let held = heard.last().unwrap()["op ".len()..].to_string();
+    let heard = mine.until("edited p set p.state blob:", patience);
+    let held = heard.last().unwrap()["edited p ".len()..].to_string();
     mine.ask("unset p.gain");
     mine.ask(&held);
     mine.during(Duration::from_secs(4));

@@ -1028,6 +1028,9 @@ impl Main<'_> {
 
 /// The sound in the plugin itself, by its key.
 const WARM: &CStr = c"warm";
+/// One it does not list, whose value is outside the parameter's range, as
+/// those of some plugins are.
+const WIDE: &CStr = c"wide";
 
 impl PluginPresetLoadImpl for Main<'_> {
     fn load_from_location(
@@ -1036,7 +1039,7 @@ impl PluginPresetLoadImpl for Main<'_> {
         load_key: Option<&CStr>,
     ) -> Result<(), PluginError> {
         let there = match location {
-            Location::Plugin => load_key == Some(WARM),
+            Location::Plugin => load_key == Some(WARM) || load_key == Some(WIDE),
             Location::File { path } => std::path::Path::new(&*path.to_string_lossy()).is_file(),
         };
         let touched = self.shared.which.touched();
@@ -1047,6 +1050,7 @@ impl PluginPresetLoadImpl for Main<'_> {
             }
             return Err(PluginError::Message("no such sound"));
         };
+        let to = if load_key == Some(WIDE) { -9.0 } else { to };
         self.pick(index + 1, to);
         Ok(())
     }

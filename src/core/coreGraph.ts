@@ -300,6 +300,8 @@ export interface CoreGraphBinding {
      * belongs to it beyond the patch.
      */
     recordPluginStep(step: PluginStep, onto?: HistoryEntry, also?: () => void): HistoryEntry;
+    /** Take back what came of a step that was undone before it was told: no step of its own. */
+    takeBack(undo: readonly string[]): void;
     /**
      * The engine put what a plugin holds into the patch (`line`): no step
      * stops at that, and `step`, the plugin's last, can be done again once it
@@ -785,6 +787,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachPluginSounds(session),
         attachPluginEdits(session, {
             recordPluginStep: (...step) => binding.recordPluginStep(...step),
+            takeBack: (...undo) => binding.takeBack(...undo),
             pluginStateNamed: (...named) => binding.pluginStateNamed(...named),
             changedByPlugin: (...changed) => binding.changedByPlugin(...changed),
             rename: (...to) => binding.rename(...to),
@@ -1894,6 +1897,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const given = new Set(linesOf(into?.inverse).map((line) => line.split(' ', 2)[1]!));
             pluginSteps.set(entry, { bare: new Set([...(had?.bare ?? []), ...bare.filter((ref) => !given.has(ref))]), owes: owes || !!had?.owes });
             return entry;
+        },
+        takeBack(undo) {
+            enqueue({ build: () => [...undo], record: false, label: 'Undo' });
         },
         pluginStateNamed(line, was, step) {
             passOver(line, [], false, stepsOn(line), (noted) => !was || expects(noted, line, was.value));

@@ -110,6 +110,11 @@ impl Changing {
         }
     }
 
+    /// Whether what it does now comes with a sound that a client asked for.
+    fn sounds(&self) -> bool {
+        self.loads > 0 || (self.by.is_some() && (self.owes || self.pick.is_some()))
+    }
+
     /// Whether more is to come before a pick is told.
     fn waits(&self) -> bool {
         self.asks_before || self.loads > 0
@@ -163,7 +168,7 @@ impl Unkept {
     /// patch names the state `named` then.
     pub fn picked(&mut self, node: &str, named: impl FnOnce() -> Option<Const>) {
         if let Some(n) = self.nodes.get_mut(node) {
-            let loads = n.loads > 0 || (n.owes && n.by.is_some());
+            let loads = n.sounds();
             if (n.open || loads) && n.pick.is_none() {
                 if !loads {
                     n.by = None;
@@ -206,15 +211,34 @@ impl Unkept {
         Some((pick, more, n.owes))
     }
 
-    /// The state a node's plugin was asked for is named. Whether a person at
-    /// its window picked what is in it.
-    pub fn named(&mut self, node: &str) -> bool {
-        let Some(n) = self.nodes.get_mut(node) else {
-            return false;
-        };
-        let picks = n.owes || n.pick.is_some();
-        n.owes &= n.changed.is_some();
-        picks
+    /// Whether what a node's plugin was asked for is what a person picked.
+    pub fn is_pick(&self, node: &str) -> bool {
+        (self.nodes.get(node)).is_some_and(|n| n.owes || n.pick.is_some())
+    }
+
+    /// The state a node's plugin was asked for is named.
+    pub fn named(&mut self, node: &str) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.owes &= n.changed.is_some();
+        }
+    }
+
+    /// Whether what a node's plugin does now comes with a sound that a client
+    /// asked for.
+    pub fn sounds(&self, node: &str) -> bool {
+        self.nodes.get(node).is_some_and(Changing::sounds)
+    }
+
+    /// Whether anyone can have moved a value of a node's plugin that it says:
+    /// in its window, or with a sound. One it says of a state it was given is
+    /// nobody's, and the patch has the last word on it.
+    pub fn attended(&self, node: &str) -> bool {
+        (self.nodes.get(node)).is_some_and(|n| n.open || n.opens || n.now || n.sounds())
+    }
+
+    /// Whether the state that a node's last pick left is still to be named.
+    pub fn owes(&self, node: &str) -> bool {
+        self.nodes.get(node).is_some_and(|n| n.owes)
     }
 
     /// The client `by` has a node's plugin load a sound.
@@ -576,8 +600,9 @@ mod tests {
         unkept.picked("synth", || None);
         assert_eq!(unkept.told("synth"), Some((pick.clone(), true, true)));
         unkept.asked("synth", 3, Given::default());
-        assert!(unkept.named("synth"));
-        assert!(!unkept.answered("synth") && !unkept.named("synth"));
+        assert!(unkept.is_pick("synth"));
+        unkept.named("synth");
+        assert!(!unkept.answered("synth") && !unkept.is_pick("synth"));
         unkept.changed("synth", now);
         unkept.picked("synth", || None);
         assert_eq!(unkept.told("synth"), Some((pick, false, true)));
@@ -588,7 +613,7 @@ mod tests {
         unkept.changed("synth", now);
         unkept.picked("synth", || None);
         unkept.follow(|_| Some((3, Some(now + SETTLES))));
-        assert!(!unkept.named("synth"));
+        assert!(!unkept.is_pick("synth"));
     }
 
     #[test]
@@ -616,7 +641,8 @@ mod tests {
         assert_eq!(unkept.told("synth"), Some((pick(&[]), true, true)));
         unkept.opened("synth", 3);
         unkept.asked("synth", 3, Given::default());
-        assert!(unkept.named("synth") && unkept.by("synth") == Some(7));
+        assert!(unkept.is_pick("synth") && unkept.by("synth") == Some(7));
+        unkept.named("synth");
         unkept.answered("synth");
         // Picked in the window then: that is its person's.
         unkept.picked("synth", || None);
