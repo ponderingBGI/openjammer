@@ -519,7 +519,9 @@ an instrument takes the keyboard and goes to the speaker beside what is there, o
 loops an instrument already, so that what is played next is laid over the loop. A sequencer plays
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
 and the instrument, and a recorder listens beside the speaker
-(`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
+(`src/core/playsAtOnce.ts`). The first sound on a canvas somebody emptied brings a speaker, a keyboard
+plays the instrument nothing plays yet, and the first speaker hears what is there: they join in whatever
+order they come. The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
 because it would howl. A looper added behind such a microphone does go to the speaker, but only with
 what it recorded (`dry=0`): the voice as it is sung stays out. An input
