@@ -1032,6 +1032,10 @@ fn a_track_rendered_alone_is_its_part_of_the_song_before_the_master() {
         .fold(0.0, f32::max);
     assert!(off < 1e-5, "{off}");
     assert!(loudest(&mastered) > loudest(&unmastered) * 1.5);
+    // What is left out of a file is not heard in it: soloed with everything
+    // there, a track gives the same samples.
+    let soloed = BAND_SONG.replace("name=\"Lead\"", "name=\"Lead\" solo=1");
+    assert!(render(&BAND.replace("on=1", "on=0"), &soloed, &[]).unwrap() == parts[1]);
     // A group alone is all that goes into it.
     let group = alone(BAND_SONG, "synths");
     let off = (group.iter().enumerate())

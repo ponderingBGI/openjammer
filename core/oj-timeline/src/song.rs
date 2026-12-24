@@ -601,7 +601,41 @@ pub fn only(patch: &mut Patch, song: &mut Patch, track: &str) -> Result<(), Vec<
         })
         .collect();
     (patch.wires).retain(|w| w.to.port != ON || !masters.contains(&w.to.node));
+    leave_out_the_silent(patch, &Solo::of(song));
     Ok(())
+}
+
+/// Take out of `patch` what no speaker hears once the tracks that `solo` does
+/// not let are muted, so that it is not worked out: what a track's `level` or
+/// `muted` silences gives nothing on, and what only leads there is heard nowhere. The
+/// tracks and what keeps their time stay, for the song is as long as all of them.
+fn leave_out_the_silent(patch: &mut Patch, solo: &Solo) {
+    let kind: BTreeMap<&str, &str> = (patch.nodes.iter()).map(|n| (&*n.id, &*n.kind)).collect();
+    let is = |id: &str, kinds: &[&str]| kind.get(id).is_some_and(|kind| kinds.contains(kind));
+    let silent: BTreeSet<&str> = (patch.wires.iter())
+        .filter(|w| {
+            matches!(
+                (&*w.from.port, &*w.to.port),
+                ("level", "gain" | "volume") | ("muted", "mute")
+            )
+        })
+        .filter(|w| is(&w.from.node, &[crate::TRACK_KIND]) && !solo.lets(&w.from.node))
+        .map(|w| &*w.to.node)
+        .collect();
+    let mut into: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for w in &patch.wires {
+        into.entry(&w.to.node).or_default().push(&w.from.node);
+    }
+    let ends = ["audio.out", "ctl.transport", crate::TRACK_KIND];
+    let mut to_do: Vec<&str> = kind.keys().copied().filter(|id| is(id, &ends)).collect();
+    let mut needed: BTreeSet<String> = BTreeSet::new();
+    while let Some(id) = to_do.pop() {
+        if !silent.contains(id) && needed.insert(id.to_string()) {
+            to_do.extend(into.get(id).into_iter().flatten());
+        }
+    }
+    (patch.nodes).retain(|n| needed.contains(&n.id));
+    (patch.wires).retain(|w| needed.contains(&w.from.node) && needed.contains(&w.to.node));
 }
 
 /// Which tracks the solos of a song leave to be heard.
@@ -1635,5 +1669,31 @@ node c automation track=\"t\"",
         assert_eq!(gain.value(3.0), Some(4.0));
         gain.target = Target::Pan;
         assert_eq!(gain.value(2.0), Some(1.0));
+    }
+
+    #[test]
+    fn a_track_by_itself_needs_nothing_of_the_others() {
+        let mut patch = Patch::parse(
+            "node t ctl.transport\nnode lead timeline.track\nnode bass timeline.track\n\
+             node l audio.poly\nnode b audio.poly\nnode room audio.reverb\nnode duck audio.duck\n\
+             node ll audio.gain\nnode bl audio.gain\nnode mix audio.mix\nnode out audio.out\n\
+             node own audio.out\nnode tape audio.recorder\n\
+             wire t.beat -> lead.beat\nwire t.beat -> bass.beat\n\
+             wire lead.notes -> l.notes\nwire bass.notes -> b.notes\n\
+             wire l.audio -> duck.audio\nwire b.audio -> duck.key\nwire duck.audio -> ll.audio\n\
+             wire b.audio -> room.audio\nwire room.audio -> bl.audio\n\
+             wire lead.level -> ll.gain\nwire bass.level -> bl.gain\n\
+             wire ll.audio -> mix.a\nwire bl.audio -> mix.b\nwire mix.audio -> out.audio\n\
+             wire b.audio -> own.audio\nwire bass.muted -> own.mute\nwire mix.audio -> tape.audio",
+        )
+        .unwrap();
+        let mut song = Patch::parse("node lead track\nnode bass track").unwrap();
+        only(&mut patch, &mut song, "lead").unwrap();
+        let left: Vec<&str> = patch.nodes.iter().map(|n| &*n.id).collect();
+        // What a sidechain listens to makes the sound too, and the song is
+        // as long as all its tracks.
+        let needed = ["t", "lead", "bass", "l", "b", "duck", "ll", "mix", "out"];
+        assert_eq!(left, needed);
+        assert!((patch.wires.iter()).all(|w| patch.node(&w.to.node).is_some()));
     }
 }
