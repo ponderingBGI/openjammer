@@ -176,6 +176,19 @@ describe('a clip that goes to another track', () => {
         expect(all.patch.nodes.get('verb_on_bass')!.sets.get('mix')).toBe('0.7');
     });
 
+    it('has its effect back with a track that was deleted', () => {
+        const all = follow(alone);
+        all.apply(move('one', 'keys'));
+        all.edit('set verb_on_keys.mix 0.2');
+        const back = all.apply({ kind: 'removeTrack', trackId: 'keys' });
+        expect(all.patch.nodes.has('verb_on_keys')).toBe(false);
+        // Another cable is there meanwhile, so the patch is not as the effect left it.
+        all.edit('node other audio.reverb', 'wire bass-gain.audio -> other.audio');
+        all.apply(back);
+        expect(all.patch.nodes.get('verb_on_keys')!.sets.get('mix')).toBe('0.2');
+        expect(all.patch.wires.get('verb_on_keys.audio')).toBe('keys-gain.audio');
+    });
+
     it('goes through two effects in the order it had them', () => {
         const all = follow({ ...alone, tracks: [{ ...song.tracks[0]!, clips: [clip('one', ['echo', 'verb'])] }, song.tracks[1]!] } as unknown as Arrangement, { ...before, patch: patchAfter(before.patch, ['node echo audio.delay on=0', 'unwire verb.audio', 'wire bass-gain.audio -> echo.audio', 'wire echo.audio -> verb.audio']) });
         all.apply(move('one', 'keys'));

@@ -108,4 +108,14 @@ test('a clip pulled to another track takes its effect along, and undo puts both 
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => through(page)).toEqual([there, '']);
     await expect.poll(() => cutoff(there!)).toBe('321');
+
+    // A deleted track comes back with it.
+    await page.locator('.arrangement-track__name', { hasText: 'Low' }).click();
+    await page.keyboard.press('Delete');
+    await expect(page.locator('.arrangement-track__name', { hasText: 'Low' })).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => through(page)).toEqual([there, '']);
+    await expect.poll(() => cutoff(there!)).toBe('321');
+    const heard = () => page.evaluate((node) => (window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires.get(`${node}.audio`), there);
+    await expect.poll(heard).toBe('low-gain.audio');
 });
