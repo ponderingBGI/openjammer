@@ -167,6 +167,17 @@ describe('a note', () => {
         expect(peak({ attack: 2 })[0]).toBeGreaterThan(peak({ attack: 0.01 })[0]);
     });
 
+    it('has the wave of the synthesizer as it slides from one to the next, rounder with its filter closed', () => {
+        const { pose } = DRAWINGS['audio.synth']!;
+        // The first eight tones, as parts of the first.
+        const tones = (sets: Values) => { const made = pose(values('audio.synth', { cutoff: 20000, ...sets })).slice(5, 13); return made.map((tone) => Math.round((100 * tone) / made[0]!)); };
+        expect(tones({ wave: 0 })).toEqual([100, 0, 0, 0, 0, 0, 0, 0]);
+        expect(tones({ wave: 2 }).slice(0, 4)).toEqual([100, 50, 33, 25]);
+        expect(tones({ wave: 3 }).slice(0, 4)).toEqual([100, 0, 33, 0]);
+        expect(tones({ wave: 2.5 })[1]).toBe(25);
+        expect(tones({ wave: 2, cutoff: 500 })[1]).toBeLessThan(35);
+    });
+
     it('is another wave for another voice', () => {
         const { pose, paths } = DRAWINGS['audio.voice']!;
         const waves = new Set(Array.from({ length: 16 }, (_, family) => paths(pose(values('audio.voice', { family }))).line));

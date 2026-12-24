@@ -28,6 +28,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'midi.in': { extraHeight: 300, width: 300 },
     'audio.poly': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.voice': { extraHeight: PICTURE_HEIGHT, width: 258 },
+    'audio.synth': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.sampler': { extraHeight: 560, width: 280 },
     'audio.soundfont': { extraHeight: 80 },
     'audio.string': { extraHeight: PICTURE_HEIGHT, width: 258 },
@@ -228,6 +229,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
     'audio.string': new Set(['transpose', 'release', 'pedal']),
+    'audio.synth': new Set(['pedal', 'bend', 'range', 'transpose', 'touch', 'width', 'unison', 'detune', 'spread', 'first', 'second', 'interval', 'sub', 'noise', 'resonance', 'tone', 'follow', 'drive', 'sweep', 'filter_attack', 'filter_decay', 'filter_sustain', 'vibrato', 'wobble', 'rate', 'onset', 'glide', 'mono']),
     // The organ keeps the speed of its speaker out: it is played with.
     ...forRecorded(new Set(['touch', 'tone', 'attack', 'release', 'percussion', 'vibrato', 'drive', 'room', 'level']), new Set(['touch', 'tone', 'attack', 'release', 'kit', 'tune', 'decay', 'snap', 'drive', 'room', 'level'])),
     // The kit is what is played: how it sounds is set when its card is open.
@@ -244,6 +246,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
 const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['attack', 'release', 'level']),
     'audio.voice': new Set(['attack', 'decay', 'sustain', 'release', 'level']),
+    'audio.synth': new Set(['attack', 'decay', 'sustain', 'release', 'level', 'wave', 'cutoff']),
     'audio.string': new Set(['damping', 'attack', 'level']),
     ...forRecorded(new Set(['attack', 'release', 'level']), new Set()),
     'audio.gain': new Set(['gain']),

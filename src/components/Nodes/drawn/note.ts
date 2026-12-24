@@ -8,7 +8,7 @@
 
 import { PLAYED_BY_HAND } from '../../../core/liveFaces';
 import { RECORDED } from '../../../core/recorded';
-import { EDGE, MIDDLE, WHOLE, WIDTH, clamp, percent, round, seconds, steps, through, type Bead, type Drawing, type Paths, type Point, type Sound, type Values } from './drawing';
+import { EDGE, HEIGHT, MIDDLE, RIGHT, WHOLE, WIDTH, clamp, percent, round, seconds, steps, through, type Bead, type Drawing, type Paths, type Point, type Sound, type Values } from './drawing';
 
 /** The most room of each part, and what it has at least, so no bead lies on another. */
 const RISE = 60;
@@ -84,7 +84,8 @@ function outlined(from: number, to: number, highAt: (place: number) => number, h
 const LEFT = 0.12;
 
 /** The picture of a pose, for a loudness of `loudest` at most: one function for each, so that one wave turns into another. */
-const pathsOf = (loudest: number): Drawing['paths'] => ([x = 0, high = 0, fallen = 0, held = 0, ending = 0, ...parts], sound) => {
+const pathsOf = (loudest: number): Drawing['paths'] => ([x = 0, high = 0, fallen = 0, held = 0, ending = 0, ...more], sound) => {
+    const parts = more.slice(0, TONES);
     const holds = x + APART + fallen;
     const gone = LET + APART + ending;
     const highAt = (place: number) => {
@@ -185,11 +186,44 @@ const VOICE_TONES: readonly (readonly number[])[] = [
 ];
 const SAW = Array.from({ length: TONES }, (_, i) => 1 / (i + 1));
 
+/** The first tones of a sine, a triangle, a saw and a square, as `wave` slides from one to the next (`kinds/audio.synth`). */
+const WAVES: readonly (readonly number[])[] = [
+    [1],
+    SAW.map((part, i) => (i % 2 ? 0 : (i % 4 ? -1 : 1) * part * part)),
+    SAW,
+    SAW.map((part, i) => (i % 2 ? 0 : part)),
+];
+/** The pitch its filter is drawn for: about middle C. */
+const HEARD_AT = 262;
+function synthTones({ wave = 0, cutoff = 0 }: Values): number[] {
+    const at = clamp(wave, 0, WAVES.length - 1);
+    const [one, next] = [WAVES[Math.floor(at)]!, WAVES[Math.ceil(at)]!];
+    return SAW.map((_, i) => ((one[i] ?? 0) + (at % 1) * ((next[i] ?? 0) - (one[i] ?? 0))) / (1 + (((i + 1) * HEARD_AT) / Math.max(1, cutoff)) ** 4));
+}
+const synth = noteOf({ attack: 10, decay: 20, release: 20, level: LOUDEST, tones: synthTones });
+/** Its colour is a bead under the note: to the right it is brighter, and up its wave goes from round to square. */
+const LOW = 20;
+const OCTAVES = Math.log2(20_000 / LOW);
+const FLOOR = HEIGHT - EDGE;
+const SHARPER = 9;
+const colour: Bead = {
+    at: (pose) => [pose[5 + TONES] ?? 0, pose[6 + TONES] ?? 0],
+    x: { port: 'cutoff', value: (x) => LOW * 2 ** (OCTAVES * clamp((x - EDGE) / (RIGHT - EDGE), 0, 1)) },
+    y: { port: 'wave', value: (y) => clamp((FLOOR - y) / SHARPER, 0, WAVES.length - 1) },
+    reads: ({ wave, cutoff }) => `${['sine', 'triangle', 'saw', 'square'][Math.round(wave!)] ?? ''}  ${cutoff! < 1000 ? `${Math.round(cutoff!)} Hz` : `${(cutoff! / 1000).toFixed(1)} kHz`}`,
+};
+
 const voice = noteOf({ attack: 10, decay: 10, release: 10, level: LOUDEST, tones: ({ family }) => VOICE_TONES[((Math.round(family!) % 16) + 16) % 16]! });
 
 export const INSTRUMENTS: Readonly<Record<string, Drawing>> = {
     'audio.poly': noteOf({ attack: 5, release: 10, level: 1, tones: () => SAW }),
     'audio.voice': { ...voice, ports: [...voice.ports, 'family'] },
+    'audio.synth': {
+        ...synth,
+        ports: [...synth.ports, 'wave', 'cutoff'],
+        pose: (values) => [...synth.pose(values), EDGE + (RIGHT - EDGE) * clamp(Math.log2(values['cutoff']! / LOW) / OCTAVES, 0, 1), FLOOR - SHARPER * clamp(values['wave']!, 0, WAVES.length - 1)],
+        beads: [...synth.beads, colour],
+    },
     'audio.string': string,
     // An instrument by the wave of its family: what it is made of is in the sound, which is drawn while it plays.
     ...Object.fromEntries(RECORDED.filter(({ kind }) => !PLAYED_BY_HAND.has(kind)).map(({ kind, family, dies }) => [
