@@ -13,7 +13,7 @@ import { CORE_KIND_KEY } from './nodeKeys';
 import { emptyOverlay, projectGraph, restingSize } from './projection';
 import { useWebProject } from './web/webProjectStore';
 import { nodeName } from '../engine/registry';
-import type { ArrangementTrack } from '../song/types';
+import type { Arrangement } from '../song/types';
 
 /** A project as it is kept: its patch, where the cards stand, and the song beside them. */
 export interface KeptSong {
@@ -28,7 +28,8 @@ export interface CardLook { id: string; name: string; kind: Kind | undefined; x:
 export interface SongLook {
     cards: CardLook[];
     cables: { id: string; from: string; to: string; sound: boolean }[];
-    tracks: ArrangementTrack[];
+    /** Null where nothing was ever put in the timeline. */
+    song: Arrangement | null;
 }
 
 export function lookOf({ patch, layout, song }: KeptSong, kinds: ReadonlyMap<string, Kind>): SongLook {
@@ -43,7 +44,7 @@ export function lookOf({ patch, layout, song }: KeptSong, kinds: ReadonlyMap<str
     return {
         cards,
         cables: [...connections.values()].map(({ id, sourceNodeId, targetNodeId, type }) => ({ id, from: sourceNodeId, to: targetNodeId, sound: type === 'audio' })),
-        tracks: kept ? arrangementFromSong(kept, { patch: own }).tracks : [],
+        song: kept ? arrangementFromSong(kept, { patch: own }) : null,
     };
 }
 

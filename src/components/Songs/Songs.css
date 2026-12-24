@@ -160,7 +160,7 @@ button.songs__name:is(:hover, :focus-visible) { background: var(--bg-hover); }
     flex-direction: column;
     overflow: clip;
     border-top: 1px solid var(--border-subtle);
-    background: repeating-linear-gradient(90deg, var(--timeline-grid-line) 0 1px, transparent 1px 78px) 148px 0 no-repeat, var(--timeline-bg);
+    background: repeating-linear-gradient(90deg, var(--timeline-grid-line) 0 1px, transparent 1px var(--bar)) 148px 0 no-repeat, var(--timeline-bg);
 }
 .song-picture__tracks::before { content: ''; flex: none; height: 28px; border-bottom: 1px solid var(--border-subtle); background: var(--timeline-chrome-bg); }
 .song-picture__track { display: flex; flex: none; height: 71px; border-bottom: 1px solid var(--timeline-lane-divider); }
@@ -179,5 +179,5 @@ button.songs__name:is(:hover, :focus-visible) { background: var(--bg-hover); }
     align-content: center;
 }
 .song-picture__lane { position: relative; flex: 1; background: color-mix(in oklab, var(--timeline-lane-bg) 70%, transparent); }
-.song-picture__lane > span { position: absolute; top: 4px; bottom: 4px; border-radius: var(--radius-sm); background: color-mix(in oklab, var(--track-tint) 72%, var(--timeline-bg)); box-shadow: inset 0 0 0 1px var(--track-tint); }
+.song-picture__clip { position: absolute; top: 4px; bottom: 4px; box-sizing: border-box; overflow: clip; border: 1px solid var(--timeline-clip-border); border-left: 2px solid var(--track-tint); border-radius: var(--radius-sm); background: color-mix(in oklab, var(--track-tint) 12%, var(--timeline-clip-bg)); }
 .song-picture__track.is-muted .song-picture__lane { opacity: .35; }

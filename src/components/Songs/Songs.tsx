@@ -4,7 +4,7 @@
  * as they were left. Going into one is going into a node, one level further out.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { Hint, IconButton, IconDownload, IconDuplicate, IconFolder, IconPlus, Input } from '@openjammer/oj-ui';
 import { inDesktopCore } from '../../core/coreSwitch';
 import { saveCopy } from '../../core/saveCopy';
@@ -39,6 +39,18 @@ function useWindow(): { width: number; height: number } {
     return size;
 }
 
+/** Once it was in sight: of a hundred songs only those one looks at are read and drawn. */
+function useSeen(ref: RefObject<HTMLElement | null>): boolean {
+    const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined');
+    useEffect(() => {
+        if (seen) return undefined;
+        const watch = new IntersectionObserver((entries) => setSeen(entries.some((entry) => entry.isIntersecting)));
+        watch.observe(ref.current!);
+        return () => watch.disconnect();
+    }, [ref, seen]);
+    return seen;
+}
+
 const backToSong = () => useUiViewStore.getState().setSurface('canvas');
 
 function Sheet({ song, width, height, view, go, held }: {
@@ -51,16 +63,19 @@ function Sheet({ song, width, height, view, go, held }: {
     held: boolean;
 }) {
     const [look, setLook] = useState<SongLook | null>(null);
+    const sheet = useRef<HTMLButtonElement>(null);
+    const seen = useSeen(sheet);
     const at = song.look && ('project' in song.look ? song.look.project : song.look.example);
     useEffect(() => {
-        if (!song.look) return undefined;
+        if (!song.look || !seen) return undefined;
         let here = true;
         void lookAt(song.look).then((read) => { if (here) setLook(read); });
         return () => { here = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- `at` says which one it is; the object is made anew with every list
-    }, [at]);
+    }, [at, seen]);
     return (
         <button
+            ref={sheet}
             type="button"
             className={`song-sheet${held ? ' is-held' : ''}`}
             style={{ width, height }}
