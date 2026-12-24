@@ -39,6 +39,7 @@ import { freePad, freeZone, listedZones, padsOf, rootPort, zoneForKey, zonePort,
 import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
 import { useLibraryStore } from '../../store/libraryStore';
 import { useGraphStore } from '../../store/graphStore';
+import { carriesFiles, droppedFiles } from '../../utils/droppedFiles';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { isBlackKey, noteLabel } from '../controls/noteNames';
@@ -49,14 +50,14 @@ import './SamplerNode.css';
 import './CoreSamplerPanel.css';
 
 /** What a drop carries that a zone takes: a library row (a `blob:` constant) or a file. */
-function dropped(event: DragEvent): { constant: string } | { file: File } | null {
+async function dropped(event: DragEvent): Promise<{ constant: string } | { file: File } | null> {
     const constant = event.dataTransfer.getData(BLOB_DRAG_TYPE);
     if (constant && isBlobConstant(constant)) return { constant };
-    const file = event.dataTransfer.files[0];
-    return file ? { file } : null;
+    const [first] = await droppedFiles(event.dataTransfer);
+    return first ? { file: first.file } : null;
 }
 
-const carries = (event: DragEvent) => event.dataTransfer.types.includes('Files') || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
+const carries = (event: DragEvent) => carriesFiles(event.dataTransfer) || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
 
 /**
  * Loading into a zone: a file, a library row, or nothing (taking it out).
@@ -189,7 +190,7 @@ function LibraryChoice({ onChoose, label }: { onChoose: (row: CoreLibraryRow) =>
     // The list scrolls under the wheel; the canvas does not pan.
     const { ref: wheelRef } = useScrollCapture<HTMLDivElement>({ capture: false });
     const rows = useMemo(
-        () => (list ? libraryRows(list, items, query, null).filter((row) => row.blob.where !== 'missing' && /\.wav$/i.test(fileOf(row.blob))) : []),
+        () => (list ? libraryRows(list, items, query).filter((row) => row.blob.where !== 'missing' && /\.wav$/i.test(fileOf(row.blob))) : []),
         [list, items, query],
     );
     return <div className="core-sampler__library">
@@ -229,7 +230,7 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
         event.preventDefault();
         event.stopPropagation();
         setOver(false);
-        loader.take(1, dropped(event));
+        void dropped(event).then((what) => loader.take(1, what));
     };
     return <>
         <div
@@ -315,7 +316,7 @@ const ZoneRow = memo(function ZoneRow({ node, zone, pad, loader, from, rootFrom,
             event.preventDefault();
             event.stopPropagation();
             setOver(false);
-            loader.take(zone.n, dropped(event));
+            void dropped(event).then((what) => loader.take(zone.n, what));
         }}
         actions={from ? undefined : <>
             {(!pad || missing) && <Button variant="ghost" className="core-sampler__zone-load" aria-label={`Zone ${zone.n}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
@@ -485,7 +486,7 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
                     onDrop={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
-                        loader.take(free, dropped(event), newRoot);
+                        void dropped(event).then((what) => loader.take(free, what, newRoot));
                     }}
                     title={hit ? 'Another sound to hit' : 'Another sample, played by the keys nearest its root'}
                 >
@@ -509,7 +510,7 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     return <div className="core-sampler sampler-body" data-core-live-panel="audio.sampler" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     }}>
-        {hit && <SamplePads node={node.id} zones={pads} infos={infos} transpose={transpose} from={driven.notes} zoneOf={zoneOf} carries={carries} onSound={(n, event) => loader.take(n, dropped(event))} />}
+        {hit && <SamplePads node={node.id} zones={pads} infos={infos} transpose={transpose} from={driven.notes} zoneOf={zoneOf} carries={carries} onSound={(n, event) => void dropped(event).then((what) => loader.take(n, what))} />}
         {hit ? <NodeFold shown={inUse}><div className="sampler-body">{rest}</div></NodeFold> : rest}
     </div>;
 }

@@ -31,6 +31,8 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
+import { carriesFiles, droppedFiles } from '../../utils/droppedFiles';
+import { formatClock } from '../../utils/audioMetadata';
 import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, isBlobConstant, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
@@ -334,12 +336,6 @@ function InputPanel({ node }: { node: GraphNode }) {
     </div>;
 }
 
-/** `m:ss`, the one time format on the Recorder card. */
-function formatClock(seconds: number): string {
-    const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-    return `${Math.floor(safe / 60)}:${Math.floor(safe % 60).toString().padStart(2, '0')}`;
-}
-
 /**
  * `audio.recorder`: the old Recorder card. The clock is the take's length as
  * the engine says it; Record and Stop fire `start` and `stop`, which is a
@@ -467,7 +463,7 @@ function SamplePanel({ node }: { node: GraphNode }) {
             if (isBlobConstant(constant)) void binding.setInput(node.id, 'sample', constant, 'Load sample').then((ok) => ok && setLoad(null));
             return;
         }
-        take(event.dataTransfer.files[0]);
+        void droppedFiles(event.dataTransfer).then(([first]) => take(first?.file));
     };
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
     const problem = load?.stage === 'refused' ? load.reason : null;
@@ -475,7 +471,7 @@ function SamplePanel({ node }: { node: GraphNode }) {
         <div
             className={`sampler-slot${over ? ' is-drop-target' : ''}${shown && !missing ? ' has-sample' : ''}`}
             onDragOver={(event) => {
-                if (!event.dataTransfer.types.includes('Files') && !event.dataTransfer.types.includes(BLOB_DRAG_TYPE)) return;
+                if (!carriesFiles(event.dataTransfer) && !event.dataTransfer.types.includes(BLOB_DRAG_TYPE)) return;
                 event.preventDefault();
                 event.stopPropagation();
                 setOver(true);

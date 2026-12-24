@@ -106,7 +106,7 @@ export interface Shape {
     seconds: number;
 }
 
-export function shapeOf(wav: Wav, bars = 64): Shape {
+export function shapeOf(wav: Pick<Wav, 'frames' | 'rate' | 'at'>, bars = 64): Shape {
     const peaks: number[] = [];
     const per = Math.max(1, Math.floor(wav.frames / bars));
     for (let bar = 0; bar < bars; bar++) {

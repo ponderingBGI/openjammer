@@ -41,6 +41,7 @@ import { useCoreValue } from '../../core/useCoreValue';
 import { padsOf, zonesOf } from '../../core/coreSampler';
 import { folded } from '../../core/liveFaces';
 import { faceInputs, onGenericFace } from '../../core/faceInputs';
+import { carriesFiles, droppedFiles } from '../../utils/droppedFiles';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
@@ -164,7 +165,7 @@ export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), nam
         event.preventDefault();
         event.stopPropagation();
         setOver(false);
-        take(event.dataTransfer.files[0]);
+        void droppedFiles(event.dataTransfer).then(([first]) => take(first?.file));
     };
     const busy = load && load.stage !== 'done' && load.stage !== 'refused';
     const shown = sending
@@ -179,7 +180,7 @@ export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), nam
         data-core-blob={port.name}
         data-blob-state={missing ? 'missing' : ref ? 'loaded' : 'empty'}
         onDragOver={(event) => {
-            if (!event.dataTransfer.types.includes('Files')) return;
+            if (!carriesFiles(event.dataTransfer)) return;
             event.preventDefault();
             event.stopPropagation();
             setOver(true);

@@ -112,7 +112,9 @@ export const HINTS = {
     loopUndo: { hint: 'Take the last layer away' },
     loopClear: { hint: 'Hold to clear', explain: 'Every layer goes, and nothing brings them back.' },
     recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
-    librarySound: { hint: 'Hear it', explain: 'Press it, or walk with the arrows. Enter or a drag puts it to use; double-click its name to change it, and #word there tags it.' },
+    librarySound: { hint: 'Hear it', explain: 'Press it, or walk with the arrows; a press along its wave starts there. Enter, a double press or a drag puts it to use.' },
+    libraryWords: { hint: 'Name and #tags', explain: 'Change its name, and add tags as #words. Choose several to tag them all.' },
+    libraryKeep: { hint: 'Keep this search', explain: 'It stands among the tags from then on. Press again to let go of it.' },
     libraryMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
     libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 

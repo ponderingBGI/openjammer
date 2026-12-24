@@ -1,6 +1,7 @@
 /**
  * The library on the core: the sounds a served project keeps (`blobs`), with
- * the tags, names and trash the person gives them kept in `libraryStore`.
+ * the tags, names and trash the person gives them kept in `libraryStore`. The
+ * shelf shows them with those of the person's folders (`components/Library/shelf.ts`).
  *
  * - **What is in it is the engine's.** `blobs` lists every blob the patch or
  *   its song names, wherever its bytes lie, and every file beside the patch:
@@ -97,7 +98,7 @@ export const shownName = (item: LibraryItem): string => item.fileName.replace(SO
 export const tagsOf = (item: LibraryItem): string[] => item.tags.filter((tag) => tag !== TRASH);
 
 /** A tag as it is typed: one word. */
-const typed = (tag: string) => `#${tag.trim().replace(/\s+/g, '-')}`;
+export const typed = (tag: string) => `#${tag.trim().replace(/\s+/g, '-')}`;
 
 /** A sound's name and tags as they are typed in one field: `Kick 808 #drums #dark`. */
 export const wordsOf = (item: LibraryItem): string => [shownName(item), ...tagsOf(item).map(typed)].join(' ');
@@ -112,13 +113,17 @@ export function callSound(id: string, words: string): void {
     const item = items[id];
     const hash = hashOfItem(id);
     if (!item || !hash) return;
-    const had = tagsOf(item);
-    const tags = [...words.matchAll(/(?:^|\s)#([^\s#]+)/g)].map(([, word]) => had.find((tag) => typed(tag) === `#${word}`) ?? word!).filter((tag) => tag !== TRASH);
-    const name = words.replace(/(^|\s)#[^\s#]*/g, ' ').trim().replace(/\s+/g, ' ');
+    const { name, tags } = readWords(words, tagsOf(item));
     updateItem(id, {
         fileName: name === shownName(item) ? item.fileName : name || item.relativePath || unnamed(hash),
-        tags: [...new Set(tags), ...item.tags.filter((tag) => tag === TRASH)],
+        tags: [...tags, ...item.tags.filter((tag) => tag === TRASH)],
     });
+}
+
+/** Read a name and tags typed in one field. A tag that was there (`had`) is that one, however it is written. */
+export function readWords(words: string, had: readonly string[]): { name: string; tags: string[] } {
+    const tags = [...words.matchAll(/(?:^|\s)#([^\s#]+)/g)].map(([, word]) => had.find((tag) => typed(tag) === `#${word}`) ?? word!).filter((tag) => tag !== TRASH);
+    return { name: words.replace(/(^|\s)#[^\s#]*/g, ' ').trim().replace(/\s+/g, ' '), tags: [...new Set(tags)] };
 }
 
 /** What the file of a blob is called: as the patch says, else as it was when it was added. Empty when nobody said. */
@@ -144,20 +149,18 @@ function matchesSearch(row: CoreLibraryRow, query: string): boolean {
 
 /**
  * The rows to show: the engine's list joined with the items, filtered by the
- * search and the tag, sorted by name. What was taken off the shelf is left out,
+ * search, sorted by name. What was taken off the shelf is left out,
  * unless this project plays it. Missing ones come first, since they want a hand.
  */
 export function libraryRows(
     list: readonly StoredBlob[],
     items: Readonly<Record<string, LibraryItem>>,
     query: string,
-    tag: string | null,
 ): CoreLibraryRow[] {
     const rows: CoreLibraryRow[] = [];
     for (const blob of list) {
         const item = items[itemIdOf(blob.hash)];
         if (!item || (item.tags.includes(TRASH) && !inUse(blob))) continue;
-        if (tag && !item.tags.includes(tag)) continue;
         const row = { item, blob };
         if (matchesSearch(row, query)) rows.push(row);
     }

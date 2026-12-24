@@ -1,0 +1,317 @@
+/**
+ * The person's own folders of sounds: which they are, the sounds found in them,
+ * and what the person says of each (a name, tags). The files stay where they
+ * are (`folders/folderSource.ts`).
+ *
+ * All of it is kept in IndexedDB, so a folder is listed at once in the next
+ * visit, also while its disk is away. A look through a folder brings the list up
+ * to what is there now, in the background, when the browser lets the page look.
+ * Only a look that came to its end takes a file off the list.
+ *
+ * What the person says belongs to the folder and the path. A file moved within
+ * its folder keeps it, when one file alone has its name and size.
+ */
+
+import { createStore, delMany, get, getMany, keys, set } from 'idb-keyval';
+import { create } from 'zustand';
+import { pickFolder, samePlace, sourceOf, type FolderSource, type Listed, type Picked, type Place } from '../folders/folderSource';
+import { readDetails, type Bytes, type SoundDetails } from '../folders/soundFile';
+
+export interface FolderSound extends Listed, SoundDetails {
+    /** What the file says of itself was read. */
+    read?: true;
+}
+export interface Folder {
+    id: string;
+    name: string;
+    place: Place;
+    sounds: readonly FolderSound[];
+    /** Taken off the shelf. What was said of its sounds is there again when it comes back. */
+    off?: true;
+}
+/** What a person said of a sound: its tags are those of its path, without some and with others. */
+export interface Said {
+    name?: string;
+    more?: readonly string[];
+    less?: readonly string[];
+}
+
+interface FolderState {
+    folders: Readonly<Record<string, Folder>>;
+    /** By {@link soundId}. */
+    said: Readonly<Record<string, Said>>;
+}
+
+export const useFolderStore = create<FolderState>(() => ({ folders: {}, said: {} }));
+
+/** The folders that stand on the shelf. */
+export const foldersOn = ({ folders }: Pick<FolderState, 'folders'>): Folder[] => Object.values(folders).filter(({ off }) => !off);
+
+/** What a sound of a folder is known by. */
+export const soundId = (folder: string, path: string) => `${folder}/${path}`;
+
+// ---- kept ----------------------------------------------------------------------------
+
+const kept = createStore('openjammer-folders', 'kept');
+const FOLDER = 'folder:';
+/** A picture goes with the bytes, wherever they are moved. */
+const waveKey = ({ path, size, modified }: Listed) => `wave:${size}:${modified}:${path.split('/').at(-1)}`;
+
+const lost = (error: unknown) => console.error('[folders] not kept:', error);
+/** Keep something for the next visit. A browser that keeps nothing still has it in this one. */
+async function keep(key: string, value: unknown): Promise<void> {
+    try {
+        await set(key, value, kept);
+    } catch (error) {
+        lost(error);
+    }
+}
+async function keepFolder(id: string): Promise<void> {
+    const folder = useFolderStore.getState().folders[id];
+    if (folder) await keep(FOLDER + id, folder);
+}
+
+/** The picture of a sound, as it was drawn once. */
+export const keptWave = async (sound: Listed) => get<Uint8Array>(waveKey(sound), kept).catch(() => undefined);
+export const keepWave = (sound: Listed, peaks: Uint8Array) => void keep(waveKey(sound), peaks);
+
+useFolderStore.subscribe((now, was) => {
+    if (now.said !== was.said) void keep('said', now.said);
+    if (now.folders === was.folders) return;
+    for (const [id, folder] of Object.entries(now.folders)) {
+        const had = was.folders[id];
+        if (!had || had.off !== folder.off) void keepFolder(id);
+        // Just added, there from an earlier visit, or brought back.
+        if ((!had || had.off) && !folder.off) void lookThrough(id);
+        else if (had && !had.off && folder.off) void delMany(had.sounds.map(waveKey), kept).catch(lost);
+    }
+});
+
+let loaded: Promise<void> | null = null;
+
+/** The folders of earlier visits, listed as they were, and looked through again where that needs no asking. */
+export function loadFolders(): Promise<void> {
+    loaded ??= (async () => {
+        const all = (await keys<string>(kept)).filter((key) => key.startsWith(FOLDER));
+        const [said, ...folders] = await getMany<Folder | FolderState['said'] | undefined>(['said', ...all], kept);
+        useFolderStore.setState({
+            folders: Object.fromEntries((folders as Folder[]).map((folder) => [folder.id, folder])),
+            said: (said ?? {}) as FolderState['said'],
+        });
+    })().catch(lost);
+    return loaded;
+}
+
+// ---- looking through -----------------------------------------------------------------
+
+const sources = new Map<string, { place: Place; source: FolderSource }>();
+
+function sourceOfFolder({ id, place }: Folder): FolderSource {
+    const had = sources.get(id);
+    if (had?.place === place) return had.source;
+    const source = sourceOf(place);
+    sources.set(id, { place, source });
+    return source;
+}
+
+/** Change a folder that is still on the shelf. */
+function change(id: string, next: (folder: Folder) => Partial<Folder>): void {
+    const { folders } = useFolderStore.getState();
+    const folder = folders[id];
+    if (folder) useFolderStore.setState({ folders: { ...folders, [id]: { ...folder, ...next(folder) } } });
+}
+/** Know more of some sounds of a folder. */
+const learn = (id: string, facts: ReadonlyMap<string, Partial<FolderSound>>) =>
+    change(id, ({ sounds }) => ({ sounds: sounds.map((sound) => (facts.has(sound.path) ? { ...sound, ...facts.get(sound.path) } : sound)) }));
+
+const byNameAndSize = (sounds: readonly Listed[]) => {
+    const found = new Map<string, Listed[]>();
+    for (const sound of sounds) {
+        const key = `${sound.size}/${sound.path.split('/').at(-1)}`;
+        found.set(key, [...found.get(key) ?? [], sound]);
+    }
+    return found;
+};
+/** Where files went that were moved: from their path to the one new path with their name and size. */
+export function movedTo(gone: readonly Listed[], fresh: readonly Listed[]): Map<string, string> {
+    const from = byNameAndSize(gone);
+    const to = byNameAndSize(fresh);
+    return new Map([...from].flatMap(([key, was]) => {
+        const is = to.get(key);
+        return was.length === 1 && is?.length === 1 ? [[was[0]!.path, is[0]!.path] as const] : [];
+    }));
+}
+
+const looking = new Map<string, Promise<void>>();
+/** When each folder was looked through last. */
+const looked = new Map<string, number>();
+/** Folders are looked through again no sooner than this, in milliseconds. */
+const AGAIN = 60_000;
+
+/** See what changed in the folders, when that is some time ago. */
+export function lookAgain(): void {
+    for (const { id } of foldersOn(useFolderStore.getState())) if (Date.now() - (looked.get(id) ?? 0) > AGAIN) void lookThrough(id);
+}
+
+/** Bring the list of a folder up to what is in it now. Without a word when it may not be looked at, or is not there: it stays as it was. */
+export function lookThrough(id: string): Promise<void> {
+    const running = looking.get(id) ?? look(id).catch((error: unknown) => console.warn('[folders] not looked through:', error)).finally(() => looking.delete(id));
+    looking.set(id, running);
+    return running;
+}
+
+async function look(id: string): Promise<void> {
+    const folder = useFolderStore.getState().folders[id];
+    if (!folder || folder.off) return;
+    const source = sourceOfFolder(folder);
+    if (!(await source.open(false))) return;
+    const had = new Map(folder.sounds.map((sound) => [sound.path, sound]));
+    const found: Listed[] = [];
+    // The first time it shows as it is found, half of it anew each time: the list is not drawn more often for a big folder.
+    let next = 100;
+    let since = performance.now();
+    for await (const some of source.list(had)) {
+        for (const one of some) found.push(one);
+        // The page is drawn and heard in between, however quickly the files come.
+        if (performance.now() - since > 8) {
+            await new Promise((done) => setTimeout(done));
+            since = performance.now();
+        }
+        if (had.size || found.length < next) continue;
+        change(id, () => ({ sounds: [...found] }));
+        next = found.length * 2;
+    }
+    settle(id, found);
+    looked.set(id, Date.now());
+    await keepFolder(id);
+    void readAll(id, source);
+}
+
+/** The whole list is known: what is gone goes, and what was moved keeps all that is known of it. */
+function settle(id: string, found: readonly Listed[]): void {
+    const { folders, said } = useFolderStore.getState();
+    if (!folders[id]) return;
+    const had = new Map(folders[id].sounds.map((sound) => [sound.path, sound]));
+    const paths = new Set(found.map(({ path }) => path));
+    const moved = movedTo([...had.values()].filter(({ path }) => !paths.has(path)), found.filter(({ path }) => !had.has(path)));
+    const cameFrom = new Map([...moved].map(([from, to]) => [to, from]));
+    const same = (was: FolderSound | undefined, is: Listed) => was?.size === is.size && was.modified === is.modified;
+    const sounds = found.map((is): FolderSound => {
+        const was = had.get(is.path) ?? had.get(cameFrom.get(is.path) ?? '');
+        return !was ? is : same(was, is) ? { ...was, path: is.path } : is;
+    });
+    const says = { ...said };
+    for (const [from, to] of moved) {
+        const words = says[soundId(id, from)];
+        if (!words) continue;
+        says[soundId(id, to)] = words;
+        delete says[soundId(id, from)];
+    }
+    useFolderStore.setState({ folders: { ...folders, [id]: { ...folders[id], sounds } }, ...(moved.size ? { said: says } : {}) });
+}
+
+/** How many files are read together for what they say of themselves. */
+const TOGETHER = 6;
+const reading = new Set<string>();
+
+/** Read what the files say of themselves, one small part of a few files at a time. */
+async function readAll(id: string, source: FolderSource): Promise<void> {
+    if (reading.has(id)) return;
+    reading.add(id);
+    const left = (useFolderStore.getState().folders[id]?.sounds ?? []).filter(({ read }) => !read);
+    let facts = new Map<string, Partial<FolderSound>>();
+    let since = performance.now();
+    let wait = 500;
+    for (let at = 0; at < left.length; at += TOGETHER) {
+        if (useFolderStore.getState().folders[id]?.off) break;
+        await Promise.all(left.slice(at, at + TOGETHER).map(async ({ path }) => {
+            const details = await source.at(path).then((file) => readDetails(file.part, file.size)).catch(() => ({}));
+            facts.set(path, { ...details, read: true });
+        }));
+        if (performance.now() - since < wait) continue;
+        learn(id, facts);
+        facts = new Map();
+        since = performance.now();
+        wait *= 2;
+    }
+    if (facts.size) learn(id, facts);
+    if (left.length) await keepFolder(id);
+    reading.delete(id);
+}
+
+// ---- what a hand does ----------------------------------------------------------------
+
+/** Why a sound cannot be had now, in the fewest words its row can say. */
+export class Unread extends Error {}
+
+/** The id of a picked folder: its own, when it was there before, with all that was said of its sounds, or a new one. */
+export async function idOfFolder({ name, place }: Picked): Promise<string> {
+    await loadFolders();
+    for (const { id, name: called, place: was } of Object.values(useFolderStore.getState().folders)) {
+        if ((await samePlace(was, place)) || ('files' in place && 'files' in was && called === name)) return id;
+    }
+    return crypto.randomUUID();
+}
+/** Put a folder on the shelf. One that is there is looked through again. */
+export function putFolder(id: string, { name, place }: Picked): void {
+    const { folders } = useFolderStore.getState();
+    const { off = false, sounds = [] } = folders[id] ?? {};
+    useFolderStore.setState({ folders: { ...folders, [id]: { id, name, place, sounds } } });
+    if (!off) void lookThrough(id);
+}
+/** Take a folder off the shelf. Its files are not touched. */
+export const takeFolderOff = (id: string) => change(id, () => ({ sounds: [], off: true }));
+
+/** A folder that may be read now, asking the person if need be; only while a hand presses something. */
+async function opened(id: string, ask: boolean): Promise<FolderSource> {
+    const folder = useFolderStore.getState().folders[id];
+    if (!folder) throw new Unread('Not there');
+    const source = sourceOfFolder(folder);
+    if (await source.open(false)) return source;
+    if (!ask) throw new Unread('');
+    if (!('files' in folder.place)) {
+        if (!(await source.open(true))) throw new Unread('Not allowed');
+        void lookThrough(id);
+        return source;
+    }
+    const picked = await pickFolder();
+    if (!picked) throw new Unread(`Choose ${folder.name} again`);
+    change(id, () => ({ place: picked.place }));
+    void lookThrough(id);
+    return sourceOfFolder(useFolderStore.getState().folders[id]!);
+}
+
+/** The file of a sound. With `ask` the person may be asked for its folder. Rejects with {@link Unread}. */
+export async function fileOfSound(folder: string, path: string, ask = true): Promise<File> {
+    const source = await opened(folder, ask);
+    try {
+        const file = await source.at(path);
+        const known = useFolderStore.getState().folders[folder]?.sounds.find((sound) => sound.path === path);
+        if (known && (known.size !== file.size || known.modified !== file.modified)) {
+            learn(folder, new Map([[path, { size: file.size, modified: file.modified, read: undefined }]]));
+        }
+        return await file.whole();
+    } catch {
+        void lookThrough(folder);
+        throw new Unread('Not there');
+    }
+}
+
+/** How long a sound turned out to be, where its file was read and did not say. */
+export function learnLength(folder: string, path: string, seconds: number): void {
+    const sound = useFolderStore.getState().folders[folder]?.sounds.find((one) => one.path === path);
+    if (!sound?.read || sound.seconds) return;
+    learn(folder, new Map([[path, { seconds }]]));
+    void keepFolder(folder);
+}
+
+/** Whether a sound can be put into a folder. */
+export const takesSounds = (folder: Folder): boolean => !('files' in folder.place);
+
+/** Put a sound into a folder of the person, as a file of its own. */
+export async function addToFolder(id: string, name: string, bytes: Bytes): Promise<void> {
+    const folder = useFolderStore.getState().folders[id];
+    if (!folder) return;
+    await sourceOfFolder(folder).add!(name.replace(/[/\\:*?"<>|]/g, '-').replace(/^\.+/, ''), bytes);
+    await lookThrough(id);
+}

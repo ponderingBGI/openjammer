@@ -12,6 +12,7 @@ import { parseBlobRef } from '../../../core/coreLive';
 import type { Zone } from '../../../core/coreSampler';
 import { useStruck } from '../../../core/useStruck';
 import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
+import { heldSounds } from '../../../utils/droppedFiles';
 import { padAt, padsLaid, PADS_WIDTH, PadsMotion, wavePath } from './pads';
 import './SamplePads.css';
 
@@ -131,7 +132,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         onClick={keep}
         onDoubleClick={keep}
         onDragOver={(event) => {
-            const several = [...event.dataTransfer.items].filter(({ kind }) => kind === 'file').length > 1;
+            const several = [...event.dataTransfer.items].filter(({ kind }) => kind === 'file').length > 1 || heldSounds(event.dataTransfer).length > 1;
             const on = carries(event) && !several ? under(event) : null;
             setOver(on?.pad ?? null);
             if (!on) return;
@@ -143,7 +144,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
             const on = under(event);
             setOver(null);
             // Several are more pads, which the canvas makes (`dropFiles.ts`).
-            if (!on || event.dataTransfer.files.length > 1) return;
+            if (!on || event.dataTransfer.files.length > 1 || heldSounds(event.dataTransfer).length > 1) return;
             event.preventDefault();
             event.stopPropagation();
             onSound(zones[on.pad]!.n, event);
