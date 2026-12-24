@@ -174,3 +174,27 @@ test('E on a built-in instrument brings its card close, for nobody can change wh
     await page.keyboard.press('q');
     await expect.poll(async () => Math.round((await card(page, 'synth').boundingBox())!.width)).toBe(Math.round(before.width));
 });
+
+test('seen from far away a card says its name louder, and nothing on it moves', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const name = card(page, 'synth').locator('.name-field');
+    const near = (await name.boundingBox())!.height;
+    const sizes = () => page.locator('.oj-node').evaluateAll((all) => all.map((one) => [(one as HTMLElement).offsetWidth, (one as HTMLElement).offsetHeight]));
+    const before = await sizes();
+    const zoom = () => page.locator('.node-canvas-content').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+    const box = (await card(page, 'synth').locator('.oj-node__header').boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height + 60);
+    await page.keyboard.down('Control');
+    for (let turn = 0; turn < 40 && (await zoom()) > 0.45; turn++) await page.mouse.wheel(0, 60);
+    await page.keyboard.up('Control');
+    expect(await zoom()).toBeLessThan(0.45);
+    // Less than half the size, and the name lost less than a third.
+    await expect.poll(async () => (await name.boundingBox())!.height).toBeGreaterThan(near * 0.68);
+    expect(await sizes()).toEqual(before);
+    // It stays in the head of its card.
+    const [head, said] = [(await card(page, 'synth').locator('.oj-node__header').boundingBox())!, (await name.boundingBox())!];
+    expect(said.x).toBeGreaterThanOrEqual(head.x);
+    expect(said.x + said.width).toBeLessThanOrEqual(head.x + head.width);
+    expect(Math.abs(said.y + said.height / 2 - head.y - head.height / 2)).toBeLessThan(1.5);
+});

@@ -38,6 +38,7 @@ import {
     printOp,
     editRequests,
     songOpsRequest,
+    quoteText,
     unquoteText,
     type Addon,
     type CoreDoc,
@@ -161,6 +162,8 @@ export interface CoreSessionEvents {
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
     problem: (reason: string) => void;
+    /** What comes after this patch: `off`, `opens|ready|waits "<patch>"`, `on "<patch>" <door>` or `failed "<patch>" "<why>"`. */
+    next: (rest: string) => void;
     /** `allowed <kind>`: the person allowed a worker or a written kind; the kinds are read again. */
     allowed: (kind: string) => void;
     reloaded: () => void;
@@ -245,7 +248,7 @@ export interface CoreSessionEvents {
      * or why it could not scan. The session reads the kinds again by itself.
      */
     scanned: (result: CoreScan) => void;
-    /** The file a scan was to read first is read (`scan first <file>`), and the scan goes on: its kinds, which the session has read by now. */
+    /** A file a scan was to read first is read (`scan first "<file>"`), and the scan goes on: its kinds, which the session has read by now. */
     found: (file: string, kinds: readonly string[]) => void;
     /**
      * The patch or layout inside a kind made of a patch changed, or its ports
@@ -434,7 +437,7 @@ export class CoreSession {
     private everLive = false;
     private readonly listeners: Listeners = {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
-        failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
+        failed: new Set(), print: new Set(), problem: new Set(), next: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
@@ -915,6 +918,11 @@ export class CoreSession {
                 if (gap > 0) this.emit('transport', rest.slice(0, gap), rest);
                 return;
             }
+            case 'next':
+                // What plays after this patch, said to everyone when it changes; also the answer to `next` alone.
+                if (this.waiting[0]?.line === 'next') this.waiting[0].lines.push(said);
+                this.emit('next', rest);
+                return;
             case 'link':
             case 'clock':
                 // Also the answer to such a request: kept for it.
@@ -1690,11 +1698,11 @@ export class CoreSession {
     /**
      * Look for plugins on the engine's computer (`scan`), probing again a file
      * that was left out (`retry` its path) or every one (`'all'`). Resolves
-     * once the engine started; the result comes as a `scanned` event. The file
-     * `first` is read before the others, and said by itself (`found`).
+     * once the engine started; the result comes as a `scanned` event. The files
+     * `first` are read before the others, and said by themselves (`found`).
      */
-    scan(retry?: string, first?: string): Promise<CoreAnswer> {
-        return this.request(retry ? `scan retry ${retry}` : first ? `scan first ${first}` : 'scan');
+    scan(retry?: string, first: readonly string[] = []): Promise<CoreAnswer> {
+        return this.request(retry ? `scan retry ${retry}` : ['scan', ...(first.length ? ['first', ...first.map(quoteText)] : [])].join(' '));
     }
 
     /** The add-ons and which are on, and whether one a file needs is added without asking (`addons`). Throws why when the engine refused. */

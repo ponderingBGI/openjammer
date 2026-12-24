@@ -394,3 +394,43 @@ fn a_stop_of_the_transport_calls_off_a_row_that_waits() {
     let heard = scratch.hear(&patch, 12.0).1;
     assert!(heard.iter().all(|x| *x == 0.5));
 }
+
+#[test]
+fn a_row_waits_for_the_first_bar_of_a_transport_that_counts_in() {
+    let scratch = Scratch::new("count");
+    // The transport is asked to play on frame 1000, and counts one bar.
+    let first = 1000 + BAR;
+    let count = |decks: &str, asks: &str, stop: usize| {
+        let patch = set("test.dc v=0.5", "test.dc v=0.25", decks, asks)
+            .replace("bpm=120", "bpm=120 autoplay=0 count_in=1")
+            + &format!(
+                "node begin test.ask t1=1000 r1=1\nwire begin.go -> t.play\n\
+                 node halt test.ask t1={stop} r1=1\nwire halt.go -> t.stop\n"
+            );
+        scratch.hear(&patch, 6.0).1
+    };
+    let never = 9 * BAR;
+    let comes = |sound: &[f32]| sound.iter().position(|x| *x != 0.5);
+    // Right after Play and in the count, on a beat, a bar and a phrase.
+    for start in 1..=3 {
+        for asked in [1100, 60_000] {
+            let decks = format!("bars=0 start={start}");
+            let heard = count(&decks, &format!("t1={asked} r1=2"), never);
+            let at = comes(&heard).unwrap();
+            assert!(at.abs_diff(first) <= 1, "start={start}: {at} {first}");
+            assert!(heard[first + 400..].iter().all(|x| *x == 0.25));
+        }
+    }
+    // After the first beat it is the next bar, and without a line it is now.
+    let after = count(
+        "bars=0 start=2",
+        &format!("t1={} r1=2", first + 40_000),
+        never,
+    );
+    assert!(comes(&after).unwrap().abs_diff(first + BAR) <= 1);
+    let now = count("bars=0 start=0", "t1=60000 r1=2", never);
+    assert!(comes(&now).unwrap().abs_diff(60_000) <= 1);
+    // A stop in the count calls it off.
+    let off = count("bars=0 start=2", "t1=30000 r1=2", 60_000);
+    assert_eq!(comes(&off), None);
+}

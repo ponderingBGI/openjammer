@@ -2044,6 +2044,51 @@ fn a_served_plugin_plays_stops_when_its_host_is_killed_and_restarts() {
 }
 
 #[test]
+fn the_plugins_of_the_next_patch_are_open_before_it_plays_and_stay() {
+    let s = Scratch::new("next");
+    s.scan();
+    let song = |name: &str, gain: &str| {
+        s.write(
+            name,
+            &format!(
+                "node osc audio.sine freq=440\nnode g {GAIN} gain={gain}\nnode out audio.out\n\
+                 wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+            ),
+        )
+    };
+    let (first, second) = (song("a.oj", "0.2"), song("b.oj", "0.7"));
+    let capture = s.path("set.wav");
+    let mut served = Serving::start(&s, &first, &["--capture", &capture]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let said = served.tell(&[&format!("next \"{second}\"")]);
+    assert!(said.contains("next opens"), "{said}");
+    served.wait_for("next", "next ready", Duration::from_secs(30));
+    served.tell(&["next go"]);
+    served.patch = second;
+    // Its host lives on after the first patch and its own have ended.
+    let ended = Instant::now();
+    while Path::new(&format!("{first}.sock")).exists() {
+        assert!(ended.elapsed().as_secs() < 30, "the first patch rings on");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let said = served.tell(&["plugins"]);
+    assert!(said.contains("running"), "{said}");
+    served.stop();
+    let (heard, channels) = read_wav(Path::new(&capture));
+    let peak = |sound: &[f32]| sound.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    // Never silent from the first sound on, and never the sine as it is
+    // without its plugin, which would be a block the plugin was not there for.
+    let from = heard.iter().position(|x| x.abs() > 0.05).unwrap();
+    let blocks = heard[from..].chunks_exact(480 * channels);
+    let loud: Vec<f32> = blocks.map(peak).collect();
+    let loud = &loud[..loud.len() - 10];
+    assert!(loud.iter().all(|peak| *peak > 0.08), "{loud:?}");
+    let last = loud[loud.len() - 1];
+    assert!((last - 0.35).abs() < 0.01, "{last}");
+}
+
+#[test]
 fn an_unconfined_host_says_so_whatever_its_engine_was_told() {
     let s = Scratch::new("said-confined");
     s.scan();
@@ -3269,6 +3314,8 @@ fn a_plugin_that_is_waited_for_is_there_before_the_scan_ends() {
     let wanted = s.0.join("clap/z last.clap");
     std::fs::copy(&built().1, &wanted).unwrap();
     let wanted = wanted.canonicalize().unwrap().display().to_string();
+    // The other one, by a name that is not the one the scan has for it.
+    let other = format!("{}/../clap/oj-test.clap", s.path("clap"));
     let clap = s.path("clap");
     let addons = s.path("addons");
     // Its name is known without loading it.
@@ -3281,14 +3328,18 @@ fn a_plugin_that_is_waited_for_is_there_before_the_scan_ends() {
     let listener = Listener::join(&patch);
     served.tell(&["addon", "add", "clap"]);
     for probed in [2, 0] {
-        served.tell(&["scan", "first", &wanted]);
-        let heard = listener.until("found ", Duration::from_secs(60));
-        let found = heard.last().unwrap();
-        assert!(
-            found.starts_with(&format!("found {} ", oj_core::Const::Text(wanted.clone())))
-                && found.split(' ').any(|kind| kind == GAIN),
-            "{found}"
-        );
+        let [first, second] =
+            [&wanted, &other].map(|file| oj_core::Const::Text(file.clone()).to_string());
+        served.tell(&["scan", "first", &first, &second]);
+        for file in [first, second] {
+            let heard = listener.until("found ", Duration::from_secs(60));
+            let found = heard.last().unwrap();
+            assert!(
+                found.starts_with(&format!("found {file} "))
+                    && found.split(' ').any(|kind| kind == GAIN),
+                "{found}"
+            );
+        }
         let heard = listener.until("scanned ", Duration::from_secs(60));
         assert_eq!(
             heard.last().unwrap(),
@@ -3301,7 +3352,7 @@ fn a_plugin_that_is_waited_for_is_there_before_the_scan_ends() {
     let added = served.tell(&["node", "g", GAIN]);
     assert!(added.trim_end().ends_with("ok"), "{added}");
     // One that is not there is not waited for.
-    served.tell(&["scan", "first", "/not/there.clap"]);
+    served.tell(&["scan", "first", "\"/not/there.clap\""]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(heard.iter().all(|l| !l.starts_with("found ")), "{heard:#?}");
 }

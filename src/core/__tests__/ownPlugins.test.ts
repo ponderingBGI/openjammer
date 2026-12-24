@@ -12,6 +12,7 @@ import { useAddonAsks } from '../addonAsks';
 import { useAddons } from '../addons';
 import type { CoreGraphBinding } from '../coreGraph';
 import { attachCorePlugins, scanPlugins } from '../corePlugins';
+import { installed } from '../dropPlugin';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession, type CoreScan } from '../CoreSession';
 import { morePluginActions, type Offered } from '../morePlugins';
@@ -69,8 +70,8 @@ describe('one that is picked', () => {
             asked.push(line);
             return { ok: true, lines: [], reasons: [] };
         },
-        scan: async (_retry?: string, first?: string) => {
-            asked.push(first ? `scan first ${first}` : 'scan');
+        scan: async (_retry?: string, first: string[] = []) => {
+            asked.push(['scan', ...first].join(' '));
             const ok = !busy;
             busy = true;
             return { ok, lines: [], reasons: ok ? [] : ['a scan is running: its `scanned` line says when it is done'] };
@@ -96,7 +97,7 @@ describe('one that is picked', () => {
     it('brings its format, is read before the others and stands there while they are looked through', async () => {
         const brought = bringOwn(binding, SERUM);
         await settled();
-        expect(asked).toEqual(['addon add vst3', 'scan first /a/Serum_x64.vst3']);
+        expect(asked).toEqual(['addon add vst3', 'scan /a/Serum_x64.vst3']);
         expect(useAddonAsks.getState().asks).toMatchObject([{ names: ['Serum'], state: 'adding' }]);
         kinds.set('vst3.xfer.serum', plugin('vst3.xfer.serum', 'Serum')).set('vst3.xfer.serum-fx', plugin('vst3.xfer.serum-fx', 'Serum FX'));
         hear.found('/a/Serum_x64.vst3', ['vst3.xfer.serum', 'vst3.xfer.serum-fx']);
@@ -109,13 +110,29 @@ describe('one that is picked', () => {
         expect(asked.at(-1)).toBe('scan');
     });
 
+    it('and those just installed are there before the others are looked through, once all of them are read', async () => {
+        const said = { kinds: ['vst3.a', 'vst3.b'], files: ['/own/A.vst3', '/own/B.vst3'], refused: [] };
+        const done = vi.fn();
+        void installed(binding, Promise.resolve(said), ['A.vst3'], ADDONS).then(done);
+        await settled();
+        expect(asked).toEqual(['addon add vst3', 'scan /own/A.vst3 /own/B.vst3']);
+        for (const id of said.kinds) kinds.set(id, plugin(id, id));
+        hear.found('/own/A.vst3', ['vst3.a']);
+        await settled();
+        expect(done).not.toHaveBeenCalled();
+        hear.found('/own/B.vst3', ['vst3.b']);
+        await settled();
+        expect(done).toHaveBeenCalledExactlyOnceWith({ kinds: [...kinds.values()], refused: [] });
+        over();
+    });
+
     it('waits for a look that is under way, and is read first by the next', async () => {
         await scanPlugins();
         const brought = bringOwn(binding, SERUM);
         await settled();
         over();
         await settled();
-        expect(asked).toEqual(['scan', 'addon add vst3', 'scan first /a/Serum_x64.vst3', 'scan first /a/Serum_x64.vst3']);
+        expect(asked).toEqual(['scan', 'addon add vst3', 'scan /a/Serum_x64.vst3', 'scan /a/Serum_x64.vst3']);
         over([{ file: '/a/Serum_x64.vst3', why: 'it crashed while loading' }]);
         await brought;
         expect(placed.placePlugins).not.toHaveBeenCalled();
@@ -130,5 +147,9 @@ describe('the engine\'s word on it', () => {
         session.on('found', heard);
         (session as unknown as { hear: (line: string) => void }).hear('found "/a b/Pro-Q 3.vst3" vst3.fab.q vst3.fab.r');
         expect(heard).toHaveBeenCalledWith('/a b/Pro-Q 3.vst3', ['vst3.fab.q', 'vst3.fab.r']);
+        const request = vi.spyOn(session, 'request').mockResolvedValue({ ok: true, lines: [], reasons: [] });
+        void session.scan(undefined, ['/a b/Pro-Q 3.vst3', 'C:\\b.clap']);
+        void session.scan();
+        expect(request.mock.calls).toEqual([['scan first "/a b/Pro-Q 3.vst3" "C:\\\\b.clap"'], ['scan']]);
     });
 });

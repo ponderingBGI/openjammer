@@ -258,6 +258,9 @@ same key closes it.
   the last phrase on the next empty pad; so does a trigger wired into the speaker's `keep`, from a pad or a pedal.
   Played by hand, a loop comes in on the next bar at once. While something plays by itself it would sound twice, so it
   stands ready, and its button brings it in.
+- **Bars are kept where none were counted too.** After something was played by hand with nothing running, `Alt+2` finds
+  its beat (`roundByHand` in `src/song/loopInk.ts`), keeps the last two bars of it, or as many as there are, and begins the
+  set with them: the song takes that tempo. Where no beat is found, the last phrase goes round by itself.
 - **`Delete` takes a sound of the project off the shelf**, not out of the project; undo brings it back. One that is
   in use says where and stays. A file in a folder is never deleted.
 - **Files or a zip let go anywhere on it are kept** in the project, and `+` chooses files.
@@ -394,12 +397,17 @@ because it would howl.
 **A cable goes around the cards before it.** It runs through the gap between two of them, or past the
 outermost, and several in one gap lie side by side (`cableWays.ts`). So each is seen from socket to
 socket, however many cards there are. A card that is let go on a cable makes it swing aside, and one
-that has nothing before it hangs. A cable that runs back, to the left, only hangs.
+that has nothing before it hangs. One that has to go back, to a card further left or under its own,
+leaves to the right and comes in from the left all the same, in a loop with round corners.
 
 **A new card stands in line.** It takes the free place nearest to what it is wired to, and rather goes
 a little further to stand in a row or a column that is there (`freePlace`). Where one more row would
 push the canvas further away than one more column does, it begins a column, and what it feeds moves on
 to the right (`placeNew`). So eight instruments are not one long column that is seen from far away.
+
+**From far away a card says its name louder.** As on a map, the names grow while the cards get smaller,
+in three steps (`farness.ts`), and the cables get wider with them. No card changes its size, so nothing
+moves. What could not be read any more, the names of the dials, goes.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie

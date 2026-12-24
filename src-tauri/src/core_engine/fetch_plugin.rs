@@ -253,7 +253,7 @@ fn install(oj: &Oj<'_>, folder: &Path) -> Result<Installed, String> {
                 });
             match put {
                 Ok(told) => {
-                    done.kinds.extend(told.kinds);
+                    done.put(told);
                     why = None;
                     break;
                 }

@@ -58,8 +58,8 @@ let attachment = 0;
 /** A look for plugins asked for while another runs, which began without it: it runs after that one. */
 let lookAgain: { retry?: string } | null = null;
 
-/** The file somebody waits for (`readPlugin`): the next look reads it before the others, whoever begins it. */
-let waitedFor: string | undefined;
+/** The files somebody waits for (`readPlugins`): the next look reads them before the others, whoever begins it. */
+const waitedFor = new Set<string>();
 
 function without<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
     if (!(key in record)) return record;
@@ -343,7 +343,7 @@ export async function scanPlugins(retry?: string, session = sessionNow()): Promi
     if (!session) return false;
     const before = useCorePlugins.getState().scan;
     useCorePlugins.setState({ scan: { ...before, running: true } });
-    const answer = await session.scan(retry, waitedFor);
+    const answer = await session.scan(retry, [...waitedFor]);
     if (!answer.ok) {
         const failed = answer.reasons.join('; ') || 'the engine did not scan';
         if (/a scan is running/.test(failed)) lookAgain = { retry: retry ?? lookAgain?.retry };
@@ -368,30 +368,45 @@ export async function findPlugins(retry?: string): Promise<void> {
     });
 }
 
-/** Add what plays a plugin's format and have its file read before all others: its kinds, or why it has none. */
-export async function readPlugin(file: string, addon: string): Promise<{ kinds: readonly string[]; why?: string }> {
+/**
+ * Add what plays plugins' formats (`addons`, by id) and have their files read
+ * before all others: the kinds of each that loaded, or why the engine refused.
+ */
+export async function readPlugins(files: readonly string[], addons: readonly string[]): Promise<{ kinds: ReadonlyMap<string, readonly string[]>; refused?: string }> {
     const session = sessionNow();
-    if (!session) return { kinds: [], why: 'the engine is not here' };
-    waitedFor = file;
+    const kinds = new Map<string, readonly string[]>();
+    if (!session) return { kinds, refused: 'the engine is not here' };
+    // Before the add-ons: one that comes in may begin a look by itself.
+    for (const file of files) waitedFor.add(file);
     let stop = () => {};
     let looks = false;
-    const read = new Promise<{ kinds: readonly string[]; why?: string }>((done) => {
+    const read = new Promise<void>((done) => {
         const offs = [
-            session.on('found', (found, kinds) => found === file && done({ kinds })),
-            // A look that ends without it: it did not load, or is gone.
+            session.on('found', (file, its) => {
+                if (!files.includes(file)) return;
+                kinds.set(file, its);
+                if (files.every((one) => kinds.has(one))) done();
+            }),
+            // A look that ends without one: it did not load, or is gone.
             useCorePlugins.subscribe(({ scan }) => {
-                if (looks && !scan.running) done({ kinds: [], why: scan.result?.failed ?? scan.result?.leftOut.find((left) => left.file === file)?.why });
+                if (looks && !scan.running) done();
             }),
         ];
         stop = () => offs.forEach((off) => off());
     });
-    const added = await addAddon(addon);
-    looks = true;
-    if (added.ok) void scanPlugins(undefined, session);
-    const said = added.ok ? await read : { kinds: [], why: added.reasons[0] ?? 'the engine refused its format' };
+    let refused: string | undefined;
+    for (const addon of addons) {
+        const added = await addAddon(addon);
+        if (!added.ok) refused = added.reasons[0] ?? 'the engine refused its format';
+    }
+    if (!refused) {
+        looks = true;
+        void scanPlugins(undefined, session);
+        await read;
+    }
     stop();
-    if (waitedFor === file) waitedFor = undefined;
-    return said;
+    for (const file of files) waitedFor.delete(file);
+    return { kinds, refused };
 }
 
 /** Look for plugins because the person asked, and say what came of it. */

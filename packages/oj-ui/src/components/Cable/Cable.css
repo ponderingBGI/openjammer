@@ -21,7 +21,7 @@
     stroke-linecap: round;
     stroke-linejoin: round;
     pointer-events: none;
-    stroke-width: calc(2.5px + var(--oj-cable-signal, 0) * 1.5px);
+    stroke-width: calc((2.5px + var(--oj-cable-signal, 0) * 1.5px) * var(--oj-cable-far, 1));
     opacity: calc(0.5 + var(--oj-cable-signal, 0) * 0.5);
     transition: stroke var(--motion-fast);
 }
@@ -54,7 +54,7 @@
 .oj-cable__hit {
     fill: none;
     stroke: transparent;
-    stroke-width: 14px;
+    stroke-width: calc(14px * var(--oj-cable-far, 1));
     stroke-linecap: round;
     pointer-events: stroke;
     cursor: grab;
@@ -71,7 +71,7 @@
    path so the WIRE keeps its true color. No animation: a selected cable that is
    silent must not look like a cable carrying sound. */
 .oj-cable.is-selected {
-    stroke-width: calc(3.5px + var(--oj-cable-signal, 0) * 1.5px);
+    stroke-width: calc((3.5px + var(--oj-cable-signal, 0) * 1.5px) * var(--oj-cable-far, 1));
     opacity: 1;
 }
 
@@ -84,11 +84,11 @@
 
 /* Bundled — one cable standing in for several: a heavier rope. */
 .oj-cable.is-bundled {
-    stroke-width: calc(4.5px + var(--oj-cable-signal, 0) * 2px);
+    stroke-width: calc((4.5px + var(--oj-cable-signal, 0) * 2px) * var(--oj-cable-far, 1));
 }
 
 .oj-cable.is-bundled.is-selected {
-    stroke-width: calc(5.5px + var(--oj-cable-signal, 0) * 2px);
+    stroke-width: calc((5.5px + var(--oj-cable-signal, 0) * 2px) * var(--oj-cable-far, 1));
 }
 
 /* In hand: the same rope, all of it lit, in the SOURCE port's kind color. */

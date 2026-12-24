@@ -184,6 +184,23 @@ test('a cable pulled out and let go on paper is out, and a miss takes nothing ou
     await expect(notes).toHaveCount(1);
 });
 
+test('a cable to a card right under its own goes around in a loop, behind neither of them', async ({ page }) => {
+    await open(page);
+    for (const place of ['synth place x=440 y=0', 'out place x=440 y=260']) expect(await ask(page, `layout node ${place}`)).toMatchObject({ ok: true });
+    /** How much of it lies behind a card, but for the little from each socket to the side of its card. */
+    const hidden = () => sound(page).evaluate((path) => {
+        const line = path as SVGPathElement;
+        const long = line.getTotalLength();
+        const cards = [...document.querySelectorAll('.oj-node')].map((node) => node.getBoundingClientRect());
+        return Array.from({ length: 200 }, (_, i) => 30 + ((long - 60) * i) / 199).filter((at) => {
+            const { x, y } = line.getPointAtLength(at).matrixTransform(line.getScreenCTM()!);
+            return cards.some((card) => x > card.left && x < card.right && y > card.top && y < card.bottom);
+        }).length;
+    });
+    await expect.poll(hidden).toBe(0);
+    expect(await sound(page).evaluate((path) => (path as SVGPathElement).getTotalLength()), 'out and back again').toBeGreaterThan(400);
+});
+
 test('two cables in one socket lie side by side, and the one that is taken comes out alone', async ({ page }) => {
     // It waits for the cables to hang still five times, and a browser in CI draws slowly.
     test.setTimeout(90_000);
