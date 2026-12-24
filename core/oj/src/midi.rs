@@ -422,6 +422,7 @@ pub fn system() -> Box<dyn Backend> {
 #[cfg(feature = "midir")]
 mod system {
     use super::{Backend, Connection, Deliver, Input};
+    use oj_wire::first::{come_first, Carries};
 
     pub struct System;
 
@@ -459,7 +460,15 @@ mod system {
             let port = id.split(' ').next().unwrap_or(id);
             let port = input.find_port_by_id(port).ok_or("it went away")?;
             let connection = input
-                .connect(&port, "oj", move |_, bytes, _| deliver(bytes), ())
+                .connect(
+                    &port,
+                    "oj",
+                    move |_, bytes, _| {
+                        deliver(bytes);
+                        come_first(Carries::Keys);
+                    },
+                    (),
+                )
                 .map_err(|e| e.to_string())?;
             Ok(Box::new(connection))
         }
