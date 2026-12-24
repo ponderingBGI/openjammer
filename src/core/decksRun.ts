@@ -29,7 +29,7 @@ import { parseBlobRef } from './coreLive';
 import { itemIdOf } from './coreLibrary';
 import { findSong } from './coreSongs';
 import { transportNow, transportRolling, useCoreTransport, type CoreTransportStatus } from './coreTransport';
-import { AT_ONCE, BARS, behind, bringing, DECKS, DECK_ROWS, follows, glideTo, isKept, playersIn, playsAlone, rowInput, rowLevel, rowOf, startOf, tempoFor, type Bringing, type DecksSaid } from './decks';
+import { AT_ONCE, BARS, behind, bringing, DECKS, DECK_ROWS, follows, glideTo, isKept, playersIn, playsAlone, rowInput, rowLevel, rowOf, startOf, tempoFor, tracksToCome, type Bringing, type DecksSaid } from './decks';
 import { keptBars } from './keptName';
 import { beginsSet, pressPlayer, takeTempo, type PlayerSaid } from './playerPress';
 import { PLAYER } from './playsAtOnce';
@@ -79,8 +79,8 @@ const saidBy = (session: CoreSession, decks: string): DecksSaid => {
 async function soundingNow(session: CoreSession): Promise<Set<string>> {
     const asks = [...session.patch.nodes].flatMap(([node, { kind }]) => (kind === PLAYER ? [[node, 'playing']] : kind === 'audio.looper' ? [[node, 'layers']] : []));
     const now = await Promise.all(asks.map(async ([node, port]) => ((await askNow(session, `${node}.${port}`)) > 0 ? [node!] : [])));
-    const clips = [...session.song.nodes.values()].flatMap(({ kind, sets }) => (kind === 'clip' ? [(sets.get('track') ?? '').replace(/^"|"$/g, '')] : []));
-    return new Set([...now.flat(), ...clips]);
+    const status = await transportNow(session);
+    return new Set([...now.flat(), ...tracksToCome(session.song, status?.position ?? 0, status?.loop ?? false)]);
 }
 
 /** The tempo a song was made in, set by hand or found. */

@@ -37,6 +37,7 @@ export function CoreStatusHost() {
     const status = useCoreRuntime((state) => state.status);
     const detail = useCoreRuntime((state) => state.detail);
     const engine = useCoreRuntime((state) => state.engine);
+    const leaving = useCoreRuntime((state) => state.leaving);
     const [door, setDoor] = useState('');
     const [wrongDoor, setWrongDoor] = useState(false);
 
@@ -91,6 +92,8 @@ export function CoreStatusHost() {
         });
     };
 
+    // This page's engine is gone because another song plays, on a page that is on its way.
+    if (leaving) return null;
     // In the desktop app the app runs the engine: its state comes first, and the
     // app brings each new door itself, so nobody is asked to paste one.
     // While the engine runs but this page has lost it, the connection's

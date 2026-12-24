@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Following, goneRound, lastHeard, type Stretch } from '../songsAlong';
+import { Following, goneRound, lastHeard, playedTo, type Stretch } from '../songsAlong';
 
 /** 120 BPM: two beats a second, the first downbeat half a second in. */
 const GRID = { bpm: 120, first: 0.5 };
@@ -58,6 +58,18 @@ describe('a song that is played along with the timeline', () => {
             expect(rounds.map(({ from }) => from)).toEqual([8, 16, 24, 32, 40]);
             expect(rounds.slice(0, 4).map(({ to }) => to)).toEqual([16, 24, 32, 40]);
         }
+    });
+
+    it('is there with what was played to it, and not with what was played to another song at the same bars later', () => {
+        const { told, following } = follow();
+        plays(following, { beat: 0, seconds: 0.5, long: 10 });
+        following.end(true);
+        const [song] = told;
+        expect(playedTo(song!, song!.since, song!.until)).toBe(true);
+        // A note just before the first word of the song, and one that began before its end and is held on.
+        expect(playedTo(song!, song!.since - 400, song!.since - 200)).toBe(true);
+        expect(playedTo(song!, song!.until - 10, song!.until + 9000)).toBe(true);
+        expect(playedTo(song!, song!.until + 4000, song!.until + 6000)).toBe(false);
     });
 
     it('is nothing when it was only touched', () => {

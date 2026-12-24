@@ -7,11 +7,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
-import { DESKTOP_STARTERS, desktopProjects, newDesktopStarter, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
+import { DESKTOP_STARTERS, desktopProjects, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
 import { goesOnAlone, goToSong, useSetList, type SetSong } from '../../core/setList';
 import { putAway, takeBack, usePutAway } from '../../core/putAway';
 import { exampleTitle, useWebProject } from '../../core/web/webProjectStore';
-import { notOpened, opened } from './newProjectDialog';
+import { notOpened, opened, openNewDesktop } from './newProjectDialog';
 
 export interface OtherProject {
     id: string;
@@ -101,7 +101,7 @@ export function useExamples(): OtherProject[] {
     const examples = useWebProject((s) => s.examples);
     const actions = useWebProject((s) => s.actions);
     return useMemo(() => {
-        if (inDesktopCore()) return DESKTOP_STARTERS.map((id) => ({ id, name: exampleTitle(id), open: () => opened(newDesktopStarter(id)) }));
+        if (inDesktopCore()) return DESKTOP_STARTERS.map((id) => ({ id, name: exampleTitle(id), open: () => openNewDesktop(id) }));
         return (inWebCore() && actions ? examples : []).map((id) => ({
             id,
             name: exampleTitle(id),

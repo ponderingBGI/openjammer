@@ -8,6 +8,7 @@ import App from './App.tsx'
 import { AppErrorBoundary } from './components/AppErrorBoundary'
 import { applyTheme, followComputerTheme, getSavedThemeId, getThemeById } from '@openjammer/oj-tokens'
 import { installConsoleCapture, installGlobalErrorHandlers } from './utils/log'
+import { keepCanvases } from './utils/keepCanvases'
 import { installOutsideDrops } from './utils/outsideDrops'
 import { recoverFromStaleBundle } from './utils/staleBundleGuard'
 import './components/AppErrorBoundary.css'
@@ -39,6 +40,9 @@ applyChrome(window.location.search)
 
 // The timeline is up or down as it was left, from the first frame on.
 openAsLeft(window.location.search)
+
+// The Linux app shows a canvas that nobody paints again as empty, unless it is kept in plain memory.
+keepCanvases()
 
 // Files dragged in from outside reach what takes them, in the desktop app's window too.
 installOutsideDrops()
