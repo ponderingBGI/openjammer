@@ -60,7 +60,7 @@ describe('WebHub', () => {
         const news = ['song set drums.mute 0\ncue off\nok'];
         const kept: string[] = [];
         const table = engine({ news: () => news.shift() ?? 'ok', song: 'undo set drums.mute 0\nok', cue: 'cue off\nok' });
-        const hub = new WebHub(table, 'w', () => SOUND, { keep: ({ song }) => kept.push(...song) });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: ({ song }) => { kept.push(...(song ?? [])); } });
         const a = client(hub);
         a.say('song set drums.mute 1');
         expect(a.heard.slice(1)).toEqual(['song set drums.mute 0', 'cue off', 'song set drums.mute 1', 'undo set drums.mute 0', 'ok']);

@@ -664,7 +664,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(song().arrangement!.tracks.find((track) => track.id === lead)?.mute).toBe(true);
 
         // A part of this very edit is a place to wait for, and what comes sooner is there for what comes later.
-        const parts = await edit('section 1 2 Riff', 'at Riff', 'track echo -> anew', 'notes echo 1 C5', 'at 40', 'clear echo', 'set echo.gain -3');
+        const parts = await edit('node other audio.synth', 'section 1 2 Riff', 'at Riff', 'track echo -> other', 'notes echo 1 C5', 'at 40', 'clear echo', 'set echo.gain -3');
         expect(parts.ok, parts.text).toBe(true);
         expect((await edit('set anew-lead.gain 2', 'at 40', 'set nobody.gain 1')).ok).toBe(false);
         expect(song().arrangement!.tracks.find((track) => track.id === lead)?.gainDb).toBeCloseTo(-6);
@@ -678,7 +678,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await until('the song to stand', () => !song().isPlaying);
         expect((await edit('at 5', 'bring anew-lead')).text).toContain('The song stands');
         expect(song().arrangement!.tracks.find((track) => track.id === lead)?.mute).toBeFalsy();
-        await edit('loop off', 'del anew-lead', 'del echo', 'del anew');
+        await edit('loop off', 'del anew-lead', 'del echo', 'del anew', 'del other');
     });
 
     describe('write_node', () => {
