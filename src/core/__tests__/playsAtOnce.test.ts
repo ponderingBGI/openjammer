@@ -151,6 +151,20 @@ it('a plugin is what it says it is, whatever else it takes in', () => {
     expect(['clap.surge', 'clap.vocoder'].map((id) => goesOnAWire(KINDS.get(id)!))).toEqual([false, true]);
 });
 
+it('a plugin that makes notes is wired like our own: a sequencer beside the keyboard, a chord between it and what it plays', () => {
+    const port = (name: string, flow: string, type: string, from?: string) => ({ name, flow, type, from });
+    const song = [port('song_playing', 'value', 'number', 'ctl.transport.playing')];
+    const notes = port('notes', 'event', 'note');
+    const plugin = (id: string, ins: object[]) => KINDS.set(id, { id, in: [...ins, ...song], out: [notes], plugin: { instrument: false } } as unknown as Kind);
+    plugin('clap.pattern', []);
+    plugin('clap.chords', [notes]);
+    expect(add('clap.pattern')).toEqual(['node pattern clap.pattern', 'wire pattern.notes -> voice.notes']);
+    expect(add('clap.chords')).toEqual(['node chords clap.chords', 'wire keys.notes -> chords.notes', 'unwire voice.notes', 'wire chords.notes -> voice.notes']);
+    // It is no second keyboard: the next instrument still gets the keys.
+    const beside = [...START, 'node pattern clap.pattern', 'node kit audio.drums', 'wire pattern.notes -> kit.notes'];
+    expect(add('audio.string', beside)).toContain('wire keys.notes -> string.notes');
+});
+
 it('a sample, which waits to be started, goes to the speaker beside what plays', () => {
     expect(add('audio.sample', ['node out audio.out'])).toEqual(['node sample audio.sample', 'wire sample.audio -> out.audio']);
     expect(add('audio.sample', [...START, 'node out2 audio.out'])).toBeNull();

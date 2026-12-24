@@ -221,6 +221,8 @@ struct Turned {
     stood: Option<f32>,
     /// Whether a hand moved it in this block.
     by_hand: bool,
+    /// Whether something else than its control moved it last.
+    put: bool,
 }
 
 /// How far a knob may be from what it turns and still take it at once, in
@@ -653,11 +655,11 @@ impl Held {
     }
 
     /// Take in a `map`: an entry that follows what it followed before, over
-    /// the same range, stays where it is, and a new one that says no start is
-    /// where its controller stands.
+    /// the same range, stays where it is, wherever it was put, and a new one
+    /// that says no start is where its controller stands.
     fn read_map(&mut self, text: &[u8]) {
         for (slot, new) in self.map.iter_mut().zip(read_map(text)) {
-            let Some(new) = new else {
+            let Some(mut new) = new else {
                 *slot = None;
                 continue;
             };
@@ -680,12 +682,19 @@ impl Held {
                 None if new.start.is_none() && new.steps.is_none() => stands,
                 _ => None,
             };
+            // A map written down a moment ago says where a hand was, not where
+            // it went since.
+            let put = was.filter(|was| was.put && range(&was.mapped) == range(&new));
+            if let Some(was) = put {
+                new.start = was.mapped.start;
+            }
             *slot = Some(Turned {
                 mapped: new,
                 place,
                 stands,
                 stood: was.and_then(|was| was.stood),
                 by_hand: was.is_some_and(|was| was.by_hand),
+                put: put.is_some(),
             });
         }
     }
@@ -717,6 +726,7 @@ impl Held {
             // What did not move keeps the very value it was given.
             if from != Some(to) {
                 slot.place = Some(to);
+                slot.put = false;
             }
         }
     }
@@ -729,6 +739,7 @@ impl Held {
             slot.mapped.start = Some(value);
             slot.place = None;
             slot.by_hand |= by_hand;
+            slot.put = true;
         }
     }
 
@@ -1631,6 +1642,10 @@ mod tests {
         // What it is written to start with next time moves nothing now.
         held.read_map(b"k1=74:0..10~4.9 k2=71:0..10~3");
         assert_eq!(gives(&held, 0), 5.0);
+        // Nor where it was a moment ago, when a hand on the screen went on.
+        held.put(0, 9.0, true);
+        held.read_map(b"k1=74:0..10~5 k2=71:0..10~3");
+        assert_eq!(gives(&held, 0), 9.0);
         // Given something else to turn, it begins where that is.
         held.read_map(b"k1=74:20..20000x~440");
         assert_eq!(gives(&held, 0), 440.0);

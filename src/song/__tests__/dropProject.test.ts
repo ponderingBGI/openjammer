@@ -1,0 +1,78 @@
+import { strToU8, zipSync } from 'fflate';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { writeWav } from '../../core/coreSamples';
+import { setSongTransportDriver, useArrangementStore, type SongTransportDriver } from '../../store/arrangementStore';
+import { useHistoryStore } from '../../store/historyStore';
+import { dropMusic } from '../dropProject';
+import { emptySong } from '../emptySong';
+
+const BAR = 3840;
+const WAV = writeWav([new Float32Array(100)], 100);
+const project = (bpm = 60) => new File([zipSync({
+    'project.xml': strToU8(`<Project version="1.0"><Application name="Other" version="5"/>
+        <Transport><Tempo unit="bpm" value="${bpm}"/><TimeSignature numerator="3" denominator="4"/></Transport>
+        <Structure><Track id="g" name="Rhythm" contentType="tracks"><Channel id="gc" role="submix"><Volume id="gv" unit="linear" value="0.5"/></Channel>
+            <Track id="a" name="My Drums"><Channel id="ac" role="regular"/></Track><Track id="b" name="Voice"><Channel id="bc" role="regular"/></Track></Track></Structure>
+        <Arrangement><Lanes timeUnit="beats">
+            <Lanes track="g"><Points unit="linear"><Target parameter="gv"/><RealPoint time="0" value="1"/><RealPoint time="4" value="0.5"/></Points></Lanes>
+            <Lanes track="a"><Clips><Clip time="3" duration="3"><Notes><Note time="0" duration="1" channel="0" key="36" vel="1"/></Notes></Clip></Clips></Lanes>
+            <Lanes track="b"><Clips><Clip time="0" duration="0.5" contentTimeUnit="seconds" playStart="0.25"><Audio duration="1" sampleRate="100" channels="1"><File path="audio/voice.wav"/></Audio></Clip></Clips></Lanes>
+        </Lanes><Markers timeUnit="beats"><Marker time="3" name="In"/></Markers></Arrangement></Project>`),
+    'audio/voice.wav': WAV,
+}) as BlobPart], 'Song.dawproject');
+
+const song = () => useArrangementStore.getState().arrangement!;
+let brought: string[] = [];
+
+describe('a DAWproject let go on the timeline', () => {
+    beforeEach(() => {
+        brought = [];
+        useArrangementStore.getState().setArrangement(emptySong('Synth', 'synth'));
+        useHistoryStore.getState().clear();
+        setSongTransportDriver({
+            play: () => {}, pause: () => {},
+            bringSound: async (what) => {
+                const { name } = (what as { file: File }).file;
+                brought.push(name);
+                return { id: 'src:audio:aa', kind: 'audio', name, assetId: 'aa', frames: 100, sampleRate: 100, channels: 1 };
+            },
+        } as Partial<SongTransportDriver> as SongTransportDriver);
+    });
+    afterEach(() => setSongTransportDriver(null));
+
+    it('becomes the song when that has no clip yet, wherever it is let go', async () => {
+        const { clipIds, problems } = await dropMusic([project()], BAR * 7, {});
+        expect([clipIds.length, problems, brought]).toEqual([2, [], ['voice.wav']]);
+        expect([song().tempoBpm, song().timeSignature]).toEqual([60, [3, 4]]);
+        const [, group, drums, voice] = song().tracks;
+        expect([group!.name, Math.round(group!.gainDb!), group!.voice, drums!.voice, voice!.voice]).toEqual(['Rhythm', -6, undefined, 'instrument.drums', undefined]);
+        expect([drums!.into, voice!.into]).toEqual([group!.id, group!.id]);
+        expect(drums!.clips).toMatchObject([{ startTick: 2880, lengthTick: 2880 }]);
+        expect(voice!.clips).toMatchObject([{ startTick: 0, lengthTick: 480, sourceStart: 25 }]);
+        expect(group!.automation).toMatchObject([{ points: [{ tick: 0, value: 0 }, { tick: BAR, value: -6.02 }] }]);
+        expect(song().locations).toMatchObject([{ kind: 'mark', name: 'In', startTick: 2880 }]);
+    });
+
+    it('is one step of undo', async () => {
+        const before = song();
+        await dropMusic([project()], 0, {});
+        expect(useHistoryStore.getState().entries).toHaveLength(1);
+        useHistoryStore.getState().undo();
+        expect([song().tracks, song().tempoBpm, song().locations ?? []]).toEqual([before.tracks, 120, []]);
+    });
+
+    it('goes into a song at the beat of the song, its sounds as long as they were', async () => {
+        await dropMusic([project()], 0, {});
+        useArrangementStore.getState().apply({ kind: 'setTempo', tempoBpm: 120 });
+        await dropMusic([project()], BAR, {});
+        const [drums, voice] = song().tracks.slice(-2);
+        expect(song().tempoBpm).toBe(120);
+        expect(drums!.clips).toMatchObject([{ startTick: BAR + 2880, lengthTick: 2880 }]);
+        expect(voice!.clips).toMatchObject([{ startTick: BAR, lengthTick: 960 }]);
+    });
+
+    it('says what is no project', async () => {
+        const { problems } = await dropMusic([new File(['no'], 'Song.dawproject')], 0, {});
+        expect(problems).toEqual(['Song.dawproject could not go into the song: it is not a DAWproject']);
+    });
+});

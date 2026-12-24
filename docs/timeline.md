@@ -106,6 +106,19 @@ in `src/core/coreSong.ts`). Each part is as loud beside the others, and as far t
 has it when the part begins (volume, expression and pan), and all of them are turned down together by
 the root of how many they are, so a song of ten parts is about as loud as one instrument.
 
+**A project of another program into the song** (`src/song/dropProject.ts`,
+`src/song/files/readDawproject.ts`). A DAWproject, the open format Bitwig Studio, Studio One and Cubase
+save, is let go like a MIDI file: on the canvas or on the timeline. Its tracks come in the groups they
+are in, with their names, colours, levels and pan, the lines that move those, their clips with loops,
+fades and levels, their notes, their sounds and the marks. A track of notes is played by the instrument
+its name says (`playsOld` in `src/core/recorded.ts`), and by a piano when it says none. In a song with no
+clip yet it begins at the first bar, at its own tempo and meter; in any other it goes where it was let go,
+the notes on that song's beat and the sounds at their own speed. All of it is one step of undo.
+What stays behind is said on the timeline: a sound that was stretched there plays at its own speed,
+a tempo that changes keeps its first value, and a sound that is not in the file is missing. Plugins,
+sends, the clip launcher and tracks with nothing on them are left out. Pro Tools and Ableton Live
+do not write this format: bring their songs as one sound file per track and a MIDI file.
+
 **A track of sound has a card** on the canvas (`src/components/Nodes/TrackFace.tsx`): its clips as
 one wave on the track's colour, with the playhead; a press or a drag on the wave moves the song
 there. It stands under the instrument, cabled through the track's mix into the speaker that is
@@ -272,6 +285,7 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 **What is sung** (`src/song/soundInk.ts`, `src/core/coreSoundInk.ts`, `InkWave.tsx`) is a wave in
 the lane of the microphone, an `audio.in`.
 
+- A microphone that only feeds what measures it (a tuner, a level) is not taken down.
 - The page asks the engine for every sample the microphone hears (`tap`), and learns how loud the
   room is. What stands out from it is a phrase, from just before its first sound to three seconds
   of quiet, whose silence is cut off again.

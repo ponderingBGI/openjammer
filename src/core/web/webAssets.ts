@@ -12,7 +12,7 @@
  */
 
 import { isAddon, type Addon } from '../protocol';
-import type { WebKind } from './webEngine';
+import type { ModuleSize, WebKind } from './webEngine';
 
 /** A file the index lists: its path under the folder and the hash of its bytes. */
 interface Listed {
@@ -25,7 +25,7 @@ interface WebIndex {
     version: 1;
     engine: Listed;
     addons: Listed;
-    kinds: Array<{ id: string; manifest: Listed; inside?: Listed; module?: Listed }>;
+    kinds: Array<{ id: string; manifest: Listed; inside?: Listed; module?: Listed & ModuleSize }>;
     /** `unlisted`: there for the tests, offered to nobody. */
     examples: Array<{ name: string; patch: Listed; layout?: Listed; song?: Listed; blobs?: Listed[]; unlisted?: boolean }>;
     /** The sounds the shipped instruments name: fetched once a patch needs one (`shippedSounds.ts`). */
@@ -104,6 +104,7 @@ export function readIndex(text: string): WebIndex {
         if (listed(kind.manifest, kind.id).file !== `kinds/${kind.id}.oj`) throw new Error(`${kind.id}: its manifest is not where a kind's is`);
         if (kind.inside && listed(kind.inside, kind.id).file !== `kinds/${kind.id}.patch.oj`) throw new Error(`${kind.id}: its patch is not where a kind's is`);
         if (kind.module && listed(kind.module, kind.id).file !== `kinds/${kind.id}.wasm`) throw new Error(`${kind.id}: its module is not where a kind's is`);
+        if (kind.module && ![kind.module.memory, kind.module.state].every((bytes) => Number.isSafeInteger(bytes) && bytes >= 0)) throw new Error(`${kind.id}: its module's size is not said`);
     }
     for (const example of index.examples) {
         if (typeof example.name !== 'string' || !EXAMPLE.test(example.name)) throw new Error(`the engine's index names an example badly: ${String(example.name)}`);
@@ -212,7 +213,7 @@ export async function loadBundle(base: string, example: string, fetcher: Fetcher
                 ]);
                 const outside = reachesOutside(manifest);
                 if (outside) throw new Error(`${kind.id}: ${outside}, and a page runs no such kind`);
-                return { id: kind.id, manifest, ...(inside !== undefined ? { inside } : {}), ...(module ? { module } : {}) };
+                return { id: kind.id, manifest, ...(inside !== undefined ? { inside } : {}), ...(module && kind.module ? { module, size: { memory: kind.module.memory, state: kind.module.state } } : {}) };
             }),
         ),
     ]);

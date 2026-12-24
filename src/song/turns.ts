@@ -164,9 +164,12 @@ export const movedBySong = (ref: string): Moved | undefined => allMoved().by.get
 /** Every dial the song moves. */
 export const refsMoved = (): ReadonlySet<string> => allMoved().refs;
 
+/** Where a hand has a dial that the song moves. */
+export const handInSong = (ref: string): number | undefined => hands.get(ref)?.value ?? passing.getState().get(ref);
+
 /** Where the song has the dial now. */
 export function valueInSong(ref: string): number | undefined {
-    const held = hands.get(ref)?.value ?? passing.getState().get(ref);
+    const held = handInSong(ref);
     if (held !== undefined) return held;
     const moved = movedBySong(ref);
     return moved && evaluateAutomation(moved.lane.points, useArrangementStore.getState().currentTick(), moved.lane.interp);
