@@ -138,7 +138,7 @@ describe('the field overlay pane is one clipped window onto the field', () => {
             useArrangementStore.getState().apply({ kind: 'setLoopRange', location: { id: 'loop-1', name: 'Loop', kind: 'loop', startTick: 3840, endTick: 7680 } });
             useEditingContextStore.getState().setSelection('arrangement', { timeRange: { fromTick: 960, toTick: 3840, trackIds: [trackId] } });
             useEditingContextStore.getState().setSnapIndicatorTick(1920);
-            useEditingContextStore.getState().setClipDragPreview({ clipId, sourceTrackId: trackId, hoveredTrackId: '', x: 40, y: 300, width: 180, height: 64, copy: false, tick: 960, originTick: 1920, locked: false });
+            useEditingContextStore.getState().setClipDragPreview({ clipId, sourceTrackId: trackId, hoveredTrackId: '', below: [], x: 40, y: 300, width: 180, height: 64, copy: false, tick: 960, originTick: 1920, locked: false });
         });
         // A stretch of time is drawn by a real drag, and between two lines of the grid it lights the one it lands on.
         const lane = container.querySelector<HTMLElement>('.arrangement-lane')!;

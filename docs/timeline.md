@@ -150,6 +150,10 @@ still the hand moves the whole line up or down. With the wheel or the keys the h
 moment after the last turn. Only a hand writes: what the assistant sets, an undo or a cable from
 another node does not.
 
+**What turns a dial by a cable goes into the song too**: the fader between two moods (`ctl.morph`), the
+rate of a slow wave. Slid while the song plays, the fader leaves one line, "Fader", and every dial it
+turns follows it. The line is on the first track whose sound a dial of it shapes.
+
 **A knob of a device does the same**, though it turns the dial through a cable. Its movement hangs under
 the card it turns, and knobs turned together are one movement. Once the dial has a line, the knob has
 the dial from its first move until 0.6 s after its last, and the line goes on from there within 0.2 s
@@ -162,7 +166,8 @@ along from where it is, also from where the line has it, so nothing jumps
 (in dB, as the head says it) or pan, or a number value input of a node on the canvas: the name of the
 dial is a menu of the inputs of the nodes the track's sound reaches (its instrument and what follows
 it), that nothing but a device's control is wired to; of a recorded instrument or a group, which are made
-of a patch, the dials its card shows. A line of one moves every input inside that the dial leads to,
+of a patch, the dials its card shows; then the inputs of what turns those by a cable, where they say
+from where to where they go (`turning` in `src/core/coreAutomation.ts`). A line of a group moves every input inside that the dial leads to,
 however deep. Each dial has a line of its own, and one of a track's lines is shown at a time.
 
 Pull across the paper and the line goes where the hand went; before and after, it is as it was. Up the
@@ -241,6 +246,16 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **In a loop, each round is heard in the next.** What was played goes into the song just before the
   loop comes round. A key still held ends with the round. One struck a moment before the end is the
   first beat of the next round, played early, and stands on it.
+- **L closes the loop around what was just played**, as a looper's pedal does (`src/song/loopInk.ts`);
+  so does the loop beside Play, which is there as soon as something was played. While the song plays
+  the loop is the bars that were played. Pressed late, the song goes back by whole rounds, so the beat
+  goes on; within 150 ms what began in the round meanwhile is heard at once. A stroke that is only the
+  first beat of the next round is not doubled.
+- **The first beat there is sets the tempo.** In a song with nothing in it, played while it stands,
+  the time from the first stroke to L is one, two, four or more bars, whichever is nearest to the
+  tempo that was set, or to 105. The song goes on from where the hand is, however long the engine
+  took. More than two seconds after the last stroke L is no beat: the loop is laid down in whole bars
+  of the song's tempo, and nothing starts by itself. All of it is one step of undo.
 - **What a looper records is the looper's.** Played while a looper behind the instrument records, it
   is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
   would be heard twice. A press or `Enter` still makes it a clip.
@@ -259,6 +274,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **Played over a clip, it joins that clip**, so all that was heard together stays. Between
   clips it gets one of its own. A clip that is muted, locked or sound is left
   as it is and heard with the new one; a copy that shares its notes with others gets its own.
+- **Struck a hair early, it is not lost.** A note that comes up to 60 ms before a clip, the next round
+  of a loop or the first bar of a new clip begins, and is held over that line, is the first note
+  there.
 - **Three seconds without a key** begin another phrase. The arrows on the ink look at the ones
   before; the cross wipes one away.
 - An instrument that has no track gets a lane of its own once it is played.
@@ -341,7 +359,7 @@ it.
   round the pointer, double-click for the whole song and again for where you were. Hold still
   and the song opens there ([Room in the song](#room-in-the-song)). The strip on
   its top edge is the loop: drag across it to loop a stretch, press the loop to turn it off or
-  on, drag its ends. `L` loops what is chosen, or the whole song, and again turns it off and on, and so does the loop beside Play, which is there once a song has a clip. Sections have a row above the bars once the song has one.
+  on, drag its ends. `L` loops what was just played, else what is chosen, or the whole song, and again turns it off and on, and so does the loop beside Play, which is there once something was played or is in the song. Sections have a row above the bars once the song has one.
 - **The corner** left of the ruler has the export once there are clips. What the
   hand would do differently now stands there too, only while it is so: a tool other than the
   hand, ripple, snapping turned off, a chosen grid. Press it and it is as before
@@ -407,8 +425,9 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   group stands between the two. The canvas does not show it: the cables run on as if it were not
   there. The first track's way to the speaker becomes the group's. Taken apart, its tracks stay in
   the effects it had; one that leaves it goes where the group goes, without them.
-- **An effect on a lane**: with the head of a lane chosen, what is added from the field (`Ctrl+K`, or up
-  in the ring) goes on that track, behind what is on it already. On a group it is for all in it.
+- **An effect on a lane**: with the head of a lane or a clip on it chosen, what is added from the field
+  (`Ctrl+K`, or up in the ring) goes on that track, behind what is on it already. On a group it is for
+  all in it.
 
 ## The song document and playback
 
@@ -509,7 +528,13 @@ window pointer-up commits, while pointer-cancel, blur, Escape, and that surface 
 restore the exact pre-gesture document. Arrangement teardown never aborts a note's
 gesture. Preview writes share one animation frame. The dominant axis freezes after the
 4 px threshold (scaled 1.75 for coarse pointers), copy-drag is **Alt** held during the drag
-and requires 12 px horizontally. Ctrl/Cmd during a drag inverts snap; it does not copy.
+and requires 12 px horizontally. Ctrl/Cmd during a drag inverts snap; it does not copy. The copy is
+what is chosen afterwards.
+
+**Below the last lane** a clip, or a copy of one, gets a track of its own, which rolls out under the hand
+before it lets go (`LanesToBe`). It sounds as it did: the track brings a copy of its instrument as it is
+set now, turned by what turns that one, and is heard where the track it comes from is, behind the same
+effects (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`). Clips of several tracks get one each.
 
 **At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
 timeline along for as long as it is held there: a clip, a note, a frame, a stretch of time,
@@ -616,8 +641,9 @@ the playhead, the view stays with the music.
 
 The card of an instrument or of a sound wears the colour of its lane (`cardLanes.ts`), so the eye finds
 one from the other. A card that several tracks play wears none. Choose the card and its lane shows it
-and comes into sight; choose the lane, or a clip in it, and the card shows it. Clips, notes and tracks
-are chosen one kind at a time, so what Delete takes is what was chosen last.
+and comes into sight; choose the lane, or a clip in it, and the card shows it. One thing is chosen at a
+time, a card or something on the timeline, of one kind (`src/song/chosen.ts`): Delete, Duplicate and
+the keyboard mean what shows that it is chosen.
 
 ### Track headers, lanes and time
 

@@ -29,7 +29,7 @@ export const HINTS = {
     // ── Transport pill ──────────────────────────────────────────────────────
     transportPlay: { hint: 'Play', explain: 'Starts and stops the transport.' },
     transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
-    transportLoop: { hint: 'Loop', keys: 'L', explain: 'Plays the chosen clips over and over, or the whole song.' },
+    transportLoop: { hint: 'Loop', keys: 'L', explain: 'Plays what you just played over and over, or the chosen clips, or the whole song.' },
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
     transportTempo: { hint: 'Tempo', explain: 'Drag sideways to change it, click to type, or tap T in time.' },
     transportLink: { hint: 'Play in time with other programs', explain: 'Shares tempo, beat, play and stop with every program on this network that has Ableton Link on, such as Live.' },

@@ -9,6 +9,7 @@
  * a split or a second keyboard is somebody's own patch, and stays.
  */
 
+import { trackOfClips } from '../song/chosen';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useGraphStore } from '../store/graphStore';
@@ -22,7 +23,7 @@ import { songId } from './coreSongNotes';
 import { freePads, PADS } from './drumPads';
 import { PLAYED_BY_HAND } from './liveFaces';
 import { isNotes, isSound, kindOf, notesInto, notesReach, only, playedBy, wiresOut } from './passes';
-import { playedByHand } from './playedByHand';
+import { leavesKeys } from './playedByHand';
 import type { CoreModel } from './projection';
 import { splitRef, type Kind } from './protocol';
 
@@ -114,18 +115,11 @@ export function givenToNew(model: CoreModel, lines: readonly string[]): string[]
     return next && after.patch.nodes.has(player) ? [...lines, ...handLines(after, player, next, true)] : [...lines];
 }
 
-/** The instrument that was just chosen: by its track alone, or by its card alone, but for one that is played on the card itself. */
+/** The instrument that was just chosen: by its track alone, or by its card alone. */
 export function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
     const id = chosen.track === undefined ? chosen.node : only(playedBy(wiresOut(model.patch), songId(chosen.track)));
     if (id === undefined || !isInstrument(kindOf(model, id))) return undefined;
-    return chosen.track !== undefined || !playedByHand(model.patch.nodes.get(id)!) ? id : undefined;
-}
-
-/** The one track all of the clips `ids` lie on. */
-function trackOfClips(ids: readonly string[]): string | undefined {
-    const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
-    const track = only(tracks.filter(({ clips }) => clips.some(({ id }) => id !== undefined && ids.includes(id))));
-    return track && (track.id ?? track.ref);
+    return chosen.track !== undefined || !leavesKeys(model.patch, id, playerOf(model)) ? id : undefined;
 }
 
 /** Give the keyboard to what the person chooses. No edit of theirs: undo passes over it. */

@@ -2339,6 +2339,32 @@ fn a_change_made_in_a_plugin_editor_comes_back_as_one_undoable_edit() {
 }
 
 #[test]
+fn a_change_made_in_a_plugin_editor_counts_while_something_moves_the_dial() {
+    let s = Scratch::new("editor-moved");
+    s.scan();
+    let mut patch = std::fs::read_to_string(gain_patch(&s, "plain.oj", false)).unwrap();
+    patch.push_str("node still ctl.scale high=0\nnode sway ctl.sway\nwire still.value -> sway.by\nwire sway.move -> g.gain\n");
+    let patch = s.write("moved.oj", &patch);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    let said = served.tell(&["editor-open", "g"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    let heard = listener.until("edited g ", Duration::from_secs(10));
+    assert_eq!(heard.last().unwrap(), "edited g set g.gain 0.5");
+    // With what says where the dial is, the change is not one: it comes back.
+    served.tell(&["wire", "still.value", "->", "sway.at"]);
+    served.tell(&["editor-close", "g"]);
+    listener.during(Duration::from_millis(300));
+    served.tell(&["editor-open", "g"]);
+    let heard = listener.during(Duration::from_millis(1500));
+    assert!(
+        heard.iter().all(|l| !l.contains("set g.gain")),
+        "{heard:#?}"
+    );
+}
+
+#[test]
 fn what_a_plugin_says_of_itself_as_it_starts_is_no_edit() {
     let s = Scratch::new("starts");
     s.scan();

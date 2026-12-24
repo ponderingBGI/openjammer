@@ -32,7 +32,7 @@ import type { ParamDecl } from '../engine/manifest';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
-import { isKey, leastWord, portWords } from './portWords';
+import { dialWords, isKey, leastWord, portWords } from './portWords';
 import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { mixesOf, wayTo } from './faderLast';
 import { holdOf, jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
@@ -256,7 +256,7 @@ export function kindParams(kind: Kind): ParamDecl[] {
         return {
             id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)),
             // A plugin's `w` is not our width: its names are only spaced, as in More.
-            shownAs: (kind.plugin ? paramLabel : portWords)(port.name),
+            shownAs: kind.plugin ? paramLabel(port.name) : dialWords(kind.id, port.name),
             ...(port.unit ? { suffix: port.unit } : {}),
             ...(port.step ? { step: port.step } : {}),
             ...(port.choices ? { choices: port.choices } : {}),
