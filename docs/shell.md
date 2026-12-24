@@ -258,6 +258,9 @@ same key closes it.
   the last phrase on the next empty pad; so does a trigger wired into the speaker's `keep`, from a pad or a pedal.
   Played by hand, a loop comes in on the next bar at once. While something plays by itself it would sound twice, so it
   stands ready, and its button brings it in.
+- **Bars are kept where none were counted too.** After something was played by hand with nothing running, `Alt+2` finds
+  its beat (`roundByHand` in `src/song/loopInk.ts`), keeps the last two bars of it, or as many as there are, and begins the
+  set with them: the song takes that tempo. Where no beat is found, the last phrase goes round by itself.
 - **`Delete` takes a sound of the project off the shelf**, not out of the project; undo brings it back. One that is
   in use says where and stays. A file in a folder is never deleted.
 - **Files or a zip let go anywhere on it are kept** in the project, and `+` chooses files.

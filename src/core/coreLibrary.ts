@@ -112,6 +112,14 @@ export function attachTakeNames(session: CoreSession): () => void {
     return () => { for (const off of offs) off(); };
 }
 
+/** Call a stretch that was kept from one frame to another by the bars it is. */
+export function callBars(constant: string, bars: number, seconds: number): void {
+    const { items, updateItem } = useLibraryStore.getState();
+    const id = itemIdOf(parseBlobRef(constant)!.hash);
+    const taken = new Set(Object.values(items).filter((item) => item.id !== id).map(shownName));
+    updateItem(id, { fileName: `${keptName(`${bars}-bar${bars === 1 ? '' : 's'}.wav`, seconds, taken)}.wav`, duration: seconds });
+}
+
 /** The constant of a stretch a speaker kept, by the name it has on the shelf. */
 export function namedKept(constant: string): string {
     const { hash, name } = parseBlobRef(constant)!;

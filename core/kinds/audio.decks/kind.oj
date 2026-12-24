@@ -32,6 +32,7 @@ in  clock   value from=ctl.transport.playing
 in  tempo   value from=ctl.transport.bpm
 in  beats   value from=ctl.transport.position
 in  bar     event trigger from=ctl.transport.bar
+in  counting value from=ctl.transport.counting
 out audio   stream formats=as:in1,in2,in3,in4,in5,in6,in7,in8
 out front   value
 out coming  value
