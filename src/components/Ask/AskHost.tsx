@@ -108,8 +108,8 @@ export function AskHost() {
     const combo = useKeybindingsStore((state) => state.getBinding('commandBar.toggle'));
     const { held: keyHeld, press } = useHold();
     const [pebbleHeld, setPebbleHeld] = useState(false);
-    // ComfyUI's page has its own things in the corners.
-    const inComfy = useUiViewStore((state) => state.surface === 'comfyui');
+    // ComfyUI's page has its own things in the corners, and the words of the song have the screen to themselves.
+    const aside = useUiViewStore((state) => state.surface === 'comfyui' || state.surface === 'words');
 
     useEffect(() => {
         const follow = (event: PointerEvent) => {
@@ -310,7 +310,7 @@ export function AskHost() {
                 })}
                 {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} offer={open.offer} context={context} talking={keyHeld || pebbleHeld} onSaid={onSaid} onAsk={onAsk} onClose={close} />}
             </div>
-            <div ref={corner} className="ask-corner" hidden={inComfy}>
+            <div ref={corner} className="ask-corner" hidden={aside}>
                 <div className="ask-corner__hangs">
                     <AskAgent pebble={pebbleBox(canvas)} work={agent} strand={agentStrand} />
                 </div>

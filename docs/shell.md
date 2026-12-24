@@ -150,6 +150,20 @@ over the paper, until a word is typed.
 - **The paper does not run out.** Between the dots new ones appear as you go deeper.
 - Reduced motion: you are there at once.
 
+## The words of a song
+
+`E` on a card of words (`text.lyrics`) shows them as large as the screen (`src/components/Words`), to
+sing from with both hands full. The line that is sung is lit, the next ones stand below it, and
+`[Chorus]` or `[capo 2]` on a line of its own is a note to whoever reads.
+
+- **Tap along.** Press it, and the song plays. `Enter`, a click anywhere or a pad starts the next line
+  (`src/core/wordsOpen.ts`), on the beat meant, for a hand is a little late. It is done with the last
+  line, `Escape` or Stop, and is one step of undo. Words that come again are written out first
+  (`src/song/words.ts`).
+- **While the song stands** a line that is pressed is where it goes on from, and the arrows go from
+  line to line. While it plays nothing but Tap along changes anything, so no slip on a stage can.
+- **In a set** the words stay open in the next song that has some (`src/core/wordsStay.ts`).
+
 ## The dock
 
 `src/components/Dock/`, `src/motion/spring.ts`, `src/store/uiViewStore.ts`.
