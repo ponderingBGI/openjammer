@@ -9,6 +9,7 @@
  * a split or a second keyboard is somebody's own patch, and stays.
  */
 
+import { trackOfClips } from '../song/chosen';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useGraphStore } from '../store/graphStore';
@@ -119,13 +120,6 @@ export function chosenInstrument(model: CoreModel, chosen: { node?: string; trac
     const id = chosen.track === undefined ? chosen.node : only(playedBy(wiresOut(model.patch), songId(chosen.track)));
     if (id === undefined || !isInstrument(kindOf(model, id))) return undefined;
     return chosen.track !== undefined || !leavesKeys(model.patch, id, playerOf(model)) ? id : undefined;
-}
-
-/** The one track all of the clips `ids` lie on. */
-function trackOfClips(ids: readonly string[]): string | undefined {
-    const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
-    const track = only(tracks.filter(({ clips }) => clips.some(({ id }) => id !== undefined && ids.includes(id))));
-    return track && (track.id ?? track.ref);
 }
 
 /** Give the keyboard to what the person chooses. No edit of theirs: undo passes over it. */

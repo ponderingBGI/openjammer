@@ -411,8 +411,9 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   group stands between the two. The canvas does not show it: the cables run on as if it were not
   there. The first track's way to the speaker becomes the group's. Taken apart, its tracks stay in
   the effects it had; one that leaves it goes where the group goes, without them.
-- **An effect on a lane**: with the head of a lane chosen, what is added from the field (`Ctrl+K`, or up
-  in the ring) goes on that track, behind what is on it already. On a group it is for all in it.
+- **An effect on a lane**: with the head of a lane or a clip on it chosen, what is added from the field
+  (`Ctrl+K`, or up in the ring) goes on that track, behind what is on it already. On a group it is for
+  all in it.
 
 ## The song document and playback
 
@@ -513,7 +514,13 @@ window pointer-up commits, while pointer-cancel, blur, Escape, and that surface 
 restore the exact pre-gesture document. Arrangement teardown never aborts a note's
 gesture. Preview writes share one animation frame. The dominant axis freezes after the
 4 px threshold (scaled 1.75 for coarse pointers), copy-drag is **Alt** held during the drag
-and requires 12 px horizontally. Ctrl/Cmd during a drag inverts snap; it does not copy.
+and requires 12 px horizontally. Ctrl/Cmd during a drag inverts snap; it does not copy. The copy is
+what is chosen afterwards.
+
+**Below the last lane** a clip, or a copy of one, gets a track of its own, which rolls out under the hand
+before it lets go (`LanesToBe`). It sounds as it did: the track brings a copy of its instrument as it is
+set now, turned by what turns that one, and is heard where the track it comes from is, behind the same
+effects (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`). Clips of several tracks get one each.
 
 **At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
 timeline along for as long as it is held there: a clip, a note, a frame, a stretch of time,
@@ -620,8 +627,9 @@ the playhead, the view stays with the music.
 
 The card of an instrument or of a sound wears the colour of its lane (`cardLanes.ts`), so the eye finds
 one from the other. A card that several tracks play wears none. Choose the card and its lane shows it
-and comes into sight; choose the lane, or a clip in it, and the card shows it. Clips, notes and tracks
-are chosen one kind at a time, so what Delete takes is what was chosen last.
+and comes into sight; choose the lane, or a clip in it, and the card shows it. One thing is chosen at a
+time, a card or something on the timeline, of one kind (`src/song/chosen.ts`): Delete, Duplicate and
+the keyboard mean what shows that it is chosen.
 
 ### Track headers, lanes and time
 

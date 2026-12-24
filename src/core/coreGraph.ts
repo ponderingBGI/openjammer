@@ -75,7 +75,7 @@ import { asHeld, MORPH_KIND, morphLines, morphWire } from './morph';
 import { listenWith, useListening } from './morphStore';
 import { faderLines } from './faderLast';
 import { songId } from './coreSongNotes';
-import { laneChosenLast } from '../song/chosen';
+import { chosenLane } from '../song/chosen';
 import { closedLines, effectOf } from './passes';
 import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
 import { corePortName } from './nodeKeys';
@@ -637,8 +637,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** Add it with its cables in one step; null when it has none to be given. */
     const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
         const pointed = ctx?.node?.id ?? (ctx?.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
-        // An effect goes on the track whose head was chosen last, a group too, which has no card to point at.
-        const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : laneChosenLast();
+        // An effect goes on the track that is chosen, a group too, which has no card to point at.
+        const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : chosenLane();
         const beside = lane !== undefined ? songId(lane) : pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
         const id = await addPlanned((model, claimed) => playsAtOnce(model, claimed, kind, sets, beside), holder, `Add ${kind}`, ctx?.point);
         if (id) bring(kind);

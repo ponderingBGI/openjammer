@@ -1,4 +1,5 @@
-import { useEditingContextStore, type TimeRangeSelection } from '../store/editingContextStore';
+import { useArrangementStore } from '../store/arrangementStore';
+import { CHOSEN, useEditingContextStore, type TimeRangeSelection } from '../store/editingContextStore';
 import { useGraphStore } from '../store/graphStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 
@@ -15,29 +16,45 @@ export function chosenInSong(): ChosenInSong | undefined {
     return clipIds.length ? { clipIds } : undefined;
 }
 
-/** Whether the last thing the person chose is on the timeline: a card may still be chosen beside it, and "duplicate" means what they chose last. */
-let onTimeline = false;
-/** The same for the head of a lane. */
-let onLane = false;
 /** When clips, notes or a stretch of time were chosen last: of that and something played, the later one is meant. */
 let at = -Infinity;
+export const chosenInSongAt = (): number => at;
+
+/**
+ * One thing is chosen at a time, on the canvas or on the timeline: whatever a
+ * word like "remove" or "duplicate" means is the one thing that shows it. A
+ * card and its lane light up together all the same (`cardLanes.ts`).
+ */
 useEditingContextStore.subscribe((now, was) => {
-    const { clipIds, noteIds, timeRange } = now.viewports.arrangement.selection;
+    const { selection } = now.viewports.arrangement;
     const before = was.viewports.arrangement.selection;
-    const { trackIds } = now.viewports.arrangement.selection;
-    if (trackIds !== before.trackIds && trackIds.length) onLane = true;
-    const inSong = (clipIds !== before.clipIds && clipIds.length > 0) || (noteIds !== before.noteIds && noteIds.length > 0);
-    if (inSong) onTimeline = true;
-    if (inSong || (timeRange && timeRange !== before.timeRange)) at = performance.now();
+    if (selection === before) return;
+    const anew = CHOSEN.filter((kind) => selection[kind] !== before[kind] && selection[kind].length > 0);
+    const range = selection.timeRange !== null && selection.timeRange !== before.timeRange;
+    if (range || anew.includes('clipIds') || anew.includes('noteIds')) at = performance.now();
+    if (!range && !anew.length) return;
+    const { selectedNodeIds, selectedConnectionIds, clearSelection } = useGraphStore.getState();
+    if (selectedNodeIds.size || selectedConnectionIds.size) clearSelection();
 });
 useGraphStore.subscribe((now, was) => {
-    if (now.selectedNodeIds !== was.selectedNodeIds && now.selectedNodeIds.size) onTimeline = onLane = false;
+    const chose = (now.selectedNodeIds !== was.selectedNodeIds && now.selectedNodeIds.size) || (now.selectedConnectionIds !== was.selectedConnectionIds && now.selectedConnectionIds.size);
+    if (!chose) return;
+    const { viewports, clearSelection } = useEditingContextStore.getState();
+    const { selection } = viewports.arrangement;
+    if (selection.timeRange || CHOSEN.some((kind) => selection[kind].length)) clearSelection('arrangement');
 });
-export const chosenInSongAt = (): number => at;
-export const choseInSongLast = (): boolean => onTimeline && chosenInSong() !== undefined;
 
-/** The one track whose head was chosen, and nothing on the canvas since: what is added goes on it. */
-export function laneChosenLast(): string | undefined {
-    const { trackIds } = useEditingContextStore.getState().viewports.arrangement.selection;
-    return onLane && trackIds.length === 1 ? trackIds[0] : undefined;
+/** The one track all of the clips `ids` lie on. */
+export function trackOfClips(ids: readonly string[]): string | undefined {
+    const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
+    const on = tracks.filter(({ clips }) => clips.some(({ id }) => id !== undefined && ids.includes(id)));
+    return on.length === 1 ? on[0]!.id ?? on[0]!.ref : undefined;
+}
+
+/** The one track that is chosen, by its head, by what is on it, or as the one whose clip one is inside of: what is added goes on it. */
+export function chosenLane(): string | undefined {
+    if (useGraphStore.getState().selectedNodeIds.size) return undefined;
+    const { trackIds, clipIds } = useEditingContextStore.getState().viewports.arrangement.selection;
+    if (trackIds.length) return trackIds.length === 1 ? trackIds[0] : undefined;
+    return clipIds.length ? trackOfClips(clipIds) : useTrackLaneViewStore.getState().inside?.trackId;
 }

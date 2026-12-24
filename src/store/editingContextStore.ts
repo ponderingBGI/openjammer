@@ -80,7 +80,7 @@ interface SurfaceViewport {
 }
 
 const DEFAULT_PX_PER_TICK = 38.75 / (960 * 4);
-const CHOSEN = ['clipIds', 'noteIds', 'trackIds', 'sectionIds', 'automationPointIds'] as const;
+export const CHOSEN = ['clipIds', 'noteIds', 'trackIds', 'sectionIds', 'automationPointIds'] as const;
 
 export const emptySelection = (): ObjectSelection => ({ clipIds: [], noteIds: [], trackIds: [], sectionIds: [], automationPointIds: [], timeRange: null });
 const makeViewport = (): SurfaceViewport => ({
