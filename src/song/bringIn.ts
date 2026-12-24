@@ -4,6 +4,7 @@
  * silences them, with the first note on it. While it stands they do at once.
  */
 
+import { songEditsSent } from '../core/coreSongQueue';
 import { nextLine } from '../core/songGrid';
 import { useArrangementStore } from '../store/arrangementStore';
 import { partsOf } from './sections';
@@ -19,22 +20,27 @@ export function nextBar(): number | null {
     return arrangement && isPlaying ? nextLine(currentTick(), timebase(arrangement), partsOf(arrangement, loopEnabled), true) : null;
 }
 
-/** Have these tracks heard or not from the next bar line on, beside what waits already. The tick it is on, or `null` when it is so at once. */
-export function bringIn(trackIds: readonly string[], heard: boolean): number | null {
+/** The tick something comes on, or `null` when it is so at once, and why the engine will not have it wait. */
+interface Comes {
+    atTick: number | null;
+    refused: Promise<string[]>;
+}
+
+/** Have these tracks heard or not from the next bar line on (or from `atTick`), beside what waits already. */
+export function bringIn(trackIds: readonly string[], heard: boolean, atTick = nextBar()): Comes {
     const there = trackIds.filter((id) => trackOf(id));
-    if (!there.length) return null;
+    if (!there.length) return { atTick: null, refused: Promise.resolve([]) };
     const muted = (ids: readonly string[]) => ids.map((trackId): Verb => ({ kind: 'setTrackMute', trackId, mute: !heard }));
-    const atTick = nextBar();
     if (atTick === null) song().apply(muted(there.filter((id) => Boolean(trackOf(id)!.mute) === heard)));
     // As it is already: what waited for it is called off.
-    else void song().later(atTick, muted(there));
-    return atTick;
+    return { atTick, refused: atTick === null ? songEditsSent() : song().later(atTick, muted(there)) };
 }
 
 /** The other way round on the next bar line. Pressed again before it, it stays as it is. */
 export function bringInOrOut(trackId: string): void {
     const track = trackOf(trackId);
     if (!track) return;
-    const waits = song().comesIn.map(({ tracks }) => tracks[trackId]).find((heard) => typeof heard === 'boolean');
-    bringIn([trackId], waits === undefined ? Boolean(track.mute) : !waits);
+    const waits = song().comesIn.find(({ tracks }) => typeof tracks[trackId] === 'boolean');
+    if (waits) bringIn([trackId], !waits.tracks[trackId], waits.atTick);
+    else bringIn([trackId], Boolean(track.mute));
 }

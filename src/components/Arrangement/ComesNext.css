@@ -12,7 +12,7 @@
     position: absolute;
     inset: 0;
     border-right: 2px solid var(--track-tint);
-    background: color-mix(in oklab, var(--track-tint) 50%, var(--timeline-chrome-bg));
+    background: color-mix(in oklab, var(--track-tint) 25%, var(--timeline-chrome-bg));
     transform-origin: left;
     pointer-events: none;
     animation: comes-next linear both;

@@ -67,7 +67,7 @@ import { bringIn } from '../../song/bringIn';
 import { partsOf } from '../../song/sections';
 import { goTo, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { playSong } from '../../song/playInk';
-import { barOf, barToTick, timebase } from '../../song/time';
+import { barOf, barToTick, meterAt, timebase } from '../../song/time';
 import { byWhen, planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
 import type { Found } from './runTool';
 
@@ -153,14 +153,26 @@ export function editSong(binding: CoreGraphBinding, args: { verbs?: Verb[]; ops?
 /** Why the music of an edit cannot be written on the patch `after` it, or null. */
 export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): string | null {
     let n = 0;
-    let song = useArrangementStore.getState().arrangement ?? EMPTY_SONG;
+    const { arrangement, isPlaying, songAt } = useArrangementStore.getState();
+    let now = arrangement ?? EMPTY_SONG;
+    let calledOff = false;
+    const done: { place: number; verbs: Verb[] }[] = [];
     for (const { when, ops: some } of byWhen(ops)) {
         if (when === 'off' && some.length) return 'nothing can be written right below `at off`, which calls off all that waits: write it above, or below another `at`';
-        const plan = planMusic(song, some, playersOf(after, kinds, chosen), (prefix) => `${prefix}-planned-${++n}`, when !== null);
-        if ('refused' in plan) return plan.refused;
-        song = plan.after;
-        const place = when === null || when === 'off' ? null : placeOf(song, when);
+        if (when === 'off') {
+            calledOff = true;
+            continue;
+        }
+        const place = when === null ? -1 : placeOf(now, when);
         if (typeof place === 'string') return place;
+        // The song as it is there: with what waits before it, and what this edit does until then. A track is there at once.
+        const waits = isPlaying && place >= 0;
+        const there = (waits && !calledOff && songAt(place)) || (arrangement ?? EMPTY_SONG);
+        const before = done.flatMap((one) => (!isPlaying || one.place <= place ? one.verbs : one.verbs.filter(({ kind }) => kind === 'addTrack')));
+        const plan = planMusic(applyVerbs(there, before).next, some, playersOf(after, kinds, chosen), (prefix) => `${prefix}-planned-${++n}`, when !== null);
+        if ('refused' in plan) return plan.refused;
+        done.push({ place, verbs: plan.verbs });
+        if (!waits) now = plan.after;
     }
     return null;
 }
@@ -171,7 +183,7 @@ function placeOf(song: Arrangement, when: number | string): number | string {
     const [tb, at] = [timebase(song), currentTick()];
     const next = nextLine(at, tb, partsOf(song, loopEnabled), true);
     if (when === 'next') return next;
-    const id = typeof when === 'string' ? sectionNamed(when) : undefined;
+    const id = typeof when === 'string' ? sectionNamed(when, song) : undefined;
     const tick = typeof when === 'number' ? barToTick(tb, when) : song.locations?.find((one) => one.id === id && id !== undefined)?.startTick;
     if (tick === undefined) return `there is no section ${when} to wait for: say a bar, at 17, or at next for the next one`;
     // It is there already, or comes round to it again: the next line is as near as it gets.
@@ -221,6 +233,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
     if (why) return { ok: false, summary: why };
     // While the song stands there is nothing to wait for.
     if (groups.length > 1 && !useArrangementStore.getState().isPlaying) {
+        if (groups.some(({ when }) => when === 'off')) await callOff();
         const written = await writeNow(binding, groups.flatMap(({ ops: some }) => some), label, chosen);
         return written.ok ? { ...written, summary: `${written.summary} The song stands, so all of it is so already.`.trim() } : written;
     }
@@ -275,13 +288,15 @@ export async function waitUntil(at: string, most: number): Promise<Found> {
         const [now, at] = [song().currentTick(), performance.now()];
         // Gone back since the last look, as a loop does: it played on to where it turned, and from where it began again.
         const most = 2 * (at - looked) * ticksPerMsAt(arrangement, now);
-        there = before <= now ? before < place && place <= now : (before < place && place - before <= most) || (place <= now && now - place <= most);
+        const loop = song().loopEnabled ? song().arrangement?.locations?.find(({ kind }) => kind === 'loop') : undefined;
+        const [from, to] = [loop?.startTick ?? 0, loop?.endTick ?? Infinity];
+        there = before <= now ? before < place && place <= now : (before < place && place <= to && place - before <= most) || (from <= place && place <= now && now - place <= most);
         [before, looked] = [now, at];
     }
     const { arrangement: here, isPlaying: goesOn } = song();
     const tb = timebase(here ?? arrangement);
     const bar = barOf(tb, before);
-    const where = `bar ${bar}, beat ${Math.floor((before - barToTick(tb, bar)) / tb.ppq) + 1}`;
+    const where = `bar ${bar}, beat ${Math.floor((before - barToTick(tb, bar)) / meterAt(tb, before).ticksPerBeat) + 1}`;
     const how = there ? `It is there: ${where}.` : goesOn ? `Not there yet: ${where}. Wait again if you still want to.` : `They stopped the song in ${where}.`;
     return { ok: true, summary: [how, printWaits()].filter(Boolean).join('\n') };
 }
@@ -326,12 +341,14 @@ async function writeNow(binding: CoreGraphBinding, ops: readonly MusicOp[], labe
         const { arrangement, isPlaying } = useArrangementStore.getState();
         if (at !== null && isPlaying) when = `It goes there at bar ${barOf(timebase(arrangement!), at)}.`;
     }
+    let refused: string[] = [];
     for (const { trackIds, heard } of brings ?? []) {
-        const at = bringIn(trackIds, heard);
+        const { atTick: at, refused: why } = bringIn(trackIds, heard);
+        refused.push(...await why);
         if (at !== null) when = `${when} That comes at bar ${barOf(timebase(useArrangementStore.getState().arrangement!), at)}.`.trim();
     }
     // The next edit, and the next look, find the tracks in the patch; so do the click and the record.
-    let refused = await songEditsSent();
+    if (!refused.length) refused = await songEditsSent();
     if (!refused.length && (sends.length || moves.length)) refused = await writeSends(binding, sends, moves, label);
     if (!refused.length && click !== undefined) store.setClick(click);
     if (!refused.length && keys && !(await switchKeys(keys))) refused = [`there is no keyboard to switch on: add one, node keys ${KEYS_KIND}`];

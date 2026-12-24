@@ -266,6 +266,13 @@ describe('music lines', () => {
         if ('refused' in split) throw new Error(split.refused);
         expect(byWhen(split.ops).map(({ when, ops }) => [when, ...ops.map(({ op }) => op)])).toEqual([[null], ['next', 'clear', 'level'], [17, 'track', 'bring'], ['Chorus', 'drop'], ['off']]);
         expect(parseMusic('at')).toContain('a line is one of');
+        // A name comes where it is said, and not before the track it is of.
+        const named = splitMusic('name lead Early\nat next\ntrack lead -> piano\nat 9\nname lead Late', EMPTY);
+        if ('refused' in named) throw new Error(named.refused);
+        expect(byWhen(named.ops).map(({ ops }) => ops.map((op) => ('name' in op ? op.name : op.op)))).toEqual([[], ['track', 'Early'], ['Late']]);
+        // What is there is changed at once, so that is not said below; something new is not heard before its music.
+        expect(splitMusic('at next\nset synth.cutoff 200\nclear lead', EMPTY)).toMatchObject({ refused: expect.stringContaining('above the line `at`') });
+        expect(splitMusic('at next\nnode bell audio.synth\nset bell.cutoff 200\nwire bell.audio -> mix.in\ntrack ring -> bell', EMPTY)).toMatchObject({ rest: 'node bell audio.synth\nset bell.cutoff 200\nwire bell.audio -> mix.in' });
         // What is about the whole song cannot, and says what to write.
         const waits = (text: string) => planMusic(EMPTY, (splitMusic(text, EMPTY) as { ops: MusicOp[] }).ops, players, (prefix) => `${prefix}-${++ids}`, true);
         expect(waits('tempo 90')).toMatchObject({ refused: expect.stringContaining('tempo 1=120 17=140 steps') });

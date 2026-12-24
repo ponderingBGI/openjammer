@@ -24,8 +24,8 @@ const plays = (tick: number) => useArrangementStore.setState({ isPlaying: true, 
 
 it('comes in on the next bar line while the song plays, together with what waits', () => {
     plays(2 * BAR + 100);
-    expect(bringIn(['beat'], true)).toBe(3 * BAR);
-    expect(bringIn(['lead', 'gone'], false)).toBe(3 * BAR);
+    expect(bringIn(['beat'], true).atTick).toBe(3 * BAR);
+    expect(bringIn(['lead', 'gone'], false).atTick).toBe(3 * BAR);
     expect(asked).toEqual([
         [3 * BAR, [{ kind: 'setTrackMute', trackId: 'beat', mute: false }]],
         [3 * BAR, [{ kind: 'setTrackMute', trackId: 'lead', mute: true }]],
@@ -36,10 +36,19 @@ it('comes in on the next bar line while the song plays, together with what waits
 });
 
 it('comes at once while the song stands, as one step', () => {
-    expect(bringIn(['beat', 'low', 'lead'], true)).toBeNull();
+    expect(bringIn(['beat', 'low', 'lead'], true).atTick).toBeNull();
     expect([muted(), asked]).toEqual([[], []]);
     song().undo();
     expect(muted()).toEqual(['beat', 'low']);
+});
+
+it('calls off what waits where it waits, also once another bar is next', () => {
+    plays(100);
+    bringInOrOut('beat');
+    plays(BAR + 100);
+    bringInOrOut('beat');
+    expect(asked.map(([atTick]) => atTick)).toEqual([BAR, BAR]);
+    expect(song().comesIn).toEqual([]);
 });
 
 it('stays as it is when it is pressed again before the line', () => {

@@ -2134,6 +2134,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     /** The edits of the song that wait for a beat, the nearest first. */
     let waits: { beat: number; ops: CoreOp[] }[] = [];
     let waitsSaid: ReturnType<typeof setTimeout> | undefined;
+    /** How many of the page's own are on their way: what they do is shown already, and the engine does not know of it yet. */
+    let waitsAsked = 0;
     /** The engine says all that waits, line by line (`off`, and then each edit): it is shown once the last one is here. */
     const hearWaits = (rest: string) => {
         const [, beat, ops] = /^(\S+) (.*)$/.exec(rest) ?? [];
@@ -2143,10 +2145,15 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     const showWaits = () => {
         clearTimeout(waitsSaid);
         waitsSaid = undefined;
+        if (waitsAsked) return;
         const { arrangement: arr, comesIn } = store.getState();
+        // Each is an edit of the song that those before it have made.
+        const then = cloneDoc(session.song);
         const ids = new Map((arr?.tracks ?? []).map((track) => [songId(trackOf(track)), trackOf(track)]));
         const next = waits.flatMap(({ beat, ops }) => {
-            const tracks = tracksIn(session.song, ops).flatMap(([name, how]) => (ids.has(name) ? [[ids.get(name)!, how] as const] : []));
+            const said = tracksIn(then, ops);
+            for (const op of ops) applyOp(then, op);
+            const tracks = said.flatMap(([name, how]) => (ids.has(name) ? [[ids.get(name)!, how] as const] : []));
             return tracks.length ? [{ atTick: Math.round(beat * (arr?.ppq ?? PPQ)), tracks: Object.fromEntries(tracks) }] : [];
         });
         if (!disposed && JSON.stringify(next) !== JSON.stringify(comesIn)) store.setState({ comesIn: next });
@@ -2192,6 +2199,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         asked.clear();
         coming.clear();
         adopt();
+        // What waits for its beat was said before this page came, or came back.
+        void session.cue();
         // The first song read is a document opened, which arms nothing: the
         // patch says what is armed.
         syncRecording();
@@ -2276,6 +2285,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         },
         later: async (arr, atTick, verbs) => {
             let refused: string[] = [];
+            waitsAsked++;
             // Behind the edits before it: a track made a moment ago is in the engine's song by then.
             queue = queue.then(async () => {
                 if (disposed) return;
@@ -2285,15 +2295,15 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                     await session.cue();
                     const ops = verbs ? songOps(songFrom(beat, false), doneTo(songFrom(beat, true), verbs)) : [];
                     const answer = await session.cue(verbs ? `${beat} ${ops.join('; ')}`.trim() : 'off');
-                    if (!answer.ok) refused = answer.reasons;
-                    else {
-                        await session.cue();
-                        showWaits();
-                    }
+                    if (!answer.ok) refused = answer.reasons.length ? answer.reasons : ['the engine went away before it answered'];
+                    else await session.cue();
                 } catch (error) {
                     refused = [error instanceof Error ? error.message : String(error)];
+                } finally {
+                    waitsAsked--;
                 }
-                if (!refused.length || disposed) return;
+                if (disposed) return;
+                if (!refused.length) return showWaits();
                 store.setState({ transportError: `The song refused that: ${refused.join('; ')}` });
                 // What was shown ahead of the answer is not so.
                 void session.cue();

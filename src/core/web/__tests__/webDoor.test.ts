@@ -56,6 +56,27 @@ describe('WebHub', () => {
         expect(b.heard.slice(1)).toEqual(['op set osc.level 0']);
     });
 
+    it('tells and keeps what came on its beat before an edit that is made after it', () => {
+        const news = ['song set drums.mute 0\ncue off\nok'];
+        const kept: string[] = [];
+        const table = engine({ news: () => news.shift() ?? 'ok', song: 'undo set drums.mute 0\nok', cue: 'cue off\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: ({ song }) => kept.push(...song) });
+        const a = client(hub);
+        a.say('song set drums.mute 1');
+        expect(a.heard.slice(1)).toEqual(['song set drums.mute 0', 'cue off', 'song set drums.mute 1', 'undo set drums.mute 0', 'ok']);
+        news.push('song set drums.mute 0\nok');
+        a.say('song ops set drums.mute 1; set bass.mute 1');
+        expect(kept).toEqual(['set drums.mute 0', 'set drums.mute 1', 'set drums.mute 0', 'set drums.mute 1', 'set bass.mute 1']);
+    });
+
+    it('has nothing wait for a beat in a tab that only reads, and says what does', () => {
+        const a = client(new WebHub(engine({ cue: 'cue off\nok' }), 'w', () => SOUND, { readOnly: true }));
+        a.say('cue 4 set drums.mute 1');
+        a.say('cue off');
+        a.say('cue');
+        expect(a.heard.slice(1)).toEqual([`why ${READ_ONLY}`, 'refused', `why ${READ_ONLY}`, 'refused', 'cue off', 'ok']);
+    });
+
     it("says how long ago a stretch a speaker played ended, in the engine's own frames", () => {
         const hub = new WebHub(engine({ time: 'time 144000 144000 48000\nok', made: 'ok' }), 'w', () => SOUND);
         const a = client(hub);

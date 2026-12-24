@@ -11,8 +11,9 @@ const HELD_MS = 300;
 export function MuteButton({ trackId, name, mute }: { trackId: string; name: string; mute: boolean }) {
     const down = useRef(Infinity);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
-    const press = (event: { shiftKey: boolean; timeStamp: number }) => {
-        const held = event.timeStamp - down.current > HELD_MS;
+    const press = (event: { shiftKey: boolean; timeStamp: number; detail: number }) => {
+        // A click by the keyboard (`detail` 0) was never held down.
+        const held = event.detail > 0 && event.timeStamp - down.current > HELD_MS;
         down.current = Infinity;
         const state = useArrangementStore.getState();
         if (event.shiftKey || held || state.comesIn.some(({ tracks }) => typeof tracks[trackId] === 'boolean')) bringInOrOut(trackId);

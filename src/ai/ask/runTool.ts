@@ -37,6 +37,7 @@ import { changeSettings, readSettings, type AskSettingsPatch } from './settings'
 import { chosenInSong, type ChosenInSong } from '../../song/chosen';
 import type { Arrangement } from '../../song/types';
 import { heldOf } from './chosen';
+import { CUE_KIND } from '../../core/cue';
 import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './music';
 import { printPlayed, takePlayed } from './played';
 import { EDIT_SONG, editSong, printWaits, readSong, waitUntil, whyNoMusic, writeMusic } from './song';
@@ -318,19 +319,24 @@ function unheardAt({ model, prefix }: Scope, added: readonly string[], patch: Co
         const kind = model.kinds.get(node.kind);
         return kind?.in.some(isSound) && !kind.out.some(isSound) ? [id] : [];
     });
-    const heard = new Set([...outs, ...ends]);
     const wires = [...patch.wires].map(([to, from]) => [to.slice(0, to.indexOf('.')), from.slice(0, from.indexOf('.'))] as const);
-    for (let grew = true; grew; ) {
-        grew = false;
-        for (const [to, from] of wires) {
-            if (heard.has(to) && !heard.has(from)) {
-                heard.add(from);
-                grew = true;
-            }
+    const reaching = (these: readonly string[]) => {
+        const all = new Set(these);
+        for (let size = -1; size < all.size; ) {
+            size = all.size;
+            for (const [to, from] of wires) if (all.has(to)) all.add(from);
         }
-    }
-    const silent = sounds.filter((id) => !heard.has(id)).map((id) => prefix + id);
-    return silent.length ? ` Not heard, since it reaches no ${group ? 'output of its group' : 'audio.out'}: ${silent.join(', ')}.` : '';
+        return all;
+    };
+    // The headphones are for one pair of ears, and not for the room.
+    const isPhones = (id: string) => patch.nodes.get(id)?.kind === CUE_KIND;
+    const heard = reaching([...outs, ...ends.filter((id) => !isPhones(id))]);
+    const cued = reaching(ends.filter(isPhones));
+    const quiet = sounds.filter((id) => !heard.has(id));
+    const named = (ids: readonly string[]) => ids.map((id) => prefix + id).join(', ');
+    const [phones, silent] = [quiet.filter((id) => cued.has(id)), quiet.filter((id) => !cued.has(id))];
+    return (phones.length ? ` Heard in the headphones only, not in the room: ${named(phones)}.` : '')
+        + (silent.length ? ` Not heard, since it reaches no ${group ? 'output of its group' : 'audio.out'}: ${named(silent)}.` : '');
 }
 
 async function look(binding: CoreGraphBinding, what: string, of: string): Promise<ToolAnswer> {

@@ -20,7 +20,9 @@ export function ComesIn({ trackId }: { trackId: string }) {
 function Filling({ until, className }: { until: number; className: string }) {
     const [seconds] = useState(() => {
         const { arrangement, currentTick } = useArrangementStore.getState();
-        return arrangement ? Math.max(0, tickToSeconds({ ...arrangement, ...songClock() }, until - currentTick())) : 0;
+        if (!arrangement) return 0;
+        const song = { ...arrangement, ...songClock() };
+        return Math.max(0, tickToSeconds(song, until) - tickToSeconds(song, currentTick()));
     });
     return <span className={className} aria-hidden="true" style={{ animationDuration: `${seconds}s` }} />;
 }

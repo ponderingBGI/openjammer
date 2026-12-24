@@ -14,8 +14,7 @@ import type { Location } from './types';
 
 const song = () => useArrangementStore.getState();
 
-const spansNow = (): SectionSpan[] => {
-    const { arrangement } = song();
+const spansNow = (arrangement = song().arrangement): SectionSpan[] => {
     return arrangement ? sectionSpans(arrangement.locations ?? [], arrangementLengthTicks(arrangement)) : [];
 };
 
@@ -51,9 +50,9 @@ export function goTo(id: string, now = false): number | null {
 export const plainName = (name: string): string => name.replace(/^(first|second|third|last|final)\s+(?=\S)|\s*\d+$/gi, '') || name;
 
 /** The section of that name, with its number or without: of several the next one from here, for a song goes on. */
-export function sectionNamed(name: string): string | undefined {
+export function sectionNamed(name: string, arrangement = song().arrangement): string | undefined {
     const said = name.trim().toLowerCase();
-    const spans = spansNow().filter(({ location }) => location.id !== undefined);
+    const spans = spansNow(arrangement).filter(({ location }) => location.id !== undefined);
     const exact = spans.filter(({ location }) => location.name.toLowerCase() === said);
     const found = exact.length ? exact : spans.filter(({ location }) => plainName(location.name).toLowerCase() === said);
     const at = song().currentTick();

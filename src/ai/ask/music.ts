@@ -149,7 +149,9 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     const [newTracks, newNodes, newShared] = [says(/^track (\S+) -> /), says(/^(?:node|group) (\S+) /), says(/^share (\S+) /)];
     /** The lane of an effect that tracks share goes by the name of the effect, which is a node too. */
     const isShared = (id: string) => newShared.has(id) || Boolean(song?.tracks.some((track) => track.shared && isCalled(track, id)));
-    const names: MusicOp[] = [];
+    const names: { op: Extract<MusicOp, { op: 'name' }>; part: number }[] = [];
+    /** Which part of the edit a line is in: what is so at once, and one for each `at`. */
+    const part = () => ops.filter(({ op }) => op === 'at').length;
     const gone = new Set<string>();
     // What `gain` and `pan` are said of: a node of that name has inputs of its own.
     const isTrack = (id: string) => !newNodes.has(id) && (isShared(id) || song?.tracks.some((track) => track.id !== undefined && songId(track.id) === id) || (titleOf(id) === undefined && (newTracks.has(id) || song?.tracks.some((track) => isCalled(track, id)))));
@@ -174,7 +176,7 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             const name = NAME_LINE.exec(withoutRemark(line).trim())?.[2] ?? '';
             // A track the edit itself makes: called so once it is there, and a node of that id beside it too.
             if (name && newTracks.has(id!)) {
-                names.push({ op: 'name', track: id!, name });
+                names.push({ op: { op: 'name', track: id!, name }, part: part() });
                 if (newNodes.has(id!) || titleOf(id!) !== undefined) rest.push(line);
                 continue;
             }
@@ -188,6 +190,9 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             if (typeof op === 'string') return { refused: `line ${i + 1}, ${line.trim()}: ${op}` };
             ops.push(op);
         } else {
+            // Something new is not heard before the music comes to it; a change of what is there is at once.
+            const about = line.trim().split(/\s+/).slice(1).map((one) => one.split('.')[0]!);
+            if (part() && !about.some((one) => newNodes.has(one))) return { refused: `line ${i + 1}, ${line.trim()}: only music waits for its place, and this would change the patch at once: write it above the line \`at\`` };
             rest.push(line);
             if (word === 'del' && !newNodes.has(id!)) gone.add(id!);
         }
@@ -200,8 +205,11 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     });
     // What moves over time needs its track, which may be made further down.
     const turn = ({ op }: MusicOp) => (op === 'automate' || op === 'level' || op === 'heard' ? 2 : op === 'share' ? 1 : 0);
-    const inTurn = byWhen(ops).flatMap(({ when, ops }) => {
-        const mine = names.filter((name) => ops.some((op) => op.op === 'track' && name.op === 'name' && op.id === name.track));
+    const parts = byWhen(ops);
+    // Where it is said, and not before the track is there.
+    const madeIn = (track: string) => parts.findIndex(({ ops }) => ops.some((op) => op.op === 'track' && op.id === track));
+    const inTurn = parts.flatMap(({ when, ops }, at) => {
+        const mine = names.filter(({ op, part }) => at === Math.max(part, madeIn(op.track))).map(({ op }) => op);
         return [...(when === null ? [] : [{ op: 'at' as const, when }]), ...ops.sort((a, b) => turn(a) - turn(b)), ...(when === null ? still : []), ...mine];
     });
     return { ops: inTurn, rest: rest.join('\n') };
@@ -689,6 +697,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 const [to, from] = one && other?.shared && !one.shared ? [other, one] : [one, other];
                 if (to?.shared && from && from !== to) {
                     if (op.points.some(({ value }) => value < 0 || value > 1)) return { refused: `${op.node}.${op.port} is how much goes there: 0 to 1` };
+                    if (waits) return { refused: `how much of ${op.node} goes to ${op.port} cannot wait: write that line above the line \`at\`, with the bars it moves in` };
                     plan.moves.push({ from: songId(nameOf(from)), to: songId(nameOf(to)), line: op });
                     break;
                 }

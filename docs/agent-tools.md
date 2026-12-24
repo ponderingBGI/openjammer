@@ -57,8 +57,8 @@ bring drums choir
 ```
 
 All the music below an `at` waits for that bar, that section or the next bar line, and comes there as one.
-Several can wait, each for a place of its own; writing for one again takes the place of what waited there,
-and `at off` calls all of it off. `look patch` says what waits (`# at bar 17: drums comes in`). To write the next
+Several can wait, each for a place of its own; writing for one again adds to what
+waits there (`clear` takes notes out of it again), and `at off` calls all of it off. `look patch` says what waits (`# at bar 17: drums comes in`). To write the next
 part when it is time, an agent asks `transport` to `wait` for a bar, for a section or for `next`: it is answered
 when the song is there, or after 45 seconds with where the song is, for a call that lasts longer is given up on
 the way. Each player of an orchestra is a track of its own, which plays its instrument by itself: no
