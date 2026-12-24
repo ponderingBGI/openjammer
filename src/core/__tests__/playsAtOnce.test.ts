@@ -1,10 +1,13 @@
 /** What a person adds is heard without a cable drawn by hand, wherever there is one place for it. */
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { loadLibrary } from '../../midi/deviceStore';
 import shipped from './fixtures/kinds.json';
 import { goesOnAWire } from '../kindActions';
 import { patchAfter } from '../joins';
 import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce } from '../playsAtOnce';
+import { padHasJob } from '../drumPads';
+import { handLines } from '../keyboardInHand';
 import { againLines, emptyOverlay, takeCopy } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 
@@ -243,4 +246,41 @@ describe('a copy', () => {
 
 it('leaves everything else loose, above all what would sound by itself', () => {
     for (const kind of ['audio.in', 'audio.sine', 'audio.mix', 'keys.in', 'audio.out', 'ctl.lfo', 'audio.click', 'ctl.transport']) expect(add(kind), kind).toBeNull();
+});
+
+describe('a drum kit beside a controller with pads', () => {
+    beforeAll(loadLibrary);
+    const at = (patch: string[]) => ({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) });
+    const LAB = START.map((line) => line.replace('node keys keys.in', 'node keys midi.in name="Minilab3 MIDI"'));
+
+    it('is played by its pads, and its keys stay with the instrument', () => {
+        const lines = add('audio.drums', LAB)!;
+        expect(lines).toContain('wire keys.pads -> drums.notes');
+        expect(lines).not.toContain('unwire voice.notes');
+        const joined = [...LAB, ...lines.filter((line) => !line.startsWith('unwire'))];
+        // The kit that is chosen has its pads, and leaves the keys alone.
+        expect(handLines(at(joined), 'keys', 'drums')).toEqual([]);
+        // A second kit finds the pads taken.
+        expect(add('audio.drums', joined)!.join()).not.toContain('.pads');
+    });
+
+    it('stays loose beside the keys of the computer, and a controller nobody knows', () => {
+        expect(add('audio.drums')!.join()).not.toContain('.pads');
+        expect(add('audio.drums', LAB.map((line) => line.replace('Minilab3', 'Nameless')))!.join()).not.toContain('.pads');
+    });
+
+    it('keeps the pads when the keys go on to an instrument', () => {
+        const drums = [...LAB.map((line) => line.replace('keys.notes -> voice', 'keys.notes -> kit')), 'node kit audio.drums', 'node b audio.out', 'wire kit.audio -> b.audio'];
+        expect(handLines(at(drums), 'keys', 'voice')).toEqual(expect.arrayContaining(['wire keys.notes -> voice.notes', 'wire keys.pads -> kit.notes']));
+    });
+});
+
+describe('a pad with a job of its own', () => {
+    it('is one whose output is wired, in either bank', () => {
+        const graph = {
+            nodes: new Map([['m', { data: { map: 'p1=n36|44@10 p2=n37@10' } }]]),
+            connections: new Map([['w', { sourceNodeId: 'm', sourcePortId: 'p1' }]]),
+        } as unknown as Parameters<typeof padHasJob>[0];
+        expect([36, 44, 37, 38].map((key) => padHasJob(graph, 'm', key))).toEqual([true, true, false, false]);
+    });
 });

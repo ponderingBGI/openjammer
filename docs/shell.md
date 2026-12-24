@@ -127,7 +127,8 @@ over the paper, until a word is typed.
   with none chosen on the one under the pointer), or pinch into the card. Out again with
   `Escape`, the path in the top bar, or a pinch the other way.
 - **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
-  MIDI device can be read and turned at full size (`cardRoom.ts`).
+  MIDI device can be read and turned at full size (`cardRoom.ts`), and a built-in
+  instrument, whose inside nobody can change, shows its dials.
 - **It never makes you wait.** The level you go to is live at once: only the one you leave is a
   still picture (`[data-ghost]`, `inert`). Turning round half way takes the speed along. A pinch
   holds the way in the hand, and let go early it falls back.
@@ -185,6 +186,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   card to "rename". It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
   hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
+- **The chosen cards become one** (`Ctrl+G`, or "group"), and a group its cards again (`Ctrl+Shift+G`).
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.

@@ -93,7 +93,8 @@ test('a missing sample is supplied from the node, and another file replaces it',
     await card.locator('input[type="file"]').setInputFiles(toneFile);
     await expect.poll(() => readFileSync(patch, 'utf8')).toContain(`blob:${toneHash}:My-Tone-1.wav`);
     await expect(slot).toHaveAttribute('data-sample-state', 'loaded');
-    expect(readdirSync(`${patch}.blobs`)).toContain(toneHash);
+    // The card has it from the first moment; the bytes follow.
+    await expect.poll(() => readdirSync(`${patch}.blobs`)).toContain(toneHash);
     // One step of undo puts the kick back.
     await page.mouse.click(400, 20);
     await page.keyboard.press('Control+z');

@@ -1,0 +1,26 @@
+/* The pieces of a sample, over its wave: in the box of the crop, under its handles. */
+.core-slices {
+    position: absolute;
+    inset: var(--space-xs);
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+}
+
+.core-slices__piece {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+}
+.core-slices__piece + .core-slices__piece { border-left: 1px solid var(--border-strong); }
+.core-slices__piece:hover { background: color-mix(in oklab, var(--text-primary) 10%, transparent); }
+
+/* As much of the piece as has been heard. */
+.core-slices__heard {
+    position: absolute;
+    inset: 0;
+    background: var(--audio-connection);
+    opacity: 0;
+    transform-origin: left;
+    pointer-events: none;
+}
