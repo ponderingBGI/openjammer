@@ -15,6 +15,7 @@ mod core_engine;
 mod folders;
 mod fs;
 mod logging;
+mod paper;
 mod update_gate;
 mod updater;
 
@@ -214,7 +215,8 @@ pub fn run() {
             core_engine::core_rust_install,
             core_engine::core_rust_install_from_settings,
             core_engine::core_rust_cancel,
-            core_engine::core_rust_remove
+            core_engine::core_rust_remove,
+            paper::window_paper
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenJammer tauri application")
@@ -265,7 +267,9 @@ fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
         .cloned()
         .ok_or("tauri.conf.json names no main window")?;
     config.url = WebviewUrl::App(core_engine::CORE_PAGE.into());
-    let window = WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
+        .background_color(paper::last(app.handle()))
+        .build()?;
     load_again_after_a_crash(&window)?;
     Ok(())
 }

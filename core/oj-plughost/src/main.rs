@@ -55,7 +55,9 @@
 //!
 //! When standard input closes, the engine has gone, and so does this.
 
-use oj_hosting::{HostedEvent, HostedPlugin, MainSide, ParamGesture, Place, PluginDescriptor};
+use oj_hosting::{
+    HostedEvent, HostedPlugin, MainSide, ParamGesture, Place, PluginDescriptor, Song,
+};
 use oj_wire::{first, kind, Region};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
@@ -339,7 +341,14 @@ fn run(
         }
         let song = region.song();
         plugin.set_song(
-            song.map(|s| (s.playing, f64::from(s.bpm), f64::from(s.beats))),
+            song.map(|s| Song {
+                playing: s.playing,
+                bpm: f64::from(s.bpm),
+                beats: f64::from(s.beats),
+                bar: s.bar as i32 - 1,
+                bar_start: f64::from(s.bar_start),
+                meter: (s.per_bar as u16, s.unit as u16),
+            }),
             frames,
         );
         for (channel, buffer) in ins.iter_mut().enumerate() {

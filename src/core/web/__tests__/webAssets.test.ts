@@ -5,16 +5,16 @@
  */
 
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { PortSocket } from '../portSocket';
 import { decodeUtf8Plain, encodeUtf8Plain } from '../utf8';
 import { OTHER_BUILD, loadBundle, loadExample, reachesOutside, readIndex, type Fetcher } from '../webAssets';
 
-const text = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
-const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+const hash = (s: string | Uint8Array) => createHash('sha256').update(s).digest('hex');
 
 /** A folder of files by name, as a fetcher that records what was asked. */
-function folder(files: Record<string, string>): Fetcher & { asked: string[] } {
+function folder(files: Record<string, string | Uint8Array>): Fetcher & { asked: string[] } {
     const asked: string[] = [];
     return {
         asked,
@@ -22,7 +22,7 @@ function folder(files: Record<string, string>): Fetcher & { asked: string[] } {
             asked.push(url);
             const name = url.replace(/^base\//, '');
             if (!(name in files)) throw new Error(`${url}: 404`);
-            return text(files[name]!);
+            return new Uint8Array(Buffer.from(files[name] as string)).buffer;
         },
         async sha256(bytes) {
             return createHash('sha256').update(new Uint8Array(bytes)).digest('hex');
@@ -32,13 +32,19 @@ function folder(files: Record<string, string>): Fetcher & { asked: string[] } {
 
 const SYNTHS = { id: 'synths', title: 'Synths', says: 'Make sound', on: false, start: false, stays: false, desktop: false, kinds: ['audio.saw'], plugins: [], surface: null, opens: [{ ending: '.x', into: 'audio.saw.x', like: null }], needs: [] };
 const ADDONS = JSON.stringify([SYNTHS]);
+const pack = (...parts: string[]) => new Uint8Array(gzipSync(parts.join('')));
+const [SAW, MODULE] = ['kind audio.saw', 'saw'];
+const PACK = pack(SAW, MODULE);
+const saw = { id: 'audio.saw', manifest: SAW.length, module: { bytes: MODULE.length, memory: 65536, state: 4 } };
+/** What an index says of a pack. */
+const packed = (bytes: Uint8Array, parts: unknown) => ({ file: 'kinds.pack', sha256: hash(bytes), parts });
 
 function index(over: Record<string, unknown> = {}) {
     return JSON.stringify({
-        version: 1,
+        version: 2,
         engine: { file: 'oj_web.wasm', sha256: hash('engine') },
         addons: { file: 'addons.json', sha256: hash(ADDONS) },
-        kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.saw.oj', sha256: hash('kind audio.saw') }, module: { file: 'kinds/audio.saw.wasm', sha256: hash('saw'), memory: 65536, state: 4 } }],
+        kinds: packed(PACK, [saw]),
         examples: [{ name: 'wobble', patch: { file: 'examples/wobble.oj', sha256: hash('node out audio.out') } }],
         sounds: [],
         ...over,
@@ -48,8 +54,7 @@ function index(over: Record<string, unknown> = {}) {
 const FILES = {
     'addons.json': ADDONS,
     'oj_web.wasm': 'engine',
-    'kinds/audio.saw.oj': 'kind audio.saw',
-    'kinds/audio.saw.wasm': 'saw',
+    'kinds.pack': PACK,
     'examples/wobble.oj': 'node out audio.out',
 };
 
@@ -68,7 +73,8 @@ describe('kinds that reach outside', () => {
 
     it('refuses an index that lists such a kind, even when every hash is right', async () => {
         const manifest = 'kind audio.saw\nneeds net';
-        const fetcher = folder({ ...FILES, 'kinds/audio.saw.oj': manifest, 'index.json': index({ kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.saw.oj', sha256: hash(manifest) } }] }) });
+        const bytes = pack(manifest);
+        const fetcher = folder({ ...FILES, 'kinds.pack': bytes, 'index.json': index({ kinds: packed(bytes, [{ id: 'audio.saw', manifest: manifest.length }]) }) });
         await expect(loadBundle('base/', 'wobble', fetcher)).rejects.toThrow('audio.saw: it needs net, and a page runs no such kind');
     });
 });
@@ -78,14 +84,24 @@ describe('the engine’s files', () => {
         const fetcher = folder({ ...FILES, 'index.json': index() });
         const bundle = await loadBundle('base/', 'wobble', fetcher);
         expect(bundle.patch).toBe('node out audio.out');
-        expect(bundle.kinds.map((k) => [k.id, k.manifest])).toEqual([['audio.saw', 'kind audio.saw']]);
+        expect(bundle.kinds).toEqual([{ id: 'audio.saw', manifest: SAW, module: new Uint8Array(Buffer.from(MODULE)).buffer, size: { memory: 65536, state: 4 } }]);
         expect(bundle.addons).toEqual([SYNTHS]);
         expect(fetcher.asked.every((url) => url.startsWith('base/'))).toBe(true);
     });
 
     it('refuses a file whose bytes are not the ones listed', async () => {
-        const fetcher = folder({ ...FILES, 'kinds/audio.saw.wasm': 'something else', 'index.json': index() });
-        await expect(loadBundle('base/', 'wobble', fetcher)).rejects.toThrow(/kinds\/audio\.saw\.wasm is not the file/);
+        const fetcher = folder({ ...FILES, 'kinds.pack': pack('something else'), 'index.json': index() });
+        await expect(loadBundle('base/', 'wobble', fetcher)).rejects.toThrow(/kinds\.pack is not the file/);
+    });
+
+    it('takes each kind out of the pack, and refuses one that is longer or shorter than the index says', async () => {
+        const [chorus, inside] = ['kind audio.chorus # é', 'node d audio.delay'];
+        const bytes = pack(chorus, inside, SAW, MODULE);
+        const parts = [{ id: 'audio.chorus', manifest: Buffer.byteLength(chorus), inside: inside.length }, saw];
+        const load = (said: unknown) => loadBundle('base/', 'wobble', folder({ ...FILES, 'kinds.pack': bytes, 'index.json': index({ kinds: packed(bytes, said) }) }));
+        expect((await load(parts)).kinds.map((k) => [k.manifest, k.inside, k.module?.byteLength])).toEqual([[chorus, inside, undefined], [SAW, undefined, MODULE.length]]);
+        await expect(load([parts[0]])).rejects.toThrow(/not as long as its index says/);
+        await expect(load([...parts, saw])).rejects.toThrow(/not as long as its index says/);
     });
 
     it('refuses add-ons that are not listed, not the ones listed, or not of the shape', async () => {
@@ -99,18 +115,20 @@ describe('the engine’s files', () => {
     });
 
     it('refuses an index that would fetch from anywhere but its own folder', () => {
-        for (const file of ['../secret', 'https://example.com/x.wasm', '/etc/passwd', 'kinds/a/../../x.oj', 'kinds/x.js', 'examples/x.wasm']) {
+        for (const file of ['../secret', 'https://example.com/x.wasm', '/etc/passwd', 'examples/a/../../x.oj', 'kinds/x.js', 'examples/x.wasm']) {
             expect(() => readIndex(index({ examples: [{ name: 'x', patch: { file, sha256: hash('x') } }] }))).toThrow();
         }
-        expect(() => readIndex(index({ engine: { file: 'kinds/audio.saw.wasm', sha256: hash('x') } }))).toThrow(/another file as the engine/);
-        expect(() => readIndex(index({ kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.sine.oj', sha256: hash('x') } }] }))).toThrow(/not where a kind's is/);
-        expect(() => readIndex(index({ kinds: [{ id: '../x', manifest: { file: 'kinds/x.oj', sha256: hash('x') } }] }))).toThrow(/names a kind badly/);
-        expect(() => readIndex(index({ version: 2 }))).toThrow(/version 1/);
+        expect(() => readIndex(index({ engine: { file: 'kinds.pack', sha256: hash('x') } }))).toThrow(/another file as the engine/);
+        expect(() => readIndex(index({ kinds: { ...packed(PACK, []), file: 'addons.json' } }))).toThrow(/another file as the kinds/);
+        expect(() => readIndex(index({ kinds: packed(PACK, [{ ...saw, id: '../x' }]) }))).toThrow(/names a kind badly/);
+        expect(() => readIndex(index({ kinds: packed(PACK, [{ ...saw, manifest: -1 }]) }))).toThrow(/how long its texts are/);
+        expect(() => readIndex(index({ kinds: packed(PACK, [{ ...saw, module: { ...saw.module, state: undefined } }]) }))).toThrow(/size is not said/);
+        expect(() => readIndex(index({ version: 1 }))).toThrow(/version 2/);
         // Lists it cannot walk are refused here, not where they are walked.
         for (const over of [{ kinds: undefined }, { examples: undefined }, { kinds: {} }, { examples: 'wobble' }]) {
             expect(() => readIndex(index(over))).toThrow(/lists of kinds and examples/);
         }
-        expect(readIndex(index({ kinds: [], examples: [] })).examples).toEqual([]);
+        expect(readIndex(index({ kinds: packed(PACK, []), examples: [] })).examples).toEqual([]);
     });
 
     it('says how to stage the engine when it is not there', async () => {

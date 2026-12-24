@@ -13,7 +13,7 @@ use crate::sound::{Bell, Sound};
 use crate::BLOCK;
 use oj_core::Const;
 use oj_wire::first;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,10 @@ const LOOK: Duration = Duration::from_millis(2);
 
 /// How long the card waits for the sound's thread to run ahead of others.
 const ASKED: Duration = Duration::from_millis(100);
+
+/// Counts the blocks made for a sound card, for who looks whether the engine
+/// hangs (`keeper.rs`).
+pub static BLOCKS: AtomicU32 = AtomicU32::new(0);
 
 pub struct Stage {
     pub player: Player,
@@ -205,6 +209,7 @@ impl Stage {
             let others = self.sides.on_main(&sandbox.buses);
             sound.push_all(&sandbox.output, sandbox.channels, frames, others);
             sound.give();
+            BLOCKS.fetch_add(1, Ordering::Relaxed);
             // The nodes routed to a device of their own, after the main
             // output, so that it has its block first.
             let muted = sound.muted();
