@@ -18,7 +18,8 @@ async function byName(page: Page, words: string, title = words): Promise<void> {
     await page.keyboard.type(words);
     await expect(page.getByRole('option').first()).toContainText(title, { ignoreCase: true });
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('option')).toHaveCount(0);
+    // Its own list: a card that was just added may have one too.
+    await expect(page.getByRole('dialog', { name: 'Ask' })).toHaveCount(0);
 }
 
 test('the first tempo of a project stays, and the song plays, stops, clicks and is taken back by name', async ({ page }) => {
