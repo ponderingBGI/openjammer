@@ -20,7 +20,7 @@ import { AUTOMATION_LANE_HEIGHT, glide, placeAtY, showLine, yOnLine } from './au
 import { scrollAtEdge } from './edgeScroll';
 import { sayDb, sayPan } from './laneLevel';
 import { ownPointerGesture } from './pointerGestureLifetime';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { timebase } from '../../song/time';
 import { HINTS } from '../../hints';
 
@@ -84,7 +84,7 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
         const rawTick = Math.max(0, xOf(event) / pxPerTick);
         const context = useEditingContextStore.getState();
         const tb = timebase(arrangement);
-        const result = snapTimeline({ rawTick, gridUnitTicks: gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick), anchorTicks: arrangement.tracks.flatMap((item) => item.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])])), pxPerTick, mode: context.snapMode, target: context.snapTarget });
+        const result = snapTimeline({ rawTick, ...gridAt(tb, context.gridUnit, rawTick, pxPerTick), anchorTicks: arrangement.tracks.flatMap((item) => item.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])])), pxPerTick, mode: context.snapMode, target: context.snapTarget });
         context.setSnapIndicatorTick(result.indicatorTick);
         return Math.round(result.tick);
     };

@@ -36,6 +36,7 @@ import { setSongLook } from '../songLook';
 import { insidesOf, setRenderSource } from './webRender';
 import { ShippedSounds } from './shippedSounds';
 import { soundIs, useSoundsComing } from './soundsComing';
+import { untilHere } from './soundFiles';
 import { engineKinds, soundDecoder } from './webDecode';
 import { MadeSounds } from './webMade';
 import { WebPictures } from './webPictures';
@@ -128,12 +129,19 @@ export type BeforeOpen = (kinds: () => Promise<Map<string, Kind>>) => Promise<un
 
 export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen): Promise<WebCore> {
     const bundle: WebBundle = await loadBundle(folder(), example, undefined, corePin());
-    // Copies for the second engine, which decodes sounds (`webDecode.ts`) and renders (`webRender.ts`): the first ones go to the audio thread.
+    // Copies for the engines in workers, which render (`webRender.ts`) and make pictures: the first ones go to the audio thread.
     const engineBytes = bundle.engine.slice(0);
     const kindsKept = bundle.kinds.map((kind) => (kind.module ? { ...kind, module: kind.module.slice(0) } : kind));
     // Before any sound or project: nothing plays yet, so nothing is cut. The kinds are asked of the kept copy, which stays whole.
     await before?.(() => engineKinds(engineBytes, kindsKept));
-    const decoder = soundDecoder(engineBytes);
+    /** The sounds of the song being decoded. */
+    const decoding = new Set<string>();
+    // A sound that waits for what reads it is said as a problem, and plays once that came.
+    const reader = untilHere(bundle.files, (why) => {
+        console.warn(`[core] what reads sound files could not be fetched, and is tried again: ${why}`);
+        for (const hash of decoding) node.port.postMessage({ type: 'decoded', hash, why: 'what reads it could not be fetched yet, and is tried again', absent: true });
+    });
+    const decoder = soundDecoder(reader.files);
     const context = new AudioContext({ latencyHint: 'interactive' });
     await context.audioWorklet.addModule(processorUrl);
     const node = new AudioWorkletNode(context, 'oj-web', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCountMode: 'max', channelInterpretation: 'discrete' });
@@ -210,7 +218,6 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
     pictures.named = (names) => node.port.postMessage({ type: 'videos', names });
     // The sounds the song plays go to the engine decoded, off the audio thread.
-    const decoding = new Set<string>();
     const decodeFor = async (hashes: Iterable<string>) => {
         for (const hash of hashes) {
             if (decoding.has(hash)) continue;
@@ -218,7 +225,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             try {
                 const bytes = await desk.bytes(hash);
                 const decoded = bytes ? await decoder.decode(hash, bytes) : { why: 'this page does not hold its bytes' };
-                if ('why' in decoded) node.port.postMessage({ type: 'decoded', hash, why: decoded.why });
+                if ('why' in decoded) node.port.postMessage({ type: 'decoded', hash, why: decoded.why, absent: !bytes });
                 else node.port.postMessage({ type: 'decoded', hash, sound: decoded.sound }, [decoded.sound.samples.buffer]);
             } finally {
                 decoding.delete(hash);
@@ -228,7 +235,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
 
     // The songs its players play are read off the audio thread too, and go to the engine a part at a time.
     const songs = new SongReader(
-        engineBytes,
+        reader.files,
         (hash) => desk.bytes(hash),
         (hash, news) => node.port.postMessage({ type: 'song', hash, news }, 'part' in news ? [news.part.buffer] : []),
         (line) => node.port.postMessage({ type: 'waved', line }),
@@ -372,9 +379,12 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     const unwatch = watchDelay(context, () => told, tell);
 
     const problems = await booted;
+    // What reads sound files comes now that the page plays, before anyone adds one: a set may lose its network.
+    void reader.files();
     // A render is made of what the page plays, in a worker of its own.
     setRenderSource({
         engine: engineBytes,
+        files: bundle.files,
         kinds: kindsKept,
         snapshot: async () => {
             // A render's snapshot is kept by no version: Back still waits for one that holds a take.
@@ -385,7 +395,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         },
         bytes: async (hash) => (await desk.bytes(hash)) ?? shipped.bytes(hash),
     });
-    setPageSound({ context, bytes: (hash) => desk.bytes(hash) });
+    setPageSound({ context, bytes: async (hash) => (await desk.bytes(hash)) ?? shipped.kept(hash) });
     // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
     void keeper
         ?.opened(project.firstSummary)
@@ -414,6 +424,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             setRenderSource(null);
             setSongLook(null);
             setPageSound(null);
+            reader.close();
             decoder.close();
             songs.close();
             shipped.close();

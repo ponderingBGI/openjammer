@@ -28,7 +28,7 @@ import { laneOf, type OpenLane } from './beginSong';
 import { chosenInSongAt } from './chosen';
 import { EARLY_MS, keepPhrase, phraseEnd, phraseWindow, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
 import { lanesInSight, loopAt, playFrom, type Loop } from './playInk';
-import { DEFAULT_PPQ, timebase } from './time';
+import { barEnd, barStart, DEFAULT_PPQ, meterAt, timebase, type Timebase } from './time';
 
 /** A hand on L this late still means the beat that has just gone by, and what began there is heard at once. */
 const LATE_MS = 150;
@@ -45,15 +45,17 @@ const FASTEST_BPM = 190;
 type Strokes = readonly Pick<InkNote, 'tick' | 'pitch'>[];
 
 /** The bars from the first stroke to the last, or to the bar line that is nearest to `now` when L comes before that. */
-export function barsPlayed(strokes: Strokes, now: number, bar: number, perMs: number): [from: number, to: number] {
+export function barsPlayed(strokes: Strokes, now: number, tb: Timebase, perMs: number): [from: number, to: number] {
     const early = EARLY_MS * perMs;
     const ticks = strokes.map(({ tick }) => tick + early);
-    const barOf = (tick: number) => Math.floor(tick / bar) * bar;
-    const from = barOf(Math.min(...ticks));
-    const last = barOf(Math.max(...ticks));
+    const from = barStart(tb, Math.min(...ticks));
+    const last = barStart(tb, Math.max(...ticks));
     // One stroke on the next one is where a beat ends, not a bar of it.
     const ends = last > from && ticks.every((tick) => tick < last || tick - early - last < SAME_MS * perMs);
-    return [from, Math.min(ends ? last : last + bar, Math.max(from + bar, Math.round(now / bar) * bar))];
+    const next = (line: number) => barEnd(tb, line + 1);
+    if (now === Infinity) return [from, ends ? last : next(last)];
+    const [before, behind] = [barStart(tb, now), next(barStart(tb, now))];
+    return [from, Math.min(ends ? last : next(last), Math.max(next(from), now - before < behind - now ? before : behind))];
 }
 
 /**
@@ -181,13 +183,12 @@ function layDown(all: readonly Played[], at: number, [from, to]: readonly [numbe
 /** Close the loop around what was played along with the song. */
 function closeAlong(all: readonly Played[], at: number): void {
     const { arrangement, isPlaying, currentTick } = useArrangementStore.getState();
-    const { ticksPerBar } = timebase(arrangement!);
     const perMs = all[0]!.phrase.ticksPerMs;
     const now = isPlaying ? currentTick() - (performance.now() - at) * perMs : Infinity;
     const strokes = all.flatMap(({ phrase }) => (phrase.take
         ? [0, Math.max(0, (phraseEnd(phrase, at) - phrase.startedAt) * perMs - EARLY_MS * perMs - 1)].map((tick) => ({ tick: phrase.startTick + tick, pitch: -1 }))
         : phrase.notes.map(({ tick, pitch }) => ({ tick: phrase.startTick + tick, pitch }))));
-    const [from, to] = barsPlayed(strokes, now, ticksPerBar, perMs);
+    const [from, to] = barsPlayed(strokes, now, timebase(arrangement!), perMs);
     const inRound = all.map(({ phrase, on }) => ({
         on,
         phrase: phrase.take ? phrase : { ...phrase, startTick: from, notes: oneRound(heldUntil(phrase, at).map((note) => ({ ...note, tick: phrase.startTick + note.tick - from })), to - from, perMs) },
@@ -252,8 +253,10 @@ function closeFree(all: readonly Played[], at: number, said: boolean): boolean {
     const { arrangement } = useArrangementStore.getState();
     const { ppq = DEFAULT_PPQ } = arrangement ?? {};
     const tempoBpm = tempoNow() ?? (60_000 * all[0]!.phrase.ticksPerMs) / DEFAULT_PPQ;
-    const { ticksPerBar } = timebase(arrangement ?? { tempoBpm });
     const zero = Math.min(...all.map(({ phrase }) => phrase.startedAt));
+    const { phrase: main, on } = all.find(({ phrase }) => phrase.startedAt === zero)!;
+    const tb = timebase(arrangement ?? { tempoBpm });
+    const { ticksPerBar } = meterAt(tb, main.startTick);
     const strokes = strokesOf(all, at);
     const last = Math.max(...strokes.map(({ ms }) => ms));
     const inTime = !said && at - zero - last < RHYTHM_MS;
@@ -272,9 +275,8 @@ function closeFree(all: readonly Played[], at: number, said: boolean): boolean {
     const long = Math.max(once, ticksPerBar);
     /** Less than a bar is heard as often as it takes to fill one. */
     const rounds = Array.from({ length: Math.round(long / once) }, (_, round) => round * once);
-    const { phrase: main, on } = all.find(({ phrase }) => phrase.startedAt === zero)!;
     const track = arrangement?.tracks.find((item) => (item.id ?? item.ref) === on);
-    const from = first ? Math.floor(main.startTick / ticksPerBar) * ticksPerBar : phraseWindow(main, track, ticksPerBar, at).from;
+    const from = first ? barStart(tb, main.startTick) : phraseWindow(main, track, tb, at).from;
     const inRound = all.map(({ phrase, on: lane }) => {
         const ticks = (tick: number) => (tick / phrase.ticksPerMs) * scale;
         const begins = (phrase.startedAt - zero) * scale;

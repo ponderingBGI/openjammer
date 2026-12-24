@@ -7,7 +7,7 @@
  *
  * Nothing a patch says chooses what is fetched: the files are the index's,
  * and each name in it must be one of the few shapes below (`oj_web.wasm`,
- * `addons.json`, `kinds.pack`, `examples/<name>.oj` with its `.layout` and `.song`, `sounds/<hash>`), resolved under the
+ * `oj_web_files.wasm`, `addons.json`, `kinds.pack`, `examples/<name>.oj` with its `.layout` and `.song`, `sounds/<hash>`), resolved under the
  * one folder on the page's own origin, with redirects refused.
  *
  * The kinds are one file: a page needs them all to start, and some 200 files
@@ -16,6 +16,7 @@
  */
 
 import { isAddon, type Addon } from '../protocol';
+import type { SoundFilesModule } from './soundFiles';
 import { askedEarly } from './startFiles';
 import type { ModuleSize, WebKind } from './webEngine';
 
@@ -37,6 +38,8 @@ interface PackedKind {
 interface WebIndex {
     version: 2;
     engine: Listed;
+    /** What reads sound files (`soundFiles.ts`): not needed to start. */
+    files: Listed;
     addons: Listed;
     kinds: Listed & { parts: PackedKind[] };
     /** `unlisted`: there for the tests, offered to nobody. */
@@ -57,6 +60,8 @@ export interface WebExample {
 /** Everything the engine needs to start: its module, the kinds and a patch. */
 export interface WebBundle {
     engine: ArrayBuffer;
+    /** Brings what reads sound files, fetched when it is first asked for. */
+    files: SoundFilesModule;
     /** The add-ons, `on` as on a first run. */
     addons: Addon[];
     kinds: WebKind[];
@@ -71,7 +76,7 @@ export interface WebBundle {
 }
 
 /** The shapes a listed file may have: nothing outside the folder, no other kind of file. */
-const SHAPE = /^(oj_web\.wasm|addons\.json|kinds\.pack|examples\/[a-z0-9][a-z0-9_-]*\.oj(\.layout|\.song)?|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64}|sounds\/[0-9a-f]{64})$/;
+const SHAPE = /^(oj_web(_files)?\.wasm|addons\.json|kinds\.pack|examples\/[a-z0-9][a-z0-9_-]*\.oj(\.layout|\.song)?|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64}|sounds\/[0-9a-f]{64})$/;
 const EXAMPLE = /^[a-z0-9][a-z0-9_-]*$/;
 const HASH = /^[0-9a-f]{64}$/;
 const KIND_ID = /^[a-z0-9][a-z0-9._-]*$/;
@@ -110,6 +115,7 @@ export function readIndex(text: string): WebIndex {
     if (index?.version !== 2) throw new Error('the engine’s index is not one this page reads (version 2)');
     listed(index.engine, 'engine');
     if (index.engine.file !== 'oj_web.wasm') throw new Error('the engine’s index names another file as the engine');
+    if (listed(index.files, 'files').file !== 'oj_web_files.wasm') throw new Error('the engine’s index names another file as what reads sound files');
     if (listed(index.addons, 'addons').file !== 'addons.json') throw new Error('the engine’s index names another file as the add-ons');
     if (!Array.isArray(index.kinds?.parts) || !Array.isArray(index.examples)) throw new Error('the engine’s index has no lists of kinds and examples');
     if (listed(index.kinds, 'kinds').file !== 'kinds.pack') throw new Error('the engine’s index names another file as the kinds');
@@ -239,7 +245,17 @@ export async function loadBundle(base: string, example: string, fetcher: Fetcher
         exampleOf(base, fetcher, index, example),
         checked(base, fetcher, index.kinds).then((pack) => unpackKinds(pack, index.kinds.parts)),
     ]);
-    return { engine, addons, kinds, patch: chosen.patch, example, blobs: chosen.blobs, examples: index.examples.filter((e) => !e.unlisted).map((e) => e.name), sounds: index.sounds.map((sound) => sound.sha256) };
+    return { engine, files: once(() => checked(base, fetcher, index.files)), addons, kinds, patch: chosen.patch, example, blobs: chosen.blobs, examples: index.examples.filter((e) => !e.unlisted).map((e) => e.name), sounds: index.sounds.map((sound) => sound.sha256) };
+}
+
+/** What `get` brings, kept for the next who asks; asked again after a failure. */
+function once<T>(get: () => Promise<T>): () => Promise<T> {
+    let kept: Promise<T> | null = null;
+    return () =>
+        (kept ??= get().catch((error: unknown) => {
+            kept = null;
+            throw error;
+        }));
 }
 
 /** One example, to start a new project from: its patch and its bytes, checked like the rest. */

@@ -158,8 +158,19 @@ export const SOUND_ACCEPT = 'audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.
 /** Kinds whose bytes inputs are WAV files: a file that is not one is converted first. */
 export const WAV_KINDS: ReadonlySet<string> = new Set(['audio.sample', 'audio.sampler', 'audio.slicer', 'audio.convolution']);
 
-/** The bytes of a blob the engine holds (`fetch`), or null when it does not have them. `kept`: one the patch does not name too, for the library. */
+/** The files of a project the page itself keeps, when the engine runs in it. */
+let own: ((hash: string) => Promise<Uint8Array | null>) | null = null;
+
+export function setOwnBlobs(read: typeof own): void {
+    own = read;
+}
+
+/**
+ * The bytes of a blob, or null when nobody has them: the page's own files where it keeps them, since the thread that
+ * makes the sound would carry them as text; else from the engine (`fetch`). `kept`: one the patch does not name too, for the library.
+ */
 export async function fetchBlob(session: CoreSession, hash: string, kept = false): Promise<Uint8Array | null> {
+    if (own) return own(hash);
     const answer = await session.request(`fetch ${hash}${kept ? ' kept' : ''}`);
     if (!answer.ok) return null;
     const pieces = answer.lines.filter((l) => l.head === 'blob').map((l) => l.rest.split(' ')[3] ?? '');

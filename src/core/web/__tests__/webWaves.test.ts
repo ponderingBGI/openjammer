@@ -25,12 +25,12 @@ class FakeWorker {
     }
 }
 
-function reader(held = [A, B, C]) {
+function reader(held = [A, B, C], files = async () => new ArrayBuffer(4)) {
     const workers: FakeWorker[] = [];
     const given: [string, SongNews][] = [];
     const told: string[] = [];
     const made = new SongReader(
-        new ArrayBuffer(4),
+        files,
         async (hash) => (held.includes(hash) ? new Uint8Array(3) : null),
         (hash, news) => given.push([hash, news]),
         (line) => told.push(line),
@@ -53,7 +53,7 @@ describe('SongReader', () => {
         songs.play([A]);
         await turn();
         expect(workers).toHaveLength(1);
-        expect(workers[0]!.jobs.map(({ hash, play, engine }) => [hash, play, !!engine])).toEqual([[A, true, true]]);
+        expect(workers[0]!.jobs.map(({ hash, play, files }) => [hash, play, !!files])).toEqual([[A, true, true]]);
         const part = { part: new Uint8Array(8) };
         workers[0]!.say(HEAD);
         workers[0]!.say(part);
@@ -62,7 +62,19 @@ describe('SongReader', () => {
         expect(await songs.answer(`wave ${A}`)).toEqual({ text: `wave ${A} frames=9\nok` });
         songs.play([B]);
         await turn();
-        expect(workers[0]!.jobs[1]).toMatchObject({ hash: B, engine: undefined });
+        expect(workers[0]!.jobs[1]).toMatchObject({ hash: B, files: undefined });
+    });
+
+    it('waits for what reads files, says nothing meanwhile, and then reads the song', async () => {
+        let here: (module: ArrayBuffer) => void = () => {};
+        const { workers, given, told, songs } = reader(undefined, () => new Promise((resolve) => (here = resolve)));
+        expect(await songs.answer(`wave ${B}`)).toEqual({ text: `wave ${B} waits\nok` });
+        songs.play([A]);
+        await turn();
+        expect([workers, given, told]).toEqual([[], [], []]);
+        here(new ArrayBuffer(4));
+        await turn();
+        expect(workers[0]!.jobs.map((job) => job.hash)).toEqual([A]);
     });
 
     it('looks at a song nobody plays, says waved, and gives the engine nothing of it', async () => {

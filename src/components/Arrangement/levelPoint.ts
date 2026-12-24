@@ -8,7 +8,7 @@ import type { ArrangementClip, ClipEnvelopePoint } from '../../song/types';
 import { timebase } from '../../song/time';
 import type { Verb } from '../../song/verbs';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { gainAt, gainHeight, levelAt } from './clipShape';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 
@@ -47,8 +47,7 @@ export function pullPoint(event: React.PointerEvent<HTMLElement>, clip: Arrangem
     const point = line[at]!;
     const own = ownGain(clip) * point.gain;
     const context = useEditingContextStore.getState();
-    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
-    const gridUnitTicks = gridTicks(context.gridUnit, ticksPerBeat, ticksPerBar, pxPerTick);
+    const tb = timebase(arrangement);
     const songTick = clip.startTick + point.tick;
     /** Each way is taken once the hand has gone a little along it: a point pulled up stays on its beat. */
     let [along, up] = [false, false];
@@ -70,7 +69,7 @@ export function pullPoint(event: React.PointerEvent<HTMLElement>, clip: Arrangem
             up ||= Math.abs(move.clientY - startY) >= POINTER_DRAG_THRESHOLD_PX;
             if (along) {
                 const rawTick = songTick + (move.clientX - startX) / pxPerTick;
-                by = snapTimeline({ rawTick, gridUnitTicks, anchorTicks: [], pxPerTick, mode: context.snapMode, invert: move.ctrlKey || move.metaKey, target: context.snapTarget }).tick - songTick;
+                by = snapTimeline({ rawTick, ...gridAt(tb, context.gridUnit, rawTick, pxPerTick), anchorTicks: [], pxPerTick, mode: context.snapMode, invert: move.ctrlKey || move.metaKey, target: context.snapTarget }).tick - songTick;
             }
             if (up) {
                 place += ((y - move.clientY) / height) * (move.shiftKey ? 0.1 : 1);
