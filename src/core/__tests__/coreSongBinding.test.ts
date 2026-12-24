@@ -1063,12 +1063,19 @@ describe('recording on a core session', () => {
         expect(Object.keys(arr.sources ?? {}).some((id) => id.startsWith('src:audio:'))).toBe(true);
     });
 
+    /** With a part on another track to play to. */
+    const openedWithDrums = async (session: HeldSession) => {
+        attach(session);
+        session.giveSong([...SONG, 'node d track name="Drums" order=1', 'node beat clip track="d" source="m" at=0 len=3840']);
+        await flush();
+    };
+
     it('lets a take played to the song go along with its tempo, in the same step of undo', async () => {
         const session = armed();
         const hex = 'ef'.repeat(32);
         const sound = `src_3aaudio_3a${hex}`;
         const sources = () => Object.values(useArrangementStore.getState().arrangement?.sources ?? {}).filter((source) => source.kind === 'audio');
-        await opened(session);
+        await openedWithDrums(session);
         session.tell(`node ${sound} audio name="New" sound=blob:${hex}:rec.wav frames=4800 rate=48000 channels=1`);
         session.tell(`node take.sound clip track="t" source="${sound}" at=960 len=960`);
         session.emit('took', 't', 'take.sound', sound);
@@ -1079,6 +1086,22 @@ describe('recording on a core session', () => {
         expect(sources()).toEqual([]);
         useArrangementStore.getState().redo();
         expect(sources().map((source) => source.naturalBpm)).toEqual([tempoBpm]);
+    });
+
+    it('leaves a take its own speed when the tempo was turned while it was played', async () => {
+        const session = armed();
+        const sound = `src_3aaudio_3a${'ab'.repeat(32)}`;
+        await openedWithDrums(session);
+        session.emit('record', true);
+        for (const bpm of [120, 133, 120]) session.emit('transport', 'clock', `clock playing position=1 bar=1 beat=2 bpm=${bpm} meter=4/4 loop=off count=0 map=none frame=0`);
+        session.emit('record', false);
+        session.tell(`node ${sound} audio name="New" sound=blob:${'ab'.repeat(32)}:rec.wav frames=4800 rate=48000 channels=1`);
+        session.tell(`node take.sound clip track="t" source="${sound}" at=960 len=960`);
+        session.emit('took', 't', 'take.sound', sound);
+        await flush();
+        const taken = Object.values(useArrangementStore.getState().arrangement?.sources ?? {}).filter((source) => source.kind === 'audio');
+        expect(taken).toHaveLength(1);
+        expect(taken[0]).not.toHaveProperty('naturalBpm');
     });
 
     it('takes away the sound a take made when the take is undone', async () => {

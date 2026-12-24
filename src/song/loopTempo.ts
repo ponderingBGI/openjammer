@@ -1,6 +1,7 @@
 /** Sounds that keep to a beat: how fast a loop goes, a sound told to follow the song's tempo, and one played to it. */
 
-import type { Arrangement, AudioSource } from './types';
+import { groupsOf } from './groups';
+import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource } from './types';
 
 /** Longer than this, in seconds, a sound is a song, and keeps its own speed. */
 export const LONGEST_LOOP = 60;
@@ -39,13 +40,21 @@ function steadyTempo({ tempoBpm, tempos }: Pick<Arrangement, 'tempoBpm' | 'tempo
 }
 
 /**
- * The tempo a take was played to between two places of the song: with it the
- * take goes along when the song gets another. 0 where nothing kept time for
- * who played, neither a `beat` (the click, a sequencer) nor another clip: what
- * is played freely stays as it is, and the song's tempo can be set to it.
+ * The tempo a take on the track `on` was played to between two places of the
+ * song: with it the take goes along when the song gets another. 0 where nothing
+ * kept time for who played, neither a `beat` (the click, a sequencer) nor a clip
+ * of another track that goes with the tempo itself: what is played freely stays
+ * as it is, and so does what is played over it, and the song's tempo can be set
+ * to them.
  */
-export function playedTo(song: Pick<Arrangement, 'tempoBpm' | 'tempos' | 'tracks'>, from: number, to: number, beat: boolean, take?: string): number {
-    const heard = beat || song.tracks.some((track) => !track.mute && track.clips.some((clip) => clip.id !== take && !clip.mute && clip.startTick < to && clip.startTick + clip.lengthTick > from));
+export function playedTo(song: Pick<Arrangement, 'tempoBpm' | 'tempos' | 'tracks' | 'sources'>, from: number, to: number, beat: boolean, on?: string): number {
+    const soloed = song.tracks.filter((track) => track.solo).map((track) => track.id ?? track.ref);
+    const isHeard = (track: ArrangementTrack) => !track.mute && (!soloed.length || [track.id ?? track.ref, ...groupsOf(song.tracks, track.id ?? track.ref)].some((id) => soloed.includes(id)));
+    const keepsTime = (clip: ArrangementClip) => {
+        const source = song.sources?.[clip.sourceId];
+        return !clip.mute && clip.startTick < to && clip.startTick + clip.lengthTick > from && (source?.kind === 'midi' || Boolean(source?.naturalBpm));
+    };
+    const heard = beat || song.tracks.some((track) => (track.id ?? track.ref) !== on && isHeard(track) && track.clips.some(keepsTime));
     return heard ? steadyTempo(song, from, to) : 0;
 }
 

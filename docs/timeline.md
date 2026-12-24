@@ -106,10 +106,11 @@ song's tempo in its own key; in a song with nothing in it yet, the song takes th
 on a clip gives any sound its own speed back, or lets it follow, from the tempo the song has now.
 
 **A take goes with the song too**, when it was played to something: the click, a sequencer on the
-canvas, or another clip that sounds there (`playedTo` in the same file). It remembers the tempo of that
-moment, sounds exactly as it was played at it, and keeps its place on the beat when the song gets
-another. What was played with nothing to keep time, or across a change of tempo, keeps its own speed, so
-that a free first take can be given its tempo afterwards.
+canvas, or a clip on another track that goes with the tempo itself (`playedTo` in the same file). It
+remembers the tempo it was played to, also when it is kept only later, sounds exactly as it was played at
+it, and keeps its place on the beat when the song gets another. What was played with nothing to keep
+time, or while the tempo moved, keeps its own speed. So do free takes played one over the other: they
+stay together, and the song can be given their tempo afterwards.
 
 **A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
 go like a sound, on a bar line unless another grid was chosen; a file of several parts let go on

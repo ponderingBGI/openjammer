@@ -1414,6 +1414,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     const armQueued = new Set<string>();
     /** Passes the engine recorded, waiting for their clip to be in the arrangement to get an undo step. */
     let tookWaiting: Array<{ track: string; clip: string; source: string; made: boolean }> = [];
+    /** The song's tempo was moved by hand, or by another program, while the engine records: what it takes has no one tempo. */
+    let tempoTurned = false;
     /** Sound sources the engine made since its last `took`: a take made the one it names only if it is among them. */
     const soundsMade = new Set<string>();
     /**
@@ -1885,7 +1887,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             // plays it, and keeps one that was in the song before the take.
             const shared = !take.made || arr.tracks.some((item) => item.clips.some((other) => other.sourceId === sourceId && other.id !== clipId));
             // A sound sung or played to the song goes along with its tempo from now on.
-            const bpm = !shared && source.kind === 'audio' && !source.naturalBpm ? tempoPlayedTo(clip.startTick, clip.startTick + clip.lengthTick, clipId) : 0;
+            const bpm = !shared && !tempoTurned && source.kind === 'audio' && !source.naturalBpm ? tempoPlayedTo(clip.startTick, clip.startTick + clip.lengthTick, trackId) : 0;
             const history = useHistoryStore.getState();
             history.begin(`Record ${clip.name ?? 'take'}`, 'arrangement');
             history.record(
@@ -2269,6 +2271,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         }),
         session.on('record', (on) => {
             const state = store.getState();
+            if (on) tempoTurned = false;
             if (!on && state.isRecording) {
                 // The transport stopped, here or elsewhere: the take is the engine's to finish.
                 store.setState({ isRecording: false, recordStartTick: null, ghostNotes: [] });
@@ -2300,6 +2303,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             if (!next) return;
             const tempoMoved = status && (status.bpm !== next.bpm || status.meter.join('/') !== next.meter.join('/'));
             const arrNow = store.getState().arrangement;
+            if (store.getState().isRecording && status && status.bpm !== next.bpm && !arrNow?.tempos) tempoTurned = true;
             status = next;
             if (madeHere && arrNow) {
                 // It says what it was made with, and the song may have been given another tempo or meter while it was on its way.

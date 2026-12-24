@@ -208,9 +208,12 @@ describe('what a microphone hears', () => {
         const { session, done } = engine(sing(7, [2, 3.5]), [[0, line('playing', 0, 0)]]);
         detach = attachSoundInk(session, 0);
         await done();
+        // Another tempo before it is kept is not the one it was sung to, and stays the song's.
+        useArrangementStore.getState().apply({ kind: 'setTempo', tempoBpm: 90 });
         void keepPhrase(useInk.getState().phrases[0]!, lane);
         await vi.waitFor(() => expect(useInk.getState().phrases[0]).toMatchObject({ kept: true, keeping: false }));
-        const { sources } = useArrangementStore.getState().arrangement!;
+        const { sources, tempoBpm } = useArrangementStore.getState().arrangement!;
+        expect(tempoBpm).toBe(90);
         expect(sources!['src:audio:sung']).toMatchObject({ kind: 'audio' });
         expect((sources!['src:audio:sung'] as { naturalBpm?: number }).naturalBpm).toBe(bpm);
     });
