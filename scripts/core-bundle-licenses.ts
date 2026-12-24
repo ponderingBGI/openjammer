@@ -7,6 +7,7 @@
  *
  *   licenses/LICENSE, LICENSE-EXCEPTION.md, THIRD-PARTY-LICENSES.md   this repository's, verbatim
  *   licenses/live-video/...              the notices of what `oj-video` is built with on macOS and Windows
+ *   licenses/ableton-link/...            Ableton Link's, which `oj-link` is built with
  *   licenses/JUCE/...                    with JUCE: the texts of the JUCE tree that was compiled
  *
  * The JUCE texts are the ones `THIRD-PARTY-LICENSES.md` (part B) lists: JUCE's
@@ -26,6 +27,9 @@ export const LIVE_VIDEO_LICENSE_FILES = [
   { from: 'core/oj-video/vendor/Syphon/License.txt', to: 'Syphon-License.txt' },
   { from: 'core/oj-video/vendor/Spout-LICENSE.txt', to: 'Spout-LICENSE.txt' },
 ] as const;
+
+/** The licences of Ableton Link and of the library it carries, in this repository; their names in `licenses/ableton-link/` are the same. */
+export const LINK_LICENSE_FILES = ['Ableton-Link-LICENSE.md', 'GNU-GPL-v2.0.md', 'GNU-GPL-v3.0.txt', 'Asio-LICENSE_1_0.txt'].map((name) => ({ from: `core/oj-link/licenses/${name}`, to: name }));
 
 /** One licence text from the JUCE tree: where it is in the tree, and its name in `licenses/JUCE/`. */
 interface JuceLicenseFile {
@@ -146,9 +150,11 @@ export function stageLicenses(options: { repoRoot: string; share: string; juce?:
     if (existsSync(from)) copies.push([from, join(dir, name)]);
     else missing.push(from);
   }
-  for (const { from, to } of LIVE_VIDEO_LICENSE_FILES) {
-    if (existsSync(join(repoRoot, from))) copies.push([join(repoRoot, from), join(dir, 'live-video', to)]);
-    else missing.push(join(repoRoot, from));
+  for (const [folder, files] of [['live-video', LIVE_VIDEO_LICENSE_FILES], ['ableton-link', LINK_LICENSE_FILES]] as const) {
+    for (const { from, to } of files) {
+      if (existsSync(join(repoRoot, from))) copies.push([join(repoRoot, from), join(dir, folder, to)]);
+      else missing.push(join(repoRoot, from));
+    }
   }
   if (juce) {
     for (const file of JUCE_LICENSE_FILES) {
@@ -160,7 +166,7 @@ export function stageLicenses(options: { repoRoot: string; share: string; juce?:
   if (missing.length > 0) {
     throw new Error(`licence text(s) not found, the bundle would ship without them:\n  ${missing.join('\n  ')}`);
   }
-  mkdirSync(join(dir, 'live-video'), { recursive: true });
+  for (const folder of ['live-video', 'ableton-link']) mkdirSync(join(dir, folder), { recursive: true });
   if (juce) mkdirSync(join(dir, 'JUCE'), { recursive: true });
   for (const [from, to] of copies) copyFileSync(from, to);
   if (juce) {

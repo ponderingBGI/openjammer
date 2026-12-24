@@ -29,7 +29,7 @@ The page is three plain files in `canvas/` with no build step. Not built yet in 
 The desktop app serves a patch itself.
 
 ```bash
-bun native                         # builds oj, oj-plughost and oj-video in core/target first
+bun native                         # builds oj, oj-plughost, oj-video and oj-link in core/target first
 openjammer --core ~/music/set      # a patch or folder of your choosing
 ```
 

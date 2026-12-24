@@ -664,6 +664,9 @@ fn spec(
     if let Some(video) = &files.video {
         env.push(("OJ_VIDEO".into(), video.clone().into_os_string()));
     }
+    if let Some(link) = &files.link {
+        env.push(("OJ_LINK".into(), link.clone().into_os_string()));
+    }
     if let Some(prebuilt) = &files.prebuilt {
         env.push(("OJ_PREBUILT".into(), prebuilt.clone().into_os_string()));
     }
@@ -1446,6 +1449,7 @@ mod tests {
             oj: PathBuf::from("/app/bin/openjammer-oj"),
             plughost: Some(PathBuf::from("/app/bin/openjammer-oj-plughost")),
             video: Some(PathBuf::from("/app/bin/openjammer-oj-video")),
+            link: Some(PathBuf::from("/app/bin/openjammer-oj-link")),
             oj_home: Some(PathBuf::from("/app/core")),
             prebuilt: Some(PathBuf::from("/app/core/prebuilt")),
             sounds: Some(PathBuf::from("/app/core/sounds")),
@@ -1474,6 +1478,10 @@ mod tests {
                     OsString::from("/app/bin/openjammer-oj-video")
                 ),
                 (
+                    OsString::from("OJ_LINK"),
+                    OsString::from("/app/bin/openjammer-oj-link")
+                ),
+                (
                     OsString::from("OJ_PREBUILT"),
                     OsString::from("/app/core/prebuilt")
                 ),
@@ -1498,6 +1506,7 @@ mod tests {
         let bare = locate::CoreFiles {
             plughost: None,
             video: None,
+            link: None,
             oj_home: None,
             prebuilt: None,
             sounds: None,
@@ -1906,6 +1915,7 @@ mod tests {
                 oj: engine,
                 plughost: None,
                 video: None,
+                link: None,
                 oj_home: None,
                 prebuilt: None,
                 sounds: None,
@@ -2001,6 +2011,7 @@ mod tests {
                 oj: engine,
                 plughost: None,
                 video: None,
+                link: None,
                 oj_home: None,
                 prebuilt: None,
                 sounds: None,

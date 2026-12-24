@@ -89,6 +89,16 @@ export async function dev(rawArgs: string[]): Promise<number> {
         process.stdout.write('[core] live video did not build — continuing without it; `bun run oj setup` installs what it needs.\n');
       }
     }
+    // Ableton Link needs CMake, a C++ compiler and clang's headers: without them the app runs, and says it has none.
+    if (coreCode === 0) {
+      process.stdout.write('[core] building oj-link (Ableton Link)…\n');
+      const linkCode = await spawnInherited(coreLinkBuildCommand(), {
+        notFoundHint: 'is Rust installed? run `bun run oj setup`.',
+      });
+      if (linkCode !== 0) {
+        process.stdout.write('[core] Ableton Link did not build — continuing without it; `bun run oj setup` installs what it needs.\n');
+      }
+    }
     // A release app does not look in core/target (it is not a development
     // build there): name the core just built for it.
     Object.assign(process.env, releaseCoreEnv(opts.passthrough, process.env, existsSync));
@@ -157,6 +167,17 @@ export function coreVideoBuildCommand(): string[] {
     '--target-dir', join(ROOT, 'core', 'target'),
     '-p', 'oj-video',
     '--features', 'oj-video/pipewire',
+  ];
+}
+
+/** The program that speaks Ableton Link. */
+export function coreLinkBuildCommand(): string[] {
+  return [
+    'cargo', 'build',
+    '--manifest-path', join(ROOT, 'core', 'Cargo.toml'),
+    '--target-dir', join(ROOT, 'core', 'target'),
+    '-p', 'oj-link',
+    '--features', 'oj-link/link',
   ];
 }
 
