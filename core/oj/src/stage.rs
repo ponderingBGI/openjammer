@@ -309,9 +309,17 @@ fn heard<'a>(sandbox: &'a Sandbox, mixed: &'a [f32]) -> (&'a [f32], usize) {
     (mixed, 2)
 }
 
+/// How long the sound is made without a pause, and the pause. A set that keeps
+/// one core nearly busy makes block after block while the card's ring has
+/// room; the kernel counts that as one long run and warns of it
+/// (`oj-wire/src/first.rs`), though every block is in time.
+const AWAKE_MOST: Duration = Duration::from_millis(10);
+const NAP: Duration = Duration::from_micros(50);
+
 fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
     // What a card with no callback is waited for by.
     let mut bell: Option<Bell> = None;
+    let mut slept = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         let rung = Instant::now();
         stage.first = first::have_come();
@@ -329,6 +337,10 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
             if let Some(sound) = &mut stage.sound {
                 sound.waited(left.elapsed());
             }
+            if slept.elapsed() >= AWAKE_MOST {
+                std::thread::sleep(NAP);
+                slept = Instant::now();
+            }
         }
         // Another patch came: the card is waited for there.
         if let Some(next) = stage.goes_on.take() {
@@ -336,9 +348,14 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
             continue;
         }
         stage.leave();
+        let waits = Instant::now();
         match &mut bell {
             Some(bell) => bell(LOOK),
             None => std::thread::park_timeout(LOOK),
+        }
+        // It goes on at once when it was woken before it slept.
+        if waits.elapsed() >= NAP {
+            slept = Instant::now();
         }
     }
 }
