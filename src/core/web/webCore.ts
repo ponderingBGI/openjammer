@@ -45,6 +45,7 @@ import { unquoteDevice } from '../coreLive';
 import type { WebKind } from './webEngine';
 import type { Kind } from '../protocol';
 import { useDevices } from '../../midi/deviceStore';
+import { useSteps } from '../../steps/view';
 
 /** The patch a page's first project starts with, and that project's name. */
 export const FIRST_EXAMPLE = 'start';
@@ -575,6 +576,8 @@ export function showProject(project: ProjectChoice, writers: Writers, examples: 
     // as when the page goes; when neither can be, this page stays, its edits waiting for the next write.
     // `commit` is asked once they are, right before the reload: false keeps this page as it is.
     const go = async (id: string, commit?: () => boolean) => {
+        // The last steps are on their way to the writers yet; a page whose engine is stuck does not wait for them.
+        await Promise.race([useSteps.getState().keeper?.idle().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 2000))]);
         if (!(await flushed(writers)) && ![...writers].every(([name, one]) => spillProject(name, one.unwritten()))) {
             throw new Error('the last edits could not be written, so this project stays open');
         }

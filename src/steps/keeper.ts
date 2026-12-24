@@ -47,6 +47,9 @@ const nameOf = (id: string) => {
 };
 const inWords = (lines: string[]) => songWords(lines) ?? describeHistoryEntry({ verbs: [{ domain: 'core', verb: { lines } }], inverse: [], label: 'Edit patch', scope: 'graph' }, nameOf).name;
 
+/** What a line is about: the input it sets, or all of it. Two that set the same input are about one thing. */
+const aimOf = (line: string): string => /^((?:inside \S+ |song |layout )?)(?:un)?set (\S+)/.exec(line)?.slice(1).join('') ?? line;
+
 /** A port line as this page writes it, whoever wrote it. */
 function portAs(line: string): string {
     const [side, name] = words(line) as ['in' | 'out', string];
@@ -62,6 +65,8 @@ export class StepKeeper {
     private was: State = emptyState();
     /** What changed since: a node of the song by its id, the rest whole. */
     private readonly touched = { patch: false, layout: false, song: new Set<string>(), wholeSong: false, insides: new Set<string>(), byOthers: false };
+    /** What somebody else, or the engine, asked for since, as lines of a step. */
+    private readonly theirs: string[] = [];
     /** The ports of each group, kept current line by line: the kinds are read again only a moment later. */
     private readonly ports = new Map<string, Map<string, string>>();
     private moves = new WeakMap<HistoryEntry, Moves>();
@@ -93,11 +98,20 @@ export class StepKeeper {
         this.chain = new Promise<void>((resolve) => { this.open = resolve; });
         const { touched } = this;
         this.offs = [
-            session.on('op', (_op, _line, echo) => { touched.patch = true; this.changed(!echo); }),
-            session.on('layout', (_op, _line, echo) => { touched.layout = true; this.changed(!echo); }),
+            session.on('op', (_op, line, echo) => {
+                touched.patch = true;
+                if (!echo) this.theirs.push(line);
+                this.changed(!echo);
+            }),
+            session.on('layout', (_op, line, echo) => {
+                touched.layout = true;
+                if (!echo) this.theirs.push(`layout ${line}`);
+                this.changed(!echo);
+            }),
             session.on('status', (status) => { if (status !== 'live') this.whole = false; }),
             session.on('songReloaded', () => { this.whole = false; }),
-            session.on('song', (op, _line, echo) => {
+            session.on('song', (op, line, echo) => {
+                if (!echo) this.theirs.push(`song ${line}`);
                 const about = 'id' in op ? op.id : 'ref' in op ? op.ref.slice(0, op.ref.lastIndexOf('.')) : null;
                 if (about !== null) touched.song.add(about);
                 this.changed(!echo);
@@ -109,6 +123,8 @@ export class StepKeeper {
                 touched.insides.add(kind);
                 this.changed(false);
             }),
+            // Before its first change: what it is now is what it was.
+            session.on('insideRead', () => { if (this.started) this.meetNew(this.docs()); }),
             session.on('loaded', () => {
                 this.loaded = true;
                 Object.assign(touched, { patch: true, layout: true });
@@ -184,18 +200,35 @@ export class StepKeeper {
         });
         const lines = differs(part(was), part(now));
         for (const line of lines) take(was, line);
-        for (const [kind, inside] of now.insides) {
-            if (was.insides.has(kind)) continue;
-            // Read for the first time: it was so from the start, as far as anyone knows.
-            const known = { patch: cloneDoc(inside.patch), layout: cloneDoc(inside.layout), ports: new Map(inside.ports) };
-            was.insides.set(kind, known);
-            const made = insideLines(kind, known);
-            void this.run(async () => this.meet(kind, made));
-        }
+        this.meetNew(now);
+        this.theirs.length = 0;
         Object.assign(touched, { patch: false, layout: false, wholeSong: false, byOthers: false });
         touched.song.clear();
         touched.insides.clear();
         return lines;
+    }
+
+    /** What somebody else changed since the last step, but for what `entry` did: a step of its own, which taking `entry` back leaves. The copy then holds it. */
+    private apart(entry?: HistoryEntry): string[] {
+        if (!this.theirs.length) return [];
+        const own = new Set((entry?.verbs ?? []).flatMap((verb) => (verb.domain === 'core' ? verb.verb.lines.map(aimOf) : [])));
+        const then = fork(this.was);
+        for (const line of this.theirs) if (!own.has(aimOf(line))) take(then, line);
+        const lines = differs(this.was, then);
+        for (const line of lines) take(this.was, line);
+        this.theirs.length = 0;
+        return lines;
+    }
+
+    /** The groups read for the first time: each was so from the start, as far as anyone knows. */
+    private meetNew(now: State): void {
+        for (const [kind, inside] of now.insides) {
+            if (this.was.insides.has(kind)) continue;
+            const known = { patch: cloneDoc(inside.patch), layout: cloneDoc(inside.layout), ports: new Map(inside.ports) };
+            this.was.insides.set(kind, known);
+            const made = insideLines(kind, known);
+            void this.run(async () => this.meet(kind, made));
+        }
     }
 
     /** The inside of a group was read: known to the steps from now on, or changed since they last saw it. */
@@ -305,6 +338,7 @@ export class StepKeeper {
         void this.run(async () => {
             await this.binding.idle();
             await songEditsSent();
+            this.stepApart(this.apart());
             this.diff();
             for (const entry of undone) this.move(entry, 'undo', 'redo');
             for (const entry of redone) this.move(entry, 'redo', 'undo');
@@ -338,14 +372,22 @@ export class StepKeeper {
         };
         // The patch holds it already. What the song's edits lead to is there once the engine took them.
         if (ofPatch && !songEditsWait() && !this.queued) {
-            const lines = this.diff();
-            void this.run(async () => down(lines));
+            const [theirs, lines] = [this.apart(entry), this.diff()];
+            void this.run(async () => {
+                this.stepApart(theirs);
+                down(lines);
+            });
         } else {
             void this.run(async () => {
                 await songEditsSent();
+                this.stepApart(this.apart(entry));
                 down(this.diff());
             });
         }
+    }
+
+    private stepApart(lines: string[]): void {
+        if (lines.length) this.step(inWords(lines), lines);
     }
 
     /** Whether the steps lead to the project as it is, a moment from now: what they miss is a quiet step. */
@@ -378,11 +420,14 @@ export class StepKeeper {
         await this.run(async () => {
             const notes = await this.log.read();
             if (!notes || notes === 'gone') return;
+            const { chosen } = useSteps.getState();
+            const looked = chosen === null ? undefined : this.recipe.step(chosen);
             this.recipe.clear();
             for (const note of notes) this.recipe.add(note);
             // Steps by the same numbers may be other ones now.
             this.moves = new WeakMap();
-            useSteps.setState((view) => ({ turn: view.turn + 1 }));
+            const still = !looked || this.has(looked);
+            useSteps.setState((view) => ({ turn: view.turn + 1, chosen: still ? view.chosen : null }));
             if (this.mine) this.check();
         });
     }
@@ -416,7 +461,7 @@ export class StepKeeper {
      */
     private act(what: () => ({ label: string } & Moves) | null): Promise<boolean> {
         return this.run(async () => {
-            const barred = () => !this.mine || useArrangementStore.getState().isRecording;
+            const barred = () => this.stopped || !this.mine || useArrangementStore.getState().isRecording;
             if (barred()) return false;
             // The last take comes in on its track before that may go.
             const lands = this.recorded + LANDS - Date.now();
@@ -478,12 +523,18 @@ export class StepKeeper {
             : { label: `${on ? 'Put back' : 'Take out'} ${step.says}`, redo: [{ k: on ? 'on' : 'off', ids }], undo: [{ k: on ? 'off' : 'on', ids }] }));
     }
 
-    /** Change what a step did. */
-    edit(step: Step, lines: string[]): Promise<boolean> {
+    /** Whether a step is one of this project still, and not another one by its number. */
+    private has({ id, t }: Step): boolean {
+        return this.recipe.step(id)?.t === t;
+    }
+
+    /** Change what a step did: its line `at` says `line` from now on. */
+    edit(step: Step, at: number, line: string): Promise<boolean> {
         const { id } = step;
         return this.act(() => {
-            const was = this.recipe.step(id)?.lines;
-            return was ? { label: `Change ${step.says}`, redo: [{ k: 'edit', id, lines }], undo: [{ k: 'edit', id, lines: was }] } : null;
+            if (!this.has(step)) return null;
+            const was = this.recipe.step(id)!.lines;
+            return { label: `Change ${step.says}`, redo: [{ k: 'edit', id, lines: was.map((had, n) => (n === at ? line : had)) }], undo: [{ k: 'edit', id, lines: was }] };
         });
     }
 
