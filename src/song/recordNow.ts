@@ -1,5 +1,6 @@
 import { useArrangementStore } from '../store/arrangementStore';
 import { beginSong, inHands, laneOf, laneTrack } from './beginSong';
+import { hearsOthers } from './groups';
 import { useInk } from './ink';
 
 /** The tracks Record armed by itself: the next take asks anew what the hands play. */
@@ -26,7 +27,7 @@ export function recordNow(instrument?: string): void {
 /** The tracks a take of `instruments` goes into. One track at most is made for it: what else is played stays in sight as ink. */
 function takesOf(instruments: readonly string[]): string[] {
     const last = useInk.getState().phrases.at(-1)?.on;
-    const [first] = beginSong().tracks;
+    const all = beginSong().tracks;
     const lanes = instruments.map((on) => ({ on, lane: laneOf(on) }));
     const tracks = lanes.flatMap(({ lane }) => (typeof lane === 'string' ? [lane] : []));
     const fresh = lanes.filter(({ lane }) => typeof lane === 'object');
@@ -37,5 +38,8 @@ function takesOf(instruments: readonly string[]): string[] {
         apply(verbs);
         tracks.push(trackId);
     }
-    return tracks.length ? [...new Set(tracks)] : [first!.id ?? first!.ref];
+    if (tracks.length) return [...new Set(tracks)];
+    // Nothing is played by hand: the first track that takes something in by itself.
+    const first = all.find((track) => !hearsOthers(all, track.id ?? track.ref));
+    return first ? [first.id ?? first.ref] : [];
 }

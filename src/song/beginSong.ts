@@ -77,12 +77,30 @@ export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
 }
 
 /**
- * The first lane of the empty timeline, and of the song that begins there: of
- * what was played first, or, before anything was, of what the keys play. So
- * no lane moves when the keys go on to another instrument.
+ * The instruments of the canvas, in the order they came: each has a lane, so
+ * that a beat can be written for a kit that no keyboard plays. What notes come
+ * to from a card, a sequencer or an arpeggiator, is played by that one.
  */
-export function firstLane(played: readonly string[] = playedOn(useInk.getState()), graph: Graph = useGraphStore.getState()): OpenLane | undefined {
-    return played[0] === undefined ? openLanes(graph)[0] : laneWithoutTrack(played[0], graph);
+export function instruments(graph: Graph = useGraphStore.getState()): string[] {
+    const played = new Set<string>();
+    for (const wire of graph.connections.values()) {
+        if (wire.targetPortId === 'notes' && !wire.track && !PLAYED.has(String(graph.nodes.get(wire.sourceNodeId)?.data[CORE_KIND_KEY]))) played.add(wire.targetNodeId);
+    }
+    return [...graph.nodes.values()].filter((node) => !node.parentId && !played.has(node.id)
+        && node.ports.some((port) => port.id === 'notes' && port.direction === 'input')
+        && node.ports.some((port) => port.direction === 'output' && port.type === 'audio')
+        && !node.ports.some((port) => port.direction === 'input' && port.type === 'audio')).map((node) => node.id);
+}
+
+/**
+ * The first lane of the empty timeline, and of the song that begins there: of
+ * what was played first, or, before anything was, of what the keys play, or of
+ * the first instrument there is. So no lane moves when the keys go on to
+ * another instrument.
+ */
+export function firstLane(played: readonly string[] = playedOn(useInk.getState()), graph: Graph = useGraphStore.getState(), all: readonly string[] = instruments(graph)): OpenLane | undefined {
+    if (played[0] !== undefined) return laneWithoutTrack(played[0], graph);
+    return openLanes(graph)[0] ?? (all[0] === undefined ? undefined : laneWithoutTrack(all[0], graph));
 }
 
 /** The song there is, or a new one whose first track is `lane`. */

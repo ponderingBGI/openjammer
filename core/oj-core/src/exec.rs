@@ -811,8 +811,26 @@ impl Engine {
             (old.program.all_steps())
                 .map(|step| (old.program.nodes[step.node as usize].as_str(), step)),
         );
+        // Whether a node, or one made of a patch, was there.
+        let there = |node: &str| {
+            let inside = alloc::format!("{node}/");
+            before.contains_key(node)
+                || (before.range(inside.as_str()..).next())
+                    .is_some_and(|(first, _)| first.starts_with(&inside))
+        };
         for step in self.program.all_steps() {
-            let Some(was) = before.get(self.program.nodes[step.node as usize].as_str()) else {
+            let node = self.program.nodes[step.node as usize].as_str();
+            let Some(was) = before.get(node) else {
+                // The sound went through an effect that only now got a switch.
+                let kind = &self.program.kinds[step.kind as usize];
+                let effect = crate::switch::before(node, kind);
+                if let Some(Slot::Value(was)) = effect
+                    .filter(|effect| there(effect))
+                    .and_then(|_| step.ins.get(crate::switch::WAS))
+                    .map(|input| input.slot)
+                {
+                    self.values[was as usize] = 1.0;
+                }
                 continue;
             };
             if self.program.kinds[step.kind as usize] != old.program.kinds[was.kind as usize] {

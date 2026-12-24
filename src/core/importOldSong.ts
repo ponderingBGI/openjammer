@@ -552,7 +552,8 @@ export async function carrySong(ctx: SongContext): Promise<SongMade> {
                 if (ticks !== fade.lengthTick) ctx.lost(label, `the fade ${edge} of ${name} was ${formatNumber(fade.lengthTick)} ticks; a fade lasts at most its clip, ${next.lengthTick} whole ticks, so it is ${ticks}`);
                 if (ticks > 0) next[edge === 'in' ? 'fadeIn' : 'fadeOut'] = { lengthTick: ticks, ...(fade.shape && fade.shape !== 'linear' ? { shape: fade.shape } : {}) };
             }
-            if (clip.envelope?.length) ctx.lost(label, `the gain envelope drawn inside ${name}: not on the core yet; its gain and fades came`);
+            const line = clip.envelope?.filter(({ tick, gain }) => tick >= 0 && tick <= next.lengthTick && Number.isFinite(gain));
+            if (line?.length) next.envelope = line.map(({ tick, gain }) => ({ tick: Math.round(tick), gain: Math.max(0, Math.min(CLIP_GAIN_MAX, gain)) }));
             if (clip.locked) ctx.lost(label, `${name} was locked: the song on the core keeps no lock, so it can be moved`);
             // `domain` and `opaque` were never read by the old app's player: nothing is lost with them.
             track.clips.push(next);

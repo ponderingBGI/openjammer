@@ -4,7 +4,8 @@
  * line stands at, and the words a readout says. Pure, so it is tested alone.
  */
 
-import type { ClipFade, FadeShape } from '../../song/types';
+import { swellAt } from '../../song/envelope';
+import type { ArrangementClip, ClipFade, FadeShape } from '../../song/types';
 import { placeOfGain } from './laneLevel';
 
 /** The curves in the order a double-click on a fade handle goes through them. */
@@ -60,6 +61,15 @@ export function dbToGain(db: number): number {
 
 /** Where the gain line stands in a clip, 0 at its bottom to 1 at its top: by the law of a lane's level, so 0 dB is a little above the middle. */
 export const gainHeight = (gain: number | undefined): number => placeOfGain(gain ?? 1);
+
+/** How loud a clip is `tick` ticks into it: its gain, where the line of it is there. */
+export const levelAt = ({ gain = 1, envelope }: Pick<ArrangementClip, 'gain' | 'envelope'>, tick: number): number => gain * swellAt(envelope, tick);
+
+/** The line of a clip's gain where it bends, as an SVG path in a box `height` high: straight from point to point, as it is heard. */
+export function levelPath({ gain = 1, envelope = [], lengthTick }: Pick<ArrangementClip, 'gain' | 'envelope' | 'lengthTick'>, height: number, pxPerTick: number): string {
+    const at = (tick: number, by: number) => `${(tick * pxPerTick).toFixed(2)},${(height * (1 - gainHeight(gain * by))).toFixed(2)}`;
+    return `M${[at(0, swellAt(envelope.slice(0, 1), 0)), ...envelope.map((point) => at(point.tick, point.gain)), at(lengthTick, envelope.at(-1)?.gain ?? 1)].join(' L')}`;
+}
 
 /** A hand this near to 0 dB is on it. */
 const HOLDS_PX = 3;

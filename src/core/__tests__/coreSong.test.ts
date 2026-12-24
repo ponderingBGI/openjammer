@@ -5,8 +5,10 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { applyVerb } from '../../song/verbs';
 import { buildPaperSketchForCore } from '../../song/songs/paperSketch';
 import { normalizeArrangement } from '../../song/normalize';
+import { arrangementLengthTicks } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
 import { armAudioLines, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackBindings, trackPatchLines, trackRecorder } from '../coreSong';
@@ -78,6 +80,18 @@ describe('the song on the core', () => {
         expect(sameSong(songFromArrangement(back), song)).toBe(true);
     });
 
+    it('writes the effects a clip alone goes through, and reads them back', () => {
+        const [first, ...tracks] = SONG.tracks;
+        const [clip, ...clips] = first!.clips;
+        const through = { ...SONG, tracks: [{ ...first!, clips: [{ ...clip!, through: ['verb', 'echo'] }, ...clips] }, ...tracks] };
+        const song = songFromArrangement(through);
+        const line = songOps(songFromArrangement(SONG), song);
+        expect(line).toEqual([expect.stringMatching(/^set \S+\.through "verb echo"$/)]);
+        const back = arrangementFromSong(song, { patch: PATCH });
+        expect(back.tracks[0]!.clips[0]!.through).toEqual(['verb', 'echo']);
+        expect(songOps(song, songFromArrangement(back))).toEqual([]);
+    });
+
     it('writes a track\'s gain and pan into the song, linear, and reads the same dB back', () => {
         const mixed: Arrangement = { ...SONG, tracks: [{ ...SONG.tracks[0]!, gainDb: -6, pan: -0.25 }, { ...SONG.tracks[1]!, gainDb: 12, pan: 1 }] };
         const song = songFromArrangement(mixed);
@@ -96,6 +110,13 @@ describe('the song on the core', () => {
         // A gain set by hand past what the fader shows reads as its end.
         const hand = docFromLines(['node t track gain=4 pan=0.5']);
         expect(arrangementFromSong(hand, { patch: PATCH }).tracks[0]).toMatchObject({ gainDb: 12, pan: 0.5 });
+    });
+
+    it('keeps which track stands beside the song, and does not wait for its end', () => {
+        const beside: Arrangement = { ...SONG, tracks: [...SONG.tracks, { id: 'done', ref: 'done', aside: true, clips: [{ ...SONG.tracks[0]!.clips[0]!, id: 'long', startTick: 0, lengthTick: 960_000 }] }] };
+        const back = arrangementFromSong(songFromArrangement(beside), { patch: PATCH });
+        expect(back.tracks.map((track) => track.aside)).toEqual([undefined, undefined, true]);
+        expect(arrangementLengthTicks(back)).toBe(arrangementLengthTicks(SONG));
     });
 
     it('keeps a gain the song holds that reads as the dB the arrangement has, so it does not drift', () => {
@@ -448,6 +469,16 @@ describe('recorded sound on the core', () => {
         expect(songOps(SOUNDED, keepHidden(songFromArrangement(moved, undefined, 'song'), SOUNDED))).toEqual(['set t1.sound.at 3840']);
     });
 
+    it('keeps the tempo a sound was made at, and takes it away again', () => {
+        const follows = apply(SOUNDED, [`set ${SOURCE}.bpm 96.5`]);
+        const arr = arrangementFromSong(follows, { patch: PATCH });
+        expect(arr.sources![`src:audio:${HEX}`]).toMatchObject({ naturalBpm: 96.5 });
+        const lines = (next: typeof arr) => songOps(follows, keepHidden(songFromArrangement(next, undefined, 'song'), follows));
+        expect(lines(arr)).toEqual([]);
+        const { next } = applyVerb(arr, { kind: 'setSourceBpm', sourceId: `src:audio:${HEX}` });
+        expect(arrangementFromSong(apply(follows, lines(next)), { patch: PATCH })).toEqual(arrangementFromSong(SOUNDED, { patch: PATCH }));
+    });
+
     it('keeps the round of a clip that repeats, and takes it away with the repeats', () => {
         const loop = apply(SOUNDED, ['set t1.sound.round 480', 'set t1.sound.into 120']);
         const arr = arrangementFromSong(loop, { patch: PATCH });
@@ -535,6 +566,10 @@ describe('clip gain, fades and sound files on the core', () => {
         expect(ops(edit(() => ({ fadeIn: { lengthTick: 480, shape: 'slow' } })))).toEqual(['set c1.fade_in 480', 'set c1.fade_in_curve "slow"']);
         expect(ops(edit(() => ({ fadeOut: undefined })))).toEqual(['unset c1.fade_out', 'unset c1.fade_out_curve']);
         expect(ops(edit(() => ({ fadeOut: { lengthTick: 480, shape: 'linear' } })))).toEqual(['unset c1.fade_out_curve']);
+        const line = [{ tick: 0, gain: 0 }, { tick: 960, gain: 1 }, { tick: 960, gain: 0.25 }];
+        expect(ops(edit(() => ({ envelope: line })))).toEqual(['set c1.gain_points "0:0 960:1 960:0.25"']);
+        const bent = songFromArrangement(edit(() => ({ envelope: line })), undefined, 'song');
+        expect(arrangementFromSong(bent, { patch: docFromLines([]) }).tracks[0]!.clips[0]!.envelope).toEqual(line);
         // What the song cannot hold is held to it: a gain past four times, a fade past its clip.
         expect(ops(edit(() => ({ gain: 9 })))).toEqual(['set c1.gain 4']);
         expect(ops(edit(() => ({ fadeIn: { lengthTick: 99999 } })))).toEqual(['set c1.fade_in 1920']);

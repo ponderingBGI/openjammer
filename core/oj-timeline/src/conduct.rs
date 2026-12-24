@@ -44,6 +44,7 @@
 
 use crate::song::{Curve, Lane, Note, Song, Target};
 use oj_core::Event;
+use oj_player::{Stretcher, Warp};
 use oj_transport::tempo::Map;
 use oj_transport::Follower;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -100,6 +101,44 @@ pub struct Sound {
     pub channels: usize,
     /// Frames a second.
     pub rate: f32,
+    /// The frames its strong attacks begin on ([`oj_player::attacks`]): they
+    /// stay whole where it is played at another tempo.
+    pub attacks: Vec<u32>,
+}
+
+/// A sound a track plays, and the same as a clip reads it that follows the
+/// song's tempo.
+#[derive(Debug)]
+struct Held {
+    sound: Sound,
+    /// None while its samples still come.
+    song: Option<oj_player::Song>,
+}
+
+impl Held {
+    fn whole(sound: Sound) -> Held {
+        let song = oj_player::Song::whole_of(
+            sound.rate as u32,
+            sound.channels,
+            sound.samples.clone(),
+            sound.attacks.clone(),
+        );
+        Held {
+            sound,
+            song: Some(song),
+        }
+    }
+}
+
+/// Where a sound that follows the song's tempo is by the song's beats.
+#[derive(Debug, Clone, Copy)]
+struct Course {
+    /// Beats from its origin to the first frame of a stretch.
+    beat: f64,
+    /// Beats a frame.
+    per: f64,
+    /// The beats a minute it was made at.
+    bpm: f64,
 }
 
 /// A stretch of sound to play in this block.
@@ -115,8 +154,14 @@ struct Segment {
     /// The frame of the sound heard at its origin.
     start: f64,
     sound: [u8; 32],
+    /// None for a sound that plays at its own speed.
+    course: Option<Course>,
     /// The clip's gain.
     gain: f32,
+    /// The line that gain follows, straight as far as this stretch goes: the
+    /// frame of the patch from its origin where it begins, the cube root of
+    /// what the gain is multiplied by there, and what comes to it a frame.
+    swell: Option<(f64, f32, f64)>,
     /// The frames of the patch from its origin to where the clip begins and
     /// to the end of its fade in (the same for none), and its curve.
     fade_in: (f64, f64, Curve),
@@ -132,6 +177,10 @@ impl Segment {
     /// fades and all, before the clip's own gain.
     fn fade(&self, p: f64) -> f32 {
         let mut g = 1.0;
+        if let Some((from, root, by)) = self.swell {
+            let root = root + ((p - from) * by) as f32;
+            g = root * root * root;
+        }
         let (from, to, curve) = self.fade_in;
         if p < to && to > from {
             g *= curve.gain(((p - from) / (to - from)) as f32);
@@ -164,6 +213,58 @@ impl Segment {
         };
         Some([side(0), side(1)])
     }
+
+    /// Add to both sides what is heard of a sound that follows the song's
+    /// tempo, at the clip's gain and through its fades. What it begins with,
+    /// unless that is the sound's own first frame, and what it would go on
+    /// with; none when nothing of the sound is left.
+    fn follow(
+        &self,
+        course: Course,
+        song: &oj_player::Song,
+        level: &mut Level,
+        with: &mut Stretcher,
+        rate: f64,
+        (left, right): (&mut [f32], &mut [f32]),
+    ) -> Option<(Option<[f32; 2]>, [f32; 2])> {
+        const GO: usize = 128;
+        // Frames of the sound in a beat, and for each frame that is heard.
+        let long = 60.0 * song.rate() / course.bpm;
+        let (goal, moves) = (self.start + course.beat * long, course.per * long);
+        let over = libm::ceil((song.length() as f64 - goal) / moves.max(1e-9)).max(0.0);
+        let frames = left.len().min(over as usize);
+        if frames == 0 {
+            level.warp = None;
+            return None;
+        }
+        let mut warp = level.warp.unwrap_or_else(|| Warp::new(goal));
+        let (mut first, mut last) = ([0.0; 2], [0.0; 2]);
+        let mut sound = [[0.0f32; 2]; GO];
+        for from in (0..frames).step_by(GO) {
+            let sound = &mut sound[..GO.min(frames - from)];
+            warp.read(with, song, (goal + from as f64 * moves, moves), rate, sound);
+            for (k, frame) in sound.iter().enumerate() {
+                level.step(self.gain);
+                let at = from + k;
+                let gain = level.now * self.fade(self.offset + at as f64);
+                last = frame.map(|side| side * gain);
+                if at == 0 {
+                    first = last;
+                }
+                left[at] += last[0];
+                right[at] += last[1];
+            }
+        }
+        level.warp = Some(warp);
+        // Where the sound is over it stays where it was.
+        let mut next = last;
+        if frames as f64 != over {
+            let gain = level.now + (self.gain - level.now).clamp(-GAIN_STEP, GAIN_STEP);
+            let gain = gain * self.fade(self.offset + frames as f64);
+            next = warp.next(with, song, rate).map(|side| side * gain);
+        }
+        Some(((goal >= moves).then_some(first), next))
+    }
 }
 
 /// How long a step in a track's sound takes to die away to a third, in
@@ -188,6 +289,8 @@ pub const GAIN_STEP: f32 = 1.0 / 256.0;
 struct Level {
     clip: u64,
     now: f32,
+    /// Where its sound is, for one that follows the song's tempo.
+    warp: Option<Warp>,
     /// Whether it played in this block: one that did not starts at its
     /// own gain when it plays again.
     heard: bool,
@@ -631,7 +734,10 @@ pub struct Conductor {
     /// for the host to say.
     stopped: bool,
     /// The sounds the host decoded, by the hash of their bytes.
-    sounds: BTreeMap<[u8; 32], Sound>,
+    sounds: BTreeMap<[u8; 32], Held>,
+    /// What sounds that follow the song's tempo are read with: made with the
+    /// first sound there is.
+    stretcher: Option<Box<Stretcher>>,
     /// The marks of tracks that went while they recorded, their passes
     /// ended, for the host to read.
     orphans: Vec<(String, Mark)>,
@@ -861,10 +967,16 @@ impl Conductor {
         !self.sounds.contains_key(hash)
     }
 
-    /// A sound its song plays, decoded, by the hash of its bytes. Not
-    /// called while a block runs.
+    /// A sound its song plays, decoded, by the hash of its bytes. One with no
+    /// samples yet gets them with [`Conductor::more_sound`]. Not called while
+    /// a block runs.
     pub fn give_sound(&mut self, hash: [u8; 32], sound: Sound) {
-        self.sounds.insert(hash, sound);
+        self.stretcher.get_or_insert_default();
+        let held = match sound.samples.is_empty() {
+            true => Held { sound, song: None },
+            false => Held::whole(sound),
+        };
+        self.sounds.insert(hash, held);
     }
 
     /// More of a sound it was given the beginning of: the samples from the
@@ -878,12 +990,28 @@ impl Conductor {
         from: usize,
         samples: impl ExactSizeIterator<Item = f32>,
     ) -> Option<usize> {
-        let here = &mut self.sounds.get_mut(hash)?.samples;
+        let here = &mut self.sounds.get_mut(hash)?.sound.samples;
         let there = here.len().checked_sub(from)?;
         if there < samples.len() {
             Arc::get_mut(here)?.extend(samples.skip(there));
         }
         Some(here.len())
+    }
+
+    /// All samples of a sound that came in pieces are here, and its strong
+    /// attacks begin on these frames: a clip of it can follow the song's tempo
+    /// from the next block on. False when it plays no such sound. Not called
+    /// while a block runs.
+    pub fn end_sound(&mut self, hash: &[u8; 32], attacks: Vec<u32>) -> bool {
+        let Some(mut held) = self.sounds.remove(hash) else {
+            return false;
+        };
+        if held.song.is_none() {
+            held.sound.attacks = attacks;
+            held = Held::whole(held.sound);
+        }
+        self.sounds.insert(*hash, held);
+        true
     }
 
     /// Let go of the sounds its song no longer plays, and give them, so
@@ -895,7 +1023,7 @@ impl Conductor {
             .copied()
             .collect();
         gone.iter()
-            .filter_map(|hash| self.sounds.remove(hash))
+            .filter_map(|hash| Some(self.sounds.remove(hash)?.sound))
             .collect()
     }
 
@@ -938,8 +1066,14 @@ impl Conductor {
             steps.push((0, std::mem::take(due)));
         }
         for segment in segments.drain(..) {
-            let Some(sound) = self.sounds.get(&segment.sound) else {
+            let Some(Held { sound, song }) = self.sounds.get(&segment.sound) else {
                 continue;
+            };
+            // One that follows the song's tempo is heard once all of it is here.
+            let course = match (segment.course, song) {
+                (None, _) => None,
+                (Some(course), Some(song)) => Some((course, song)),
+                (Some(_), None) => continue,
             };
             let level = match levels.iter().position(|l| l.clip == segment.clip) {
                 Some(i) => i,
@@ -947,6 +1081,7 @@ impl Conductor {
                     levels.push(Level {
                         clip: segment.clip,
                         now: segment.gain,
+                        warp: None,
                         heard: false,
                     });
                     levels.len() - 1
@@ -957,6 +1092,22 @@ impl Conductor {
             level.heard = true;
             let ratio = sound.rate as f64 / rate.max(1.0) as f64;
             let end = (segment.at as usize + segment.frames as usize).min(block);
+            if let (Some((course, song)), Some(with)) = (course, &mut self.stretcher) {
+                let from = segment.at as usize;
+                let sides = (&mut left[from..end], &mut right[from..end]);
+                let edges = segment.follow(course, song, level, with, rate as f64, sides);
+                let Some((first, next)) = edges else { continue };
+                if let Some(first) = first {
+                    steps.push((segment.at, first.map(|side| -side)));
+                }
+                if end < block {
+                    steps.push((end as u32, next));
+                } else {
+                    *due = [due[0] + next[0], due[1] + next[1]];
+                }
+                continue;
+            }
+            level.warp = None;
             let mut last = None;
             for at in segment.at as usize..end {
                 level.step(segment.gain);
@@ -1421,11 +1572,9 @@ impl Follower for Conductor {
                 }
             }
             // Notes that start in it.
-            let notes: &[Note] = self
-                .song
-                .tracks
-                .get(&player.node)
-                .map_or(&[], |t| t.notes.as_slice());
+            let track = self.song.tracks.get(&player.node);
+            let notes: &[Note] = track.map_or(&[], |t| t.notes.as_slice());
+            let swells = track.map_or(&[][..], |t| t.swells.as_slice());
             if jumped || player.changed {
                 // Where it lands, the notes that fall before it are passed,
                 // and so are those a change of the song put behind it.
@@ -1476,12 +1625,15 @@ impl Follower for Conductor {
                 }
             }
             // The gain of the clip that is heard: of the note about to
-            // begin, or else of the last one begun or passed.
+            // begin, or else of the last one begun or passed; where the clip
+            // draws a line for it, as that has it on the stretch's first frame.
             let next = notes.partition_point(|n| n.on <= player.done);
             let soon = to + (map.rate() * GAIN_LEAD) as i64;
             let near = notes.get(next).filter(|n| map.frame_at(n.on) < soon);
             if let Some(note) = near.or_else(|| notes[..next].last()) {
-                player.clip_gain = note.gain;
+                let line = note.swell.map(|at| &swells[at]);
+                let beat = map.beat_at(from as f64).max(note.on);
+                player.clip_gain = note.gain * line.map_or(1.0, |line| line.gain(beat));
             }
             // What is on where the take begins is let go there: what began
             // before it, not what begins after a punch that ends in the
@@ -1500,11 +1652,7 @@ impl Follower for Conductor {
             }
             // The stretches of its sound that the playhead runs through,
             // where its own sound is not replaced by what it records.
-            let sounds = self
-                .song
-                .tracks
-                .get(&player.node)
-                .map_or(&[][..], |t| t.audio.as_slice());
+            let sounds = track.map_or(&[][..], |t| t.audio.as_slice());
             for audio in sounds {
                 let on = map.frame_at(audio.on);
                 if on >= to {
@@ -1525,21 +1673,51 @@ impl Follower for Conductor {
                 let begin = since(audio.from);
                 let fade_in = (begin, since(audio.from + audio.fade_in.0), audio.fade_in.1);
                 let fade_out = (since(audio.end - audio.fade_out.0), end, audio.fade_out.1);
-                for (first, last) in pieces {
-                    if last <= first || player.segments.len() == SEGMENTS {
-                        continue;
+                let line = audio.swell.map(|at| &swells[at]);
+                for (mut first, end) in pieces {
+                    while first < end && player.segments.len() < SEGMENTS {
+                        // As far as the line of its gain goes straight on.
+                        let (last, swell) = match line {
+                            None => (end, None),
+                            Some(line) => {
+                                let points = line.points();
+                                let on = |(beat, root): (f64, f32)| (map.frame_at(beat), root);
+                                let next = points.partition_point(|p| on(*p).0 <= first);
+                                let (at, root) = on(points[next.saturating_sub(1)]);
+                                let (to, by) = match points.get(next).map(|p| on(*p)) {
+                                    None => (end, 0.0),
+                                    Some((to, _)) if next == 0 => (to, 0.0),
+                                    Some((to, then)) => {
+                                        (to, (then - root) as f64 / (to - at) as f64)
+                                    }
+                                };
+                                (end.min(to), Some(((at - origin) as f64, root, by)))
+                            }
+                        };
+                        let course = (audio.bpm > 0.0).then(|| {
+                            let beat = map.beat_at(first as f64 + between);
+                            let to = map.beat_at(last as f64 + between);
+                            Course {
+                                beat: beat - audio.origin,
+                                per: (to - beat) / (last - first) as f64,
+                                bpm: audio.bpm,
+                            }
+                        });
+                        player.segments.push(Segment {
+                            course,
+                            at: (at as i64 + first - from) as u32,
+                            frames: (last - first) as u32,
+                            offset: (first - origin) as f64 + between,
+                            start: audio.start,
+                            sound: audio.sound,
+                            gain: audio.gain,
+                            swell,
+                            fade_in,
+                            fade_out,
+                            clip: audio.clip,
+                        });
+                        first = last;
                     }
-                    player.segments.push(Segment {
-                        at: (at as i64 + first - from) as u32,
-                        frames: (last - first) as u32,
-                        offset: (first - origin) as f64 + between,
-                        start: audio.start,
-                        sound: audio.sound,
-                        gain: audio.gain,
-                        fade_in,
-                        fade_out,
-                        clip: audio.clip,
-                    });
                 }
             }
             player.following = true;

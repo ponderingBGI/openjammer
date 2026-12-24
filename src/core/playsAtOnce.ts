@@ -37,7 +37,7 @@
 import { afterStrip, backstage, TRACK_KIND } from './backstage';
 import { mixesOf } from './faderLast';
 import { controllerWithPads, PADS } from './drumPads';
-import { jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
+import { hears as hearing, jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
 import { handLines, isEmptySampler, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
 import { heardThrough, MASTER, masterOf } from './master';
@@ -248,10 +248,9 @@ interface SoundPlace {
 
 /** Behind all that is on the sound of the track `node`: where its mix ends, or before the pan of an output that is its own. */
 function onTrack({ patch }: CoreModel, node: string): SoundPlace {
-    const heard = (from: string) => [...patch.wires].flatMap(([to, source]) => (source === from ? [to] : []));
     const [mix] = mixesOf(patch, node);
-    if (mix) return { from: `${mix.gain}.audio`, to: heard(`${mix.gain}.audio`) };
-    const pan = heard(`${node}.pan`)[0];
+    if (mix) return { from: `${mix.gain}.audio`, to: hearing(patch, `${mix.gain}.audio`) };
+    const pan = hearing(patch, `${node}.pan`)[0];
     const from = pan && patch.wires.get(`${splitRef(pan)[0]}.audio`);
     return from ? { from, to: [`${splitRef(pan)[0]}.audio`] } : { to: [] };
 }
@@ -265,7 +264,7 @@ function soundAt(model: CoreModel, beside: string | undefined): SoundPlace {
     if (out) {
         // Behind the fader of its track, as a cable drawn from the card.
         const from = afterStrip(model.patch, `${beside}.${out.name}`);
-        const heard = [...model.patch.wires].flatMap(([to, source]) => (source === from ? [to] : []));
+        const heard = hearing(model.patch, from);
         const free = speakerIn(model);
         return { from, to: heard.length || !free || model.patch.wires.has(free) ? heard : [free] };
     }

@@ -15,6 +15,7 @@ import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
 import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { sendsOf } from '../../core/sends';
 import { songEditsSent } from '../../core/coreSongQueue';
 import { parseBlobRef } from '../../core/coreLive';
 import { findSong, foundSong } from '../../core/coreSongs';
@@ -265,7 +266,7 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
 export function printAll(binding: CoreGraphBinding): string {
     const model = binding.model();
     const { arrangement, loopEnabled } = useArrangementStore.getState();
-    const music = arrangement?.tracks.length ? printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind) : '';
+    const music = arrangement?.tracks.length ? printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind, sendsOf(model.patch)) : '';
     return [printLevels(model, binding.session.insides), music].filter(Boolean).join('\n');
 }
 
