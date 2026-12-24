@@ -57,7 +57,8 @@ import { followedNames } from './coreSongNotes';
 import { songEditsSent, songEditsWait } from './coreSongQueue';
 import { movesUnderSong, stepUnderSong, withoutSong } from './underSong';
 import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
-import { installCoreKeys, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
+import { installCoreKeys, setKeysDrums, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
+import { drumsUnder } from './keysOnDrums';
 import { KEYS_KIND, keptMode, keysModes, newKeysMode, rowsOf, rowsWith } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { attachDevices, controlsOf } from './coreDevices';
@@ -440,10 +441,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const keyboards = [...slice.nodes.values()].flatMap(({ id, pluginId }) => {
             const { holder, local } = splitStoreId(id);
             const level = pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}` ? scope(holder) : null;
-            return level ? [{ id, holder, rows: rowsOf(level, local), kept: keptMode(level.model, local) }] : [];
+            return level ? [{ id, holder, rows: rowsOf(level, local), drums: drumsUnder(level.model, local), beside: id.slice(0, -local.length), kept: keptMode(level.model, local) }] : [];
         });
         setKeysModes(keysModes(model(), keyboards.filter(({ holder }) => holder !== null)));
         setKeysRows(new Map(keyboards.flatMap(({ id, rows }) => (rows ? [[id, rows] as const] : []))));
+        setKeysDrums(new Map(keyboards.flatMap(({ id, drums, beside }) => (drums ? [[id, { ...drums, card: `${beside}${drums.card}` }] as const] : []))));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));

@@ -292,10 +292,17 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 same name. Never another number, because that is somebody's dial.
 
 **One keyboard plays the whole song.** Its cable goes to the instrument in hand: the one just added,
-or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). So each part is
+or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). A lane that has no
+track yet stands for its card. So each part is
 played alone and kept in its own lane, and what was played before stays with its instrument. Undo
 passes over that move. A layer, a split, a cable pulled out or a second keyboard is somebody's own
 patch, and stays; so does the keyboard while a take is recorded.
+
+**The letters stand on what they strike.** Drums and pads need no piano. While the keys of the
+computer play only such a card, a column of letters is one drum, the kick first, and each drum wears
+its letter (`src/core/keysOnDrums.ts`). The three rows strike the same drums, so two fingers can roll.
+A controller stays with what it plays when a card of drums is added or chosen, because its keys go on
+with the tune while a hand is on the drums; choosing the drums' track sends it there.
 
 **An instrument and its track go together.** Taken off the canvas, an instrument takes along the
 track that plays only it, and the keyboard goes to the instrument that came in last of those that

@@ -1,0 +1,29 @@
+/* The keys of the computer, on the drums they hit. */
+
+.key-letter { pointer-events: none; }
+
+.key-letter__cap {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: key-letter-lands var(--motion-unfold) backwards;
+    animation-delay: calc(var(--at) * 24ms);
+}
+.key-letter__cap rect {
+    fill: var(--bg-node);
+    stroke: var(--border-strong);
+    stroke-width: 1;
+}
+.key-letter__cap text {
+    fill: var(--text-primary);
+    font: 600 var(--text-micro) / 1 var(--font-mono);
+    text-anchor: middle;
+    dominant-baseline: central;
+}
+
+@keyframes key-letter-lands {
+    from { opacity: 0; transform: translateY(-10px) scale(1.25); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .key-letter__cap { animation: none; }
+}

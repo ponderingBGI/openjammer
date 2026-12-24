@@ -19,6 +19,7 @@ import { patchAfter } from './joins';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { songId } from './coreSongNotes';
+import { KEYS_KIND } from './keysModes';
 import { isNotes, isSound, kindOf, notesInto, notesReach, only, playedBy, wiresOut } from './passes';
 import { playedByHand } from './playedByHand';
 import type { CoreModel } from './projection';
@@ -106,11 +107,19 @@ export function givenToNew(model: CoreModel, lines: readonly string[]): string[]
     return next && after.patch.nodes.has(player) ? [...lines, ...handLines(after, player, next, true)] : [...lines];
 }
 
-/** The instrument that was just chosen: by its track alone, or by its card alone, but for one that is played on the card itself. */
+/**
+ * Whether what is hit on its own card leaves `player` to what that plays: a
+ * controller, whose keys go on with the tune while a hand is on the drums. The
+ * keys of the computer hit whatever is in hand (`keysOnDrums.ts`).
+ */
+export const leavesKeys = ({ patch }: CoreModel, player: string | undefined, id: string): boolean =>
+    playedByHand(patch.nodes.get(id)!) && (player === undefined || patch.nodes.get(player)?.kind !== KEYS_KIND);
+
+/** The instrument that was just chosen: by its track alone, or by its card alone. */
 export function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
     const id = chosen.track === undefined ? chosen.node : only(playedBy(wiresOut(model.patch), songId(chosen.track)));
     if (id === undefined || !isInstrument(kindOf(model, id))) return undefined;
-    return chosen.track !== undefined || !playedByHand(model.patch.nodes.get(id)!) ? id : undefined;
+    return chosen.track !== undefined || !leavesKeys(model, playerOf(model), id) ? id : undefined;
 }
 
 /** The one track all of the clips `ids` lie on. */

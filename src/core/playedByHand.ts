@@ -1,7 +1,7 @@
 /**
  * What is played on its own card, with no keyboard: a drum kit, and a sampler
- * whose sounds are pads. It leaves the keyboard to what that plays, when it is
- * added and when it is chosen: a finger on a pad is no wish for another instrument.
+ * whose sounds are pads. A controller stays with what it plays when it is added
+ * and when it is chosen (`keyboardInHand.ts`).
  */
 
 import { padsOf, zonesOf, type Zone } from './coreSampler';

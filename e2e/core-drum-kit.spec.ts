@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { keyboardOn } from './helpers/keyboardOn';
 import { loudness, showArrangement, showCanvas } from './journeys/coreSupport';
 
 /**
@@ -65,6 +66,28 @@ for (const kind of ['instrument.drums', 'audio.drums']) test(`a drum of ${kind} 
     expect(await card(page, 'kit').boundingBox()).toEqual(before);
     // It comes to rest by itself.
     await expect.poll(() => lit(page, 'Crash'), { timeout: 10_000 }).toBe(0);
+});
+
+test('the letters strike the drums that are chosen, and go back to the piano with a press on the synth\'s lane', async ({ page }) => {
+    await withKit(page, 'instrument.drums');
+    await keyboardOn(page);
+    const letters = card(page, 'kit').locator('.key-letter');
+    const piano = card(page, 'keys').locator('.core-piano');
+    await expect(letters).toHaveCount(0);
+    await expect(piano).toContainText('Z');
+    await page.keyboard.press('z', { delay: 60 });
+    await card(page, 'kit').locator('.oj-node__header').click();
+    await expect(letters).toHaveText(['Z', 'X', 'C', 'V', 'B', 'N', 'M', ',', '.', '/']);
+    await expect(piano).not.toContainText('Z');
+    await expect(card(page, 'kit').locator('[data-sound]')).toHaveCount(0, { timeout: 30_000 });
+    // The kick is under two fingers.
+    for (const key of ['z', 'q']) expect(await brightest(page, 'Kick', () => page.keyboard.press(key, { delay: 60 }))).toBeGreaterThan(0.3);
+    expect(await brightest(page, 'Snare', () => page.keyboard.press('x', { delay: 60 }))).toBeGreaterThan(0.3);
+    await showArrangement(page);
+    await expect(page.getByTestId('ink')).toHaveCount(2);
+    await page.locator('.arrangement-track__header', { hasText: 'Synth' }).click();
+    await expect(letters).toHaveCount(0);
+    await expect(piano).toContainText('Z');
 });
 
 test('what is hit is kept in the timeline without Record, and the song plays it on the same drums', async ({ page }) => {
