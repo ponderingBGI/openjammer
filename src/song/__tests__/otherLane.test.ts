@@ -1,4 +1,4 @@
-/** Clips that go to another lane: which take none, and what a clip leaves behind. */
+/** Clips that go to another lane: which take none, and what a clip goes through there. */
 import { describe, expect, it } from 'vitest';
 import { captureCutBuffer } from '../../store/clipboardStore';
 import { emptySelection } from '../../store/editingContextStore';
@@ -23,14 +23,14 @@ const after = (verbs: Verb[]) => {
 };
 
 describe('a clip on another lane', () => {
-    it('leaves the effect it alone went through on its track, moved, copied or pasted, and undo gives it back', () => {
-        expect(after(moveClips(song, ['a'], 960, { toTrackId: 'two' }).verbs)).toMatchObject({ one: [], two: [[0, undefined], [960, undefined]] });
+    it('goes through an effect like its own there, moved, copied or pasted, and undo gives it back its own', () => {
+        expect(after(moveClips(song, ['a'], 960, { toTrackId: 'two' }).verbs)).toMatchObject({ one: [], two: [[0, undefined], [960, ['verb_on_two']]] });
         expect(after(moveClips(song, ['a'], 960).verbs).one).toEqual([[960, ['verb']]]);
-        expect(after(duplicateClips(song, ['a'], 960, mint, 'two').verbs).two).toContainEqual([960, undefined]);
+        expect(after(duplicateClips(song, ['a'], 960, mint, 'two').verbs).two).toContainEqual([960, ['verb_on_two']]);
         expect(after(duplicateClips(song, ['a'], 960, mint).verbs).one).toContainEqual([960, ['verb']]);
         const held = captureCutBuffer(song, { ...emptySelection(), clipIds: ['a'] })!;
         const paste = (to: string) => after(pasteCutBuffer(song, held, { atTick: 1920, targetTrackIds: [to], mint }).verbs)[to];
-        expect(paste('two')).toContainEqual([1920, undefined]);
+        expect(paste('two')).toContainEqual([1920, ['verb_on_two']]);
         expect(paste('one')).toContainEqual([1920, ['verb']]);
     });
 

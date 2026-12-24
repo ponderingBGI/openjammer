@@ -190,3 +190,36 @@ test('tracks with effects of their own sound as before in a group, and undo give
     await page.waitForTimeout(300);
     expect(await wires()).toEqual(before);
 });
+
+test('a cable of a track in a group that is pulled and drawn again leads through the group, once', async ({ page }) => {
+    await carry(page, 'Two', 'One', 0.5, 600);
+    await expect.poll(() => lanes(page)).toBe('One + Two* One<One + Two Two<One + Two Three');
+    const edit = (lines: string) => page.evaluate((said) => (window as unknown as Bridge).__openjammerE2E.agentTool('edit', { lines: said }).then(({ ok }) => ok), lines);
+    const all = ['b > out', 'c > out', 'synth > out'];
+    /** The inputs the sound of the second track goes into. */
+    const wires = () => page.evaluate(() => [...(window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires].flatMap(([to, from]) => (from === 'two-gain.audio' ? [to] : [])));
+    await expect.poll(() => cables(page)).toEqual(all);
+    for (const name of ['One \\+ Two', 'Three']) {
+        await head(page, name).hover();
+        await head(page, name).getByRole('button', { name: /^Mute/ }).click();
+    }
+    /** With the group and the third track silent, a sound that is heard goes past the group. */
+    const soundless = async () => {
+        await page.locator('.oj-transport__play').click();
+        await page.waitForTimeout(1200);
+        expect(await loudness(page)).toBeLessThan(0.0005);
+        await page.locator('.oj-transport__play').click();
+    };
+
+    expect(await edit('unwire b.audio -> out.audio')).toBe(true);
+    await expect.poll(() => cables(page)).toEqual(['c > out', 'synth > out']);
+    expect(await edit('wire b.audio -> out.audio')).toBe(true);
+    await expect.poll(() => cables(page)).toEqual(all);
+    expect(await wires()).toEqual([expect.stringMatching(/^mix/)]);
+    await soundless();
+
+    // An effect put in by cables is heard through the group too.
+    expect(await edit('node echo audio.delay\nwire b.audio -> echo.audio\nwire echo.audio -> out.audio\nunwire b.audio -> out.audio')).toBe(true);
+    await expect.poll(() => cables(page)).toEqual(['b > echo', 'c > out', 'echo > out', 'synth > out']);
+    await soundless();
+});

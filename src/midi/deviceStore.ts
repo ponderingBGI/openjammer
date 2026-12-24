@@ -23,6 +23,8 @@ export interface DevicesState {
     library: readonly Device[];
     /** The names of the ports plugged in now. */
     here: readonly string[];
+    /** In a page, the names of the outputs a `midi.out` can play; on the desktop the engine says them (`coreClock.ts`). */
+    outputs: readonly string[];
     /** What was learned of a device, by {@link deviceKey}. */
     learned: Readonly<Record<string, readonly Control[]>>;
     /** What an agent drew of a device the library has no drawing of, by {@link deviceKey}; null when it did not know it. */
@@ -43,7 +45,7 @@ function kept(): Kept {
     }
 }
 
-export const useDevices = create<DevicesState>(() => ({ library: [], here: [], ...kept(), first: {}, access: 'unasked' }));
+export const useDevices = create<DevicesState>(() => ({ library: [], here: [], outputs: [], ...kept(), first: {}, access: 'unasked' }));
 
 let reading: Promise<readonly Device[]> | null = null;
 
