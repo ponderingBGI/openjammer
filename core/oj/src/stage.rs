@@ -502,8 +502,7 @@ impl Stage {
             }
         }
         // When what is made now is heard, for those who play along.
-        let told =
-            self.link.is_some() || self.clock.works() || self.player.sandbox.outbox.speaks();
+        let told = self.link.is_some() || self.clock.works() || self.player.sandbox.outbox.speaks();
         let heard = told.then(|| self.next_at());
         let transports = &mut self.player.sandbox.transports;
         self.clock.wants(&mut transports.pulses);

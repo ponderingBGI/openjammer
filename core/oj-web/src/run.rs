@@ -562,6 +562,7 @@ impl Stage {
                     self.states.insert(to.clone(), state);
                 }
                 self.pasts.rename(&from, &to);
+                self.machines.outbox.rename(&from, &to);
                 if let Some(module) = self.failed.remove(&from) {
                     self.failed.insert(to, module);
                 }

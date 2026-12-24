@@ -340,8 +340,6 @@ struct Outs {
     told: Vec<String>,
     /// The ids of those that are open.
     open: BTreeSet<String>,
-    /// Those that could not be opened: tried again once they were away.
-    failed: BTreeSet<String>,
 }
 
 impl Outs {
@@ -365,7 +363,6 @@ impl Outs {
             let found = here.iter().find(|out| out.id == *id);
             found.is_some_and(|out| wanted.contains(plain(&out.name)))
         };
-        self.failed.retain(is);
         self.open.retain(|id| {
             let stays = is(id);
             if !stays {
@@ -375,10 +372,7 @@ impl Outs {
         });
         let mut problem = Ok(());
         for out in here {
-            if !wanted.contains(plain(&out.name))
-                || self.open.contains(&out.id)
-                || self.failed.contains(&out.id)
-            {
+            if !wanted.contains(plain(&out.name)) || self.open.contains(&out.id) {
                 continue;
             }
             match backend.open(&out.id) {
@@ -387,12 +381,12 @@ impl Outs {
                     let _ = to.send(Opened::Out(out.id.clone(), name, open));
                     self.open.insert(out.id);
                 }
+                // Tried again at the next look: another program may have it.
                 Err(e) => {
                     problem = Err(format!(
                         "the MIDI output {} could not be opened: {e}",
                         out.name
                     ));
-                    self.failed.insert(out.id);
                 }
             }
         }
@@ -691,6 +685,52 @@ mod system {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An output that another program has until it was asked for twice.
+    struct Busy(usize);
+
+    impl Backend for Busy {
+        fn inputs(&mut self) -> Result<Vec<Input>, String> {
+            Ok(Vec::new())
+        }
+
+        fn connect(&mut self, _: &str, _: Deliver) -> Result<Connection, String> {
+            Err("there is none".into())
+        }
+
+        fn outputs(&mut self) -> Result<Vec<Input>, String> {
+            Ok(vec![Input {
+                id: "1".into(),
+                name: "Bass".into(),
+            }])
+        }
+
+        fn open(&mut self, _: &str) -> Result<Out, String> {
+            self.0 += 1;
+            match self.0 {
+                1 | 2 => Err("busy".into()),
+                _ => Ok(Box::new(|_| {})),
+            }
+        }
+    }
+
+    #[test]
+    fn an_output_that_was_busy_is_opened_once_it_is_free() {
+        let (tell, _told) = mpsc::channel();
+        let (to, opened) = mpsc::channel();
+        let asked = Asked::default();
+        *asked.outs.lock().unwrap() = (["Bass".to_string()].into(), Some(to));
+        let (mut busy, mut outs) = (Busy(0), Outs::default());
+        for _ in 0..2 {
+            assert!(outs.look(&mut busy, &tell, &asked).is_err());
+        }
+        for _ in 0..2 {
+            assert!(outs.look(&mut busy, &tell, &asked).is_ok());
+        }
+        assert!(matches!(opened.try_recv(), Ok(Opened::Out(..))));
+        assert!(opened.try_recv().is_err());
+        assert_eq!(busy.0, 3);
+    }
 
     /// Inputs as a system may have them: one that cannot be opened, and
     /// two of the same make with the same name.

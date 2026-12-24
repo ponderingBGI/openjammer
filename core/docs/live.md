@@ -104,9 +104,10 @@ oj tell first.oj next go play
 A `midi.out` sends notes, knobs and the number of a sound to a synthesizer, a drum machine or another program ([`oj/host/midi.out/README.md`](../oj/host/midi.out/README.md)). Its sound comes back through an `audio.in`.
 
 - **In time.** What a block says is handed to the thread that sends the clock, with the frame it belongs to, and goes out when that frame leaves the sound card (`oj/src/clock.rs`). On one frame the pulse of the clock goes first, then the notes. A block takes no lock for it.
-- **Nothing hangs.** Keys, pedal and bend are let go when the node goes, its machine or its channel changes, another patch takes over, or the engine ends. When more is said than the sender can take, every key of every machine is let go rather than one left on.
+- **Nothing hangs.** Keys, pedals and bends, those that a knob holds too, are let go when the node goes, its machine or its channel changes, another patch takes over, or the engine ends, which waits up to a second for it. A machine that is opened is first told to let go of everything, as an engine that crashed may have left a key on. When more is said than the sender can take, every key of every machine is let go once what was on its way is sent.
+- **Nothing is cut.** A node that goes into a group, and a patch that comes next, play on through the machines that are open.
 - **Room on the cable.** A cable for MIDI carries about a thousand messages a second: a controller goes out a hundred times a second at the most, and where it comes to rest always does.
-- **A machine that comes back**, or that was away when it was told, gets its sound and its controllers anew.
+- **A machine that comes back**, or that was away when it was told, gets its sound and its controllers anew. One that another program has is tried again until it is free.
 - **Tests.** `oj/tests/clock.rs`, with a port of the computer in place of a machine. Not tried yet with a real one.
 
 ## Live video

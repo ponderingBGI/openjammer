@@ -235,7 +235,7 @@ fn until(machines: &Virtual, name: &str, from: usize, last: &[u8]) -> Vec<Vec<u8
 }
 
 /// How many messages say "let go of everything" as notes begin.
-const BEGIN: usize = 16;
+const BEGIN: usize = 48;
 
 #[test]
 fn notes_and_controllers_go_out_to_the_machine_that_is_named() {
@@ -251,7 +251,7 @@ fn notes_and_controllers_go_out_to_the_machine_that_is_named() {
     }
     // The program, and where the knob stands, before any note.
     let sent = until(&machines, "Volca Keys 20:0", 0, &[0xb2, 74, 0]);
-    assert_eq!(sent[..BEGIN][0], [0xb0, 123, 0]);
+    assert_eq!(sent[..3], [[0xb0, 64, 0], [0xe0, 0, 64], [0xb0, 123, 0]]);
     assert_eq!(sent[BEGIN..], [vec![0xc2, 4], vec![0xb2, 74, 0]]);
     let from = sent.len();
     stage.ask("note k on 60 1");
@@ -285,6 +285,45 @@ fn notes_and_controllers_go_out_to_the_machine_that_is_named() {
     stage.ask("del synth");
     let sent = until(&machines, "Volca Keys 20:0", from, &[0xb2, 64, 0]);
     assert!(sent.contains(&vec![0x82, 67, 0]), "{sent:02x?}");
+}
+
+/// A knob can be the pedal or a bend: nothing else would take it back.
+#[test]
+fn a_pedal_and_a_bend_that_knobs_hold_come_to_rest() {
+    let mut stage = Stage::new("knobs", &["Volca Keys"]);
+    let machines = stage.machines.clone();
+    stage.ask("node synth midi.out name=\"Volca Keys\" map=\"k1=64 k2=bend@3 k3=74\" k2=0.5");
+    let from = until(&machines, "Volca Keys", 0, &[0xb0, 74, 0]).len();
+    stage.ask("set synth.k1 1");
+    stage.ask("set synth.k3 1");
+    until(&machines, "Volca Keys", from, &[0xb0, 74, 127]);
+    let from = from + until(&machines, "Volca Keys", from, &[0xb0, 64, 127]).len();
+    stage.ask("set synth.map \"k2=bend@3 k3=74\"");
+    until(&machines, "Volca Keys", from, &[0xb0, 64, 0]);
+    stage.ask("set synth.k2 1");
+    let bent = until(&machines, "Volca Keys", from, &[0xe2, 127, 127]);
+    stage.ask("del synth");
+    let from = from + bent.len();
+    let sent = until(&machines, "Volca Keys", from, &[0xe2, 0, 64]);
+    assert_eq!(sent, [[0xe2, 0, 64]]);
+}
+
+/// Grouping a synthesizer while a key is down: the machine hears nothing of it.
+#[test]
+fn a_key_sounds_on_when_its_node_goes_into_a_group() {
+    let mut stage = Stage::new("group", &["Volca Keys"]);
+    let machines = stage.machines.clone();
+    stage.ask("node k keys.in");
+    stage.ask("node synth midi.out name=\"Volca Keys\" program=5");
+    stage.ask("wire k.notes -> synth.notes");
+    let from = until(&machines, "Volca Keys", 0, &[0xc0, 4, 0][..2]).len();
+    stage.ask("note k on 60 1");
+    let from = from + until(&machines, "Volca Keys", from, &[0x90, 60, 127]).len();
+    stage.ask("group rack.synth rack synth");
+    std::thread::sleep(Duration::from_millis(300));
+    stage.ask("note k off 60");
+    let sent = until(&machines, "Volca Keys", from, &[0x80, 60, 0]);
+    assert_eq!(sent, [[0x80, 60, 0]]);
 }
 
 #[test]

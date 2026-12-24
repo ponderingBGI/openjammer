@@ -1120,6 +1120,7 @@ impl Sandbox {
         self.plugins.rename(from, to);
         self.pasts.rename(from, to);
         self.songs.rename(from, to);
+        self.outbox.rename(from, to);
         if let Some(fallen) = self.fallen.remove(from) {
             self.fallen.insert(to.to_string(), fallen);
         }

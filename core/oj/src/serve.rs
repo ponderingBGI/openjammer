@@ -4425,7 +4425,11 @@ impl Service {
     /// Open the MIDI devices once the patch has a `midi.in` or a `midi.out`.
     fn want_midi(&mut self) {
         let program = self.stage.player.engine().program();
-        if program.kinds.iter().any(|k| k == "midi.in" || k == "midi.out") {
+        if program
+            .kinds
+            .iter()
+            .any(|k| k == "midi.in" || k == "midi.out")
+        {
             self.open_midi();
         }
     }

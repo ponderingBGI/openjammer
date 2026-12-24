@@ -16,7 +16,7 @@
 use crate::midi::{plain, Midi, Opened, Out};
 use crate::transport::{Command, Lead, Motion, Pulse, Pulses, Transport, PER_BEAT};
 use oj_core::Const;
-use oj_notes::out::Said;
+use oj_notes::out::{at_rest, silence, Said};
 use oj_wire::first;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,6 +40,9 @@ const BEFORE: Duration = Duration::from_millis(1);
 const RING: usize = 4096;
 /// How long that thread sleeps when it has nothing to send.
 const REST: Duration = Duration::from_millis(200);
+/// How long it is waited for when the engine ends: longer than any sound is
+/// ahead of its card.
+const LAST: Duration = Duration::from_secs(1);
 /// In seconds: how far the moment a block is heard may be from the one
 /// expected before it is believed at once, and else the time it is evened
 /// out over.
@@ -264,12 +267,26 @@ enum Send {
 }
 
 struct Outs {
-    ring: rtrb::Producer<(Instant, Send)>,
+    /// `None` once it ends.
+    ring: Option<rtrb::Producer<(Instant, Send)>>,
     /// Whether the ring was full: a key may have been let go in what was
     /// lost.
     lost: Arc<AtomicBool>,
     opened: Sender<Opened>,
-    thread: std::thread::Thread,
+    thread: std::thread::JoinHandle<()>,
+}
+
+/// The thread is waited for: it lets go of what is down, and a program that
+/// ended before it did would leave that on.
+impl Drop for Outs {
+    fn drop(&mut self) {
+        self.ring = None;
+        self.thread.thread().unpark();
+        let until = Instant::now() + LAST;
+        while !self.thread.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 impl Clock {
@@ -318,9 +335,9 @@ impl Clock {
     }
 
     /// The machines that `midi.out` nodes play from now on.
-    pub fn play(&mut self, machines: BTreeSet<String>, midi: &Midi) {
-        if machines != self.plays {
-            self.plays = machines;
+    pub fn play(&mut self, machines: &BTreeSet<String>, midi: &Midi) {
+        if *machines != self.plays {
+            self.plays.clone_from(machines);
             self.open(midi);
         }
     }
@@ -332,8 +349,10 @@ impl Clock {
         }
         let opened = self.sender.as_ref().map(|outs| outs.opened.clone());
         if let Some(outs) = &self.sender {
-            let _ = outs.opened.send(Opened::For(self.to.clone(), self.plays.clone()));
-            outs.thread.unpark();
+            let _ = outs
+                .opened
+                .send(Opened::For(self.to.clone(), self.plays.clone()));
+            outs.thread.thread().unpark();
         }
         midi.open(self.to.union(&self.plays).cloned().collect(), opened);
     }
@@ -463,12 +482,13 @@ impl Clock {
             };
             // A thread that is far behind is not waited for.
             let at = after(due, frame as f64 / rate);
-            if outs.ring.push((at, send)).is_err() {
+            let ring = outs.ring.as_mut();
+            if ring.is_some_and(|ring| ring.push((at, send)).is_err()) {
                 outs.lost.store(true, Ordering::Release);
             }
         }
         if any {
-            outs.thread.unpark();
+            outs.thread.thread().unpark();
         }
         self.due = Some(after(due, long));
     }
@@ -539,10 +559,10 @@ impl Outs {
             })
             .ok()?;
         Some(Outs {
-            ring,
+            ring: Some(ring),
             lost,
             opened,
-            thread: thread.thread().clone(),
+            thread,
         })
     }
 }
@@ -571,12 +591,8 @@ impl Machine {
                 (self.out)(&[0x80 | c, key, 0]);
             }
         }
-        for [status, first, second] in &known.set {
-            match (status >> 4, first, second) {
-                (0xb, 64, 1..) => (self.out)(&[*status, 64, 0]),
-                (0xe, ..) => (self.out)(&[*status, 0, 64]),
-                _ => {}
-            }
+        for rest in known.set.iter().copied().filter_map(at_rest) {
+            (self.out)(&rest);
         }
     }
 }
@@ -612,8 +628,7 @@ impl Known {
     /// Nothing sounds on it.
     fn rest(&mut self) {
         self.held = [0; 16];
-        self.set
-            .retain(|set| set[0] >> 4 != 0xe && (set[0] >> 4, set[1]) != (0xb, 64));
+        self.set.retain(|set| at_rest(*set).is_none());
     }
 }
 
@@ -629,7 +644,7 @@ struct Machines {
 /// A machine is to be sent notes: it lets go of what an engine that ended in
 /// the middle of a note left on, and is told what it was told before.
 fn begin(out: &mut Out, known: Option<&Known>) {
-    (0..16).for_each(|c| out(&[0xb0 | c, 123, 0]));
+    silence().for_each(|message| out(&message));
     for set in known.iter().flat_map(|known| &known.set) {
         out(&set[..length(set[0])]);
     }
@@ -717,16 +732,20 @@ fn length(status: u8) -> usize {
 
 /// Send everything at its moment, to every machine that is open, until the
 /// engine lets go of the other end of the ring.
-fn send(
-    mut ring: rtrb::Consumer<(Instant, Send)>,
-    opened: &Receiver<Opened>,
-    lost: &AtomicBool,
-) {
+fn send(mut ring: rtrb::Consumer<(Instant, Send)>, opened: &Receiver<Opened>, lost: &AtomicBool) {
     let mut machines = Machines::default();
+    // The messages still to be sent before everything is let go of: those
+    // that were on the ring when it was seen that it had been full, as one of
+    // them may press a key.
+    let mut before: Option<usize> = None;
     loop {
         opened.try_iter().for_each(|change| machines.change(change));
         if lost.swap(false, Ordering::Acquire) {
+            before = Some(ring.slots());
+        }
+        if before == Some(0) {
             machines.let_go();
+            before = None;
         }
         let Ok((at, next)) = ring.peek() else {
             if ring.is_abandoned() {
@@ -749,6 +768,7 @@ fn send(
             continue;
         }
         let Ok((_, next)) = ring.pop() else { continue };
+        before = before.map(|left| left - 1);
         match next {
             Send::Said(said) => machines.say(&said),
             Send::Pulse(Pulse::Stop) => machines.followers().for_each(Machine::stop),
@@ -899,5 +919,85 @@ mod tests {
         );
         // Without pulses for a while it has no clock.
         assert!(!m.ear.runs(m.moment(m.at + 1.0)));
+    }
+
+    type Heard = Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
+
+    /// A machine that plays, and what it was sent since it was opened.
+    fn heard() -> (Vec<Opened>, Heard) {
+        let heard = Heard::default();
+        let hears = heard.clone();
+        let out: Out = Box::new(move |bytes| hears.lock().unwrap().push(bytes.to_vec()));
+        let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let opened = vec![
+            Opened::Out("1".into(), "Bass".into(), out),
+            Opened::For(names(&[]), names(&["Bass"])),
+        ];
+        (opened, heard)
+    }
+
+    fn key(status: u8) -> Send {
+        Send::Said(Said {
+            frame: 0,
+            to: "Bass".into(),
+            bytes: [status, 60, 100],
+            len: 3,
+        })
+    }
+
+    #[test]
+    fn a_key_that_was_still_to_be_pressed_when_messages_were_lost_is_let_go() {
+        let (mut ring, taken) = rtrb::RingBuffer::new(8);
+        let (tell, opened) = std::sync::mpsc::channel();
+        let (changes, heard) = heard();
+        changes
+            .into_iter()
+            .for_each(|change| tell.send(change).unwrap());
+        assert!(ring.push((Instant::now(), key(0x90))).is_ok());
+        let lost = Arc::new(AtomicBool::new(true));
+        let (seen, sends) = (lost.clone(), heard.clone());
+        let thread = std::thread::spawn(move || send(taken, &opened, &lost));
+        let since = Instant::now();
+        while heard
+            .lock()
+            .unwrap()
+            .last()
+            .is_none_or(|last| last[..] != [0x80, 60, 0])
+        {
+            assert!(
+                since.elapsed() < Duration::from_secs(10),
+                "{:02x?}",
+                sends.lock()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!seen.load(Ordering::Relaxed));
+        drop(ring);
+        thread.join().unwrap();
+        // It is let go once.
+        let offs = heard
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| m[0] == 0x80)
+            .count();
+        assert_eq!(offs, 1);
+    }
+
+    #[test]
+    fn the_engine_ends_only_when_the_last_key_is_let_go() {
+        let mut outs = Outs::start().unwrap();
+        let (changes, heard) = heard();
+        changes
+            .into_iter()
+            .for_each(|change| outs.opened.send(change).unwrap());
+        let soon = Instant::now() + Duration::from_millis(50);
+        assert!(outs.ring.as_mut().unwrap().push((soon, key(0x90))).is_ok());
+        drop(outs);
+        let heard = heard.lock().unwrap();
+        assert_eq!(
+            heard[heard.len() - 2..],
+            [vec![0x90, 60, 100], vec![0x80, 60, 0]]
+        );
     }
 }
