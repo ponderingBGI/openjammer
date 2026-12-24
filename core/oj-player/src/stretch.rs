@@ -9,9 +9,32 @@
 //!
 //! Looking for a place is spread out: a few places are looked at in each block,
 //! long enough before the first of them is reached.
+//!
+//! A kind has this very file too, when it asks for it (`stretch::` in its
+//! `kind.rs`, see `oj/src/kinds.rs`): it uses no standard library, makes no
+//! memory, and takes what it needs of its crate from `crate::libm`.
 
-use crate::read::GO;
-use crate::song::Song;
+use crate::libm;
+
+/// The most frames made in one go.
+pub(crate) const GO: usize = 128;
+/// The most frames of the song that one frame of sound may move on by.
+pub(crate) const FASTEST: f64 = 8.0;
+/// How far from where it should be a sound is brought back unheard, by
+/// reading it a little faster or slower; further, it jumps, in seconds.
+const NEAR: f64 = 0.002;
+/// The same for a sound that keeps its key, which is brought back by splices.
+const APART: f64 = 0.030;
+
+/// A sound as it is stretched.
+pub(crate) trait Wave {
+    /// Frames a second.
+    fn rate(&self) -> f64;
+    /// The first attack from the frame `at` on.
+    fn attack(&self, at: f64) -> Option<f64>;
+    /// Copy its frames from `at` on, silence where it has none.
+    fn copy(&self, at: i64, out: &mut [[f32; 2]]);
+}
 
 /// How long a splice fades from one place to the other, in seconds.
 const FADE: f64 = 0.015;
@@ -42,7 +65,7 @@ const ROOMY: f64 = 0.075;
 const COARSE: f64 = 6000.0;
 /// The most frames of a song in a comparison, for any rate up to 192 kHz:
 /// both ways as far as may be, and the fade.
-const ROOM: usize = 48_000;
+pub(crate) const ROOM: usize = 48_000;
 
 /// Whether the song can be stretched from the pace it was made for to this
 /// one; else it is read faster or slower, and changes its key.
@@ -139,7 +162,7 @@ struct Found {
 
 impl Plan {
     /// Where the next splice is to be looked for, when it is time to.
-    pub(crate) fn new(song: &Song, place: &Place) -> Option<Plan> {
+    pub(crate) fn new(song: &impl Wave, place: &Place) -> Option<Plan> {
         let rate = song.rate();
         let stretch = place.stretch();
         let far = far(stretch) * rate;
@@ -227,7 +250,11 @@ impl Plan {
     }
 
     /// Look at the next places, or closely at the best of them.
-    pub(crate) fn look(&mut self, search: &mut Search, song: &Song, place: &Place) {
+    pub(crate) fn look<F, S>(&mut self, search: &mut Search<F, S>, song: &impl Wave, place: &Place)
+    where
+        F: AsRef<[[f32; 2]]> + AsMut<[[f32; 2]]>,
+        S: AsRef<[f64]> + AsMut<[f64]>,
+    {
         if self.sure {
             return;
         }
@@ -257,7 +284,7 @@ impl Plan {
     /// What it costs to leave out `by` frames at `at`, but for how that
     /// sounds: how far the attack comes from its time and what is touched, and
     /// what it costs where an attack still rings, if that is heard.
-    fn cost(&self, song: &Song, place: &Place, at: f64, by: f64) -> (f64, f64) {
+    fn cost(&self, song: &impl Wave, place: &Place, at: f64, by: f64) -> (f64, f64) {
         let ms = song.rate() / 1000.0;
         let fade = 1000.0 * FADE * ms * place.pace.max(1.0);
         let (from, to) = (at.min(at + by), at.max(at + by) + fade);
@@ -290,7 +317,7 @@ impl Plan {
 
     /// What it costs that the next attack comes off its time when `by`
     /// frames are left out.
-    fn late(&self, song: &Song, at: f64, by: f64) -> f64 {
+    fn late(&self, song: &impl Wave, at: f64, by: f64) -> f64 {
         // What is left can wait for others; what was too much cannot.
         let left = (self.need - by) * self.need.signum();
         let room = self.until - at > ROOMY * song.rate();
@@ -315,27 +342,50 @@ const OVER: f64 = 2.0;
 /// The cost of one over an attack: more than one that comes up to 50 ms late.
 const TOUCHED: f64 = 8.0;
 
-/// What places in a song are compared with: made once, for every player.
-pub(crate) struct Search {
+/// What places in a song are compared with: made once, for every player. It
+/// is [`ROOM`] frames each, and one more of the sums.
+pub(crate) struct Search<F, S> {
     /// The song from a place on, and where it may go on.
-    here: Vec<[f32; 2]>,
-    there: Vec<[f32; 2]>,
+    here: Room<F>,
+    there: Room<F>,
     /// Both, with fewer frames.
-    rough_here: Vec<[f32; 2]>,
-    rough_there: Vec<[f32; 2]>,
+    rough_here: Room<F>,
+    rough_there: Room<F>,
     /// How much of the second there is up to each frame.
-    sums: Vec<f64>,
+    sums: S,
+}
+
+/// Room for frames, and how many are in it.
+struct Room<F> {
+    frames: F,
+    count: usize,
+}
+
+impl<F: AsRef<[[f32; 2]]> + AsMut<[[f32; 2]]>> Room<F> {
+    fn new(frames: F) -> Room<F> {
+        Room { frames, count: 0 }
+    }
+
+    fn all(&self) -> &[[f32; 2]] {
+        &self.frames.as_ref()[..self.count]
+    }
+
+    /// Have it hold so many, or as many as there is room for.
+    fn take(&mut self, count: usize) -> &mut [[f32; 2]] {
+        let frames = self.frames.as_mut();
+        self.count = count.min(frames.len());
+        &mut frames[..self.count]
+    }
 }
 
 /// Every `by` frames made one.
-fn rough(from: &[[f32; 2]], by: usize, to: &mut Vec<[f32; 2]>) {
-    to.clear();
-    to.extend(from.chunks_exact(by).map(|chunk| {
+fn rough(from: &[[f32; 2]], by: usize, to: &mut [[f32; 2]]) {
+    for (chunk, to) in from.chunks_exact(by).zip(to) {
         let sum = chunk
             .iter()
             .fold([0.0; 2], |s, f| [s[0] + f[0], s[1] + f[1]]);
-        sum.map(|s| s / by as f32)
-    }));
+        *to = sum.map(|s| s / by as f32);
+    }
 }
 
 /// The sum of the products of two waves, in lanes, which a compiler can make
@@ -353,35 +403,38 @@ fn product(a: &[[f32; 2]], b: &[[f32; 2]]) -> f64 {
     (sums.iter().sum::<f32>() + more.sum::<f32>()) as f64
 }
 
-impl Search {
-    pub(crate) fn new() -> Search {
-        let made = || Vec::with_capacity(ROOM);
+impl<F, S> Search<F, S>
+where
+    F: AsRef<[[f32; 2]]> + AsMut<[[f32; 2]]>,
+    S: AsRef<[f64]> + AsMut<[f64]>,
+{
+    pub(crate) fn new(frames: impl Fn() -> F, sums: S) -> Search<F, S> {
+        let made = || Room::new(frames());
         Search {
             here: made(),
             there: made(),
             rough_here: made(),
             rough_there: made(),
-            sums: Vec::with_capacity(ROOM + 1),
+            sums,
         }
     }
 
     /// Have at hand the song from `at` on, a splice long, and from as much
     /// further on as `ways` says, every `by` frames made one.
-    fn fetch(&mut self, song: &Song, fade: usize, at: i64, ways: (i64, i64), by: usize) {
-        self.here.resize(fade.min(ROOM), [0.0; 2]);
-        song.copy(at, false, &mut self.here);
+    fn fetch(&mut self, song: &impl Wave, fade: usize, at: i64, ways: (i64, i64), by: usize) {
+        song.copy(at, self.here.take(fade));
         let span = (ways.1 - ways.0) as usize + fade;
-        self.there.resize(span.min(ROOM), [0.0; 2]);
-        song.copy(at + ways.0, false, &mut self.there);
-        rough(&self.here, by, &mut self.rough_here);
-        rough(&self.there, by, &mut self.rough_there);
-        self.sums.clear();
-        self.sums.push(0.0);
+        song.copy(at + ways.0, self.there.take(span));
+        let (here, there) = (self.here.all(), self.there.all());
+        rough(here, by, self.rough_here.take(here.len() / by));
+        rough(there, by, self.rough_there.take(there.len() / by));
+        let sums = self.sums.as_mut();
         let mut sum = 0.0;
-        self.sums.extend(self.rough_there.iter().map(|frame| {
+        sums[0] = sum;
+        for (frame, to) in self.rough_there.all().iter().zip(&mut sums[1..]) {
             sum += (frame[0] * frame[0] + frame[1] * frame[1]) as f64;
-            sum
-        }));
+            *to = sum;
+        }
     }
 
     /// The best of the ways to go on that are at hand.
@@ -392,16 +445,17 @@ impl Search {
         by: usize,
         cost: impl Fn(f64) -> (f64, f64),
     ) -> Option<Found> {
-        let wide = self.rough_here.len();
-        let own = product(&self.rough_here, &self.rough_here);
+        let (here, sums) = (self.rough_here.all(), self.sums.as_ref());
+        let wide = here.len();
+        let own = product(here, here);
         let mut best: Option<Found> = None;
-        for (way, there) in self.rough_there.windows(wide.max(1)).enumerate() {
-            let other = self.sums[way + wide] - self.sums[way];
+        for (way, there) in self.rough_there.all().windows(wide.max(1)).enumerate() {
+            let other = sums[way + wide] - sums[way];
             let loud = libm::sqrt((own + other) / (4 * wide.max(1)) as f64);
             let whole = libm::sqrt(own * other);
             // Silence is like all else.
             let alike = match whole > 1e-9 {
-                true => product(&self.rough_here, there) / whole,
+                true => product(here, there) / whole,
                 false => (loud < 1e-4) as u8 as f64,
             };
             let on = (first + (way * by) as i64) as f64;
@@ -421,7 +475,7 @@ impl Search {
     }
 
     /// The best way to go on from `at`, or none that may be.
-    fn roughly(&mut self, song: &Song, place: &Place, plan: &Plan, at: f64) -> Option<Found> {
+    fn roughly(&mut self, song: &impl Wave, place: &Place, plan: &Plan, at: f64) -> Option<Found> {
         let rate = song.rate();
         let far = far(place.stretch()) * rate;
         let toward = plan.need.signum();
@@ -440,15 +494,21 @@ impl Search {
             false => (-most, -least),
         };
         let ways = (libm::floor(low) as i64, libm::ceil(high) as i64);
-        let by = (rate / COARSE).round().max(1.0) as usize;
+        let by = libm::round(rate / COARSE).max(1.0) as usize;
         self.fetch(song, fade(song, place), at as i64, ways, by);
         self.best(at, ways.0, by, |by| plan.cost(song, place, at, by))
     }
 
     /// The same way to go on, to the frame.
-    fn closely(&mut self, song: &Song, place: &Place, plan: &Plan, found: Found) -> Option<Found> {
+    fn closely(
+        &mut self,
+        song: &impl Wave,
+        place: &Place,
+        plan: &Plan,
+        found: Found,
+    ) -> Option<Found> {
         let rate = song.rate();
-        let near = (rate / COARSE).ceil() as i64;
+        let near = libm::ceil(rate / COARSE) as i64;
         let ways = (found.by as i64 - near, found.by as i64 + near);
         let by = libm::ceil(rate / 50_000.0).max(1.0) as usize;
         self.fetch(song, fade(song, place), found.at as i64, ways, by);
@@ -459,6 +519,190 @@ impl Search {
 }
 
 /// The frames of the song in a splice.
-fn fade(song: &Song, place: &Place) -> usize {
+fn fade(song: &impl Wave, place: &Place) -> usize {
     (FADE * song.rate() * place.pace.max(1.0)) as usize
+}
+
+/// Where a sound is read that is to be somewhere else in time, and keeps its
+/// key on the way there.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Reader {
+    /// The frame of the song that is heard next.
+    pub at: f64,
+    /// The frame that should be.
+    pub goal: f64,
+    /// Frames of the song read for each frame of sound, and how many it
+    /// should move on by: others where it is stretched.
+    pub pace: f64,
+    pub moves: f64,
+    /// It is not stretched: what is left to its goal is mended by the pace alone.
+    plain: bool,
+    /// The splice it is stretched by that is looked for, and that is heard.
+    plan: Option<Plan>,
+    splice: Option<Splice>,
+}
+
+impl Reader {
+    pub(crate) fn new(at: f64) -> Reader {
+        Reader {
+            at,
+            goal: at,
+            pace: 1.0,
+            moves: 1.0,
+            plain: false,
+            plan: None,
+            splice: None,
+        }
+    }
+
+    /// Go on from the frame `goal` of the song, read at `pace`, with nothing
+    /// left of where it was.
+    pub(crate) fn put(&mut self, goal: f64, pace: f64) {
+        // On its own frames where it is read as it was made.
+        let at = if pace == 1.0 { libm::round(goal) } else { goal };
+        *self = Reader {
+            goal,
+            pace,
+            moves: self.moves,
+            ..Reader::new(at)
+        };
+    }
+
+    /// Move by so many frames of the song.
+    pub(crate) fn shift(&mut self, by: f64) {
+        self.at += by;
+        self.goal += by;
+        self.plan = None;
+    }
+
+    /// Whether what is heard is on its way from one place to another, or is to be.
+    pub(crate) fn splices(&self) -> bool {
+        self.plan.is_some() || self.splice.is_some()
+    }
+
+    /// Fill `out`, [`GO`] frames at the most, with what is heard next, `rate`
+    /// of them a second. `read` fills what it is given from a frame of the
+    /// song on, at the pace.
+    pub(crate) fn make(
+        &mut self,
+        rate: f64,
+        out: &mut [[f32; 2]],
+        mut read: impl FnMut(f64, f64, &mut [[f32; 2]]),
+    ) {
+        read(self.at, self.pace, out);
+        self.at += self.pace * out.len() as f64;
+        if let Some(splice) = &mut self.splice {
+            let mut was = [[0.0; 2]; GO];
+            let was = &mut was[..out.len()];
+            read(splice.at, self.pace, was);
+            splice.at += self.pace * was.len() as f64;
+            for (new, was) in out.iter_mut().zip(was) {
+                let (old, on) = match splice.done < 1.0 {
+                    true => splice.gains(rate),
+                    false => (0.0, 1.0),
+                };
+                *new = [0, 1].map(|n| new[n] * on + was[n] * old);
+            }
+            self.splice = self.splice.filter(|splice| splice.done < 1.0);
+        }
+    }
+
+    /// Go on at a splice that is due. How many frames can be made until one is.
+    pub(crate) fn spliced(&mut self) -> usize {
+        let Some(plan) = self.plan else {
+            return usize::MAX;
+        };
+        let Some(due) = plan.due() else {
+            return usize::MAX;
+        };
+        if self.at < due {
+            return libm::ceil((due - self.at) / self.pace).max(1.0) as usize;
+        }
+        self.plan = None;
+        if let Some((splice, by)) = plan.splice(self.at) {
+            self.splice = Some(splice);
+            self.at += by;
+        }
+        usize::MAX
+    }
+
+    /// Look ahead for the next splice of a song that keeps its key, one place
+    /// in each block. It goes round at `edge`.
+    pub(crate) fn look<F, S>(
+        &mut self,
+        search: &mut Search<F, S>,
+        song: &impl Wave,
+        edge: Option<f64>,
+    ) where
+        F: AsRef<[[f32; 2]]> + AsMut<[[f32; 2]]>,
+        S: AsRef<[f64]> + AsMut<[f64]>,
+    {
+        let off = (self.goal - self.at).abs() > NEAR * song.rate();
+        let there = self.moves == self.pace && !off && self.plan.is_none();
+        if self.splice.is_some() || self.plain || there {
+            return;
+        }
+        let place = Place {
+            at: self.at,
+            goal: self.goal,
+            pace: self.pace,
+            moves: self.moves,
+            edge,
+        };
+        self.plan = self.plan.filter(|plan| !plan.over());
+        if self.plan.is_none() {
+            self.plan = Plan::new(song, &place);
+        }
+        if let Some(plan) = &mut self.plan {
+            plan.look(search, song, &place);
+        }
+    }
+
+    /// Set how the song is read to be at its goal, which moves on by `pace`
+    /// of its frames for each frame of sound; `same` are those of the song as
+    /// it was made. How far it is to jump when that is too far to be mended, and
+    /// the pace it is read at from there.
+    pub(crate) fn tend(
+        &mut self,
+        song: &impl Wave,
+        rate: f64,
+        pace: f64,
+        keylock: bool,
+    ) -> Option<(f64, f64)> {
+        let same = song.rate() / rate;
+        // As near as a tempo given in 32 bits can say it.
+        let plain = (pace / same - 1.0).abs() < 1e-7;
+        let pace = if plain { same } else { pace.min(FASTEST) };
+        self.moves = pace;
+        let off = self.goal - self.at;
+        let lock = keylock && can(pace / same);
+        let far = match lock {
+            true => (3.0 * far(pace / same - 1.0)).max(APART),
+            false => NEAR,
+        };
+        if off.abs() > far * song.rate() {
+            return Some((off, if lock { same } else { pace }));
+        }
+        // What is left of a tempo that was changed is spliced away too.
+        let far = off.abs() > NEAR * song.rate();
+        self.plain = !(lock && (!plain || far || self.splices()));
+        if !self.plain {
+            self.pace = same;
+            return None;
+        }
+        self.plan = None;
+        // On its own frames it stays on them, a few of them early or late.
+        let (whole, near) = (libm::round(self.at), libm::round(self.goal));
+        if pace == 1.0 && self.at == whole && off.abs() <= 4.0 {
+            self.pace = 1.0;
+        } else if pace == 1.0 && (near - self.at).abs() < 0.02 {
+            (self.at, self.pace) = (near, 1.0);
+        } else {
+            let to = if pace == 1.0 { near } else { self.goal };
+            // Within 30 ms, and at most half a hundredth faster or slower.
+            let mend = ((to - self.at) / (0.03 * rate)).clamp(-0.005 * pace, 0.005 * pace);
+            self.pace = pace + mend;
+        }
+        None
+    }
 }

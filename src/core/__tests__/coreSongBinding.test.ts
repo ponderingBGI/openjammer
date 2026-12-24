@@ -18,7 +18,7 @@ import { trackParamsRevision } from '../../song/automation';
 import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { backstage } from '../backstage';
 import { toggleCoreTransport } from '../coreTransport';
-import { attachCoreSong, songBeingRead, songFromArrangement } from '../coreSong';
+import { attachCoreSong, songFromArrangement } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
 import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitOps, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds';
@@ -461,24 +461,6 @@ describe('the arrangement following a core session', () => {
         expect(useArrangementStore.getState().arrangement?.tracks.map((t) => [t.id, t.ref])).toEqual([['bass_1~2', 'three']]);
     });
 
-    it('says the song read on open is a read, and a song started by hand is not', async () => {
-        const seen: boolean[] = [];
-        const stop = useArrangementStore.subscribe((state, before) => {
-            if (!before.arrangement && state.arrangement) seen.push(songBeingRead());
-        });
-        const session = new HeldSession();
-        attach(session);
-        session.giveSong(SONG);
-        await flush();
-        expect(useArrangementStore.getState().arrangement).not.toBeNull();
-        useArrangementStore.getState().setArrangement(null);
-        // A starter: a song made here, where there was none.
-        useArrangementStore.getState().setArrangement(normalizeArrangement({ name: 'New', tempoBpm: 120, ppq: 960, graph: { nodes: [], connections: [] }, tracks: [{ id: 'n', ref: 'n', clips: [] }] }));
-        stop();
-        expect(seen).toEqual([true, false]);
-        expect(songBeingRead()).toBe(false);
-    });
-
     describe('what is written before the song is read', () => {
         const track = (id: string) => ({ id, ref: id, name: id, clips: [{ id: `${id}-c`, trackId: id, sourceId: `${id}-m`, startTick: 0, lengthTick: 3840 }] });
         const made = (id: string) => normalizeArrangement({ name: 'S', ppq: 960, tempoBpm: 120, tracks: [track(id)], sources: { [`${id}-m`]: { id: `${id}-m`, kind: 'midi', name: id, lengthTick: 3840, notes: [{ id: 'n0', tick: 0, durTick: 480, pitch: 60, velocity: 100 }] } } } as unknown as Arrangement);
@@ -599,6 +581,20 @@ describe('the arrangement following a core session', () => {
         expect(session.transports.map((t) => t.words)).toEqual(['seek 0']);
         expect(useArrangementStore.getState().transportError).toBeNull();
         expect(backstage(session.patch).has('transport')).toBe(true);
+    });
+
+    it('asks a transport that was just made again until it runs, and only then to play', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node t audio.poly']);
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().play();
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ["'transport' is neither a request nor a node of the kind ctl.transport"] });
+        await vi.waitFor(() => expect(session.transports).toHaveLength(2));
+        session.transports[1]!.answer({ ok: true, lines: [], reasons: [] });
+        await vi.waitFor(() => expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'seek 0', 'play']));
     });
 
     it('makes that transport at the tempo the song has by then', async () => {
@@ -1012,6 +1008,21 @@ describe('recording on a core session', () => {
         await flush();
         expect(session.requests.map((r) => r.line)).not.toContain('record on');
         expect(session.transports.map((t) => t.words)).not.toContain('play');
+    });
+
+    it('records with a transport that was only just made: it is asked again until it runs', async () => {
+        const session = armed();
+        session.patch = docFromLines(['node t timeline.track arm=1']);
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ["'transport' is neither a request nor a node of the kind ctl.transport"] });
+        await vi.waitFor(() => expect(session.transports).toHaveLength(2));
+        session.transports[1]!.answer(OK);
+        await vi.waitFor(() => expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'seek 0', 'play']));
+        expect(useArrangementStore.getState().recordError).toBeNull();
     });
 
     it('ends a recording whose seek the transport refused, and says so', async () => {

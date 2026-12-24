@@ -19,6 +19,7 @@ vi.mock('idb-keyval', () => ({
 import { useHistoryStore } from '../../store/historyStore';
 import { recordLibraryEdit } from '../../store/libraryVerbs';
 import { addToFolder, fileOfSound, idOfFolder, keepWave, lookThrough, movedTo, putFolder, soundId, takeFolderOff, useFolderStore } from '../../store/folderStore';
+import '../waves';
 import { pickFolder, takeFolder, type Listed, type Picked } from '../folderSource';
 
 type Tree = { [name: string]: Tree | string };
@@ -157,6 +158,30 @@ describe('a folder the browser hands over', () => {
         expect(await idOfFolder(picked(new Dir('Samples', {})))).not.toBe(id);
     });
 
+    it('keeps what was said of a file that is copied first and deleted later, or the other way round', async () => {
+        const dir = new Dir('Samples', tree());
+        const id = await add(picked(dir));
+        const said = { more: ['dark'], less: [] };
+        useFolderStore.setState({ said: { [soundId(id, 'Drums/Kick.wav')]: said } });
+        dir.tree.Kicks = { 'Kick.wav': 'kick' };
+        await lookThrough(id);
+        expect(useFolderStore.getState().said).toEqual({ [soundId(id, 'Drums/Kick.wav')]: said });
+        delete (dir.tree.Drums as Tree)['Kick.wav'];
+        await lookThrough(id);
+        expect(useFolderStore.getState().said).toEqual({ [soundId(id, 'Kicks/Kick.wav')]: said });
+        delete dir.tree.Kicks;
+        await lookThrough(id);
+        dir.tree['Kick.wav'] = 'kick';
+        await lookThrough(id);
+        expect(useFolderStore.getState().said).toEqual({ [soundId(id, 'Kick.wav')]: said });
+
+        // Nothing changed: nothing is written, which may lie in that folder itself.
+        await settled();
+        const { folders } = useFolderStore.getState();
+        await lookThrough(id);
+        expect(useFolderStore.getState().folders).toBe(folders);
+    });
+
     it('keeps what is said of one sound beside what another tab said of others', async () => {
         const id = await add(picked(new Dir('Samples', tree())));
         const [kick, song] = [soundId(id, 'Drums/Kick.wav'), soundId(id, 'Song.flac')];
@@ -201,6 +226,70 @@ describe('a folder the browser hands over', () => {
         takeFolderOff(id);
         expect([...kept.keys()].some((key) => key.startsWith('wave:'))).toBe(false);
     });
+});
+
+it('lists a folder again when something changes in it, and reads anew what did', async () => {
+    let changed: (records: Array<{ relativePathComponents: string[] }>) => void = () => undefined;
+    const left = vi.fn();
+    vi.stubGlobal('FileSystemObserver', class {
+        constructor(told: typeof changed) { changed = told; }
+        observe = async () => undefined;
+        disconnect = left;
+    });
+    const dir = new Dir('Samples', tree());
+    const id = await add(picked(dir));
+    await settled();
+    vi.useFakeTimers();
+    try {
+        dir.tree['Song.flac'] = 'a longer song';
+        (dir.tree.Drums as Tree)['New.wav'] = 'new';
+        changed([{ relativePathComponents: ['Song.flac'] }, { relativePathComponents: ['Drums', 'New.wav'] }]);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(paths(id)).toHaveLength(3);
+        // It goes on changing: it is listed in between all the same.
+        for (let n = 0; n < 12; n++) {
+            changed([{ relativePathComponents: ['Song.flac'] }]);
+            await vi.advanceTimersByTimeAsync(400);
+        }
+        expect(paths(id)).toEqual(['Drums/Hats/Hat.wav', 'Drums/Kick.wav', 'Drums/New.wav', 'Song.flac']);
+        expect(useFolderStore.getState().folders[id]!.sounds.find(({ path }) => path === 'Song.flac')).toMatchObject({ size: 13 });
+    } finally {
+        vi.useRealTimers();
+    }
+    takeFolderOff(id);
+    await settled();
+    expect(left).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+});
+
+it('has the app listen to a song that comes into a folder, and keeps what its file says', async () => {
+    let tell: (event: { payload: string }) => void = () => undefined;
+    const files = [{ path: 'Old.mp3', size: 9, modified: 1 }];
+    const asked: string[] = [];
+    // A FLAC of a minute and a half that says its key.
+    const words = new TextEncoder().encode('INITIALKEY=8A');
+    const song = new Uint8Array(200);
+    song.set(new TextEncoder().encode('fLaC'));
+    song.set([0, 0, 0, 34], 4);
+    new DataView(song.buffer).setBigUint64(18, (44_100n << 44n) | (1n << 41n) | (15n << 36n) | (44_100n * 90n));
+    song.set([0x84, 0, 0, 12 + words.length], 42);
+    song.set([0, 0, 0, 0, 1, 0, 0, 0, words.length, 0, 0, 0, ...words], 46);
+    const invoke = vi.fn(async (command: string, args?: unknown) => {
+        const { path = '', from = 0, to = 0 } = (args ?? {}) as { path?: string; from?: number; to?: number };
+        if (command === 'folder_hear') asked.push(path);
+        if (command === 'folder_list') return [...files];
+        if (command === 'folder_read') return song.slice(from, to).buffer;
+        return command === 'folder_hear' ? { seconds: 90, bpm: 127.96, key: 'C' } : null;
+    });
+    Object.assign(window, { __TAURI__: { core: { invoke }, event: { listen: async (_: string, handler: typeof tell) => { tell = handler; return () => undefined; } } } });
+    const id = await add({ name: 'Music', place: { app: 'app-2' } });
+    await settled();
+    expect(asked).toEqual([]);
+    files.push({ path: 'New.flac', size: song.length, modified: 2 });
+    tell({ payload: 'another' });
+    tell({ payload: 'app-2' });
+    await vi.waitFor(() => expect(useFolderStore.getState().folders[id]!.sounds.find(({ path }) => path === 'New.flac')).toMatchObject({ seconds: 90, bpm: 128, key: 'Am' }), 3000);
+    expect(asked).toEqual(['New.flac']);
 });
 
 it('follows a moved file only when one alone can be it', () => {

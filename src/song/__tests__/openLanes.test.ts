@@ -12,11 +12,11 @@ describe('the lane of an instrument that has no track yet', () => {
         expect(lanes('node keys keys.in', 'node bass audio.voice', 'wire keys.notes -> bass.notes')).toEqual([['bass', 'Bass']]);
     });
 
-    it('is called after what sounds where a node on the way only passes the notes on', () => {
+    it('is one for each hand of a split keyboard, called after what sounds there', () => {
         expect(lanes(
             'node keys keys.in', 'node low note.range high=59', 'node high note.range low=60', 'node bass audio.voice', 'node bell audio.voice',
             'wire keys.notes -> low.notes', 'wire keys.notes -> high.notes', 'wire low.notes -> bass.notes', 'wire high.notes -> bell.notes',
-        )).toEqual([['bass', 'Bass + Bell']]);
+        )).toEqual([['bass', 'Bass'], ['bell', 'Bell']]);
         expect(lanes('node keys keys.in', 'node low note.range', 'wire keys.notes -> low.notes')).toEqual([['low', 'Low']]);
     });
 });

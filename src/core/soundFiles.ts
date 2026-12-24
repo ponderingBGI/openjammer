@@ -1,14 +1,18 @@
 /**
- * What a sound file says of itself: its length, its tempo, its title, who made
+ * What a sound file says of itself: its length, its tempo, its key, its title, who made
  * it and under which licence. Read from the few parts of the file that say it (`ID3v2`, Vorbis
  * comments, MP4 atoms, the chunks of a WAV or AIFF), never the whole file, so
  * that a folder of thousands of songs can be read through. And whether the
  * core plays it as it is (`core/oj-sound`).
  */
 
+import { readKey } from './songKeys';
+
 export interface SoundDetails {
     seconds?: number;
     bpm?: number;
+    /** Such as `Am` or `Db` (`songKeys.ts`). */
+    key?: string;
     title?: string;
     artist?: string;
     /** The address of its licence, and the page it came from. */
@@ -60,6 +64,7 @@ const FIELDS: Readonly<Record<string, Exclude<keyof SoundDetails, 'seconds'>>> =
     TIT2: 'title', TT2: 'title', TITLE: 'title', INAM: 'title', NAME: 'title', '©nam': 'title',
     TPE1: 'artist', TP1: 'artist', ARTIST: 'artist', IART: 'artist', AUTH: 'artist', '©ART': 'artist',
     TBPM: 'bpm', TBP: 'bpm', BPM: 'bpm', TEMPO: 'bpm', tmpo: 'bpm',
+    TKEY: 'key', TKE: 'key', INITIALKEY: 'key', KEY: 'key',
     WCOP: 'licence', WCP: 'licence', LICENSE: 'licence',
     WOAS: 'from', WAS: 'from', SOURCE: 'from',
 };
@@ -68,6 +73,10 @@ const FIELDS: Readonly<Record<string, Exclude<keyof SoundDetails, 'seconds'>>> =
 function say(into: SoundDetails, field: string, words: string | number): void {
     const what = FIELDS[field];
     if (!what || !words || into[what] !== undefined) return;
+    if (what === 'key') {
+        into.key = readKey(String(words));
+        return;
+    }
     if (what !== 'bpm') {
         // `LICENSE` and `SOURCE` are used for much else: only an address says which it is.
         if ((what !== 'licence' && what !== 'from') || /^https?:\/\/\S+$/.test(String(words))) into[what] = String(words);
@@ -291,15 +300,15 @@ export async function readDetails(read: ReadPart, size: number): Promise<SoundDe
 
 const letters = (bytes: Uint8Array, at: number, length: number) => String.fromCharCode(...bytes.subarray(at, at + length));
 
-/** Whether an `audio.player` plays these bytes as they are: WAV, AIFF, FLAC, MP3, Ogg Vorbis, and AAC or Apple Lossless in M4A. Opus it does not. */
+/** Whether the core reads these bytes as they are (`core/oj-sound`): WAV, AIFF, FLAC, MP3, AAC, M4A, CAF, Ogg Vorbis and Opus. */
 export function playerReads(bytes: Uint8Array): boolean {
     const tag = letters(bytes, 0, 4);
     if (tag === 'RIFF') return letters(bytes, 8, 4) === 'WAVE';
     if (tag === 'FORM') return /^AIF[FC]$/.test(letters(bytes, 8, 4));
-    if (tag === 'OggS') return letters(bytes, 0, 128).includes('\x01vorbis');
-    if (tag === 'fLaC' || tag.startsWith('ID3') || letters(bytes, 4, 4) === 'ftyp') return true;
-    // A frame of an MP3: eleven bits that are set, and layer 3.
-    return bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe6) === 0xe2;
+    if (tag === 'OggS') return ['\x01vorbis', 'OpusHead'].some((head) => letters(bytes, 0, 128).includes(head));
+    if (tag === 'fLaC' || tag === 'caff' || tag.startsWith('ID3') || letters(bytes, 4, 4) === 'ftyp') return true;
+    // A frame of an MP3: eleven bits that are set, and layer 3; one of bare AAC: twelve, and layer 0.
+    return bytes[0] === 0xff && (((bytes[1] ?? 0) & 0xe6) === 0xe2 || ((bytes[1] ?? 0) & 0xf6) === 0xf0);
 }
 
 /** How long the browser is asked for the length of a file, in milliseconds. */

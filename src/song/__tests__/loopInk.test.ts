@@ -117,7 +117,7 @@ const wire = (from: string, to: string): [string, Connection] => [`${to}.notes`,
 
 const said = new Map<string, (...words: string[]) => void>();
 const session = {
-    patch: docFromLines(['node keys keys.in', 'node pads keys.in', 'node synth audio.poly', 'node drums audio.poly']),
+    patch: docFromLines(['node keys keys.in', 'node pads keys.in', 'node synth audio.poly', 'node drums audio.poly', 'wire keys.notes -> synth.notes', 'wire pads.notes -> drums.notes']),
     on: (event: string, hear: (...words: string[]) => void) => { said.set(event, hear); return () => said.delete(event); },
 } as unknown as CoreSession;
 

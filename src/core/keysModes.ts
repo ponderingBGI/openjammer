@@ -22,6 +22,8 @@
  * no session.
  */
 
+import { PADS } from './kindPorts';
+
 /** The kind a number key plays. */
 export const KEYS_KIND = 'keys.in';
 export const FIRST_KEYS_MODE = 2;
@@ -105,6 +107,8 @@ export function unkeptMode(model: KeysModel, id: string, modes: ReadonlyMap<stri
 
 /** The outputs of a `keys.in` that give one row of the computer's keyboard each. */
 export const ROW_OUTPUTS: readonly string[] = ['row1', 'row2', 'row3'];
+/** All a keyboard plays by, that of the computer or a device: with no cable in any of them nobody hears it. */
+export const NOTE_OUTPUTS: readonly string[] = ['notes', PADS, ...ROW_OUTPUTS];
 
 /**
  * A key held on a row of the computer's keyboard (1 to 3) or on none (0), as

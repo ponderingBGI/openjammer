@@ -1,13 +1,13 @@
 /**
  * A value that chooses, as the control it is: a switch for off and on, the
- * choices side by side where they are few and have pictures or short words,
+ * choices side by side where they are few and have pictures or short words, or are lengths of a beat,
  * a menu for more. The words come from the kind (`choices=` in its `kind.oj`).
  */
 
 import type { ReactNode } from 'react';
 import { SegmentedControl, Select, Toggle, type HintEntry } from '@openjammer/oj-ui';
 import { isSwitch, portWords } from '../../core/portWords';
-import { allPictured, CHOICE_PATHS } from './choicePaths';
+import { allLengths, allPictured, CHOICE_PATHS, LENGTHS } from './choicePaths';
 import './Choice.css';
 
 /** How many stand side by side, and how many letters they may have in all. */
@@ -43,7 +43,8 @@ export function Choice({ label, name, words, value, onChange, driven = false, so
         </div>;
     }
     const pictured = !verbatim && allPictured(words);
-    const beside = words.includes(value) && words.length <= SIDE_BY_SIDE && (pictured || words.join('').length <= LETTERS);
+    const lengths = !verbatim && allLengths(words);
+    const beside = words.includes(value) && (lengths || (words.length <= SIDE_BY_SIDE && (pictured || words.join('').length <= LETTERS)));
     if (beside) {
         return <div className="choice" onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepSpace}>
             {socket}
@@ -52,7 +53,7 @@ export function Choice({ label, name, words, value, onChange, driven = false, so
                 value={value}
                 disabled={driven}
                 onChange={onChange}
-                options={words.map((word) => ({ value: word, hint: { hint: `${label}: ${say(word).toLowerCase()}` }, label: pictured ? <ChoiceGlyph word={word} name={say(word)} /> : say(word) }))}
+                options={words.map((word) => ({ value: word, hint: { hint: `${label}: ${say(word).toLowerCase()}` }, label: pictured ? <ChoiceGlyph word={word} name={say(word)} /> : lengths ? <span role="img" aria-label={say(word)}>{LENGTHS[word]}</span> : say(word) }))}
             />
         </div>;
     }

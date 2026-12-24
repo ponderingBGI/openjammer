@@ -37,9 +37,11 @@ function through(kind: Kind | undefined, carries: (port: KindPort) => boolean): 
 /** Where a sound goes through an effect. A plugin says itself whether it is an instrument: many an effect takes notes in too. */
 export const effectOf = (kind: Kind | undefined): Through | undefined => ((kind?.plugin ? kind.plugin.instrument : kind?.in.some(isNotes)) ? undefined : through(kind, isSound));
 
-/** The input that takes an effect out of the sound and puts it back in: its card has a button for it, and no dial. */
+/** The input that takes an effect out of the sound and puts it back in, and silences what makes a sound of its own: its card has a button for it, and no dial. */
 export const SWITCH = 'on';
 export const isSwitch = (kind: Kind | undefined, port: string): boolean => kind?.switched === true && port === SWITCH;
+/** Whether it makes a sound of its own, which can be silenced: an instrument, a player, a group of them. */
+export const isSource = (kind: Kind | undefined): boolean => kind?.switched === true && !kind.in.some(isSound);
 
 /** Where notes go through what changes them on the way to an instrument. */
 export const noteEffectOf = (kind: Kind | undefined): Through | undefined => (kind && [...kind.in, ...kind.out].some(isSound) ? undefined : through(kind, isNotes));
@@ -82,6 +84,9 @@ export function notesReach(out: WiresOut, node: string): { on: Set<string>; ends
 
 /** What plays the notes of `node`, a track above all. */
 export const playedBy = (out: WiresOut, node: string): string[] => [...notesReach(out, node).ends];
+
+/** What lets a part of the keys through: one hand of a split keyboard. */
+export const RANGE_KIND = 'note.range';
 
 /** The input the notes for `instrument` go into: its own, or that of the first node that changes them on the way, whether they reach it now or not. */
 export function notesInto({ patch, kinds }: Pick<Wired, 'patch'> & Partial<Wired>, instrument: string): string {

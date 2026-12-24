@@ -1,5 +1,6 @@
 //! Reading a song at any place and any pace.
 
+use crate::stretch::{FASTEST, GO};
 use crate::Song;
 
 /// Zero crossings of the kernel on each side of the place read.
@@ -10,10 +11,7 @@ const FINE: usize = 256;
 /// The Kaiser window's shape: what the kernel should not let through is held
 /// to about -90 dB.
 const SHAPE: f64 = 9.0;
-/// The most frames of the song that one frame of sound may move on by.
-pub(crate) const FASTEST: f64 = 8.0;
-/// The most frames made in one go, and the frames of the song that takes.
-pub(crate) const GO: usize = 128;
+/// The most frames of the song that are read in one go.
 pub(crate) const REACH: usize = 2 * SIDE * FASTEST as usize + GO * FASTEST as usize + 2;
 
 /// A sound at a place between its frames: a sinc under a Kaiser window, 64
@@ -76,7 +74,7 @@ impl Kernel {
     ) {
         let from = libm::floor(at);
         if pace == 1.0 && at == from {
-            return song.copy(from as i64, round, out);
+            return song.copy_round(from as i64, round, out);
         }
         let pace = pace.clamp(0.0, FASTEST);
         let narrow = if pace > 1.0 { 1.0 / pace } else { 1.0 };
@@ -84,7 +82,7 @@ impl Kernel {
         let first = from as i64 + 1 - side as i64;
         let count = 2 * side + 1 + libm::ceil(out.len() as f64 * pace) as usize;
         let around = &mut self.around[..count.min(REACH)];
-        song.copy(first, round, around);
+        song.copy_round(first, round, around);
         for (n, frame) in out.iter_mut().enumerate() {
             let place = at - first as f64 + n as f64 * pace;
             let base = place as usize;

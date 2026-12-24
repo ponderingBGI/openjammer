@@ -15,6 +15,8 @@ const ALONE: f64 = 120.0;
 /// A transport that is further than this from where its tempo brings it was
 /// moved, in beats.
 const MOVED: f64 = 0.002;
+/// From this many beats off it is a jump, and no step of the tempo within a block.
+const JUMP: f64 = 0.05;
 /// Levels are worked out this often and go straight in between, in frames.
 const STEP: usize = 32;
 /// The loudest sample a filter takes.
@@ -61,6 +63,10 @@ struct Clock {
     /// It is about to play: it counts in, or waits for the bar of a clock it
     /// follows.
     counts: u32,
+    /// A bar began in the block before.
+    fresh: u32,
+    /// It jumped while it played, on this block's first frame.
+    jumped: u32,
     /// Its beat on the frame that is made next, and beats a frame.
     beats: f64,
     per: f64,
@@ -120,6 +126,8 @@ impl Clock {
     fn begin(&mut self, p: &Ports) -> f64 {
         let on = p.value(IN_CLOCK) >= 0.5;
         self.counts = (!on && p.value(IN_COUNTING) >= 0.5) as u32;
+        let fresh = self.fresh == 1;
+        (self.fresh, self.jumped) = (0, 0);
         if !on {
             self.per = ALONE / 60.0 / p.sample_rate as f64;
             (self.on, self.bar, self.phrase) = (0, LONG_AGO, LONG_AGO);
@@ -131,11 +139,16 @@ impl Clock {
         let slack = far(given, 0.0) / 8_388_608.0 + 1e-9;
         let was = self.beats;
         if self.on == 0 || far(given, was) > MOVED + slack {
-            // A line that came with the move is one still.
-            for since in [&mut self.bar, &mut self.phrase] {
-                if *since > 2.0 * STEP as f64 * self.per {
-                    *since = LONG_AGO;
-                }
+            // A line that came with the move, in the block before, is one still.
+            if !fresh {
+                self.bar = LONG_AGO;
+            }
+            if self.on == 1 && far(given, was) > JUMP {
+                // The bar it jumped to begins a phrase: a loop may never come
+                // to one of the eight.
+                (self.phrase, self.jumped) = (self.bar, 1);
+            } else if self.phrase != self.bar {
+                self.phrase = LONG_AGO;
             }
             (self.on, self.beats) = (1, given);
             return 0.0;
@@ -150,9 +163,9 @@ impl Clock {
         if whole >= 0.25 && whole <= 64.0 {
             self.long = whole;
         }
-        self.bar = 0.0;
+        (self.bar, self.fresh) = (0.0, 1);
         let along = (number - 1.0) / PHRASE;
-        if far(along, nearest(along)) < 1e-6 {
+        if far(along, nearest(along)) < 1e-6 || self.jumped == 1 {
             self.phrase = 0.0;
         }
     }

@@ -58,6 +58,8 @@ afterEach(() => {
 function letGo(files: File[]) {
     const input = sheet()!;
     input.dispatchEvent(new Drag('drop', { dataTransfer: gtk() }));
+    // Else WebKitGTK writes "no files selected" where the pointer rests, over the page.
+    expect(input.style.pointerEvents).toBe('none');
     Object.defineProperty(input, 'files', { value: files });
     input.dispatchEvent(new Event('change', { bubbles: true }));
 }

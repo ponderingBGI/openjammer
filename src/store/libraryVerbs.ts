@@ -22,12 +22,13 @@
 
 import { useFolderStore, type Folder, type Said } from './folderStore';
 import { useLibraryStore, type LibraryItem } from './libraryStore';
+import { useListStore, type KeptList } from './listStore';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryScope } from './historyStore';
 
 /**
  * A reversible delta over the library's *player-owned* state: an item id to
  * its whole record, or to `null` for "this item is not there", the same for
- * what is said of a folder's sound, and a folder that came or went. Whole
+ * what is said of a folder's sound and for a list of songs, and a folder that came or went. Whole
  * records rather than field patches because the inverse then needs no schema
  * knowledge.
  */
@@ -36,6 +37,7 @@ export type LibraryVerb = {
     items: Record<string, LibraryItem | null>;
     said: Record<string, Said | null>;
     folders: Record<string, Folder>;
+    lists: Record<string, KeptList | null>;
 };
 
 type Records<T> = Readonly<Record<string, T>>;
@@ -43,8 +45,9 @@ interface Library {
     items: Records<LibraryItem>;
     said: Records<Said>;
     folders: Records<Folder>;
+    lists: Records<KeptList>;
 }
-const library = (): Library => ({ items: useLibraryStore.getState().items, said: useFolderStore.getState().said, folders: useFolderStore.getState().folders });
+const library = (): Library => ({ items: useLibraryStore.getState().items, said: useFolderStore.getState().said, folders: useFolderStore.getState().folders, lists: useListStore.getState().lists });
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -62,12 +65,13 @@ function patched<T>(records: Records<T>, patch: Records<T | null>): Record<strin
  *  which is what puts the step on the stack in the first place. */
 function applyLibraryVerb(verb: LibraryVerb): void {
     const now = library();
-    const { items, said, folders } = verb;
+    const { items, said, folders, lists } = verb;
     const some = (records: object) => Object.keys(records).length > 0;
     if (some(items)) useLibraryStore.setState({ items: patched(now.items, items) });
     // Only what the step is about: each is written to the browser's storage as it changes.
     if (some(said)) useFolderStore.setState({ said: patched(now.said, said) });
     if (some(folders)) useFolderStore.setState({ folders: patched(now.folders, folders) });
+    if (some(lists)) useListStore.setState({ lists: patched(now.lists, lists) });
 }
 
 /** What differs between two sets of records, each way. */
@@ -92,8 +96,9 @@ function diffLibrary(before: Library, after: Library): { forward: LibraryVerb; i
     const [items, wereItems] = diff(before.items, after.items);
     const [said, wasSaid] = diff(before.said, after.said);
     const [folders, wereFolders] = diffFolders(before.folders, after.folders);
-    if (![items, said, folders].some((records) => Object.keys(records).length)) return null;
-    return { forward: { kind: 'patchLibrary', items, said, folders }, inverse: { kind: 'patchLibrary', items: wereItems, said: wasSaid, folders: wereFolders } };
+    const [lists, wereLists] = diff(before.lists, after.lists);
+    if (![items, said, folders, lists].some((records) => Object.keys(records).length)) return null;
+    return { forward: { kind: 'patchLibrary', items, said, folders, lists }, inverse: { kind: 'patchLibrary', items: wereItems, said: wasSaid, folders: wereFolders, lists: wereLists } };
 }
 
 function finish(before: Library, label: string, scope: HistoryScope): void {

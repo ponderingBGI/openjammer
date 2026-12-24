@@ -16,6 +16,9 @@
  *   core-bundle/share/sounds/<hash>                               resources: core/sounds
  *   core-bundle/share/licenses/...                                resources: core/licenses
  *
+ * and, for the page in the app, what reads sound files (`sound-reader.ts`) in
+ * `public/core-web/`: build the bundle before the app.
+ *
  * `src-tauri/tauri.core.conf.json` adds the four programs as sidecars (Tauri puts
  * them beside the app's own program and signs them with it on macOS) and the
  * `share/` folder as the resources' `core/`. `src-tauri/src/core_engine/locate.rs`
@@ -53,6 +56,7 @@ import { spawnSync } from 'node:child_process';
 import { hostingOutDir, readJuceRecord, stageLicenses, type JuceRecord } from './core-bundle-licenses.ts';
 import { HEADLESS_TARGET, headlessArchive, headlessFolder, packHeadless, runsHere } from './core-bundle-headless.ts';
 import { shippedSounds } from './shipped-sounds.ts';
+import { soundReaderBuildCommand, stageSoundReader } from './sound-reader.ts';
 
 const root = resolve(import.meta.dir, '..');
 const core = join(root, 'core');
@@ -153,6 +157,11 @@ const messages = cargoBuild(
     ? `oj did not build for ${triple} (rustup target add ${triple}; a musl target also needs musl-tools for any C a dependency compiles)`
     : 'the core did not build (on Linux the cpal and midir features need libasound2-dev, and live video libpipewire-0.3-dev and libclang-dev; the juce feature needs CMake and a C++ compiler)',
 );
+
+if (!headless) {
+  cargoBuild(soundReaderBuildCommand().slice(1), 'what reads sound files in the page did not build (rustup target add wasm32-unknown-unknown)');
+  stageSoundReader();
+}
 
 // The JUCE tree that was compiled, whose licence texts the bundle carries.
 let juceRecord: JuceRecord | undefined;

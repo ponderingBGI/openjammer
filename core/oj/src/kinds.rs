@@ -21,6 +21,26 @@ use std::time::{Duration, Instant};
 /// The source every kind is built with. Changing it rebuilds every kind.
 pub const PRELUDE: &str = include_str!("kind_prelude.rs");
 
+/// What a kind has besides when its source names `stretch::`: the files that
+/// `audio.player` and the clips of a song are stretched with, as they are.
+const STRETCH: &str = concat!(
+    "mod libm {\n",
+    include_str!("kind_libm.rs"),
+    "}\nmod attacks {\n",
+    include_str!("../../oj-player/src/attacks.rs"),
+    "}\nmod stretch {\n",
+    include_str!("../../oj-player/src/stretch.rs"),
+    "}\n"
+);
+
+/// [`STRETCH`] for a source that asks for it, and else nothing.
+fn stretch(source: &str) -> &'static str {
+    match source.contains("stretch::") {
+        true => STRETCH,
+        false => "",
+    }
+}
+
 /// How a kind is compiled. The vector instructions work on four samples at a
 /// time, every browser and Wasmtime has them, and they give the same bits on
 /// every machine (the relaxed ones do not, and stay off).
@@ -1856,6 +1876,11 @@ fn version(found: &Found, source: &[u8]) -> [u8; 32] {
             .piece(manifest.as_bytes())
             .piece(source),
     };
+    // A kind that asks for no more is the version it always was.
+    let more = std::str::from_utf8(source).map_or("", stretch);
+    if found.module.is_none() && !found.sig && !more.is_empty() {
+        hash.piece(more.as_bytes());
+    }
     hash.finish()
 }
 
@@ -1896,6 +1921,16 @@ pub unsafe extern "C" fn oj_sound(state: i32, number: i32) -> i32 {
 }
 "#;
 
+/// The same for a kind that says how many beats a sound of it has (`pub fn
+/// beats`): 0 for a sound of no beat.
+const BEATS: &str = r#"
+#[no_mangle]
+pub unsafe extern "C" fn oj_beats(state: i32, number: i32) -> f32 {
+    let state = &*(state as *const kind::State);
+    kind::beats(state, number as usize)
+}
+"#;
+
 /// The crate root a kind is built from: the prelude, the port constants from
 /// the manifest, the kind's own source, and its exported functions.
 fn wrapper(spec: &KindSpec, source: &str) -> String {
@@ -1903,6 +1938,15 @@ fn wrapper(spec: &KindSpec, source: &str) -> String {
     let sound = match source.contains("\npub fn sound(") {
         true => SOUND,
         false => "",
+    };
+    let beats = match source.contains("\npub fn beats(") {
+        true => BEATS,
+        false => "",
+    };
+    let stretch = stretch(source);
+    let names_stretch = match stretch {
+        "" => "",
+        _ => "    use super::{attacks, stretch};\n",
     };
     let mut consts = String::new();
     let names = spec
@@ -1946,10 +1990,11 @@ mod prelude {{
 mod ports {{
 {consts}}}
 
+{stretch}
 mod kind {{
     use super::ports::*;
     use super::prelude::*;
-    include!("kind.rs");
+{names_stretch}    include!("kind.rs");
 }}
 
 #[no_mangle]
@@ -1963,7 +2008,7 @@ pub unsafe extern "C" fn oj_process(state: i32, table: i32, frames: i32, sample_
     let ports = prelude::Ports::new(table as *const u32, frames as usize, sample_rate);
     kind::process(state, &ports);
 }}
-{sound}"#,
+{sound}{beats}"#,
         id = spec.id,
         ports = spec.ins.len() + spec.outs.len(),
         events = oj_core::EVENTS_PER_BLOCK,

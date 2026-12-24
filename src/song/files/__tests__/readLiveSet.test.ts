@@ -110,8 +110,8 @@ describe('a set of Ableton Live', () => {
     });
 
     it('says which sounds are missing, and is refused when it is something else', async () => {
-        const { lost, tracks } = await readLiveSet(live(track({ id: 1, clips: clip('Audio', 0, 4, {}, ref + warp([0, 0], [2, 4])) })), folderSet([]));
-        expect([lost, tracks]).toEqual([['hit.wav is not in the file.'], []]);
+        const { missing, tracks } = await readLiveSet(live(track({ id: 1, clips: clip('Audio', 0, 4, {}, ref + warp([0, 0], [2, 4])) })), folderSet([]));
+        expect([missing, tracks]).toEqual([['hit.wav'], []]);
         await expect(readLiveSet(strToU8('<Ableton/>'), folderSet([]))).rejects.toThrow('it is not a set of Ableton Live');
     });
 });
