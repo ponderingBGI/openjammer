@@ -35,6 +35,8 @@ pub struct Stage {
     pub midi: Option<Midi>,
     /// Its place in an Ableton Link session, while it is in one.
     pub link: Option<Link>,
+    /// The machines it plays in time with over MIDI's clock.
+    pub clock: crate::clock::Clock,
     /// The sample rate the patch runs at.
     pub rate: u32,
     /// Without a device: when time started, and the frames of time that
@@ -160,7 +162,12 @@ impl Stage {
             }
         }
         // When what is made now is heard, for those who play along.
-        let heard = self.link.as_ref().map(|_| self.next_at());
+        let heard = (self.link.is_some() || self.clock.works()).then(|| self.next_at());
+        let transports = &mut self.player.sandbox.transports;
+        self.clock.wants(&mut transports.pulses);
+        if let Some(heard) = heard {
+            (self.clock).before(heard, self.midi.as_ref(), transports.first());
+        }
         if let (Some(link), Some(heard)) = (&mut self.link, heard) {
             link.before(heard, self.player.sandbox.transports.first());
         }
@@ -173,6 +180,10 @@ impl Stage {
         if let (Some(link), Some(heard)) = (&mut self.link, heard) {
             let seconds = frames as f64 / f64::from(self.rate);
             link.after(heard, seconds, self.player.sandbox.transports.first());
+        }
+        if let Some(heard) = heard {
+            let pulses = self.player.sandbox.transports.pulses.as_ref();
+            (self.clock).after(heard, frames, f64::from(self.rate), pulses);
         }
         let nodes = &self.player.engine().program().nodes;
         let named = (printed.into_iter()).map(|(node, blob)| (nodes[node as usize].clone(), blob));
@@ -327,6 +338,7 @@ impl Stage {
                         .push(format!("midi {how} {n} {}", Const::Text(name)));
                 }
                 Seen::Closed(device, name) => {
+                    self.clock.gone(device);
                     // A device pulled out with keys down lets them go.
                     let now = self.due(Instant::now());
                     let notes = &mut self.player.sandbox.notes;
@@ -338,6 +350,10 @@ impl Stage {
         }
         for (at, message) in taken.drain(..) {
             let bytes = &message.bytes[..message.len as usize];
+            if bytes[0] >= 0xf0 {
+                self.clock.heard(message.device, at, bytes);
+                continue;
+            }
             let Some(play) = Play::from_midi(bytes) else {
                 continue;
             };

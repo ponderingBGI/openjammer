@@ -1,7 +1,8 @@
-//! In place of `lead.rs` where nothing leads a transport, as in a page: a
-//! transport that follows a clock cannot be made there, and nothing of it is
-//! built.
+//! In place of `lead.rs` and `pulses.rs` where nothing leads a transport and
+//! no machine follows it, as in a page: neither can be made there, and nothing
+//! of them is built.
 
+use crate::tempo::Map;
 use crate::{Command, Settings, Sink, Transport};
 
 /// What a transport that follows a clock keeps: there is none.
@@ -18,6 +19,32 @@ impl Led {
     }
 
     pub(crate) fn went(&mut self, _: f64) {
+        match *self {}
+    }
+}
+
+/// The pulses that machines play to: there are none.
+#[derive(Debug)]
+pub enum Pulses {}
+
+impl Pulses {
+    pub(crate) fn begin(&mut self) {
+        match *self {}
+    }
+
+    pub(crate) fn ran(
+        &mut self,
+        _: usize,
+        _: &Map,
+        _: i64,
+        _: usize,
+        _: bool,
+        _: Option<(f64, f64)>,
+    ) {
+        match *self {}
+    }
+
+    pub(crate) fn ended(&mut self, _: usize, _: bool, _: f64, _: f64) {
         match *self {}
     }
 }
