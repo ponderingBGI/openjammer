@@ -113,6 +113,9 @@ describe('TransportPillHost', () => {
             const at = performance.now();
             act(() => useInk.setState({ looked: {}, phrases: [{ id: 1, node: 'keys', on: 'synth', startTick: 0, startedAt: at - 2000, ticksPerMs: 1.92, along: false, notes: [0, 1, 2, 3].map((beat) => ({ pitch: 36, vel: 100, tick: beat * 960, durTick: 100 })) }] }));
             const button = screen.getByRole('button', { name: 'Loop' });
+            // Two seconds after the first stroke, however long the test took to get here.
+            const clock = vi.spyOn(performance, 'now').mockReturnValue(at);
+            onTestFinished(() => clock.mockRestore());
             fireEvent.click(button);
             const { arrangement, loopEnabled } = useArrangementStore.getState();
             expect(arrangement!.locations).toMatchObject([{ kind: 'loop', startTick: 0, endTick: 3840 }]);
