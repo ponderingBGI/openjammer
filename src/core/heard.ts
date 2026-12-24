@@ -59,6 +59,8 @@ export class Heard {
     private peaks = new Map<number, number>();
     private at = 0;
     private moves = false;
+    /** It played something: until then there is nothing to keep, or to show. */
+    sounded = false;
 
     /** Take an answer in, heard at `now` milliseconds. */
     take(part: HeardPart, now: number): void {
@@ -73,6 +75,7 @@ export class Heard {
         this.from = part.from;
         this.to = part.to;
         this.phrase = part.phrase;
+        this.sounded ||= part.phrase !== null || part.peaks.some((peak) => peak > 0);
         this.whole = part.whole;
         this.lines = [...this.lines.filter((line) => line >= part.from && !part.lines.includes(line)), ...part.lines].sort((a, b) => a - b);
         part.peaks.forEach((peak, i) => this.peaks.set(part.first + i, peak / 255));

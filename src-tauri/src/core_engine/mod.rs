@@ -1141,6 +1141,23 @@ pub fn core_plugin_list() -> Vec<fetch_plugin::Offered> {
     fetch_plugin::offered()
 }
 
+/// The plugin files on this computer, by format, none of them loaded
+/// (`oj plugins files`).
+#[tauri::command]
+pub async fn core_plugin_files(app: tauri::AppHandle) -> Result<Vec<(String, String)>, String> {
+    let (files, env) = installs_with(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let oj = allow::Oj {
+            program: &files.oj,
+            env: &env,
+        };
+        let words = ["plugins", "files", "--json"];
+        oj.tell(words.into_iter().map(std::ffi::OsStr::new), None)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Fetch a plugin of that list and install it, after the person said yes in
 /// the system's dialog ([`fetch_plugin::get`]). The page names only the
 /// plugin. How far it is, is told as [`fetch_plugin::EVENT`].

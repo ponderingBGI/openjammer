@@ -245,6 +245,8 @@ export interface CoreSessionEvents {
      * or why it could not scan. The session reads the kinds again by itself.
      */
     scanned: (result: CoreScan) => void;
+    /** The file a scan was to read first is read (`scan first <file>`), and the scan goes on: its kinds, which the session has read by now. */
+    found: (file: string, kinds: readonly string[]) => void;
     /**
      * The patch or layout inside a kind made of a patch changed, or its ports
      * did (`inside <kind> <op|layout op|port line>`). A copy this session
@@ -325,6 +327,9 @@ export interface SocketLike {
 
 export type SocketFactory = (url: string) => SocketLike;
 
+/** Opens a sound input by its name, and says whether it is still the choice then. Fails with why not, in words for a person. */
+export type OpenInput = (name: string) => Promise<boolean>;
+
 interface CoreSessionOptions {
     /** The door, such as `ws://127.0.0.1:41234`. */
     url: string;
@@ -334,6 +339,8 @@ interface CoreSessionOptions {
     socket?: SocketFactory;
     /** Where the patch's pictures come from as they change, for an engine in this page. */
     pictures?: PictureSource;
+    /** See {@link CoreSession.openInput}. */
+    openInput?: OpenInput;
     /** Reconnect after the engine goes away (default true). */
     reconnect?: boolean;
     /** Longest wait between reconnect attempts, in ms (default 5000). */
@@ -432,7 +439,7 @@ export class CoreSession {
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
         waved: new Set(), taken: new Set(),
-        scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
+        scanned: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
     };
@@ -488,9 +495,17 @@ export class CoreSession {
 
     /** Where the patch's pictures come from as they change, for an engine in this page. */
     readonly pictures?: PictureSource;
+    /**
+     * Opens the sound input of an engine in this page, before `audio input` asks
+     * for it. The browser asks the person, who may take their time or never
+     * answer, and what waited for that on the line would wait with them: every
+     * edit, every note and Stop.
+     */
+    readonly openInput?: OpenInput;
 
     constructor(options: CoreSessionOptions) {
         this.pictures = options.pictures;
+        this.openInput = options.openInput;
         this.url = options.url;
         this.word = options.word;
         this.reconnect = options.reconnect ?? true;
@@ -909,6 +924,13 @@ export class CoreSession {
             case 'left-out': {
                 const [file, why] = words(rest);
                 if (file) this.leftOut.push({ file: unquoteText(file), why: why ? unquoteText(why) : '' });
+                return;
+            }
+            case 'found': {
+                const [file, ...kinds] = words(rest);
+                const said = () => this.emit('found', unquoteText(file ?? ''), kinds);
+                if (this.autoLoad) void this.load().then(said);
+                else said();
                 return;
             }
             case 'scanned': {
@@ -1668,10 +1690,11 @@ export class CoreSession {
     /**
      * Look for plugins on the engine's computer (`scan`), probing again a file
      * that was left out (`retry` its path) or every one (`'all'`). Resolves
-     * once the engine started; the result comes as a `scanned` event.
+     * once the engine started; the result comes as a `scanned` event. The file
+     * `first` is read before the others, and said by itself (`found`).
      */
-    scan(retry?: string): Promise<CoreAnswer> {
-        return this.request(retry ? `scan retry ${retry}` : 'scan');
+    scan(retry?: string, first?: string): Promise<CoreAnswer> {
+        return this.request(retry ? `scan retry ${retry}` : first ? `scan first ${first}` : 'scan');
     }
 
     /** The add-ons and which are on, and whether one a file needs is added without asking (`addons`). Throws why when the engine refused. */

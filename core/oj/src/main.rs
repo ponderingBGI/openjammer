@@ -162,6 +162,9 @@ oj: run Openjammer patches
                                          in a process of its own, and make a kind
                                          of each: clap.<plugin id>, and with a JUCE
                                          host vst3.<maker>.<name> (au. on macOS)
+  oj plugins files [--dir DIR ...] [--json]
+                                       say which files a scan would load, and
+                                         load none
   oj plugins install <file> [--replace] [--show] [--json]
                                        put a plugin in your own folder of its
                                          format, once it loaded in a process of
@@ -468,6 +471,7 @@ fn main() -> ExitCode {
         ["comfyui", "scan"] => comfyui_scan(),
         ["plugins", "scan"] => plugins_scan(&args),
         ["plugins", "install", file] => plugins_install(Path::new(file), &args),
+        ["plugins", "files"] => plugins_files(&args),
         ["plugins"] => list_plugins(),
         ["plugins", "keep", patch] => plugins_keep(Path::new(patch), &args),
         ["bench"] => bench(1000, &args),
@@ -1093,6 +1097,28 @@ fn plugins_scan(args: &Args) -> Outcome {
         scanned.known,
         index.display()
     );
+    Ok(())
+}
+
+/// Say which plugin files there are, and load none.
+fn plugins_files(args: &Args) -> Outcome {
+    use oj_core::json::quote;
+    let host = oj::plugins::host_program().map_err(|e| vec![e])?;
+    let dirs = match args.dirs.is_empty() {
+        true => oj::plugins::standard_dirs(),
+        false => args.dirs.clone(),
+    };
+    let files = oj::plugins::files(&dirs, &host);
+    if args.json {
+        let files = files.iter().map(|(format, file)| {
+            format!("[{},{}]", quote(format), quote(&file.display().to_string()))
+        });
+        println!("[{}]", files.collect::<Vec<_>>().join(","));
+        return Ok(());
+    }
+    for (format, file) in files {
+        println!("{format:<5} {}", file.display());
+    }
     Ok(())
 }
 

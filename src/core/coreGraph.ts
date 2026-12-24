@@ -40,7 +40,7 @@ import { roomOnCable } from '../utils/roomOnCable';
 import { stepBackFor, stepBackForCards } from '../utils/stepBack';
 import { logger } from '../utils/log';
 import type { PictureSource } from './corePictureFeed';
-import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
+import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type OpenInput, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
 import { attachPageInput, inputFor } from './coreInput';
@@ -52,6 +52,7 @@ import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
 import { tauriBridge } from './desktopBridge';
 import { fetchPlugin, knownFor, morePluginActions, offeredPlugins, useMorePlugins } from './morePlugins';
+import { bringOwn, ownPluginActions, ownPlugins, pluginFiles, type PluginFile } from './ownPlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
@@ -520,6 +521,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (!said.ok) toast.error(said.reasons[0] ?? `${spec.addon} was not added`);
         });
     };
+    let files: readonly PluginFile[] = [];
     const registerKinds = () => {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
@@ -527,7 +529,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         registered.push(registerAll(kindActions([...session.kinds.values()].filter(works), (kind, ctx) => void addAndChoose(kind, ctx), isOn, knownFor(useMorePlugins.getState().offered))));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
-        if (app) registered.push(registerAll(morePluginActions(useMorePlugins.getState().offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx))));
+        if (!app) return;
+        const { offered } = useMorePlugins.getState();
+        const own = ownPlugins(files, session.kinds.values(), useAddons.getState().addons);
+        registered.push(registerAll(ownPluginActions(own, offered, (plugin, ctx) => void bringOwn(binding, plugin, ctx))));
+        registered.push(registerAll(morePluginActions(offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx), own)));
     };
     /** An empty node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
@@ -1680,9 +1686,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         registerKinds();
         schedule();
     }
-    if (app) void offeredPlugins(app).then((said) => {
+    if (app) void Promise.all([offeredPlugins(app), pluginFiles(app)]).then(([offered, there]) => {
         if (detached) return;
-        useMorePlugins.setState({ offered: said });
+        useMorePlugins.setState({ offered });
+        files = there;
         registerKinds();
     });
 
@@ -2015,11 +2022,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
  * is there at once, so a newer door can retarget it before the first
  * conversation got anywhere; `connected` settles when that one does.
  */
-export function openCoreMode(target: CoreTarget, page?: { socket: SocketFactory; pictures: PictureSource }): { binding: CoreGraphBinding; connected: Promise<void> } {
+export function openCoreMode(target: CoreTarget, page?: { socket: SocketFactory; pictures: PictureSource; openInput: OpenInput }): { binding: CoreGraphBinding; connected: Promise<void> } {
     // An engine in this page (`page` given) is this page's alone: it never
     // reconnects to another door, and no other page can join it.
     const inPage = page !== undefined;
-    const session = new CoreSession({ url: target.url, word: target.word, ...(page ? { socket: page.socket, pictures: page.pictures, reconnect: false } : {}) });
+    const session = new CoreSession({ url: target.url, word: target.word, ...(page ? { socket: page.socket, pictures: page.pictures, openInput: page.openInput, reconnect: false } : {}) });
     const binding = attachCoreGraph(session);
     // Who else is on this engine: shown on the canvas and in the collaboration control.
     const leavePresence = attachCorePresence(session, {

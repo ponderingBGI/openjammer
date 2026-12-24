@@ -627,6 +627,9 @@ enum Said {
     /// A scan for plugins that a client asked for is done: what it found, and
     /// the kinds as read after it, from when on.
     Scanned(Result<(crate::plugins::Scanned, Box<Library>, Instant), String>),
+    /// The file a scan was to read first is read, and the scan goes on: its
+    /// kinds, and all kinds as read then, from when on.
+    Found(PathBuf, Vec<String>, Box<Library>, Instant),
     /// A ComfyUI workflow was made a kind, or could not be: for which client,
     /// which ask, and the kind or why not.
     Workflow(u64, u64, Result<crate::comfy::add::Added, String>),
@@ -3536,7 +3539,11 @@ impl Service {
     /// that the patch plays on while each new file is probed; `retry` names a file that was left out to probe again,
     /// or is `all` for every one. What it found is told to every client
     /// when it is done ([`Service::scanned`]).
-    fn scan(&mut self, retry: Option<String>) -> Result<Vec<String>, Vec<String>> {
+    fn scan(
+        &mut self,
+        retry: Option<String>,
+        first: Option<String>,
+    ) -> Result<Vec<String>, Vec<String>> {
         if crate::native_code_held_back() {
             return Err(vec![format!(
                 "a scan loads each plugin, and plugins are {}: start the engine without Safe Mode to scan",
@@ -3571,7 +3578,19 @@ impl Service {
                 Some("all") => true,
                 Some(named) => file == Path::new(named),
             };
-            let scanned = crate::plugins::scan_retrying(&dirs, &index, &host, &formats, &retry);
+            let first = first.map(PathBuf::from);
+            let found = |kinds: &[String]| {
+                let began = Instant::now();
+                let library = Box::new(Library::discover(&roots));
+                let file = first.clone().unwrap_or_default();
+                let _ = said.send(Said::Found(file, kinds.to_vec(), library, began));
+            };
+            let wanted = (first.as_deref()).map(|file| crate::plugins::First {
+                file,
+                found: &found,
+            });
+            let scanned =
+                crate::plugins::scan_retrying(&dirs, &index, &host, &formats, &retry, wanted);
             // The kinds are read here too: with hundreds of plugins that takes
             // longer than the engine is ahead, and the sound would stop.
             let _ = said.send(Said::Scanned(scanned.map(|scanned| {
@@ -3851,16 +3870,7 @@ impl Service {
                 "problem could not read {why}: the kinds of plugins not found are kept"
             ));
         }
-        // Kinds read here since then were read after the scan too.
-        if self.kinds_read.is_none_or(|read| read <= began) {
-            self.kinds_read = Some(began);
-            self.take_kinds(*library);
-            if let Err(problems) = self.rebuild() {
-                for problem in problems {
-                    self.tell_all(&format!("problem {problem}"));
-                }
-            }
-        }
+        self.take_found_kinds(*library, began);
         self.tell_all(&format!(
             "scanned kinds={} probed={} known={} left-out={}",
             scanned.kinds.len(),
@@ -3868,6 +3878,21 @@ impl Service {
             scanned.known,
             scanned.quarantined.len()
         ));
+    }
+
+    /// Run on the kinds a scan found, read from `began` on, unless they were
+    /// read here since then: that was after the scan found them too.
+    fn take_found_kinds(&mut self, library: Library, began: Instant) {
+        if self.kinds_read.is_some_and(|read| read > began) {
+            return;
+        }
+        self.kinds_read = Some(began);
+        self.take_kinds(library);
+        if let Err(problems) = self.rebuild() {
+            for problem in problems {
+                self.tell_all(&format!("problem {problem}"));
+            }
+        }
     }
 
     /// Every parameter of a node's plugin: its index, its name, and the
@@ -5437,6 +5462,11 @@ impl Service {
                 }
             }
             Said::Scanned(scanned) => self.scanned(scanned),
+            Said::Found(file, kinds, library, began) => {
+                self.take_found_kinds(*library, began);
+                let file = Const::Text(file.display().to_string());
+                self.tell_all(&format!("found {file} {}", kinds.join(" ")));
+            }
             Said::LiveKept(id, node, on, kept) => self.live_kept(id, &node, on, kept),
             Said::Problem(line) => self.tell_all(&line),
             Said::Addons(now) => self.take_addons(now),
@@ -7209,12 +7239,15 @@ impl Service {
             ["expose", node, param] => self.expose(node, param).map(|_| Vec::new()),
             ["hide", node, port] => self.hide(node, port),
             ["params", node] => self.params(node),
-            ["scan"] => self.scan(None),
-            ["scan", "retry", ..] => {
+            ["scan"] => self.scan(None, None),
+            ["scan", how @ ("retry" | "first"), ..] => {
                 // A file's path may hold spaces: it is the rest of the line.
                 let file = line.trim_start().trim_start_matches("scan").trim_start();
-                let file = file.trim_start_matches("retry").trim();
-                self.scan(Some(file.to_string()))
+                let file = Some(file.trim_start_matches(how).trim().to_string());
+                match *how {
+                    "retry" => self.scan(file, None),
+                    _ => self.scan(None, file),
+                }
             }
             // Answered from the fetching thread, in its turn.
             ["wave", hash] => self.wave(hash),

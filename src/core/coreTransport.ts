@@ -32,7 +32,7 @@ import { settledOps } from './settledOps';
 import { HINTS } from '../hints';
 import { leader, machineName, nextWay, setCoreClock, useCoreClock } from './coreClock';
 import { setCoreLink, useCoreLink } from './coreLink';
-import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
+import { songOpening, songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { openLanes } from '../song/beginSong';
 import { playSong, showsInk } from '../song/playInk';
@@ -284,6 +284,8 @@ export function attachCoreTransport(session: CoreSession): () => void {
  * the patch too.
  */
 export function toggleCoreTransport(session: CoreSession | null): void {
+    const opening = songOpening();
+    if (opening) return void opening.then((there) => there && toggleCoreTransport(session));
     const view = useCoreTransport.getState();
     const song = useArrangementStore.getState();
     const muted = useCoreLive.getState().audio?.muted;

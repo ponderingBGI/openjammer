@@ -4,10 +4,12 @@
  */
 
 import type { CoreGraphBinding } from '../../core/coreGraph';
+import { modeNode, useCoreKeys } from '../../core/coreKeys';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { PANEL_IN, PANEL_OUT, scopeOf, splitStoreId } from '../../core/coreGroups';
 import type { CoreModel } from '../../core/projection';
+import { KEYS_KIND } from '../../core/keysModes';
 import { splitRef, type CoreDoc, type Kind } from '../../core/protocol';
 import { useLogStore } from '../../store/logStore';
 import { gatherDiagnostics } from '../../utils/diagnostics';
@@ -38,6 +40,15 @@ function coreLogs(mentioning?: string) {
     return entries.slice(-PROBLEM_LOGS).reverse().map((e) => ({ ts: e.ts, level: e.level, message: e.message }));
 }
 
+/** Whether the letters of the computer play a keyboard: until its number is pressed they are the shortcuts of the app, and only the person can press it. */
+function lettersPlay(id?: string): string | undefined {
+    const { modes } = useCoreKeys.getState();
+    const on = modeNode();
+    const [first] = id === undefined ? modes : [...modes].filter(([node]) => node === id);
+    if (on !== null && (id === undefined || on === id)) return `The letters of the computer play ${on}.`;
+    return first && `The letters of the computer are shortcuts now and play nothing: to play ${first[0]} the person presses ${first[1]}, its number.`;
+}
+
 export async function lookAtSound(binding: CoreGraphBinding): Promise<Found> {
     const session = binding.session;
     const env = gatherDiagnostics();
@@ -63,6 +74,7 @@ export async function lookAtSound(binding: CoreGraphBinding): Promise<Found> {
         input: inputLine,
         notes: notesLine,
         midiInputs: midi,
+        computerKeys: lettersPlay() ?? null,
         plugins: plugins?.plugins ?? null,
         latencyFrames: plugins?.latency ?? null,
         // `ok` when the patch file and the kinds on disk are what runs.
@@ -137,6 +149,7 @@ export async function lookAtNode(binding: CoreGraphBinding, nodeId: string): Pro
         wiredIn,
         wiredOut,
         peak: heard.peak,
+        ...(node.kind === KEYS_KIND && { computerKeys: lettersPlay(nodeId) }),
         plugin: plugins?.plugins.find((p) => p.node === nodeId) ?? null,
         failed,
         recentLogs,
