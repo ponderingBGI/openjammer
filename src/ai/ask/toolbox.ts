@@ -47,7 +47,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'Music, on the timeline, in bars and beats from 1:',
             'track <id> -> <node>   (a new track that plays the notes input of this instrument; it needs no wire. One instrument has one track: both hands of a piano go on it. Its notes can move other things too: wire <id>.notes -> glow.colour. To record a voice or a guitar, name the audio.in itself: track voice -> mic. The track goes in right behind it, ahead of its effects, so the recording is dry and they stay to be changed)',
             'notes <track> <bar.beat> [x<times>] <note> <note> ...   (one after another. A note is C4, F#3 or a drum; A2+C4+E4 is a chord; - is a rest; :2 is its length in beats, else that of the note before; !110 how hard, 1 to 127, else 96)',
-            'clear <track> [<first bar> <last bar>]',
+            'clear <track> [<first bar> <last bar>]   (or from one place to another: clear voice from 1 to 1.2.5. A recording is cut there and the rest of it stays where it is; the patch says where in it something sounds)',
             'del <track>',
             'tempo <bpm>',
             'tempo <bar.beat>=<bpm> <bar.beat>=<bpm> ...   (a song that changes its tempo: straight from one to the next, and it holds the last. A song of 32 bars that slows down over its last two: tempo 1=120 31=120 33=80. Two at one place are a jump: tempo 1=90 9=90 9=140, and with `steps` at the end all of them are. The line takes the place of the old one; `tempo 100` alone makes the whole song faster or slower with its changes, and `tempo 1=100` is one tempo again. Never stretch notes to slow a song down)',

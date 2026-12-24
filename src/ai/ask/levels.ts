@@ -136,6 +136,7 @@ function planLevels(now: Planned, levels: Levels, placeAt: (holder: string) => E
         if ('refused' in made) return { refused: `inside ${level.holder}: ${made.refused}` };
         plan.added.push(...made.added.map((id) => level.prefix + id));
         plan.touched.push(...made.touched.map((id) => level.prefix + id));
+        plan.gaveWay.push(...made.gaveWay.map(({ from, to }) => ({ from: level.prefix + from, to: level.prefix + to })));
         for (const [asked, given] of made.renamed) plan.renamed.set(level.prefix + asked, level.prefix + given);
         if (made.room) Object.assign(plan, { room: made.room, roomIn: level.holder });
     }
@@ -171,7 +172,7 @@ export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<
     const waits = (line: string) => idsOf(line).some((id) => (NAME_LINE.test(line) && groups.has(id)) || fresh.has(topOf(id)));
 
     const now = new Planned(root, insides);
-    const plan: PlannedEdit = { lines: now.lines, added: [], touched: [], renamed: new Map(), after: root.patch, groups: now.groups };
+    const plan: PlannedEdit = { lines: now.lines, added: [], touched: [], gaveWay: [], renamed: new Map(), after: root.patch, groups: now.groups };
     const first = sorted(now, asked.filter((line) => !waits(line)));
     if ('refused' in first) return first;
     const refused = planLevels(now, first.levels, placeAt, plan)
@@ -225,6 +226,7 @@ function planTop(now: Planned, claimed: ReadonlySet<string>, lines: readonly str
     now.root = { ...now.root, patch: made.after, layout: patchAfter(now.root.layout, places) };
     plan.added.push(...made.added);
     plan.touched.push(...made.touched);
+    plan.gaveWay.push(...made.gaveWay);
     for (const [asked, given] of made.renamed) plan.renamed.set(asked, given);
     if (made.room) Object.assign(plan, { room: made.room, roomIn: undefined });
     return null;
@@ -398,7 +400,7 @@ function planInside(now: Planned, holder: string, lines: readonly string[], plac
         const port = ref && kind().in.find(({ inside }) => inside?.includes(ref));
         if (port) return { refused: `${ref} follows the group's own input: set ${holder}.${port.name}` };
     }
-    const planned: PlannedEdit | Refused = own.length ? planEdit(level().model, new Set(), own.join('\n'), place) : { lines: [], added: [], touched: [], renamed: new Map(), after: level().model.patch };
+    const planned: PlannedEdit | Refused = own.length ? planEdit(level().model, new Set(), own.join('\n'), place) : { lines: [], added: [], touched: [], gaveWay: [], renamed: new Map(), after: level().model.patch };
     if ('refused' in planned) return planned;
 
     /** Lets go of the group's ports that lead to what `drop` tells. */

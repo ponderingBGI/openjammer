@@ -12,8 +12,10 @@
 
 import { applyVerb, applyVerbs, type Verb } from '../../song/verbs';
 import { plainName } from '../../song/goTo';
-import { addSection, drawNotes, writtenOut } from '../../song/ops';
+import { addSection, drawNotes, splitAt, writtenOut } from '../../song/ops';
 import { sectionSpans } from '../../song/sections';
+import { soundsIn } from '../../song/soundsIn';
+import { isCovered } from '../../song/takes';
 import { tickInSource } from '../../song/rounds';
 import { arrangementLengthTicks, barEnd, barOf, barStart, barToTick, meterAt, timebase, type Timebase } from '../../song/time';
 import { linePoints, tempoLine } from '../../song/tempoChanges';
@@ -44,6 +46,8 @@ const MOST_NOTES = 4000;
 const MOST_SHOWN = 240;
 /** Of what the song moves an input by: a movement drawn or recorded has hundreds of points. */
 const MOST_POINTS = 48;
+/** Of the lines somebody sang in one recording. */
+const MOST_LINES = 24;
 /** Of the notes they have chosen, for they are in what an agent is shown already. */
 const MOST_CHOSEN = 48;
 /** How many bars a part that comes again may be long. */
@@ -54,6 +58,7 @@ export const MUSIC_LINES = [
     'track <id> -> <node>',
     'notes <track> <bar.beat> [x<times>] <note> <note> ...',
     'clear <track> [<first bar> <last bar>]',
+    'clear <track> from <bar.beat> to <bar.beat>',
     'tempo <bpm>',
     'tempo <bar.beat>=<bpm> <bar.beat>=<bpm> ... [steps]',
     'meter <beats>/<unit>',
@@ -87,17 +92,21 @@ interface Struck {
     vel: number;
 }
 
-/** A number at a place in the song. */
-interface Placed {
+/** A place in the song. */
+interface Place {
     bar: number;
     beat: number;
+}
+
+/** A number there. */
+interface Placed extends Place {
     value: number;
 }
 
 export type MusicOp =
     | { op: 'track'; id: string; to: string }
     | { op: 'notes'; track: string; bar: number; beat: number; times: number; struck: Struck[] }
-    | { op: 'clear'; track: string; from?: number; to?: number }
+    | { op: 'clear'; track: string; from?: Place; to?: Place }
     | { op: 'tempo'; bpm: number }
     | { op: 'tempos'; steps: boolean; points: Placed[] }
     | { op: 'meters'; points: { bar: number; meter: [number, number] }[] }
@@ -231,9 +240,15 @@ export function parseMusic(line: string): MusicOp | string {
             return { op, track, bar: Number(place[1]), beat, times: times[0] ?? 1, struck };
         }
         case 'clear': {
-            if (words.length === 1) return { op, track: words[0]! };
-            const [from, to] = [bar(words[1]), bar(words[2] ?? words[1])];
-            return words[0] && words.length <= 3 && from && to && from <= to ? { op, track: words[0], from, to } : shape;
+            const track = words[0]!;
+            if (words.length === 1) return { op, track };
+            if (words[1] === 'from') {
+                const [from, to] = [PLACE.exec(words[2] ?? ''), PLACE.exec(words[4] ?? '')].map((at) => ({ bar: Number(at?.[1]), beat: Number(at?.[2] ?? 1) }));
+                const rises = from!.bar < to!.bar || (from!.bar === to!.bar && from!.beat < to!.beat);
+                return words.length === 5 && words[3] === 'to' && rises && from!.beat >= 1 && to!.beat >= 1 ? { op, track, from: from!, to: to! } : shape;
+            }
+            const [first, last] = [bar(words[1]), bar(words[2] ?? words[1])];
+            return words.length <= 3 && first && last && first <= last ? { op, track, from: { bar: first, beat: 1 }, to: { bar: last + 1, beat: 1 } } : shape;
         }
         case 'tempo': {
             const isTempo = (bpm: number) => bpm >= 10 && bpm <= 999;
@@ -475,8 +490,10 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             case 'clear': {
                 const track = find(op.track);
                 if (!track) return lacks(op.track);
-                const [from, to] = [op.from === undefined ? 0 : barToTick(tb, op.from), op.to === undefined ? Infinity : barToTick(tb, op.to + 1)];
+                const [from, to] = [op.from ? tickOf(tb, op.from) : 0, op.to ? tickOf(tb, op.to) : Infinity];
                 sayEach(partly(track.clips, from, to));
+                // A recording is cut there, and what is left of it stays where it is.
+                for (const edge of [from, to]) put(...splitAt(now, find(op.track)!.clips.flatMap(({ id, sourceId }) => (id && now.sources?.[sourceId]?.kind === 'audio' ? [id] : [])), edge, mint).verbs);
                 put(...clearing(now, find(op.track)!, from, to));
                 break;
             }
@@ -740,7 +757,7 @@ function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: 
     return verbs;
 }
 
-const tickOf = (tb: Timebase, { bar, beat }: Placed) => {
+const tickOf = (tb: Timebase, { bar, beat }: Place) => {
     const line = barToTick(tb, bar);
     return Math.round(line + (beat - 1) * meterAt(tb, line).ticksPerBeat);
 };
@@ -777,8 +794,9 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
         const heard = track.clips.flatMap((clip) => (clip.mute ? [] : heldOf(song, { clipIds: [clip.id!] }, true)));
         lines.push(...noteLines(tb, id, heard, drums, MOST_SHOWN));
         for (const clip of track.clips) {
-            if (song.sources?.[clip.sourceId]?.kind !== 'audio') continue;
-            lines.push(`# ${id} has the recording ${clip.name ?? clip.id} from ${placeOf(tb, clip.startTick)} to ${placeOf(tb, clip.startTick + clip.lengthTick)}`);
+            const source = song.sources?.[clip.sourceId];
+            if (source?.kind !== 'audio') continue;
+            lines.push(`# ${id} has the recording ${clip.name ?? clip.id} from ${near(tb, clip.startTick)} to ${near(tb, clip.startTick + clip.lengthTick)}${isCovered(track, clip) ? ', a take under another that is not heard' : clip.mute ? ', muted' : printSounds(tb, clip, soundsIn(source, clip, song, tb.ppq))}`);
         }
     }
     // After all the tracks, for one of them may play what another moves.
@@ -834,6 +852,22 @@ const placeOf = (tb: Timebase, tick: number) => {
     const beat = (tick - barStart(tb, tick)) / meterAt(tb, tick).ticksPerBeat + 1;
     return `${barOf(tb, tick)}${beat === 1 ? '' : `.${short(beat)}`}`;
 };
+
+/** A place in a recording, to a tenth of a beat. */
+const near = (tb: Timebase, tick: number, round = Math.round) => {
+    const tenth = meterAt(tb, tick).ticksPerBeat / 10;
+    const start = barStart(tb, tick);
+    return placeOf(tb, start + round((tick - start) / tenth) * tenth);
+};
+
+/** Where a recording sounds, when that is not all along: rather too long than a word cut off. */
+function printSounds(tb: Timebase, clip: ArrangementClip, found: ReturnType<typeof soundsIn>): string {
+    if (!found) return '';
+    if (!found.length) return ', and nothing sounds in it';
+    const quarter = tb.ppq;
+    if (found.length === 1 && found[0]!.from - clip.startTick < quarter && clip.startTick + clip.lengthTick - found[0]!.to < quarter) return '';
+    return `; it sounds from ${found.slice(0, MOST_LINES).map(({ from, to }) => `${near(tb, from, (tenths) => Math.floor(tenths + 0.01))} to ${near(tb, to, (tenths) => Math.ceil(tenths - 0.01))}`).join(', ')}${found.length > MOST_LINES ? ' and so on' : ''}`;
+}
 
 interface Chord {
     tick: number;
