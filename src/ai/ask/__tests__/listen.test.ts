@@ -1,7 +1,7 @@
 /** What an agent reads of one node: the engine's lines about that node and no other. */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../core/__tests__/fixtures/kinds';
 import type { CoreGraphBinding } from '../../../core/coreGraph';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import { docFromLines, type Kind } from '../../../core/protocol';

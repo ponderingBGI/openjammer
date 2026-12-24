@@ -1,0 +1,126 @@
+{
+  "id": "instrument.drum-machine",
+  "dir": "core/kinds/instrument.drum-machine",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note",
+      "inside": [
+        "kit.notes"
+      ]
+    },
+    {
+      "name": "kit",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "deep",
+        "punchy"
+      ],
+      "inside": [
+        "kit.kit"
+      ]
+    },
+    {
+      "name": "tune",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -24,
+      "max": 24,
+      "unit": "semitones",
+      "inside": [
+        "kit.tune"
+      ]
+    },
+    {
+      "name": "decay",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0.25,
+      "max": 4,
+      "unit": "x",
+      "inside": [
+        "kit.decay"
+      ]
+    },
+    {
+      "name": "snap",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1,
+      "inside": [
+        "kit.snap"
+      ]
+    },
+    {
+      "name": "touch",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "inside": [
+        "kit.touch"
+      ]
+    },
+    {
+      "name": "drive",
+      "flow": "value",
+      "type": "number",
+      "default": 0.2,
+      "min": 0,
+      "max": 1,
+      "inside": [
+        "kit.drive"
+      ]
+    },
+    {
+      "name": "room",
+      "flow": "value",
+      "type": "number",
+      "default": 0.03,
+      "min": 0,
+      "max": 1,
+      "inside": [
+        "space.mix"
+      ]
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 4,
+      "unit": "x",
+      "inside": [
+        "kit.level"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "inside": [
+        "space.audio"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "patch": true,
+  "shipped": true,
+  "addon": "instruments"
+}

@@ -1,0 +1,73 @@
+{
+  "id": "text.lyrics",
+  "dir": "core/kinds/text.lyrics",
+  "in": [
+    {
+      "name": "lyrics",
+      "flow": "value",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "name": "bars",
+      "flow": "value",
+      "type": "number",
+      "default": 2,
+      "min": 0.25,
+      "max": 64,
+      "unit": "bars"
+    },
+    {
+      "name": "position",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "unit": "beats",
+      "from": "ctl.transport.position"
+    },
+    {
+      "name": "per_bar",
+      "flow": "value",
+      "type": "number",
+      "default": 4,
+      "min": 1,
+      "max": 64,
+      "step": 1
+    },
+    {
+      "name": "bpm",
+      "flow": "value",
+      "type": "number",
+      "default": 120,
+      "min": 10,
+      "max": 999,
+      "unit": "BPM",
+      "from": "ctl.transport.bpm"
+    }
+  ],
+  "out": [
+    {
+      "name": "line",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    },
+    {
+      "name": "along",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "row",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "pictures"
+}

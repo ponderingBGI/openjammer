@@ -10,7 +10,7 @@ import { generatorPlace, kindAllowed, newGeneratorKind, newGeneratorLines, shown
 import { nextTake, parseTake } from '../pictureRefs';
 import { docFromLines, type Kind } from '../protocol';
 import type { CoreModel } from '../projection';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const kindsWith = (changes: Record<string, Partial<Kind>>) => new Map([...KINDS].map(([id, kind]) => [id, { ...kind, ...(changes[id] ?? {}) }]));

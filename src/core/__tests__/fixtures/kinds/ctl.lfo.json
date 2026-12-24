@@ -1,0 +1,26 @@
+{
+  "id": "ctl.lfo",
+  "dir": "core/kinds/ctl.lfo",
+  "in": [
+    {
+      "name": "rate",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0.001,
+      "max": 100,
+      "unit": "Hz"
+    }
+  ],
+  "out": [
+    {
+      "name": "value",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "modulation"
+}

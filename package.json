@@ -35,6 +35,7 @@
     "build:core-bundle": "bun scripts/build-core-bundle.ts",
     "build:core-web": "bun scripts/build-core-web.ts",
     "check:core-web": "bun scripts/check-core-web.ts",
+    "kinds": "bun scripts/write-kinds.ts",
     "tokens": "bun ./packages/oj-tokens/build.mjs",
     "ladle": "ladle serve",
     "ladle:build": "ladle build",

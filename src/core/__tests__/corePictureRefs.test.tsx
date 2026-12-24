@@ -35,7 +35,7 @@ import { _forgetJobsForTests, type JobNews } from '../coreJobs';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import { SLOT_DRAG_TYPE, TAKE_DRAG_TYPE } from '../corePhotos';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import older from './fixtures/olderGenerators.json';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));

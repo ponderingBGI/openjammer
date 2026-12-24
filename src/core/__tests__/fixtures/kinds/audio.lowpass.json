@@ -1,0 +1,36 @@
+{
+  "id": "audio.lowpass",
+  "dir": "core/kinds/audio.lowpass",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    },
+    {
+      "name": "cutoff",
+      "flow": "value",
+      "type": "number",
+      "default": 1000,
+      "min": 20,
+      "max": 20000,
+      "unit": "Hz"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "fail": "bypass"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}
