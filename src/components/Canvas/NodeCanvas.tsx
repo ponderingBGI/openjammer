@@ -36,7 +36,7 @@ import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
 import { farness } from './farness';
-import { drawnSize } from './levelBounds';
+import { drawnSizes } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
 import { zoomBy } from './zoomBy';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
@@ -419,7 +419,7 @@ export function NodeCanvas() {
                     y: Math.min(newBox.startY, newBox.currentY),
                     width: Math.abs(width),
                     height: Math.abs(height)
-                }, drawnSize);
+                }, drawnSizes());
             }
         }
     }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, isConnecting, connectingFrom, collabActive, publishCursor, zoom]);
@@ -498,7 +498,7 @@ export function NodeCanvas() {
                     y: rect.minY,
                     width: Math.abs(width),
                     height: Math.abs(height)
-                }, drawnSize);
+                }, drawnSizes());
             }
 
             setSelectionBox(null);
