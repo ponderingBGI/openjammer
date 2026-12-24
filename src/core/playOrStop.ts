@@ -3,6 +3,7 @@
 import { useArrangementStore } from '../store/arrangementStore';
 import { showsInk } from '../song/playInk';
 import { useCoreRuntime } from './coreRuntime';
+import { nodesOf, readAllInsides } from './coreLoopers';
 import type { CoreSession } from './CoreSession';
 import { toggleCoreTransport, transportRolling, useCoreTransport } from './coreTransport';
 import { DECKS, playersIn } from './decks';
@@ -27,10 +28,16 @@ function songToPlay(session: CoreSession): string | null {
 
 const plays = async (session: CoreSession, player: string) => (await session.watch(`${player}.playing`)).lines.some(({ rest }) => rest === `${player}.playing 1`);
 
-/** Stop every song that plays: without a transport it would go on by itself. */
+/** Stop every song that plays, inside groups too: without a transport it would go on by itself. */
 async function stopSongs(session: CoreSession): Promise<void> {
-    const players = [...session.patch.nodes].flatMap(([id, { kind }]) => (kind === PLAYER ? [id] : []));
-    await Promise.all(players.map(async (player) => { if (await plays(session, player)) await session.fire(`${player}.stop`); }));
+    const asked = new Set<string>();
+    const stop = () => Promise.all(nodesOf(session, (kind) => kind === PLAYER).map(async ({ path }) => {
+        if (asked.has(path)) return;
+        asked.add(path);
+        if (await plays(session, path)) await session.fire(`${path}.stop`);
+    }));
+    // What is in sight stops now; what is inside a group not read yet, once it is read.
+    await Promise.all([stop(), readAllInsides(session).then(stop)]);
 }
 
 /** Play or stop (`toggleCoreTransport`): Stop stops the songs with it, and Play plays the song that is there to play. */

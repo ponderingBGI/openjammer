@@ -119,7 +119,8 @@ describe('W6-T F1: the transport gesture', () => {
         store().seek(BAR_5);
 
         press();
-        expect(store().arrangement?.tracks).toHaveLength(1);
+        // With nothing to play on the canvas no track is made up.
+        expect(store().arrangement?.tracks).toEqual([]);
         expect(store().isPlaying).toBe(true);
         expect(core.play).toHaveBeenLastCalledWith(expect.anything(), BAR_5);
     });

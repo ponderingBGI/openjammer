@@ -90,6 +90,23 @@
     outline: 2px solid var(--accent-primary);
 }
 
+/* Keys are played and nothing is plugged in here: a ring goes out from the
+   socket, again and again while they are down. The well itself stays as it is. */
+.oj-port[data-port-unheard] {
+    border-color: var(--accent-primary);
+    outline: 2px solid var(--accent-primary);
+    animation: oj-port-unheard 700ms ease-out infinite;
+}
+
+@keyframes oj-port-unheard {
+    from { outline-offset: 0; }
+    to { outline-offset: 14px; outline-color: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .oj-port[data-port-unheard] { animation: none; }
+}
+
 /* One focus ring, everywhere. */
 .oj-port:focus-visible {
     outline: none;

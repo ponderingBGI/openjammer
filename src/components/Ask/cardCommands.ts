@@ -12,6 +12,7 @@ import { goesOnAWire } from '../../core/kindActions';
 import { isInstrument } from '../../core/keyboardInHand';
 import { playInstrument } from '../../core/names';
 import { AUDIO_IN_KIND, CORE_KIND_KEY } from '../../core/nodeKeys';
+import { kindLabel } from '../../core/projection';
 import { recordedOf } from '../../core/recorded';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { canPress, pressCard, takesNow, type Press } from '../../core/takePress';
@@ -33,6 +34,25 @@ const MUTES: Readonly<Record<string, { is: (data: Record<string, unknown>) => bo
     'audio.in': { is: ({ mute }) => Number(mute ?? 0) >= 0.5, to: (mute) => ({ mute: mute ? 1 : 0 }) as Partial<NodeData> },
     'audio.out': { is: ({ isMuted }) => isMuted === true, to: (isMuted) => ({ isMuted }) as Partial<NodeData> },
 };
+
+const speakers = () => graph().getNodesAtLevel(null).filter((node) => kindOf(node) === 'audio.out');
+/** Whether some speaker is muted, or is not. */
+export const speakerIs = (muted: boolean): boolean => speakers().some((node) => MUTES['audio.out']!.is(node.data as Record<string, unknown>) === muted);
+/** Every speaker at once, as one step to undo. */
+export function muteSpeakers(mute: boolean): void {
+    graph().beginGesture();
+    try {
+        for (const { id } of speakers()) graph().updateNodeData(id, MUTES['audio.out']!.to(mute));
+    } finally {
+        graph().endGesture();
+    }
+}
+
+/** The speaker with its volume, close by. */
+export function openSpeaker(): void {
+    const speaker = speakers().at(-1);
+    if (speaker) VERBS.Open.run(speaker);
+}
 
 /** The button of that name on a looper or a recorder. What could not be done is said where the words were. */
 const pressed = (press: Press) => (node: GraphNode): void => {
@@ -76,7 +96,7 @@ const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute'
 function called(said: string, node: GraphNode): number {
     const name = nodeName(node).toLowerCase();
     if (name === said) return 3;
-    if (wordsForKind(kindOf(node)).includes(said)) return 2;
+    if (kindLabel(kindOf(node)).toLowerCase() === said || wordsForKind(kindOf(node)).includes(said)) return 2;
     return name.startsWith(said) ? 1 : 0;
 }
 

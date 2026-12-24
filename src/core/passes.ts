@@ -83,6 +83,9 @@ export function notesReach(out: WiresOut, node: string): { on: Set<string>; ends
 /** What plays the notes of `node`, a track above all. */
 export const playedBy = (out: WiresOut, node: string): string[] => [...notesReach(out, node).ends];
 
+/** What lets a part of the keys through: one hand of a split keyboard. */
+export const RANGE_KIND = 'note.range';
+
 /** The input the notes for `instrument` go into: its own, or that of the first node that changes them on the way, whether they reach it now or not. */
 export function notesInto({ patch, kinds }: Pick<Wired, 'patch'> & Partial<Wired>, instrument: string): string {
     const waits = (input: string) => Boolean(noteEffectOf(kinds?.get(patch.nodes.get(splitRef(input)[0])?.kind ?? '')));

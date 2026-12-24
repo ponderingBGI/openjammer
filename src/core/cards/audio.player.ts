@@ -7,9 +7,9 @@ export default {
     panelInputs: ['song', 'press', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first', 'resume'],
     panelOutputs: ['playing', 'waiting', 'position', 'length', 'rate', 'resume'],
     folded: ['speed', 'follow', 'keylock', 'start', 'repeat', 'level'],
-    socketOnly: ['clock', 'tempo', 'beats', 'bar'],
+    socketOnly: ['clock', 'tempo', 'beats', 'bar', 'counting'],
     // Its panel sets them, so each socket is only a way to wire one.
-    inputsWhenWired: ['song', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first', 'clock', 'tempo', 'beats', 'bar', 'resume'],
+    inputsWhenWired: ['song', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first', 'clock', 'tempo', 'beats', 'bar', 'counting', 'resume'],
     // The wave shows them.
     outputsWhenWired: ['playing', 'waiting', 'position', 'length', 'rate', 'beat', 'line', 'resume'],
 } satisfies Card;

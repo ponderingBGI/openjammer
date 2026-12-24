@@ -178,5 +178,8 @@ test('a pad has one job: given another it leaves the first, and one undo gives t
     await midi.note(38, 100, 60, 9);
     await expect.poll(() => does(page)).toMatch(/click=n38/);
     await expect.poll(wired).toBe(false);
+    // The hit still came to the looper by its old cable: that take is called off.
+    await expect(state).toHaveAttribute('data-looper-state', '0');
+    await page.waitForTimeout(400);
     await expect(state).toHaveAttribute('data-looper-state', '0');
 });

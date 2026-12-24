@@ -583,6 +583,20 @@ describe('the arrangement following a core session', () => {
         expect(backstage(session.patch).has('transport')).toBe(true);
     });
 
+    it('asks a transport that was just made again until it runs, and only then to play', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node t audio.poly']);
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().play();
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ["'transport' is neither a request nor a node of the kind ctl.transport"] });
+        await vi.waitFor(() => expect(session.transports).toHaveLength(2));
+        session.transports[1]!.answer({ ok: true, lines: [], reasons: [] });
+        await vi.waitFor(() => expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'seek 0', 'play']));
+    });
+
     it('makes that transport at the tempo the song has by then', async () => {
         const session = new HeldSession();
         session.patch = docFromLines(['node t audio.poly']);
@@ -994,6 +1008,21 @@ describe('recording on a core session', () => {
         await flush();
         expect(session.requests.map((r) => r.line)).not.toContain('record on');
         expect(session.transports.map((t) => t.words)).not.toContain('play');
+    });
+
+    it('records with a transport that was only just made: it is asked again until it runs', async () => {
+        const session = armed();
+        session.patch = docFromLines(['node t timeline.track arm=1']);
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ["'transport' is neither a request nor a node of the kind ctl.transport"] });
+        await vi.waitFor(() => expect(session.transports).toHaveLength(2));
+        session.transports[1]!.answer(OK);
+        await vi.waitFor(() => expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'seek 0', 'play']));
+        expect(useArrangementStore.getState().recordError).toBeNull();
     });
 
     it('ends a recording whose seek the transport refused, and says so', async () => {

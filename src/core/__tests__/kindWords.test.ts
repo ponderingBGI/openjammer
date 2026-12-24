@@ -46,7 +46,8 @@ describe('the words people have for things', () => {
     });
 
     it('finds what an input is made for, not every instrument that has it', () => {
-        expect(enter('room')).toBe('Reverb');
+        expect(enter('room')).toBe('Room');
+        expect(enter('space')).toBe('Reverb');
         expect(fittingCommands('attack', buildPaletteCtx()).map(({ action }) => action.group)).not.toContain('Instruments');
     });
 

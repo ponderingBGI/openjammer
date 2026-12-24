@@ -178,8 +178,9 @@ There are no menus. One step further out than the top of a song lie all the song
 - **Going in is one zoom into a sheet**, with a press, `E` or `Enter`, or a pinch into it; back into the open one
   with `Escape`. A page opens another song with a reload: the picture that filled the window stays until the
   song's own canvas is drawn (`nextPage.ts`). One that does not open says why, and you are back among them.
+  In the app a song of the set comes on its line: the table stays until then, and another press calls it off.
 - **At the foot lies what a new one begins from**: an empty one and the starter sets, and on the desktop a folder
-  of your own. None of it asks anything first.
+  of your own. None of it asks anything first, and what plays is not cut: it rings out.
 - **The open song's name is changed where it stands**, and beside it are its export and a copy.
 - **A song is thrown off the table**: pull its sheet and let go in a flick, or over the edge of the window; `Delete`
   and the bin beside its name do the same. Let go with a still hand it lies back. Nothing asks first: its place
@@ -275,6 +276,10 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
+- "A minor" says what key the song is in. "Change key to d minor" moves its tunes there, the shorter way, never its drums; a
+  song in major is not moved to a minor key, for that is another tune. The key goes along with "octave up" and "semitone up".
+- "Mute everything" mutes the speakers, "unmute everything" lets them and every track be heard, and "master volume" brings the
+  speaker close. "Clear everything" begins a new project: the one before is kept.
 - In a set, a track and a part of the song answer too: "only drums" (and no other), "drums off", "drums on", "unmute
   everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
   name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).
@@ -533,8 +538,19 @@ stand too close they make room (`roomOnCable`). The move and all of the cables a
 or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). A lane that has no
 track yet stands for its card. So each part is
 played alone and kept in its own lane, and what was played before stays with its instrument. Undo
-passes over that move, and where it takes the instrument in hand away, the keyboard goes on to the last one that stays. A layer, a split, a cable pulled out or a second keyboard is somebody's own
+passes over that move, and where it takes the instrument in hand away, the keyboard goes on to the last one that stays.
+The knobs and faders the app gave a controller go along with its keys, to the loudness and the dials
+of the instrument in hand, and what they leave stays as the hand had it. A knob somebody gave to a
+dial by hand stays on that dial, whatever the keys play. A layer, a split, a cable pulled out or a second keyboard is somebody's own
 patch, and stays; so does the keyboard while a take is recorded.
+
+**One keyboard plays two sounds, by name** (`src/core/sharedKeys.ts`, `src/components/Ask/keysCommands.ts`). "Layer strings" puts
+strings under what the keys play, "split keyboard" a bass under the left hand, "piano left hand" or "split bass and
+piano" what is named, "split at c3" where it is said, and "unsplit" makes it one sound again. "Piano octave up" moves
+one of them. It is no mode: the cables and the two Key range cards are those a hand would lay, to be turned and pulled
+apart. What sounds at once is chosen from the cards that are there, and comes along where it is not. An instrument that
+something else plays, a sequencer or an arpeggiator, is left alone. Each hand has a lane of its own, whose track stands
+behind its card and holds only what that hand played ([timeline.md](timeline.md)).
 
 **The letters stand on what they strike.** Drums and pads need no piano. While the keys of the
 computer play only such a card, a column of letters is one drum, the kick first, and each drum wears
@@ -551,7 +567,9 @@ an instrument takes the keyboard and goes to the speaker beside what is there, o
 loops an instrument already, so that what is played next is laid over the loop. A sequencer plays
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
 and the instrument, and a recorder listens beside the speaker
-(`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
+(`src/core/playsAtOnce.ts`). The first sound on a canvas somebody emptied brings a speaker, a keyboard
+plays the instrument nothing plays yet, and the first speaker hears what is there: they join in whatever
+order they come. The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
 because it would howl. A looper added behind such a microphone does go to the speaker, but only with
 what it recorded (`dry=0`): the voice as it is sung stays out. An input

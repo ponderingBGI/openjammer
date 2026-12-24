@@ -305,7 +305,7 @@ export const KIND_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
-function kindLabel(kind: string): string {
+export function kindLabel(kind: string): string {
     const named = KIND_NAMES[kind] ?? recordedOf(kind)?.name;
     if (named) return named;
     // A group the group command made: `group.3` -> `Group 3`.
@@ -944,8 +944,9 @@ export function addNodeLines(
     sets: ReadonlyMap<string, number> = new Map(),
     reserved: ReadonlySet<string> = new Set(),
     texts: ReadonlyMap<string, string> = new Map(),
+    called = kind,
 ): { id: string; lines: string[] } {
-    const id = freeId(model, kind, reserved);
+    const id = freeId(model, called, reserved);
     const spec = model.kinds.get(kind);
     const words = [
         ...[...startSets(kind, sets)].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`),
