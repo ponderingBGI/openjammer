@@ -246,6 +246,12 @@ describe('where new nodes go', () => {
             return { echo: placeOf(made, 'echo'), pushed };
         };
 
+        it('goes right of what it hears where that lies past what it feeds, which moves on', () => {
+            const { echo, pushed } = into({ osc: { x: 500, y: 400 }, out: { x: 420, y: 100 } });
+            expect(echo.x).toBeGreaterThan(500 + CARD.width);
+            expect(pushed.get('out')).toBeGreaterThan(echo.x + CARD.width);
+        });
+
         it('stands in the gap when it fits, and nothing moves', () => {
             const { echo, pushed } = into({ osc: { x: 0, y: 0 }, out: { x: 900, y: 0 } });
             expect(echo).toEqual({ x: 270, y: 0 });
