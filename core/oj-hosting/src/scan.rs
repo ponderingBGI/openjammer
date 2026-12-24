@@ -26,7 +26,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::backend;
-use crate::descriptor::{PluginDescriptor, PluginFormat};
+use crate::descriptor::{PluginDescriptor, PluginFormat, Sound};
 use crate::error::HostError;
 
 static SCAN_HELPER_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
@@ -470,14 +470,23 @@ pub fn scan_with(
 /// helper binary; normal callers should use [`scan`] / [`scan_with`] so cache,
 /// blacklist, and out-of-process crash isolation are applied.
 pub fn probe_candidate(path: &Path) -> Result<Vec<PluginDescriptor>, HostError> {
-    let format = path
-        .extension()
+    backend::probe(path, format_of(path)?)
+}
+
+/// The sounds the plugins in a file say they have, read without making one of
+/// them, or none when they can say nothing of it: only a CLAP can. Slow where
+/// there are thousands. In a process of its own, as a probe.
+pub fn sounds(path: &Path) -> Result<Option<Vec<Sound>>, HostError> {
+    backend::sounds(path, format_of(path)?)
+}
+
+fn format_of(path: &Path) -> Result<PluginFormat, HostError> {
+    path.extension()
         .and_then(|e| e.to_str())
         .and_then(PluginFormat::from_extension)
         .ok_or_else(|| HostError::Load {
             message: format!("unsupported plugin extension: {}", path.display()),
-        })?;
-    backend::probe(path, format)
+        })
 }
 
 fn probe_candidate_prefer_helper(

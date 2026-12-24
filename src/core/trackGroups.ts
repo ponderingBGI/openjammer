@@ -8,7 +8,7 @@
 
 import { ledIntoGroup, levelsOf, TRACK_KIND } from './backstage';
 import { mixLines } from './coreMixer';
-import { jointsOf, ownMixLines, patchAfter, tidyLines, wireLines } from './joins';
+import { hears, ownMixLines, patchAfter, socketOf, tidyLines, wireLines } from './joins';
 import { MASTER } from './master';
 import { effectOf, kindOf } from './passes';
 import type { CoreModel } from './projection';
@@ -16,24 +16,8 @@ import { splitRef, type CoreDoc } from './protocol';
 
 type Wired = Pick<CoreModel, 'patch' | 'kinds'>;
 
-/** The input a sound gets to, past what adds it to others. */
-function socketOf(patch: CoreDoc, to: string): string {
-    const joints = jointsOf(patch);
-    let socket = to;
-    for (const seen = new Set<string>(); ;) {
-        const [node] = splitRef(socket);
-        const next = joints.get(node);
-        if (next === undefined || seen.has(node)) return socket;
-        seen.add(node);
-        socket = next;
-    }
-}
-
-/** The inputs the output `from` is wired to. */
-const reads = (patch: CoreDoc, from: string): string[] => [...patch.wires].flatMap(([to, by]) => (by === from ? [to] : []));
-
 /** The output a track alone plays into, whose own level and mute are the track's. */
-const ownOuts = (patch: CoreDoc, node: string): string[] => reads(patch, `${node}.gain`).map((to) => splitRef(to)).flatMap(([out, port]) => (port === 'volume' && patch.nodes.get(out)?.kind === 'audio.out' ? [out] : []));
+export const ownOuts = (patch: CoreDoc, node: string): string[] => hears(patch, `${node}.gain`).map((to) => splitRef(to)).flatMap(([out, port]) => (port === 'volume' && patch.nodes.get(out)?.kind === 'audio.out' ? [out] : []));
 
 /**
  * Where the sound of the track node `node` is whole: behind its mix, and
@@ -44,14 +28,14 @@ function wholeAt({ patch, kinds }: Wired, node: string): string[] {
     return levelsOf(patch, node).map((level) => {
         let at = `${level}.audio`;
         for (const seen = new Set<string>(); ;) {
-            const [to, ...more] = reads(patch, at);
+            const [to, ...more] = hears(patch, at);
             if (to === undefined || more.length) return at;
             const [effect, port] = splitRef(to);
             if (seen.has(effect) || patch.nodes.get(effect)?.kind === MASTER || patch.nodes.get(effect)?.kind === TRACK_KIND) return at;
             seen.add(effect);
             const passes = effectOf(kindOf({ patch, kinds }, effect));
             const out = passes?.in.name === port ? `${effect}.${passes.out.name}` : undefined;
-            if (out === undefined || !reads(patch, out).length) return at;
+            if (out === undefined || !hears(patch, out).length) return at;
             at = out;
         }
     });
@@ -59,7 +43,7 @@ function wholeAt({ patch, kinds }: Wired, node: string): string[] {
 
 /** Where the sound of the track node `node` goes from these outputs. */
 const goesFrom = (patch: CoreDoc, node: string, outputs: readonly string[]): string[] =>
-    [...new Set([...outputs.flatMap((from) => reads(patch, from)).map((to) => socketOf(patch, to)), ...ownOuts(patch, node).map((out) => `${out}.audio`)])];
+    [...new Set([...outputs.flatMap((from) => hears(patch, from)).map((to) => socketOf(patch, to)), ...ownOuts(patch, node).map((out) => `${out}.audio`)])];
 
 /** Where the sound of the track node `node` goes once it is whole. */
 export const goesTo = (model: Wired, node: string): string[] => goesFrom(model.patch, node, wholeAt(model, node));
@@ -93,7 +77,7 @@ export function groupLines(model: Pick<CoreModel, 'patch' | 'layout' | 'kinds'>,
         const outs = ownOuts(patch, node);
         for (const out of outs) if (patch.wires.has(`${out}.audio`)) say(ownMixLines(patch, `${out}.audio`, name));
         for (const from of outs.length ? levelsOf(patch, node).map((level) => `${level}.audio`) : ends.get(node)!) {
-            const gone = reads(patch, from).map((to) => `unwire ${to}`);
+            const gone = hears(patch, from).map((to) => `unwire ${to}`);
             say([...gone, ...tidyLines(patch, gone)]);
             if (target !== undefined) say(wireLines(patch, model.kinds, from, target, name));
         }
@@ -104,7 +88,7 @@ export function groupLines(model: Pick<CoreModel, 'patch' | 'layout' | 'kinds'>,
         }
     }
     for (const [group, home] of leads) {
-        if (patch.nodes.get(group)?.kind !== TRACK_KIND || reads(patch, `${group}.audio`).length || home === undefined) continue;
+        if (patch.nodes.get(group)?.kind !== TRACK_KIND || hears(patch, `${group}.audio`).length || home === undefined) continue;
         const mix = mixLines(patch, group, `${group}.audio`, new Set());
         say(mix.lines);
         say(wireLines(patch, model.kinds, mix.after, home, name));

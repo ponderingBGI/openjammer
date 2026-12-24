@@ -185,6 +185,13 @@ fn documents(person: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Whether the plugin in `file` has things of its own to be seen: its home is
+/// there from when it played, or a folder of the person's that it may use.
+pub fn has_things(homes: &Path, file: &Path) -> bool {
+    let home = home_in(homes, file);
+    home.is_dir() || links(file, &home).iter().any(|(_, real)| real.is_dir())
+}
+
 /// Give the plugin host that `run` starts through the worker helper a home:
 /// the one in `homes` that lasts, with the person's folders the plugin may
 /// use, or without `homes` one in the host's `scratch` folder, which goes

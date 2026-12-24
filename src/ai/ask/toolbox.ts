@@ -125,7 +125,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
         description: [
             'Work on the clips of the timeline, one step of undo, `verbs` before `ops`: recordings, moves, cuts, mute, automation. To write notes, tracks, tempo or a loop use `edit`. Read the ids first with read_song; times are ticks.',
             '`verbs` are {kind, ...}: setTrackMute {trackId, mute}; setTrackSolo {trackId, solo}; setTrackName {trackId, name}; moveClip {clipId, startTick}; removeClip {clipId}; editNote {noteId, patch}; removeNote {noteId}.',
-            '`ops` are {op, ...}: setTrackGain {trackId, gainDb}; setTrackPan {trackId, pan}; addMarker {atTick, name}; moveClips {clipIds, deltaTick}; duplicateClips {clipIds, deltaTick}; deleteClips {clipIds}; splitAt {clipIds, atTick}; trimClip {clipIds, edge, atTick}; transposeNotes {noteIds, semitones}; quantizeNotes {targets, grid}; insertTime {atTick, durationTick}; deleteTime {fromTick, toTick}; armTrack {trackId, armed}; setCountIn {bars}.',
+            '`ops` are {op, ...}: setTrackGain {trackId, gainDb}; setTrackPan {trackId, pan}; addMarker {atTick, name}; moveClips {clipIds, deltaTick}; duplicateClips {clipIds, deltaTick}; deleteClips {clipIds}; splitAt {clipIds, atTick}; trimClip {clipIds, edge, atTick}; transposeNotes {noteIds, semitones}; quantizeNotes {targets, grid}; insertTime {atTick, durationTick}; deleteTime {fromTick, toTick}; addSection {fromTick, toTick, name}; moveTime {fromTick, toTick, atTick, copy}, which takes a section with all its music to atTick, or puts it in there once more; armTrack {trackId, armed}; setCountIn {bars}.',
         ].join('\n'),
         parameters: {
             type: 'object',

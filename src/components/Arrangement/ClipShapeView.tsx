@@ -6,6 +6,10 @@ import { ownPointerGesture } from './pointerGestureLifetime';
 import { Hint } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { dbToGain, fadeLabel, fadeLine, fadePath, gainHeight, gainLabel, gainToDb, nextShape } from './clipShape';
+import { pointGone, pointMoved, pullPoint } from './levelPoint';
+
+/** Points nearer to each other than this could not be told apart: closer in, more of them can be taken. */
+const GRIP_PX = 9;
 
 /**
  * A clip's level and fades, over the clip. The fades of a clip of sound are
@@ -19,7 +23,7 @@ import { dbToGain, fadeLabel, fadeLine, fadePath, gainHeight, gainLabel, gainToD
  * It lies beside the clip's button rather than inside it, so the handles are
  * controls of their own (sliders, with arrow keys) and not inside another.
  */
-export function ClipShapeView({ clip, fades, levelled, left, y, width, height, top, pxPerTick, ppq, bpm, selected, name }: {
+export function ClipShapeView({ clip, fades, levelled, left, y, width, height, top, pxPerTick, ppq, bpm, selected, name, heldPoint = null, onHoldPoint = () => undefined }: {
     clip: ArrangementClip;
     /** It has fades: it is a sound. */
     fades: boolean;
@@ -37,6 +41,9 @@ export function ClipShapeView({ clip, fades, levelled, left, y, width, height, t
     bpm: number;
     selected: boolean;
     name: string;
+    /** The point of its line that a hand has. */
+    heldPoint?: number | null;
+    onHoldPoint?: (at: number | null) => void;
 }) {
     const [readout, setReadout] = useState<string | null>(null);
     const clipId = clip.id;
@@ -138,6 +145,35 @@ export function ClipShapeView({ clip, fades, levelled, left, y, width, height, t
         apply({ kind: 'setClipGain', clipId, gain: gain === 1 ? undefined : gain });
     };
 
+    const { gain = 1, envelope = [] } = clip;
+    let last = -Infinity;
+    const points = envelope.flatMap(({ tick, gain: by }, at) => {
+        const x = tick * pxPerTick;
+        if (at !== heldPoint && x - last < GRIP_PX) return [];
+        last = x;
+        return [{ at, x, loud: gain * by }];
+    });
+    const pointKey = (at: number, loud: number) => (event: KeyboardEvent<HTMLElement>) => {
+        const along = Math.max(1, Math.round(ppq / (event.shiftKey ? 64 : 16)));
+        const db = Math.max(-60, gainToDb(loud));
+        const step = event.shiftKey ? 0.1 : 1;
+        const keys: Record<string, () => Verb[]> = {
+            ArrowUp: () => pointMoved(clip, at, 0, dbToGain(db + step)),
+            ArrowDown: () => pointMoved(clip, at, 0, dbToGain(db - step)),
+            ArrowLeft: () => pointMoved(clip, at, -along, loud),
+            ArrowRight: () => pointMoved(clip, at, along, loud),
+            Home: () => pointMoved(clip, at, 0, 1),
+            Delete: () => pointGone(clip, at),
+            Backspace: () => pointGone(clip, at),
+        };
+        const verbs = keys[event.key];
+        if (!verbs || locked) return;
+        // Taken here: the clip that is chosen stays where it is, and stays.
+        event.preventDefault();
+        event.stopPropagation();
+        useArrangementStore.getState().apply(verbs());
+    };
+
     const cycle = (edge: 'in' | 'out') => (event: React.MouseEvent) => {
         event.stopPropagation();
         const fade = edge === 'in' ? clip.fadeIn : clip.fadeOut;
@@ -166,6 +202,20 @@ export function ClipShapeView({ clip, fades, levelled, left, y, width, height, t
                     aria-valuetext={gainLabel(clip.gain)}
                     onKeyDown={gainKey}
                 />}
+            {levelled && points.map(({ at, x, loud }) => <Hint key={at} {...HINTS.clipPoint} describe={false}><span
+                className={`arrangement-clip-shape__point${at === heldPoint ? ' is-held' : ''}`}
+                style={{ left: x, top: top + sound * (1 - gainHeight(loud)) }}
+                role="slider"
+                tabIndex={0}
+                aria-label={`Point ${at + 1} of the gain of ${name}`}
+                aria-valuemin={-60}
+                aria-valuemax={12}
+                aria-valuenow={Math.max(-60, Math.round(gainToDb(loud) * 10) / 10)}
+                aria-valuetext={gainLabel(loud)}
+                onPointerDown={(event) => pullPoint(event, clip, { at }, sound, pxPerTick, onHoldPoint)}
+                onDoubleClick={(event) => { event.stopPropagation(); if (!locked) useArrangementStore.getState().apply(pointGone(clip, at)); }}
+                onKeyDown={pointKey(at, loud)}
+            ><b>{gainLabel(loud)}</b></span></Hint>)}
             {fades && width >= 24 && <>
                 <Hint hint={fadeLabel('in', clip.fadeIn, ppq, bpm)} explain={HINTS.clipFade.explain}><span
                     className="arrangement-clip-shape__fade is-in"

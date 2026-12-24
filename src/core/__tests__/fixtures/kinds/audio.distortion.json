@@ -27,6 +27,18 @@
       "min": 0,
       "max": 2,
       "unit": "x"
+    },
+    {
+      "name": "on",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
     }
   ],
   "out": [
@@ -42,6 +54,7 @@
       "fail": "bypass"
     }
   ],
+  "switched": true,
   "shipped": true,
   "addon": "effects"
 }
