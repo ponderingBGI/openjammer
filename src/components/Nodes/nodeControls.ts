@@ -46,10 +46,10 @@ export function useGestureBracket() {
 }
 
 /**
- * Is this node currently refusing something? Pairs with the `.flashing` /
+ * What this node refuses now, if anything. Pairs with the `.flashing` /
  * `.deletion-attempted` edge in `SchematicBase.css` and the `NodeFeedback`
  * sentence beside it.
  */
-export function useNodeRefusal(nodeId: string): boolean {
-    return useUIFeedbackStore((s) => s.flashingNodes.has(nodeId));
+export function useNodeRefusal(nodeId: string): 'cable' | 'other' | undefined {
+    return useUIFeedbackStore((s) => s.flashingNodes.get(nodeId));
 }

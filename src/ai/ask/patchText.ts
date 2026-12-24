@@ -17,7 +17,7 @@ import type { Position } from '../../engine/types';
 import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize, type CoreModel } from '../../core/projection';
 import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
-import { restSockets } from '../../core/restSockets';
+import { restSockets, sidePort } from '../../core/restSockets';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
@@ -502,7 +502,7 @@ function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: Re
     }
     return (id) => {
         const kind = model.kinds.get(patch.nodes.get(id)?.kind ?? '');
-        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map(({ name, flow, type }) => ({ id: name, value: flow === 'value', picture: type === 'picture' })), ends[side].get(id) ?? new Map()).shown;
+        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map((port) => sidePort(port.name, port)), ends[side].get(id) ?? new Map()).shown;
         return { in: shown('in'), out: shown('out') };
     };
 }

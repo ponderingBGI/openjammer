@@ -4,6 +4,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { inDesktopCore } from '../core/coreSwitch';
 import type { KeymapScope, KeymapSurface } from '../keymap/types';
 
 // ============================================================================
@@ -49,8 +50,12 @@ export interface KeybindingAction {
 // ============================================================================
 
 export const keybindingActions: KeybindingAction[] = [
-    // New/import remain menu-driven until their destructive/file-picker flows have
-    // real keymap consumers. Do not advertise shortcuts that silently do nothing.
+    // In a browser Ctrl+Shift+N opens a private window and never reaches the page,
+    // which opens no folders either: only the desktop app has these two.
+    ...(inDesktopCore() ? [
+        { id: 'file.new', label: 'New Project', category: 'File', defaultBinding: { key: 'n', ctrl: true, shift: true }, scope: 'global' },
+        { id: 'file.open', label: 'Open Project Folder', category: 'File', defaultBinding: { key: 'o', ctrl: true, shift: true }, scope: 'global' },
+    ] satisfies KeybindingAction[] : []),
     {
         id: 'file.export',
         label: 'Export Song',
@@ -127,6 +132,9 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'timeline.keepInk', label: 'Keep What You Played', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'global' },
     { id: 'window.focusHost', label: 'Return to OpenJammer', category: 'View', defaultBinding: { key: 'F6' }, scope: 'global' },
     { id: 'commandBar.toggle', label: 'Open Command Bar', category: 'View', defaultBinding: { key: 'k', ctrl: true }, scope: 'global' },
+    { id: 'panel.library', label: 'Library', category: 'View', defaultBinding: { key: 'b', ctrl: true }, scope: 'global' },
+    // The character is typed with Shift on every layout that has it there.
+    { id: 'panel.help', label: 'Help', category: 'View', defaultBinding: { key: '?', shift: true }, scope: 'global' },
     { id: 'panel.devLog', label: 'Toggle Developer Log', category: 'View', defaultBinding: { key: 'l', ctrl: true, shift: true }, scope: 'global' },
     { id: 'panel.audioHealth', label: 'Toggle Audio Health', category: 'View', defaultBinding: { key: 'h', ctrl: true, shift: true }, scope: 'global' },
     { id: 'canvas.escape', label: 'Escape Canvas Action', category: 'Canvas', defaultBinding: { key: 'Escape' }, scope: 'surface', surface: 'canvas' },
@@ -243,6 +251,12 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'pianoroll.resizeShorter', label: 'Shorten Notes', category: 'Inside a Clip', defaultBinding: { key: ',' }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.resizeLonger', label: 'Lengthen Notes', category: 'Inside a Clip', defaultBinding: { key: '.' }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.quantize', label: 'Quantize Notes', category: 'Inside a Clip', defaultBinding: { key: 'q', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
+
+    { id: 'pianoroll.chord', label: 'Build a Chord on Notes', category: 'Inside a Clip', defaultBinding: { key: 'c' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.invert', label: 'Turn the Chord Over', category: 'Inside a Clip', defaultBinding: { key: 'c', shift: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.chop', label: 'Chop Notes Along the Grid', category: 'Inside a Clip', defaultBinding: { key: 'u' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.join', label: 'Join Notes', category: 'Inside a Clip', defaultBinding: { key: 'j' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.ghosts', label: 'Show Notes of Other Tracks', category: 'Inside a Clip', defaultBinding: { key: 'v', alt: true }, scope: 'surface', surface: 'pianoroll' },
 
     // Inside a clip the tools are the timeline's. Step entry is left by its own Escape.
     { id: 'pianoroll.tool.step', label: 'Step Entry Tool', category: 'Inside a Clip', defaultBinding: { key: 't' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },

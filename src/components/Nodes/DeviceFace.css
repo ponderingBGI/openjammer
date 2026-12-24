@@ -76,7 +76,7 @@
     --ink: var(--control-connection);
 }
 
-.device__control.is-touched {
+.device__control:is(.is-touched, [data-port-aimed]) {
     --ink: var(--accent-primary);
 }
 
@@ -245,6 +245,7 @@
 
 .device__control--pad.is-wired .device__cap,
 .device__control--button.is-wired .device__cap,
+.device__control[data-port-aimed] .device__cap,
 .device__control--pad:hover .device__cap,
 .device__control--button:hover .device__cap {
     border-color: var(--ink);

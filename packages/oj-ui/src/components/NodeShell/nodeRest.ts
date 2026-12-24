@@ -11,6 +11,10 @@ export interface NodeRest {
     tucked?: (portId: string) => boolean;
     /** The socket where the cable of several wires that this one is part of goes into the card. */
     goesIn?: (portId: string) => string | undefined;
+    /** Whether a socket that waits comes out now, for the cable held over the card. */
+    offered?: (portId: string) => boolean;
+    /** Whether the cable in the hand would go in here if it were let go now. */
+    aimed?: (portId: string) => boolean;
 }
 
 export const NodeRestContext = createContext<NodeRest>({ open: true });

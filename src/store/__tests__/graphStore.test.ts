@@ -9,8 +9,7 @@ import { closePatch, GROUP, openPatch, settled, shown, showPatch } from '../../c
 import { useCanvasNavigationStore } from '../canvasNavigationStore';
 import { getNodeDimensions, useGraphStore } from '../graphStore';
 import { useHistoryStore } from '../historyStore';
-import { useLibraryStore } from '../libraryStore';
-import { recordLibraryEdit } from '../libraryVerbs';
+import { oneSound, tag, tags } from '../../test/librarySound';
 
 const store = () => useGraphStore.getState();
 const history = () => useHistoryStore.getState();
@@ -129,18 +128,16 @@ describe('before an engine is attached', () => {
     });
 
     it('the library is edited and undone all the same, each edit its own step', () => {
-        useLibraryStore.setState({ allTags: [] });
-        const tag = (...tags: string[]) => recordLibraryEdit('Tag', () => useLibraryStore.setState({ allTags: tags }));
+        oneSound();
         tag('drums');
         store().beginGesture();
         tag('drums', 'bass');
         store().endGesture();
         expect(history().entries).toHaveLength(2);
         store().undo();
-        expect(useLibraryStore.getState().allTags).toEqual(['drums']);
+        expect(tags()).toEqual(['drums']);
         store().redo();
-        expect(useLibraryStore.getState().allTags).toEqual(['drums', 'bass']);
-        useLibraryStore.setState({ allTags: [] });
+        expect(tags()).toEqual(['drums', 'bass']);
     });
 
     it('a gesture begun then and ended on the engine does not keep undo from running', async () => {

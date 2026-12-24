@@ -122,6 +122,17 @@ describe('the engine’s files', () => {
         await expect(loadBundle('base/', 'nope', folder({ ...FILES, 'index.json': index() }))).rejects.toThrow(/no example patch 'nope'/);
     });
 
+    it('loads an example with its layout and song, and offers no unlisted one', async () => {
+        const [layout, song] = ['node out place x=0 y=0', 'node song song'];
+        const lofi = { name: 'lofi', patch: { file: 'examples/lofi.oj', sha256: hash('node out audio.out') }, layout: { file: 'examples/lofi.oj.layout', sha256: hash(layout) }, song: { file: 'examples/lofi.oj.song', sha256: hash(song) } };
+        const wobble = { name: 'wobble', patch: { file: 'examples/wobble.oj', sha256: hash('node out audio.out') }, unlisted: true };
+        const files = { ...FILES, 'examples/lofi.oj': 'node out audio.out', 'examples/lofi.oj.layout': layout, 'examples/lofi.oj.song': song, 'index.json': index({ examples: [lofi, wobble] }) };
+        expect((await loadBundle('base/', 'lofi', folder(files))).examples).toEqual(['lofi']);
+        expect(await loadExample('base/', 'lofi', folder(files))).toEqual({ name: 'lofi', patch: 'node out audio.out', layout, song, blobs: [] });
+        expect(await loadExample('base/', 'wobble', folder(files))).toMatchObject({ layout: '', song: '' });
+        expect(() => readIndex(index({ examples: [{ ...lofi, song: lofi.layout }] }))).toThrow(/its song is not where/);
+    });
+
     it('loads an example with the bytes it names, each under its hash', async () => {
         const kick = 'RIFF kick';
         const examples = [

@@ -1,54 +1,113 @@
-/* The core's library: the library card, floating over the canvas at the right. */
+/* The library: a shelf of sounds at the right edge, from under the top bar down to above the dock. */
 
-.oj-node.library-node.core-library {
+.sound-shelf {
+    --shelf-foot: calc(max(var(--oj-dock-rise), 20px) + var(--space-sm));
+
     position: fixed;
-    top: 96px;
-    right: 16px;
-    z-index: 40;
-    width: min(560px, calc(100vw - 32px));
-    height: min(520px, calc(100vh - 140px));
-    /* The node card's own minimums would push it past a narrow window. */
-    min-width: 0;
-    min-height: 0;
-}
-
-.oj-node.library-node.core-library.is-drop-target {
-    outline: 2px dashed var(--accent-primary);
-    outline-offset: -4px;
-}
-
-.core-library__tags {
+    top: calc(var(--oj-topbar-height) + var(--space-xs));
+    right: var(--space-sm);
+    /* Under the menus of the top bar, over the canvas. */
+    z-index: calc(var(--z-panel) - 1);
+    display: flex;
+    flex-direction: column;
+    width: min(280px, calc(100vw - 2 * var(--space-sm)));
+    max-height: max(0px, calc(100vh - var(--oj-topbar-height) - var(--space-xs) - var(--shelf-foot)));
     overflow: hidden;
 }
-
-.core-library__actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-xs);
+.sound-shelf:focus { outline: none; }
+.sound-shelf.is-drop-target {
+    outline: 2px dashed var(--accent-primary);
+    outline-offset: -5px;
 }
 
-.core-library__adding {
+/* In a narrow window the transport stands in its way: it ends above that. */
+@media (width <= 900px) {
+    .sound-shelf { --shelf-foot: calc(max(var(--oj-dock-rise), 20px) + 72px); }
+}
+
+.sound-shelf .oj-panel-header {
+    flex: none;
+    padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
+    border-bottom: 0;
+}
+.sound-shelf .oj-panel-header__title { font-size: var(--text-md); }
+.sound-shelf .oj-panel-header__right { gap: 0; }
+.sound-shelf__plus { font-size: var(--text-xl); font-weight: 400; line-height: 1; }
+
+.sound-shelf__search { box-sizing: border-box; flex: none; width: auto; height: 34px; margin: 0 var(--space-sm) var(--space-sm); padding-block: 0; }
+
+.sound-shelf__tags {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    max-height: 60px;
+    margin: 0 var(--space-sm) var(--space-sm);
+    overflow-y: auto;
+}
+.sound-shelf__tag {
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: none;
+    cursor: pointer;
+}
+/* Room for the tail of a g. */
+.sound-shelf__tag .oj-chip__label { line-height: 1.25; }
+.sound-shelf__tag:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.sound-shelf__list {
+    gap: 0;
+    padding: 0 var(--space-xs) var(--space-xs);
+}
+
+.sound-shelf__empty {
+    display: grid;
+    place-items: center;
+    height: 132px;
+    margin: 0 var(--space-sm) var(--space-sm);
+    border: 1.5px dashed var(--border-control);
+    border-radius: var(--radius-md);
+}
+.sound-shelf__none {
+    margin: 0;
+    padding: var(--space-md);
+    font: 500 var(--text-sm) / 1.4 var(--font-sans);
+    color: var(--text-secondary);
+    text-align: center;
+}
+
+.sound-row { flex: none; box-sizing: border-box; height: 40px; }
+.sound-row.is-selected { color: var(--text-primary); }
+.sound-row .oj-list-row__body { gap: 10px; }
+
+.sound-row__wave { display: flex; flex: none; fill: color-mix(in oklab, var(--text-primary) 38%, transparent); }
+.sound-row__heard { fill: var(--text-primary); }
+
+.sound-row__name {
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.sound-row.is-missing .sound-row__name { color: var(--text-secondary); text-decoration: line-through; }
+.sound-row.is-missing .sound-row__length { color: var(--warning-ink); }
 
-.core-library__where {
-    margin-right: var(--space-xs);
-    padding: 0 4px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    text-transform: uppercase;
+.sound-row__length {
+    display: inline-flex;
+    flex: none;
+    font: 500 var(--text-xs) / 1 var(--font-mono);
     color: var(--text-secondary);
 }
-
-.core-library__load {
-    padding-inline: 6px;
+.sound-row__length.is-said {
+    max-width: 50%;
+    overflow: hidden;
+    font: 500 var(--text-sm) / 1.2 var(--font-sans);
+    color: var(--warning-ink);
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
-.core-library__input {
-    display: none;
-}
+.sound-row__field { flex: 1; min-width: 0; height: 30px; padding: 0 var(--space-sm); font-size: var(--text-md); }

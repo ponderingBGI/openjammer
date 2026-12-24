@@ -19,7 +19,9 @@ import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
 import { sha256Hex } from '../coreLive';
 import { writeWav } from '../coreSamples';
-import { addToLibrary, dropOnCanvas, itemIdOf, libraryRows, constantOf, loadOnNode, sampleInputOf, syncCoreLibrary } from '../coreLibrary';
+import { addToLibrary, itemIdOf, libraryRows, constantOf, loadOnNode, syncCoreLibrary } from '../coreLibrary';
+import { fetchBlob } from '../coreSamples';
+import { placeSound } from '../dropFiles';
 import { arriveLines } from '../deviceEdits';
 import { emptyOverlay } from '../projection';
 import type { Control } from '../../midi/devices';
@@ -128,6 +130,9 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         expect(text()).not.toContain(padHash);
         const list = (await session.blobs())!;
         expect(list.find((blob) => blob.hash === padHash)).toEqual({ hash: padHash, size: pad.length, where: 'here', name: '', readers: [] });
+        // It can be heard all the same, by asking for what is kept and not only for what is used.
+        expect(await fetchBlob(session, padHash)).toBeNull();
+        expect(await fetchBlob(session, padHash, true)).toEqual(pad);
         // The page keeps its name and length, since the patch gives none.
         syncCoreLibrary(list);
         expect(useLibraryStore.getState().items[itemIdOf(padHash)]).toMatchObject({ fileName: 'pad.wav', sampleRate: 48_000, channels: 1 });
@@ -141,13 +146,12 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         const items = useLibraryStore.getState().items;
         const pad = libraryRows(list, items, 'pad', null)[0]!;
         const before = useHistoryStore.getState().cursor;
-        const id = await dropOnCanvas(binding, constantOf(pad), { x: 400, y: 300 });
+        const id = await placeSound(binding, constantOf(pad), { x: 400, y: 300 }, null);
         expect(id).toBeTruthy();
         await binding.idle();
         expect(text()).toContain(`node ${id} audio.sample sample=blob:${pad.blob.hash}:pad.wav`);
         expect(useHistoryStore.getState().cursor).toBe(before + 1);
         // Loading the kick on the new node sets its sample input.
-        expect(sampleInputOf(binding, id!)).toBe('sample');
         const kickRow = libraryRows(list, items, 'kick', null)[0]!;
         expect(await loadOnNode(binding, id!, 'sample', kickRow)).toBe(true);
         await binding.idle();

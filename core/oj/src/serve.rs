@@ -44,6 +44,8 @@
 //!   lines of at most [`crate::blobs::PIECE`] bytes each. The same lines,
 //!   said to the engine, give it the bytes of a blob it lacks: each is
 //!   checked, and the whole against its hash.
+//!   `fetch <hash> kept` gives a file beside the patch that it does not name
+//!   too: a sound of the library, for the page to play it to the person.
 //! - `group <kind> <node> <member> ...` makes the members into a kind made
 //!   of a patch, kept beside the patch, with the node `node` of it in their
 //!   place; `ungroup <node>` takes such a node apart; `inside <kind> ...`
@@ -1185,6 +1187,8 @@ struct Service {
     takes: oj_timeline::take::Takes,
     /// Their journal beside the song.
     journal: oj_timeline::journal::Journal,
+    /// The takes recorded by hand, kept on the disk as they record.
+    kept_takes: crate::kept_takes::Kept,
     /// A pass could not be put in the song: the journal stays, for the
     /// next open to try again.
     journal_kept: bool,
@@ -1559,6 +1563,10 @@ pub fn serve(
         eprintln!("note: {line}");
         gave_way.push(format!("problem {line}"));
     }
+    for line in crate::kept_takes::recover(path) {
+        eprintln!("note: {line}");
+        gave_way.push(line);
+    }
     // The song beside the patch, which its `timeline.track` nodes play.
     let song_file = crate::timeline::file(path);
     let song_text = crate::timeline::read_file(&song_file).map_or(String::new(), |(t, _)| t);
@@ -1732,6 +1740,7 @@ pub fn serve(
         discovering: None,
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
+        kept_takes: Default::default(),
         journal_kept: !recovered.done,
         reached: Instant::now(),
         decoder,
@@ -1898,8 +1907,11 @@ pub fn serve(
         for line in service.recorded(&take) {
             service.tell_all(&line);
         }
+        service.kept_takes.made(&take, &mut service.journal);
         service.sound_takes.made(take);
     }
+    // One still recording is kept when the patch is opened again.
+    service.keep_takes(true);
     // The sound of each pass that ended goes into the song now, after
     // what is being read already: in the order the passes were recorded.
     let patience = Instant::now() + TAKES_PATIENCE;
@@ -3751,8 +3763,10 @@ impl Service {
                 for line in lines {
                     self.tell_all(&line);
                 }
+                self.kept_takes.made(&take, &mut self.journal);
                 self.sound_takes.made(take);
             }
+            self.keep_takes(false);
             self.collect_takes();
             self.feed_sounds();
             let due = self.stage.player.sandbox.plugins.due();
@@ -3878,6 +3892,17 @@ impl Service {
             }
             self.stage.leave();
         }
+    }
+
+    /// Keep what the takes started by hand hold so far on the disk.
+    fn keep_takes(&mut self, now: bool) {
+        self.kept_takes.keep(
+            &self.path,
+            &self.stage.player.sandbox.recorders,
+            self.stage.rate,
+            &mut self.journal,
+            now,
+        );
     }
 
     /// What to say of a take a recorder made: `recorded <node> blob:<hash>:<name>.wav
@@ -5513,8 +5538,10 @@ impl Service {
 
     /// The bytes of a blob the patch names, of a render this engine made or
     /// of a result of the patch, as `blob` lines. A file beside the patch that it does not name
-    /// is listed by `blobs` but not given: a page sees the bytes of what the
-    /// patch uses, and no more.
+    /// is listed by `blobs` and given only to a client that asks for it as
+    /// `kept`: the page's library, to hear it. A link to another computer asks
+    /// without that word, so nobody there gets what the patch does not use.
+    /// The shared folder's other files are never given.
     ///
     /// Only what is cheap is done here; the bytes are read, checked against
     /// their hash and written out as base64 on the fetching thread, since a
@@ -5522,7 +5549,7 @@ impl Service {
     /// going meanwhile. The answer is said when it is made, after the
     /// answers the client asked for before it, and what is said to the
     /// client meanwhile waits behind it.
-    fn fetch(&mut self, client: u64, hex: &str) -> Result<(), Vec<String>> {
+    fn fetch(&mut self, client: u64, hex: &str, kept: bool) -> Result<(), Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
         // What the running program names counts too: a node inside a kind
@@ -5530,7 +5557,8 @@ impl Service {
         let named = crate::blobs::named(&self.patch).contains_key(&hash)
             || self.stage.player.engine().stored().contains_key(&hash);
         let render = self.rendered.contains(&hash);
-        if !named && !render && self.history.names(&hash) {
+        let kept = kept && self.store.own.join(hex).is_file();
+        if !named && !render && !kept && self.history.names(&hash) {
             let dir = crate::history::dir(&self.path);
             let cost = std::fs::metadata(dir.join(hex)).map_or(0, |m| m.len() as usize);
             if cost > FETCH_BYTES {
@@ -5541,7 +5569,7 @@ impl Service {
             let bytes = Fetched::Result(dir);
             return self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Bytes);
         }
-        if !named && !render {
+        if !named && !render && !kept {
             return Err(vec![format!("the patch names no blob {hex}")]);
         }
         if render {
@@ -6661,7 +6689,11 @@ impl Service {
                 self.scan(Some(file.to_string()))
             }
             // Answered from the fetching thread, in its turn.
-            ["fetch", hash] => match self.fetch(client, hash) {
+            ["fetch", hash] => match self.fetch(client, hash, false) {
+                Ok(()) => return,
+                Err(why) => Err(why),
+            },
+            ["fetch", hash, "kept"] => match self.fetch(client, hash, true) {
                 Ok(()) => return,
                 Err(why) => Err(why),
             },

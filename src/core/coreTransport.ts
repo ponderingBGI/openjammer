@@ -27,10 +27,13 @@ import { PLAYABLE_KINDS } from './coreKeys';
 import { formatNumber, splitRef, type CoreDoc, type Kind } from './protocol';
 import { silentAlone, waitsForSong } from './playsAtOnce';
 import { TRANSPORT_KIND } from './backstage';
+import { AUDIO_IN_KIND } from './nodeKeys';
 import { settledOps } from './settledOps';
 import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
+import { openLanes } from '../song/beginSong';
 import { playSong, showsInk } from '../song/playInk';
+import { writeText } from '../utils/writeText';
 
 export { TRANSPORT_KIND };
 
@@ -50,6 +53,8 @@ export interface CoreTransportStatus {
     meter: [number, number];
     /** Whether a tempo map sets the time. */
     map: boolean;
+    /** Whether it goes round a loop. */
+    loop: boolean;
 }
 
 const STATES = new Set<CoreTransportState>(['playing', 'paused', 'stopped', 'counting']);
@@ -76,6 +81,7 @@ export function parseTransportLine(rest: string): CoreTransportStatus | null {
         bpm: number('bpm', 120),
         meter: [Number.isFinite(n) && n! > 0 ? n! : 4, Number.isFinite(d) && d! > 0 ? d! : 4],
         map: fields.get('map') === 'given',
+        loop: (fields.get('loop') ?? 'off') !== 'off',
     };
 }
 
@@ -92,17 +98,21 @@ export function firstTransport(patch: CoreDoc): string | null {
 
 /**
  * Whether the patch goes on by itself: something in it starts a chain and is
- * not played by a hand. A keyboard into a synth is silent until a key is
- * pressed, a drum kit until it is hit and a sample until it is started; an oscillator, a clock or a
- * microphone is not. With a sequencer that waits for the song, and that nothing
+ * not played by a person. A keyboard into a synth is silent until a key is
+ * pressed, a drum kit until it is hit, a sample until it is started and a
+ * microphone until someone sings; an oscillator or a clock is not. A slow wave
+ * on a dial, like all that only moves values, starts nothing. With a sequencer that waits for the song, and that nothing
  * else steps, it is Play that starts it, whatever else sounds.
  */
 export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): boolean {
+    const movesValues = (id: string) => Boolean(kinds.get(patch.nodes.get(id)?.kind ?? '')?.out.every((port) => port.flow === 'value'));
     const fed = new Set<string>();
     const feeding = new Set<string>();
     for (const [to, from] of patch.wires) {
+        const source = splitRef(from)[0];
+        if (movesValues(source)) continue;
         fed.add(splitRef(to)[0]);
-        feeding.add(splitRef(from)[0]);
+        feeding.add(source);
     }
     const waits = (id: string) => {
         const kind = kinds.get(patch.nodes.get(id)?.kind ?? '');
@@ -111,7 +121,7 @@ export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>)
     if ([...feeding].some(waits)) return false;
     return [...feeding].some((id) => {
         const kind = patch.nodes.get(id)?.kind ?? '';
-        return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && !silentAlone(kinds.get(kind));
+        return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && kind !== AUDIO_IN_KIND && !silentAlone(kinds.get(kind));
     });
 }
 
@@ -234,16 +244,19 @@ export function attachCoreTransport(session: CoreSession): () => void {
 /**
  * The transport's one gesture: the play button, and Space wherever the hands
  * are. With a song, or something played for one, it plays from where the
- * playhead was put, or stops and goes back there. With only a transport in the patch it plays it, or pauses it
- * where it is. With neither, a patch that sounds by itself is held or given
- * back, and an empty timeline starts to roll. The first play of an engine
- * started muted gives the card the patch too.
+ * playhead was put, or stops and goes back there. In a patch with a transport
+ * and something to play by hand it begins a song on that transport, so that
+ * the playhead moves and what is played over it lands in time; with nothing
+ * to play it plays the transport, or pauses it where it is. With neither, a
+ * patch that sounds by itself is held or given back, and an empty timeline
+ * starts to roll. The first play of an engine started muted gives the card
+ * the patch too.
  */
 export function toggleCoreTransport(session: CoreSession | null): void {
     const view = useCoreTransport.getState();
     const song = useArrangementStore.getState();
     const muted = useCoreLive.getState().audio?.muted;
-    if (songTransportDriven() && (song.arrangement || showsInk() || (!view.node && !view.alone && muted === false))) {
+    if (songTransportDriven() && (song.arrangement || showsInk() || (view.node ? openLanes().length > 0 : !view.alone && muted === false))) {
         if (song.isPlaying && !transportAwaitingEngine(song)) {
             song.stop();
             return;
@@ -342,7 +355,7 @@ export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTr
             const n = Number(hub.get(beat));
             if (!readout.current || !Number.isFinite(b) || !Number.isFinite(n) || b <= 0) return;
             const text = barBeat(b, n);
-            readout.current.textContent = text;
+            writeText(readout.current, text);
             readout.current.setAttribute('aria-label', `Playhead at ${text}`);
         };
         const offs = [hub.subscribe(bar, write), hub.subscribe(beat, write)];

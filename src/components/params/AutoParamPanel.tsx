@@ -10,7 +10,7 @@ import './AutoParamPanel.css';
 import { choiceAt, isSwitch } from '../../core/portWords';
 import { Choice } from './Choice';
 import { OpenNumber } from './OpenNumber';
-import { formatParam, KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE, onStep, seededParamIds, stepFor, togglePinnedParam } from './paramModel';
+import { displayName, formatParam, KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE, onStep, seededParamIds, stepFor, togglePinnedParam } from './paramModel';
 
 /*
  * Above KNOB_LIMIT parameters the panel is a TABLE and rows are the right shape:
@@ -23,12 +23,6 @@ import { formatParam, KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE, onStep, seededPara
  * What is no amount is no dial: a value that chooses is a `Choice` (above the
  * dials, a switch below them), and one with no ends an `OpenNumber`, below them too.
  */
-
-function displayName(param: ParamDecl): string {
-    if (param.shownAs) return param.shownAs;
-    const parts = param.module?.split('/').filter(Boolean) ?? [];
-    return parts.length > 1 ? `${parts.slice(1).join(' › ')} › ${param.name}` : param.name || `Parameter ${param.id + 1}`;
-}
 
 function groupParams(params: readonly ParamDecl[]): Array<{ name: string; params: ParamDecl[] }> {
     const groups = new Map<string, ParamDecl[]>();

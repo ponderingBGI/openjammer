@@ -11,7 +11,7 @@ import { toggleCoreTransport, useCoreTransport } from '../coreTransport';
 import { setSongTransportDriver, useArrangementStore, type SongTransportDriver } from '../../store/arrangementStore';
 import type { Arrangement } from '../../song/types';
 
-const status = (state: 'playing' | 'paused', position: number) => ({ node: 'clock', state, position, bar: 1, beat: 1, bpm: 120, meter: [4, 4] as [number, number], map: false });
+const status = (state: 'playing' | 'paused', position: number) => ({ node: 'clock', state, position, bar: 1, beat: 1, bpm: 120, meter: [4, 4] as [number, number], map: false, loop: false });
 
 function fakeSession() {
     const said: string[] = [];
