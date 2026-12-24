@@ -4550,6 +4550,47 @@
     "shipped": true
   },
   {
+    "id": "ctl.sway",
+    "dir": "core/kinds/ctl.sway",
+    "in": [
+      {
+        "name": "by",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "rest",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "depth",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": -1,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "move",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "offset": true,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
     "id": "ctl.transport",
     "dir": null,
     "in": [

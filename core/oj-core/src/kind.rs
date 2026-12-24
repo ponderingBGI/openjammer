@@ -104,6 +104,10 @@ pub struct PortSpec {
     /// How far apart the values of a number are that mean something, written
     /// `step=1` for one that counts. Said for people, as `choices` is.
     pub step: Option<f32>,
+    /// For a number output: what it gives is no value for the input it goes to
+    /// but moves that around the value it has, by a part of its whole way
+    /// from -1 to 1. Written `as=offset`.
+    pub offset: bool,
     /// For an output: what it does once the kind has failed. Written
     /// `fail=zero`, `fail=hold` or `fail=bypass`.
     pub fail: Fail,
@@ -508,6 +512,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 max: 1.0,
                 unit: String::new(),
                 choices: Vec::new(),
+                offset: false,
                 step: None,
                 fail: Fail::Zero,
                 inner: Vec::new(),
@@ -785,6 +790,7 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
         max: f32::INFINITY,
         unit: String::new(),
         choices: Vec::new(),
+        offset: false,
         step: None,
         fail: match flow {
             Flow::Value => Fail::Hold,
@@ -990,9 +996,18 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
                 }
                 p.step = Some(step);
             }
+            "as" => {
+                numeric("as")?;
+                if w[0] != "out" || v != "offset" {
+                    return Err(Error::new(format!(
+                        "port '{name}': only an output says as=, and only as=offset"
+                    )));
+                }
+                p.offset = true;
+            }
             other => {
                 return Err(Error::new(format!(
-                "unknown key '{other}' (expected default, min, max, unit, choices, step, formats, fail or from)"
+                "unknown key '{other}' (expected default, min, max, unit, choices, step, as, formats, fail or from)"
             )))
             }
         }

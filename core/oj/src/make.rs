@@ -506,7 +506,9 @@ fn upstream(
     }
     let reads = |node: u32| -> Vec<u32> {
         let step = program.all_steps().find(|s| s.node == node);
-        let ins = step.into_iter().flat_map(|s| s.ins.iter().map(|i| i.slot));
+        let ins = step
+            .into_iter()
+            .flat_map(|s| s.ins.iter().flat_map(|i| i.slots()));
         ins.flat_map(|slot| {
             (gives.iter())
                 .filter(move |(s, _)| *s == slot)
@@ -1013,7 +1015,9 @@ fn say_plan(
     }
     let reads = |node: u32| -> Vec<u32> {
         let step = program.all_steps().find(|s| s.node == node);
-        let ins = step.into_iter().flat_map(|s| s.ins.iter().map(|i| i.slot));
+        let ins = step
+            .into_iter()
+            .flat_map(|s| s.ins.iter().flat_map(|i| i.slots()));
         ins.flat_map(|slot| {
             (gives.iter())
                 .filter(move |(s, _)| *s == slot)

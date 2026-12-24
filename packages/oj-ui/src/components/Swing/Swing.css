@@ -1,0 +1,76 @@
+/*
+ * Movement on a control: a band from one end of it to the other, in the
+ * colour of the cable that brings it, and a mark where it is now. The mark
+ * is a readout, like a dial's tick, and never eases.
+ */
+
+/* Takes no room of its own: it lies around the dial that follows it. */
+.oj-swing-arc {
+    position: relative;
+    width: var(--oj-knob-size);
+    height: 0;
+    margin-bottom: -6px;
+}
+.oj-swing-arc svg {
+    position: absolute;
+    top: -8px;
+    left: -8px;
+    overflow: visible;
+    pointer-events: none;
+    fill: none;
+    stroke-linecap: round;
+}
+.oj-swing__band {
+    stroke: var(--control-connection);
+    stroke-width: 3px;
+}
+.oj-swing__now {
+    stroke: var(--text-primary);
+    stroke-width: 2px;
+}
+.oj-swing__grip {
+    stroke: transparent;
+    stroke-width: 12px;
+    pointer-events: stroke;
+    cursor: ns-resize;
+    touch-action: none;
+}
+.oj-swing-arc svg:has(.oj-swing__grip:is(:hover, :active)) .oj-swing__band {
+    stroke-width: 5px;
+}
+.oj-swing__grip:focus-visible {
+    outline: none;
+    stroke: var(--focus-ring-color, var(--accent-primary));
+    stroke-opacity: 0.4;
+}
+
+.oj-swing-line {
+    position: relative;
+    display: block;
+    height: 8px;
+    margin-inline: 9px;
+}
+.oj-swing-line__band {
+    position: absolute;
+    inset-block: 0;
+    min-width: 4px;
+    border-block: 2px solid transparent;
+    border-radius: 4px;
+    background: var(--control-connection) padding-box;
+    cursor: ew-resize;
+    touch-action: none;
+}
+.oj-swing-line__band:hover,
+.oj-swing-line__band:active { border-block-width: 1px; }
+.oj-swing-line__band:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+.oj-swing-line__now {
+    position: absolute;
+    inset-block: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--text-primary);
+    pointer-events: none;
+}

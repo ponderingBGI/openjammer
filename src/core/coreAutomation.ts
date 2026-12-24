@@ -117,10 +117,11 @@ export function laneSets(lane: AutomationLane, trackName: string): Array<[string
     ];
 }
 
-/** Whether what is wired into an input is a control of a device: a hand has it while it moves, and a lane the rest of the time (`part_hands` in `oj-timeline`). */
-function turnedByHand(patch: CoreDoc, ref: string): boolean {
+/** Whether what is wired into an input leaves it to a lane too: a control of a device, whose hand has it while it moves (`part_hands` in `oj-timeline`), and what moves it around where it is (an output that says `as=offset`, such as that of `ctl.sway`). */
+function leftToLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ref: string): boolean {
     const [node, output] = splitRef(patch.wires.get(ref)!);
-    return isMappedOutput(patch.nodes.get(node)?.kind, output);
+    const kind = patch.nodes.get(node)?.kind;
+    return isMappedOutput(kind, output) || Boolean(kinds.get(kind ?? '')?.out.find((port) => port.name === output)?.offset);
 }
 
 /** Why a lane's target is not heard, or null when it is: a short word for the lane's pill, then after a colon the rest for its hover hint. */
@@ -137,7 +138,7 @@ export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ta
     const input = kind?.in.find((p) => p.name === port);
     if (!patch.nodes.has(node)) return 'Gone: its node is not in the patch';
     if (!input || input.flow !== 'value' || input.type !== 'number') return 'Unusable: this lane moves only a number value input';
-    if (patch.wires.has(target) && !turnedByHand(patch, target)) return 'Wired: the wire wins, so this lane is not heard';
+    if (patch.wires.has(target) && !leftToLane(patch, kinds, target)) return 'Wired: the wire wins, so this lane is not heard';
     return null;
 }
 
@@ -239,7 +240,7 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
             // Without ends of its own a number of a control may be anything: a line would hold it between two that are made up.
             if (turns && (port.min === undefined || port.max === undefined || !inputShown(kind.id, port.name, kind))) continue;
             const ref = `${id}.${port.name}`;
-            if (patch.wires.has(ref) && !turnedByHand(patch, ref)) continue;
+            if (patch.wires.has(ref) && !leftToLane(patch, kinds, ref)) continue;
             listed.add(ref);
             params.push(inputParam(id, kind.id, kind, port.name));
         }
