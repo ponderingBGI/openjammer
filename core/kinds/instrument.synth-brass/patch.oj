@@ -1,0 +1,11 @@
+# A synth brass section, in a room.
+node player audio.synth wave=2 unison=3 detune=13 spread=0.7 cutoff=950 resonance=0.12 follow=0.5 drive=0.42 sweep=2.9 filter_attack=0.06 filter_decay=0.7 filter_sustain=0.6 decay=1 sustain=0.85 vibrato=6 rate=5.2 onset=1 level=0.16
+node late   ctl.add b=0.02
+node tail   ctl.multiply b=0.22
+node space  audio.reverb size=0.6 damping=0.5
+node loud   audio.gain glide=0.02
+
+wire late.value   -> player.attack
+wire tail.value   -> player.release
+wire player.audio -> space.audio
+wire space.audio  -> loud.audio

@@ -20,14 +20,14 @@ afterEach(_resetForTests);
 describe('kind actions', () => {
     it('groups by the id prefix, in a fixed order, sorted by name within a group', () => {
         const actions = kindActions(kinds, () => {});
-        // What stands on a cable is no card to pick, and one that another replaced only runs where a patch has it.
-        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.level', 'audio.mix', 'ctl.trigger', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui'].map(kindActionId));
+        // What stands on a cable is no card to pick, and one that another replaced, or an instrument that ships, only runs where a patch has it.
+        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.drums', 'audio.level', 'audio.mix', 'audio.poly', 'audio.voice', 'ctl.trigger', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui'].map(kindActionId));
         const groups = [...new Set(actions.map((a) => a.group))];
         // A family the table does not know (the song's `timeline.track`) comes last, its prefix title-cased.
-        expect(groups).toEqual(['Sound', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Timeline']);
+        expect(groups).toEqual(['Sound', 'Instruments', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Timeline']);
         expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys', 'Add MIDI in']);
         const sound = actions.filter((a) => a.group === 'Sound').map((a) => a.title);
-        expect(sound).toEqual([...sound].sort());
+        expect(sound).toEqual([...sound].sort((a, b) => a.localeCompare(b)));
         expect(actions.find((a) => a.id === kindActionId('audio.filter'))).toMatchObject({ title: 'Add Filter', surfaces: ['palette', 'menu'] });
         expect(kindGroup('synth.fm')).toBe('Synth');
     });
@@ -64,7 +64,7 @@ describe('kind actions', () => {
         const ctx = buildMenuCtx({ point: { x: 120, y: 80 } });
         const offered = firstCommands(ctx).map(({ action }) => action);
         // Not one that another replaced, nor the timeline's own tracks.
-        expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size - 2);
+        expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size - 5);
         for (const title of ['Add Print', 'Add Probe', 'Add Mono', 'Add Widen', 'Add Track']) {
             expect(searchCommands(title.slice(4)).some((action) => action.title === title), title).toBe(true);
         }

@@ -9,8 +9,8 @@ import { loudness, settleField, showArrangement } from './journeys/coreSupport';
 
 interface Track { id: string; name?: string; into?: string; gainDb?: number; clips: unknown[] }
 type Bridge = { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean }>; snapshot(): { tracks: Track[] }; graphSnapshot(): { connections: { sourceNodeId: string; targetNodeId: string }[] } } };
-/** The cables of sound the canvas shows, each from card to card: the keyboard goes along with the lane that is chosen. */
-const cables = (page: Page) => page.evaluate(() => (window as unknown as Bridge).__openjammerE2E.graphSnapshot().connections.map(({ sourceNodeId, targetNodeId }) => `${sourceNodeId} > ${targetNodeId}`).filter((cable) => !cable.startsWith('keys ')).sort());
+/** The cables of sound the canvas shows, each from card to card and none inside one: the keyboard goes along with the lane that is chosen. */
+const cables = (page: Page) => page.evaluate(() => (window as unknown as Bridge).__openjammerE2E.graphSnapshot().connections.map(({ sourceNodeId, targetNodeId }) => `${sourceNodeId} > ${targetNodeId}`).filter((cable) => !cable.startsWith('keys ') && !cable.includes('/')).sort());
 
 const lanes = (page: Page) => page.evaluate(() => (window as unknown as Bridge).__openjammerE2E.snapshot().tracks.map(({ into, name, clips }, _, all) => `${name}${into ? `<${all.find((track) => track.id === into)?.name}` : ''}${clips.length ? '' : '*'}`).join(' '));
 const heads = (page: Page) => page.locator('.arrangement-track__header');

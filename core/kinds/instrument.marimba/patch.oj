@@ -1,0 +1,5 @@
+# A marimba, in a room.
+node player audio.multisample sound=blob:d5bd8034acbf9a6831d431396a40207fe8f09e29fc7b39fcbb5e956b766b748c:marimba
+node space  audio.reverb size=0.5 damping=0.55
+
+wire player.audio -> space.audio

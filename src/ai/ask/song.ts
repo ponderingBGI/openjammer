@@ -99,7 +99,7 @@ function withMintedIds(verb: Verb, mint: (prefix: string) => string): Verb {
 const EMPTY_SONG: Arrangement = { name: 'Untitled song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
 
 /** How an agent names what a lane moves, said with every read of the song. */
-const LANE_HINT = 'A lane moves its track\'s gain (ref "<track ref>:output:gain", value in dB) or pan (ref "<track ref>:output:pan", -1..1), or one number input of a node: ref "<node>.<port>" with param 0. Play sets the value on the first frame of each block, over the value set by hand; Off gives the input back. A wired input is not moved, the wire wins; one a knob or fader of a device is wired to is, while no hand turns it.';
+const LANE_HINT = 'A lane moves its track\'s gain (ref "<track ref>:output:gain", value in dB) or pan (ref "<track ref>:output:pan", -1..1), or one number input of a node, a recorded instrument or a group too: ref "<node>.<port>" with param 0. Play sets the value on the first frame of each block, over the value set by hand; Off gives the input back. A wired input is not moved, the wire wins; one a knob or fader of a device is wired to is, while no hand turns it.';
 
 /** Verbs the song on the engine does not hold: they would answer ok and change nothing that plays. */
 const NOT_HELD: Record<string, string> = {
@@ -165,6 +165,7 @@ const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: Ch
 function whyNoLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, node: string, port: string, values: readonly number[]): string | null {
     const ref = `${node}.${port}`;
     const kind = kinds.get(patch.nodes.get(node)?.kind ?? '');
+    if (node.includes('/')) return `${ref} is inside a group, and the song moves what is outside: give the group an input that leads there, and move that`;
     if (!kind) return `there is no node ${node} to move over time`;
     const input = kind.in.find(({ name }) => name === port);
     const numbers = kind.in.filter(({ flow, type }) => flow === 'value' && type === 'number').map(({ name }) => name);

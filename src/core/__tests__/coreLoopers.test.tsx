@@ -15,7 +15,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import { heldLoopers, loopersIn, readAllInsides, toggleLoopers, unreadInsides } from '../coreLoopers';
-import { attachLooperTakes } from '../looperTakes';
+import { attachLooperTakes, goesIntoLoop } from '../looperTakes';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -190,6 +190,34 @@ describe('the looper card on the core', () => {
         render(<CoreFace node={nodes.get('loop')!} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
         expect(screen.getAllByRole('slider').map((dial) => dial.getAttribute('aria-label'))).toEqual(['Wet', 'Dry']);
         expect(screen.queryByRole('button', { name: /fire/ })).toBeNull();
+    });
+});
+
+describe('what is played while a looper records', () => {
+    let takes: ReturnType<typeof attachLooperTakes> | null = null;
+    afterEach(() => { takes?.detach(); takes = null; });
+
+    it('goes into the loop when the looper hears it', () => {
+        const session = attach(modelOf([
+            'node keys keys.in', 'node synth audio.poly', 'node room audio.reverb', 'node loop audio.looper', 'node drums audio.drums', 'node mic audio.in',
+            'wire keys.notes -> synth.notes', 'wire synth.audio -> room.audio', 'node both audio.mix', 'wire room.audio -> both.a', 'wire mic.audio -> both.b', 'wire both.audio -> loop.audio',
+        ]));
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!);
+        tell({ 'loop.kept': '0' });
+        const heard = () => ['keys', 'synth', 'drums', 'mic'].filter((node) => goesIntoLoop(session, node));
+        for (const [state, nodes] of [['0', []], ['1', ['synth', 'mic']], ['2', ['synth', 'mic']], ['3', []], ['4', ['synth', 'mic']], ['5', []]] as const) {
+            tell({ 'loop.state': state });
+            expect(heard()).toEqual(nodes);
+        }
+    });
+
+    it('is heard by a looper inside a group too', async () => {
+        const session = attach(modelOf(['node synth audio.poly', 'node other audio.poly', 'node box group.1', 'wire synth.audio -> box.audio']));
+        await readAllInsides(session as never);
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!);
+        tell({ 'box/deeper/deepest.kept': '0', 'box/deeper/deepest.state': '2' });
+        expect(goesIntoLoop(session, 'synth')).toBe(true);
+        expect(goesIntoLoop(session, 'other')).toBe(false);
     });
 });
 

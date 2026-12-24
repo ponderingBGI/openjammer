@@ -35,48 +35,48 @@ report:
 ===== keyboard-visual, on the canvas
 patch:
   node keys keys.in
-  node voice audio.voice
-  node voice2 audio.voice
-  node voice3 audio.voice
-  node voice4 audio.voice
-  wire keys.row1 -> voice.notes
-  wire keys.row2 -> voice2.notes
-  wire keys.row3 -> voice3.notes
-  wire keys.sustain -> voice4.pedal
+  node piano instrument.piano
+  node piano2 instrument.piano
+  node piano3 instrument.piano
+  node piano4 instrument.piano
+  wire keys.row1 -> piano.notes
+  wire keys.row2 -> piano2.notes
+  wire keys.row3 -> piano3.notes
+  wire keys.sustain -> piano4.pedal
 layout:
   node keys place x=0 y=0
-  node voice place x=400 y=0
-  node voice2 place x=800 y=0
-  node voice3 place x=1200 y=0
-  node voice4 place x=1600 y=0
+  node piano place x=400 y=0
+  node piano2 place x=800 y=0
+  node piano3 place x=1200 y=0
+  node piano4 place x=1600 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (keyboard-visual) as keys (keys.in)
-  carried to-row-1 (keys) as voice (audio.voice)
-  carried to-row-2 (keys) as voice2 (audio.voice)
-  carried to-row-3 (keys) as voice3 (audio.voice)
-  carried to-pedal (keys) as voice4 (audio.voice)
+  carried to-row-1 (keys) as piano (instrument.piano)
+  carried to-row-2 (keys) as piano2 (instrument.piano)
+  carried to-row-3 (keys) as piano3 (instrument.piano)
+  carried to-pedal (keys) as piano4 (instrument.piano)
 
 ===== keyboard-visual, in a song
 patch:
   node keys keys.in
-  node voice audio.voice
-  node voice2 audio.voice
-  node voice3 audio.voice
-  node voice4 audio.voice
+  node piano instrument.piano
+  node piano2 instrument.piano
+  node piano3 instrument.piano
+  node piano4 instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
-  wire keys.row1 -> voice.notes
-  wire keys.row2 -> voice2.notes
-  wire keys.row3 -> voice3.notes
-  wire keys.sustain -> voice4.pedal
+  wire keys.row1 -> piano.notes
+  wire keys.row2 -> piano2.notes
+  wire keys.row3 -> piano3.notes
+  wire keys.sustain -> piano4.pedal
   wire transport.beat -> lead.clock
 layout:
   node keys place x=1200 y=0
-  node voice place x=1600 y=0
-  node voice2 place x=2000 y=0
-  node voice3 place x=2400 y=0
-  node voice4 place x=2800 y=0
+  node piano place x=1600 y=0
+  node piano2 place x=2000 y=0
+  node piano3 place x=2400 y=0
+  node piano4 place x=2800 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
 song:
@@ -88,10 +88,10 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (keyboard-visual) as keys (keys.in)
-  carried song:to-row-1 (keys) as voice (audio.voice)
-  carried song:to-row-2 (keys) as voice2 (audio.voice)
-  carried song:to-row-3 (keys) as voice3 (audio.voice)
-  carried song:to-pedal (keys) as voice4 (audio.voice)
+  carried song:to-row-1 (keys) as piano (instrument.piano)
+  carried song:to-row-2 (keys) as piano2 (instrument.piano)
+  carried song:to-row-3 (keys) as piano3 (instrument.piano)
+  carried song:to-pedal (keys) as piano4 (instrument.piano)
   lost song: track "Lead": the node it played, keys (keys.in), takes no notes; wire the track's notes to an instrument on the canvas
   lost song: track "Lead": the automation lane lane0: it moved parameter 0 of keyboard-visual, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
@@ -188,60 +188,60 @@ report:
 ===== midi, on the canvas
 patch:
   node midi midi.in
-  node voice audio.voice
-  node voice2 audio.voice
-  node voice3 audio.voice
-  node voice4 audio.voice
-  node voice5 audio.voice
-  node voice6 audio.voice
-  wire midi.notes -> voice.notes
-  wire midi.notes -> voice2.notes
-  wire midi.bend -> voice5.bend
-  wire midi.wheel -> voice6.bend
+  node piano instrument.piano
+  node piano2 instrument.piano
+  node piano3 instrument.piano
+  node piano4 instrument.piano
+  node piano5 instrument.piano
+  node piano6 instrument.piano
+  wire midi.notes -> piano.notes
+  wire midi.notes -> piano2.notes
+  wire midi.bend -> piano5.bend
+  wire midi.wheel -> piano6.bend
 layout:
   node midi place x=0 y=0
-  node voice place x=400 y=0
-  node voice2 place x=800 y=0
-  node voice3 place x=1200 y=0
-  node voice4 place x=1600 y=0
-  node voice5 place x=2000 y=0
-  node voice6 place x=2400 y=0
+  node piano place x=400 y=0
+  node piano2 place x=800 y=0
+  node piano3 place x=1200 y=0
+  node piano4 place x=1600 y=0
+  node piano5 place x=2000 y=0
+  node piano6 place x=2400 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (midi) as midi (midi.in)
-  carried to-keys (keys) as voice (audio.voice)
-  carried to-pads (keys) as voice2 (audio.voice)
-  carried to-knobs (keys) as voice3 (audio.voice)
-  carried to-faders (keys) as voice4 (audio.voice)
-  carried to-pitch-bend (keys) as voice5 (audio.voice)
-  carried to-mod-wheel (keys) as voice6 (audio.voice)
-  lost midi → voice3: audio.voice has no input that takes midi.in's control
-  lost midi → voice4: audio.voice has no input that takes midi.in's control
+  carried to-keys (keys) as piano (instrument.piano)
+  carried to-pads (keys) as piano2 (instrument.piano)
+  carried to-knobs (keys) as piano3 (instrument.piano)
+  carried to-faders (keys) as piano4 (instrument.piano)
+  carried to-pitch-bend (keys) as piano5 (instrument.piano)
+  carried to-mod-wheel (keys) as piano6 (instrument.piano)
+  lost midi → piano3: instrument.piano has no input that takes midi.in's control
+  lost midi → piano4: instrument.piano has no input that takes midi.in's control
 
 ===== midi, in a song
 patch:
   node midi midi.in
-  node voice audio.voice
-  node voice2 audio.voice
-  node voice3 audio.voice
-  node voice4 audio.voice
-  node voice5 audio.voice
-  node voice6 audio.voice
+  node piano instrument.piano
+  node piano2 instrument.piano
+  node piano3 instrument.piano
+  node piano4 instrument.piano
+  node piano5 instrument.piano
+  node piano6 instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
-  wire midi.notes -> voice.notes
-  wire midi.notes -> voice2.notes
-  wire midi.bend -> voice5.bend
-  wire midi.wheel -> voice6.bend
+  wire midi.notes -> piano.notes
+  wire midi.notes -> piano2.notes
+  wire midi.bend -> piano5.bend
+  wire midi.wheel -> piano6.bend
   wire transport.beat -> lead.clock
 layout:
   node midi place x=1200 y=0
-  node voice place x=1600 y=0
-  node voice2 place x=2000 y=0
-  node voice3 place x=2400 y=0
-  node voice4 place x=2800 y=0
-  node voice5 place x=3200 y=0
-  node voice6 place x=3600 y=0
+  node piano place x=1600 y=0
+  node piano2 place x=2000 y=0
+  node piano3 place x=2400 y=0
+  node piano4 place x=2800 y=0
+  node piano5 place x=3200 y=0
+  node piano6 place x=3600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
 song:
@@ -253,14 +253,14 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (midi) as midi (midi.in)
-  carried song:to-keys (keys) as voice (audio.voice)
-  carried song:to-pads (keys) as voice2 (audio.voice)
-  carried song:to-knobs (keys) as voice3 (audio.voice)
-  carried song:to-faders (keys) as voice4 (audio.voice)
-  carried song:to-pitch-bend (keys) as voice5 (audio.voice)
-  carried song:to-mod-wheel (keys) as voice6 (audio.voice)
-  lost midi → voice3: audio.voice has no input that takes midi.in's control
-  lost midi → voice4: audio.voice has no input that takes midi.in's control
+  carried song:to-keys (keys) as piano (instrument.piano)
+  carried song:to-pads (keys) as piano2 (instrument.piano)
+  carried song:to-knobs (keys) as piano3 (instrument.piano)
+  carried song:to-faders (keys) as piano4 (instrument.piano)
+  carried song:to-pitch-bend (keys) as piano5 (instrument.piano)
+  carried song:to-mod-wheel (keys) as piano6 (instrument.piano)
+  lost midi → piano3: instrument.piano has no input that takes midi.in's control
+  lost midi → piano4: instrument.piano has no input that takes midi.in's control
   lost song: track "Lead": the node it played, midi (midi.in), takes no notes; wire the track's notes to an instrument on the canvas
   lost song: track "Lead": the automation lane lane0: it moved parameter 0 of midi, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
@@ -269,298 +269,298 @@ report:
 
 ===== midi-visual, on the canvas
 patch:
-  node voice audio.voice
-  node voice2 audio.voice
-  node voice3 audio.voice
-  node voice4 audio.voice
-  node voice5 audio.voice
-  node voice6 audio.voice
-  node voice7 audio.voice
-  node voice8 audio.voice
-  node voice9 audio.voice
-  node voice10 audio.voice
-  node voice11 audio.voice
-  node voice12 audio.voice
-  node voice13 audio.voice
-  node voice14 audio.voice
-  node voice15 audio.voice
-  node voice16 audio.voice
-  node voice17 audio.voice
-  node voice18 audio.voice
-  node voice19 audio.voice
-  node voice20 audio.voice
-  node voice21 audio.voice
-  node voice22 audio.voice
-  node voice23 audio.voice
-  node voice24 audio.voice
-  node voice25 audio.voice
-  node voice26 audio.voice
-  node voice27 audio.voice
-  node voice28 audio.voice
-  node voice29 audio.voice
-  node voice30 audio.voice
-  node voice31 audio.voice
-  node voice32 audio.voice
-  node voice33 audio.voice
-  node voice34 audio.voice
-  node voice35 audio.voice
-  node voice36 audio.voice
-  node voice37 audio.voice
-  node voice38 audio.voice
-  node voice39 audio.voice
-  node voice40 audio.voice
-  node voice41 audio.voice
-  node voice42 audio.voice
-  node voice43 audio.voice
-  node voice44 audio.voice
-  node voice45 audio.voice
-  node voice46 audio.voice
-  node voice47 audio.voice
+  node piano instrument.piano
+  node piano2 instrument.piano
+  node piano3 instrument.piano
+  node piano4 instrument.piano
+  node piano5 instrument.piano
+  node piano6 instrument.piano
+  node piano7 instrument.piano
+  node piano8 instrument.piano
+  node piano9 instrument.piano
+  node piano10 instrument.piano
+  node piano11 instrument.piano
+  node piano12 instrument.piano
+  node piano13 instrument.piano
+  node piano14 instrument.piano
+  node piano15 instrument.piano
+  node piano16 instrument.piano
+  node piano17 instrument.piano
+  node piano18 instrument.piano
+  node piano19 instrument.piano
+  node piano20 instrument.piano
+  node piano21 instrument.piano
+  node piano22 instrument.piano
+  node piano23 instrument.piano
+  node piano24 instrument.piano
+  node piano25 instrument.piano
+  node piano26 instrument.piano
+  node piano27 instrument.piano
+  node piano28 instrument.piano
+  node piano29 instrument.piano
+  node piano30 instrument.piano
+  node piano31 instrument.piano
+  node piano32 instrument.piano
+  node piano33 instrument.piano
+  node piano34 instrument.piano
+  node piano35 instrument.piano
+  node piano36 instrument.piano
+  node piano37 instrument.piano
+  node piano38 instrument.piano
+  node piano39 instrument.piano
+  node piano40 instrument.piano
+  node piano41 instrument.piano
+  node piano42 instrument.piano
+  node piano43 instrument.piano
+  node piano44 instrument.piano
+  node piano45 instrument.piano
+  node piano46 instrument.piano
+  node piano47 instrument.piano
 layout:
-  node voice place x=200 y=0
-  node voice2 place x=600 y=0
-  node voice3 place x=1000 y=0
-  node voice4 place x=1400 y=0
-  node voice5 place x=1800 y=0
-  node voice6 place x=2200 y=0
-  node voice7 place x=2600 y=0
-  node voice8 place x=3000 y=0
-  node voice9 place x=3400 y=0
-  node voice10 place x=3800 y=0
-  node voice11 place x=4200 y=0
-  node voice12 place x=4600 y=0
-  node voice13 place x=5000 y=0
-  node voice14 place x=5400 y=0
-  node voice15 place x=5800 y=0
-  node voice16 place x=6200 y=0
-  node voice17 place x=6600 y=0
-  node voice18 place x=7000 y=0
-  node voice19 place x=7400 y=0
-  node voice20 place x=7800 y=0
-  node voice21 place x=8200 y=0
-  node voice22 place x=8600 y=0
-  node voice23 place x=9000 y=0
-  node voice24 place x=9400 y=0
-  node voice25 place x=9800 y=0
-  node voice26 place x=10200 y=0
-  node voice27 place x=10600 y=0
-  node voice28 place x=11000 y=0
-  node voice29 place x=11400 y=0
-  node voice30 place x=11800 y=0
-  node voice31 place x=12200 y=0
-  node voice32 place x=12600 y=0
-  node voice33 place x=13000 y=0
-  node voice34 place x=13400 y=0
-  node voice35 place x=13800 y=0
-  node voice36 place x=14200 y=0
-  node voice37 place x=14600 y=0
-  node voice38 place x=15000 y=0
-  node voice39 place x=15400 y=0
-  node voice40 place x=15800 y=0
-  node voice41 place x=16200 y=0
-  node voice42 place x=16600 y=0
-  node voice43 place x=17000 y=0
-  node voice44 place x=17400 y=0
-  node voice45 place x=17800 y=0
-  node voice46 place x=18200 y=0
-  node voice47 place x=18600 y=0
+  node piano place x=200 y=0
+  node piano2 place x=600 y=0
+  node piano3 place x=1000 y=0
+  node piano4 place x=1400 y=0
+  node piano5 place x=1800 y=0
+  node piano6 place x=2200 y=0
+  node piano7 place x=2600 y=0
+  node piano8 place x=3000 y=0
+  node piano9 place x=3400 y=0
+  node piano10 place x=3800 y=0
+  node piano11 place x=4200 y=0
+  node piano12 place x=4600 y=0
+  node piano13 place x=5000 y=0
+  node piano14 place x=5400 y=0
+  node piano15 place x=5800 y=0
+  node piano16 place x=6200 y=0
+  node piano17 place x=6600 y=0
+  node piano18 place x=7000 y=0
+  node piano19 place x=7400 y=0
+  node piano20 place x=7800 y=0
+  node piano21 place x=8200 y=0
+  node piano22 place x=8600 y=0
+  node piano23 place x=9000 y=0
+  node piano24 place x=9400 y=0
+  node piano25 place x=9800 y=0
+  node piano26 place x=10200 y=0
+  node piano27 place x=10600 y=0
+  node piano28 place x=11000 y=0
+  node piano29 place x=11400 y=0
+  node piano30 place x=11800 y=0
+  node piano31 place x=12200 y=0
+  node piano32 place x=12600 y=0
+  node piano33 place x=13000 y=0
+  node piano34 place x=13400 y=0
+  node piano35 place x=13800 y=0
+  node piano36 place x=14200 y=0
+  node piano37 place x=14600 y=0
+  node piano38 place x=15000 y=0
+  node piano39 place x=15400 y=0
+  node piano40 place x=15800 y=0
+  node piano41 place x=16200 y=0
+  node piano42 place x=16600 y=0
+  node piano43 place x=17000 y=0
+  node piano44 place x=17400 y=0
+  node piano45 place x=17800 y=0
+  node piano46 place x=18200 y=0
+  node piano47 place x=18600 y=0
 report:
   One type, a workflow of version 1.1.0: 1 folded, 0 merged
-  carried to-pitch-bend (keys) as voice (audio.voice)
-  carried to-mod-wheel (keys) as voice2 (audio.voice)
-  carried to-knob-1 (keys) as voice3 (audio.voice)
-  carried to-knob-2 (keys) as voice4 (audio.voice)
-  carried to-knob-3 (keys) as voice5 (audio.voice)
-  carried to-knob-4 (keys) as voice6 (audio.voice)
-  carried to-knob-5 (keys) as voice7 (audio.voice)
-  carried to-knob-6 (keys) as voice8 (audio.voice)
-  carried to-knob-7 (keys) as voice9 (audio.voice)
-  carried to-knob-8 (keys) as voice10 (audio.voice)
-  carried to-fader-1 (keys) as voice11 (audio.voice)
-  carried to-fader-2 (keys) as voice12 (audio.voice)
-  carried to-fader-3 (keys) as voice13 (audio.voice)
-  carried to-fader-4 (keys) as voice14 (audio.voice)
-  carried to-pad-1 (keys) as voice15 (audio.voice)
-  carried to-pad-2 (keys) as voice16 (audio.voice)
-  carried to-pad-3 (keys) as voice17 (audio.voice)
-  carried to-pad-4 (keys) as voice18 (audio.voice)
-  carried to-pad-5 (keys) as voice19 (audio.voice)
-  carried to-pad-6 (keys) as voice20 (audio.voice)
-  carried to-pad-7 (keys) as voice21 (audio.voice)
-  carried to-pad-8 (keys) as voice22 (audio.voice)
-  carried to-key-48 (keys) as voice23 (audio.voice)
-  carried to-key-49 (keys) as voice24 (audio.voice)
-  carried to-key-50 (keys) as voice25 (audio.voice)
-  carried to-key-51 (keys) as voice26 (audio.voice)
-  carried to-key-52 (keys) as voice27 (audio.voice)
-  carried to-key-53 (keys) as voice28 (audio.voice)
-  carried to-key-54 (keys) as voice29 (audio.voice)
-  carried to-key-55 (keys) as voice30 (audio.voice)
-  carried to-key-56 (keys) as voice31 (audio.voice)
-  carried to-key-57 (keys) as voice32 (audio.voice)
-  carried to-key-58 (keys) as voice33 (audio.voice)
-  carried to-key-59 (keys) as voice34 (audio.voice)
-  carried to-key-60 (keys) as voice35 (audio.voice)
-  carried to-key-61 (keys) as voice36 (audio.voice)
-  carried to-key-62 (keys) as voice37 (audio.voice)
-  carried to-key-63 (keys) as voice38 (audio.voice)
-  carried to-key-64 (keys) as voice39 (audio.voice)
-  carried to-key-65 (keys) as voice40 (audio.voice)
-  carried to-key-66 (keys) as voice41 (audio.voice)
-  carried to-key-67 (keys) as voice42 (audio.voice)
-  carried to-key-68 (keys) as voice43 (audio.voice)
-  carried to-key-69 (keys) as voice44 (audio.voice)
-  carried to-key-70 (keys) as voice45 (audio.voice)
-  carried to-key-71 (keys) as voice46 (audio.voice)
-  carried to-key-72 (keys) as voice47 (audio.voice)
-  lost MIDI Device → voice: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice2: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice3: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice4: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice5: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice6: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice7: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice8: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice9: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice10: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice11: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice12: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice13: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice14: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice15: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice16: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice17: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice18: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice19: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice20: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice21: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice22: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice23: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice24: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice25: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice26: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice27: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice28: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice29: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice30: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice31: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice32: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice33: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice34: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice35: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice36: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice37: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice38: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice39: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice40: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice41: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice42: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice43: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice44: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice45: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice46: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice47: the wire from MIDI Device that was not carried over
+  carried to-pitch-bend (keys) as piano (instrument.piano)
+  carried to-mod-wheel (keys) as piano2 (instrument.piano)
+  carried to-knob-1 (keys) as piano3 (instrument.piano)
+  carried to-knob-2 (keys) as piano4 (instrument.piano)
+  carried to-knob-3 (keys) as piano5 (instrument.piano)
+  carried to-knob-4 (keys) as piano6 (instrument.piano)
+  carried to-knob-5 (keys) as piano7 (instrument.piano)
+  carried to-knob-6 (keys) as piano8 (instrument.piano)
+  carried to-knob-7 (keys) as piano9 (instrument.piano)
+  carried to-knob-8 (keys) as piano10 (instrument.piano)
+  carried to-fader-1 (keys) as piano11 (instrument.piano)
+  carried to-fader-2 (keys) as piano12 (instrument.piano)
+  carried to-fader-3 (keys) as piano13 (instrument.piano)
+  carried to-fader-4 (keys) as piano14 (instrument.piano)
+  carried to-pad-1 (keys) as piano15 (instrument.piano)
+  carried to-pad-2 (keys) as piano16 (instrument.piano)
+  carried to-pad-3 (keys) as piano17 (instrument.piano)
+  carried to-pad-4 (keys) as piano18 (instrument.piano)
+  carried to-pad-5 (keys) as piano19 (instrument.piano)
+  carried to-pad-6 (keys) as piano20 (instrument.piano)
+  carried to-pad-7 (keys) as piano21 (instrument.piano)
+  carried to-pad-8 (keys) as piano22 (instrument.piano)
+  carried to-key-48 (keys) as piano23 (instrument.piano)
+  carried to-key-49 (keys) as piano24 (instrument.piano)
+  carried to-key-50 (keys) as piano25 (instrument.piano)
+  carried to-key-51 (keys) as piano26 (instrument.piano)
+  carried to-key-52 (keys) as piano27 (instrument.piano)
+  carried to-key-53 (keys) as piano28 (instrument.piano)
+  carried to-key-54 (keys) as piano29 (instrument.piano)
+  carried to-key-55 (keys) as piano30 (instrument.piano)
+  carried to-key-56 (keys) as piano31 (instrument.piano)
+  carried to-key-57 (keys) as piano32 (instrument.piano)
+  carried to-key-58 (keys) as piano33 (instrument.piano)
+  carried to-key-59 (keys) as piano34 (instrument.piano)
+  carried to-key-60 (keys) as piano35 (instrument.piano)
+  carried to-key-61 (keys) as piano36 (instrument.piano)
+  carried to-key-62 (keys) as piano37 (instrument.piano)
+  carried to-key-63 (keys) as piano38 (instrument.piano)
+  carried to-key-64 (keys) as piano39 (instrument.piano)
+  carried to-key-65 (keys) as piano40 (instrument.piano)
+  carried to-key-66 (keys) as piano41 (instrument.piano)
+  carried to-key-67 (keys) as piano42 (instrument.piano)
+  carried to-key-68 (keys) as piano43 (instrument.piano)
+  carried to-key-69 (keys) as piano44 (instrument.piano)
+  carried to-key-70 (keys) as piano45 (instrument.piano)
+  carried to-key-71 (keys) as piano46 (instrument.piano)
+  carried to-key-72 (keys) as piano47 (instrument.piano)
+  lost MIDI Device → piano: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano2: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano3: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano4: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano5: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano6: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano7: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano8: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano9: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano10: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano11: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano12: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano13: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano14: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano15: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano16: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano17: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano18: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano19: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano20: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano21: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano22: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano23: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano24: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano25: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano26: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano27: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano28: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano29: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano30: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano31: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano32: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano33: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano34: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano35: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano36: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano37: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano38: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano39: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano40: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano41: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano42: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano43: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano44: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano45: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano46: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano47: the wire from MIDI Device that was not carried over
 
 ===== midi-visual, in a song
 patch:
-  node voice audio.voice
-  node voice2 audio.voice
-  node voice3 audio.voice
-  node voice4 audio.voice
-  node voice5 audio.voice
-  node voice6 audio.voice
-  node voice7 audio.voice
-  node voice8 audio.voice
-  node voice9 audio.voice
-  node voice10 audio.voice
-  node voice11 audio.voice
-  node voice12 audio.voice
-  node voice13 audio.voice
-  node voice14 audio.voice
-  node voice15 audio.voice
-  node voice16 audio.voice
-  node voice17 audio.voice
-  node voice18 audio.voice
-  node voice19 audio.voice
-  node voice20 audio.voice
-  node voice21 audio.voice
-  node voice22 audio.voice
-  node voice23 audio.voice
-  node voice24 audio.voice
-  node voice25 audio.voice
-  node voice26 audio.voice
-  node voice27 audio.voice
-  node voice28 audio.voice
-  node voice29 audio.voice
-  node voice30 audio.voice
-  node voice31 audio.voice
-  node voice32 audio.voice
-  node voice33 audio.voice
-  node voice34 audio.voice
-  node voice35 audio.voice
-  node voice36 audio.voice
-  node voice37 audio.voice
-  node voice38 audio.voice
-  node voice39 audio.voice
-  node voice40 audio.voice
-  node voice41 audio.voice
-  node voice42 audio.voice
-  node voice43 audio.voice
-  node voice44 audio.voice
-  node voice45 audio.voice
-  node voice46 audio.voice
-  node voice47 audio.voice
+  node piano instrument.piano
+  node piano2 instrument.piano
+  node piano3 instrument.piano
+  node piano4 instrument.piano
+  node piano5 instrument.piano
+  node piano6 instrument.piano
+  node piano7 instrument.piano
+  node piano8 instrument.piano
+  node piano9 instrument.piano
+  node piano10 instrument.piano
+  node piano11 instrument.piano
+  node piano12 instrument.piano
+  node piano13 instrument.piano
+  node piano14 instrument.piano
+  node piano15 instrument.piano
+  node piano16 instrument.piano
+  node piano17 instrument.piano
+  node piano18 instrument.piano
+  node piano19 instrument.piano
+  node piano20 instrument.piano
+  node piano21 instrument.piano
+  node piano22 instrument.piano
+  node piano23 instrument.piano
+  node piano24 instrument.piano
+  node piano25 instrument.piano
+  node piano26 instrument.piano
+  node piano27 instrument.piano
+  node piano28 instrument.piano
+  node piano29 instrument.piano
+  node piano30 instrument.piano
+  node piano31 instrument.piano
+  node piano32 instrument.piano
+  node piano33 instrument.piano
+  node piano34 instrument.piano
+  node piano35 instrument.piano
+  node piano36 instrument.piano
+  node piano37 instrument.piano
+  node piano38 instrument.piano
+  node piano39 instrument.piano
+  node piano40 instrument.piano
+  node piano41 instrument.piano
+  node piano42 instrument.piano
+  node piano43 instrument.piano
+  node piano44 instrument.piano
+  node piano45 instrument.piano
+  node piano46 instrument.piano
+  node piano47 instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   wire transport.beat -> lead.clock
 layout:
-  node voice place x=1420 y=0
-  node voice2 place x=1820 y=0
-  node voice3 place x=2220 y=0
-  node voice4 place x=2620 y=0
-  node voice5 place x=3020 y=0
-  node voice6 place x=3420 y=0
-  node voice7 place x=3820 y=0
-  node voice8 place x=4220 y=0
-  node voice9 place x=4620 y=0
-  node voice10 place x=5020 y=0
-  node voice11 place x=5420 y=0
-  node voice12 place x=5820 y=0
-  node voice13 place x=6220 y=0
-  node voice14 place x=6620 y=0
-  node voice15 place x=7020 y=0
-  node voice16 place x=7420 y=0
-  node voice17 place x=7820 y=0
-  node voice18 place x=8220 y=0
-  node voice19 place x=8620 y=0
-  node voice20 place x=9020 y=0
-  node voice21 place x=9420 y=0
-  node voice22 place x=9820 y=0
-  node voice23 place x=10220 y=0
-  node voice24 place x=10620 y=0
-  node voice25 place x=11020 y=0
-  node voice26 place x=11420 y=0
-  node voice27 place x=11820 y=0
-  node voice28 place x=12220 y=0
-  node voice29 place x=12620 y=0
-  node voice30 place x=13020 y=0
-  node voice31 place x=13420 y=0
-  node voice32 place x=13820 y=0
-  node voice33 place x=14220 y=0
-  node voice34 place x=14620 y=0
-  node voice35 place x=15020 y=0
-  node voice36 place x=15420 y=0
-  node voice37 place x=15820 y=0
-  node voice38 place x=16220 y=0
-  node voice39 place x=16620 y=0
-  node voice40 place x=17020 y=0
-  node voice41 place x=17420 y=0
-  node voice42 place x=17820 y=0
-  node voice43 place x=18220 y=0
-  node voice44 place x=18620 y=0
-  node voice45 place x=19020 y=0
-  node voice46 place x=19420 y=0
-  node voice47 place x=19820 y=0
+  node piano place x=1420 y=0
+  node piano2 place x=1820 y=0
+  node piano3 place x=2220 y=0
+  node piano4 place x=2620 y=0
+  node piano5 place x=3020 y=0
+  node piano6 place x=3420 y=0
+  node piano7 place x=3820 y=0
+  node piano8 place x=4220 y=0
+  node piano9 place x=4620 y=0
+  node piano10 place x=5020 y=0
+  node piano11 place x=5420 y=0
+  node piano12 place x=5820 y=0
+  node piano13 place x=6220 y=0
+  node piano14 place x=6620 y=0
+  node piano15 place x=7020 y=0
+  node piano16 place x=7420 y=0
+  node piano17 place x=7820 y=0
+  node piano18 place x=8220 y=0
+  node piano19 place x=8620 y=0
+  node piano20 place x=9020 y=0
+  node piano21 place x=9420 y=0
+  node piano22 place x=9820 y=0
+  node piano23 place x=10220 y=0
+  node piano24 place x=10620 y=0
+  node piano25 place x=11020 y=0
+  node piano26 place x=11420 y=0
+  node piano27 place x=11820 y=0
+  node piano28 place x=12220 y=0
+  node piano29 place x=12620 y=0
+  node piano30 place x=13020 y=0
+  node piano31 place x=13420 y=0
+  node piano32 place x=13820 y=0
+  node piano33 place x=14220 y=0
+  node piano34 place x=14620 y=0
+  node piano35 place x=15020 y=0
+  node piano36 place x=15420 y=0
+  node piano37 place x=15820 y=0
+  node piano38 place x=16220 y=0
+  node piano39 place x=16620 y=0
+  node piano40 place x=17020 y=0
+  node piano41 place x=17420 y=0
+  node piano42 place x=17820 y=0
+  node piano43 place x=18220 y=0
+  node piano44 place x=18620 y=0
+  node piano45 place x=19020 y=0
+  node piano46 place x=19420 y=0
+  node piano47 place x=19820 y=0
   node transport place x=1020 y=0
   node lead place x=1020 y=1098
 song:
@@ -571,100 +571,100 @@ song:
   node c clip track="lead" source="riff" at=0 len=3840
 report:
   One type, a workflow of version 1.1.0: 1 folded, 0 merged
-  carried song:to-pitch-bend (keys) as voice (audio.voice)
-  carried song:to-mod-wheel (keys) as voice2 (audio.voice)
-  carried song:to-knob-1 (keys) as voice3 (audio.voice)
-  carried song:to-knob-2 (keys) as voice4 (audio.voice)
-  carried song:to-knob-3 (keys) as voice5 (audio.voice)
-  carried song:to-knob-4 (keys) as voice6 (audio.voice)
-  carried song:to-knob-5 (keys) as voice7 (audio.voice)
-  carried song:to-knob-6 (keys) as voice8 (audio.voice)
-  carried song:to-knob-7 (keys) as voice9 (audio.voice)
-  carried song:to-knob-8 (keys) as voice10 (audio.voice)
-  carried song:to-fader-1 (keys) as voice11 (audio.voice)
-  carried song:to-fader-2 (keys) as voice12 (audio.voice)
-  carried song:to-fader-3 (keys) as voice13 (audio.voice)
-  carried song:to-fader-4 (keys) as voice14 (audio.voice)
-  carried song:to-pad-1 (keys) as voice15 (audio.voice)
-  carried song:to-pad-2 (keys) as voice16 (audio.voice)
-  carried song:to-pad-3 (keys) as voice17 (audio.voice)
-  carried song:to-pad-4 (keys) as voice18 (audio.voice)
-  carried song:to-pad-5 (keys) as voice19 (audio.voice)
-  carried song:to-pad-6 (keys) as voice20 (audio.voice)
-  carried song:to-pad-7 (keys) as voice21 (audio.voice)
-  carried song:to-pad-8 (keys) as voice22 (audio.voice)
-  carried song:to-key-48 (keys) as voice23 (audio.voice)
-  carried song:to-key-49 (keys) as voice24 (audio.voice)
-  carried song:to-key-50 (keys) as voice25 (audio.voice)
-  carried song:to-key-51 (keys) as voice26 (audio.voice)
-  carried song:to-key-52 (keys) as voice27 (audio.voice)
-  carried song:to-key-53 (keys) as voice28 (audio.voice)
-  carried song:to-key-54 (keys) as voice29 (audio.voice)
-  carried song:to-key-55 (keys) as voice30 (audio.voice)
-  carried song:to-key-56 (keys) as voice31 (audio.voice)
-  carried song:to-key-57 (keys) as voice32 (audio.voice)
-  carried song:to-key-58 (keys) as voice33 (audio.voice)
-  carried song:to-key-59 (keys) as voice34 (audio.voice)
-  carried song:to-key-60 (keys) as voice35 (audio.voice)
-  carried song:to-key-61 (keys) as voice36 (audio.voice)
-  carried song:to-key-62 (keys) as voice37 (audio.voice)
-  carried song:to-key-63 (keys) as voice38 (audio.voice)
-  carried song:to-key-64 (keys) as voice39 (audio.voice)
-  carried song:to-key-65 (keys) as voice40 (audio.voice)
-  carried song:to-key-66 (keys) as voice41 (audio.voice)
-  carried song:to-key-67 (keys) as voice42 (audio.voice)
-  carried song:to-key-68 (keys) as voice43 (audio.voice)
-  carried song:to-key-69 (keys) as voice44 (audio.voice)
-  carried song:to-key-70 (keys) as voice45 (audio.voice)
-  carried song:to-key-71 (keys) as voice46 (audio.voice)
-  carried song:to-key-72 (keys) as voice47 (audio.voice)
-  lost MIDI Device → voice: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice2: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice3: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice4: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice5: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice6: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice7: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice8: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice9: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice10: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice11: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice12: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice13: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice14: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice15: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice16: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice17: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice18: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice19: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice20: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice21: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice22: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice23: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice24: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice25: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice26: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice27: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice28: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice29: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice30: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice31: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice32: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice33: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice34: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice35: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice36: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice37: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice38: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice39: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice40: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice41: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice42: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice43: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice44: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice45: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice46: the wire from MIDI Device that was not carried over
-  lost MIDI Device → voice47: the wire from MIDI Device that was not carried over
+  carried song:to-pitch-bend (keys) as piano (instrument.piano)
+  carried song:to-mod-wheel (keys) as piano2 (instrument.piano)
+  carried song:to-knob-1 (keys) as piano3 (instrument.piano)
+  carried song:to-knob-2 (keys) as piano4 (instrument.piano)
+  carried song:to-knob-3 (keys) as piano5 (instrument.piano)
+  carried song:to-knob-4 (keys) as piano6 (instrument.piano)
+  carried song:to-knob-5 (keys) as piano7 (instrument.piano)
+  carried song:to-knob-6 (keys) as piano8 (instrument.piano)
+  carried song:to-knob-7 (keys) as piano9 (instrument.piano)
+  carried song:to-knob-8 (keys) as piano10 (instrument.piano)
+  carried song:to-fader-1 (keys) as piano11 (instrument.piano)
+  carried song:to-fader-2 (keys) as piano12 (instrument.piano)
+  carried song:to-fader-3 (keys) as piano13 (instrument.piano)
+  carried song:to-fader-4 (keys) as piano14 (instrument.piano)
+  carried song:to-pad-1 (keys) as piano15 (instrument.piano)
+  carried song:to-pad-2 (keys) as piano16 (instrument.piano)
+  carried song:to-pad-3 (keys) as piano17 (instrument.piano)
+  carried song:to-pad-4 (keys) as piano18 (instrument.piano)
+  carried song:to-pad-5 (keys) as piano19 (instrument.piano)
+  carried song:to-pad-6 (keys) as piano20 (instrument.piano)
+  carried song:to-pad-7 (keys) as piano21 (instrument.piano)
+  carried song:to-pad-8 (keys) as piano22 (instrument.piano)
+  carried song:to-key-48 (keys) as piano23 (instrument.piano)
+  carried song:to-key-49 (keys) as piano24 (instrument.piano)
+  carried song:to-key-50 (keys) as piano25 (instrument.piano)
+  carried song:to-key-51 (keys) as piano26 (instrument.piano)
+  carried song:to-key-52 (keys) as piano27 (instrument.piano)
+  carried song:to-key-53 (keys) as piano28 (instrument.piano)
+  carried song:to-key-54 (keys) as piano29 (instrument.piano)
+  carried song:to-key-55 (keys) as piano30 (instrument.piano)
+  carried song:to-key-56 (keys) as piano31 (instrument.piano)
+  carried song:to-key-57 (keys) as piano32 (instrument.piano)
+  carried song:to-key-58 (keys) as piano33 (instrument.piano)
+  carried song:to-key-59 (keys) as piano34 (instrument.piano)
+  carried song:to-key-60 (keys) as piano35 (instrument.piano)
+  carried song:to-key-61 (keys) as piano36 (instrument.piano)
+  carried song:to-key-62 (keys) as piano37 (instrument.piano)
+  carried song:to-key-63 (keys) as piano38 (instrument.piano)
+  carried song:to-key-64 (keys) as piano39 (instrument.piano)
+  carried song:to-key-65 (keys) as piano40 (instrument.piano)
+  carried song:to-key-66 (keys) as piano41 (instrument.piano)
+  carried song:to-key-67 (keys) as piano42 (instrument.piano)
+  carried song:to-key-68 (keys) as piano43 (instrument.piano)
+  carried song:to-key-69 (keys) as piano44 (instrument.piano)
+  carried song:to-key-70 (keys) as piano45 (instrument.piano)
+  carried song:to-key-71 (keys) as piano46 (instrument.piano)
+  carried song:to-key-72 (keys) as piano47 (instrument.piano)
+  lost MIDI Device → piano: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano2: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano3: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano4: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano5: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano6: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano7: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano8: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano9: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano10: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano11: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano12: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano13: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano14: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano15: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano16: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano17: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano18: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano19: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano20: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano21: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano22: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano23: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano24: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano25: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano26: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano27: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano28: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano29: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano30: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano31: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano32: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano33: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano34: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano35: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano36: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano37: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano38: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano39: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano40: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano41: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano42: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano43: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano44: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano45: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano46: the wire from MIDI Device that was not carried over
+  lost MIDI Device → piano47: the wire from MIDI Device that was not carried over
   lost song: track "Lead": the node it played (midi-visual) was not carried, see above; the track is silent until its timeline.track node's notes are wired to an instrument
   lost song: track "Lead": the automation lane lane0: the node it moved (midi-visual) was not carried
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
@@ -733,7 +733,7 @@ report:
 
 ===== strings, on the canvas
 patch:
-  node strings audio.voice family=8 transpose=-12
+  node strings instrument.strings transpose=-12
   node keys keys.in
   node keys2 keys.in
   node out audio.out
@@ -747,14 +747,14 @@ layout:
   node out place x=1200 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  carried it (strings) as strings (audio.voice)
+  carried it (strings) as strings (instrument.strings)
   carried from-bundle-in (keyboard-visual) as keys (keys.in)
   carried from-pedal (keyboard-visual) as keys2 (keys.in)
   carried to-audio-out (speaker) as out (audio.out)
 
 ===== strings, in a song
 patch:
-  node strings audio.voice family=8 transpose=-12
+  node strings instrument.strings transpose=-12
   node keys keys.in
   node keys2 keys.in
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
@@ -779,7 +779,7 @@ song:
   node c clip track="lead" source="riff" at=0 len=3840
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  carried song:it (strings) as strings (audio.voice)
+  carried song:it (strings) as strings (instrument.strings)
   carried song:from-bundle-in (keyboard-visual) as keys (keys.in)
   carried song:from-pedal (keyboard-visual) as keys2 (keys.in)
   lost song: track "Lead": strings.notes already takes keys.row1; the track's notes are not wired to it
@@ -791,123 +791,7 @@ report:
 
 ===== keys, on the canvas
 patch:
-  node voice audio.voice
-  node keys keys.in
-  node keys2 keys.in
-  node out audio.out
-  wire keys.row1 -> voice.notes
-  wire keys2.sustain -> voice.pedal
-  wire voice.audio -> out.audio
-layout:
-  node voice place x=0 y=0
-  node keys place x=400 y=0
-  node keys2 place x=800 y=0
-  node out place x=1200 y=0
-report:
-  One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  carried it (keys) as voice (audio.voice)
-  carried from-bundle-in (keyboard-visual) as keys (keys.in)
-  carried from-pedal (keyboard-visual) as keys2 (keys.in)
-  carried to-audio-out (speaker) as out (audio.out)
-
-===== keys, in a song
-patch:
-  node voice audio.voice
-  node keys keys.in
-  node keys2 keys.in
-  node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
-  node lead timeline.track
-  node out audio.out
-  wire keys.row1 -> voice.notes
-  wire keys2.sustain -> voice.pedal
-  wire transport.beat -> lead.clock
-  wire voice.audio -> out.audio
-layout:
-  node voice place x=1200 y=0
-  node keys place x=1600 y=0
-  node keys2 place x=2000 y=0
-  node transport place x=800 y=0
-  node lead place x=800 y=1098
-  node out place x=2400 y=0
-song:
-  node song song name="A song" ppq=960
-  node riff midi name="Riff" len=3840
-  node n note of="riff" at=0 len=480 key=60 vel=100
-  node lead track name="Lead" order=0
-  node c clip track="lead" source="riff" at=0 len=3840
-report:
-  One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  carried song:it (keys) as voice (audio.voice)
-  carried song:from-bundle-in (keyboard-visual) as keys (keys.in)
-  carried song:from-pedal (keyboard-visual) as keys2 (keys.in)
-  lost song: track "Lead": voice.notes already takes keys.row1; the track's notes are not wired to it
-  lost song: track "Lead": the automation lane lane0: it moved parameter 0 of keys, which that node does not have
-  added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
-  added lead (timeline.track): plays the song's track "Lead"
-  added out (audio.out): the song's speaker, for the sound of voice
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
-
-===== winds, on the canvas
-patch:
-  node reed audio.voice family=10
-  node keys keys.in
-  node keys2 keys.in
-  node out audio.out
-  wire keys.row1 -> reed.notes
-  wire keys2.sustain -> reed.pedal
-  wire reed.audio -> out.audio
-layout:
-  node reed place x=0 y=0
-  node keys place x=400 y=0
-  node keys2 place x=800 y=0
-  node out place x=1200 y=0
-report:
-  One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  carried it (winds) as reed (audio.voice)
-  carried from-bundle-in (keyboard-visual) as keys (keys.in)
-  carried from-pedal (keyboard-visual) as keys2 (keys.in)
-  carried to-audio-out (speaker) as out (audio.out)
-
-===== winds, in a song
-patch:
-  node reed audio.voice family=10
-  node keys keys.in
-  node keys2 keys.in
-  node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
-  node lead timeline.track
-  node out audio.out
-  wire keys.row1 -> reed.notes
-  wire keys2.sustain -> reed.pedal
-  wire transport.beat -> lead.clock
-  wire reed.audio -> out.audio
-layout:
-  node reed place x=1200 y=0
-  node keys place x=1600 y=0
-  node keys2 place x=2000 y=0
-  node transport place x=800 y=0
-  node lead place x=800 y=1098
-  node out place x=2400 y=0
-song:
-  node song song name="A song" ppq=960
-  node riff midi name="Riff" len=3840
-  node n note of="riff" at=0 len=480 key=60 vel=100
-  node lead track name="Lead" order=0
-  node c clip track="lead" source="riff" at=0 len=3840
-report:
-  One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  carried song:it (winds) as reed (audio.voice)
-  carried song:from-bundle-in (keyboard-visual) as keys (keys.in)
-  carried song:from-pedal (keyboard-visual) as keys2 (keys.in)
-  lost song: track "Lead": reed.notes already takes keys.row1; the track's notes are not wired to it
-  lost song: track "Lead": the automation lane lane0: it moved parameter 0 of winds, which that node does not have
-  added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
-  added lead (timeline.track): plays the song's track "Lead"
-  added out (audio.out): the song's speaker, for the sound of reed
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"reed"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
-
-===== instrument, on the canvas
-patch:
-  node piano audio.voice family=1
+  node piano instrument.piano
   node keys keys.in
   node keys2 keys.in
   node out audio.out
@@ -921,14 +805,14 @@ layout:
   node out place x=1200 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  carried it (instrument) as piano (audio.voice)
+  carried it (keys) as piano (instrument.piano)
   carried from-bundle-in (keyboard-visual) as keys (keys.in)
   carried from-pedal (keyboard-visual) as keys2 (keys.in)
   carried to-audio-out (speaker) as out (audio.out)
 
-===== instrument, in a song
+===== keys, in a song
 patch:
-  node piano audio.voice family=1
+  node piano instrument.piano
   node keys keys.in
   node keys2 keys.in
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
@@ -953,7 +837,123 @@ song:
   node c clip track="lead" source="riff" at=0 len=3840
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  carried song:it (instrument) as piano (audio.voice)
+  carried song:it (keys) as piano (instrument.piano)
+  carried song:from-bundle-in (keyboard-visual) as keys (keys.in)
+  carried song:from-pedal (keyboard-visual) as keys2 (keys.in)
+  lost song: track "Lead": piano.notes already takes keys.row1; the track's notes are not wired to it
+  lost song: track "Lead": the automation lane lane0: it moved parameter 0 of keys, which that node does not have
+  added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
+  added lead (timeline.track): plays the song's track "Lead"
+  added out (audio.out): the song's speaker, for the sound of piano
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+
+===== winds, on the canvas
+patch:
+  node clarinet instrument.clarinet
+  node keys keys.in
+  node keys2 keys.in
+  node out audio.out
+  wire keys.row1 -> clarinet.notes
+  wire keys2.sustain -> clarinet.pedal
+  wire clarinet.audio -> out.audio
+layout:
+  node clarinet place x=0 y=0
+  node keys place x=400 y=0
+  node keys2 place x=800 y=0
+  node out place x=1200 y=0
+report:
+  One type, a workflow of version 1.1.0: 0 folded, 0 merged
+  carried it (winds) as clarinet (instrument.clarinet)
+  carried from-bundle-in (keyboard-visual) as keys (keys.in)
+  carried from-pedal (keyboard-visual) as keys2 (keys.in)
+  carried to-audio-out (speaker) as out (audio.out)
+
+===== winds, in a song
+patch:
+  node clarinet instrument.clarinet
+  node keys keys.in
+  node keys2 keys.in
+  node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
+  node lead timeline.track
+  node out audio.out
+  wire keys.row1 -> clarinet.notes
+  wire keys2.sustain -> clarinet.pedal
+  wire transport.beat -> lead.clock
+  wire clarinet.audio -> out.audio
+layout:
+  node clarinet place x=1200 y=0
+  node keys place x=1600 y=0
+  node keys2 place x=2000 y=0
+  node transport place x=800 y=0
+  node lead place x=800 y=1098
+  node out place x=2400 y=0
+song:
+  node song song name="A song" ppq=960
+  node riff midi name="Riff" len=3840
+  node n note of="riff" at=0 len=480 key=60 vel=100
+  node lead track name="Lead" order=0
+  node c clip track="lead" source="riff" at=0 len=3840
+report:
+  One type, a workflow of version 1.1.0: 0 folded, 0 merged
+  carried song:it (winds) as clarinet (instrument.clarinet)
+  carried song:from-bundle-in (keyboard-visual) as keys (keys.in)
+  carried song:from-pedal (keyboard-visual) as keys2 (keys.in)
+  lost song: track "Lead": clarinet.notes already takes keys.row1; the track's notes are not wired to it
+  lost song: track "Lead": the automation lane lane0: it moved parameter 0 of winds, which that node does not have
+  added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
+  added lead (timeline.track): plays the song's track "Lead"
+  added out (audio.out): the song's speaker, for the sound of clarinet
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"clarinet"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+
+===== instrument, on the canvas
+patch:
+  node piano instrument.piano
+  node keys keys.in
+  node keys2 keys.in
+  node out audio.out
+  wire keys.row1 -> piano.notes
+  wire keys2.sustain -> piano.pedal
+  wire piano.audio -> out.audio
+layout:
+  node piano place x=0 y=0
+  node keys place x=400 y=0
+  node keys2 place x=800 y=0
+  node out place x=1200 y=0
+report:
+  One type, a workflow of version 1.1.0: 0 folded, 0 merged
+  carried it (instrument) as piano (instrument.piano)
+  carried from-bundle-in (keyboard-visual) as keys (keys.in)
+  carried from-pedal (keyboard-visual) as keys2 (keys.in)
+  carried to-audio-out (speaker) as out (audio.out)
+
+===== instrument, in a song
+patch:
+  node piano instrument.piano
+  node keys keys.in
+  node keys2 keys.in
+  node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
+  node lead timeline.track
+  node out audio.out
+  wire keys.row1 -> piano.notes
+  wire keys2.sustain -> piano.pedal
+  wire transport.beat -> lead.clock
+  wire piano.audio -> out.audio
+layout:
+  node piano place x=1200 y=0
+  node keys place x=1600 y=0
+  node keys2 place x=2000 y=0
+  node transport place x=800 y=0
+  node lead place x=800 y=1098
+  node out place x=2400 y=0
+song:
+  node song song name="A song" ppq=960
+  node riff midi name="Riff" len=3840
+  node n note of="riff" at=0 len=480 key=60 vel=100
+  node lead track name="Lead" order=0
+  node c clip track="lead" source="riff" at=0 len=3840
+report:
+  One type, a workflow of version 1.1.0: 0 folded, 0 merged
+  carried song:it (instrument) as piano (instrument.piano)
   carried song:from-bundle-in (keyboard-visual) as keys (keys.in)
   carried song:from-pedal (keyboard-visual) as keys2 (keys.in)
   lost song: track "Lead": piano.notes already takes keys.row1; the track's notes are not wired to it
@@ -966,31 +966,31 @@ report:
 ===== looper, on the canvas
 patch:
   node looper audio.looper
-  node voice audio.voice
+  node piano instrument.piano
   node out audio.out
-  wire voice.audio -> looper.audio
+  wire piano.audio -> looper.audio
   wire looper.audio -> out.audio
 layout:
   node looper place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
   node out place x=800 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (looper) as looper (audio.looper)
-  carried from-audio-in (keys) as voice (audio.voice)
+  carried from-audio-in (keys) as piano (instrument.piano)
   carried to-audio-out (speaker) as out (audio.out)
 
 ===== looper, in a song
 patch:
   node looper audio.looper
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> looper.audio
+  wire piano.audio -> looper.audio
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire looper.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -998,7 +998,7 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node looper place x=1200 y=0
-  node voice place x=1600 y=0
+  node piano place x=1600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2000 y=0
@@ -1012,7 +1012,7 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (looper) as looper (audio.looper)
-  carried song:from-audio-in (keys) as voice (audio.voice)
+  carried song:from-audio-in (keys) as piano (instrument.piano)
   lost song: track "Lead": the automation lane lane0: looper (audio.looper) has no input that is the old duration in the same units, so the lane is not put on another
   lost song: track "Lead": the automation lane lane1: looper (audio.looper) has no input that is the old wet in the same units, so the lane is not put on another
   lost song: track "Lead": the automation lane lane2: looper (audio.looper) has no input that is the old dry in the same units, so the lane is not put on another
@@ -1021,36 +1021,36 @@ report:
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== effect, on the canvas
 patch:
   node distortion audio.distortion
-  node voice audio.voice
+  node piano instrument.piano
   node out audio.out
-  wire voice.audio -> distortion.audio
+  wire piano.audio -> distortion.audio
   wire distortion.audio -> out.audio
 layout:
   node distortion place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
   node out place x=800 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (effect) as distortion (audio.distortion)
-  carried from-audio-in (keys) as voice (audio.voice)
+  carried from-audio-in (keys) as piano (instrument.piano)
   carried to-audio-out (speaker) as out (audio.out)
 
 ===== effect, in a song
 patch:
   node distortion audio.distortion
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> distortion.audio
+  wire piano.audio -> distortion.audio
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire distortion.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -1058,7 +1058,7 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node distortion place x=1200 y=0
-  node voice place x=1600 y=0
+  node piano place x=1600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2000 y=0
@@ -1074,42 +1074,42 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (effect) as distortion (audio.distortion)
-  carried song:from-audio-in (keys) as voice (audio.voice)
+  carried song:from-audio-in (keys) as piano (instrument.piano)
   lost song: track "Lead": the automation lane lane2: it moved parameter 2 of effect, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":2,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":2,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== effect, a distortion, on the canvas
 patch:
   node distortion audio.distortion drive=0.7 level=0.9
-  node voice audio.voice
+  node piano instrument.piano
   node out audio.out
-  wire voice.audio -> distortion.audio
+  wire piano.audio -> distortion.audio
   wire distortion.audio -> out.audio
 layout:
   node distortion place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
   node out place x=800 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (effect) as distortion (audio.distortion)
-  carried from-audio-in (keys) as voice (audio.voice)
+  carried from-audio-in (keys) as piano (instrument.piano)
   carried to-audio-out (speaker) as out (audio.out)
 
 ===== effect, a distortion, in a song
 patch:
   node distortion audio.distortion
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> distortion.audio
+  wire piano.audio -> distortion.audio
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire distortion.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -1117,7 +1117,7 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node distortion place x=1200 y=0
-  node voice place x=1600 y=0
+  node piano place x=1600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2000 y=0
@@ -1133,43 +1133,43 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (effect) as distortion (audio.distortion)
-  carried song:from-audio-in (keys) as voice (audio.voice)
+  carried song:from-audio-in (keys) as piano (instrument.piano)
   lost song: track "Lead": the automation lane lane2: it moved parameter 2 of effect, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":2,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":2,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== effect, a filter, on the canvas
 patch:
   node filter audio.filter cutoff=800 resonance=2 mode=1
-  node voice audio.voice
+  node piano instrument.piano
   node out audio.out
-  wire voice.audio -> filter.audio
+  wire piano.audio -> filter.audio
   wire filter.audio -> out.audio
 layout:
   node filter place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
   node out place x=800 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (effect) as filter (audio.filter)
-  carried from-audio-in (keys) as voice (audio.voice)
+  carried from-audio-in (keys) as piano (instrument.piano)
   carried to-audio-out (speaker) as out (audio.out)
   lost filter: the filter gain; the core's filter has none
 
 ===== effect, a filter, in a song
 patch:
   node filter audio.filter
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> filter.audio
+  wire piano.audio -> filter.audio
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire filter.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -1177,7 +1177,7 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node filter place x=1200 y=0
-  node voice place x=1600 y=0
+  node piano place x=1600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2000 y=0
@@ -1193,7 +1193,7 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (effect) as filter (audio.filter)
-  carried song:from-audio-in (keys) as voice (audio.voice)
+  carried song:from-audio-in (keys) as piano (instrument.piano)
   lost song: track "Lead": the automation lane lane0: filter (audio.filter) has no input that is the old type in the same units, so the lane is not put on another
   lost song: track "Lead": 2 points of the lane of filter.cutoff lay outside 20 to 20000; they are at the nearest
   lost song: track "Lead": the automation lane lane3: filter (audio.filter) has no input that is the old gain_db in the same units, so the lane is not put on another
@@ -1202,36 +1202,36 @@ report:
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":2,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":2,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== effect, a reverb, on the canvas
 patch:
   node reverb audio.reverb mix=0.6
-  node voice audio.voice
+  node piano instrument.piano
   node out audio.out
-  wire voice.audio -> reverb.audio
+  wire piano.audio -> reverb.audio
   wire reverb.audio -> out.audio
 layout:
   node reverb place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
   node out place x=800 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (effect) as reverb (audio.reverb)
-  carried from-audio-in (keys) as voice (audio.voice)
+  carried from-audio-in (keys) as piano (instrument.piano)
   carried to-audio-out (speaker) as out (audio.out)
 
 ===== effect, a reverb, in a song
 patch:
   node reverb audio.reverb
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> reverb.audio
+  wire piano.audio -> reverb.audio
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire reverb.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -1239,7 +1239,7 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node reverb place x=1200 y=0
-  node voice place x=1600 y=0
+  node piano place x=1600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2000 y=0
@@ -1254,42 +1254,42 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (effect) as reverb (audio.reverb)
-  carried song:from-audio-in (keys) as voice (audio.voice)
+  carried song:from-audio-in (keys) as piano (instrument.piano)
   lost song: track "Lead": the automation lane lane1: it moved parameter 1 of effect, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":1,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":1,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== effect, a delay, on the canvas
 patch:
   node delay audio.delay time=0.4 feedback=0.5 mix=0.6
-  node voice audio.voice
+  node piano instrument.piano
   node out audio.out
-  wire voice.audio -> delay.audio
+  wire piano.audio -> delay.audio
   wire delay.audio -> out.audio
 layout:
   node delay place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
   node out place x=800 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (effect) as delay (audio.delay)
-  carried from-audio-in (keys) as voice (audio.voice)
+  carried from-audio-in (keys) as piano (instrument.piano)
   carried to-audio-out (speaker) as out (audio.out)
 
 ===== effect, a delay, in a song
 patch:
   node delay audio.delay
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> delay.audio
+  wire piano.audio -> delay.audio
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire delay.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -1297,7 +1297,7 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node delay place x=1200 y=0
-  node voice place x=1600 y=0
+  node piano place x=1600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2000 y=0
@@ -1314,43 +1314,43 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (effect) as delay (audio.delay)
-  carried song:from-audio-in (keys) as voice (audio.voice)
+  carried song:from-audio-in (keys) as piano (instrument.piano)
   lost song: track "Lead": 1 point of the lane of delay.feedback lay outside 0 to 0.9; it is at the nearest
   lost song: track "Lead": the automation lane lane3: it moved parameter 3 of effect, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":3,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":3,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== pan, on the canvas
 patch:
   node pan audio.pan
-  node voice audio.voice
+  node piano instrument.piano
   node out audio.out
-  wire voice.audio -> pan.audio
+  wire piano.audio -> pan.audio
   wire pan.audio -> out.audio
 layout:
   node pan place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
   node out place x=800 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (pan) as pan (audio.pan)
-  carried from-audio-in (keys) as voice (audio.voice)
+  carried from-audio-in (keys) as piano (instrument.piano)
   carried to-audio-out (speaker) as out (audio.out)
 
 ===== pan, in a song
 patch:
   node pan audio.pan
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> pan.audio
+  wire piano.audio -> pan.audio
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire pan.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -1358,7 +1358,7 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node pan place x=1200 y=0
-  node voice place x=1600 y=0
+  node piano place x=1600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2000 y=0
@@ -1373,42 +1373,42 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (pan) as pan (audio.pan)
-  carried song:from-audio-in (keys) as voice (audio.voice)
+  carried song:from-audio-in (keys) as piano (instrument.piano)
   lost song: track "Lead": the automation lane lane1: it moved parameter 1 of pan, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":1,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":1,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== width, on the canvas
 patch:
   node width audio.width
-  node voice audio.voice
+  node piano instrument.piano
   node out audio.out
-  wire voice.audio -> width.audio
+  wire piano.audio -> width.audio
   wire width.audio -> out.audio
 layout:
   node width place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
   node out place x=800 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (width) as width (audio.width)
-  carried from-audio-in (keys) as voice (audio.voice)
+  carried from-audio-in (keys) as piano (instrument.piano)
   carried to-audio-out (speaker) as out (audio.out)
 
 ===== width, in a song
 patch:
   node width audio.width
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> width.audio
+  wire piano.audio -> width.audio
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire width.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -1416,7 +1416,7 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node width place x=1200 y=0
-  node voice place x=1600 y=0
+  node piano place x=1600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2000 y=0
@@ -1431,48 +1431,48 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (width) as width (audio.width)
-  carried song:from-audio-in (keys) as voice (audio.voice)
+  carried song:from-audio-in (keys) as piano (instrument.piano)
   lost song: track "Lead": the automation lane lane1: it moved parameter 1 of width, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":1,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":1,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== multiplier, of sounds, on the canvas
 patch:
   node multiply audio.multiply
-  node voice audio.voice
-  node voice2 audio.voice
+  node piano instrument.piano
+  node piano2 instrument.piano
   node out audio.out
-  wire voice.audio -> multiply.a
-  wire voice2.audio -> multiply.b
+  wire piano.audio -> multiply.a
+  wire piano2.audio -> multiply.b
   wire multiply.audio -> out.audio
 layout:
   node multiply place x=0 y=0
-  node voice place x=400 y=0
-  node voice2 place x=800 y=0
+  node piano place x=400 y=0
+  node piano2 place x=800 y=0
   node out place x=1200 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (multiplier) as multiply (audio.multiply)
-  carried from-in-1 (keys) as voice (audio.voice)
-  carried from-in-2 (keys) as voice2 (audio.voice)
+  carried from-in-1 (keys) as piano (instrument.piano)
+  carried from-in-2 (keys) as piano2 (instrument.piano)
   carried to-out (speaker) as out (audio.out)
 
 ===== multiplier, of sounds, in a song
 patch:
   node multiply audio.multiply
-  node voice audio.voice
-  node voice2 audio.voice
+  node piano instrument.piano
+  node piano2 instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> multiply.a
-  wire voice2.audio -> multiply.b
+  wire piano.audio -> multiply.a
+  wire piano2.audio -> multiply.b
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire multiply.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -1480,8 +1480,8 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node multiply place x=1200 y=0
-  node voice place x=1600 y=0
-  node voice2 place x=2000 y=0
+  node piano place x=1600 y=0
+  node piano2 place x=2000 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2400 y=0
@@ -1495,54 +1495,54 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (multiplier) as multiply (audio.multiply)
-  carried song:from-in-1 (keys) as voice (audio.voice)
-  carried song:from-in-2 (keys) as voice2 (audio.voice)
+  carried song:from-in-1 (keys) as piano (instrument.piano)
+  carried song:from-in-2 (keys) as piano2 (instrument.piano)
   lost song: track "Lead": the automation lane lane0: multiply (audio.multiply) has no input that is the old factor in the same units, so the lane is not put on another
   lost song: track "Lead": the automation lane lane1: it moved parameter 1 of multiplier, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== multiplier, of numbers, on the canvas
 patch:
   node multiply ctl.multiply
   node midi midi.in
   node midi2 midi.in
-  node voice audio.voice
+  node piano instrument.piano
   wire midi.control -> multiply.a
   wire midi2.control -> multiply.b
-  wire multiply.value -> voice.pedal
+  wire multiply.value -> piano.pedal
 layout:
   node multiply place x=0 y=0
   node midi place x=400 y=0
   node midi2 place x=800 y=0
-  node voice place x=1200 y=0
+  node piano place x=1200 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (multiplier) as multiply (ctl.multiply)
   carried from-in-1 (midi) as midi (midi.in)
   carried from-in-2 (midi) as midi2 (midi.in)
-  carried to-out (keys) as voice (audio.voice)
+  carried to-out (keys) as piano (instrument.piano)
 
 ===== multiplier, of numbers, in a song
 patch:
   node multiply ctl.multiply
   node midi midi.in
   node midi2 midi.in
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   wire midi.control -> multiply.a
   wire midi2.control -> multiply.b
-  wire multiply.value -> voice.pedal
+  wire multiply.value -> piano.pedal
   wire transport.beat -> lead.clock
 layout:
   node multiply place x=1200 y=0
   node midi place x=1600 y=0
   node midi2 place x=2000 y=0
-  node voice place x=2400 y=0
+  node piano place x=2400 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
 song:
@@ -1556,7 +1556,7 @@ report:
   carried song:it (multiplier) as multiply (ctl.multiply)
   carried song:from-in-1 (midi) as midi (midi.in)
   carried song:from-in-2 (midi) as midi2 (midi.in)
-  carried song:to-out (keys) as voice (audio.voice)
+  carried song:to-out (keys) as piano (instrument.piano)
   lost song: track "Lead": the node it played, midi (midi.in), takes no notes; wire the track's notes to an instrument on the canvas
   lost song: track "Lead": the automation lane lane0: multiply.b is wired, and a wire wins over a lane on the core
   lost song: track "Lead": the automation lane lane1: it moved parameter 1 of multiplier, which that node does not have
@@ -1567,31 +1567,31 @@ report:
 ===== multiplier, of sounds, by its factor, on the canvas
 patch:
   node gain audio.gain
-  node voice audio.voice
+  node piano instrument.piano
   node out audio.out
-  wire voice.audio -> gain.audio
+  wire piano.audio -> gain.audio
   wire gain.audio -> out.audio
 layout:
   node gain place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
   node out place x=800 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (multiplier) as gain (audio.gain)
-  carried from-in-1 (keys) as voice (audio.voice)
+  carried from-in-1 (keys) as piano (instrument.piano)
   carried to-out (speaker) as out (audio.out)
 
 ===== multiplier, of sounds, by its factor, in a song
 patch:
   node gain audio.gain
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> gain.audio
+  wire piano.audio -> gain.audio
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire gain.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -1599,7 +1599,7 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node gain place x=1200 y=0
-  node voice place x=1600 y=0
+  node piano place x=1600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2000 y=0
@@ -1614,45 +1614,45 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (multiplier) as gain (audio.gain)
-  carried song:from-in-1 (keys) as voice (audio.voice)
+  carried song:from-in-1 (keys) as piano (instrument.piano)
   lost song: track "Lead": the automation lane lane1: it moved parameter 1 of multiplier, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":1,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":1,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== multiplier, of numbers, by its factor, on the canvas
 patch:
   node multiply ctl.multiply
   node midi midi.in
-  node voice audio.voice
+  node piano instrument.piano
   wire midi.control -> multiply.a
-  wire multiply.value -> voice.pedal
+  wire multiply.value -> piano.pedal
 layout:
   node multiply place x=0 y=0
   node midi place x=400 y=0
-  node voice place x=800 y=0
+  node piano place x=800 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (multiplier) as multiply (ctl.multiply)
   carried from-in-1 (midi) as midi (midi.in)
-  carried to-out (keys) as voice (audio.voice)
+  carried to-out (keys) as piano (instrument.piano)
 
 ===== multiplier, of numbers, by its factor, in a song
 patch:
   node multiply ctl.multiply
   node midi midi.in
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   wire midi.control -> multiply.a
-  wire multiply.value -> voice.pedal
+  wire multiply.value -> piano.pedal
   wire transport.beat -> lead.clock
 layout:
   node multiply place x=1200 y=0
   node midi place x=1600 y=0
-  node voice place x=2000 y=0
+  node piano place x=2000 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
 song:
@@ -1666,7 +1666,7 @@ report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (multiplier) as multiply (ctl.multiply)
   carried song:from-in-1 (midi) as midi (midi.in)
-  carried song:to-out (keys) as voice (audio.voice)
+  carried song:to-out (keys) as piano (instrument.piano)
   lost song: track "Lead": the node it played, midi (midi.in), takes no notes; wire the track's notes to an instrument on the canvas
   lost song: track "Lead": the automation lane lane1: it moved parameter 1 of multiplier, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
@@ -1676,32 +1676,32 @@ report:
 ===== speaker, on the canvas
 patch:
   node out audio.out
-  node voice audio.voice
-  wire voice.audio -> out.audio
+  node piano instrument.piano
+  wire piano.audio -> out.audio
 layout:
   node out place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (speaker) as out (audio.out)
-  carried from-audio-in (keys) as voice (audio.voice)
+  carried from-audio-in (keys) as piano (instrument.piano)
 
 ===== speaker, in a song
 patch:
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
-  wire voice.audio -> lead-pan.audio
+  wire lead.notes -> piano.notes
+  wire piano.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
   wire lead.muted -> lead-out.mute
   wire lead.pan -> lead-pan.pan
 layout:
-  node voice place x=1420 y=0
+  node piano place x=1420 y=0
   node transport place x=1020 y=0
   node lead place x=1020 y=1098
   node lead-pan place x=1820 y=0
@@ -1714,7 +1714,7 @@ song:
   node c clip track="lead" source="riff" at=0 len=3840
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  carried song:from-audio-in (keys) as voice (audio.voice)
+  carried song:from-audio-in (keys) as piano (instrument.piano)
   lost song: track "Lead": the automation lane lane0: the node it moved (speaker) was not carried
   lost song: track "Lead": the automation lane lane1: the node it moved (speaker) was not carried
   lost song: track "Lead": the automation lane lane2: the node it moved (speaker) was not carried
@@ -1722,33 +1722,33 @@ report:
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== recorder, on the canvas
 patch:
   node recorder audio.recorder
-  node voice audio.voice
-  wire voice.audio -> recorder.audio
+  node piano instrument.piano
+  wire piano.audio -> recorder.audio
 layout:
   node recorder place x=0 y=0
-  node voice place x=400 y=0
+  node piano place x=400 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (recorder) as recorder (audio.recorder)
-  carried from-audio-in (keys) as voice (audio.voice)
+  carried from-audio-in (keys) as piano (instrument.piano)
 
 ===== recorder, in a song
 patch:
   node recorder audio.recorder
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
-  wire voice.audio -> recorder.audio
+  wire piano.audio -> recorder.audio
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
 layout:
   node recorder place x=1200 y=0
-  node voice place x=1600 y=0
+  node piano place x=1600 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
 song:
@@ -1760,30 +1760,30 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (recorder) as recorder (audio.recorder)
-  carried song:from-audio-in (keys) as voice (audio.voice)
+  carried song:from-audio-in (keys) as piano (instrument.piano)
   lost song: track "Lead": the automation lane lane0: it moved parameter 0 of recorder, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== canvas-input, on the canvas
 patch:
-  node voice audio.voice
+  node piano instrument.piano
 layout:
-  node voice place x=200 y=0
+  node piano place x=200 y=0
 report:
   One type, a workflow of version 1.1.0: 1 folded, 0 merged
-  carried to-out (keys) as voice (audio.voice)
-  lost Input → voice: the wire from Input that was not carried over
+  carried to-out (keys) as piano (instrument.piano)
+  lost Input → piano: the wire from Input that was not carried over
 
 ===== canvas-input, in a song
 patch:
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   wire transport.beat -> lead.clock
 layout:
-  node voice place x=1420 y=0
+  node piano place x=1420 y=0
   node transport place x=1020 y=0
   node lead place x=1020 y=1098
 song:
@@ -1794,8 +1794,8 @@ song:
   node c clip track="lead" source="riff" at=0 len=3840
 report:
   One type, a workflow of version 1.1.0: 1 folded, 0 merged
-  carried song:to-out (keys) as voice (audio.voice)
-  lost Input → voice: the wire from Input that was not carried over
+  carried song:to-out (keys) as piano (instrument.piano)
+  lost Input → piano: the wire from Input that was not carried over
   lost song: track "Lead": the node it played (canvas-input) was not carried, see above; the track is silent until its timeline.track node's notes are wired to an instrument
   lost song: track "Lead": the automation lane lane0: the node it moved (canvas-input) was not carried
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
@@ -1929,37 +1929,37 @@ report:
 ===== add, of sounds, on the canvas
 patch:
   node mix audio.mix
-  node voice audio.voice
-  node voice2 audio.voice
+  node piano instrument.piano
+  node piano2 instrument.piano
   node out audio.out
-  wire voice.audio -> mix.a
-  wire voice2.audio -> mix.b
+  wire piano.audio -> mix.a
+  wire piano2.audio -> mix.b
   wire mix.audio -> out.audio
 layout:
   node mix place x=0 y=0
-  node voice place x=400 y=0
-  node voice2 place x=800 y=0
+  node piano place x=400 y=0
+  node piano2 place x=800 y=0
   node out place x=1200 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (add) as mix (audio.mix)
-  carried from-in-1 (keys) as voice (audio.voice)
-  carried from-in-2 (keys) as voice2 (audio.voice)
+  carried from-in-1 (keys) as piano (instrument.piano)
+  carried from-in-2 (keys) as piano2 (instrument.piano)
   carried to-out (speaker) as out (audio.out)
 
 ===== add, of sounds, in a song
 patch:
   node mix audio.mix
-  node voice audio.voice
-  node voice2 audio.voice
+  node piano instrument.piano
+  node piano2 instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> mix.a
-  wire voice2.audio -> mix.b
+  wire piano.audio -> mix.a
+  wire piano2.audio -> mix.b
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire mix.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -1967,8 +1967,8 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node mix place x=1200 y=0
-  node voice place x=1600 y=0
-  node voice2 place x=2000 y=0
+  node piano place x=1600 y=0
+  node piano2 place x=2000 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2400 y=0
@@ -1982,53 +1982,53 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (add) as mix (audio.mix)
-  carried song:from-in-1 (keys) as voice (audio.voice)
-  carried song:from-in-2 (keys) as voice2 (audio.voice)
+  carried song:from-in-1 (keys) as piano (instrument.piano)
+  carried song:from-in-2 (keys) as piano2 (instrument.piano)
   lost song: track "Lead": the automation lane lane0: it moved parameter 0 of add, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== add, of numbers, on the canvas
 patch:
   node add ctl.add
   node midi midi.in
   node midi2 midi.in
-  node voice audio.voice
+  node piano instrument.piano
   wire midi.control -> add.a
   wire midi2.control -> add.b
-  wire add.value -> voice.pedal
+  wire add.value -> piano.pedal
 layout:
   node add place x=0 y=0
   node midi place x=400 y=0
   node midi2 place x=800 y=0
-  node voice place x=1200 y=0
+  node piano place x=1200 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (add) as add (ctl.add)
   carried from-in-1 (midi) as midi (midi.in)
   carried from-in-2 (midi) as midi2 (midi.in)
-  carried to-out (keys) as voice (audio.voice)
+  carried to-out (keys) as piano (instrument.piano)
 
 ===== add, of numbers, in a song
 patch:
   node add ctl.add
   node midi midi.in
   node midi2 midi.in
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   wire midi.control -> add.a
   wire midi2.control -> add.b
-  wire add.value -> voice.pedal
+  wire add.value -> piano.pedal
   wire transport.beat -> lead.clock
 layout:
   node add place x=1200 y=0
   node midi place x=1600 y=0
   node midi2 place x=2000 y=0
-  node voice place x=2400 y=0
+  node piano place x=2400 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
 song:
@@ -2042,7 +2042,7 @@ report:
   carried song:it (add) as add (ctl.add)
   carried song:from-in-1 (midi) as midi (midi.in)
   carried song:from-in-2 (midi) as midi2 (midi.in)
-  carried song:to-out (keys) as voice (audio.voice)
+  carried song:to-out (keys) as piano (instrument.piano)
   lost song: track "Lead": the node it played, midi (midi.in), takes no notes; wire the track's notes to an instrument on the canvas
   lost song: track "Lead": the automation lane lane0: it moved parameter 0 of add, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
@@ -2052,37 +2052,37 @@ report:
 ===== subtract, of sounds, on the canvas
 patch:
   node subtract audio.subtract
-  node voice audio.voice
-  node voice2 audio.voice
+  node piano instrument.piano
+  node piano2 instrument.piano
   node out audio.out
-  wire voice.audio -> subtract.a
-  wire voice2.audio -> subtract.b
+  wire piano.audio -> subtract.a
+  wire piano2.audio -> subtract.b
   wire subtract.audio -> out.audio
 layout:
   node subtract place x=0 y=0
-  node voice place x=400 y=0
-  node voice2 place x=800 y=0
+  node piano place x=400 y=0
+  node piano2 place x=800 y=0
   node out place x=1200 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (subtract) as subtract (audio.subtract)
-  carried from-in-1 (keys) as voice (audio.voice)
-  carried from-in-2 (keys) as voice2 (audio.voice)
+  carried from-in-1 (keys) as piano (instrument.piano)
+  carried from-in-2 (keys) as piano2 (instrument.piano)
   carried to-out (speaker) as out (audio.out)
 
 ===== subtract, of sounds, in a song
 patch:
   node subtract audio.subtract
-  node voice audio.voice
-  node voice2 audio.voice
+  node piano instrument.piano
+  node piano2 instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   node lead-pan audio.pan
   node lead-out audio.out
-  wire voice.audio -> subtract.a
-  wire voice2.audio -> subtract.b
+  wire piano.audio -> subtract.a
+  wire piano2.audio -> subtract.b
   wire transport.beat -> lead.clock
-  wire lead.notes -> voice.notes
+  wire lead.notes -> piano.notes
   wire subtract.audio -> lead-pan.audio
   wire lead-pan.audio -> lead-out.audio
   wire lead.gain -> lead-out.volume
@@ -2090,8 +2090,8 @@ patch:
   wire lead.pan -> lead-pan.pan
 layout:
   node subtract place x=1200 y=0
-  node voice place x=1600 y=0
-  node voice2 place x=2000 y=0
+  node piano place x=1600 y=0
+  node piano2 place x=2000 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
   node lead-pan place x=2400 y=0
@@ -2105,53 +2105,53 @@ song:
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried song:it (subtract) as subtract (audio.subtract)
-  carried song:from-in-1 (keys) as voice (audio.voice)
-  carried song:from-in-2 (keys) as voice2 (audio.voice)
+  carried song:from-in-1 (keys) as piano (instrument.piano)
+  carried song:from-in-2 (keys) as piano2 (instrument.piano)
   lost song: track "Lead": the automation lane lane0: it moved parameter 0 of subtract, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport
   added lead (timeline.track): plays the song's track "Lead"
   added lead-pan (audio.pan): the pan of "Lead"'s strip: its timeline.track node's pan moves it
   added lead-out (audio.out): the output of "Lead"'s strip: its gain, mute and solo, and its meter
-  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"voice"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
+  song {"name":"A song","tracks":[{"id":"lead","name":"Lead","plays":"piano"}],"clips":1,"notes":1,"sounds":0,"locations":0,"lanes":0,"tempo":"120 BPM in 4/4","transport":"transport","transportMade":true,"joined":false}
 
 ===== subtract, of numbers, on the canvas
 patch:
   node subtract ctl.subtract
   node midi midi.in
   node midi2 midi.in
-  node voice audio.voice
+  node piano instrument.piano
   wire midi.control -> subtract.a
   wire midi2.control -> subtract.b
-  wire subtract.value -> voice.pedal
+  wire subtract.value -> piano.pedal
 layout:
   node subtract place x=0 y=0
   node midi place x=400 y=0
   node midi2 place x=800 y=0
-  node voice place x=1200 y=0
+  node piano place x=1200 y=0
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
   carried it (subtract) as subtract (ctl.subtract)
   carried from-in-1 (midi) as midi (midi.in)
   carried from-in-2 (midi) as midi2 (midi.in)
-  carried to-out (keys) as voice (audio.voice)
+  carried to-out (keys) as piano (instrument.piano)
 
 ===== subtract, of numbers, in a song
 patch:
   node subtract ctl.subtract
   node midi midi.in
   node midi2 midi.in
-  node voice audio.voice
+  node piano instrument.piano
   node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4
   node lead timeline.track
   wire midi.control -> subtract.a
   wire midi2.control -> subtract.b
-  wire subtract.value -> voice.pedal
+  wire subtract.value -> piano.pedal
   wire transport.beat -> lead.clock
 layout:
   node subtract place x=1200 y=0
   node midi place x=1600 y=0
   node midi2 place x=2000 y=0
-  node voice place x=2400 y=0
+  node piano place x=2400 y=0
   node transport place x=800 y=0
   node lead place x=800 y=1098
 song:
@@ -2165,7 +2165,7 @@ report:
   carried song:it (subtract) as subtract (ctl.subtract)
   carried song:from-in-1 (midi) as midi (midi.in)
   carried song:from-in-2 (midi) as midi2 (midi.in)
-  carried song:to-out (keys) as voice (audio.voice)
+  carried song:to-out (keys) as piano (instrument.piano)
   lost song: track "Lead": the node it played, midi (midi.in), takes no notes; wire the track's notes to an instrument on the canvas
   lost song: track "Lead": the automation lane lane0: it moved parameter 0 of subtract, which that node does not have
   added transport (ctl.transport): plays the song at 120 BPM in 4/4: the patch had no transport

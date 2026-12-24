@@ -5,9 +5,10 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { DRUM_BANK, GM_PROGRAMS, isCurrent, soundfontName, soundfontRows, voiceRows } from '../coreInstruments';
+import { DRUM_BANK, isCurrent, soundfontName, soundfontRows } from '../coreInstruments';
 import { freeZone, listedZones, wavRoot, zoneForKey, zonesOf } from '../coreSampler';
 import { writeWav } from '../coreSamples';
+import { GM_PROGRAMS } from '../recorded';
 import { notesSourceOf } from '../useHeldKeys';
 
 /** A short WAV with a `smpl` chunk naming `unity` and `fraction` of a semitone. */
@@ -70,19 +71,12 @@ describe('the sampler on the page', () => {
     });
 });
 
-describe('the voice pickers', () => {
+describe('the picker of a SoundFont', () => {
     it('knows the 128 General MIDI programs in order', () => {
         expect(GM_PROGRAMS).toHaveLength(128);
         expect(soundfontName(0, 40)).toBe(GM_PROGRAMS[40]!.name);
         expect(soundfontName(DRUM_BANK, 0)).toBe('Drum kit');
         expect(soundfontName(3, 7)).toBe('Bank 3, preset 7');
-    });
-
-    it('lists sixteen families, and finds catalogue instruments by name with the family each plays', () => {
-        expect(voiceRows('').flatMap((group) => group.rows)).toHaveLength(16);
-        const found = voiceRows('violin').find((group) => group.label === 'Instruments');
-        expect(found?.rows.length).toBeGreaterThan(0);
-        expect(found!.rows.every((row) => typeof row.sets.family === 'number' && row.hint)).toBe(true);
     });
 
     it('offers the drum kit in bank 128 and marks the row a node plays', () => {
