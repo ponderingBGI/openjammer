@@ -40,9 +40,9 @@ async function take(page: Page, id: string) {
     return (x: number, y: number, steps = 6) => page.mouse.move(from.x + x, from.y + y, { steps });
 }
 
-/** To and fro as quickly as a hand does it, also where the computer is slow: few places on each stroke. */
+/** To and fro as quickly as a hand does it, also where the computer is slow: every place takes a picture's time. */
 async function shake(hand: Awaited<ReturnType<typeof take>>): Promise<void> {
-    for (const x of [50, -45, 50, -45]) await hand(x, 0, 2);
+    for (const x of [50, -45, 50, -45]) await hand(x, 0, 3);
 }
 
 test('a shaken effect comes out of its cable, goes into another, and one undo puts it back', async ({ page }) => {
