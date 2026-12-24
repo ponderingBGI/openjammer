@@ -344,16 +344,18 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                 for (const row of DECK_ROWS) if (leads(row)) for (const player of playersIn(session.patch, this.id, row)) heard.add(player);
                 for (const row of this.involved) {
                     for (const player of leads(row) ? [] : playersIn(session.patch, this.id, row)) {
-                        if (!heard.has(player) && !heardBeside(session, this.id, player)) void this.rest(player);
+                        if (!heard.has(player) && !heardBeside(session, this.id, player)) void this.rest(player, row);
                     }
                 }
                 this.involved.clear();
             }, RESTS);
         }
 
-        /** Stop a song nobody hears, and keep where it was. */
-        private async rest(player: string): Promise<void> {
+        /** Stop a song nobody hears, and keep where it was. One that was called again before the engine said where stays. */
+        private async rest(player: string, row: number): Promise<void> {
             const [place, now] = await Promise.all([askNow(session, `${player}.position`), transportNow(session)]);
+            const { front, coming, waiting } = this.said!;
+            if (this.ended || [front, coming, waiting, this.back?.to].includes(row)) return;
             this.rested.set(player, { place, beat: now?.position ?? 0, time: performance.now() });
             void session.fire(`${player}.stop`);
         }
@@ -414,8 +416,10 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
         /** Have a song that rests go on where it would be by now, unheard until its row is back. */
         private async resume(player: string, still: () => boolean): Promise<void> {
             if (isKept(session.patch, player)) return runLoop(session, player);
-            if ((await askNow(session, `${player}.playing`)) > 0) return;
-            const [was, own, long] = [this.rested.get(player), await ownTempo(session, player), await askNow(session, `${player}.length`)];
+            const was = this.rested.get(player);
+            // A stop that was just sent may not have run yet.
+            if (!(was && performance.now() - was.time < RESTS) && (await askNow(session, `${player}.playing`)) > 0) return;
+            const [own, long] = [await ownTempo(session, player), await askNow(session, `${player}.length`)];
             if (startOf(session.patch, player) !== AT_ONCE) await binding.applyEdit(() => [`set ${player}.start ${AT_ONCE}`], '', { record: false, aside: true });
             const now = await surelyNow(session);
             if (!still()) return;

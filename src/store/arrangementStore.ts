@@ -17,7 +17,7 @@ import { goneTo } from '../song/shiftTime';
 import { buildTempoMap, sampleToTick, tempoAt, tickToSample } from '../song/tempoMap';
 import { applyVerbs, type Verb } from '../song/verbs';
 import { unboundTracks } from '../song/trackBinding';
-import type { Arrangement, AudioSource } from '../song/types';
+import type { Arrangement, ArrangementClip, AudioSource } from '../song/types';
 import type { TakenNote } from '../song/takenNotes';
 import type { TempoMap } from '../core/wire';
 import { framesPerTick } from '../song/loopTempo';
@@ -238,10 +238,11 @@ export async function gestureOver(): Promise<void> {
 }
 
 /**
- * A sound of the library, or a part of one `from` a second on and `ticks` long; or a file, which may begin with a `lead`
+ * A sound of the library, or a part of one `from` a second on and `ticks` long, which follows the song from its own
+ * `bpm`, goes round as a clip does and fades in and out over so many ticks, at equal power; or a file, which may begin with a `lead`
  * of that many frames that is not heard until its edge is pulled out.
  */
-export type SoundDrop = { blob: string; name?: string; from?: number; ticks?: number; gain?: number } | { file: File; name?: string; lead?: number; layer?: number };
+export type SoundDrop = { blob: string; name?: string; from?: number; ticks?: number; gain?: number; bpm?: number; round?: number; into?: number; fades?: readonly [into: number, out: number] } | { file: File; name?: string; lead?: number; layer?: number };
 
 /** What a sound let go on the timeline is called before it is in the song. */
 export const soundName = (sound: SoundDrop): string => (sound.name ?? ('file' in sound ? sound.file.name : 'the sound'));
@@ -277,6 +278,13 @@ function playedTicks(map: TempoMap, startTick: number, source: AudioSource, lead
 /** Where sounds go: one after the other on a track of the song, or, by their names, each on a track of its own that `verbs` make. */
 export type SoundPlace = string | ((names: string[]) => { trackIds: string[]; verbs: Verb[] });
 
+/** Fades of so many ticks as a clip of this length has them: the two never meet. */
+function fadesOf([into, out]: readonly [into: number, out: number], long: number): Pick<ArrangementClip, 'fadeIn' | 'fadeOut'> {
+    const lengthTick = Math.max(0, Math.min(Math.round(into), long));
+    const left = Math.min(Math.round(out), long - lengthTick);
+    return { ...(lengthTick > 0 ? { fadeIn: { lengthTick, shape: 'constantPower' } } : {}), ...(left > 0 ? { fadeOut: { lengthTick: left, shape: 'constantPower' } } : {}) };
+}
+
 /**
  * Bring sounds into the song at `tick`. Each becomes a source of the song
  * (unless the song has those bytes already) and a clip of it, as long as the
@@ -291,14 +299,14 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     if (!songTakesSounds()) return { clipIds: [], problems: [NO_SOUNDS] };
     const sources: AudioSource[] = [];
     /** How much of each stays unheard at its start, on which layer it goes, how long at most and how loud. */
-    const cuts: Array<{ lead: number; layer: number; ticks?: number; gain?: number }> = [];
+    const cuts: Array<{ lead: number; layer: number; ticks?: number; gain?: number; bpm?: number; round?: number; into?: number; fades?: readonly [into: number, out: number] }> = [];
     const problems: string[] = [];
     for (const sound of sounds) {
         const source = await bringSound(sound);
         if (typeof source === 'string') problems.push(`${soundName(sound)} could not go into the song: ${source}`);
         else {
-            // What was sung or played here, and a part of a song, is as it was played; a loop goes with the song.
-            const bpm = 'lead' in sound || 'from' in sound ? 0 : await loopTempo(source);
+            // What was sung or played here is as it was played; a loop goes with the song, and a part of one as it is told.
+            const bpm = 'lead' in sound || 'from' in sound ? ('bpm' in sound && sound.bpm) || 0 : await loopTempo(source);
             sources.push(bpm ? { ...source, naturalBpm: bpm } : source);
             cuts.push({ lead: 'from' in sound ? Math.round((sound.from ?? 0) * source.sampleRate) : 0, layer: 0, ...sound });
         }
@@ -319,15 +327,21 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     const known = new Set(Object.keys(arr.sources ?? {}));
     let startTick = Math.max(0, Math.round(tick));
     const clipIds = sources.map((brought, at) => {
-        const { lead, layer, ticks = Infinity, gain = 1 } = cuts[at]!;
+        const { lead, layer, ticks = Infinity, gain = 1, bpm: told, round, into, fades = [0, 0] } = cuts[at]!;
         const here = arr.sources?.[brought.id];
-        const source = here?.kind === 'audio' ? here : brought;
-        const whole = source.naturalBpm ? wholeBeats((source.frames - lead) / framesPerTick(source, arr), arr.ppq) : playedTicks(map, startTick, source, lead);
-        const lengthTick = Math.max(1, Math.round(Math.min(ticks, whole)));
+        let source = here?.kind === 'audio' ? here : brought;
+        // It lay here at its own speed, which is the song's: from now on it follows.
+        if (here && told && !source.naturalBpm) {
+            source = { ...source, naturalBpm: told };
+            verbs.push({ kind: 'setSourceBpm', sourceId: source.id, bpm: told });
+        }
+        const own = (source.frames - lead) / framesPerTick(source, arr);
+        const whole = source.naturalBpm ? (told ? own : wholeBeats(own, arr.ppq)) : playedTicks(map, startTick, source, lead);
+        const lengthTick = Math.max(1, Math.round(round ? ticks : Math.min(ticks, whole)));
         const id = store.mintId('clip');
         if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
         known.add(source.id);
-        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick, ...(lead ? { sourceStart: lead } : {}), ...(layer ? { layerIndex: layer } : {}), ...(gain === 1 ? {} : { gain }) } });
+        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick, ...(lead ? { sourceStart: lead } : {}), ...(round ? { round: Math.round(round) } : {}), ...(into ? { into: Math.round(into) } : {}), ...(layer ? { layerIndex: layer } : {}), ...(gain === 1 ? {} : { gain }), ...fadesOf(fades, lengthTick) } });
         if (typeof on === 'string') startTick += lengthTick;
         return id;
     });
