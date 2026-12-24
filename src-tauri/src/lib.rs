@@ -4,13 +4,15 @@
 //! `../dist` in a release build). The sound comes from the engine in `core/`:
 //! `oj serve` in its own process, started and supervised by [`core_engine`]. The
 //! page talks to that engine itself, over the door the shell hands it; the
-//! commands below are what only the app can do (projects, updates, an agent outside the app).
+//! commands below are what only the app can do (projects, the person's sample folders, updates, an
+//! agent outside the app).
 
 mod agent_program;
 mod awake;
 mod backup;
 mod chatgpt;
 mod core_engine;
+mod folders;
 mod fs;
 mod logging;
 mod update_gate;
@@ -182,6 +184,10 @@ pub fn run() {
             agent_program::agent_program,
             agent_program::agent_extension_open,
             awake::core_playing,
+            folders::folder_pick,
+            folders::folder_list,
+            folders::folder_read,
+            folders::folder_add,
             chatgpt::chatgpt_sign_in,
             chatgpt::chatgpt_stop,
             chatgpt::chatgpt_token,

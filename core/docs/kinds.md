@@ -311,6 +311,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.compressor`, `audio.duck` | evens a sound out; makes one sound step back while another is heard, as a pad under a kick |
 | `audio.tuner` | the key a sound is nearest to and how many cents off, to tune a string or a voice by |
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
+| `audio.decks` | up to eight sounds, one in front; `go` brings another in on the transport's next phrase, over so many bars: it rises without its lows, the basses change hands half way, the old one falls away (`kinds/audio.decks/README.md`, `examples/decks.oj`) |
 | `audio.isolator` | a DJ mixer's three knobs, low, mid and high, each from gone to twice as loud |
 | `audio.tune` | puts a voice in tune while it is sung, a few milliseconds late: natural, or hard from key to key |
 | `audio.vocoder` | a synth that speaks what is said into it, the robot voice |

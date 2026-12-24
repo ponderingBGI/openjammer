@@ -29,11 +29,15 @@ import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
 import { isPluginParam, pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import { KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE } from '../components/params/paramModel';
+import { useLibraryStore } from '../store/libraryStore';
 import type { ParamDecl } from '../engine/manifest';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { dialWords, isKey, leastWord, portWords } from './portWords';
+import { songCalled } from './coreLibrary';
+import { parseBlobRef } from './coreLive';
+import { PLAYER } from './playsAtOnce';
 import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { mixesOf, wayTo } from './faderLast';
 import { holdOf, jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
@@ -466,7 +470,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
     multiplier: { width: 190, height: 216 },
     pan: { width: 190, height: 228 },
     width: { width: 190, height: 228 },
-    speaker: { width: 232, height: 262 },
+    speaker: { width: 232, height: 312 },
 };
 
 /** The cards that are taller than the others until they are opened. */
@@ -645,6 +649,12 @@ export function positionOf(model: CoreModel, overlay: CoreOverlay, id: string): 
     return overlay.positions.get(id) ?? placeOf(model.layout, id) ?? overlay.auto.get(id) ?? { x: 0, y: 0 };
 }
 
+/** What the song of a player is called, on its card as on the shelf. */
+function titleOf({ kind, sets }: { kind: string; sets: ReadonlyMap<string, string> }): string | undefined {
+    const song = kind === PLAYER ? parseBlobRef(sets.get('song') ?? '') : null;
+    return song ? songCalled(useLibraryStore.getState().items, song) : undefined;
+}
+
 /** One projected node. */
 function projectNode(
     model: CoreModel,
@@ -701,10 +711,10 @@ function projectNode(
     };
     if (pluginId) projected.pluginId = pluginId;
     const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
-    // A voice nobody named is called by what it plays, anything else by what it is, also a plugin that is not here;
+    // A voice or a player nobody named is called by what it plays, anything else by what it is, also a plugin that is not here;
     // a card of an older face, which draws several kinds, by its kind.
     const itself = pluginId ? (kind ? cardName(kind) : kindLabel(node.kind)) : face && kind ? kindTitle(kind) : undefined;
-    const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : itself));
+    const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : titleOf(node) ?? itself));
     if (name && (given || pluginId || name !== getNodeDefinition(type).name)) projected.name = name;
     if (given) projected.named = true;
     return projected;

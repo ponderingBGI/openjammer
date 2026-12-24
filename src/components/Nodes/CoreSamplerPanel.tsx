@@ -33,12 +33,16 @@ import { parseBlobRef } from '../../core/coreLive';
 import { sentShare, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleInfo, type SampleLoad, type SoundLetGo } from '../../core/coreSamples';
+import { asSample } from '../../core/playerSongs';
 import { fileOf, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
+import { AS_PADS, keepOnPad, speakerFor } from '../../core/keepHeard';
+import { whenKept } from '../../core/keptDrag';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { freePad, freeZone, listedZones, padsOf, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
 import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
 import { useLibraryStore } from '../../store/libraryStore';
 import { useGraphStore } from '../../store/graphStore';
+import { carriesFiles } from '../../utils/droppedFiles';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { isBlackKey, noteLabel } from '../controls/noteNames';
@@ -48,14 +52,14 @@ import { SamplePads } from './drawn/SamplePads';
 import './SamplerNode.css';
 import './CoreSamplerPanel.css';
 
-const carries = (event: DragEvent) => event.dataTransfer.types.includes('Files') || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
+const carries = (event: DragEvent) => carriesFiles(event.dataTransfer) || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
 
 /**
  * Loading into a zone: a file, a library row, or nothing (taking it out).
  * Each action on a zone takes its turn, and a file still being read when a
  * later one comes neither sets the zone nor reports: the later choice stands.
  */
-function useZoneLoader(node: GraphNode) {
+function useZoneLoader(node: GraphNode, fresh: boolean) {
     const binding = useCoreRuntime((state) => state.binding);
     const [loads, setLoads] = useState<Record<number, SampleLoad | null>>({});
     const turns = useRef<Record<number, number>>({});
@@ -67,8 +71,9 @@ function useZoneLoader(node: GraphNode) {
     const report = (n: number, still: () => boolean) => (load: SampleLoad | null) => {
         if (still()) setLoads((was) => ({ ...was, [n]: load }));
     };
+    const refused = (n: number, still: () => boolean) => (error: Error) => report(n, still)({ stage: 'refused', name: '', reason: error.message });
     /** With the key it sounds at, when it is a new pad. */
-    const keyed = (n: number, root: number | undefined) => (root === undefined ? undefined : { [rootPort(n)]: String(root) });
+    const keyed = (n: number, root: number | undefined) => (root === undefined ? undefined : { [rootPort(n)]: String(root), ...(fresh ? AS_PADS : {}) });
     const file = (n: number, chosen: File | undefined, root?: number) => {
         if (!chosen || !binding) return;
         const still = turn(n);
@@ -78,11 +83,12 @@ function useZoneLoader(node: GraphNode) {
     const constant = (n: number, named: string, root?: number) => {
         if (!binding) return;
         const still = turn(n);
-        void binding.setInput(node.id, zonePort(n), named, 'Load sample', keyed(n, root)).then((ok) => ok && report(n, still)(null));
+        void asSample(binding.session, named).then((read) => still() && binding.setInput(node.id, zonePort(n), read, 'Load sample', keyed(n, root)))
+            .then((ok) => ok && report(n, still)(null), refused(n, still));
     };
     const take = (n: number, what: SoundLetGo, root?: number) => {
-        if ('constant' in what) constant(n, what.constant, root);
-        else file(n, what.file, root);
+        if ('constant' in what) whenKept(what.constant, (named) => constant(n, named, root));
+        else void what.file().then((read) => file(n, read, root), () => undefined);
     };
     /** Take a zone's sample out, and a later zone's root with it, as one step of undo. */
     const clear = (n: number) => {
@@ -100,7 +106,7 @@ function useZoneLoader(node: GraphNode) {
     const row = (n: number, chosen: CoreLibraryRow) => {
         if (!binding) return;
         const still = turn(n);
-        void loadOnNode(binding, node.id, zonePort(n), chosen).then((ok) => ok && report(n, still)(null));
+        void loadOnNode(binding, node.id, zonePort(n), chosen).then((ok) => ok && report(n, still)(null), refused(n, still));
     };
     return { loads, file, take, clear, row };
 }
@@ -180,7 +186,7 @@ function LibraryChoice({ onChoose, label }: { onChoose: (row: CoreLibraryRow) =>
     // The list scrolls under the wheel; the canvas does not pan.
     const { ref: wheelRef } = useScrollCapture<HTMLDivElement>({ capture: false });
     const rows = useMemo(
-        () => (list ? libraryRows(list, items, query, null).filter((row) => row.blob.where !== 'missing' && /\.wav$/i.test(fileOf(row.blob))) : []),
+        () => (list ? libraryRows(list, items, query).filter((row) => row.blob.where !== 'missing' && /\.wav$/i.test(fileOf(row.blob))) : []),
         [list, items, query],
     );
     return <div className="core-sampler__library">
@@ -395,6 +401,8 @@ const DIALS: ReadonlyArray<{ port: string; label: string; min: number; max: numb
     { port: 'release', label: 'RELEASE', min: 0.001, max: 10, log: true, fallback: 0.12, format: (v) => (v < 1 ? `${Math.round(v * 1000)} ms` : `${v.toFixed(2)} s`) },
 ];
 
+/** What a keyboard's one cable carries. */
+const WITH_KEYS: ReadonlySet<string> = new Set(['notes', 'bend', 'pedal']);
 /** The dials that change a pad: with its pedal down and its level held, the others do nothing one hears. */
 const PAD_DIALS: ReadonlySet<string> = new Set(['level', 'attack']);
 
@@ -429,8 +437,10 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     const data = node.data as Record<string, unknown>;
     const driven = (data.coreDriven ?? {}) as Record<string, string>;
     const missing = useCoreLive((state) => state.missing);
-    const loader = useZoneLoader(node);
     const bare = useMemo(() => zonesOf(data), [data]);
+    /** With no sample at all it begins as pads. */
+    const fresh = bare.every(({ n, constant }) => !constant && !driven[zonePort(n)]);
+    const loader = useZoneLoader(node, fresh);
     const infos = useSampleInfos(bare);
     const zones = useMemo(() => {
         const roots = new Map([...infos].map(([hash, info]) => [hash, info.root]));
@@ -447,11 +457,13 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     const firstInfo = infos.get(parseBlobRef(first.constant)?.hash ?? '');
     const pads = useMemo(() => padsOf(zones, data.pedal), [zones, data.pedal]);
     const hit = pads.length > 0;
-    const newRoot = hit ? freePad(pads) : undefined;
+    const newRoot = hit || fresh ? freePad(pads) : undefined;
+    const binding = useCoreRuntime((state) => state.binding);
+    const speaker = useCoreRuntime((state) => (hit || fresh) && state.binding ? speakerFor(state.binding, node.id) : null);
     const rows = hit ? pads : shownMore;
     const zoneOf = useCallback((key: number) => zoneForKey(zones, key, transpose), [zones, transpose]);
-    /** A cable into what is folded is seen where it ends; a sample that is missing is asked for. */
-    const inUse = Object.keys(driven).some((port) => port !== 'notes') || zones.some((zone) => missing.has(parseBlobRef(zone.constant)?.hash ?? ''));
+    /** A cable into what is folded is seen where it ends, but for those that come along with the keys; a sample that is missing is asked for. */
+    const inUse = Object.keys(driven).some((port) => !WITH_KEYS.has(port)) || zones.some((zone) => missing.has(parseBlobRef(zone.constant)?.hash ?? ''));
     const rest = <>
         {!hit && <MainSlot node={node} zone={first} info={firstInfo} loader={loader} from={driven[zonePort(1)]} />}
         {(first.constant || shownMore.length > 0) && <section className="core-sampler__zones" aria-label={`${node.id} zones`}>
@@ -506,7 +518,19 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     return <div className="core-sampler sampler-body" data-core-live-panel="audio.sampler" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     }}>
-        {hit && <SamplePads node={node.id} zones={pads} infos={infos} transpose={transpose} from={driven.notes} zoneOf={zoneOf} carries={carries} onSound={loader.take} />}
-        {hit ? <NodeFold shown={inUse}><div className="sampler-body">{rest}</div></NodeFold> : rest}
+        {(hit || fresh) && <SamplePads
+            node={node.id}
+            zones={pads}
+            infos={infos}
+            transpose={transpose}
+            from={driven.notes}
+            zoneOf={zoneOf}
+            carries={carries}
+            onSound={loader.take}
+            speaker={free !== null && newRoot !== undefined ? speaker : null}
+            onKeep={(what) => (binding ? keepOnPad(binding, node.id, what) : Promise.resolve(false))}
+            onNew={(sound) => { if (free !== null) loader.take(free, sound, newRoot); }}
+        />}
+        {hit || fresh ? <NodeFold shown={inUse}><div className="sampler-body">{rest}</div></NodeFold> : rest}
     </div>;
 }

@@ -74,13 +74,13 @@ const DEFAULT_ZOOM = 1;
 /** Where a fresh view puts the patch's corner: clear of the controls in the top corners. */
 const HOME: Position = { x: 0, y: 56 };
 
-/** What the controls and the dock cover of the canvas, so a fitted view goes between them. */
-let covered = { top: HOME.y, bottom: 0 };
-export function setCanvasCovered(bottom: number): void {
-    covered = { ...covered, bottom };
+/** What the controls, the dock and the open library cover of the canvas, so a fitted view goes between them. */
+let covered = { top: HOME.y, right: 0, bottom: 0 };
+export function setCanvasCovered(more: Partial<typeof covered>): void {
+    covered = { ...covered, ...more };
 }
 
-export const canvasCovered = (): Readonly<{ top: number; bottom: number }> => covered;
+export const canvasCovered = (): Readonly<typeof covered> => covered;
 
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
     // Initial State

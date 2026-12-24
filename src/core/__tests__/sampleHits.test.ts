@@ -8,7 +8,7 @@ const HASH = 'a'.repeat(64);
 function beat(hits: number[]): FoundSong {
     const bands = new Uint8Array(300 * 3);
     for (const hit of hits) bands.fill(200, Math.round(hit * 150) * 3, Math.round(hit * 150) * 3 + 30);
-    return { seconds: 2, bpm: 120, first: 0, bands, hits };
+    return { seconds: 2, bpm: 120, first: 0, loud: -14, peak: 1, bands, hits };
 }
 const none = new Map<string, string>();
 

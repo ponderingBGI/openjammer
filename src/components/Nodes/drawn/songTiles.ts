@@ -24,8 +24,8 @@ export function loudest(bands: Uint8Array): number {
     return most;
 }
 
-/** Paint columns of a wave around the middle of a canvas, `each` columns of the song in every one drawn. */
-export function paintWave(to: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D, bands: Uint8Array, from: number, count: number, each: number, height: number, most: number, palette: Palette): void {
+/** Paint columns of a wave around the middle of a canvas, `each` columns of the song in every one drawn. `share` is how much of a band is there at a column. */
+export function paintWave(to: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D, bands: Uint8Array, from: number, count: number, each: number, height: number, most: number, palette: Palette, share: (band: number, at: number) => number = () => 1): void {
     const middle = height / 2;
     const columns = bands.length / 3;
     palette.forEach((colour, band) => {
@@ -33,7 +33,7 @@ export function paintWave(to: OffscreenCanvasRenderingContext2D | CanvasRenderin
             let loud = 0;
             const [first, last] = [Math.floor((from + at) * each), Math.max(Math.floor((from + at) * each) + 1, Math.floor((from + at + 1) * each))];
             for (let column = Math.max(0, first); column < Math.min(columns, last); column++) loud = Math.max(loud, bands[3 * column + band]!);
-            return loud ? Math.max(1, (loud / most) ** 0.85 * TALL[band]! * (middle - 2)) : 0;
+            return loud && share(band, at) ? Math.max(1, (loud / most) ** 0.85 * TALL[band]! * (middle - 2) * share(band, at)) : 0;
         };
         const highs = Array.from({ length: count }, (_, at) => high(at));
         to.beginPath();
