@@ -6,6 +6,7 @@
 //! with sums and with functions that give the same bits everywhere, so a
 //! page and a computer find the same.
 
+use crate::loud::Loud;
 use crate::Grid;
 
 /// Columns of the drawing in a second.
@@ -38,6 +39,10 @@ pub struct Found {
     pub grid: Grid,
     /// How sure that is, from 0 to 1.
     pub sure: f64,
+    /// How loud it is by ear, in LUFS.
+    pub loud: f64,
+    /// Its highest sample, 1 at full scale.
+    pub peak: f32,
     /// The frames its strong attacks begin on, in order.
     pub onsets: Vec<u32>,
     /// The drawing: for each 150th of a second the peak of the lows, the
@@ -98,6 +103,7 @@ pub struct Finder {
     deep: [Filter; 2],
     every: u32,
     notes: Vec<f32>,
+    ear: Loud,
 }
 
 /// The frames the strong attacks of a sound begin on, in order: what a splice
@@ -142,6 +148,7 @@ impl Finder {
             deep: [filter(900.0, false); 2],
             every: (rate / NOTES).max(1),
             notes: Vec::new(),
+            ear: Loud::new(rate),
         };
         finder.column = finder.end_of(1, COLUMNS);
         finder.hop = finder.end_of(1, HOPS);
@@ -156,6 +163,7 @@ impl Finder {
     /// The next samples of the song.
     pub fn push(&mut self, samples: &[f32]) {
         for frame in samples.chunks_exact(self.channels) {
+            self.ear.push(frame);
             let mono = frame.iter().sum::<f32>() / self.channels as f32;
             for (band, filters) in self.filters.iter_mut().enumerate() {
                 let heard = filters.iter_mut().fold(mono, |x, filter| filter.run(x));
@@ -205,6 +213,8 @@ impl Finder {
             frames: self.frames,
             grid,
             sure,
+            loud: self.ear.whole(),
+            peak: self.ear.peak(),
             onsets: strong(&attacks),
             bands: self.bands,
         }

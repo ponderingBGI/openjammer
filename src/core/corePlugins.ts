@@ -301,7 +301,7 @@ export function dropParam(node: string, port: string): void {
 }
 
 /** The inputs every plugin kind has that are the node's plumbing, not the plugin's parameters: where the song is, it hears by itself. */
-export const PLUGIN_OWN: ReadonlySet<string> = new Set(['ramp', 'more', 'state', 'song_playing', 'song_position', 'song_bpm']);
+export const PLUGIN_OWN: ReadonlySet<string> = new Set(['ramp', 'more', 'state', 'song_playing', 'song_position', 'song_bpm', 'song_bar', 'song_bar_start', 'song_per_bar', 'song_unit']);
 
 /**
  * How many of a plugin's parameters its face shows before any is chosen: few

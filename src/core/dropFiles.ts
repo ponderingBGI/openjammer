@@ -27,10 +27,11 @@ import { change, dismissAsk, nothing, put, useAddonAsks, type NotTaken } from '.
 import { addAddon, COMFY_PICTURE, isAddonOn, openerOf, setAlways, type Opener } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
 import { BLOB_MAX, blobName, parseBlobRef, sha256Hex } from './coreLive';
+import { keptBytes } from './audition';
 import { askPromptFocus } from './corePictures';
 import { useCoreRuntime } from './coreRuntime';
 import { wavRoot } from './coreSampler';
-import { asWav, fetchBlob, WAV_KINDS } from './coreSamples';
+import { asWav, WAV_KINDS } from './coreSamples';
 import { asStill } from './coreStills';
 import { inWebCore } from './coreSwitch';
 import { importWorkflow, OPENS_WORKFLOW } from './coreWorkflows';
@@ -41,11 +42,12 @@ import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { dropInSong, OPENS_SONG } from './dropSong';
 import { areNotes, intoPads, isSong, LOOP_MOST, nodesOfSounds, soundInput, type KeptSound } from './dropSounds';
 import { cameIn, installPlugins, pluginsIn, type DroppedPlugin } from './dropPlugin';
+import { DECKS, onRows } from './decks';
 import { fetchMissing } from './morePlugins';
 import { PHOTO_KIND } from './pictureRefs';
 import { findSong } from './coreSongs';
 import type { CoreSession } from './CoreSession';
-import { songLines } from './playerSongs';
+import { asSample, songLines, songOf } from './playerSongs';
 import { PLAYER } from './playsAtOnce';
 import { isLoop } from './songGrid';
 import { playerReads, soundLength } from './soundFiles';
@@ -87,15 +89,10 @@ async function comesIn(session: CoreSession, hash: string, seconds: number): Pro
 
 /** A sound as a song, its file as it was made, or null when it is short enough for a sample. */
 async function asSong(binding: CoreGraphBinding, raw: Uint8Array, fileName: string): Promise<Becomes | { why: string } | null> {
-    const said = await soundLength(raw);
-    if (said !== null && !isSong(said)) return null;
-    const plays = playerReads(raw);
-    // What the core does not read, and what nobody can tell the length of, is decoded here.
-    const wav = plays && said !== null ? null : await asWav(raw, fileName);
-    if (typeof wav === 'string' && !plays) return { why: wav };
-    const seconds = said ?? (wav && typeof wav !== 'string' ? wav.wav.frames / wav.wav.rate : 0);
-    if (!isSong(seconds)) return null;
-    const { bytes, name } = plays || typeof wav === 'string' ? { bytes: raw, name: blobName(fileName) } : wav!;
+    const song = await songOf(raw, fileName);
+    if (song === null) return null;
+    if (typeof song === 'string') return { why: song };
+    const { bytes, name, seconds } = song;
     if (bytes.length > BLOB_MAX) return { why: 'larger than 256 MiB' };
     const hash = await sha256Hex(bytes);
     const kept = await binding.session.keepBlob(hash, bytes);
@@ -141,11 +138,12 @@ async function openerHere(binding: CoreGraphBinding, file: File, addons: readonl
 /** A card of a level by its name there. */
 const localId = (card: string | undefined, holder: string | null) => (holder && card?.startsWith(`${holder}/`) ? card.slice(holder.length + 1) : card);
 
-/** Sounds as what they are together: more pads of the card they were let go on, when that has pads and room, and nodes of their own. */
+/** Sounds as what they are together: more pads or rows of the card they were let go on, when that has room, and nodes of their own. */
 const soundsOn = (card: string | undefined, holder: string | null, sounds: readonly KeptSound[]): Making => (patch) => {
     const id = localId(card, holder);
     const sets = id === undefined ? undefined : patch.nodes.get(id);
     if (sets?.kind === PLAYER && sounds.length === 1 && !patch.wires.has(`${id}.song`)) return { wanted: [], set: { id: id!, lines: songLines(id!, sets.sets, sounds[0]!.constant) } };
+    if (sets?.kind === DECKS) return { wanted: onRows(patch, id!, nodesOfSounds(sounds)) };
     if (sets?.kind !== SAMPLER) return { wanted: nodesOfSounds(sounds) };
     const { set, rest } = intoPads(sets.sets, (port) => patch.wires.has(`${id}.${port}`), sounds);
     return { wanted: nodesOfSounds(rest), set: set.length ? { id: id!, lines: set.map(([port, value]) => `set ${id}.${port} ${value}`) } : undefined };
@@ -154,7 +152,7 @@ const soundsOn = (card: string | undefined, holder: string | null, sounds: reado
 /** How a sound the project keeps plays as a song, when it is one. */
 async function storedSong(session: CoreSession, constant: string): Promise<KeptSound['song']> {
     const hash = parseBlobRef(constant)!.hash;
-    const bytes = await fetchBlob(session, hash, true);
+    const bytes = await keptBytes(session, hash);
     const seconds = bytes && playerReads(bytes) ? await soundLength(bytes) : null;
     return seconds !== null && isSong(seconds) ? comesIn(session, hash, seconds) : undefined;
 }
@@ -169,15 +167,20 @@ export async function placeSound(binding: CoreGraphBinding, constant: string, at
     if (name === undefined) return null;
     const addon = binding.session.kinds.get(SAMPLE)?.addon;
     const refused = addon && !isAddonOn(addon) ? await addAll([{ id: addon }]) : undefined;
-    // One sound let go on pads is meant for them, however long it is.
-    const sound: KeptSound = { name, constant, seconds: 0, root: null, song: await storedSong(binding.session, constant) };
-    const made = refused ? { why: refused } : await placeNodes(binding, (patch) => {
+    // One sound let go on a sample or on pads is meant for them, however long it is.
+    const plays = card === undefined ? undefined : binding.session.patch.nodes.get(card)?.kind;
+    const loads = plays !== undefined && WAV_KINDS.has(plays);
+    const song = loads ? undefined : await storedSong(binding.session, constant);
+    const read = await (song || refused ? Promise.resolve(constant) : asSample(binding.session, constant)).catch((error: Error) => error);
+    const why = read instanceof Error ? read.message : refused;
+    const sound: KeptSound = { name, constant: String(read), seconds: 0, root: null, song };
+    const made = why ? { why } : await placeNodes(binding, (patch) => {
         const id = localId(card, holder);
         const node = id === undefined ? undefined : patch.nodes.get(id);
         const input = node && soundInput(node.kind, node.sets);
         if (node?.kind === PLAYER) return soundsOn(card, holder, [sound])(patch);
-        if (input && !patch.wires.has(`${id}.${input}`)) return { wanted: [], set: { id: id!, lines: [`set ${id}.${input} ${constant}`] } };
-        return soundsOn(card, holder, [node?.kind === SAMPLER ? { ...sound, song: undefined } : sound])(patch);
+        if (input && !patch.wires.has(`${id}.${input}`)) return { wanted: [], set: { id: id!, lines: [`set ${id}.${input} ${sound.constant}`] } };
+        return soundsOn(card, holder, [sound])(patch);
     }, `Add ${name}`, at, holder);
     if ('ids' in made) return made.ids[0]!;
     toast.error(made.why);

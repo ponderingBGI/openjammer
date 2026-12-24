@@ -50,7 +50,7 @@ import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin } from '../../engine/dynamicRegistry';
 import { Jack, NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from '../../core/nodeKeys';
-import { outputShownAtRest } from '../../core/shownOutputs';
+import { isAsideOutput, outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
 import { portWords, refWords } from '../../core/portWords';
@@ -203,7 +203,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const [ins, outs] = (['in', 'out'] as const).map((side) => {
             const kindPorts = new Map(coreKind?.[side].map((port) => [port.name, port]));
             const ports = node.ports.filter((port) => port.direction === (side === 'in' ? 'input' : 'output'));
-            return restSockets(side, ports.map(({ id }) => sidePort(id, kindPorts.get(corePortName(id)))), ends[side]);
+            return restSockets(side, ports.map(({ id }) => sidePort(id, kindPorts.get(corePortName(id)), side === 'out' && isAsideOutput(coreKind, corePortName(id)))), ends[side]);
         }) as [ReturnType<typeof restSockets>, ReturnType<typeof restSockets>];
         return {
             tucked: (portId: string) => !ins.shown.has(portId) && !outs.shown.has(portId),

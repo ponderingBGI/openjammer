@@ -1241,6 +1241,12 @@ struct Service {
     /// Their journal beside the song.
     journal: oj_timeline::journal::Journal,
     /// The takes recorded by hand, kept on the disk as they record.
+    /// Makes the files of what is kept of what the speakers played.
+    heard: crate::pasts::Keeper,
+    /// Of each stretch whose file is being made, by its number: the frame of
+    /// its speaker it ended at, and how many bars it is when it was a press
+    /// on the speaker's `keep`.
+    stretches: BTreeMap<u64, (u64, Option<usize>)>,
     kept_takes: crate::kept_takes::Kept,
     /// Where the transports are, on the disk for an engine after this one.
     left_off: crate::left_off::LeftOff,
@@ -1594,6 +1600,7 @@ pub fn serve(
     // by its hash as soon as it is.
     let keep_in = Some(crate::blobs::own_dir(path));
     player.sandbox.recorders.serve(sample_rate, keep_in);
+    player.sandbox.pasts.serve(sample_rate);
     crate::plugins::keep(path, &loaded.patch, &loaded.library);
     // The bytes the patch names are in place before anything runs.
     let mut store = crate::blobs::Store::beside(path);
@@ -1810,6 +1817,8 @@ pub fn serve(
         discovering: None,
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
+        heard: Default::default(),
+        stretches: BTreeMap::new(),
         kept_takes: Default::default(),
         left_off: Default::default(),
         kept_by: Default::default(),
@@ -1975,6 +1984,9 @@ pub fn serve(
     let late = service.wait_for_states(states_by, false);
     service.say_unkept(late);
     service.drop_states();
+    for take in service.heard.settle(Instant::now() + TAKES_PATIENCE) {
+        service.say_kept(&take);
+    }
     // Takes that ended and are still being made are waited for a while,
     // and said like any other.
     let recorders = &mut service.stage.player.sandbox.recorders;
@@ -3924,6 +3936,14 @@ impl Service {
             if crate::stop_asked() {
                 self.stop = true;
             }
+            self.stage.player.sandbox.pasts.collect();
+            for (speaker, which) in self.stage.player.sandbox.pasts.asked() {
+                // Refused as a request is, when it was not played yet.
+                let _ = self.keep_past(&speaker, which, true);
+            }
+            for take in self.heard.made() {
+                self.say_kept(&take);
+            }
             let recorders = &mut self.stage.player.sandbox.recorders;
             recorders.collect();
             let problems = std::mem::take(&mut recorders.problems);
@@ -4117,6 +4137,107 @@ impl Service {
                 )]
             }
         }
+    }
+
+    /// Tell everyone of a stretch of what a speaker played that was kept:
+    /// a take's line, with the number its `keep` was answered with, how long
+    /// ago it ended, and, to the one page that places it, how many bars were
+    /// asked for when it was a press on the speaker's `keep`.
+    fn say_kept(&mut self, take: &crate::recorder::Take) {
+        let (until, by_hand) = self.stretches.remove(&take.count).unzip();
+        let past = self.stage.player.sandbox.pasts.get(&take.node);
+        // A speaker that came anew meanwhile counts anew.
+        let ended = past.zip(until).and_then(|(past, until)| {
+            let frames = past.to().checked_sub(until)?;
+            Some(format!(
+                " ended={:.3}",
+                frames as f64 / f64::from(past.rate())
+            ))
+        });
+        let ended = ended.unwrap_or_default();
+        for line in self.recorded(take) {
+            if !line.starts_with("recorded ") {
+                self.tell_all(&line);
+                continue;
+            }
+            let line = format!("{line} past={}{ended}", take.count);
+            let places = by_hand.flatten().zip(self.places());
+            self.tell_all_but(places.map(|(_, page)| page), &Message::one(line.clone()));
+            if let Some((bars, page)) = places {
+                self.say(page, Message::one(format!("{line} keep={bars}")));
+            }
+        }
+    }
+
+    /// The page that puts on the canvas what a press on a speaker's `keep`
+    /// kept, so that it lands there once: the first at the door for pages
+    /// that shows itself with `here`. A page of another computer that shows
+    /// itself through a link (`remote=yes`) has its own engine tell it.
+    fn places(&self) -> Option<u64> {
+        let shows = |c: &Client| {
+            let here = c.here.as_deref();
+            here.is_some_and(|said| !said.split(' ').any(|word| word == "remote=yes"))
+        };
+        (self.clients.iter())
+            .filter(|(_, c)| c.greeted && c.page && shows(c))
+            .map(|(client, _)| *client)
+            .min()
+    }
+
+    /// Keep a stretch of what a speaker played as a sound: the number it is
+    /// told under once its file is made.
+    fn keep_past(
+        &mut self,
+        node: &str,
+        which: oj_core::past::Which,
+        by_hand: bool,
+    ) -> Result<u64, String> {
+        let past = (self.stage.player.sandbox.pasts.get(node))
+            .ok_or_else(|| format!("{node} is not an audio.out node that plays"))?;
+        let cut = past.cut(which).map_err(|why| why.to_string())?;
+        let (what, rate) = ((node, which.to_string()), past.rate());
+        let folder = crate::blobs::own_dir(&self.path);
+        let stage = &mut self.stage;
+        let number = self
+            .heard
+            .keep(what, (cut, rate), folder, |cut, at, into| {
+                let past = stage.player.sandbox.pasts.get(node)?;
+                let copied = past.piece(cut, at, into);
+                // The sound has its turn between two pieces.
+                stage.leave();
+                copied
+            })?;
+        let bars = by_hand.then(|| which.bars());
+        self.stretches.insert(number, (cut.to, bars));
+        Ok(number)
+    }
+
+    /// The `past` request: `past <node> [<frame>]` says what a speaker
+    /// played last, for one who was told all up to that frame, and `past
+    /// <node> keep bars <n>|phrase|<from> <to>` keeps a stretch of it as a
+    /// sound.
+    fn past(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        use oj_core::past::Which;
+        const USAGE: &str =
+            "expected past <node> [<frame>], or past <node> keep bars <n>|phrase|<from> <to>";
+        let [node, rest @ ..] = words else {
+            return Err(vec![USAGE.into()]);
+        };
+        let none = || vec![format!("{node} is not an audio.out node that plays")];
+        let since = match rest {
+            [] => 0,
+            ["keep", rest @ ..] => {
+                let which = Which::parse(rest).ok_or_else(|| vec![USAGE.to_string()])?;
+                let kept = self
+                    .keep_past(node, which, false)
+                    .map_err(|why| vec![why])?;
+                return Ok(vec![format!("keeping {kept}")]);
+            }
+            [since] => since.parse().map_err(|_| vec![USAGE.to_string()])?,
+            _ => return Err(vec![USAGE.into()]),
+        };
+        let past = (self.stage.player.sandbox.pasts.get(node)).ok_or_else(none)?;
+        Ok(vec![format!("past {node} {}", past.say(since))])
     }
 
     /// Open the MIDI devices once the patch has a `midi.in` node.
@@ -6466,6 +6587,7 @@ impl Service {
             self.stage.rate = format.rate;
             self.stage.player.set_sample_rate(format.rate);
             self.stage.player.sandbox.recorders.set_rate(format.rate);
+            self.stage.player.sandbox.pasts.serve(format.rate);
         }
         match new_input {
             Some(opened) => {
@@ -6877,6 +6999,7 @@ impl Service {
                 found.watches.retain(|(name, _)| name != port);
                 Ok(Vec::new())
             }
+            ["past", rest @ ..] => self.past(rest),
             ["tap", port] => self.tap(port, "").map(|line| vec![line]),
             ["tap", port, since] => self.tap(port, since).map(|line| vec![line]),
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),

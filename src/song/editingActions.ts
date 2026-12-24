@@ -1,17 +1,18 @@
 import { loopTempo, useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
+import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { removeTracks } from './groups';
 import { closeLoop } from './loopInk';
-import { again, movedBy, silenced } from './stretch';
-import { addSection, deleteRange, deleteTime, duplicateClips, insertTime, moveTime, pasteCutBuffer, songTracks, splitAt, splitRange } from './ops';
+import { again, carried, lanesDown, movedBy, silenced, type Stretch } from './stretch';
+import { addSection, deleteRange, deleteTime, duplicateClips, insertTime, moveTime, nudge, pasteCutBuffer, songTracks, splitAt, splitRange } from './ops';
 import { sectionSpans } from './sections';
 import { keepHeard, stepTake, takeHeard, takesIn } from './takes';
 import { buildTempoMap, sampleToTick } from './tempoMap';
 import { arrangementLengthTicks, timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource } from './types';
-import type { Verb } from './verbs';
+import { applyVerbs, type Verb } from './verbs';
 
 export function copySelection(cut = false): boolean {
     const store = useArrangementStore.getState();
@@ -262,6 +263,53 @@ export function duplicateSelectedRange(): boolean {
     context.setSelection('arrangement', { timeRange: movedBy(range, range.toTick - range.fromTick) });
     context.beginSelectionOpHistory('arrangement');
     return true;
+}
+
+/** A marked part on its way by the arrows: the song it was taken from, how far it has gone, and what takes the last step back. */
+let onItsWay: { song: Arrangement; marked: Stretch; by: number; lanes: number; back: Verb[]; step: HistoryEntry | undefined } | undefined;
+const lastStep = () => { const { entries, cursor } = useHistoryStore.getState(); return entries[cursor - 1]; };
+
+/**
+ * The arrows: what is chosen goes `by` ticks along the song, or `lanes` tracks further
+ * down. A marked part takes what it is of along; what it passes on its way comes back
+ * when it has passed, as under a hand that pulls it.
+ */
+function moveChosen(by: number, lanes: number): boolean {
+    const { arrangement, apply, mintId } = useArrangementStore.getState();
+    const context = useEditingContextStore.getState();
+    const { clipIds, timeRange } = context.viewports.arrangement.selection;
+    if (!arrangement) return true;
+    if (!timeRange) {
+        const from = arrangement.tracks.filter((track) => track.clips.some((clip) => clip.id && clipIds.includes(clip.id))).map((track) => track.id ?? track.ref);
+        const to = lanesDown(arrangement, { fromTick: 0, toTick: 0, trackIds: from }, lanes);
+        if (to) apply(lanes
+            ? arrangement.tracks.flatMap((track) => track.clips.flatMap((clip): Verb[] => (clip.id && !clip.locked && clipIds.includes(clip.id) ? [{ kind: 'moveClip', clipId: clip.id, startTick: clip.startTick, trackId: to[from.indexOf(track.id ?? track.ref)]! }] : [])))
+            : nudge(arrangement, clipIds, Math.abs(by), by < 0 ? -1 : 1).verbs);
+        return true;
+    }
+    const goesOn = onItsWay?.step && onItsWay.step === lastStep() && onItsWay.marked.toTick + onItsWay.by === timeRange.toTick && onItsWay.marked.fromTick + onItsWay.by === timeRange.fromTick;
+    const { song, marked, back, ...so } = goesOn ? onItsWay! : { song: arrangement, marked: timeRange, by: 0, lanes: 0, back: [] };
+    const next = { by: Math.max(-marked.fromTick, so.by + by), lanes: so.lanes + lanes };
+    const trackIds = lanesDown(song, marked, next.lanes);
+    if (!trackIds || (next.by === so.by && next.lanes === so.lanes)) return true;
+    const verbs = carried(song, marked, next.by, next.lanes, false, mintId);
+    apply([...back, ...verbs]);
+    onItsWay = { song, marked, ...next, back: applyVerbs(song, verbs).inverse, step: lastStep() };
+    context.setSelection('arrangement', { timeRange: { ...movedBy(marked, next.by), trackIds } });
+    context.beginSelectionOpHistory('arrangement');
+    return true;
+}
+
+export const moveChosenDown = (lanes: 1 | -1): boolean => moveChosen(0, lanes);
+
+/** Along the song by what the grid shows, a sixteenth of that, or a bar. */
+export function nudgeChosen(way: 1 | -1, step: 'grid' | 'fine' | 'bar'): boolean {
+    const { arrangement } = useArrangementStore.getState();
+    if (!arrangement) return true;
+    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
+    const { gridUnit, viewports } = useEditingContextStore.getState();
+    const grid = gridTicks(gridUnit, ticksPerBeat, ticksPerBar, viewports.arrangement.pxPerTick, true) ?? 1;
+    return moveChosen(way * (step === 'bar' ? ticksPerBar : step === 'fine' ? Math.max(1, Math.round(grid / 16)) : grid), 0);
 }
 
 /** The tracks that are chosen, in the order of the song. */

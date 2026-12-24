@@ -81,6 +81,7 @@ import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, 
 import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
+import { asSample } from './playerSongs';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, busLines, mixChanged, mixLines, onlyLevelsMoved, soundOutFrom, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
@@ -1276,14 +1277,14 @@ export async function bringSound(session: CoreSession, what: SoundDrop): Promise
     let file: string;
     let name: string;
     if ('file' in what) {
-        const [added] = await addToLibrary(session, [what.file]);
+        const [added] = await addToLibrary(session, [what.file], false);
         if (!added) return 'nothing was added';
         if ('why' in added) return added.why;
         hash = added.hash;
         file = `${blobName(what.file.name).replace(/\.[A-Za-z0-9]+$/, '')}.wav`;
         name = what.name ?? (what.file.name.replace(/\.[^.]+$/, '') || file);
     } else {
-        const ref = parseBlobRef(what.blob);
+        const ref = parseBlobRef(await asSample(session, what.blob));
         if (!ref) return 'not a sound of the library';
         hash = ref.hash;
         file = ref.name || 'sound.wav';

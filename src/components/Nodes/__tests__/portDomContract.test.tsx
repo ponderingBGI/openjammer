@@ -28,8 +28,8 @@ const idOf = (kind: string) => kind.replace('.', '-');
 /** The cards of a group: its own, and its two panels, seen from inside. */
 const GROUPS = ['group', 'group/:inputs', 'group/:outputs'];
 
-/** Ports with no socket on their card, so no hand can plug into them. This list may only get shorter. */
-const NO_SOCKET = new Set(['audio-out.mute', 'audio-out.peak_left', 'audio-out.peak_right', 'audio-out.rms_left', 'audio-out.rms_right']);
+/** Ports with no socket on their card, so no hand can plug into them. This list may only get shorter. A speaker's `bars` gets its socket once something is wired into `keep`. */
+const NO_SOCKET = new Set(['audio-out.mute', 'audio-out.bars', 'audio-out.peak_left', 'audio-out.peak_right', 'audio-out.rms_left', 'audio-out.rms_right']);
 
 async function renderCard(id: string) {
     // With the engine attached, as a dial's socket comes from what the engine says of the kind. The fake one has no groups.

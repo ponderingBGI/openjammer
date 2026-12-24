@@ -103,6 +103,8 @@ export interface Action {
     disabledReason?: string;
     /** What it adds is not on this computer yet and is fetched first. */
     away?: boolean;
+    /** The words it is among the best for, and its place there: the lowest comes first. */
+    goodFor?: Readonly<Record<string, number>>;
     /**
      * Invoked when the user selects the action, with the surface's context.
      *

@@ -374,7 +374,7 @@ describe.skipIf(skip)('the engine in a page', () => {
         const told: unknown[] = [];
         session.on('taken', (...said) => told.push(said));
         const hash = createHash('sha256').update(bytes).digest('hex');
-        hub.made('loop', hash, seconds, held);
+        hub.made({ node, hash, seconds, held });
         await expect.poll(() => told).toEqual([['loop', 1, `blob:${hash}:loop-1.wav`, Number(seconds.toFixed(6))]]);
 
         const { engine: again } = await bootEngine({ patch: patch.replace('wet=1', `wet=1 layer1=blob:${hash}:loop-1.wav`) });

@@ -168,6 +168,7 @@ A node of the engine that makes a sound to be kept, such as a take of an `audio.
 - After each block, call `oj_made()` until `oj_message_len()` is 0. Each piece is a line, `<node> <number> <channels> <rate> more|end|gone`, and then at most 8,192 frames of samples as 32-bit floats, low byte first, as a WAV file holds them.
 - The pieces of one number are one sound, in order. `more` follows while it is being made, `end` is its last piece, and `gone` says that its node was taken away: let go of what came. A piece may hold no samples.
 - A piece that is not taken before the next ones need its room is let go, as in a render, where nobody takes them.
+- A stretch a speaker played (`past <node> keep`) has behind the line what its file is called, the frame it ended at, as `time` counts them, and the bars, when it was a press on the speaker's `keep`. When the file lies there, `ended=<seconds>` in the `recorded` line is counted from that frame to the engine's frame then.
 - A layer of a looper lies in the kind's memory, not in the engine's. `holds <node>` answers `holds <module> <state> <rate>`, and that module's `oj_sound(state, number)` says where the sound lies ([code-node-abi.md](../../docs/code-node-abi.md)). The app hands it over the same way, a piece after each block (`WebEngine.takeSound`), with the number of the sound behind the line; every client hears `taken`, as from `oj serve`.
 - Join them off the audio thread behind a WAV head, hash the file, keep it, and say `made <node> <hash>`.
 

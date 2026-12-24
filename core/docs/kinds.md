@@ -313,6 +313,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.tuner` | the key a sound is nearest to and how many cents off, to tune a string or a voice by |
 | `audio.switch` | sends a sound one way or the other without a click; the engine puts one before an effect that is taken out ([below](#taking-an-effect-out)) |
 | `audio.crossfade` | from one sound to another with one knob, at equal power, as between two decks |
+| `audio.decks` | up to eight sounds, one in front; `go` brings another in on the transport's next phrase, over so many bars: it rises without its lows, the basses change hands half way, the old one falls away (`kinds/audio.decks/README.md`, `examples/decks.oj`) |
 | `audio.isolator` | a DJ mixer's three knobs, low, mid and high, each from gone to twice as loud |
 | `audio.tune` | puts a voice in tune while it is sung, a few milliseconds late: natural, or hard from key to key |
 | `audio.vocoder` | a synth that speaks what is said into it, the robot voice |
@@ -368,7 +369,7 @@ node out   audio.out
 wire click.audio -> out.audio
 ```
 
-- **Beats.** A beat is a quarter note, as BPM counts. `beat` fires on each beat of the meter (quarters in 4/4, eighths in 6/8) with its number in the bar, `bar` on each first beat with the bar's number, and `click` on each beat while it plays and while it counts in. `playing`, `counting`, `position` (beats), `bpm`, `bar_number` and `beat_number` are values, and `phase` is a stream of how far through its beat each frame is.
+- **Beats.** A beat is a quarter note, as BPM counts. `beat` fires on each beat of the meter (quarters in 4/4, eighths in 6/8) with its number in the bar, `bar` on each first beat with the bar's number, and `click` on each beat while it plays and while it counts in. `playing`, `counting`, `position` (beats), `bpm`, `bar_number`, `beat_number`, `bar_start` (beats) and the meter there, `per_bar` and `unit`, are values, and `phase` is a stream of how far through its beat each frame is.
 - **On the exact frame.** A beat falls on the frame its tempo puts it, rounded to a whole frame and worked out from the tempo it is in, never added up block by block: at 133.33 BPM the 1,334 beats of ten minutes fall where exact arithmetic puts them, whatever the block size (`oj/tests/transport.rs`).
 - **Playing.** `play` plays from where it stands, after `count_in` bars of clicks; `pause` stands still; `stop` goes back to where play started, and a second `stop` to beat 0; `seek` goes to a beat on the trigger's frame. They are event inputs and `transport` requests to a served patch. `autoplay` (on by default) plays from the first block, so `oj render` plays from frame 0, the same on every run.
 - **Tempo and meter.** `bpm` changes the tempo from where the playhead is, with no jump, and `ramp` makes the change glide over that many beats. `per_bar` and `unit` change the meter from the bar the playhead is in. `loop` with `loop_from` and `loop_to` brings the playhead back on the very frame it reaches the end.

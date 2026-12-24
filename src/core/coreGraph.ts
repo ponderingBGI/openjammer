@@ -26,6 +26,7 @@ import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll, type ActionCtx } from '../store/commandRegistry';
 import { planEdit, type PlannedEdit } from '../ai/ask/patchText';
 import type { NodeType, Position } from '../engine/types';
+import { useLibraryStore } from '../store/libraryStore';
 import { useGraphStore } from '../store/graphStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
@@ -45,6 +46,7 @@ import { attachCoreInk } from './coreInk';
 import { attachPageInput, inputFor } from './coreInput';
 import { attachSoundInk } from './coreSoundInk';
 import { attachTakeNames } from './coreLibrary';
+import { attachKeep } from './keepHeard';
 import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
@@ -71,6 +73,8 @@ import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
+import { attachAutoGain } from './autoGain';
+import { attachDecks } from './decksRun';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
 import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
 import { listenWith, useListening } from './morphStore';
@@ -680,12 +684,15 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         // An add-on added or removed: its kinds come into the menus, or leave them.
         useAddons.subscribe(() => registerKinds()),
         // What a look for plugins left out can be tried again.
+        // A card is called like the sound it plays, and the shelf is where that is named.
+        useLibraryStore.subscribe((now, before) => { if (now.items !== before.items) schedule(); }),
         useCorePlugins.subscribe((now, before) => {
             if (now.scan.result !== before.scan.result) registerKinds();
         }),
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
+        attachKeep(session),
         attachCoreLink(session),
         attachCoreClock(session),
         attachCoreSong(session, (line, undo) => passOver(line, undo, true)),
@@ -2003,7 +2010,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
     };
     useCoreRuntime.setState({ binding, hub, status: session.status, detail: undefined });
-    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding));
+    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding), attachDecks(binding), attachAutoGain(binding));
     return binding;
 }
 

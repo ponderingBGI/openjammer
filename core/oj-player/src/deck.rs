@@ -474,7 +474,10 @@ impl Deck {
     }
 
     pub(crate) fn begin(&mut self, turn: &Turn<'_>) {
+        let ran = self.clock.on;
         self.clock.begin(&turn.settings, turn.rate);
+        // The line it waits for does not come: a stop calls the start off.
+        self.waits &= !ran || self.clock.on || self.voice.is_some();
     }
 
     pub(crate) fn act(&mut self, act: Act, turn: &Turn<'_>) {

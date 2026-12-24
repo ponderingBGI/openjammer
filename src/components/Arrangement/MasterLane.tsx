@@ -21,6 +21,7 @@ import { CompareButton } from './CompareButton';
 import { emptyLoudness, heldDown, listenToSong, loudWith, SILENT, wholeLoudness, type Loudness, type Setting } from './songLoudness';
 import { usePlayheadTransform } from './usePlayheadTransform';
 import { carriesSound, soundsIn } from './useSoundDrop';
+import { heldSounds } from '../../utils/droppedFiles';
 
 /** The line goes this far up and down, in dB, as the master's gain does. */
 const MOST = 24;
@@ -161,10 +162,13 @@ export function MasterLane({ master, pxPerTick, scrollLeft, scrollRef, width, he
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTaking(false);
         },
         onDrop(event: DragEvent) {
-            const [sound] = carriesSound(event) ? soundsIn(event) : [];
-            if (event.defaultPrevented || !sound) return setTaking(false);
+            if (event.defaultPrevented || !carriesSound(event)) return setTaking(false);
+            const [sound] = soundsIn(event);
+            // One of the library is read from its folder first.
+            const [shelf] = heldSounds(event.dataTransfer);
+            if (!sound && !shelf) return setTaking(false);
             event.preventDefault();
-            void bringBeside(sound).finally(() => setTaking(false));
+            void (sound ? Promise.resolve(sound) : shelf!.file().then((file) => ({ file }))).then(bringBeside).finally(() => setTaking(false));
         },
     };
 

@@ -14,7 +14,7 @@ import { docFromLines, type Kind } from '../protocol';
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 /** The patch a new project opens with. */
 const START = ['node keys keys.in', 'node voice audio.voice', 'node out audio.out', 'wire keys.notes -> voice.notes', 'wire voice.audio -> out.audio'];
-const add = (kind: string, patch: string[] = START, beside?: string, sets?: ReadonlyMap<string, number>) =>
+const add = (kind: string, patch: string[] = START, beside?: string, sets?: ReadonlyMap<string, number | string>) =>
     playsAtOnce({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) }, new Set(), kind, sets, beside);
 
 describe('an effect', () => {
@@ -96,6 +96,13 @@ describe('a tuner', () => {
 });
 
 describe('an instrument', () => {
+    it('leaves the keyboard to what it plays while it is a sampler with no sound yet, and takes one that plays nothing', () => {
+        const song = ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
+        expect(add('audio.sampler', song)!.join()).not.toContain('keys.');
+        expect(add('audio.sampler', song, undefined, new Map([['zone1', 'blob:ab:Phrase.wav']]))!.join()).toContain('wire keys.notes -> sampler.notes');
+        expect(add('audio.sampler', song.filter((line) => !line.includes('synth')))!.join()).toContain('wire keys.notes -> sampler.notes');
+    });
+
     it('hears the keyboard, its bend and its pedal, and goes to the speaker', () => {
         expect(add('audio.voice', ['node keys keys.in', 'node out audio.out'], undefined, new Map([['family', 1]]))).toEqual([
             'node voice audio.voice family=1', 'wire keys.notes -> voice.notes', 'wire keys.bend -> voice.bend', 'wire keys.sustain -> voice.pedal', 'wire voice.audio -> out.audio',
@@ -163,6 +170,19 @@ it('a plugin that makes notes is wired like our own: a sequencer beside the keyb
     // It is no second keyboard: the next instrument still gets the keys.
     const beside = [...START, 'node pattern clap.pattern', 'node kit audio.drums', 'wire pattern.notes -> kit.notes'];
     expect(add('audio.string', beside)).toContain('wire keys.notes -> string.notes');
+});
+
+it('a synthesizer that sends notes too is played, and plays nothing until a cable says so', () => {
+    const port = (name: string, flow: string, type: string) => ({ name, flow, type });
+    const notes = port('notes', 'event', 'note');
+    KINDS.set('clap.synth', { id: 'clap.synth', in: [notes], out: [port('audio', 'stream', 'audio'), notes], plugin: { instrument: true } } as unknown as Kind);
+    const added = add('clap.synth')!;
+    expect(added).toContain('wire keys.notes -> synth.notes');
+    expect(added.filter((line) => line.includes('synth.notes ->'))).toEqual([]);
+    // Chosen, it is what an instrument is added beside, not what plays it.
+    const chosen = ['node keys keys.in', 'node synth clap.synth', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
+    expect(add('audio.string', chosen, 'synth')).toContain('wire keys.notes -> string.notes');
+    expect(add('note.chord', chosen, 'synth')).toEqual(['node chord note.chord', 'wire keys.notes -> chord.notes', 'unwire synth.notes', 'wire chord.notes -> synth.notes']);
 });
 
 it('a sample, which waits to be started, goes to the speaker beside what plays', () => {

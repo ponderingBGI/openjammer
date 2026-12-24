@@ -48,6 +48,7 @@ pub mod level;
 mod moved;
 mod offset;
 pub mod order;
+pub mod past;
 mod patch;
 mod shared;
 mod switch;

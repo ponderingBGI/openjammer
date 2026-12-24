@@ -138,6 +138,24 @@ fn a_second_press_takes_a_wait_back() {
 }
 
 #[test]
+fn a_stop_of_the_transport_calls_off_a_start_that_waits() {
+    let mut rig = Rig::new(120.0, "");
+    rig.song(SONG, RATE, 2, &noise(RATE as usize * 9), grid(120.0, 0.0));
+    rig.ask(Command::Play);
+    rig.run(50_000);
+    rig.fire("press", 1.0);
+    rig.run(500);
+    assert!(rig.waiting() && !rig.playing());
+    rig.ask(Command::Stop);
+    rig.seconds(1.0);
+    assert!(!rig.waiting() && !rig.playing());
+    // With no transport that plays, a press is at once.
+    rig.fire("press", 1.0);
+    rig.run(BLOCKS);
+    assert!(rig.playing());
+}
+
+#[test]
 fn the_first_downbeat_falls_on_the_bar() {
     // The song's first downbeat is 0.3 s in, and it is at 100 BPM.
     let mut song = vec![0.0; RATE as usize * 60];

@@ -10,7 +10,7 @@
     z-index: calc(var(--z-panel) - 1);
     display: flex;
     flex-direction: column;
-    width: min(280px, calc(100vw - 2 * var(--space-sm)));
+    width: min(320px, calc(100vw - 2 * var(--space-sm)));
     max-height: max(0px, calc(100vh - var(--oj-topbar-height) - var(--space-xs) - var(--shelf-foot)));
     overflow: hidden;
 }
@@ -34,16 +34,23 @@
 .sound-shelf .oj-panel-header__right { gap: 0; }
 .sound-shelf__plus { font-size: var(--text-xl); font-weight: 400; line-height: 1; }
 
-.sound-shelf__search { box-sizing: border-box; flex: none; width: auto; height: 34px; margin: 0 var(--space-sm) var(--space-sm); padding-block: 0; }
+.sound-shelf__search { position: relative; flex: none; margin: 0 var(--space-sm) var(--space-sm); }
+.sound-shelf__search .oj-input { height: 34px; padding-block: 0; }
+.sound-shelf__search:has(.sound-shelf__keep) .oj-input { padding-right: 36px; }
+.sound-shelf__keep.oj-btn { position: absolute; top: 3px; right: 3px; width: 28px; height: 28px; min-height: 0; padding: 0; color: var(--text-secondary); }
+.sound-shelf__keep.is-kept { color: var(--text-primary); }
+.sound-shelf__keep.is-kept .oj-icon { fill: currentcolor; }
 
 .sound-shelf__tags {
     display: flex;
     flex: none;
     flex-wrap: wrap;
     gap: var(--space-xs);
+    /* Two lines of them, and the room their edges need: the list is what this is for. */
     max-height: 60px;
-    margin: 0 var(--space-sm) var(--space-sm);
-    overflow-y: auto;
+    margin: -2px calc(var(--space-sm) - 2px) calc(var(--space-sm) - 2px);
+    padding: 2px;
+    overflow: hidden;
 }
 .sound-shelf__tag {
     max-width: 100%;
@@ -56,11 +63,12 @@
 /* Room for the tail of a g. */
 .sound-shelf__tag .oj-chip__label { line-height: 1.25; }
 .sound-shelf__tag:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.sound-shelf__folder { display: inline-flex; align-items: center; border-radius: var(--radius-pill); }
+.sound-shelf__folder.is-drop-target { outline: 2px dashed var(--accent-primary); outline-offset: 1px; }
+.sound-shelf__off.oj-btn { width: 24px; height: 24px; min-height: 0; padding: 0; color: var(--text-secondary); }
 
-.sound-shelf__list {
-    gap: 0;
-    padding: 0 var(--space-xs) var(--space-xs);
-}
+.sound-shelf__scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.sound-shelf__list { position: relative; gap: 0; margin: 0 var(--space-xs) var(--space-xs); overflow: visible; }
 
 .sound-shelf__empty {
     display: grid;
@@ -78,7 +86,20 @@
     text-align: center;
 }
 
-.sound-row { flex: none; box-sizing: border-box; height: 40px; }
+/* What is said of the chosen sounds: a line of its own, a field once it is pressed. */
+.sound-shelf__words {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    border-top: 1px solid var(--border-subtle);
+}
+.sound-shelf__words .oj-input { height: 32px; padding: 0 var(--space-sm); border-color: transparent; background: none; }
+.sound-shelf__words .oj-input:focus { border-color: var(--accent-primary); background: var(--bg-node); }
+.sound-shelf__count { flex: none; padding-left: var(--space-sm); font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--text-secondary); }
+
+.sound-row { position: absolute; right: 0; left: 0; box-sizing: border-box; height: 40px; }
 .sound-row.is-selected { color: var(--text-primary); }
 .sound-row .oj-list-row__body { gap: 10px; }
 
@@ -92,16 +113,21 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.sound-row__artist { margin-left: var(--space-xs); color: var(--text-secondary); }
 .sound-row.is-missing .sound-row__name { color: var(--text-secondary); text-decoration: line-through; }
-.sound-row.is-missing .sound-row__length { color: var(--warning-ink); }
 
-.sound-row__length {
-    display: inline-flex;
+/* Two columns, so that the numbers stand under each other. */
+.sound-row__tempo, .sound-row__length {
     flex: none;
+    min-width: 34px;
     font: 500 var(--text-xs) / 1 var(--font-mono);
     color: var(--text-secondary);
+    text-align: right;
 }
-.sound-row__length.is-said {
+.sound-row__tempo { min-width: 0; }
+.sound-row__said {
+    display: inline-flex;
+    flex: none;
     max-width: 50%;
     overflow: hidden;
     font: 500 var(--text-sm) / 1.2 var(--font-sans);
@@ -109,5 +135,3 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-
-.sound-row__field { flex: 1; min-width: 0; height: 30px; padding: 0 var(--space-sm); font-size: var(--text-md); }

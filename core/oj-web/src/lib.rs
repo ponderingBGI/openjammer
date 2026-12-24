@@ -42,6 +42,7 @@
 //! | `kinds` | a `kind <json>` line for every kind known, as `oj serve` says them |
 //! | `told` | `print <node> <text>`, `failed <reason>` and `problem <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
 //! | `tap <node>.<port> [<frame>]` | `tap <node>.<port> <frame> <rate> <channels> <base64>`: every sample a stream carried from that frame on, or `-` for none yet |
+//! | `past <node> [<frame>]`, `past <node> keep bars <n>\|phrase\|<from> <to>` | what a speaker played last, and a stretch of it kept, as on `oj serve`: `keeping <n>`, and the sound comes under that number after the next blocks ([`oj_made`]) |
 //! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`]; `pixels <what> elsewhere` when another engine makes it |
 //! | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is the one of that number |
@@ -713,6 +714,20 @@ impl Session {
                 };
                 let heard = self.stage.tap(port, since).map_err(|why| vec![why])?;
                 Ok(vec![format!("tap {port} {heard}")])
+            }
+            ["past", node, "keep", rest @ ..] if !layout => {
+                let which = oj_core::past::Which::parse(rest).ok_or_else(|| {
+                    vec!["expected past <node> keep bars <n>|phrase|<from> <to>".to_string()]
+                })?;
+                self.settle();
+                let kept = self.stage.keep_past(node, which);
+                Ok(vec![format!("keeping {}", kept.map_err(|why| vec![why])?)])
+            }
+            ["past", node] | ["past", node, _] if !layout => {
+                let since = words.get(2).map_or(Ok(0), |said| said.parse());
+                let since = since.map_err(|_| vec!["expected past <node> [<frame>]".to_string()])?;
+                let said = self.stage.past(node, since);
+                Ok(vec![said.map_err(|why| vec![why])?])
             }
             ["pixels", what, "since", mark] if !layout => {
                 self.settle();

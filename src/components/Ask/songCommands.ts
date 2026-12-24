@@ -1,11 +1,14 @@
 /** What a hand does to the song all the time, by its name: typed or said, it is done at once and nobody is asked. */
 
+import { coreParts } from '../../core/coreParts';
 import { silence, toggleTransport } from '../../core/toggleTransport';
-import { beginSong } from '../../song/beginSong';
+import { beginSong, laneOf } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
 import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoint, fadeSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
+import { playedOn, useInk } from '../../song/ink';
 import { addMarker } from '../../song/ops';
+import { keepShown, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
 import type { Arrangement } from '../../song/types';
@@ -17,13 +20,20 @@ import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
 import { turnUp } from '../Arrangement/laneLevel';
 import { nameCard } from '../Nodes/naming';
-import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand } from '../PianoRoll/actions';
+import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
 
 const song = () => useArrangementStore.getState();
 const loops = () => song().arrangement?.locations?.some(({ kind, endTick }) => kind === 'loop' && endTick !== undefined) ?? false;
 const oneCard = () => useGraphStore.getState().selectedNodeIds.size === 1;
 const notesChosen = () => 'noteIds' in (chosenInSong() ?? {});
 const clipsChosen = () => !notesChosen() && chosenClips().length > 0;
+/** With nothing chosen the whole song is meant, and with it what was just played: what is seen there is heard, and so it is changed. */
+const onAll = (run: () => void) => () => {
+    if (!chosenInSong()) void keepShown();
+    run();
+};
+const justPlayed = () => !chosenInSong() && shownNotes().length > 0;
+const hasNotes = () => notesChosen() || notesToQuantize().length > 0 || justPlayed();
 /** The tempos that can be said, in beats a minute. */
 const [SLOWEST, FASTEST] = [20, 300];
 const bpm = () => song().arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120;
@@ -41,7 +51,7 @@ export function songCommands(): Action[] {
         command('transport.from-start', 'Play from the start', () => {
             song().returnToStart();
             if (!song().isPlaying) toggleTransport();
-        }, { aka: ['from the top', 'play from the top', 'from the beginning', 'start over', 'start again'], enabled: () => song().arrangement !== null }),
+        }, { aka: ['from the top', 'play from the top', 'from the beginning', 'start over', 'start again'], enabled: () => song().arrangement !== null || showsInk() }),
         command('transport.to-start', 'Go to the start', () => song().returnToStart(), { aka: ['rewind', 'go to start', 'back to the start', 'back to the top'], enabled: () => song().arrangement !== null }),
         command('transport.record', 'Record', recordNow, { aka: ['start recording'], enabled: () => !song().isRecording }),
         command('transport.record-stop', 'Stop recording', recordNow, { aka: ['record'], enabled: () => song().isRecording }),
@@ -54,6 +64,8 @@ export function songCommands(): Action[] {
         command('transport.loop', 'Loop', () => song().setLoopEnabled(!song().loopEnabled), { enabled: loops }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up'] }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
+        command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
+        ...[1, 2, 4, 8].map((bars) => command(`heard.bars${bars}`, bars === 1 ? 'Keep the last bar' : `Keep the last ${bars} bars`, () => void coreParts()?.keepLast(bars), { aka: [`loop ${bars === 1 ? 'that bar' : `the last ${bars} bars`}`], keywords: ['loop', 'heard', 'resample', 'skip back'] })),
         ...([['half', 'Half time', 0.5], ['double', 'Double time', 2]] as const).map(([id, title, by]) =>
             command(`transport.${id}-time`, title, () => tempo(bpm() * by), { enabled: () => bpm() * by >= SLOWEST && bpm() * by <= FASTEST })),
         command('song.marker', 'Add marker', () => {
@@ -75,17 +87,17 @@ export function songCommands(): Action[] {
             command(`clip.${id}`, `${does} clip`, clips, { aka: aka.flatMap((word) => [word, `${word} clip`]), enabled: clipsChosen }),
             command(`note.${id}`, `${does} notes`, notes, { aka: aka.flatMap((word) => [word, `${word} notes`]), enabled: notesChosen }),
         ]),
-        command('song.quantize', 'Quantize', quantizeClips, { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && notesToQuantize().length > 0 }),
-        command('song.swing', 'Swing notes', swingTunes, { aka: ['swing', 'shuffle', 'groove'], enabled: () => notesChosen() || notesToQuantize().length > 0 }),
-        command('song.humanize', 'Humanize', loosenTunes, { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: () => notesChosen() || notesToQuantize().length > 0 }),
+        command('song.quantize', 'Quantize', onAll(quantizeClips), { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && hasNotes() }),
+        command('song.swing', 'Swing notes', onAll(swingTunes), { aka: ['swing', 'shuffle', 'groove'], enabled: hasNotes }),
+        command('song.humanize', 'Humanize', onAll(loosenTunes), { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: hasNotes }),
         ...([
             ['Semitone up', 1, ['half step up', 'key up', 'transpose up']],
             ['Semitone down', -1, ['half step down', 'key down', 'transpose down']],
             ['Octave up', 12, ['up an octave', 'octave higher']],
             ['Octave down', -12, ['down an octave', 'octave lower']],
         ] as const).map(([title, by, aka]) =>
-            command(`song.transpose.${by}`, title, () => (notesChosen() ? transposeChosenNotes : transposeTunes)(by), {
-                aka: [...aka], keywords: ['transpose', 'key change', 'change key', 'pitch'], enabled: () => notesChosen() || tunesInHand().length > 0,
+            command(`song.transpose.${by}`, title, onAll(() => (notesChosen() ? transposeChosenNotes : transposeTunes)(by)), {
+                aka: [...aka], keywords: ['transpose', 'key change', 'change key', 'pitch'], enabled: () => notesChosen() || tunesInHand().length > 0 || (!chosenInSong() && tunesJustPlayed()),
             })),
         ...(['in', 'out'] as const).map((edge) =>
             command(`clip.fade-${edge}`, `Fade ${edge}`, () => fadeSelection(edge), { enabled: () => clipsChosen() && chosenSounds().length > 0 })),
@@ -101,19 +113,31 @@ export function songCommands(): Action[] {
 /** What one asking for louder or quieter hears at once, in decibels. */
 const LOUDER_DB = 3;
 
-/** What is done to a track by its name: "mute drums", "turn up the bass". */
+/** What is done to a track by its name: "mute drums", "turn up the bass". A lane that is no track yet becomes one with it. */
 export function trackCommands(tracks: Arrangement['tracks']): Action[] {
     return tracks.flatMap((track) => {
         const trackId = track.id ?? track.ref;
+        const isThere = () => song().arrangement?.tracks.find((item) => (item.id ?? item.ref) === trackId || item.ref === track.ref);
+        const on = (does: (trackId: string) => void) => () => {
+            if (!isThere()) void keepShown();
+            const there = isThere();
+            if (there) does(there.id ?? there.ref);
+        };
         return [
-            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, () => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute }), { aka: track.mute ? ['mute'] : ['silence'] }),
-            ...(track.shared ? [] : [command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, () => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo }), { aka: track.solo ? ['solo'] : ['only', 'alone'] })]),
+            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute'] : ['silence'] }),
+            ...(track.shared ? [] : [command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })), { aka: track.solo ? ['solo'] : ['only', 'alone'] })]),
             ...([['Turn up', LOUDER_DB, 'louder'], ['Turn down', -LOUDER_DB, 'quieter']] as const).map(([does, by, word]) =>
-                command(`track.${word}.${trackId}`, `${does} ${track.name}`, () => turnUp(trackId, by), { aka: [word, `${word} ${track.name}`, `${track.name} ${word}`] })),
-            command(`track.remove.${trackId}`, `Remove track ${track.name}`, () => song().apply(removeTracks(song().arrangement!, [trackId])), { aka: ['delete track', `delete track ${track.name}`, `delete ${track.name} track`] }),
+                command(`track.${word}.${trackId}`, `${does} ${track.name}`, on((trackId) => turnUp(trackId, by)), { aka: [word, `${word} ${track.name}`, `${track.name} ${word}`] })),
+            command(`track.remove.${trackId}`, `Remove track ${track.name}`, on((trackId) => song().apply(removeTracks(song().arrangement!, [trackId]))), { aka: ['delete track', `delete track ${track.name}`, `delete ${track.name} track`] }),
         ];
     });
 }
+
+/** The same for the lanes of what was just played, that are no track yet, while the timeline shows them. */
+export const laneCommands = (): Action[] => trackCommands(playedOn(useInk.getState()).flatMap((instrument) => {
+    const lane = laneOf(instrument);
+    return typeof lane === 'object' ? [{ ref: lane.instrument, name: lane.name, clips: [] }] : [];
+})).map((action) => ({ ...action, enabled: showsInk }));
 
 function meter(beats: number, unit: number): Action {
     return command(`transport.meter.${beats}-${unit}`, `${beats}/${unit} time`, () => {

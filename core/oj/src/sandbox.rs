@@ -833,6 +833,8 @@ pub struct Sandbox {
     inlets: HashMap<String, oj_core::level::Inlet>,
     /// The `audio.recorder` nodes and the takes they made.
     pub recorders: crate::recorder::Recorders,
+    /// What each `audio.out` node played last, while the patch is served.
+    pub pasts: crate::pasts::Pasts,
     /// The `audio.out` node that runs first in a block among those heard
     /// on the main output. It starts the block's samples and every other
     /// one adds to them.
@@ -1031,6 +1033,7 @@ impl Sandbox {
             input: crate::input::Block::default(),
             inlets: HashMap::new(),
             recorders: Default::default(),
+            pasts: Default::default(),
             channels: 1,
             probed: Vec::new(),
             printed: Vec::new(),
@@ -1110,6 +1113,7 @@ impl Sandbox {
     pub(crate) fn rename(&mut self, from: &str, to: &str) {
         self.wasm.rename(from, to);
         self.plugins.rename(from, to);
+        self.pasts.rename(from, to);
         self.songs.rename(from, to);
         if let Some(fallen) = self.fallen.remove(from) {
             self.fallen.insert(to.to_string(), fallen);
@@ -1496,6 +1500,7 @@ impl Sandbox {
             .map(|step| program.nodes[step.node as usize].as_str())
             .collect();
         self.outlets.retain(|node, _| outs.contains(&node.as_str()));
+        self.pasts.prepare(outs.iter().copied());
         for node in outs {
             self.outlets.entry(node.to_string()).or_default();
         }
@@ -1755,6 +1760,7 @@ impl Runner for Sandbox {
                 let start = output.len().saturating_sub(io.frames * wide);
                 // At its volume, muted or not, and metered.
                 let node = self.node_ids[step.node as usize].as_str();
+                self.pasts.hear(node, step, io);
                 if let Some(outlet) = self.outlets.get_mut(node) {
                     outlet.hear(step, io, &mut output[start..], wide);
                 }

@@ -233,7 +233,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                 {blank && <EmptyTimeline lane={lane} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} />}
                 {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} pitches={pitches} above={above} below={below} inside={at > 0} sight={sight} share={shares.get(INK)} />}
                 {isRecording && armed && binding && recordStartTick !== null && <RecordGhost node={binding.node} startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={ghostNotes} pitchRange={pitches} above={above} below={below} />}
-                {!blank && !at && (!group || Boolean(folded)) && <MarkedPart arrangement={arrangement} trackId={trackId} pxPerTick={pxPerTick} />}
+                {!blank && !at && (!group || Boolean(folded)) && <MarkedPart arrangement={arrangement} track={track} pxPerTick={pxPerTick} laneHeight={laneHeight} shares={shares} faulted={faulted} />}
             </div>
             {takesHeight > 0 && <TakesView arrangement={arrangement} track={track} pxPerTick={pxPerTick} sight={sight} />}
             {visibleAutomation && <AutomationLaneView arrangement={arrangement} track={track} lane={visibleAutomation} pxPerTick={pxPerTick} />}

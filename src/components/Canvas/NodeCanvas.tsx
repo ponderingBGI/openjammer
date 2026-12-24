@@ -8,9 +8,11 @@ import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore, getNodeDimensions, type NodeBounds } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
+import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
+import { carriesFiles } from '../../utils/droppedFiles';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
@@ -48,7 +50,7 @@ import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
 import { HINTS } from '../../hints';
 import { useFollowsDock } from '../Dock/dockMotion';
-import { toggleTransport } from '../../core/toggleTransport';
+import { pressSpace } from '../../core/toggleTransport';
 import { coreParts } from '../../core/coreParts';
 import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 
@@ -57,6 +59,7 @@ const TAKE_DRAG_TYPE = 'application/x-oj-take';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
+import { whenKept } from '../../core/keptDrag';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -161,6 +164,9 @@ export function NodeCanvas() {
     const followDock = useFollowsDock<HTMLButtonElement>();
     const setCanvasRect = useCanvasStore((s) => s.setCanvasRect);
     const canvasRect = useCanvasStore((s) => s.canvasRect);
+    // Whether the project has been read: until then no cards does not mean that there are none.
+    const [read, setRead] = useState(false);
+    useEffect(() => { void liveBinding().then(() => setRead(true)); }, []);
 
     const refreshCanvasRect = useCallback(() => {
         const element = canvasRef.current;
@@ -523,7 +529,7 @@ export function NodeCanvas() {
     // Handle what is dragged over the canvas
     const handleDragOver = useCallback((e: React.DragEvent) => {
         // A sample, a take dragged out of a Picture card, or files.
-        if (e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
+        if (e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || carriesFiles(e.dataTransfer)) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
@@ -539,7 +545,8 @@ export function NodeCanvas() {
             if (!binding) return;
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 120, y: e.clientY - 20 });
             const card = (e.target as Element).closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
-            void coreParts()?.placeSound(binding, blob, at, useCanvasNavigationStore.getState().currentViewNodeId, card);
+            const holder = useCanvasNavigationStore.getState().currentViewNodeId;
+            whenKept(blob, (constant) => void coreParts()?.placeSound(binding, constant, at, holder, card));
             return;
         }
         // A take dragged out of a Picture card becomes a Photo node that starts from it.
@@ -557,8 +564,8 @@ export function NodeCanvas() {
             if (id && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
-        // Files from the computer, each the node that opens it.
-        if (e.dataTransfer.files.length) {
+        // Files from the computer or the shelf, each the node that opens it.
+        if (carriesFiles(e.dataTransfer)) {
             e.preventDefault();
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
             // The drag and the level are read now: both may be others once this waits.
@@ -773,7 +780,7 @@ export function NodeCanvas() {
 
             if (actionId === 'canvas.transport' && !e.repeat) {
                 e.preventDefault();
-                toggleTransport();
+                pressSpace();
                 return;
             }
 
@@ -1783,7 +1790,7 @@ export function NodeCanvas() {
             </div>
 
             {/* Nothing here yet: the one thing to do, in the middle of what the dock leaves free. */}
-            {nodes.size === 0 && !isConnecting && (
+            {read && nodes.size === 0 && !isConnecting && (
                 <Hint {...HINTS.addNode}>
                     <button
                         ref={followDock}

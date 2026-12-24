@@ -3188,6 +3188,60 @@ fn a_page_talks_to_a_served_patch_over_websocket() {
     until("the door for pages is gone", || !Path::new(&door).exists());
 }
 
+/// What a press on a speaker's `keep` kept is placed by one page, however
+/// many are on the engine: the first that shows itself.
+#[test]
+fn one_page_is_asked_to_place_what_a_pad_kept() {
+    let scratch = Scratch::new("places");
+    let text = "node s audio.saw\nnode out audio.out mute=1 bars=0\nwire s.audio -> out.audio\n";
+    let patch = scratch.write("live.oj", text);
+    let _serving = Serving::start(&patch, &["--ws", "127.0.0.1:0"]);
+    let door = format!("{patch}.ws");
+    until("the door for pages is written down", || {
+        std::fs::read_to_string(&door).is_ok_and(|text| text.ends_with('\n'))
+    });
+    let found = std::fs::read_to_string(&door).unwrap();
+    let (address, word) = found.trim().split_once(' ').unwrap();
+    let address = address.strip_prefix("ws://").unwrap();
+    let join = |here: &str| {
+        let mut page = Page::open(address, address).unwrap();
+        page.say(&format!("hello oj 1 {word}"));
+        assert_eq!(page.hear().unwrap(), "ok oj 1");
+        let patience = Some(std::time::Duration::from_secs(20));
+        page.0.set_read_timeout(patience).unwrap();
+        if !here.is_empty() {
+            page.say(here);
+            assert_eq!(page.answer().last().unwrap(), "ok");
+        }
+        page
+    };
+    // The plain canvas shows nothing of itself, and a link is no page here.
+    let mut plain = join("");
+    let mut link = join("here name=\"Far\" remote=yes");
+    let mut first = join("here name=\"Ada\"");
+    let mut second = join("here name=\"Bo\"");
+    until("something was heard", || {
+        plain.say("past out");
+        let said = plain.answer();
+        said.iter()
+            .any(|line| line.contains(" phrase=") && !line.contains(" phrase=- "))
+    });
+    let kept = |page: &mut Page| loop {
+        let line = page.hear().unwrap();
+        if line.starts_with("recorded out ") {
+            break line.contains(" keep=0");
+        }
+    };
+    plain.say("fire out.keep");
+    let asked = [&mut plain, &mut link, &mut first, &mut second].map(&kept);
+    assert_eq!(asked, [false, false, true, false]);
+    // It is closed: the next one does it.
+    drop(first);
+    while second.hear().unwrap().split(' ').next() != Some("gone") {}
+    plain.say("fire out.keep");
+    assert_eq!([&mut plain, &mut second].map(&kept), [false, true]);
+}
+
 #[test]
 fn the_engine_hands_out_the_canvas_and_a_turned_value_leaves_one_line() {
     use std::io::{Read, Write};
