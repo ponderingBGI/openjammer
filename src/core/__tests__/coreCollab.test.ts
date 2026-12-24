@@ -259,9 +259,9 @@ describe('what an undo expects, noted as the engine answers', () => {
         expect(history().cursor).toBe(0);
     });
 
-    it('refuses to undo an edit when the other page changed a line of it before the next line was taken', async () => {
+    it('refuses to undo an edit when the other page changed a line of it before its next request was taken', async () => {
         const { engine, binding: ab, notices } = await twoPages();
-        // B's set is taken between A's two lines, as the engine takes lines from all clients in turn.
+        // B's set is taken between two requests of A's edit, as the engine takes lines from all clients in turn.
         engine.before = (client, line) => {
             // Page A is the engine's client 1, B its client 2.
             if (client === 1 && line === 'node x ctl.lfo') {
@@ -269,7 +269,7 @@ describe('what an undo expects, noted as the engine answers', () => {
                 engine.hearFrom(2, 'set lfo.rate 7');
             }
         };
-        expect((await ab.applyEdit(() => ['set lfo.rate 2', 'node x ctl.lfo'], 'Two')).ok).toBe(true);
+        expect((await ab.applyEdit(() => ['set lfo.rate 2', 'layout node lfo place x=0 y=0', 'node x ctl.lfo'], 'Two')).ok).toBe(true);
         await settle();
         expect(rate(engine)).toBe('7');
         undo();
@@ -310,10 +310,10 @@ describe('what an undo expects, part by part', () => {
         };
     };
 
-    it('refuses to undo adding a node the other page wired out of between two lines of the edit', async () => {
+    it('refuses to undo adding a node the other page wired out of between two requests of the edit', async () => {
         const { engine, binding: ab, notices } = await twoPages();
         slipIn(engine, 'set x.rate 2', 'wire x.value -> lfo.rate');
-        expect((await ab.applyEdit(() => ['node x ctl.lfo', 'set x.rate 2'], 'Add x')).ok).toBe(true);
+        expect((await ab.applyEdit(() => ['node x ctl.lfo', 'layout node x place x=0 y=0', 'set x.rate 2'], 'Add x')).ok).toBe(true);
         await settle();
         expect(engine.patch.wires.get('lfo.rate')).toBe('x.value');
         undo();
@@ -324,10 +324,10 @@ describe('what an undo expects, part by part', () => {
         expect(notices.at(-1)!.text).toContain('Not undone: x was changed elsewhere');
     });
 
-    it('refuses to undo adding a node the other page set a value on between two lines of the edit', async () => {
+    it('refuses to undo adding a node the other page set a value on between two requests of the edit', async () => {
         const { engine, binding: ab, notices } = await twoPages();
         slipIn(engine, 'wire x.value -> lfo.rate', 'set x.rate 9');
-        expect((await ab.applyEdit(() => ['node x ctl.lfo', 'wire x.value -> lfo.rate'], 'Add x')).ok).toBe(true);
+        expect((await ab.applyEdit(() => ['node x ctl.lfo', 'layout node x place x=0 y=0', 'wire x.value -> lfo.rate'], 'Add x')).ok).toBe(true);
         await settle();
         undo();
         await settle();
@@ -367,15 +367,14 @@ describe('what an undo expects, part by part', () => {
 
     it('undoes what is left of an edit taken back only in part, expecting nothing of what was taken back', async () => {
         const { engine, binding: ab, notices } = await twoPages(new FakeEngine(['node lfo ctl.lfo rate=0.5', 'node osc ctl.lfo rate=1']));
-        // The third line is refused; taking the first back is refused too, so the first stays.
-        engine.refuse = (line) => (line === 'node lfo ctl.lfo' ? 'taken' : null);
+        // The last request is refused (there is an lfo); taking the first line back is refused too, so it stays.
         engine.before = (_client, line) => {
             if (line === 'set lfo.rate 0.5') {
                 engine.before = null;
                 engine.refuse = (asked) => (asked === 'set lfo.rate 0.5' ? 'not now' : null);
             }
         };
-        const result = await ab.applyEdit(() => ['set lfo.rate 2', 'set osc.rate 3', 'node lfo ctl.lfo'], 'Three');
+        const result = await ab.applyEdit(() => ['set lfo.rate 2', 'layout node osc place x=0 y=0', 'set osc.rate 3', 'node lfo ctl.lfo'], 'Three');
         expect(result.ok).toBe(false);
         await settle();
         expect(rate(engine)).toBe('2');

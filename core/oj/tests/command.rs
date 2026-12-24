@@ -146,12 +146,16 @@ fn every_example_checks_and_renders_the_same_audio_twice() {
         }
         // Half a second, in one channel or two.
         assert!(matches!(renders[0].len(), 24_000 | 48_000));
-        // Where a project starts waits for a hand: it is silent until a key is pressed.
-        let waits = patch.file_stem().is_some_and(|name| name == "start");
+        // Where a project starts waits for a hand: a key pressed, or Play in a starter set.
+        // That those are heard then is `src/core/web/__tests__/webCore.integration.test.ts`.
+        let waits = patch.file_stem().is_some_and(|name| name == "start")
+            || std::fs::read_to_string(&patch)
+                .unwrap()
+                .contains("autoplay=0");
         assert_eq!(
             renders[0].iter().any(|s| s.abs() > 0.05),
             !waits,
-            "{patch_arg} rendered silence, or sounds with no key pressed"
+            "{patch_arg} rendered silence, or sounds before it is played"
         );
         let bits = |v: &[f32]| v.iter().map(|s| s.to_bits()).collect::<Vec<_>>();
         assert_eq!(
@@ -2569,6 +2573,63 @@ fn a_refused_swap_leaves_the_patch_as_it_was() {
 }
 
 #[test]
+fn many_ops_in_one_request_are_one_edit_all_or_none() {
+    let scratch = Scratch::new("many-ops");
+    let patch = scratch.write(
+        "many.oj",
+        "node osc audio.saw freq=110\nnode lfo ctl.lfo\nnode f audio.lowpass\nnode out audio.out\n\
+         wire osc.audio -> f.audio\nwire lfo.value -> f.cutoff\nwire f.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    // Part way through, the patch would not compile: only the whole is checked.
+    let ran = oj(&[
+        "tell",
+        &patch,
+        "ops unwire f.audio; wire lfo.value -> f.audio; kind f audio.gain; unwire f.audio; \
+         wire osc.audio -> f.audio; del lfo",
+    ]);
+    assert_eq!(
+        ran.out,
+        "op unwire f.audio\nop wire lfo.value -> f.audio\nop kind f audio.gain\nop unwire f.cutoff\n\
+         op unwire f.audio\nop wire osc.audio -> f.audio\nop del lfo\n\
+         undo node lfo ctl.lfo\nundo unwire f.audio\nundo wire lfo.value -> f.audio\n\
+         undo kind f audio.lowpass\nundo wire lfo.value -> f.cutoff\nundo unwire f.audio\n\
+         undo wire osc.audio -> f.audio\nundos 1 1 2 1 1 1\nok\n",
+        "{}",
+        ran.err
+    );
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(
+        text.ends_with("kind f audio.gain\nunwire f.audio\nwire osc.audio -> f.audio\ndel lfo\n"),
+        "{text}"
+    );
+    // One that does not apply, or leaves a patch that does not compile, and
+    // none is made; nor does an op hide behind a comment.
+    for ops in [
+        "set osc.freq 220; del gone",
+        "set osc.freq 220; node d audio.sine; wire d.freq -> f.audio",
+        "set osc.freq 220 # ; del osc",
+        "",
+    ] {
+        let ran = oj(&["tell", &patch, &format!("ops {ops}")]);
+        assert!(
+            ran.out.starts_with("why ") && ran.out.ends_with("refused\n"),
+            "{ops}: {}",
+            ran.out
+        );
+        assert_eq!(std::fs::read_to_string(&patch).unwrap(), text, "{ops}");
+    }
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(ran.ok && !ran.out.contains("differs"), "{}", ran.out);
+    // The undo lines are an edit too, which makes the patch what it was.
+    let undo =
+        "node lfo ctl.lfo; unwire f.audio; wire lfo.value -> f.audio; kind f audio.lowpass; \
+                wire lfo.value -> f.cutoff; unwire f.audio; wire osc.audio -> f.audio";
+    let ran = oj(&["tell", &patch, &format!("ops {undo}")]);
+    assert!(ran.out.ends_with("\nok\n"), "{}", ran.out);
+}
+
+#[test]
 fn a_kind_op_swaps_a_node_in_place_and_says_what_it_dropped() {
     let scratch = Scratch::new("swap");
     let patch = scratch.write(
@@ -4484,6 +4545,11 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
     assert_eq!(ran.out.lines().collect::<Vec<_>>(), expected);
     // A file the patch does not name is listed and not handed out.
     assert!(!oj(&["tell", &patch, &format!("fetch {snare_hex}")]).ok);
+    // The library asks for it as `kept`, to play it; never for another project's.
+    let ran = oj(&["tell", &patch, &format!("fetch {snare_hex} kept")]);
+    let given = format!("blob {snare_hex} {} 0 ", snare.len());
+    assert!(ran.ok && ran.out.starts_with(&given), "{}", ran.out);
+    assert!(!oj(&["tell", &patch, &format!("fetch {shared_only} kept")]).ok);
 
     // `keep` takes bytes no input names, from the client that said it.
     let hat = wav_file(1, 48_000, false, &[0.125; 100]);

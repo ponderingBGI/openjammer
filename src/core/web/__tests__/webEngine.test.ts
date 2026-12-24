@@ -261,6 +261,34 @@ describe.each([['two memories at once', undefined], ['one memory only, as in Saf
         expect(heard.samples[255]).toBe(0.25);
     });
 
+    it('zeroes what was there, and not the memory it grows for it, which is zeros', () => {
+        const { engine, memory, failed } = start();
+        const page = 65536;
+        const filled: number[] = [];
+        const fill = vi.spyOn(Uint8Array.prototype, 'fill').mockImplementation(function (this: Uint8Array, value, from = 0, to = this.length) {
+            filled.push(Math.max(0, to - from));
+            for (let i = from; i < to; i++) this[i] = value;
+            return this;
+        });
+        try {
+            // From the last eight bytes the kind has into eight pages it has not; then the same again, all of it there.
+            const zero = [ZERO, 0, page - 8, 0, 8 * page, 0];
+            const ask = (list: number[][]) => {
+                todos.splice(0, Infinity, ...list);
+                engine.block(128);
+            };
+            const was = [...todos];
+            ask([[WRITE, 0, page - 8, FROM, 8, 0], zero]);
+            ask([[WRITE, 0, 8 * page, FROM, 8, 0], zero, [READ, 0, page - 8, BACK, 8, 0], [READ, 0, 8 * page, BACK + 8, 8, 0]]);
+            todos.splice(0, Infinity, ...was);
+        } finally {
+            fill.mockRestore();
+        }
+        expect(failed).toEqual([]);
+        expect(filled).toEqual([8, 8 * page]);
+        expect([...new Uint8Array(memory.buffer, BACK, 16)]).toEqual(Array(16).fill(0));
+    });
+
     it('makes nothing per block once running: no view and no answer of its own', () => {
         const { engine } = start();
         const first = engine.block(128);

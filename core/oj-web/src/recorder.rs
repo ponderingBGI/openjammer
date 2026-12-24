@@ -14,8 +14,10 @@ const MOST_SECONDS: f32 = 600.0;
 /// 32-bit floats, after its 44 bytes of header.
 const MOST_SAMPLES: usize = (abi::MAX_BLOB - 44) / 4;
 
-/// The most frames a take of `channels` may hold when `seconds` is asked.
+/// The most frames a take of `channels` may hold when `seconds` is asked, or
+/// no end is set with 0.
 fn longest(seconds: f32, rate: f32, channels: usize) -> usize {
+    let seconds = if seconds > 0.0 { seconds } else { MOST_SECONDS };
     let asked = (seconds.min(MOST_SECONDS) * rate).round().max(1.0) as usize;
     asked.min(MOST_SAMPLES / channels)
 }
@@ -163,6 +165,10 @@ impl Stage {
             take.frames += 1;
             if take.frames >= longest(asked, rate, take.sound.channels) {
                 recorder.end(node, pieces);
+                // With no end set it goes on in the next take, on the next frame.
+                if asked <= 0.0 {
+                    recorder.begin(channels, rate as u32, pieces);
+                }
             } else if recorder.held.len() >= PIECE * take.sound.channels {
                 pieces.hand(node, take.sound, &recorder.held, Then::More);
                 recorder.held.clear();
@@ -412,6 +418,18 @@ mod tests {
         assert_eq!(longest(900.0, 48_000.0, 1), 600 * 48_000);
         let most = longest(600.0, 192_000.0, 2);
         assert!(44 + most * 2 * 4 <= abi::MAX_BLOB);
+    }
+
+    #[test]
+    fn with_no_end_set_a_take_goes_on_in_the_next_without_losing_a_frame() {
+        let mut bench = Bench::new(0.0, "mono");
+        let most = longest(0.0, RATE, 1);
+        assert_eq!(most, (MOST_SECONDS * RATE) as usize);
+        (bench.starts, bench.stops) = (vec![5], vec![5 + most + 1000]);
+        bench.run_to(5 + most + 1000 + BLOCK);
+        let takes: Vec<_> = bench.sounds.iter().map(|sound| &sound.2).collect();
+        let whole = 5 + most;
+        assert!(takes == [&heard(5..whole, 1), &heard(whole..whole + 1000, 1)]);
     }
 
     #[test]

@@ -43,6 +43,7 @@ A kind says what it needs in its `kind.oj`, one line each: `limit`, `latency`, a
 | The sound of a plugin or a kind breaks for good (a filter that took in a value that is no number gives nothing else) | It is silence, never noise. After 0.1 seconds the plugin or the node counts as crashed, and a served patch starts it again. |
 | The sound card drops out (a bad cable, a pull) | The patch plays on, and on the card again when it is back, no louder than it was. The top bar and Audio health count it apart from dropouts. |
 | A controller drops out | Its held notes and pedal are let go. It plays again within a second of being back. |
+| The engine ends in the middle of a recording | What was recorded up to the last moment is kept as a take when the project is opened again. |
 | The disk is full | An edit is made and heard, and everyone is told once. The patch file gets it as soon as there is room, looked at every two seconds and when the engine ends. |
 | A pinned kind changed | The patch is refused until someone looks at it and pins it again. |
 

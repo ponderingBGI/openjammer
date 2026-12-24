@@ -1,5 +1,5 @@
 import { useCanvasStore } from '../store/canvasStore';
-import { matchesKeyCombo, UNBOUND_KEY, useKeybindingsStore } from '../store/keybindingsStore';
+import { matchesKeyCombo, UNBOUND_KEY, useKeybindingsStore, type Pressed } from '../store/keybindingsStore';
 import { useUiViewStore } from '../store/uiViewStore';
 import { hasNativeTextSelection, isEditableTarget, isFocusableInOpenDialog } from '../utils/editableTarget';
 import { getBindingSets } from './registry';
@@ -26,14 +26,14 @@ function tabIsTheBrowsers(target: EventTarget | null): boolean {
     return isFocusableInOpenDialog(target) || target.closest('[role="menu"], [role="menubar"], [role="listbox"]') !== null;
 }
 
-function runSets(event: KeyboardEvent, sets: readonly BindingSet[], only?: (entry: BindingEntry) => boolean | undefined): boolean {
+function runSets(event: KeyboardEvent, pressed: Pressed, sets: readonly BindingSet[], only?: (entry: BindingEntry) => boolean | undefined): boolean {
     const bindings = useKeybindingsStore.getState();
     for (const set of sets) {
         for (const entry of set.entries) {
             if (only && !only(entry)) continue;
             if (bindings.customBindings[entry.actionId]?.key === UNBOUND_KEY) continue;
             const configured = bindings.getBinding(entry.actionId);
-            if (!(configured ? matchesKeyCombo(event, configured) : entry.defaultBinding && matchesKeyCombo(event, entry.defaultBinding)) || entry.guard?.(event) === false) continue;
+            if (!(configured ? matchesKeyCombo(pressed, configured) : entry.defaultBinding && matchesKeyCombo(pressed, entry.defaultBinding)) || entry.guard?.(event) === false) continue;
             if (!entry.run(event)) continue;
             event.preventDefault();
             return true;
@@ -78,10 +78,19 @@ export function resolveKeydown(event: KeyboardEvent): boolean {
         return true;
     }
 
+    if (runs(event, event, allSets, modalSets)) return true;
+    // Shift and a letter that mean nothing together are the letter alone. While a keyboard is on,
+    // its letters are notes (`core/coreKeys.ts`), and this is how each shortcut is still at hand.
+    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || !/^\p{L}$/u.test(event.key)) return false;
+    return runs(event, { key: event.key, code: event.code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }, allSets, modalSets);
+}
+
+/** Run the innermost binding for what was pressed. */
+function runs(event: KeyboardEvent, pressed: Pressed, allSets: readonly BindingSet[], modalSets: readonly BindingSet[]): boolean {
     // Only the top-most modal participates. An unhandled modal key never falls
     // through to a surface/global action.
     if (modalSets.length > 0) {
-        return runSets(event, modalSets.slice(-1));
+        return runSets(event, pressed, modalSets.slice(-1));
     }
 
     // Resolution is inside-out: the focused binding set, each enclosing DOM
@@ -104,13 +113,13 @@ export function resolveKeydown(event: KeyboardEvent): boolean {
     if (!surfacePath.some((entry) => entry.surface === activeSurface)) surfacePath.push({ surface: activeSurface });
     for (const [depth, entry] of surfacePath.entries()) {
         const surfaceSets = allSets.filter((set) => set.scope === 'surface' && set.surface === entry.surface && (!entry.setId || set.id === entry.setId));
-        if (runSets(event, surfaceSets, depth > 0 ? (binding) => binding.inherit : undefined)) return true;
+        if (runSets(event, pressed, surfaceSets, depth > 0 ? (binding) => binding.inherit : undefined)) return true;
     }
     // The timeline is in sight below the canvas: the keys that are about the song answer from there too.
     if (activeSurface === 'canvas' && useUiViewStore.getState().dockOpen) {
         const timeline = allSets.filter((set) => set.scope === 'surface' && set.surface === 'arrangement');
-        if (runSets(event, timeline, (binding) => binding.fromCanvas)) return true;
+        if (runSets(event, pressed, timeline, (binding) => binding.fromCanvas)) return true;
     }
 
-    return runSets(event, allSets.filter((set) => set.scope === 'global'));
+    return runSets(event, pressed, allSets.filter((set) => set.scope === 'global'));
 }

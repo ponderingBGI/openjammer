@@ -3,20 +3,24 @@ import { useAudioStore } from '../store/audioStore';
 import { inDesktopCore, inWebCore } from '../core/coreSwitch';
 import { useCoreLive } from '../core/coreLiveStore';
 import { useCoreRuntime } from '../core/coreRuntime';
-import { BUFFER_MS, ENGINE_LATENCY_MS, LOW_LATENCY_MS, changeAudio, loadRemembered, rememberFound, useCoreAudioSettings, type AudioChoice } from '../core/coreAudioSettings';
+import { BUFFER_MS, DIRECT_LATENCY_MS, ENGINE_LATENCY_MS, LOW_LATENCY_MS, changeAudio, loadRemembered, rememberFound, useCoreAudioSettings, type AudioChoice } from '../core/coreAudioSettings';
 import type { CoreAudio } from '../core/coreLive';
 import type { CoreSession } from '../core/CoreSession';
 
 /** The latencies a sound card is tried at, from the shortest: the next one when it drops out. */
-const STEPS = [LOW_LATENCY_MS, BUFFER_MS.interactive, ENGINE_LATENCY_MS];
+const STEPS = [DIRECT_LATENCY_MS, 2, LOW_LATENCY_MS, 10, BUFFER_MS.interactive, ENGINE_LATENCY_MS];
 
 /** This many moments of silence within this long are a card that cannot keep up; one alone is a hiccup. */
 const DROPS = 3;
 const DROPS_WITHIN_MS = 20_000;
 
+/** What drops out this soon after a card opened, or an engine started, is a set being loaded. */
+const SETTLES_MS = 5_000;
+
 /** How long a longer latency found for a card is kept before the shortest is tried again. */
 const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
-const KEPT = 'oj-latency-found';
+// What was found with the engine of before canari.90 says nothing of this one.
+const KEPT = 'oj-latency-found-2';
 
 type Found = Record<string, { ms: number; at: number }>;
 
@@ -28,10 +32,10 @@ function found(): Found {
     }
 }
 
-/** The latency a device begins at: the one it was last found to need, else the shortest. */
-export function beginsAt(device: string, now = Date.now()): number {
+/** The latency a device begins at: the one it was last found to need, else the shortest of its sort. */
+export function beginsAt(device: string, direct = false, now = Date.now()): number {
     const was = found()[device];
-    return was && STEPS.includes(was.ms) && now - was.at < KEPT_MS ? was.ms : LOW_LATENCY_MS;
+    return was && STEPS.includes(was.ms) && now - was.at < KEPT_MS ? was.ms : direct ? DIRECT_LATENCY_MS : LOW_LATENCY_MS;
 }
 
 function keep(device: string, ms: number): void {
@@ -57,6 +61,7 @@ export function mayShorten(audio: CoreAudio, ms: number): boolean {
 export class Drops {
     private of = '';
     private counted = 0;
+    private since = 0;
     private at: number[] = [];
 
     /** The next latency when `audio` shows that this one does not hold, else `null`. */
@@ -64,11 +69,12 @@ export class Drops {
         const of = `${audio.device} ${askedOf(audio)}`;
         if (of !== this.of || audio.underruns < this.counted) {
             // Another card or latency: what it dropped as it opened says nothing.
-            [this.of, this.counted, this.at] = [of, audio.underruns, []];
+            [this.of, this.counted, this.since, this.at] = [of, audio.underruns, now, []];
             return null;
         }
         if (audio.underruns === this.counted) return null;
         this.counted = audio.underruns;
+        if (now - this.since < SETTLES_MS) return null;
         this.at = [...this.at.filter((at) => now - at < DROPS_WITHIN_MS), now];
         if (this.at.length < DROPS) return null;
         this.at = [];
@@ -117,7 +123,7 @@ export function useCoreLatency(): void {
             void move(session, longer);
             return;
         }
-        const begins = beginsAt(audio.device);
+        const begins = beginsAt(audio.device, audio.direct);
         if (askedOf(audio) === begins) void rememberFound(begins);
         if (tried.current.has(audio.device) || !mayShorten(audio, begins)) return;
         tried.current.add(audio.device);

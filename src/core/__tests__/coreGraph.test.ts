@@ -9,6 +9,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { CoreSession, type SocketLike } from '../CoreSession';
+import { answerOps } from './fakeEngine';
 
 const LFO = '{"id":"ctl.lfo","dir":null,"in":[{"name":"rate","flow":"value","type":"number","default":1,"min":0.001,"max":100}],"out":[{"name":"value","flow":"value","type":"number","default":0,"fail":"hold"}]}';
 
@@ -61,6 +62,7 @@ class HeldEngine implements SocketLike {
         if (line === 'kinds') return [`kind ${LFO}`, 'ok'];
         if (line === 'patch') return ['is node lfo ctl.lfo', ...[...this.sets].map(([ref, v]) => `is set ${ref} ${v}`), 'ok'];
         if (line === 'missing' || line === 'layout' || line === 'audio') return ['ok'];
+        if (line.startsWith('ops ')) return answerOps(line, (op) => this.answer(op));
         const set = line.match(/^set (\S+) (\S+)$/);
         if (set) {
             const before = this.sets.get(set[1]!);
@@ -266,19 +268,19 @@ describe('the graph binding', () => {
     it('keeps what an edit had taken when the connection goes part way, as one step of undo', async () => {
         const { engine, binding: b } = await attach();
         const send = engine.send.bind(engine);
-        // The second line is never answered: the connection goes first.
+        // The last line is never answered: the connection goes first.
         engine.send = (line: string) => {
             if (line === 'set lfo.rate 3') engine.held = true;
             send(line);
         };
-        const asking = b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Agent: two');
+        const asking = b.applyEdit(() => ['set lfo.rate 2', 'layout set lfo.x 1', 'set lfo.rate 3'], 'Agent: two');
         expect(await until(() => engine.sent.includes('set lfo.rate 3'))).toBe(true);
         engine.readyState = 3;
         engine.onclose?.({});
         expect(await asking).toMatchObject({ ok: false, unknown: true, undo: ['set lfo.rate 0.5'] });
         const history = useHistoryStore.getState();
         expect(history.entries).toHaveLength(1);
-        expect(history.entries[0]).toMatchObject({ label: 'Agent: two', verbs: [{ domain: 'core', verb: { lines: ['set lfo.rate 2'] } }], inverse: [{ domain: 'core', verb: { lines: ['set lfo.rate 0.5'] } }] });
+        expect(history.entries[0]).toMatchObject({ label: 'Agent: two', verbs: [{ domain: 'core', verb: { lines: ['set lfo.rate 2', 'layout set lfo.x 1'] } }], inverse: [{ domain: 'core', verb: { lines: ['set lfo.rate 0.5'] } }] });
     });
 
     it('keeps the prior edit too when the connection goes part way through the one after it', async () => {
@@ -289,12 +291,12 @@ describe('the graph binding', () => {
             if (line === 'set lfo.rate 3') engine.held = true;
             send(line);
         };
-        const asking = b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Add song.oj', { prior: { lines: first.lines, undo: first.undo, noted: first.noted } });
+        const asking = b.applyEdit(() => ['set lfo.rate 2', 'layout set lfo.x 1', 'set lfo.rate 3'], 'Add song.oj', { prior: { lines: first.lines, undo: first.undo, noted: first.noted } });
         expect(await until(() => engine.sent.includes('set lfo.rate 3'))).toBe(true);
         engine.readyState = 3;
         engine.onclose?.({});
-        expect(await asking).toMatchObject({ ok: false, unknown: true, took: ['set lfo.rate 2'] });
-        expect(useHistoryStore.getState().entries).toMatchObject([{ label: 'Add song.oj', verbs: [{ verb: { lines: ['set lfo.depth 2', 'set lfo.rate 2'] } }], inverse: [{ verb: { lines: ['set lfo.rate 0.5', ...first.undo] } }] }]);
+        expect(await asking).toMatchObject({ ok: false, unknown: true, took: ['set lfo.rate 2', 'layout set lfo.x 1'] });
+        expect(useHistoryStore.getState().entries).toMatchObject([{ label: 'Add song.oj', verbs: [{ verb: { lines: ['set lfo.depth 2', 'set lfo.rate 2', 'layout set lfo.x 1'] } }], inverse: [{ verb: { lines: ['set lfo.rate 0.5', ...first.undo] } }] }]);
     });
 
     it('records an edit asked for unrecorded before with the next one, as ONE step that undoes both (a photo, then its wire)', async () => {
@@ -368,7 +370,7 @@ describe('the graph binding', () => {
         engine.after.set('set lfo.rate 3', ['job lfo done kept seconds=0']);
         const heard: string[] = [];
         session.on('job', (_node, news) => heard.push(news.what));
-        const result = await b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Back to a take', { together: true, landed: () => heard.push('landed') });
+        const result = await b.applyEdit(() => ['set lfo.rate 2', 'layout set lfo.x 1', 'set lfo.rate 3'], 'Back to a take', { together: true, landed: () => heard.push('landed') });
         expect(result.ok).toBe(true);
         // The job said after the first line came before the edit had landed; the one after the last, after.
         expect(heard).toEqual(['started', 'landed', 'done']);
@@ -426,10 +428,10 @@ describe('the graph binding', () => {
         const { engine, binding: b } = await attach();
         engine.held = true;
         try {
-            const asking = b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Back to a take', { together: true });
+            const asking = b.applyEdit(() => ['set lfo.rate 2', 'layout set lfo.x 1', 'set lfo.rate 3'], 'Back to a take', { together: true });
             expect(await until(() => engine.sent.includes('set lfo.rate 2'))).toBe(true);
             await turn();
-            expect(engine.sent.filter((line) => line.startsWith('set '))).toEqual(['set lfo.rate 2', 'set lfo.rate 3']);
+            expect(engine.sent.filter((line) => /^(layout )?set /.test(line))).toEqual(['set lfo.rate 2', 'layout set lfo.x 1', 'set lfo.rate 3']);
             engine.release();
             expect((await asking).ok).toBe(true);
             expect(useHistoryStore.getState().entries).toHaveLength(1);

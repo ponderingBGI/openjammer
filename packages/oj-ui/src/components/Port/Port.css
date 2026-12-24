@@ -83,6 +83,13 @@
     border-color: var(--accent-primary);
 }
 
+/* The cable in the hand goes in here if it is let go now: the ring is drawn
+   twice as strong, and the core has the colour of what comes. */
+.oj-port[data-port-aimed] {
+    border-color: var(--accent-primary);
+    outline: 2px solid var(--accent-primary);
+}
+
 /* One focus ring, everywhere. */
 .oj-port:focus-visible {
     outline: none;
@@ -120,14 +127,17 @@
     background: color-mix(in srgb, var(--universal-connection) 45%, var(--text-muted));
 }
 
+.oj-port--control[data-port-aimed]::after,
 .oj-port--control.is-connected::after {
     background: var(--control-connection);
 }
 
+.oj-port--audio[data-port-aimed]::after,
 .oj-port--audio.is-connected::after {
     background: var(--audio-connection);
 }
 
+.oj-port--universal[data-port-aimed]::after,
 .oj-port--universal.is-connected::after {
     background: var(--universal-connection);
 }

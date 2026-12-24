@@ -57,6 +57,11 @@ interface Followed {
 /** How long after an edit it is asked which nodes still want a camera. */
 const LOOK_MS = 100;
 
+/** How long a question about a node that is not known here waits for the edit that makes it: the page may ask before the audio thread's word is here. */
+const EDIT_MS = 250;
+
+type Question = Extract<PageAsks, { type: 'ask' }>;
+
 export class PictureEngine {
     private readonly engine: WebEngine;
     private readonly ends: Ends;
@@ -66,7 +71,9 @@ export class PictureEngine {
     private wanted = 'ok';
     private look: ReturnType<typeof setTimeout> | undefined;
     /** Questions of the page that came before the patch did, or null once it is here. */
-    private early: Extract<PageAsks, { type: 'ask' }>[] | null = [];
+    private early: Question[] | null = [];
+    /** Questions that wait for an edit, and when each is given up. */
+    private readonly unknown = new Map<Question, ReturnType<typeof setTimeout>>();
 
     constructor(engine: ArrayBuffer, kinds: readonly WebKind[], ends: Ends) {
         this.engine = new WebEngine(engine);
@@ -83,6 +90,11 @@ export class PictureEngine {
             for (const [id, one] of this.followed) this.show(id, one);
         } else if ('say' in said) {
             this.engine.say(said.say);
+            for (const [asked, givesUp] of this.unknown) {
+                if (!this.answer(asked)) continue;
+                clearTimeout(givesUp);
+                this.unknown.delete(asked);
+            }
             // A camera is shut with its last node, though no tick may come then.
             if (this.wanted !== 'ok') this.look ??= setTimeout(() => this.cameras(), LOOK_MS);
         } else if ('hash' in said) this.engine.give(said.hash, said.bytes);
@@ -103,8 +115,13 @@ export class PictureEngine {
             if ('frame' in asked) this.ends.page({ type: 'took', node: asked.node });
         } else if (asked.type === 'give') this.engine.give(asked.hash, asked.bytes);
         else if (asked.type === 'ask' && this.early) this.early.push(asked);
-        else if (asked.type === 'ask') this.ends.page({ type: 'answer', id: asked.id, text: pixelsAnswer(this.engine, asked.line) });
-        else if (asked.type === 'leave') this.followed.delete(asked.id);
+        else if (asked.type === 'ask') {
+            if (this.answer(asked)) return;
+            this.unknown.set(asked, setTimeout(() => {
+                this.unknown.delete(asked);
+                this.answer(asked, true);
+            }, EDIT_MS));
+        } else if (asked.type === 'leave') this.followed.delete(asked.id);
         else if (asked.type === 'follow') {
             const one = { ref: asked.ref, side: asked.side, mark: 0, waits: false };
             this.followed.set(asked.id, one);
@@ -115,6 +132,14 @@ export class PictureEngine {
             one.waits = false;
             this.show(asked.id, one);
         }
+    }
+
+    /** Answer the page; false when that would be a refusal, which only the `last` try says. */
+    private answer(asked: Question, last = false): boolean {
+        const text = pixelsAnswer(this.engine, asked.line);
+        if (text.endsWith('refused') && !last) return false;
+        this.ends.page({ type: 'answer', id: asked.id, text });
+        return true;
     }
 
     /** Send a picture that is followed, when it is another than the last one and that one was drawn. */

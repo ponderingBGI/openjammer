@@ -232,6 +232,11 @@ async function level(binding: CoreGraphBinding, nodeId: string): Promise<{ summa
         else if (out) {
             via = out;
             refs = OUT_METERS.map((m) => `${out}.${m}`);
+        } else if (!sounds) {
+            // It listens and says something: a tuner, an analyser.
+            const said = kind.out.filter((p) => p.flow === 'value' && p.type === 'number');
+            const read = await Promise.all(said.map(async (p) => `${p.name} ${(await readValue(binding, `${nodeId}.${p.name}`)) ?? 'nothing yet'}`));
+            return { summary: read.length ? `${nodeId} makes no sound, it reads ${read.join(', ')}.` : `${nodeId} makes no sound, so there is nothing to measure.`, peak: null };
         } else {
             return { summary: `${nodeId} has no level output and reaches no ${SINK_KIND}, so there is nothing to measure: wire its sound to one.`, peak: null };
         }

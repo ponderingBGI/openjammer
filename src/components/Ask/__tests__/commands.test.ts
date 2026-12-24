@@ -13,7 +13,7 @@ import { useEditingContextStore } from '../../../store/editingContextStore';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
-const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
+const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
 const fitting = (words: string) => fittingCommands(words, buildPaletteCtx()).map(({ action, named }) => [action.title, named]);
 
 beforeEach(() => {
@@ -48,6 +48,13 @@ describe('the commands that fit', () => {
         expect(fitting('e')).toEqual([]);
     });
 
+    it('of a family of plugins, begin with the one that plays, then the plainest name', () => {
+        for (const title of ['Add Surge Filter Mono', 'Add Surge XT Effects', 'Add Dragonfly Early Reflections', 'Add Dragonfly Hall Reverb']) add(title, title);
+        add('surge', 'Add Surge XT', { plays: true });
+        expect(fitting('surge').map(([title]) => title)).toEqual(['Add Surge XT', 'Add Surge XT Effects', 'Add Surge Filter Mono']);
+        expect(fitting('dragon')[0]).toEqual(['Add Dragonfly Hall Reverb', true]);
+    });
+
     it('come before what would be fetched first, of which only a whole name is meant', () => {
         for (const name of ['Reverence', 'Room Reverb', 'Reverb One', 'Reverb Two']) register({ id: name, title: `Add ${name}`, group: 'Somebody', targets: ['global'], run, away: true });
         expect(fitting('re').map(([title]) => title)).toEqual(['Add Reverb', 'Add Recorder']);
@@ -61,10 +68,10 @@ describe('the commands that fit', () => {
 
     it('are the other projects and the examples too, by name', () => {
         const open = vi.fn();
-        registerAll(projectCommands([{ id: '1', name: 'Late Train', open }], [{ id: 'wobble', name: 'Wobble', open: run }]));
+        registerAll(projectCommands([{ id: '1', name: 'Late Train', open }], [{ id: 'loop-station', name: 'Loop station', open: run }]));
         expect(fitting('late')).toEqual([['Open Late Train', true]]);
         expect(fitting('open')).toEqual([['Open Late Train', true]]);
-        expect(fitting('example')).toEqual([['New from Wobble', false]]);
+        expect(fitting('example')).toEqual([['New from Loop station', false]]);
         commandNamed('Open Late Train.', buildPaletteCtx())!.run(buildPaletteCtx());
         expect(open).toHaveBeenCalledOnce();
     });
@@ -75,7 +82,9 @@ describe('the commands that fit', () => {
         expect(fitting('undo')[0]).toEqual(['Undo', true]);
         expect(fitting('metro')[0]).toEqual(['Metronome', true]);
         expect(fitting('import')[0]).toEqual(['Open file…', true]);
-        expect(fitting('stop')).toEqual([]);
+        expect(fitting('stop')).toEqual([['Stop all sound', true]]);
+        expect(fitting('panic')).toEqual([['Stop all sound', true]]);
+        expect(fitting('record')[0]).toEqual(['Record', true]);
         // Said out loud, by another name for it too, and only in full.
         expect(commandNamed('Import.', ctx)?.title).toBe('Open file…');
         expect(commandNamed('Imp', ctx)).toBeUndefined();

@@ -19,6 +19,8 @@
 
 import { outputStageRefs, trackOutputParams, type AddressableParam } from '../song/automation';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from '../song/types';
+import { isMappedOutput } from '../midi/controls';
+import { kindParams } from './projection';
 import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind } from './protocol';
 import { songId, type SongNames } from './coreSongNotes';
 
@@ -112,6 +114,12 @@ export function laneSets(lane: AutomationLane, trackName: string): Array<[string
 /** Why a lane of an input of a kind made of a patch is not heard. */
 const GROUP_TROUBLE = 'Group: a lane cannot move an input of a group yet';
 
+/** Whether what is wired into an input is a control of a device: a hand has it while it moves, and a lane the rest of the time (`part_hands` in `oj-timeline`). */
+function turnedByHand(patch: CoreDoc, ref: string): boolean {
+    const [node, output] = splitRef(patch.wires.get(ref)!);
+    return isMappedOutput(patch.nodes.get(node)?.kind, output);
+}
+
 /** Why a lane's target is not heard, or null when it is: a short word for the lane's pill, then after a colon the rest for its hover hint. */
 export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, target: string): string | null {
     if (target === 'gain' || target === 'pan') return null;
@@ -127,7 +135,7 @@ export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ta
     if (!patch.nodes.has(node)) return 'Gone: its node is not in the patch';
     if (kind?.patch) return GROUP_TROUBLE;
     if (!input || input.flow !== 'value' || input.type !== 'number') return 'Unusable: this lane moves only a number value input';
-    if (patch.wires.has(target)) return 'Wired: the wire wins, so this lane is not heard';
+    if (patch.wires.has(target) && !turnedByHand(patch, target)) return 'Wired: the wire wins, so this lane is not heard';
     return null;
 }
 
@@ -164,7 +172,9 @@ function inputParam(node: string, kindId: string, kind: Kind | undefined, port: 
     const min = typeof spec?.min === 'number' ? spec.min : 0;
     const max = typeof spec?.max === 'number' && spec.max > min ? spec.max : min + 1;
     const fallback = typeof spec?.default === 'number' ? spec.default : min;
+    const said = kind && kindParams(kind).find((param) => param.name === port);
     const param: AddressableParam = {
+        ...said,
         ref: `${node}.${port}`,
         id: 0,
         name: port,
@@ -181,7 +191,7 @@ function inputParam(node: string, kindId: string, kind: Kind | undefined, port: 
  * The parameters a lane of `track` can move on the core: the track's gain
  * (dB) and pan, then every number value input of the nodes its sound reaches
  * through the patch (its instrument and what follows it), in that order, that
- * nothing is wired to, a group's own inputs left out (it plays as what is
+ * nothing or only a device's control is wired to, a group's own inputs left out (it plays as what is
  * inside it). The target of a lane the track has already is listed
  * too, wherever it is, with why it is not heard when it is not.
  */
@@ -198,7 +208,7 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
         for (const port of kind?.in ?? []) {
             if (port.flow !== 'value' || port.type !== 'number' || port.from) continue;
             const ref = `${id}.${port.name}`;
-            if (patch.wires.has(ref)) continue;
+            if (patch.wires.has(ref) && !turnedByHand(patch, ref)) continue;
             listed.add(ref);
             params.push(inputParam(id, n.kind, kind, port.name));
         }

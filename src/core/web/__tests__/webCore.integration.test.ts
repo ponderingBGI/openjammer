@@ -209,6 +209,18 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(loudest(engine, 20)).toBe(0);
     });
 
+    it('takes in nodes that keep much and read bytes without keeping their memory twice', async () => {
+        const { engine, session } = await start();
+        const memory = (engine as unknown as { wasm: { memory: WebAssembly.Memory } }).wasm.memory;
+        const before = memory.buffer.byteLength;
+        // Each convolution keeps 16 MiB in its kind's memory, before the bytes of its impulse.
+        for (let i = 0; i < 4; i++) {
+            expect((await session.edit([`node hall${i} audio.convolution`])).ok).toBe(true);
+            engine.block(BLOCK);
+        }
+        expect(memory.buffer.byteLength - before).toBeLessThan(4 << 20);
+    });
+
     it('refuses an edit that would break the patch, and keeps playing', async () => {
         const { engine, session } = await start();
         const refused = await session.edit(['wire osc.audio -> lp.cutoff']);
@@ -616,5 +628,22 @@ describe.skipIf(skip)('the examples a project can start from', () => {
         expect(lackingOf(engine)).toEqual([]);
         // A second of the step line: notes are played, and heard.
         expect(loudest(engine, Math.ceil(RATE / BLOCK))).toBeGreaterThan(0.01);
+    });
+
+    it.each(['beat', 'loop-station', 'lofi'])('%s waits for Play, is heard within two seconds, goes on past its loop and stays under full scale', async (name) => {
+        const { patch, layout, song } = await loadExample('staged:/', name, files);
+        const { engine, session } = await start({ patch, layout, song });
+        const seconds = (n: number) => Math.ceil((n * RATE) / BLOCK);
+        // Every card has its place, and each place its node.
+        for (const id of session.layout.nodes.keys()) expect(session.patch.nodes.has(id)).toBe(true);
+        expect(session.layout.nodes.size).toBeGreaterThan(6);
+        expect(loudest(engine, seconds(0.5))).toBeLessThan(1e-4);
+        expect((await session.transport('play', 'transport')).ok).toBe(true);
+        const first = loudest(engine, seconds(2));
+        expect(first).toBeGreaterThan(0.1);
+        // -1 dBFS, and as loud after eight bars at its tempo as before.
+        const rest = loudest(engine, seconds(26));
+        expect(Math.max(first, rest)).toBeLessThan(0.891);
+        expect(loudest(engine, seconds(2))).toBeGreaterThan(0.1);
     });
 });

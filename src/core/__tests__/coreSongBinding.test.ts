@@ -18,7 +18,7 @@ import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { backstage } from '../backstage';
 import { attachCoreSong, songBeingRead } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
-import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc, type Kind } from '../protocol';
+import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitOps, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -208,11 +208,11 @@ describe('the arrangement following a core session', () => {
         expect(session.requests).toHaveLength(1);
         const first = session.requests[0]!.line;
         expect(first.startsWith('song ops node ')).toBe(true);
-        expect(splitSongOps(first.slice('song ops '.length))).toHaveLength(SONG_OPS_MOST);
+        expect(splitOps(first.slice('song ops '.length))).toHaveLength(SONG_OPS_MOST);
         session.requests[0]!.answer(OK);
         await flush();
         const second = session.requests[1]!.line;
-        expect(splitSongOps(second.slice('song ops '.length)).length).toBeGreaterThanOrEqual(6000 - SONG_OPS_MOST);
+        expect(splitOps(second.slice('song ops '.length)).length).toBeGreaterThanOrEqual(6000 - SONG_OPS_MOST);
         const refusals = songEditsSent();
         session.requests[1]!.answer({ ok: false, lines: [], reasons: ["op 7 of 1904 ('node m.n4102 note'): no room"] });
         expect(await refusals).toEqual(["The song refused an edit: op 7 of 1904 ('node m.n4102 note'): no room"]);
@@ -292,6 +292,36 @@ describe('the arrangement following a core session', () => {
         await flush();
         expect(useArrangementStore.getState().arrangement?.tracks).toHaveLength(1);
         expect(undoable()).toBe(1);
+    });
+
+    it('tells a transport that is still on its way of the loop once the engine runs it, and before it plays', async () => {
+        const session = new HeldSession();
+        session.patch = emptyDoc();
+        let run = () => {};
+        // The engine tells of the lines it took, and answers when it runs them.
+        session.edit = async (lines) => {
+            for (const line of lines) session.patchOp(line);
+            await new Promise<void>((resolve) => { run = resolve; });
+            return { ok: true, undo: [], reasons: [] };
+        };
+        attach(session);
+        session.giveSong([...SONG, 'node l location type="loop" name="Loop" at=0 end=3840']);
+        await flush();
+        const store = useArrangementStore.getState();
+        store.play(0);
+        await flush();
+        expect(backstage(session.patch).has('transport')).toBe(true);
+        // It is here, and the engine would not know it by its name yet.
+        store.setLoopEnabled(true);
+        await flush();
+        expect(session.transports).toEqual([]);
+        run();
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['loop 0 4', 'seek 0']);
+        // Off and on again, with nothing on its way, it is told at once.
+        store.setLoopEnabled(false);
+        store.setLoopEnabled(true);
+        expect(session.transports.slice(2).map((t) => t.words)).toEqual(['loop off', 'loop 0 4']);
     });
 
     it('plays a song whose patch has no transport yet: it is made then, at its tempo, and is no card', async () => {

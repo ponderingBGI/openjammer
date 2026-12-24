@@ -331,7 +331,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * edge when it is as loud as it can be. The hand may take hold anywhere on the
  * header, not only of the handle, which keeps below the name.
  */
-.arrangement-track__fader { position: absolute; inset: 0; --reach: color-mix(in oklab, var(--track-tint) 17%, var(--timeline-chrome-bg)); }
+.arrangement-track__fader { position: absolute; inset: 0 0 0 calc(var(--in) * var(--step-in)); --reach: color-mix(in oklab, var(--track-tint) 17%, var(--timeline-chrome-bg)); }
 .arrangement-track__fader::before { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--level) * 100%); background: var(--reach); transition: background var(--motion-fast); }
 /* Chosen here or by its card on the canvas: both wear more of the colour they share. */
 .arrangement-track:is(.is-selected, .is-card-chosen) .arrangement-track__header { background: color-mix(in oklab, var(--track-tint) 10%, var(--timeline-chrome-bg)); }
@@ -395,6 +395,39 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-lanes.is-sorting .arrangement-track { transition: transform var(--motion-fast); }
 .arrangement-lanes .arrangement-track.is-carried { z-index: 6; transition: none; box-shadow: var(--shadow-overlay); }
 .arrangement-track.is-carried .arrangement-track__header { cursor: grabbing; }
+/* Held on the middle of another the two go together; a group it would land in says so the same way. */
+.arrangement-lanes .arrangement-track.is-joining { opacity: .75; }
+.arrangement-track.is-taking .arrangement-track__header { background: color-mix(in oklab, var(--track-tint) 26%, var(--timeline-chrome-bg)); box-shadow: inset 0 0 0 2px var(--track-tint); }
+.arrangement-track.is-taking .arrangement-lane { background: color-mix(in oklab, var(--track-tint) 14%, transparent); }
+
+/*
+ * A group. Its colour runs on down the edge of all in it, which stand in by a
+ * step, and folded they slide up under it into the one lane that shows them
+ * small.
+ */
+.arrangement-track { --step-in: 9px; --in: 0; }
+.arrangement-track.is-folding { overflow: clip; align-content: end; content-visibility: visible; }
+.arrangement-track__into { position: absolute; top: 0; bottom: 0; width: 5px; pointer-events: none; }
+.arrangement-group { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.arrangement-group > span { position: absolute; border-radius: 2px; }
+.arrangement-group > .is-muted { opacity: .3; }
+.arrangement-track__fold {
+    position: absolute;
+    top: calc(50% - 12px);
+    left: calc(11px + var(--in) * var(--step-in));
+    display: grid;
+    width: 22px;
+    height: 24px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.arrangement-track__fold:hover { background: color-mix(in oklab, var(--track-tint) 22%, transparent); color: var(--text-primary); }
+.arrangement-track__fold:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /*
  * The strip is the track's colour, the same one its clips carry. Under the
@@ -402,7 +435,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  */
 .arrangement-track__stripe {
     position: absolute;
-    inset: 0 auto 0 0;
+    inset: 0 auto 0 calc(var(--in) * var(--step-in));
     width: 5px;
     overflow: hidden;
     background: var(--track-tint);
@@ -413,7 +446,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track__stripe input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 
 /* At rest a name in the middle; it steps up when what it carries shows below it. */
-.arrangement-track__title { position: absolute; top: calc(min(100%, 72px) / 2 - 12px); right: 8px; left: 18px; height: 24px; display: flex; align-items: center; gap: 6px; transition: transform var(--motion-fast); pointer-events: none; }
+.arrangement-track__title { position: absolute; top: calc(min(100%, 72px) / 2 - 12px); right: 8px; left: calc(18px + var(--in) * var(--step-in)); height: 24px; display: flex; align-items: center; gap: 6px; transition: transform var(--motion-fast); pointer-events: none; }
 .arrangement-track__name { min-width: 0; overflow: hidden; color: var(--text-primary); font: 600 var(--text-md)/24px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; pointer-events: auto; }
 .arrangement-track__name:has(.name-field) { flex: 1; }
 .arrangement-track__name > .name-field { max-width: 100%; }
@@ -421,7 +454,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 /* What a hand turns says how far, beside the name, for as long as it is turned. */
 .arrangement-track__value { flex: none; margin-left: auto; color: var(--text-primary); font: 500 var(--text-xs)/24px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .arrangement-track__header:not(.is-turned, :has(.arrangement-track__volume:focus-visible)) .arrangement-track__value { display: none; }
-.arrangement-track__controls { position: absolute; top: calc(min(100%, 72px) / 2 + 2px); right: 8px; left: 16px; display: flex; pointer-events: none; align-items: center; gap: 4px; }
+.arrangement-track__controls { position: absolute; top: calc(min(100%, 72px) / 2 + 2px); right: 8px; left: calc(16px + var(--in) * var(--step-in)); display: flex; pointer-events: none; align-items: center; gap: 4px; }
+.arrangement-track__header.is-group :is(.arrangement-track__title, .arrangement-track__controls) { left: calc(35px + var(--in) * var(--step-in)); }
 .arrangement-track__controls > * { pointer-events: auto; opacity: 0; transition: opacity var(--motion-fast); }
 .arrangement-track__controls > :is([aria-pressed="true"], .is-on),
 .arrangement-track__header:is(:hover, :focus-within, .is-turned) .arrangement-track__controls > *,
@@ -793,10 +827,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track:has(.arrangement-clip:focus-visible) .arrangement-lane { outline: 1.5px solid var(--accent-primary); outline-offset: -2px; }
 
 /* ── Automation lane ─────────────────────────────────────────────────────────
- * The controls sit in the header column, in line with the track header
- * above them — one column of controls, one column of time. (Spec 2.6 draws them
- * as a 28px row across the top; that would leave a 68px field, which is too
- * shallow to place a point in confidently and breaks the shipped ramp e2e.)
+ * The dial's name and where it is now stand in the column of the heads, the line
+ * it follows in the column of time. What else can be done to it is in the ring.
  */
 
 .arrangement-automation__header {
@@ -805,22 +837,21 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     z-index: 5;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: 28px 24px 24px;
     align-content: center;
     gap: 4px 6px;
-    padding: 6px 8px 6px 14px;
+    padding: 6px 8px 6px 18px;
     border-top: 1px solid var(--timeline-lane-divider);
     border-right: 1px solid var(--border-strong);
     background: var(--timeline-chrome-bg);
 }
-.arrangement-automation__close { grid-area: 1 / 2; width: 22px; height: 22px; justify-self: end; align-self: center; }
-.arrangement-automation__header .oj-select { grid-area: 1 / 1 / auto / -1; margin-right: 26px; min-width: 0; height: 26px; padding-block: 0; font: 500 var(--text-sm)/1 var(--font-sans); }
-.arrangement-automation__value { align-self: center; color: var(--text-secondary); white-space: nowrap; font: 500 var(--text-xs)/1 var(--font-mono); font-variant-numeric: tabular-nums; }
-.arrangement-automation__state,
-.arrangement-automation__interp { justify-self: end; height: 20px; }
-.arrangement-automation__interp { grid-column: 1 / -1; justify-self: stretch; }
-.arrangement-automation__state .oj-seg__btn,
-.arrangement-automation__interp .oj-seg__btn { min-height: 16px; padding: 0 8px; font: 600 var(--text-sm)/16px var(--font-sans); }
+/* It reads as the name it is; under the hand it shows that another can be picked. */
+.arrangement-automation__header .oj-select { justify-self: start; box-sizing: content-box; max-width: 100%; height: 22px; margin-left: -7px; padding: 0 18px 0 6px; border-color: transparent; background-color: transparent; background-position: calc(100% - 9px) calc(50% + 1px), calc(100% - 5px) calc(50% + 1px); background-size: 4px 4px, 4px 4px; field-sizing: content; font: 600 var(--text-sm)/1 var(--font-sans); }
+.arrangement-automation__header:not(:hover, :focus-within) .oj-select { background-image: none; }
+.arrangement-automation__header .oj-select:is(:hover, :focus-visible) { border-color: var(--border-subtle); background-color: var(--bg-node); }
+.arrangement-automation__close { width: 22px; height: 22px; align-self: center; opacity: 0; transition: opacity var(--motion-fast); }
+.arrangement-automation__header:is(:hover, :focus-within) .arrangement-automation__close { opacity: 1; }
+@media (hover: none) { .arrangement-automation__close { opacity: 1; } }
+.arrangement-automation__value { grid-column: 1 / -1; color: var(--timeline-automation-line); white-space: nowrap; font: 500 var(--text-lg)/1.2 var(--font-mono); font-variant-numeric: tabular-nums; }
 
 .arrangement-automation__field {
     position: relative;
@@ -830,10 +861,12 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     background: color-mix(in oklab, var(--timeline-lane-alt-bg) 55%, var(--timeline-lane-bg));
     cursor: crosshair;
 }
-.arrangement-automation__default { position: absolute; right: 0; left: 0; height: 1px; background: var(--border-subtle); pointer-events: none; }
+/* Nothing is said yet: where the dial stands, for the hand to begin from. */
+.arrangement-automation__rest { position: absolute; right: 0; left: 0; border-top: 1.5px dashed var(--timeline-automation-line); opacity: 0.4; pointer-events: none; }
 .arrangement-automation__curve { position: absolute; inset: 0; width: 100%; height: 96px; overflow: visible; pointer-events: none; }
-.arrangement-automation__curve path { fill: none; stroke: var(--timeline-automation-line); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
-/* A point is a grip a hand drags, square as the clip's fade grips are. */
+.arrangement-automation__curve path { fill: none; stroke: var(--timeline-automation-line); stroke-width: 2px; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.arrangement-automation__curve .arrangement-automation__under { fill: color-mix(in oklab, var(--timeline-automation-line) 9%, transparent); stroke: none; }
+/* A point is a grip a hand drags, square as the clip's fade grips are. They come up when the hand is there. */
 .arrangement-automation__point {
     position: absolute;
     z-index: 2;
@@ -846,16 +879,19 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     background: var(--bg-node);
     box-shadow: none;
     transform: translate(-50%, -50%);
+    opacity: 0;
     cursor: grab;
-    transition: background var(--motion-fast), border-color var(--motion-fast);
+    transition: background var(--motion-fast), border-color var(--motion-fast), opacity var(--motion-fast);
 }
+.arrangement-automation__field:is(:hover, :focus-within) .arrangement-automation__point { opacity: 1; }
+@media (hover: none) { .arrangement-automation__point { opacity: 1; } }
 .arrangement-automation__point:hover { background: var(--timeline-automation-line); border-color: var(--timeline-automation-line); }
 .arrangement-automation__point:active { cursor: grabbing; }
 .arrangement-automation__point:focus-visible { outline: none; border-color: var(--accent-primary); background: var(--accent-primary); box-shadow: var(--focus-ring); }
 /* An Off lane is drawn, edited and kept, but not played: the line steps back. */
 .arrangement-automation__field.is-off .arrangement-automation__curve path { stroke-dasharray: 4 3; opacity: 0.55; }
-.arrangement-automation__field.is-off .arrangement-automation__point { opacity: 0.7; }
-.oj-status-pill.arrangement-automation__status { align-self: center; justify-self: start; max-width: 100%; cursor: default; }
+.arrangement-automation__field.is-off .arrangement-automation__under { opacity: 0; }
+.oj-status-pill.arrangement-automation__status { grid-column: 1 / -1; align-self: center; justify-self: start; max-width: 100%; cursor: default; }
 .arrangement-automation__range {
     position: absolute;
     z-index: 1;

@@ -36,7 +36,7 @@ say("layout tidy");                  // a place for every node
 | `merge`, with stamped ops after the first line (each may start with `stamped ` or `layout stamped `) | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
 | `log` | every stamped op as a `stamped <line>` |
 | `layout` before `load`, an op, `patch`, `check`, `merge`, `log` or `tidy` | the same for the layout, which lists as `at <op>` lines |
-| `group`, `ungroup`, `inside <kind>` and a change inside, as `oj serve` takes them | what `oj serve` answers; also, since no one else tells or writes it, what it would tell every client (`op`, `layout`, `inside`, `kinds changed`, `problem`), and what to keep (`stamped`, `layout stamped`, `own`) |
+| `ops <op>; <op>; ...`, `group`, `ungroup`, `inside <kind>` and a change inside, as `oj serve` takes them | what `oj serve` answers; also, since no one else tells or writes it, what it would tell every client (`op`, `layout`, `inside`, `kinds changed`, `problem`), and what to keep (`stamped`, `layout stamped`, `own`) |
 | `own` | the kinds of the project (its groups), as `own <kind>` and `own <kind> <change>` lines that make them from nothing |
 | `own load`, with those lines after the first line (without `own `) | the kinds they name are these, the others stay; `own` lines for those that changed, and a `problem` for a line that cannot be taken |
 | `own only`, with those lines after the first line | as `own load`, and the kinds they do not name go |
@@ -77,11 +77,12 @@ function block(frames, input, channels) {
     const { memory, oj_process } = kinds[k];
     try {
       if (what === 2) { oj_process(a, b, len, rate); continue; }           // run a node
-      const short = a + len - memory.buffer.byteLength;
+      const had = memory.buffer.byteLength;
+      const short = a + len - had;
       if (short > 0 && what === 3) { wasm.oj_failed(3); continue; }        // bytes that are not there
       if (short > 0) memory.grow(Math.ceil(short / 65536));
       const theirs = new Uint8Array(memory.buffer, a, len);
-      if (what === 4) { theirs.fill(0); continue; }                        // a clean state
+      if (what === 4) { theirs.fill(0, 0, Math.max(0, had - a)); continue; } // a clean state; new memory is zeros
       const mine = new Uint8Array(wasm.memory.buffer, b, len);
       if (what === 1) theirs.set(mine);                                    // into the kind
       else mine.set(theirs);                                               // out of the kind

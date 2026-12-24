@@ -12,10 +12,12 @@
  * It starts closed: the `?` in the corner opens it, and the choice is kept.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Chip, Hint, IconButton, Kbd, setExplainMode, useHintState, useModalOpen } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
+import { keysNow } from '../../core/coreKeys';
 import { inWebCore } from '../../core/coreSwitch';
+import { useBindingSet } from '../../keymap/useKeymap';
 import { useAudioStore } from '../../store/audioStore';
 import { useFollowsDock } from '../Dock/dockMotion';
 import './HelpPanel.css';
@@ -34,18 +36,20 @@ function readChoice(): boolean | null {
 }
 
 const SHORTCUTS: { keys: string[]; label: string }[] = [
-    { keys: ['Q–P', 'A–L', 'Z–/'], label: 'Play the keyboard' },
-    { keys: ['1'], label: 'Config mode' },
-    { keys: ['2–9'], label: 'Keyboard modes' },
-    { keys: ['Right click'], label: 'Add nodes' },
+    { keys: ['Space'], label: 'Play and stop' },
+    { keys: ['2–9'], label: 'Switch a keyboard on' },
+    { keys: ['Esc'], label: 'Switch it off' },
+    { keys: ['Enter'], label: 'Keep what you played' },
+    { keys: ['Right click'], label: 'Add a node' },
+    { keys: ['E', 'Q'], label: 'Go inside, come out' },
     { keys: ['Drag'], label: 'Box select' },
     { keys: ['Alt', 'Drag'], label: 'Pan the canvas' },
     { keys: ['Scroll'], label: 'Zoom' },
     { keys: ['Tab'], label: 'Timeline' },
-    { keys: ['W'], label: 'Ghost mode' },
+    { keys: ['Ctrl+B'], label: 'Library' },
     { keys: ['Del'], label: 'Remove selected' },
     { keys: ['Ctrl+Z'], label: 'Undo' },
-    { keys: ['Ctrl+K'], label: 'Ask the AI' },
+    { keys: ['Ctrl+K'], label: 'Ask or find' },
 ];
 
 export function HelpPanel() {
@@ -85,6 +89,12 @@ export function HelpPanel() {
         return () => window.removeEventListener('openjammer:toggle-help', handler);
     }, [handleToggle]);
 
+    useBindingSet(useMemo(() => ({
+        id: 'help',
+        scope: 'global' as const,
+        entries: [{ actionId: 'panel.help', run: () => { handleToggle(); return true; } }],
+    }), [handleToggle]));
+
     // Out of sight until it is asked for: the "?" at the top, or its key.
     if (!isVisible) return null;
 
@@ -103,11 +113,11 @@ export function HelpPanel() {
             <header className="oj-help__head">
                 <h3 className="oj-help__title">{pointed ? pointed.hint : 'Explain'}</h3>
                 {pointed ? (
-                    pointed.keys && <Kbd className="oj-help__mode">{pointed.keys}</Kbd>
-                ) : (
+                    pointed.keys && <Kbd className="oj-help__mode">{keysNow(pointed.keys)}</Kbd>
+                ) : currentMode !== 1 && (
                     <span className="oj-help__mode">
                         <Kbd>{currentMode}</Kbd>
-                        {currentMode === 1 ? 'Config' : `Keyboard ${currentMode}`}
+                        Keyboard
                     </span>
                 )}
                 <IconButton label="Close explain" hint={{ hint: 'Close', keys: '?' }} icon="✕" onClick={() => write(false)} />
@@ -139,7 +149,7 @@ export function HelpPanel() {
                                 <li key={row.label}>
                                     <span className="oj-help__keys">
                                         {row.keys.map((key) => (
-                                            <Kbd key={key}>{key}</Kbd>
+                                            <Kbd key={key}>{keysNow(key)}</Kbd>
                                         ))}
                                     </span>
                                     <span className="oj-help__label">{row.label}</span>

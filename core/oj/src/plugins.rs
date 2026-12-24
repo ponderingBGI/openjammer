@@ -24,11 +24,12 @@
 //! plugin file, and gives every node a region of shared memory
 //! ([`oj_wire::Region`]) for its audio and events. A block is posted and
 //! waited for: offline (a render) until it is done, live (a served patch)
-//! until a deadline, after which that block is let through or left silent and
-//! counted as late. A host that ends or hangs stops its nodes, never the
+//! until a deadline, after which the last of its sound covers for that block,
+//! which is counted as late. A host that ends or hangs stops its nodes, never the
 //! engine: they say "stopped" and do what their outputs do on failure until
 //! they are restarted.
 
+use crate::cover::Cover;
 use oj_core::{abi::silence, Blob, Step};
 use oj_wire::{kind as wire, Event as WireEvent, Region, Shape};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -56,8 +57,8 @@ pub const PARAMS_FILE: &str = "params";
 pub const PORTS_FILE: &str = "ports";
 
 /// Set to run plugin hosts unconfined in the open trust mode, for a plugin
-/// that needs files outside its folder (its presets, its licence). The
-/// cautious mode does not hear it.
+/// that needs files outside its folder and its home (a sample library, a
+/// licence). The cautious mode does not hear it.
 pub const UNCONFINED: &str = "OJ_PLUGINS_UNCONFINED";
 
 /// How long a probe of one file may take.
@@ -255,10 +256,11 @@ pub fn kept_dir(patch: &Path) -> PathBuf {
 pub fn read_kind(dir: &Path) -> Result<(oj_core::KindSpec, String, Plugin), String> {
     let manifest =
         std::fs::read_to_string(dir.join("kind.oj")).map_err(|e| format!("kind.oj: {e}"))?;
-    let spec = oj_core::parse_kind(&manifest).map_err(|errors| {
+    let mut spec = oj_core::parse_kind(&manifest).map_err(|errors| {
         let lines: Vec<String> = errors.iter().map(|e| format!("kind.oj: {e}")).collect();
         lines.join("; ")
     })?;
+    spec.beside = true;
     let text = std::fs::read_to_string(dir.join(PLUGIN_FILE))
         .map_err(|e| format!("{PLUGIN_FILE}: {e}"))?;
     let mut plugin = Plugin::parse(&text)?;
@@ -1093,10 +1095,18 @@ fn read_seen(index: &Path) -> BTreeMap<PathBuf, Seen> {
 
 /// The command that runs the plugin host `program` for the plugin `file`.
 /// Where the system allows it, the host is confined as a worker is: it
-/// reads the system, the plugin's folder and its own, writes only `dir`,
-/// and opens no socket but a local one. With `must`, a host that cannot be
-/// confined is not started. Arguments for the host follow.
-fn host_command(program: &Path, file: &Path, dir: &Path, must: bool) -> Result<Command, String> {
+/// reads the system, the plugin's folder and its own, writes only `dir` and
+/// the plugin's home (see [`crate::plughome`]), and opens no socket but a
+/// local one. The home is in `homes` and lasts; without `homes` it is in
+/// `dir`. With `must`, a host that cannot be confined is not started.
+/// Arguments for the host follow.
+fn host_command(
+    program: &Path,
+    file: &Path,
+    dir: &Path,
+    homes: Option<&Path>,
+    must: bool,
+) -> Result<Command, String> {
     let unconfined = std::env::var_os(UNCONFINED).is_some() && !must;
     let helper =
         crate::kinds::Library::helper().filter(|_| cfg!(target_os = "linux") && !unconfined);
@@ -1127,13 +1137,15 @@ fn host_command(program: &Path, file: &Path, dir: &Path, must: bool) -> Result<C
         run.arg("--read").arg(own);
     }
     // An editor reaches the display through its socket, which needs no
-    // file right, and with its cookie, which does.
+    // file right, and with its cookie, which does. It is looked for in the
+    // home folder, so the host, which has another, is told where it is.
     let cookie = std::env::var_os("XAUTHORITY")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".Xauthority")));
     if let Some(cookie) = cookie.filter(|c| c.is_file()) {
-        run.arg("--read").arg(cookie);
+        run.arg("--read").arg(&cookie).env("XAUTHORITY", cookie);
     }
+    crate::plughome::give(&mut run, file, dir, homes);
     run.arg("--").arg(program).env("TMPDIR", dir);
     Ok(run)
 }
@@ -1184,7 +1196,8 @@ const PROBE_DRAIN: Duration = Duration::from_secs(2);
 
 /// Probe one file in a process of its own, for at most [`PROBE_PATIENCE`].
 fn probe(host: &Path, file: &Path) -> Result<Vec<Probed>, Unprobed> {
-    // A probe loads the plugin, so it is confined as its host will be.
+    // A probe loads the plugin, so it is confined as its host will be. Its
+    // home is in this folder too: looking at a file leaves nothing behind.
     let dir = std::env::temp_dir().join(format!("oj-probe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| Unprobed::Host(format!("{}: {e}", dir.display())))?;
     let probed = probe_in(host, file, &dir);
@@ -1194,7 +1207,7 @@ fn probe(host: &Path, file: &Path) -> Result<Vec<Probed>, Unprobed> {
 
 fn probe_in(host: &Path, file: &Path, dir: &Path) -> Result<Vec<Probed>, Unprobed> {
     let must = must_confine().map_err(Unprobed::Host)?;
-    let mut child = host_command(host, file, dir, must)
+    let mut child = host_command(host, file, dir, None, must)
         .map_err(Unprobed::Host)?
         .arg("probe")
         .arg(file)
@@ -1597,8 +1610,8 @@ struct Process {
     heard: Instant,
     /// The answers that came to it and nobody took yet, or why none will.
     came: Vec<(Asked, Result<Answer, String>)>,
-    /// The folder of its regions, the one folder it may write when it is
-    /// confined. It goes when the process does.
+    /// The folder of its regions, which it may write when it is confined,
+    /// beside the plugin's home. It goes when the process does.
     dir: PathBuf,
     /// What is said to the host goes through here to a thread that writes
     /// it: a state can be megabytes, and the sound does not wait until the
@@ -1613,8 +1626,8 @@ struct Process {
 impl Process {
     /// Start a host for the plugin `file`. Where the system allows it, the
     /// host is confined as a worker is: it reads the system, the plugin's
-    /// folder and its own, writes only its folder of regions, and opens no
-    /// socket but a local one. With `must`, a host that cannot be confined
+    /// folder and its own, writes only its folder of regions and the
+    /// plugin's home, which lasts, and opens no socket but a local one. With `must`, a host that cannot be confined
     /// is not started.
     fn start(program: &Path, file: &Path, must: bool) -> Result<Process, String> {
         static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1630,7 +1643,8 @@ impl Process {
             STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let mut run = match host_command(program, file, &dir, must) {
+        let homes = crate::plughome::homes_dir();
+        let mut run = match host_command(program, file, &dir, homes.as_deref(), must) {
             Ok(run) => run,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&dir);
@@ -1831,6 +1845,27 @@ impl Process {
     }
 }
 
+/// Whether these are the same bytes. A state may be many megabytes: they are
+/// compared only when they are not in the same place.
+fn holds(had: &Option<Blob>, given: &Blob) -> bool {
+    (had.as_ref()).is_some_and(|had| Blob::ptr_eq(had, given) || had[..] == given[..])
+}
+
+/// The patch gives a plugin its state anew. Returns whether the plugin is to
+/// take it: not when it is empty, the same bytes read again, or what the
+/// plugin gave itself (`own`). An edit made just before the patch names `own`
+/// brings an empty state, or the old one, first: `own` is still what the
+/// plugin holds, and stays until the patch names it or another.
+fn takes(state: &mut Option<Blob>, own: &mut Option<Blob>, given: &Blob) -> bool {
+    let old = given.is_empty() || holds(state, given);
+    let takes = !old && !holds(own, given);
+    *state = Some(given.clone());
+    if !old {
+        *own = None;
+    }
+    takes
+}
+
 /// End a host. While a patch plays, a thread waits for it to go and clears
 /// up after it.
 fn let_end(mut process: Process, live: bool) {
@@ -1999,6 +2034,33 @@ struct Node {
     more_sent: HashMap<u32, f32>,
     /// The parameters that change in this block: index, from, to.
     changes: Vec<(u32, f32, f32)>,
+    /// What its sound was made of in the last block, and what makes one of
+    /// the other follow without a click.
+    heard: Heard,
+    cover: Cover,
+}
+
+/// What a plugin node's sound is made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    /// What its plugin made.
+    Plugin,
+    /// Its plugin is late: the last of its sound covers for it.
+    Covered,
+    /// What the node does without its plugin: it lets the sound through, or
+    /// is silent.
+    Instead,
+}
+
+/// What came of handing a plugin node its block.
+enum Post {
+    /// Its plugin works on it.
+    Works,
+    /// The node has no plugin that could.
+    Quiet,
+    /// The plugin is there and cannot take this block: the keys let go of in
+    /// it are kept for the next ([`Hosts::sit_out`]).
+    SatOut,
 }
 
 /// The plugin nodes of a running patch and the processes that host them.
@@ -2008,6 +2070,9 @@ pub struct Hosts {
     pub live: bool,
     /// How long a live block may take in the host.
     pub deadline: Duration,
+    /// Until when the block that is made now must be done, when the card
+    /// says: no plugin is waited for past it.
+    pub until: Option<Instant>,
     /// How long a block may be in the host, live or not, before its plugin
     /// is taken to hang and its host is ended.
     pub stall: Duration,
@@ -2070,6 +2135,7 @@ impl Hosts {
         Hosts {
             live: false,
             deadline,
+            until: None,
             stall,
             processes: HashMap::new(),
             ahead: HashMap::new(),
@@ -2211,6 +2277,9 @@ impl Hosts {
                     wanted: Vec::new(),
                     more_sent: HashMap::new(),
                     changes: Vec::with_capacity(MAX_PARAMS + 16),
+                    heard: Heard::Instead,
+                    // Its length need not be right to the sample.
+                    cover: Cover::new(plugin.main_out as usize, 48_000.0),
                 },
             );
         }
@@ -2475,12 +2544,9 @@ impl Hosts {
     /// Whether a node's plugin has what the patch names for it, `named`, and
     /// is not still taking it: what it holds is then its own, and newer.
     pub fn settled(&self, node: &str, named: Option<&Blob>) -> bool {
-        let is = |had: &Option<Blob>, named: &Blob| {
-            (had.as_ref()).is_some_and(|had| Blob::ptr_eq(had, named) || had[..] == named[..])
-        };
         self.begun(node)
             && (self.nodes.get(node)).is_some_and(|n| {
-                n.since.is_none() && named.is_none_or(|b| is(&n.own, b) || is(&n.state, b))
+                n.since.is_none() && named.is_none_or(|b| holds(&n.own, b) || holds(&n.state, b))
             })
     }
 
@@ -2815,6 +2881,8 @@ impl Hosts {
                     n.kind,
                     match n.status {
                         Status::Fresh | Status::Opening => "starting",
+                        // It still gets what the patch has for it.
+                        Status::Running if n.state.is_none() => "starting",
                         Status::Running => "running",
                         Status::Stopped(_) => "stopped",
                         Status::Missing => "missing",
@@ -3006,40 +3074,99 @@ impl Hosts {
                 }
             }
         }
-        silence(step, io);
+        match self.nodes.get(node).is_some_and(|n| n.waiting) {
+            true => self.even_out(node, step, io, Heard::Covered),
+            false => self.even_out(node, step, io, Heard::Instead),
+        }
+    }
+
+    /// Give a node's sound for this block: what its plugin made, which is on
+    /// its outputs already, or what is heard in place of that. Where one
+    /// follows the other in a patch that plays, it is a dip and no click.
+    fn even_out(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>, heard: Heard) {
+        if heard != Heard::Plugin {
+            silence(step, io);
+        }
+        let Some(n) = self.nodes.get_mut(node).filter(|_| self.live) else {
+            return;
+        };
+        let covers = n.heard == Heard::Covered;
+        let heard = match heard {
+            // Late for longer than that.
+            Heard::Covered if (covers && n.cover.is_over()) || n.heard == Heard::Instead => {
+                Heard::Instead
+            }
+            heard => heard,
+        };
+        if n.heard != heard {
+            n.cover.begin();
+            n.heard = heard;
+        }
+        for frame in 0..io.frames.min(self.max_block) {
+            for channel in 0..n.cover.channels {
+                let out = io.channel_out(step, 0, channel).get_mut(frame);
+                let ready = (out.as_deref().copied()).filter(|_| heard != Heard::Covered);
+                let sample = n.cover.sample(channel, ready);
+                if let Some(out) = out {
+                    *out = sample;
+                }
+            }
+        }
     }
 
     /// Run one block of a plugin node.
     pub fn run(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) {
+        if self.post(node, step, io) {
+            self.collect(node, step, io);
+        }
+    }
+
+    /// Hand a plugin node its block. `true` when its plugin works on it now,
+    /// for [`Hosts::collect`] to fetch; else the node is quiet this block.
+    pub fn post(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) -> bool {
+        match self.posted(node, step, io) {
+            Post::Works => true,
+            Post::Quiet => {
+                self.even_out(node, step, io, Heard::Instead);
+                false
+            }
+            Post::SatOut => {
+                self.sit_out(node, step, io);
+                false
+            }
+        }
+    }
+
+    fn posted(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) -> Post {
         let Some(n) = self.nodes.get(node) else {
-            return silence(step, io);
+            return Post::Quiet;
         };
         let instance = n.instance;
         let opened = match n.status {
             Status::Running => Ok(()),
             Status::Fresh if self.live => match self.open_later(node, io.sample_rate) {
-                Ok(()) => return silence(step, io),
+                Ok(()) => return Post::Quiet,
                 Err(why) => Err(why),
             },
             Status::Fresh => self.open(node, io.sample_rate),
             Status::Opening => match self.answered(node, Asked::Open(instance)) {
                 Some(answer) => self.opened(node, answer),
-                None => return silence(step, io),
+                None => return Post::Quiet,
             },
-            Status::Stopped(_) | Status::Missing | Status::Held => return silence(step, io),
+            Status::Stopped(_) | Status::Missing | Status::Held => return Post::Quiet,
         };
         if let Err(why) = opened {
             self.fail_open(node, why);
-            return silence(step, io);
+            return Post::Quiet;
         }
         // A state it was given while the patch played on.
         if self.nodes[node].status == Status::Running && self.nodes[node].since.is_some() {
             let Some(answer) = self.answered(node, Asked::Given(instance)) else {
-                return self.sit_out(node, step, io);
+                return Post::SatOut;
             };
             if let Err(why) = self.gave(node, answer) {
                 if !self.not_given(node, &why) {
-                    return silence(step, io);
+                    return Post::Quiet;
                 }
             }
         }
@@ -3049,16 +3176,9 @@ impl Hosts {
         let same = n.state.as_ref().is_some_and(|had| Blob::ptr_eq(had, given));
         if !same {
             let given = given.clone();
-            // The same bytes read again, or those the plugin gave itself. A
-            // state may be many megabytes: they are compared once, here.
-            let is = |had: &Option<Blob>| {
-                (had.as_ref()).is_some_and(|had| Blob::ptr_eq(had, &given) || had[..] == given[..])
-            };
-            let has = is(&n.state) || is(&n.own);
             let n = self.nodes.get_mut(node).expect("known");
-            n.state = Some(given.clone());
-            n.own = None;
-            let gave = match !given.is_empty() && !has {
+            let takes = takes(&mut n.state, &mut n.own, &given);
+            let gave = match takes {
                 true => Some(self.give_state(node, &given)),
                 false => None,
             };
@@ -3068,19 +3188,17 @@ impl Hosts {
             if let Some(gave) = gave {
                 if let Err(why) = gave {
                     if !self.not_given(node, &why) {
-                        return silence(step, io);
+                        return Post::Quiet;
                     }
                 }
                 if self.nodes[node].since.is_some() {
-                    return self.sit_out(node, step, io);
+                    return Post::SatOut;
                 }
             }
         }
-        let live = self.live;
-        let deadline = self.deadline;
         let n = self.nodes.get_mut(node).expect("known");
         let Some(region) = &n.region else {
-            return silence(step, io);
+            return Post::Quiet;
         };
         let frames = io.frames.min(self.max_block);
         if n.waiting {
@@ -3088,12 +3206,11 @@ impl Hosts {
                 n.waiting = false;
             } else {
                 n.late += 1;
-                self.sit_out(node, step, io);
                 if let Err(why) = self.alive(node) {
                     let file = self.nodes[node].plugin.file.clone().expect("running");
                     self.stop_file(&file, &why);
                 }
-                return;
+                return Post::SatOut;
             }
         }
         // Parameters that changed take their value on the first frame, or,
@@ -3246,8 +3363,27 @@ impl Hosts {
         let seq = n.seq;
         n.posted = Instant::now();
         region.post(seq);
-        let done = match live {
-            true => region.wait_done(seq, Instant::now() + deadline),
+        Post::Works
+    }
+
+    /// Fetch what the plugin of a node made of the block it was handed. One
+    /// that is not done in time is let go for this block.
+    pub fn collect(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) {
+        let (deadline, until) = (self.deadline, self.until);
+        // Its host may have been ended for another node's block meanwhile.
+        let running = |n: &&Node| n.status == Status::Running;
+        let Some(n) = self.nodes.get(node).filter(running) else {
+            return self.even_out(node, step, io, Heard::Instead);
+        };
+        let Some(region) = &n.region else {
+            return self.even_out(node, step, io, Heard::Instead);
+        };
+        let (seq, frames) = (n.seq, io.frames.min(self.max_block));
+        let done = match self.live {
+            true => {
+                let patient = n.posted + deadline;
+                region.wait_done(seq, until.map_or(patient, |until| until.min(patient)))
+            }
             false => loop {
                 let slice = Instant::now() + Duration::from_millis(50);
                 let region = self.nodes[node].region.as_ref();
@@ -3257,7 +3393,7 @@ impl Hosts {
                 if let Err(why) = self.alive(node) {
                     let file = self.nodes[node].plugin.file.clone().expect("running");
                     self.stop_file(&file, &why);
-                    return silence(step, io);
+                    return self.even_out(node, step, io, Heard::Instead);
                 }
             },
         };
@@ -3265,7 +3401,7 @@ impl Hosts {
         if !done {
             n.waiting = true;
             n.late += 1;
-            silence(step, io);
+            self.even_out(node, step, io, Heard::Covered);
             if let Err(why) = self.alive(node) {
                 let file = self.nodes[node].plugin.file.clone().expect("running");
                 self.stop_file(&file, &why);
@@ -3281,7 +3417,10 @@ impl Hosts {
                 *to = if from.is_finite() { *from } else { 0.0 };
             }
         }
-        if region.status() == oj_wire::LOST {
+        let lost = region.status() == oj_wire::LOST;
+        self.even_out(node, step, io, Heard::Plugin);
+        if lost {
+            let n = &self.nodes[node];
             let file = n.plugin.file.clone().expect("running");
             self.stop_file(&file, "its sound broke: it gave no numbers any more");
         }
@@ -3360,6 +3499,26 @@ fn describe(status: &Status) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_is_not_given_back_what_it_gave_itself() {
+        let blob = |bytes: &[u8]| Blob::from(bytes);
+        // An edit between: the patch gives an empty state, or the old one
+        // read again, before it names the plugin's own.
+        for before in [&b""[..], b"old"] {
+            let (mut state, mut own) = (Some(blob(before)), Some(blob(b"own")));
+            assert!(!takes(&mut state, &mut own, &blob(before)));
+            assert!(!takes(&mut state, &mut own, &blob(b"own")));
+            // Named once, it is a state like any other: undone and made
+            // again, the plugin takes each.
+            assert!(takes(&mut state, &mut own, &blob(b"old")));
+            assert!(takes(&mut state, &mut own, &blob(b"own")));
+        }
+        // Another came first: the plugin's own is what it held before.
+        let (mut state, mut own) = (None, Some(blob(b"own")));
+        assert!(takes(&mut state, &mut own, &blob(b"other")));
+        assert!(takes(&mut state, &mut own, &blob(b"own")));
+    }
 
     #[test]
     fn parameter_names_become_port_names() {

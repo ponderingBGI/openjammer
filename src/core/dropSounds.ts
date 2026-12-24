@@ -87,14 +87,25 @@ export function nodesOfSounds(sounds: readonly KeptSound[]): SoundNode[] {
     return [...pads, ...rest.map(alone)];
 }
 
+/** What is written on a sampler's card, as its zones and the pads among them. */
+function padsIn(sets: ReadonlyMap<string, string>) {
+    const zones = zonesOf(Object.fromEntries([...sets].map(([port, value]) => [port, value.startsWith('blob:') ? value : Number(value)])));
+    return { zones, pads: padsOf(zones, Number(sets.get('pedal'))) };
+}
+
+/** The input a sound let go anywhere on a card goes into: the one of a sample, the first of a sampler that is no card of pads. */
+export function soundInput(kind: string, sets: ReadonlyMap<string, string>): string | undefined {
+    if (kind === 'audio.sample') return 'sample';
+    return kind === 'audio.sampler' && !padsIn(sets).pads.length ? zonePort(1) : undefined;
+}
+
 /**
  * What short sounds let go on a card of pads set there: each is one more pad,
  * as long as there is room. `sets` is what is written on the card. The sounds
  * that found no room, or are no hits, are the `rest`; all are when it has no pads.
  */
 export function intoPads(sets: ReadonlyMap<string, string>, wired: (port: string) => boolean, sounds: readonly KeptSound[]): { set: Array<readonly [port: string, value: string]>; rest: KeptSound[] } {
-    const zones = zonesOf(Object.fromEntries([...sets].map(([port, value]) => [port, value.startsWith('blob:') ? value : Number(value)])));
-    const pads = padsOf(zones, Number(sets.get('pedal')));
+    const { zones, pads } = padsIn(sets);
     if (!pads.length) return { set: [], rest: [...sounds] };
     const free = zones.filter(({ n, constant }) => !constant && !wired(zonePort(n)) && !wired(rootPort(n)));
     const set: Array<readonly [string, string]> = [];

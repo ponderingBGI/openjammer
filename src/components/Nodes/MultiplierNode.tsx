@@ -21,6 +21,7 @@ import { ValueScrubber, Hint } from '@openjammer/oj-ui';
 import { drivenFacePaths, faceFieldBound, faceForKind } from '../../core/faces';
 import { useGestureBracket } from './nodeControls';
 import { PortDial } from './PortDial';
+import { useDialled } from './useDialled';
 import './MultiplierNode.css';
 
 interface MultiplierNodeProps {
@@ -44,14 +45,21 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
     const coreKind = (node.data as Record<string, unknown>).coreKind;
     const noFactor = typeof coreKind === 'string' && !faceFieldBound(coreKind, 'factor');
     const driven = Boolean(drivenBy) || noFactor;
+    const port = (typeof coreKind === 'string' && faceForKind(coreKind)?.bind[0]?.port) || 'factor';
+    const { value: held, turn } = useDialled(node.id, port, drivenBy, factor);
 
     const setFactor = useCallback(
         (v: number) => {
             // Floor at 0 — the engine clamps too, but keep the UI honest.
+            const next = Math.max(0, v);
+            if (turn) {
+                turn(next);
+                return;
+            }
             gesture.begin();
-            updateNodeData<MultiplierNodeData>(node.id, { factor: Math.max(0, v) });
+            updateNodeData<MultiplierNodeData>(node.id, { factor: next });
         },
-        [gesture, node.id, updateNodeData],
+        [gesture, node.id, turn, updateNodeData],
     );
 
     /** A wheel sweep is one undo step; it closes once the wheel goes quiet. */
@@ -60,9 +68,9 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
             const step = sd.shiftKey ? FINE_STEP : STEP;
             const delta = sd.scrollingUp ? step : -step;
             // toFixed(4) kills float drift (0.30000000000000004) from repeated steps.
-            setFactor(Number((factor + delta).toFixed(4)));
+            setFactor(Number((held + delta).toFixed(4)));
         },
-        [factor, setFactor],
+        [held, setFactor],
     );
 
     const { ref } = useScrollCapture<HTMLDivElement>({
@@ -70,7 +78,6 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
         enabled: !driven,
     });
 
-    const port = (typeof coreKind === 'string' && faceForKind(coreKind)?.bind[0]?.port) || 'factor';
     return (
         <div className="multiplier-node">
             <PortDial node={node.id} port={port} from={drivenBy} value={factor}>{(dialled) => <Hint hint={

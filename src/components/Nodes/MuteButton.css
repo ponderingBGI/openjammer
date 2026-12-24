@@ -1,0 +1,11 @@
+.mute-button.oj-icon-btn {
+    flex: none;
+    width: 32px;
+    height: 32px;
+}
+
+/* A muted card is a state to be spotted from across a stage. */
+.mute-button.oj-icon-btn[aria-pressed='true'] {
+    background: color-mix(in oklab, var(--accent-danger) 12%, var(--bg-tertiary));
+    color: var(--danger-ink);
+}

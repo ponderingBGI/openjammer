@@ -36,6 +36,8 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import type { Arrangement } from '../src/song/types';
+import { installWebMidiShim, VirtualMidiInput } from './helpers/midi';
 import { keyboardOn } from './helpers/keyboardOn';
 import { laneHead, laneTool } from './helpers/laneHead';
 import {
@@ -958,6 +960,159 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         expect(await clipCount(page)).toBe(1);
         await page.keyboard.press('Space');
         await expect.poll(() => isRolling(page)).toBe(false);
+        expect(errors).toEqual([]);
+    });
+
+    test('T52 — a dial turned while the song plays goes into the song with one press, and the song turns it then', async ({ page }) => {
+        const errors = collectPageErrors(page);
+        await bootCore(page, { project: 'example' });
+        await keyboardOn(page);
+        await page.keyboard.down('z');
+        await page.waitForTimeout(150);
+        await page.keyboard.up('z');
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('l');
+        const tag = page.getByRole('button', { name: 'Put this movement in the song' });
+        const lines = async () => ((await snapshot(page)) as Arrangement).tracks.flatMap((track) => track.automation ?? []);
+        // The peak of the synth's envelope: sideways its attack, up and down how loud it is.
+        const bead = page.locator('.sound-picture__bead').first();
+        const at = async () => { const box = (await bead.boundingBox())!; return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
+        /** Turn it for as long as a round of the loop, and let go. */
+        const turn = async () => {
+            const from = await at();
+            await page.mouse.move(from.x, from.y);
+            await page.mouse.down();
+            for (let i = 1; i <= 30; i++) {
+                await page.mouse.move(from.x, from.y + 14 * Math.sin(i / 5));
+                await page.waitForTimeout(25);
+            }
+            await page.mouse.up();
+        };
+
+        // The song stands still: a dial is only a dial.
+        await turn();
+        await expect(tag).toHaveCount(0);
+
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(true);
+        await turn();
+        await expect(tag).toBeVisible();
+        expect(await lines()).toHaveLength(0);
+        // By its place: it swings, and the press must not wait for it to hang still.
+        const box = (await tag.boundingBox())!;
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await expect(tag).toHaveCount(0);
+        await expect(page.locator('.arrangement-automation__field')).toBeVisible();
+        await expect.poll(async () => (await lines()).map(({ ref }) => ref)).toEqual(['synth.level']);
+        // It is heard: the line is the engine's.
+        await expect.poll(async () => (await askEngine(page, 'song')).some((line) => / automation\b.*target="synth\.level"/.test(line))).toBe(true);
+
+        // Nobody holds it, and it goes up and down.
+        await page.mouse.move(5, 200);
+        const heights: number[] = [];
+        // As far as the hand went, or nearly, within two rounds of the loop.
+        await expect.poll(async () => {
+            heights.push((await at()).y);
+            return Math.max(...heights) - Math.min(...heights);
+        }, { intervals: [60], timeout: 5_000 }).toBeGreaterThan(14);
+
+        // A hand on it writes over the line, in one step.
+        const [drawn] = await lines();
+        await turn();
+        await expect.poll(async () => JSON.stringify((await lines())[0]!.points)).not.toBe(JSON.stringify(drawn!.points));
+        await expect(tag).toHaveCount(0);
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(false);
+        await page.keyboard.press('Control+z');
+        await expect.poll(async () => JSON.stringify((await lines())[0]!.points)).toBe(JSON.stringify(drawn!.points));
+        await page.keyboard.press('Control+z');
+        await expect.poll(async () => (await lines()).length).toBe(0);
+        expect(errors).toEqual([]);
+    });
+
+    test('T53 — with a keyboard on, L loops the song and Shift is the way to every other shortcut', async ({ page }) => {
+        await bootCore(page, { project: 'example' });
+        await keyboardOn(page);
+        const loop = page.getByRole('button', { name: 'Loop', exact: true });
+        await expect(loop).toHaveCount(0);
+        await page.keyboard.down('z');
+        await page.waitForTimeout(80);
+        await page.keyboard.up('z');
+        await page.keyboard.press('Enter');
+        await expect.poll(() => clipCount(page)).toBe(1);
+        await expect(loop).toHaveAttribute('aria-pressed', 'false');
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(true);
+        await page.keyboard.press('l');
+        await expect(loop).toHaveAttribute('aria-pressed', 'true');
+        await expect.poll(async () => (await askEngine(page, 'song')).some((line) => /location\b.*type="loop"/.test(line))).toBe(true);
+        // It was no note: nothing is written in the lane.
+        await expect(page.getByTestId('ink')).toHaveCount(0);
+
+        // M is a B on this keyboard, and the metronome with Shift, which its hint says.
+        const click = page.getByRole('button', { name: /metronome|click/i }).first();
+        await page.keyboard.press('Shift+M');
+        await expect(click).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.getByTestId('ink')).toHaveCount(0);
+        await page.keyboard.press('Shift+M');
+        await expect(click).toHaveAttribute('aria-pressed', 'false');
+        await page.keyboard.press('l');
+        await expect(loop).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    test('T54 — a fader of a MiniLab turned while the song plays goes into the song, and has the dial back while a hand moves it', async ({ page }) => {
+        const errors = collectPageErrors(page);
+        await installWebMidiShim(page, { name: 'Minilab3 MIDI', granted: true });
+        const device = new VirtualMidiInput(page);
+        const FADER = 82;
+        await bootCore(page, { project: 'example' });
+        // It takes the keyboard's place at its first key, and its first fader the synth's loudness.
+        await expect(async () => {
+            await device.note(60, 100, 60, 0, 120);
+            expect((await askEngine(page, 'patch')).some((line) => /wire \S+\.f1 -> synth\.level/.test(line))).toBe(true);
+        }).toPass({ timeout: 8_000 });
+
+        const tag = page.getByRole('button', { name: 'Put this movement in the song' });
+        const lines = async () => ((await snapshot(page)) as Arrangement).tracks.flatMap((track) => track.automation ?? []);
+        const peak = page.locator('.sound-picture__bead').first();
+        const height = async () => { const box = (await peak.boundingBox())!; return box.y + box.height / 2; };
+
+        // The song stands still: a fader only plays.
+        await device.turn(FADER, 40, 60, 100);
+        await expect(tag).toHaveCount(0);
+
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(true);
+        await device.turn(FADER, 60, 120);
+        await device.turn(FADER, 120, 20);
+        await expect(tag).toBeVisible();
+        expect(await lines()).toHaveLength(0);
+        const box = (await tag.boundingBox())!;
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await expect.poll(async () => (await lines()).map(({ ref }) => ref)).toEqual(['synth.level']);
+        await expect.poll(async () => (await askEngine(page, 'song')).some((line) => / automation\b.*target="synth\.level"/.test(line))).toBe(true);
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(false);
+
+        // From the start again the song turns the dial, with the fader lying where it was left.
+        await page.keyboard.press('Home');
+        await page.keyboard.press('Space');
+        const heights: number[] = [];
+        await expect.poll(async () => {
+            heights.push(await height());
+            return Math.max(...heights) - Math.min(...heights);
+        }, { intervals: [60], timeout: 5_000 }).toBeGreaterThan(10);
+
+        // A hand on the fader writes over the line, in one step.
+        const [drawn] = await lines();
+        await device.turn(FADER, 100, 60, 300);
+        await expect.poll(async () => JSON.stringify((await lines())[0]!.points)).not.toBe(JSON.stringify(drawn!.points));
+        await expect(tag).toHaveCount(0);
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(false);
+        await page.keyboard.press('Control+z');
+        await expect.poll(async () => JSON.stringify((await lines())[0]!.points)).toBe(JSON.stringify(drawn!.points));
         expect(errors).toEqual([]);
     });
 

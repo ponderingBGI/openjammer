@@ -3,7 +3,9 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
 import { goesOnAWire } from '../kindActions';
-import { firstSets, joinLines, playsAtOnce } from '../playsAtOnce';
+import { patchAfter } from '../joins';
+import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce } from '../playsAtOnce';
+import { againLines, emptyOverlay, takeCopy } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -110,7 +112,7 @@ describe('an instrument', () => {
         const model = { kinds: KINDS, patch: docFromLines([...START, 'node string audio.string']), layout: docFromLines([]) };
         expect(joinLines(model, new Set(), 'string')).toEqual([
             'unwire voice.notes', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal',
-            'unwire out.audio', 'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire string.audio -> mix.b', 'wire mix.audio -> out.audio',
+            'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire string.audio -> mix.b', 'unwire out.audio', 'wire mix.audio -> out.audio',
         ]);
     });
 
@@ -203,6 +205,37 @@ describe('a recorder', () => {
     });
 
     it('stays loose where nothing goes into a speaker', () => expect(add('audio.recorder', ['node out audio.out'])).toBeNull());
+});
+
+describe('a copy', () => {
+    /** The wires of the patch once `ids` were copied, those that were there left out. */
+    const copied = (patch: string[], ...ids: string[]) => {
+        const model = { kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) };
+        const { lines, names } = againLines(model, takeCopy(model, emptyOverlay(), ids)!, 0, 0);
+        const after = patchAfter(model.patch, lines);
+        const all = patchAfter(after, heardToo({ ...model, patch: after }, new Set(), names));
+        return [...all.wires].map(([to, from]) => `${from} -> ${to}`).filter((wire) => !patch.includes(`wire ${wire}`)).sort();
+    };
+
+    it('of an instrument plays beside it, into the same place', () => {
+        expect(copied(START, 'voice')).toEqual(['keys.notes -> voice2.notes', 'mix.audio -> out.audio', 'voice.audio -> mix.a', 'voice2.audio -> mix.b']);
+        const room = [...START.slice(0, 4), 'node room audio.reverb', 'wire voice.audio -> room.audio', 'wire room.audio -> out.audio'];
+        expect(copied(room, 'voice')).toEqual(['keys.notes -> voice2.notes', 'mix.audio -> room.audio', 'voice.audio -> mix.a', 'voice2.audio -> mix.b']);
+        // With its effect, both again, side by side.
+        expect(copied(room, 'voice', 'room')).toEqual(['keys.notes -> voice2.notes', 'mix.audio -> out.audio', 'room.audio -> mix.a', 'room2.audio -> mix.b', 'voice2.audio -> room2.audio']);
+    });
+
+    it('of an effect goes behind it, set and turned as it is', () => {
+        const room = [...START.slice(0, 4), 'node room audio.reverb size=0.9', 'node lfo ctl.lfo', 'wire voice.audio -> room.audio', 'wire lfo.value -> room.mix', 'wire room.audio -> out.audio'];
+        const model = (patch: string[]) => ({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) });
+        expect(copyBehind(model(room), new Set(), 'room')).toEqual(['node reverb audio.reverb size=0.9', 'wire room.audio -> reverb.audio', 'wire reverb.audio -> out.audio', 'wire lfo.value -> reverb.mix']);
+        expect(copyBehind(model(START), new Set(), 'voice')).toBeNull();
+    });
+
+    it('of what nobody hears is heard by nobody', () => {
+        expect(copied(['node voice audio.voice', 'node out audio.out'], 'voice')).toEqual([]);
+        expect(copied(START, 'keys')).toEqual([]);
+    });
 });
 
 it('leaves everything else loose, above all what would sound by itself', () => {

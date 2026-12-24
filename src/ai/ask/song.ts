@@ -99,7 +99,7 @@ function withMintedIds(verb: Verb, mint: (prefix: string) => string): Verb {
 const EMPTY_SONG: Arrangement = { name: 'Untitled song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
 
 /** How an agent names what a lane moves, said with every read of the song. */
-const LANE_HINT = 'A lane moves its track\'s gain (ref "<track ref>:output:gain", value in dB) or pan (ref "<track ref>:output:pan", -1..1), or one unwired number input of a node: ref "<node>.<port>" with param 0. Play sets the value on the first frame of each block, over the value set by hand; Off gives the input back. A wired input is not moved: the wire wins.';
+const LANE_HINT = 'A lane moves its track\'s gain (ref "<track ref>:output:gain", value in dB) or pan (ref "<track ref>:output:pan", -1..1), or one number input of a node: ref "<node>.<port>" with param 0. Play sets the value on the first frame of each block, over the value set by hand; Off gives the input back. A wired input is not moved, the wire wins; one a knob or fader of a device is wired to is, while no hand turns it.';
 
 /** Verbs the song on the engine does not hold: they would answer ok and change nothing that plays. */
 const NOT_HELD: Record<string, string> = {
@@ -156,7 +156,7 @@ export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: Reado
 }
 
 const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): Players => ({
-    chosen,
+    chosen, kindOf: (node) => patch.nodes.get(node)?.kind,
     whyNot: (node) => whyNoTrack(patch, node, kinds), taken: (id) => patch.nodes.has(id),
     whyNoLane: (node, port, values) => whyNoLane(patch, kinds, node, port, values),
     reaches: (track, node) => track.ref === node || coreTrackParams(patch, kinds, track).some(({ ref }) => ref.startsWith(`${node}.`)),

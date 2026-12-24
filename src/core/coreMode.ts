@@ -15,13 +15,13 @@ import { CorePhotoCard } from '../components/Nodes/CorePhotoCard';
 import { TrackFace } from '../components/Nodes/TrackFace';
 import { CoreNodePill, CoreWrittenSource } from '../components/Nodes/CoreWritten';
 import { CoreLibraryHost } from '../components/Library/CoreLibraryPanel';
-import { dropOnCanvas } from './coreLibrary';
 import { dropTakeOnCanvas } from './corePhotos';
-import { dropFiles } from './dropFiles';
+import { dropFiles, placeSound } from './dropFiles';
 import { AddonAsks } from '../components/Addons/AddonAsks';
 import { toggleCoreTransport, usePatchAlone, usePillTransport } from './coreTransport';
+import { stopAllSound } from './stopAllSound';
 import { bundleColour, bundleOutputs, cablesOf, joinOf, speaks } from './cables';
-import { dropBundle, movable, ropeInHand } from './coreCables';
+import { bundleAims, dropBundle, movable, ropeInHand } from './coreCables';
 import { cableFeed } from './cableFeed';
 import { corePortName } from './projection';
 import { BundleHandle } from '../components/Nodes/BundleHandle';
@@ -32,10 +32,10 @@ export { allowWorkersThroughApp, followDesktopEngine } from './desktopEngine';
 export { carryOldSongWhenLive } from './desktopOldSong';
 export { tauriBridge } from './desktopBridge';
 
-/** What the top pill and Space need of the patch's transport (`coreTransport.ts`). */
-const transport = { usePillTransport, usePatchAlone, toggleCoreTransport };
+/** What the top pill, Space and Ctrl+. need of the patch's transport (`coreTransport.ts`). */
+const transport = { usePillTransport, usePatchAlone, toggleCoreTransport, stopAllSound };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
-export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, TrackFace, CoreLibraryHost, dropOnCanvas, dropTakeOnCanvas, dropFiles, AddonAsks, transport, cables: { cablesOf, bundleOutputs, bundleColour, dropBundle, movable, ropeInHand, cableFeed, joinOf, speaks, portName: corePortName, BundleHandle } };
+export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, TrackFace, CoreLibraryHost, placeSound, dropTakeOnCanvas, dropFiles, AddonAsks, transport, cables: { cablesOf, bundleOutputs, bundleColour, bundleAims, dropBundle, movable, ropeInHand, cableFeed, joinOf, speaks, portName: corePortName, BundleHandle } };
 
 export type CoreParts = typeof CORE_PARTS;

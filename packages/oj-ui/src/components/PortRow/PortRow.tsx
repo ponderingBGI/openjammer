@@ -50,10 +50,14 @@ export function PortRow({
     ...rest
 }: PortRowProps) {
     const portId = (rest as { 'data-port-id'?: string })['data-port-id'];
-    const tucked = useNodeRest().tucked?.(portId ?? '') ?? false;
+    const card = useNodeRest();
+    const tucked = card.tucked?.(portId ?? '') ?? false;
+    const aimed = card.aimed?.(portId ?? '') ?? false;
     const classes = [
         'oj-port-row',
         tucked && 'is-tucked',
+        tucked && card.offered?.(portId ?? '') && 'is-offered',
+        aimed && 'is-aimed',
         `oj-port-row--${side}`,
         connected && 'is-connected',
         placeholder && 'is-placeholder',
@@ -69,6 +73,7 @@ export function PortRow({
                 direction={side}
                 connected={connected}
                 placeholder={placeholder}
+                data-port-aimed={aimed || undefined}
                 // The row already knows what this socket is CALLED; the socket
                 // needs it to say its own name (U8). Only a plain string can be
                 // spoken — a node that renders a widget as its label keeps the

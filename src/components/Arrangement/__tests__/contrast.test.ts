@@ -36,8 +36,8 @@ const contrast = (theme: ThemeFile, foreground: ColorKey, background: ColorKey) 
  */
 const ROLL_CSS = readFileSync(resolve(process.cwd(), 'src/components/PianoRoll/PianoRoll.css'), 'utf8');
 const RIM_TINT_WEIGHT = Number(/--piano-roll-note-ink:\s*color-mix\(in oklab,\s*var\(--track-tint\)\s*([\d.]+)%,\s*var\(--text-primary\)\)/.exec(ROLL_CSS)?.[1] ?? 'NaN') / 100;
-/** `.piano-roll__row.is-black` is the lane-alt tint at this alpha over the lane. */
-const BLACK_ROW_ALPHA = Number(/\.piano-roll__row\.is-black\s*{\s*background:\s*color-mix\(in oklab,\s*var\(--timeline-lane-alt-bg\)\s*([\d.]+)%/.exec(ROLL_CSS)?.[1] ?? 'NaN') / 100;
+/** `.piano-roll__row.is-out` is the lane-alt tint at this alpha over the lane. */
+const BLACK_ROW_ALPHA = Number(/\.piano-roll__row\.is-out\s*{\s*background:\s*color-mix\(in oklab,\s*var\(--timeline-lane-alt-bg\)\s*([\d.]+)%/.exec(ROLL_CSS)?.[1] ?? 'NaN') / 100;
 /** CIE L* — the perceptual lightness the velocity ramp is measured in. */
 const lstar = (color: RGB) => new Color('srgb', color.map((channel) => channel / 255) as RGB).to('lab').coords[0]!;
 

@@ -42,6 +42,11 @@
     color: var(--text-muted);
 }
 
+/* Open is what the row says, not where the pointer is: it may cross other rows on its way in. */
+.dropdown-item-has-submenu[aria-expanded='true'] > .oj-menu-item__submenu {
+    display: block;
+}
+
 .dropdown-submenu {
     position: absolute;
     top: -6px;

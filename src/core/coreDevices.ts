@@ -11,7 +11,8 @@
  *   a song changes nothing by itself. The note that brought it is played.
  *   Those there when a person allows a page its devices arrive then.
  * - Arriving is one edit (`deviceEdits.ts`), so one undo sends it away again,
- *   and it stays away until it is plugged in anew.
+ *   and it stays away until it is plugged in anew or the canvas is
+ *   (File > New Canvas).
  * - A control no one knows is learned as it is touched (`midi/learn.ts`).
  * - Where a hand left a knob is written into the map once it rests, so a song
  *   sounds the same when it is opened again. That is playing, not editing:
@@ -23,6 +24,7 @@ import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPort
 import { deviceKey, faceFor, heldDial, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
 import { followGamepads } from '../midi/gamepads';
 import { drawnSize, touched, type Sent } from '../midi/learn';
+import { knobTurned } from '../song/turns';
 import { logger } from '../utils/log';
 import { stepBackForCards } from '../utils/stepBack';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
@@ -32,7 +34,6 @@ import type { CoreGraphBinding } from './coreGraph';
 import { scopeOf, splitStoreId } from './coreGroups';
 import { midiLine } from './coreLive';
 import { showPlayed } from './coreLiveStore';
-import { useCoreRuntime } from './coreRuntime';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
 import { arriveLines, takeDials, textOf } from './deviceEdits';
@@ -102,21 +103,38 @@ export async function openWebMidi(ask = true): Promise<void> {
     useDevices.setState({ access: 'on' });
 }
 
+/** The control at an output of `node` was turned: the song hears of it, for the dials its cables lead to. */
+function tellTurned(binding: CoreGraphBinding, node: string, output: string, value: number, before: number): void {
+    const { holder, local } = splitStoreId(node);
+    const level = scopeOf(binding.model(), binding.session.insides, holder);
+    const refs = [...level?.model.patch.wires ?? []].flatMap(([to, from]) => (from === `${local}.${output}` ? [`${level!.prefix}${to}`] : []));
+    if (refs.length) knobTurned(`${node}.${output}`, refs, value, before);
+}
+
 /** Turn what a device's control turns, from the screen: the message its hand would have sent, to that node alone. */
-function turnControl(node: string, entry: Entry, value: number): void {
+function turnControl(binding: CoreGraphBinding, node: string, output: string, entry: Entry, value: number): void {
     const bytes = messageFor(entry, value);
     const line = bytes && midiLine(node, bytes);
-    if (line) void useCoreRuntime.getState().binding?.session.note(line);
+    if (!line) return;
+    void binding.session.note(line);
+    // As the engine hears it: a message knows 128 places.
+    const heard = readMessage(bytes);
+    tellTurned(binding, node, output, (heard && valueOf(entry, heard)) ?? value, entry.start ?? value);
 }
+
+/** Ports a device has arrived by since it was plugged in: taken back, it stays away. */
+const arrived = new Set<string>();
+
+/** The canvas begins anew: a device that is still plugged in arrives again at its next touch. */
+export const welcomeDevices = (): void => arrived.clear();
 
 /** Bring this computer's MIDI devices to a patch. Returns the function that lets them go. */
 export function attachDevices(binding: CoreGraphBinding): () => void {
     const session = binding.session;
     const web = inWebCore();
+    welcomeDevices();
     let alive = true;
     const offs: Array<() => void> = [];
-    /** Ports a device has arrived by since it was plugged in: taken back, it stays away. */
-    const arrived = new Set<string>();
     /** Ports on their way into the patch, with the notes held on them since. */
     const coming = new Map<string, Map<number, number[]>>();
     const sent = new Map<string, Sent>();
@@ -240,7 +258,9 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             // An endless knob's value is the engine's to know: what it last said, where it is watched.
             const value = valueOf(entry, heard) ?? Number(binding.hub.get(`${id}.${output}`));
             if (!Number.isFinite(value)) continue;
-            turned.set(id, (turned.get(id) ?? new Map<string, number>()).set(output, value));
+            const values = turned.get(id) ?? new Map<string, number>();
+            tellTurned(binding, id, output, value, values.get(output) ?? entry.start);
+            turned.set(id, values.set(output, value));
         }
         if (!turned.size) return;
         if (resting !== null) clearTimeout(resting);
@@ -454,5 +474,5 @@ export function turnedBy(binding: CoreGraphBinding, node: string, from: string):
     const source = level?.model.patch.nodes.get(local);
     if (!level || !isMappedOutput(source?.kind, output)) return null;
     const entry = readMap(textOf(level.model, local, 'map')).get(output);
-    return entry ? { from: `${level.prefix}${from}`, turn: (value) => turnControl(`${level.prefix}${local}`, entry, value) } : null;
+    return entry ? { from: `${level.prefix}${from}`, turn: (value) => turnControl(binding, `${level.prefix}${local}`, output, entry, value) } : null;
 }

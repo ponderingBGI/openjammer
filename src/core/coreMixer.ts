@@ -33,6 +33,7 @@
  */
 
 import { songId, type SongNames } from './coreSongNotes';
+import { mixesOf, wayTo } from './faderLast';
 import { playedBy } from './passes';
 import { splitRef, type CoreDoc, type Kind } from './protocol';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from '../song/types';
@@ -269,33 +270,26 @@ export function stripLines(patch: CoreDoc, node: string, taken: Set<string> = ne
             const pan = freeId(patch, `${node}-pan`, taken);
             lines.push(
                 `node ${pan} ${STRIP_PAN_KIND}`,
-                `unwire ${out}.audio`,
                 `wire ${into} -> ${pan}.audio`,
-                `wire ${pan}.audio -> ${out}.audio`,
                 `wire ${node}.pan -> ${pan}.pan`,
+                `unwire ${out}.audio`,
+                `wire ${pan}.audio -> ${out}.audio`,
             );
         }
     }
     return carried === undefined ? { lines } : { lines, carried };
 }
 
-/** Whether the sound from `start` already goes through a strip of `node`'s own before a bus: into an `audio.pan` its `pan` drives. */
+/** Whether the sound from `start` already goes through a strip of `node`'s own before a bus, behind its effects. */
 function busStripped(patch: CoreDoc, node: string, start: string, kinds?: ReadonlyMap<string, Kind>): boolean {
-    for (const [to, from] of patch.wires) {
-        if (splitRef(from)[0] !== start || !carriesSound(patch, from, kinds)) continue;
-        const [target, port] = splitRef(to);
-        if (port === 'audio' && patch.nodes.get(target)?.kind === STRIP_PAN_KIND && patch.wires.get(`${target}.pan`) === `${node}.pan`) {
-            const after = [...patch.wires].find(([, source]) => source === `${target}.audio`);
-            if (after && patch.wires.get(`${splitRef(after[0])[0]}.gain`) === `${node}.level`) return true;
-        }
-    }
-    return false;
+    return mixesOf(patch, node).some((mix) => wayTo(patch, kinds ?? new Map(), mix).includes(start));
 }
 
 /**
  * A strip on the track's own sound, for a track whose output is a bus: for
  * each sound output of `start`, where its sound starts, an `audio.pan` and
- * an `audio.gain` put between it and everything it fed.
+ * an `audio.gain` put between it and everything it fed. The strip is whole
+ * before a cable moves over to it, so a sound that is held goes on.
  */
 export function busLines(patch: CoreDoc, node: string, start: string, taken: Set<string>, kinds?: ReadonlyMap<string, Kind>): string[] {
     // Each sound output of the start, with the inputs it feeds.
@@ -307,7 +301,7 @@ export function busLines(patch: CoreDoc, node: string, start: string, taken: Set
     const lines: string[] = [];
     for (const [from, targets] of fed) {
         const { after, lines: strip } = mixLines(patch, node, from, taken);
-        lines.push(...targets.map((to) => `unwire ${to}`), ...strip, ...targets.map((to) => `wire ${after} -> ${to}`));
+        lines.push(...strip, ...targets.flatMap((to) => [`unwire ${to}`, `wire ${after} -> ${to}`]));
     }
     return lines;
 }
@@ -357,7 +351,7 @@ export function mixChanged(before: Arrangement | null | undefined, after: Arrang
     return changed;
 }
 
-const MIX_FIELDS = new Set(['gainDb', 'pan']);
+const MIX_FIELDS = new Set(['gainDb', 'pan', 'automation']);
 
 /** Whether the clips of a track are the same but for their gains. */
 const onlyGainsMoved = (before: readonly ArrangementClip[], after: readonly ArrangementClip[]): boolean =>
@@ -367,9 +361,9 @@ const onlyGainsMoved = (before: readonly ArrangementClip[], after: readonly Arra
     });
 
 /**
- * Whether `after` differs from `before` only in the gain and pan of tracks
- * and the gain of clips: what a hand on a level changes, sent while it moves
- * so that it is heard as it moves.
+ * Whether `after` differs from `before` only in the gain and pan of tracks, the
+ * gain of clips and the lines that move dials: what a hand on a level, a dial or
+ * a point of a line changes, sent while it moves so that it is heard as it moves.
  */
 export function onlyLevelsMoved(before: Arrangement | null | undefined, after: Arrangement | null | undefined): boolean {
     if (!before || !after || before === after) return false;

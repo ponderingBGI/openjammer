@@ -136,8 +136,8 @@ export interface SongTransportDriver {
     pause: () => void;
     /** Move the playhead to `tick`, playing or not. */
     seek: (arr: Arrangement, tick: number) => void;
-    /** Loop the song's loop range, or stop looping. */
-    loop: (arr: Arrangement, on: boolean) => void;
+    /** The song's loop was switched on or off (`loopEnabled`). */
+    loop: () => void;
     /** The tempo and meter it is at. Absent, or `null`: it has none of its own. */
     clock?: () => Pick<Arrangement, 'tempoBpm' | 'timeSignature'> | null;
     /** Why a feature is not on this transport yet, for the player to read. */
@@ -916,9 +916,8 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
 
         setLoopEnabled: (on) => {
             if (songTransport) {
-                const arr = get().arrangement;
                 set({ loopEnabled: on, loopOn: on, punchEnabled: false });
-                if (arr) songTransport.loop(arr, on);
+                songTransport.loop();
                 return;
             }
             // Nothing plays the song: only the switch moves.
@@ -932,10 +931,9 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                     return;
                 }
                 // The punch is the song's punch range, taken when recording starts.
-                const arr = get().arrangement;
                 const unlooped = on && get().loopEnabled;
-                if (unlooped && arr) songTransport.loop(arr, false);
                 set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled, loopOn: on ? false : get().loopOn });
+                if (unlooped) songTransport.loop();
                 return;
             }
             set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled });

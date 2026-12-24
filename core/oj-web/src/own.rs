@@ -12,6 +12,7 @@
 use crate::{texts, Answer, Session};
 use oj_core::order::gathered;
 use oj_core::{check_layout, parse_kind, KindSpec, Kinds, Op, Patch};
+use oj_timeline::host::undos_line;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type OwnKinds = BTreeMap<String, OwnKind>;
@@ -197,15 +198,17 @@ impl Session {
         self.edits(&out.ops, &out.layout_ops, now)
     }
 
-    /// Ops of the patch and of its layout as one edit, all or none, stamped
-    /// one by one: `undo` lines, then each op as everyone is told it.
-    fn edits(&mut self, ops: &[Op], layout_ops: &[Op], now: u64) -> Answer {
+    /// Ops of the patch and of its layout as one edit, all or none, checked
+    /// once and stamped one by one: `undo` lines, how many of them each op of
+    /// the patch has, then each op as everyone is told it.
+    pub(crate) fn edits(&mut self, ops: &[Op], layout_ops: &[Op], now: u64) -> Answer {
         let (layout, layout_undo, still) =
             oj_group::layout_after(&self.layout.patch, layout_ops)
                 .map_err(|why| prefixed("the places cannot be kept", why))?;
         let sound = self.problems(false).is_empty();
         let before = self.main.patch.clone();
-        let undo = (self.main.patch.apply_all(ops)).map_err(|(_, e)| vec![e.to_string()])?;
+        let made = (self.main.patch.apply_all_with(ops, &self.kinds))
+            .map_err(|(_, e)| vec![e.to_string()])?;
         self.touched();
         let problems = self.problems(false);
         if sound && !problems.is_empty() {
@@ -214,11 +217,16 @@ impl Session {
             return Err(problems);
         }
         self.layout.patch = layout;
-        let mut lines: Vec<String> = undo.iter().map(|op| format!("undo {op}")).collect();
+        let undo = made.iter().rev().flat_map(|(_, undo)| undo);
+        let mut lines: Vec<String> = undo.map(|op| format!("undo {op}")).collect();
         lines.extend(layout_undo.iter().map(|op| format!("undo layout {op}")));
-        for op in ops {
-            lines.push(format!("op {op}"));
-            lines.extend(self.stamp(false, op, now));
+        lines.extend(undos_line(made.iter().map(|(_, undo)| undo.len())));
+        for (op, (dropped, _)) in ops.iter().zip(&made) {
+            // What a swap of kinds dropped is said and stamped as ops of their own.
+            for op in std::iter::once(op).chain(dropped) {
+                lines.push(format!("op {op}"));
+                lines.extend(self.stamp(false, op, now));
+            }
         }
         for op in layout_ops {
             lines.push(format!("layout {op}"));
