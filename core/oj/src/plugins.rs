@@ -1929,6 +1929,9 @@ pub enum Edited {
     /// The plugin said its state changed, beyond its parameters: a preset, a
     /// sample.
     State,
+    /// It said so soon after it was given a state ([`GIVEN`]): a person may
+    /// have picked another, or it speaks late of the one it was given.
+    Perhaps,
     /// The patch took a value back that the state it names has.
     Owed,
 }
@@ -1948,10 +1951,15 @@ pub enum Param {
 /// wired parameter, which the editor cannot change, goes back to its wire.
 const HELD: Duration = Duration::from_secs(1);
 
-/// How long after a plugin was given a state what it says of its state is
-/// taken to be about that one: some load it on a thread of their own and say
-/// so late. Two engines that play one patch would else each keep what the
-/// other's state made of theirs, back and forth.
+/// How long after a plugin took a state what it says of its state is about
+/// that one. Nobody is this quick to pick another.
+const TOLD: Duration = Duration::from_millis(400);
+
+/// How long after a plugin took a state what it says of its state may still
+/// be about that one: some load it on a thread of their own and say so late.
+/// It may as well be a person who picked the next preset, so it is kept, but
+/// not without end ([`Edited::Perhaps`]): two engines that play one patch
+/// would else each keep what the other's state made of theirs, back and forth.
 const GIVEN: Duration = Duration::from_secs(2);
 
 /// How long a host that no node plays in is given to let its plugins go.
@@ -2614,8 +2622,10 @@ impl Hosts {
                         n.editor = false;
                         Edited::Closed
                     }
-                    ["changed", _] => match n.given {
-                        Some(given) if given.elapsed() < GIVEN => continue,
+                    ["changed", _] => match n.given.map(|given| given.elapsed()) {
+                        // It is still taking it, or has just taken it.
+                        Some(ago) if n.since.is_some() || ago < TOLD => continue,
+                        Some(ago) if ago < GIVEN => Edited::Perhaps,
                         _ => Edited::State,
                     },
                     // What the plugin has now, which is news only where the
