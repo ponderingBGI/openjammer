@@ -47,7 +47,8 @@ export function showFocused(canvas: HTMLElement, control: Element): void {
     // The browser scrolls after this event, and before the next frame.
     requestAnimationFrame(() => {
         if (document.activeElement !== control) return;
-        canvas.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+        canvas.scrollLeft = 0;
+        canvas.scrollTop = 0;
         const box = canvas.getBoundingClientRect();
         const covered = canvasCovered();
         const [top, bottom] = [box.top + covered.top, box.bottom - covered.bottom];
