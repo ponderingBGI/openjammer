@@ -204,6 +204,7 @@ pub fn run() {
             core_engine::core_export_project,
             core_engine::core_save_render,
             core_engine::core_save_renders,
+            core_engine::core_save_packed,
             core_engine::core_audio_choice,
             core_engine::core_audio_remember,
             core_engine::core_allow_worker,

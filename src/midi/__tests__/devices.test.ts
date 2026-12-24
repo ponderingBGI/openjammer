@@ -43,6 +43,7 @@ describe('the library', () => {
         expect(nameMatches(keptName('Minilab3:Minilab3 MIDI 24:0'), 'Minilab3:Minilab3 MIDI 20:0')).toBe(true);
         expect(nameMatches('', 'Minilab3 MIDI')).toBe(false);
         expect(shownName('Weird Box:Weird Box MIDI 1 28:0')).toBe('Weird Box');
+        expect(shownName('TR-8S MIDI OUT')).toBe('TR-8S');
     });
 });
 

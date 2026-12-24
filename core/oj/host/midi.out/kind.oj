@@ -1,0 +1,17 @@
+kind midi.out
+in notes   event note
+in name    value text default=""
+in channel value default=0 min=0 max=16 step=1
+in program value default=0 min=0 max=128 step=1
+in map     value text default=""
+in bend    value default=0 min=-1 max=1
+in wheel   value default=0 min=0 max=1
+in sustain value default=0 min=0 max=1
+in k1      value default=0 min=0 max=1
+in k2      value default=0 min=0 max=1
+in k3      value default=0 min=0 max=1
+in k4      value default=0 min=0 max=1
+in k5      value default=0 min=0 max=1
+in k6      value default=0 min=0 max=1
+in k7      value default=0 min=0 max=1
+in k8      value default=0 min=0 max=1

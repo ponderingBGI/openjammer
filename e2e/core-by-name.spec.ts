@@ -16,7 +16,7 @@ const clock = (page: Page, input: string) => page.evaluate((input) => [...(windo
 async function byName(page: Page, words: string, title = words): Promise<void> {
     await page.keyboard.press('ControlOrMeta+k');
     await page.keyboard.type(words);
-    await expect(page.getByRole('option').first()).toContainText(title, { ignoreCase: true });
+    await expect(page.getByRole('dialog', { name: 'Ask' }).getByRole('option').first()).toContainText(title, { ignoreCase: true });
     await page.keyboard.press('Enter');
     // Its own list: a card that was just added may have one too.
     await expect(page.getByRole('dialog', { name: 'Ask' })).toHaveCount(0);
@@ -385,4 +385,65 @@ test('a track is doubled with an instrument of its own by name and by key, and g
     await names.nth(1).click();
     await byName(page, 'automation');
     await expect(page.locator('.arrangement-automation__header').first()).toBeVisible();
+});
+
+test('a track goes to a side and the song fades out, as it is said', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await page.evaluate(() => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<unknown> } }).__openjammerE2E.agentTool('edit', { lines: 'track riff -> synth\nnotes riff 1 x2 C3 E3 G3 E3\ntempo 240' }));
+    await expect(page.locator('.arrangement-track__name').first()).toHaveText('Riff');
+    await byName(page, 'pan riff left', 'Pan Riff 30% left');
+    await expect(page.getByRole('slider', { name: 'Riff pan' })).toHaveAttribute('aria-valuetext', '30% left');
+    await byName(page, 'fade out', 'Fade the song out');
+    const line = page.locator('.arrangement-automation__header');
+    await expect(line).toHaveCount(1);
+    await expect(line).toContainText('0.0 dB');
+    await byName(page, 'go to the end');
+    await expect(line).toContainText('−∞ dB');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(line).toHaveCount(0);
+});
+
+test('a looper is recorded on, stopped and cleared by name, and the next instrument is laid over its loop', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await keyboardOn(page);
+    await byName(page, 'looper');
+    const loop = page.locator('[data-looper-state]');
+    await expect(loop).toHaveAttribute('data-looper-state', '0');
+    await byName(page, 'record looper');
+    await page.keyboard.press('KeyZ', { delay: 300 });
+    await byName(page, 'stop recording');
+    await expect(loop).toHaveAttribute('data-looper-state', '3');
+
+    await byName(page, 'bass');
+    const layers = loop.getByRole('button', { name: /^Layer/ });
+    const before = await layers.count();
+    await byName(page, 'overdub looper', 'record looper');
+    await page.keyboard.press('KeyZ', { delay: 300 });
+    await byName(page, 'stop recording');
+    // A round in which nothing is heard is not kept: the bass is in it.
+    await expect.poll(() => layers.count()).toBeGreaterThan(before);
+
+    await byName(page, 'stop looper');
+    await expect(loop).toHaveAttribute('data-looper-state', '5');
+    await byName(page, 'clear the looper', 'clear looper');
+    await expect(loop).toHaveAttribute('data-looper-state', '0');
+});
+
+test('a part of the song is looped, doubled and taken out by its name', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await page.evaluate(() => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<unknown> } }).__openjammerE2E.agentTool('edit', {
+        lines: 'track riff -> synth\nnotes riff 1 x8 C3 E3 G3 E3\nsection 1 4 Verse\nsection 5 8 Chorus',
+    }));
+    const parts = (names: string[]) => expect.poll(() => page.locator('.arrangement-section-chip').evaluateAll((all) => all
+        .toSorted((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((part) => part.textContent))).toEqual(names);
+    await parts(['Verse', 'Chorus']);
+    await byName(page, 'double the verse', 'double verse');
+    await parts(['Verse', 'Verse', 'Chorus']);
+    await byName(page, 'remove chorus', 'Remove section Chorus');
+    await parts(['Verse', 'Verse']);
+    await byName(page, 'undo');
+    await byName(page, 'undo');
+    await parts(['Verse', 'Chorus']);
+    await byName(page, 'loop the chorus', 'loop chorus');
+    await expect.poll(async () => [await clock(page, 'loop'), await clock(page, 'loop_from'), await clock(page, 'loop_to')]).toEqual(['1', '16', '32']);
 });

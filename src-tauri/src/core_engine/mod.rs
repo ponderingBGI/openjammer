@@ -998,6 +998,23 @@ pub struct SaveRender {
     name: String,
 }
 
+/// A file the page made itself, to go beside rendered ones: the notes of a song,
+/// or the words of a project.
+#[derive(serde::Deserialize)]
+pub struct WrittenFile {
+    name: String,
+    base64: String,
+}
+
+impl WrittenFile {
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        use base64::prelude::{Engine, BASE64_STANDARD};
+        BASE64_STANDARD
+            .decode(&self.base64)
+            .map_err(|e| format!("{} did not arrive whole: {e}", self.name))
+    }
+}
+
 /// Copy several files the served engine rendered (a song and each of its
 /// tracks) into a new folder named `folder`, inside one the person picks in
 /// the system's chooser. As [`core_save_render`], only files of the served
@@ -1007,6 +1024,7 @@ pub struct SaveRender {
 pub async fn core_save_renders(
     app: tauri::AppHandle,
     files: Vec<SaveRender>,
+    written: Vec<WrittenFile>,
     folder: String,
 ) -> Result<Option<String>, String> {
     let state = app
@@ -1036,11 +1054,93 @@ pub async fn core_save_renders(
         let Some(into) = picked else {
             return Ok(None);
         };
-        copy_renders(&files, &into, &save_name(&folder))
-            .map(|made| Some(made.display().to_string()))
+        let made = copy_renders(&files, &into, &save_name(&folder))?;
+        for one in &written {
+            let to = made.join(save_name(&one.name));
+            std::fs::write(&to, one.bytes()?)
+                .map_err(|e| format!("could not write {}: {e}", to.display()))?;
+        }
+        Ok(Some(made.display().to_string()))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Save one file that is a zip of others (a DAWproject): `written` by the page,
+/// and `files` of the served patch's `<patch>.blobs` folder, as in
+/// [`core_save_render`]. A name is a path in the zip. The answer is the place
+/// it was saved at, or `None` when the person cancelled.
+#[tauri::command]
+pub async fn core_save_packed(
+    app: tauri::AppHandle,
+    files: Vec<SaveRender>,
+    written: Vec<WrittenFile>,
+    name: String,
+) -> Result<Option<String>, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is still starting")?;
+    let patch = state.served().ok_or("no project is served")?;
+    let files = files
+        .into_iter()
+        .map(|one| Ok((rendered_file(&patch, Path::new(&one.file))?, one.name)))
+        .collect::<Result<Vec<_>, String>>()?;
+    let start = state.documents.clone();
+    let ask = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let picked = ask
+            .dialog()
+            .file()
+            .set_title("Save the exported song")
+            .set_directory(start)
+            .set_file_name(save_name(&name))
+            .blocking_save_file()
+            .and_then(|picked| picked.into_path().ok());
+        let Some(to) = picked else {
+            return Ok(None);
+        };
+        pack(&files, &written, &to)?;
+        Ok(Some(to.display().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Zip files into `to`: the words first and packed, sounds as they are, for
+/// they hardly pack. It is made beside `to` and takes its place once it is
+/// whole, so a full disk leaves the file that was there.
+fn pack(files: &[(PathBuf, String)], written: &[WrittenFile], to: &Path) -> Result<(), String> {
+    use zip::{write::SimpleFileOptions, CompressionMethod};
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let make = || -> Result<(), String> {
+        let cannot = |e: &dyn std::fmt::Display| format!("could not write {}: {e}", to.display());
+        let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(
+            std::fs::File::create(&part).map_err(|e| cannot(&e))?,
+        ));
+        for one in written {
+            zip.start_file(&one.name, SimpleFileOptions::default())
+                .map_err(|e| cannot(&e))?;
+            std::io::Write::write_all(&mut zip, &one.bytes()?).map_err(|e| cannot(&e))?;
+        }
+        for (from, name) in files {
+            let mut sound = std::fs::File::open(from).map_err(|e| cannot(&e))?;
+            let size = sound.metadata().map_err(|e| cannot(&e))?.len();
+            let as_it_is = SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Stored)
+                .large_file(size >= u64::from(u32::MAX));
+            zip.start_file(name, as_it_is).map_err(|e| cannot(&e))?;
+            std::io::copy(&mut sound, &mut zip).map_err(|e| cannot(&e))?;
+        }
+        let mut whole = zip.finish().map_err(|e| cannot(&e))?;
+        std::io::Write::flush(&mut whole).map_err(|e| cannot(&e))?;
+        std::fs::rename(&part, to).map_err(|e| cannot(&e))
+    };
+    make().inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })
 }
 
 /// Copy rendered files, each under its name, into a new folder `name` inside `into`.
@@ -1572,6 +1672,36 @@ mod tests {
                 assert_eq!(std::fs::read(made.join(name)).unwrap(), name.as_bytes());
             }
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_for_another_program_is_a_zip_of_words_and_sounds() {
+        let dir = std::env::temp_dir().join(format!("oj-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("kept");
+        std::fs::write(&from, b"RIFF....WAVE").unwrap();
+        let words = |base64: &str| WrittenFile {
+            name: "project.xml".into(),
+            base64: base64.into(),
+        };
+        let to = dir.join("Song.dawproject");
+        let files = [(from, "audio/Bass.wav".to_string())];
+        pack(&files, &[words("PFByb2plY3QvPg==")], &to).unwrap();
+        let read = || {
+            let mut zip = zip::ZipArchive::new(std::fs::File::open(&to).unwrap()).unwrap();
+            ["project.xml", "audio/Bass.wav"].map(|name| {
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut zip.by_name(name).unwrap(), &mut bytes).unwrap();
+                bytes
+            })
+        };
+        assert_eq!(read(), [b"<Project/>".to_vec(), b"RIFF....WAVE".to_vec()]);
+        // One that cannot be made leaves the file that was there, and nothing beside it.
+        assert!(pack(&files, &[words("no base64!")], &to).is_err());
+        assert_eq!(read()[0], b"<Project/>");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

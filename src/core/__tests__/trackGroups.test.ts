@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { afterStrip, backstage, isGroupNode, throughCables, trackHearing } from '../backstage';
 import { patchAfter } from '../joins';
 import { docFromLines, emptyDoc, type CoreDoc, type Kind } from '../protocol';
-import { goesTo, groupLines } from '../trackGroups';
+import { goesTo, groupLines, keptInGroups } from '../trackGroups';
 import { takenOutLines } from '../coreSong';
 import shipped from './fixtures/kinds';
 
@@ -68,6 +68,14 @@ describe('a group in the patch', () => {
         expect(seen(all)).toEqual(['b.audio', 'k.audio', 's.audio']);
         const inside = lead(withNode(all, 'low'), { node: 'kick', into: 'low' }, { node: 'bass', into: 'low' });
         expect(ways(inside, 'kick', 'bass', 'low')).toEqual(['kick > low.sound', 'bass > low.sound', 'low > drums.sound']);
+    });
+
+    it('goes into another that is made with it, also when that has nothing else in it', () => {
+        const both = withNode(withNode(BAND, 'all'), 'drums');
+        const all = lead(both, { node: 'drums', into: 'all' }, { node: 'kick', into: 'drums' }, { node: 'snare', into: 'drums' });
+        expect(ways(all, 'kick', 'snare', 'drums', 'all', 'bass')).toEqual(['kick > drums.sound', 'snare > drums.sound', 'drums > all.sound', 'all > out.audio', 'bass > out.audio']);
+        const three = lead(withNode(both, 'song'), { node: 'all', into: 'song' }, { node: 'bass', into: 'song' }, { node: 'drums', into: 'all' }, { node: 'kick', into: 'drums' }, { node: 'snare', into: 'drums' });
+        expect(ways(three, 'kick', 'drums', 'all', 'bass', 'song')).toEqual(['kick > drums.sound', 'drums > all.sound', 'all > song.sound', 'bass > song.sound', 'song > out.audio']);
     });
 
     it('takes tracks that each had an output of their own, and keeps one of them', () => {
@@ -149,6 +157,23 @@ describe('a group in the patch', () => {
             const group = lead(withNode(shared, 'g'), { node: 'one', into: 'g' }, { node: 'two', into: 'g' });
             expect([heard(group), heard(group, 'g.sound')]).toEqual([['a room', 'b room'], ['a', 'b']]);
             expect(heard(lead(group, { node: 'one' }, { node: 'two' }))).toEqual(['a room', 'b room']);
+        });
+    });
+
+    describe('and the cables of its tracks', () => {
+        const song = docFromLines(['node drums track', 'node kick track into="drums"', 'node snare track into="drums"', 'node bass track']);
+        /** The patch after an edit, with what follows it. */
+        const edited = (patch: CoreDoc, ...lines: string[]) => patchAfter(patch, [...lines, ...keptInGroups({ patch, layout: emptyDoc(), kinds }, song, lines, free)]);
+
+        it('drawn to where the group goes, go through the group, once', () => {
+            const twice = edited(drums, 'node m3 audio.mix', 'unwire out.audio', `wire ${drums.wires.get('out.audio')} -> m3.a`, 'wire kick-gain.audio -> m3.b', 'wire m3.audio -> out.audio');
+            expect(ways(twice, 'kick', 'snare', 'drums', 'bass')).toEqual(ways(drums, 'kick', 'snare', 'drums', 'bass'));
+            expect(seen(twice)).toEqual(seen(drums));
+        });
+
+        it('stay as they are drawn to anywhere else, and where no cable changed', () => {
+            expect(ways(edited(drums, 'node other audio.out', 'wire kick-gain.audio -> other.audio'), 'kick')[0]).toContain('other.audio');
+            expect(keptInGroups({ patch: BAND, layout: emptyDoc(), kinds }, song, ['set kick-gain.gain 0.5'], free)).toEqual([]);
         });
     });
 });

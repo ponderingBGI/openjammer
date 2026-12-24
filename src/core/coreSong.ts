@@ -46,13 +46,14 @@
  * What an older engine lacks is said in words: see `CORE_SONG_LACKS`.
  */
 
-import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver, type SoundDrop } from '../store/arrangementStore';
+import { setSongTransportDriver, songTransportDriven, tempoPlayedTo, useArrangementStore, type SongTransportDriver, type SoundDrop } from '../store/arrangementStore';
 import { buildTempoMap, mapText, readMap, tempoAt, tickToSample, tidyMeters, tidyTempos } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, SongMeter, SongTempo, Source } from '../song/types';
 import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
-import { afterStrip, backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
+import { backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
+import { EffectsFollow, effectsAlong } from './clipEffects';
 import { goesAlong } from '../song/show';
 import { goneTo } from '../song/shiftTime';
 import { LONGEST_LOOP, loopBpm } from '../song/loopTempo';
@@ -61,17 +62,19 @@ import { isGroup, removeTracks } from '../song/groups';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
 import { unkeptMode } from './keysModes';
-import { effectOf, endOf, isNotes, isSound, notesInto, notesReach, playedBy, wiresOut } from './passes';
-import { attachSends, sendLines, withoutSends } from './sends';
+import { effectOf, isNotes, isSound, notesInto, notesReach, playedBy, wiresOut } from './passes';
+import { effectsAlone, nodeLine, turnedLike } from './effectsLike';
+import { attachSends, sendLines, sendsOf, withoutSends } from './sends';
 import { mixesOf, wayTo } from './faderLast';
-import { canvasInSight, cardsAt, pebbleCorner } from '../utils/canvasInSight';
+import { canvasInSight, cardsAt, pebbleCorner, placesOnCanvas } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, nextColumn, type CardBox } from '../utils/spawnPlacement';
 import { stepBackForCards } from '../utils/stepBack';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
-import { chosenName, kindTitle, restingSize, SOUND_TRACK_CARD } from './projection';
-import { jointsOf, patchAfter, tidyLines, wireLines } from './joins';
+import { chosenName, givenName, kindTitle, restingSize, SOUND_TRACK_CARD } from './projection';
+import { patchAfter, tidyLines, wireLines } from './joins';
 import { besideLines, heardThrough, masterOf } from './master';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportState, type CoreTransportStatus } from './coreTransport';
+import { effectsNamed, rootOf } from '../song/through';
 import { COUNTING_IN } from '../song/transportFrame';
 import { useCoreRuntime } from './coreRuntime';
 import { EditLog, setSongQueue } from './coreSongQueue';
@@ -927,24 +930,59 @@ export function armAudioLines(patch: CoreDoc, node: string, on: boolean, kinds: 
  * the canvas beside what plays there, or into a new one. None when something
  * hears it already.
  */
-export function soundLines(patch: CoreDoc, node: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string> = new Set(), beside?: string): string[] {
+export function soundLines(patch: CoreDoc, node: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string> = new Set(), like?: Like): string[] {
     if (patch.nodes.get(node)?.kind !== TRACK_KIND || [...patch.wires.values()].includes(`${node}.audio`)) return [];
-    return heardLines(patch, node, `${node}.audio`, kinds, taken, beside && `${beside}.audio`);
+    return heardLines(patch, node, `${node}.audio`, kinds, taken, like);
 }
 
-/** The input the sound `from` goes into once its track has mixed it. */
-function goesInto(patch: CoreDoc, from: string): string | undefined {
-    const mixed = afterStrip(patch, from);
-    const to = [...patch.wires].find(([, by]) => by === mixed)?.[0];
-    return to && endOf(jointsOf(patch), to);
+/** What a new track is made like. */
+interface Like {
+    /** The track node, and the sound of it. */
+    track: string;
+    sound: string;
+    /** The effects that clips of the song alone go through. */
+    named: ReadonlySet<string>;
+    /** Those that the clips of the new track name: each stands where the one it is like does. */
+    brings: ReadonlySet<string>;
+    /** Is told each effect made, and the one it is like. */
+    made: Map<string, string>;
 }
 
-/** The patch ops that lead the sound `from` through the mix of the track node `node` to where the sound `beside` goes, else into the speaker on the canvas, or into a new one. */
-function heardLines(patch: CoreDoc, node: string, from: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string>, beside?: string): string[] {
-    const there = beside && goesInto(patch, beside);
-    if (there) {
-        const mix = mixLines(patch, node, from, taken);
-        return [...mix.lines, ...wireLines(patchAfter(patch, mix.lines), kinds, mix.after, there, (base) => freeId(patch, base, taken))];
+/**
+ * The patch ops that lead the sound `from` through the mix of the track node
+ * `node` to where the sound it is `like` goes, through effects of its own and
+ * with as much of it to those that tracks share. Else into the speaker on the
+ * canvas, or into a new one.
+ */
+function heardLines(patch: CoreDoc, node: string, from: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string>, like?: Like): string[] {
+    const { effects, to: there } = like ? effectsAlone({ patch, kinds }, like.sound) : { effects: [], to: [] };
+    if (like && there.length) {
+        const lines: string[] = [];
+        let after = patch;
+        const say = (more: readonly string[]) => {
+            lines.push(...more);
+            after = patchAfter(after, more);
+        };
+        const name = (base: string) => freeId(after, base, taken);
+        let sound = from;
+        for (const effect of effects) {
+            const passes = effectOf(kinds.get(patch.nodes.get(effect)!.kind))!;
+            const brought = like.named.has(effect) ? [...like.brings].find((id) => rootOf(id) === rootOf(effect) && !after.nodes.has(id)) : undefined;
+            if (like.named.has(effect) && brought === undefined) continue;
+            const copy = brought ?? name(effect.replace(/-?\d+$/, '') || effect);
+            like.made.set(copy, effect);
+            say([nodeLine(copy, patch.nodes.get(effect)!), `wire ${sound} -> ${copy}.${passes.in.name}`, ...turnedLike(patch, patch, effect, copy, passes.in.name, name)]);
+            sound = `${copy}.${passes.out.name}`;
+        }
+        const mix = mixLines(after, node, sound, taken);
+        say(mix.lines);
+        // Beside whatever is there: a duck of its own listens to what the first does, and that plays on.
+        for (const to of there) say(wireLines(after, kinds, mix.after, to, name, () => true));
+        for (const [shared, tracks] of sendsOf(patch)) {
+            const [send] = tracks.get(like.track) ?? [];
+            if (send) say(sendLines({ patch: after, kinds }, node, shared, send.amount, (base, now) => freeId(now, base, new Set())));
+        }
+        return lines;
     }
     const hidden = backstage(patch);
     const speaker = [...patch.nodes].find(([id, { kind }]) => kind === TRACK_OUT_KIND && !hidden.has(id))?.[0];
@@ -978,26 +1016,29 @@ const instrumentId = (name: string): string => name.toLowerCase().normalize('NFK
  * An effect that tracks share stands on the track's sound, and the tracks it
  * `hears` from the start let some of theirs go there.
  */
-export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: ReadonlyArray<{ node: string; name: string; voice: string; beside?: string; hears?: readonly string[] }>, kinds: ReadonlyMap<string, Kind>): string[] {
+export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: ReadonlyArray<{ node: string; name: string; voice: string; beside?: { track: string; instrument: string }; brings?: ReadonlySet<string>; hears?: readonly string[] }>, kinds: ReadonlyMap<string, Kind>, named: ReadonlySet<string> = new Set()): string[] {
     const taken = new Set<string>();
     const lines: string[] = [];
     /** What is made, and what its card has to be told that it is called: it is not called like its track by itself. */
     const made = new Map<string, string | undefined>();
     let after = patch;
-    for (const { node, name, voice, beside, hears } of tracks) {
+    for (const { node, name, voice, beside: like, brings = new Set<string>(), hears } of tracks) {
         const kind = kinds.get(voice.split(' ')[0]!);
         const effect = hears && effectOf(kind);
         const leads = effect ? `${node}.audio` : `${node}.notes`;
         if (after.nodes.get(node)?.kind !== TRACK_KIND || [...after.wires.values()].includes(leads)) continue;
         const id = freeId(after, instrumentId(name), taken);
+        // Made a moment ago, the track may not have been told yet what it plays.
+        const beside = like && { ...like, instrument: after.nodes.get(like.instrument)?.kind === TRACK_KIND ? playedBy(wiresOut(after), like.track)[0] ?? like.instrument : like.instrument };
         const into = effect?.in.name ?? kind?.in.find(isNotes)?.name ?? 'notes';
         const sound = effect?.out.name ?? kind?.out.find(isSound)?.name ?? 'audio';
         const one = [`node ${id} ${voice}`, `wire ${leads} -> ${id}.${into}`];
         for (const [to, from] of beside ? after.wires : []) {
             const [turned, port] = splitRef(to);
-            if (turned === beside && kind?.in.find((input) => input.name === port)?.flow === 'value') one.push(`wire ${from} -> ${id}.${port}`);
+            if (turned === beside?.instrument && kind?.in.find((input) => input.name === port)?.flow === 'value') one.push(`wire ${from} -> ${id}.${port}`);
         }
-        one.push(...heardLines(patchAfter(after, one), node, `${id}.${sound}`, kinds, taken, beside && `${beside}.${sound}`));
+        const effects = new Map<string, string>();
+        one.push(...heardLines(patchAfter(after, one), node, `${id}.${sound}`, kinds, taken, beside && { track: beside.track, sound: `${beside.instrument}.${sound}`, named, brings, made: effects }));
         after = patchAfter(after, one);
         for (const track of hears ?? []) {
             const some = sendLines({ patch: after, kinds }, track, node, FIRST_SEND, (base, patch) => freeId(patch, base, new Set()));
@@ -1005,6 +1046,7 @@ export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: Readonl
             one.push(...some);
         }
         lines.push(...one);
+        for (const [effect, like] of [...effects].reverse()) made.set(effect, givenName(layout, like));
         made.set(id, name && kind && (chosenName(kinds, kind, id) ?? kindTitle(kind)) !== name ? name : undefined);
     }
     const [one] = made.keys();
@@ -1016,16 +1058,22 @@ export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: Readonl
  * The patch ops that take the track nodes `gone` out, those of `withTheirs`
  * with the instrument made for them, and those of `withCards` with the
  * instrument whose card went. One of `shared` goes with its effect, and what
- * others let go there goes nowhere.
+ * others let go there goes nowhere; one made `like` another goes with the
+ * effects it got, unless another sound goes through them too.
  */
-export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly string[], withTheirs: readonly string[] = [], withCards: ReadonlySet<string> = new Set(), shared: { of: readonly string[]; kinds: ReadonlyMap<string, Kind> } = { of: [], kinds: new Map() }): string[] {
+export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly string[], withTheirs: readonly string[] = [], withCards: ReadonlySet<string> = new Set(), shared: { of: readonly string[]; kinds: ReadonlyMap<string, Kind>; like?: readonly string[] } = { of: [], kinds: new Map() }): string[] {
     const lines = idleTransportLines(patch, layout, new Set(gone));
     let after = patch;
     for (const node of gone) {
         const goes = withCards.has(node) || withTheirs.includes(node);
         const reach = goes ? notesReach(wiresOut(after), node) : undefined;
         const theirs = shared.of.includes(node) ? effectsOn(after, shared.kinds, node) : reach ? [...reach.on, ...reach.ends] : [];
-        const played = theirs.flatMap((id) => [`del ${id}`, ...((withCards.has(node) || shared.of.includes(node)) && layout.nodes.has(id) ? [`layout del ${id}`] : [])]);
+        const made = shared.like?.includes(node) ? mixesOf(after, node).flatMap((mix) => {
+            const way = wayTo(after, shared.kinds, mix);
+            const from = way.pop();
+            return from === node || (from !== undefined && theirs.includes(from)) ? way : [];
+        }) : [];
+        const played = [...made, ...theirs].flatMap((id) => [`del ${id}`, ...((withCards.has(node) || shared.of.includes(node)) && layout.nodes.has(id) ? [`layout del ${id}`] : [])]);
         const one = [...withoutSends(after, node)];
         one.push(...played);
         one.push(...untrackLines(patchAfter(after, one), node));
@@ -1100,16 +1148,20 @@ function cardPlaces(patch: CoreDoc, was: CoreDoc, nodes: readonly string[], { wi
 }
 
 /** {@link soundLines} for several tracks in one edit, each with its card on the canvas. One that stands beside the song is led to the master. */
-export function soundCardLines(patch: CoreDoc, layout: CoreDoc, tracks: ReadonlyArray<{ node: string; aside?: boolean; beside?: string }>, kinds: ReadonlyMap<string, Kind>, sooner: readonly string[] = []): string[] {
+export function soundCardLines(patch: CoreDoc, layout: CoreDoc, tracks: ReadonlyArray<{ node: string; aside?: boolean; beside?: string; brings?: ReadonlySet<string> }>, kinds: ReadonlyMap<string, Kind>, sooner: readonly string[] = [], named: ReadonlySet<string> = new Set()): string[] {
     const taken = new Set<string>();
+    const called = new Map<string, string | undefined>();
     const lines: string[] = [];
     let after = patch;
-    for (const { node, aside, beside } of tracks) {
-        const heard = aside ? besideLines(after, node) : soundLines(after, node, kinds, taken, beside);
+    for (const { node, aside, beside, brings = new Set<string>() } of tracks) {
+        const made = new Map<string, string>();
+        const heard = aside ? besideLines(after, node) : soundLines(after, node, kinds, taken, beside === undefined ? undefined : { track: beside, sound: `${beside}.audio`, named, brings, made });
         after = patchAfter(after, heard);
+        for (const [effect, like] of [...made].reverse()) called.set(effect, givenName(layout, like));
+        called.set(node, undefined);
         lines.push(...heard);
     }
-    return lines.length ? [...lines, ...cardPlaces(after, layout, tracks.map(({ node }) => node), SOUND_TRACK_CARD, { sooner })] : [];
+    return lines.length ? [...lines, ...cardPlaces(after, layout, [...called.keys()], called.size > tracks.length ? INSTRUMENT_CARD : SOUND_TRACK_CARD, { called, sooner })] : [];
 }
 
 /** {@link armAudioLines} with the track's card on the canvas. */
@@ -1330,6 +1382,14 @@ async function soundBpm(session: CoreSession, source: AudioSource): Promise<numb
     return loopBpm(source, 0) || loopBpm(source, (await findSong(session, source.assetId, 3000))?.bpm ?? 0);
 }
 
+/** Whether the click is on, or a node of the canvas goes with the transport: a sequencer, an arpeggiator. */
+function beatHeard(patch: CoreDoc, transport: string | null): boolean {
+    return clickOn(patch, transport) || [...patch.wires].some(([to, from]) => {
+        const kind = patch.nodes.get(splitRef(to)[0])?.kind;
+        return splitRef(from)[0] === transport && kind !== TRACK_KIND && kind !== 'audio.click';
+    });
+}
+
 // ---- following the engine ------------------------------------------------------------
 
 /** A transport's position in beats as the sample the arrangement's own tempo map puts it on. */
@@ -1405,6 +1465,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     const armQueued = new Set<string>();
     /** Passes the engine recorded, waiting for their clip to be in the arrangement to get an undo step. */
     let tookWaiting: Array<{ track: string; clip: string; source: string; made: boolean }> = [];
+    /** The song's tempo was moved by hand, or by another program, while the engine records: what it takes has no one tempo. */
+    let tempoTurned = false;
     /** Sound sources the engine made since its last `took`: a take made the one it names only if it is among them. */
     const soundsMade = new Set<string>();
     /**
@@ -1549,6 +1611,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
      */
     /** What undoes a track's leaving of the patch, by its node, with the ones that left in the same step. */
     const wasThere = new Map<string, { with: readonly string[]; lines: string[] }>();
+    const effects = new EffectsFollow();
     const patchEdit = (lines: string[] | (() => string[]), then?: (back: string[]) => void, done?: () => void) => {
         if (Array.isArray(lines) && !lines.length) return;
         const at = edits.queue();
@@ -1667,7 +1730,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         return by ? { by } : null;
     };
 
-    /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs. */
+    /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs */
     const send = (arr: Arrangement, before?: Arrangement | null) => {
         // What the arrangement does not show is kept as it is, not deleted.
         // The ids the arrangement holds stay the names they were read from.
@@ -1685,9 +1748,17 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const left = (before?.tracks ?? []).filter((track) => !stay.has(trackOf(track)));
         const gone = left.map((track) => songId(trackOf(track), names));
         const withTheirs = left.filter((track) => track.voice).map((track) => songId(trackOf(track), names));
+        // The effects that clips alone go through are where the clips are, behind the mix of the track.
+        const alongside = before && before.tracks !== arr.tracks ? effectsAlong(before, arr) : undefined;
+        const goAlong = () => {
+            if (alongside && (alongside.come.length || alongside.go.length)) patchEdit(() => effects.lines(session, alongside, placesOnCanvas()), (lines) => effects.done(alongside, lines, session.patch.wires));
+        };
+        // Those of a track that goes are taken off it first: an undo has the track before them, cabled as it is without them.
+        const goFirst = gone.length > 0 && !alongside?.come.some(({ track }) => !before?.tracks.some((other) => trackOf(other) === track));
+        if (goFirst) goAlong();
         if (gone.length) {
             for (const id of gone) asked.delete(id);
-            patchEdit(() => handedOn(session, takenOutLines(session.patch, session.layout, gone, withTheirs, goWithTheirs, { of: left.filter((track) => track.shared).map((track) => songId(trackOf(track), names)), kinds: session.kinds })), (back) => {
+            patchEdit(() => handedOn(session, takenOutLines(session.patch, session.layout, gone, withTheirs, goWithTheirs, { of: left.filter((track) => track.shared).map((track) => songId(trackOf(track), names)), like: left.filter((track) => track.beside !== undefined).map((track) => songId(trackOf(track), names)), kinds: session.kinds })), (back) => {
                 for (const id of gone) wasThere.set(id, { with: gone, lines: back });
             });
         }
@@ -1733,14 +1804,21 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // The instruments made with their tracks come in the same edit, and so do the cables of the sounds they hold by then:
         // no track is seen as a card of its own first, nor the transport that drives it.
         const nodeOf = (track: ArrangementTrack) => songId(trackOf(track), names);
+        // The clips of a new track bring effects of their own, those of a clip that has just left its track too.
+        const named = new Set([...effectsNamed(before), ...effectsNamed(arr)]);
+        const broughtTo = (track: ArrangementTrack) => new Set(track.clips.flatMap((clip) => clip.through ?? []));
         const heardOnCards = (tracks: readonly ArrangementTrack[], sooner: readonly string[] = []) =>
-            soundCardLines(patchAfter(session.patch, sooner), session.layout, tracks.map((track) => ({ node: nodeOf(track), aside: track.aside, ...(track.beside === undefined ? {} : { beside: songId(track.beside, names) }) })), session.kinds, sooner);
-        const voiced = arr.tracks.flatMap((track) => (track.voice && made.tracks.includes(nodeOf(track)) ? [{ node: nodeOf(track), name: track.name ?? '', voice: track.voice, beside: arr.tracks.find((other) => trackOf(other) === track.beside)?.ref, ...(track.shared ? { hears: (track.hears ?? []).map((id) => songId(id, names)) } : {}) }] : []));
+            soundCardLines(patchAfter(session.patch, sooner), session.layout, tracks.map((track) => ({ node: nodeOf(track), aside: track.aside, ...(track.beside === undefined ? {} : { beside: songId(track.beside, names), brings: broughtTo(track) }) })), session.kinds, sooner, named);
+        const besideOf = (track: ArrangementTrack) => {
+            const like = arr.tracks.find((other) => trackOf(other) === track.beside);
+            return like && { beside: { track: nodeOf(like), instrument: like.ref }, brings: broughtTo(track) };
+        };
+        const voiced = arr.tracks.flatMap((track) => (track.voice && made.tracks.includes(nodeOf(track)) ? [{ node: nodeOf(track), name: track.name ?? '', voice: track.voice, ...besideOf(track), ...(track.shared ? { hears: (track.hears ?? []).map((id) => songId(id, names)) } : {}) }] : []));
         if (made.tracks.length) patchEdit(() => {
             const now = asItIsNow();
             const { lines } = trackPatchLines(now, session.patch, askedBefore, names, session.kinds);
             if (!transportNode()) madeHere = true;
-            const played = voiced.length ? [...lines, ...instrumentLines(patchAfter(session.patch, lines), session.layout, voiced, session.kinds)] : lines;
+            const played = voiced.length ? [...lines, ...instrumentLines(patchAfter(session.patch, lines), session.layout, voiced, session.kinds, named)] : lines;
             const sounding = tracksWithNewSound(now).filter((track) => made.tracks.includes(nodeOf(track)));
             return givenToNew(session, sounding.length ? [...played, ...heardOnCards(sounding, played)] : played);
         }, (back) => {
@@ -1757,9 +1835,10 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Into another group, or out of one: its sound goes there, after its own mix.
         const were = new Map(before?.tracks.map((track) => [trackOf(track), track.into]));
         const moved = arr.tracks.filter((track) => track.into !== were.get(trackOf(track)));
-        const strips = [...new Set([...mixed, ...moved.map(trackOf)])];
+        const strips = [...new Set([...mixed, ...moved.map(trackOf), ...alongside?.come.map(({ track }) => track) ?? []])];
         if (strips.length) giveStrips(strips);
         if (moved.length) patchEdit(() => groupLines(session, moved.map((track) => ({ node: nodeOf(track), into: track.into === undefined ? undefined : songId(track.into, names) })), (base, patch) => freeId(patch, base, new Set())));
+        if (!goFirst) goAlong();
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);
@@ -1871,16 +1950,21 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             // A sound is one source however many takes recorded the same bytes: undo keeps it while another clip
             // plays it, and keeps one that was in the song before the take.
             const shared = !take.made || arr.tracks.some((item) => item.clips.some((other) => other.sourceId === sourceId && other.id !== clipId));
-            useHistoryStore.getState().record(
+            // A sound sung or played to the song goes along with its tempo from now on.
+            const bpm = !shared && !tempoTurned && source.kind === 'audio' && !source.naturalBpm ? tempoPlayedTo(clip.startTick, clip.startTick + clip.lengthTick, trackId) : 0;
+            const history = useHistoryStore.getState();
+            history.begin(`Record ${clip.name ?? 'take'}`, 'arrangement');
+            history.record(
                 shared
                     ? [{ domain: 'arrangement', verb: { kind: 'addClip', trackId, clip } }]
                     : [{ domain: 'arrangement', verb: { kind: 'addSource', source } }, { domain: 'arrangement', verb: { kind: 'addClip', trackId, clip } }],
                 shared
                     ? [{ domain: 'arrangement', verb: { kind: 'removeClip', clipId } }]
                     : [{ domain: 'arrangement', verb: { kind: 'removeClip', clipId } }, { domain: 'arrangement', verb: { kind: 'removeSource', sourceId } }],
-                `Record ${clip.name ?? 'take'}`,
-                'arrangement',
+                undefined, 'arrangement',
             );
+            if (bpm) store.getState().apply({ kind: 'setSourceBpm', sourceId, bpm });
+            history.commit();
             return false;
         });
     };
@@ -2076,6 +2160,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         lacks: (feature) => CORE_SONG_LACKS[feature],
         bringSound: (what) => bringSound(session, what),
         soundBpm: (source) => soundBpm(session, source),
+        beatHeard: () => beatHeard(session.patch, transportNode()),
         // The track's own node sounds the key on whatever it plays: the
         // engine never records it, and it is no edit.
         audition: (trackId, pitch, velocity, on) => {
@@ -2250,6 +2335,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         }),
         session.on('record', (on) => {
             const state = store.getState();
+            if (on) tempoTurned = false;
             if (!on && state.isRecording) {
                 // The transport stopped, here or elsewhere: the take is the engine's to finish.
                 store.setState({ isRecording: false, recordStartTick: null, ghostNotes: [] });
@@ -2281,6 +2367,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             if (!next) return;
             const tempoMoved = status && (status.bpm !== next.bpm || status.meter.join('/') !== next.meter.join('/'));
             const arrNow = store.getState().arrangement;
+            if (store.getState().isRecording && status && status.bpm !== next.bpm && !arrNow?.tempos) tempoTurned = true;
             status = next;
             if (madeHere && arrNow) {
                 // It says what it was made with, and the song may have been given another tempo or meter while it was on its way.
