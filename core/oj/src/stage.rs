@@ -606,10 +606,16 @@ impl Stage {
     /// so that a note is in time for the block that holds its frame.
     pub fn play_block(&mut self) -> bool {
         let Some((frames, until)) = self.sound.as_mut().and_then(Sound::wants) else {
+            if let Some(costs) = &mut self.player.sandbox.costs {
+                costs.rest();
+            }
             return false;
         };
         if self.is_due() && self.going.take().is_some_and(|going| self.go(going)) {
             return false;
+        }
+        if let Some(costs) = &mut self.player.sandbox.costs {
+            costs.begin();
         }
         self.player.sandbox.plugins.until = until;
         self.player.sandbox.plugins.waited = Duration::ZERO;
@@ -633,6 +639,9 @@ impl Stage {
             (self.sides).push(&sandbox.buses, sandbox.channels, frames, muted);
         }
         self.let_go();
+        if let Some(costs) = &mut self.player.sandbox.costs {
+            costs.end(frames, self.rate);
+        }
         true
     }
 

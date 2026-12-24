@@ -64,6 +64,7 @@ const RECORDER = 'audio.recorder';
 /** It says where its song is beside the sound it makes. */
 export const PLAYER = 'audio.player';
 const STEPS = 'note.steps';
+const CUE = 'audio.cue';
 const TUNER = 'audio.tuner';
 const DECKS = 'audio.decks';
 const MICROPHONE = 'audio.in';
@@ -181,6 +182,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
     if (spec.id === MACHINE) return machineJoins(model, id, beside);
     if (isInstrument(spec)) return instrumentJoins(model, id, spec, beside);
     if (waitsForSong(spec)) return sequencerJoins(model, id, spec, beside);
+    if (spec.id === CUE) return cueJoins(model, id, spec, beside);
     if (spec.id === RECORDER) return recorderJoins(model, id, spec, beside);
     if (spec.id === LIGHT_SHOW || spec.id === LAMPS) return lightJoins(model, id, spec, beside);
     if (spec.id === SPEAKER) return speakerJoins(model, id);
@@ -302,6 +304,12 @@ function tunerJoins(model: CoreModel, id: string, spec: Kind, beside: string | u
     const mic = mics[0] ?? freeId(model, MICROPHONE);
     const from = out ? `${beside}.${out.name}` : `${mic}.audio`;
     return [...(out || mics.length ? [] : [`node ${mic} ${MICROPHONE}`]), `wire ${from} -> ${id}.${spec.in.find(isSound)!.name}`];
+}
+
+/** The headphones hear the chosen card, before any fader. */
+function cueJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
+    const out = beside === undefined ? undefined : kindOf(model, beside)?.out.find(isSound);
+    return out ? [`wire ${beside}.${out.name} -> ${id}.${spec.in.find(isSound)!.name}`] : [];
 }
 
 /** The sound an effect goes on, and the inputs that hear it. */

@@ -5,6 +5,8 @@ import { useCoreRuntime } from '../../../core/coreRuntime';
 import { transportRolling, useCoreTransport } from '../../../core/coreTransport';
 import { closed, Playhead } from '../../../core/songGrid';
 import { everyLiveInCard } from '../../../motion/live';
+import { timebase } from '../../../song/time';
+import { useArrangementStore } from '../../../store/arrangementStore';
 import type { Palette } from './songTiles';
 
 export interface Colours {
@@ -39,6 +41,15 @@ export function useColours(element: { current: Element | null }): Colours | null
     return colours;
 }
 
+/** The song's loop in beats of the transport, while it is on. */
+function loopInBeats(): { from: number; to: number } | undefined {
+    const { arrangement, loopOn } = useArrangementStore.getState();
+    const loop = loopOn ? arrangement?.locations?.find(({ kind }) => kind === 'loop') : undefined;
+    if (!arrangement || loop?.endTick === undefined) return undefined;
+    const { ticksPerBeat } = timebase(arrangement);
+    return { from: loop.startTick / ticksPerBeat, to: loop.endTick / ticksPerBeat };
+}
+
 /** While something waits for the transport's next line of `beats`, say each frame how near it is, from 0 to 1. */
 export function useClosing(waits: boolean, beats: number, show: (share: number) => void): void {
     const hub = useCoreRuntime((state) => state.hub);
@@ -53,7 +64,7 @@ export function useClosing(waits: boolean, beats: number, show: (share: number) 
             hub.subscribe(tempo, () => {}),
             everyLiveInCard((seconds) => {
                 const rolls = transportRolling(useCoreTransport.getState());
-                show(closed(head.current.go(Math.min(0.1, seconds), rolls ? (Number(hub.get(tempo)) || 0) / 60 : 0, null), beats));
+                show(closed(head.current.go(Math.min(0.1, seconds), rolls ? (Number(hub.get(tempo)) || 0) / 60 : 0, null), beats, loopInBeats()));
                 return false;
             }),
         ];

@@ -21,16 +21,16 @@ pub fn launch_from(args: &[OsString]) -> Launch {
     while let Some(arg) = it.next() {
         let Some(text) = arg.to_str() else { continue };
         if text == "--core" {
-            if let Some(next) = it.clone().next() {
-                if !next.to_string_lossy().starts_with('-') {
-                    patch = Some(PathBuf::from(next));
-                    it.next();
-                }
+            if let Some(next) = it.clone().next()
+                && !next.to_string_lossy().starts_with('-')
+            {
+                patch = Some(PathBuf::from(next));
+                it.next();
             }
-        } else if let Some(path) = text.strip_prefix("--core=") {
-            if !path.is_empty() {
-                patch = Some(PathBuf::from(path));
-            }
+        } else if let Some(path) = text.strip_prefix("--core=")
+            && !path.is_empty()
+        {
+            patch = Some(PathBuf::from(path));
         }
     }
     Launch { patch }

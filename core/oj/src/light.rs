@@ -440,10 +440,10 @@ impl Net {
         self.ways
             .retain(|(ip, all, _)| found.contains(&(*ip, *all)));
         for (ip, all) in found {
-            if !self.ways.iter().any(|(has, ..)| *has == ip) {
-                if let Ok(socket) = way_through(ip) {
-                    self.ways.push((ip, all, socket));
-                }
+            if !self.ways.iter().any(|(has, ..)| *has == ip)
+                && let Ok(socket) = way_through(ip)
+            {
+                self.ways.push((ip, all, socket));
             }
         }
         if self.plain.is_none() {

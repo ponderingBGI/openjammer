@@ -1,3 +1,4 @@
+import type { Strip } from '../song/strips';
 import { barStart, meterAt, type Timebase } from '../song/time';
 import { create } from 'zustand';
 import type { ArrangementTrack } from '../song/types';
@@ -172,6 +173,9 @@ export function snapTimeline(options: {
     return { tick, indicatorTick: Math.abs(tick - rawTick) * pxPerTick >= 1 ? tick : null, target: useAnchor ? 'anchor' : grid === null ? null : 'grid' };
 }
 
+/** What the strip below the notes shows: how hard they are played, or how far they are bent (`song/strips.ts`). */
+export type NoteStrip = 'velocity' | Strip;
+
 interface EditingContextState {
     snapMode: SnapMode;
     snapTarget: SnapTarget;
@@ -182,6 +186,7 @@ interface EditingContextState {
     drawLength: number | null;
     /** Inside a clip the notes of the other tracks show through. */
     ghostNotes: boolean;
+    noteStrip: NoteStrip;
     /** Notes go up and down by the steps of the song's key, and new ones land on them. */
     stayInKey: boolean;
     stepEntry: StepEntryState;
@@ -226,6 +231,7 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     drawVelocity: 96,
     drawLength: null,
     ghostNotes: true,
+    noteStrip: 'velocity',
     stayInKey: false,
     stepEntry: { trackId: null, positionTick: 0, length: '1/16', velocity: 96, channel: 1, octave: 4, pitch: 60 },
     enteredTrackId: null,

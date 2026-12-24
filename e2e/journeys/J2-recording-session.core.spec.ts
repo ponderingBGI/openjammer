@@ -64,10 +64,15 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
 
     const transport = page.getByRole('group', { name: 'Transport' });
     const metronome = transport.getByRole('button', { name: /^Metronome/ });
-    await metronome.click({ button: 'right' });
-    await page.getByRole('menu', { name: 'Count-in' }).getByRole('menuitemradio', { name: '1 bar' }).click();
+    // Pulled back to count in a bar, which does not switch it on.
+    const rod = (await metronome.boundingBox())!;
+    const [x, y] = [rod.x + rod.width / 2, rod.y + rod.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 22, y, { steps: 4 });
+    await page.mouse.up();
     await expect(metronome).toHaveAccessibleName('Metronome, 1 bar count-in');
-    await expect(page.getByRole('menu', { name: 'Count-in' })).toHaveCount(0);
+    await expect(metronome).toHaveAttribute('aria-pressed', 'false');
     await metronome.click();
     await expect(metronome).toHaveAttribute('aria-pressed', 'true');
 

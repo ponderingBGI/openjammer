@@ -2897,6 +2897,41 @@ fn a_card_that_was_left_while_it_was_away_is_said_to_be_back_and_nothing_goes_ba
 }
 
 #[test]
+fn what_the_sound_costs_is_said_by_kind_and_goes_on_over_an_edit() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("cost");
+    let patch = scratch.write(
+        "p.oj",
+        "node saw audio.saw\nnode out audio.out\nwire saw.audio -> out.audio\n",
+    );
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    let tell = |line: &str| oj(&["tell", &patch, line]);
+    assert!(!tell("cost").0, "nothing is counted yet");
+    assert!(tell("cost on").0);
+    until_within(30, "it is counted", || {
+        tell("cost").1.contains("cost block ")
+    });
+    let said = tell("cost").1;
+    assert!(said.contains("cost of audio.saw nodes=1 "), "{said}");
+    assert!(!said.contains("audio.sine"), "{said}");
+    // An effect that is a patch is said with what is in it.
+    let edit = "node wide audio.flanger";
+    assert!(tell(edit).0);
+    assert!(tell("unwire out.audio").0);
+    assert!(tell("wire saw.audio -> wide.audio").0);
+    assert!(tell("wire wide.audio -> out.audio").0);
+    until_within(30, "the new node is counted too", || {
+        tell("cost")
+            .1
+            .contains("cost of audio.flanger/audio.chorus nodes=1 ")
+    });
+    let (ok, said) = tell("cost off");
+    assert!(ok && said.contains("cost of audio.saw nodes=1 "), "{said}");
+    assert!(!tell("cost").0, "nothing is counted any more");
+    serving.stop(&patch);
+}
+
+#[test]
 fn a_node_routed_to_the_main_device_is_never_heard_on_the_next_one() {
     let _quiet = quiet::beside();
     let scratch = Scratch::new("route-main");
@@ -2936,6 +2971,69 @@ fn a_node_routed_to_the_main_device_is_never_heard_on_the_next_one() {
         "the click was heard on the next device: {}",
         tone(first, 1000.0)
     );
+}
+
+#[test]
+fn what_the_headphones_hear_never_reaches_the_main_output() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("cue");
+    let set = TWO_OUTS.replace("node click audio.out", "node click audio.cue");
+    let patch = scratch.write("p.oj", &set);
+    let folder = scratch.path("");
+    let capture = scratch.path("main.wav");
+    let env = [
+        ("OJ_ROUTES", scratch.path("routes")),
+        ("OJ_TEST_CAPTURES", folder.clone()),
+        ("OJ_TEST_PLUG", scratch.path("plug")),
+    ];
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    std::fs::write(scratch.path("plug"), "").unwrap();
+    let played = ["--device", "null", "--latency", "80", "--capture", &capture];
+    let serving = Serving::start_with(&patch, &played, "1", &env);
+    let pause = || std::thread::sleep(Duration::from_millis(400));
+    // With no output of its own, and with the one the main sound plays on.
+    pause();
+    let (ok, said) = oj(&["tell", &patch, "devices"]);
+    assert!(ok, "{said}");
+    let (ok, said) = oj(&["tell", &patch, "audio route click null"]);
+    assert!(ok && said.contains("state=main"), "{said}");
+    pause();
+    // On an output that is there, that goes, and after it is let go.
+    let (ok, said) = oj(&["tell", &patch, "audio route click null-plug"]);
+    assert!(ok, "{said}");
+    route_is(&patch, "click", "playing");
+    std::fs::remove_file(scratch.path("plug")).unwrap();
+    route_is(&patch, "click", "away");
+    pause();
+    let (ok, said) = oj(&["tell", &patch, "audio route click null-44100"]);
+    assert!(ok, "{said}");
+    route_is(&patch, "click", "playing");
+    std::thread::sleep(Duration::from_millis(800));
+    let (ok, said) = oj(&["tell", &patch, "audio route click"]);
+    assert!(ok, "{said}");
+    pause();
+    serving.stop(&patch);
+    let side = |samples: &[f32]| samples.iter().step_by(2).copied().collect::<Vec<f32>>();
+    let (_, main) = wav(&capture);
+    let main = side(&main);
+    assert!(tone(&main[..24_000], 250.0) > 0.2, "the mix plays");
+    for (at, part) in main.as_chunks::<4_800>().0.iter().enumerate() {
+        let heard = tone(part, 1000.0);
+        assert!(heard < 0.002, "the cue in the room at {at}: {heard}");
+    }
+    let (_, phones) = wav(&format!("{folder}/null-44100.wav"));
+    let phones = side(&phones);
+    // At 44.1 kHz, where `tone` counts in 48 kHz.
+    let cue = 1000.0 * 48_000.0 / 44_100.0;
+    let middle = &phones[phones.len() / 3..][..phones.len() / 3];
+    assert!(tone(middle, cue) > 0.2, "{}", tone(middle, cue));
+
+    // Nor is it in a render, whose sound it does not widen.
+    let out = scratch.path("render.wav");
+    let (ok, said) = oj(&["render", &patch, "--out", &out, "--seconds", "1"]);
+    assert!(ok, "{said}");
+    let (_, rendered) = wav(&out);
+    assert!(tone(&rendered[..24_000], 1000.0) < 0.002);
 }
 
 #[test]

@@ -12,7 +12,7 @@ static LIVE_INSTANCES: AtomicUsize = AtomicUsize::new(0);
 
 /// Test-only ABI queried by the conformance harness to prove every CLAP
 /// instance was destroyed rather than leaked behind an outstanding clack Arc.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_probe_live_instances() -> usize {
     LIVE_INSTANCES.load(Ordering::Acquire)
 }
@@ -244,10 +244,10 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Audio<'a> {
                         let mut gain = initial_gain;
                         for (frame, sample) in buffer.iter_mut().enumerate() {
                             for event in events.input {
-                                if event.header().time() as usize == frame {
-                                    if let Some(value) = event.as_event::<ParamValueEvent>() {
-                                        gain = value.value();
-                                    }
+                                if event.header().time() as usize == frame
+                                    && let Some(value) = event.as_event::<ParamValueEvent>()
+                                {
+                                    gain = value.value();
                                 }
                             }
                             *sample *= gain as f32;
@@ -284,15 +284,15 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Audio<'a> {
                 self.shared
                     .gain
                     .store(value.value().to_bits(), Ordering::Relaxed);
-                if self.kind == Kind::Params500 {
-                    if let Some(id) = value.param_id() {
-                        let time = event.header().time();
-                        let _ = events
-                            .output
-                            .try_push(ParamGestureBeginEvent::new(time, id));
-                        let _ = events.output.try_push(value);
-                        let _ = events.output.try_push(ParamGestureEndEvent::new(time, id));
-                    }
+                if self.kind == Kind::Params500
+                    && let Some(id) = value.param_id()
+                {
+                    let time = event.header().time();
+                    let _ = events
+                        .output
+                        .try_push(ParamGestureBeginEvent::new(time, id));
+                    let _ = events.output.try_push(value);
+                    let _ = events.output.try_push(ParamGestureEndEvent::new(time, id));
                 }
             }
             if event.as_event::<NoteOnEvent>().is_some() {
@@ -393,16 +393,14 @@ impl PluginMainThreadParams for Main<'_> {
     fn flush(&self, input: &InputEvents, _output: &mut OutputEvents) {
         use clack_plugin::events::event_types::ParamValueEvent;
         for event in input {
-            if let Some(value) = event.as_event::<ParamValueEvent>() {
-                if let Some(id) = value.param_id() {
-                    if let Some(slot) = self
-                        .values
-                        .borrow_mut()
-                        .get_mut(id.get().saturating_sub(1) as usize)
-                    {
-                        *slot = value.value();
-                    }
-                }
+            if let Some(value) = event.as_event::<ParamValueEvent>()
+                && let Some(id) = value.param_id()
+                && let Some(slot) = self
+                    .values
+                    .borrow_mut()
+                    .get_mut(id.get().saturating_sub(1) as usize)
+            {
+                *slot = value.value();
             }
         }
     }
@@ -429,13 +427,12 @@ impl PluginStateImpl for Main<'_> {
             {
                 ext.changed(&self.host);
             }
-        } else if self.kind == Kind::Params500 {
-            if let Some(ext) = self
+        } else if self.kind == Kind::Params500
+            && let Some(ext) = self
                 .host
                 .get_extension::<clack_extensions::params::HostParams>()
-            {
-                ext.rescan(&self.host, clack_extensions::params::ParamRescanFlags::ALL);
-            }
+        {
+            ext.rescan(&self.host, clack_extensions::params::ParamRescanFlags::ALL);
         }
         Ok(())
     }

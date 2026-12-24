@@ -3,6 +3,7 @@
 import { swellAt } from './envelope';
 import type { OpResult } from './ops';
 import { lengthOfRound, wrap } from './rounds';
+import { STRIPS, turnedOver } from './strips';
 import { sourceDelta } from './time';
 import type { Arrangement, ArrangementClip } from './types';
 import type { Verb } from './verbs';
@@ -41,17 +42,27 @@ export function turnedRound(clip: ArrangementClip, sourceId: string, sourceStart
 /** How far into its round a loop begins when it is played from its end. */
 const intoRound = (clip: ArrangementClip): number => wrap(-(clip.into ?? 0) - clip.lengthTick, lengthOfRound(clip));
 
-/** The notes `noteIds` played from the last to the first between two ticks of their source, or in the time they take themselves. */
+/**
+ * The notes `noteIds` played from the last to the first between two ticks of their source, or in the time they take
+ * themselves. Their bends and vibrato are turned round with them, unless another note is heard there that stays.
+ */
 export function notesTurnedRound(arrangement: Arrangement, noteIds: ReadonlySet<string>, between?: readonly [from: number, to: number]): OpResult {
     const notes = Object.values(arrangement.sources ?? {}).flatMap((source) => (source.kind === 'midi' ? source.notes.filter(({ id }) => noteIds.has(id!)) : []));
     const [from, to] = between ?? [Math.min(...notes.map(({ tick }) => tick)), Math.max(...notes.map(({ tick, durTick }) => tick + durTick))];
-    return { verbs: notes.flatMap(({ id, tick, durTick }): Verb[] => {
+    const moved = notes.flatMap(({ id, tick, durTick }): Verb[] => {
         if (tick < from || tick >= to) return [];
         // What rings on over the end is cut there, for nothing comes before the start.
         const long = Math.min(durTick, to - tick);
         const at = from + to - tick - long;
         return at === tick && long === durTick ? [] : [{ kind: 'editNote', noteId: id!, patch: { tick: at, durTick: long } }];
-    }) };
+    });
+    const bent = Object.values(arrangement.sources ?? {}).flatMap((source): Verb[] => {
+        if (source.kind !== 'midi' || !(source.bend || source.wheel) || !source.notes.some(({ id }) => noteIds.has(id!))) return [];
+        if (source.notes.some(({ id, tick, durTick }) => !noteIds.has(id!) && tick < to && tick + durTick > from)) return [];
+        const lines = turnedOver({ ...(source.bend && { bend: source.bend }), ...(source.wheel && { wheel: source.wheel }) }, from, to);
+        return STRIPS.flatMap((strip): Verb[] => (lines[strip] ? [{ kind: 'setSourceStrip', sourceId: source.id, strip, points: lines[strip] }] : []));
+    });
+    return { verbs: [...moved, ...bent] };
 }
 
 /** The verb that lets a loop of notes begin where it ended. */

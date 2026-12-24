@@ -120,10 +120,10 @@ fn answers() -> Box<dyn Write> {
     #[cfg(windows)]
     {
         use std::os::windows::io::{AsHandle, AsRawHandle};
-        extern "system" {
+        unsafe extern "system" {
             fn SetStdHandle(which: u32, handle: *mut std::ffi::c_void) -> i32;
         }
-        extern "C" {
+        unsafe extern "C" {
             fn _dup2(from: std::ffi::c_int, to: std::ffi::c_int) -> std::ffi::c_int;
         }
         const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
@@ -406,7 +406,10 @@ fn run(
             for (slot, buffer) in out_refs.iter_mut().zip(outs.iter_mut()) {
                 *slot = &mut buffer[..frames];
             }
-            plugin.process(&in_refs[..n_ins], &mut out_refs[..n_outs], frames);
+            // As every host does: many plugins count on it.
+            oj_wire::tiny::as_zero(|| {
+                plugin.process(&in_refs[..n_ins], &mut out_refs[..n_outs], frames)
+            });
         }
         // A filter or an echo that took one such number in gives nothing else
         // for ever: the engine starts the plugin again.

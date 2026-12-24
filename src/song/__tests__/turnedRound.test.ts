@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { framesHeard, loopTurnedRound, loudestOf, notesTurnedRound, turnedRound } from '../turnedRound';
-import type { Arrangement, ArrangementClip } from '../types';
+import { stripAt } from '../strips';
+import type { Arrangement, ArrangementClip, MidiSource } from '../types';
 import { applyVerbs, type Verb } from '../verbs';
 
 const clip = (more: Partial<ArrangementClip> = {}): ArrangementClip => ({ id: 'a', sourceId: 'sound', startTick: 960, lengthTick: 3840, sourceStart: 1000, ...more });
@@ -69,5 +70,18 @@ describe('notes played backwards', () => {
         const { verbs } = notesTurnedRound(song(clip()), new Set(['one', 'two']));
         expect(at(verbs)).toMatchObject({ one: [1440, 480], two: [0, 960], long: [2880, 1920] });
         expect(notesTurnedRound(song(clip()), new Set(['one'])).verbs).toEqual([]);
+    });
+
+    it('take their bends along, unless a note stays among them', () => {
+        const bent = song(clip());
+        const tune = bent.sources!.tune as MidiSource;
+        tune.bend = [{ tick: 0, value: 0 }, { tick: 960, value: 0 }, { tick: 1920, value: 1 }, { tick: 1921, value: 0 }];
+        const bend = (chosen: string[]) => {
+            const source = applyVerbs(bent, notesTurnedRound(bent, new Set(chosen)).verbs).next.sources!.tune as MidiSource;
+            return [0, 480, 960, 1500].map((tick) => Math.round(stripAt(source.bend, tick) * 10) / 10);
+        };
+        expect(bend(['one', 'two'])).toEqual([1, 0.5, 0, 0]);
+        // `two` stays, and with it the bend it has.
+        expect(bend(['one', 'long'])).toEqual([0, 0, 0, 0.6]);
     });
 });

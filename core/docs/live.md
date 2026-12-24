@@ -150,7 +150,7 @@ A `midi.out` sends notes, knobs and the number of a sound to a synthesizer, a dr
 
 ## A node on a device of its own
 
-Each `audio.out` node can play on an output of its own: a click or a cue on the headphones while the mix plays on the speakers. A node with no route plays on the main output, the device the patch is served on, exactly as before.
+Each `audio.out` node can play on an output of its own: a click or a cue on the headphones while the mix plays on the speakers. A node with no route plays on the main output, the device the patch is served on, exactly as before. An [`audio.cue`](../oj/host/audio.cue/README.md) is the headphones: it has no main output to go back to, so the room never hears it.
 
 ```bash
 oj tell song.oj devices                          # the names to route to
@@ -197,6 +197,8 @@ A person plays a served patch from a MIDI controller, from the keys of the compu
 
 **When a note is heard.** A note that has no `at=` is heard one latency after it arrived: the engine notes when its line or its MIDI message came in, takes the frame the card was playing at that moment, adds what the ring holds (`ahead` in `audio`), and gives the note on that frame of the block that holds it. So every note is late by the same time, the latency asked for, and not by however full the ring happened to be. `at=<frame>` places a note on a frame of the patch itself; `time` says which frame is heard now. A note whose frame was already made is given on the first frame of the next block and counted as `late` in `notes`.
 
+- While a kind or a plugin works, numbers below 1e-38 are taken for zero (`oj-wire/src/tiny.rs`). What dies away in a filter goes through them, and a processor takes many times as long for each: in a chain of effects that fell silent, `audio.isolator` took 2.25% of a core instead of 0.17%. The page's engine cannot do this.
+- To find the card that is too heavy for a set, say `cost on`, play, and say `cost` ([the service](service.md)).
 - MIDI messages are taken in before every block, so a note is in time for its block. The worst case that adds to the latency is one block (64 frames, 1.3 ms at 48 kHz), when the note's block is being made as it arrives. Requests are heard by the service, on another thread. The two take turns with what plays (`oj/src/hold.rs`), and the service has it only while it touches it: a patch is compiled, new kinds are read and compiled, files are written and clients are told while the sound goes on. Putting a new node in place takes about half a millisecond; `held_ms` says the longest it was.
 - MIDI arrives on threads of its own, which run ahead of other programs from the first message on. Each input has a ring with one writer and one reader: the device's thread puts each message on it with the time it came, takes no lock and makes no memory, and the engine takes them off.
 - One output holds 64 events a block. A burst of more is spread over the next blocks in the order it came, never dropped: 1,000 notes at once are all played within about 21 ms.

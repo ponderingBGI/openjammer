@@ -1579,7 +1579,7 @@ export function NodeCanvas() {
                         {AddonAsks && <AddonAsks />}
                         <MoveTag />
                     </div>
-                    {far && <FarCards nodes={nodes} />}
+                    {far && <FarCards nodes={nodes} boxes={cardBoxes} />}
 
                     {/* Collaboration presence overlay (U23): remote peer cursors +
                         selection rings. Renders nothing when not in a session. */}
