@@ -299,6 +299,8 @@ export const HINTS = {
 
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },
+    exportTracks: { hint: 'A file of each track', explain: 'All begin at bar 1, so they line up in Pro Tools, Ableton Live or any other program. A MIDI file with the notes and the tempo comes with them.' },
+    exportProject: { hint: 'Bitwig Studio, Studio One, Cubase', explain: 'One file, a DAWproject, that these open as a song of their own: each track as it sounds here, with its notes and clips muted under it.' },
 
     // ── Explain mode ────────────────────────────────────────────────────────
     explain: {
