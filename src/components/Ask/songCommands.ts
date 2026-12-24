@@ -4,14 +4,16 @@ import { coreParts } from '../../core/coreParts';
 import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong, laneOf } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
-import { chosenClips, chosenSounds, chosenTracks, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { carryPart, chosenClips, chosenSounds, chosenTracks, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
 import { playedOn, useInk } from '../../song/ink';
-import { addMarker, duplicateClips } from '../../song/ops';
-import { goTo, plainName, sectionNamed, stayHere, staying } from '../../song/goTo';
+import { addMarker, deleteTime, moveTime } from '../../song/ops';
+import { fadedOut } from '../../song/fadeOut';
+import { goBySections, goTo, plainName, sectionMeant, sectionNamed, stayHere, stayIn, staying } from '../../song/goTo';
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
+import type { SectionSpan } from '../../song/sections';
 import { slowedAtEnd, steady, tempoFrom } from '../../song/tempoChanges';
 import { meterFrom, oneBar, oneMeter } from '../../song/meterChanges';
 import { barEnd, barStart, barToTick, meterAt, tickToBarBeat, timebase } from '../../song/time';
@@ -25,13 +27,16 @@ import { useGraphStore } from '../../store/graphStore';
 import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
-import { turnUp } from '../Arrangement/laneLevel';
+import { panOf, sayPan, setPan, turnUp } from '../Arrangement/laneLevel';
 import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
 import { nameCard, nameTrack } from '../Nodes/naming';
 import { isAddonOn } from '../../core/addons';
+import { useDevices } from '../../midi/deviceStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { cardsTaking, endTakes } from './cardCommands';
+import { endMidiLearn, midiLearn } from './midiLearn';
 import { openAsk } from './openAsk';
 import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
 
@@ -59,16 +64,17 @@ const barNow = () => tickToBarBeat(timebase(song().arrangement ?? { tempoBpm: bp
 /** The clips of the song itself, without the finished one it is compared with. */
 const clipsOfSong = () => (song().arrangement?.tracks ?? []).filter((track) => !track.aside).flatMap((track) => track.clips);
 const endOfSong = () => Math.max(0, ...clipsOfSong().map((clip) => clip.startTick + clip.lengthTick));
-/** All of the song once more behind it, from the next bar line on: the copy is chosen, so that the next word is about it. */
+/** All of the song once more behind it, from the next bar line on, with its tempos, its meters and what it moves: the clips of the copy are chosen, so that the next word is about them. */
 const repeatSong = () => {
-    const { arrangement, mintId, apply } = song();
+    const { arrangement, apply } = song();
     const clips = clipsOfSong();
-    if (!arrangement || !clips.length) return;
+    const there = new Set(clips.map(({ id }) => id));
+    if (!arrangement || !there.size) return;
     const tb = timebase(arrangement);
-    const from = barStart(tb, Math.min(...clips.map((clip) => clip.startTick)));
-    const result = duplicateClips(arrangement, clips.flatMap(({ id }) => id ?? []), barEnd(tb, endOfSong()) - from, mintId);
-    apply(result.verbs);
-    useEditingContextStore.getState().setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+    const from = barStart(tb, Math.min(...clips.map(({ startTick }) => startTick)));
+    const to = barEnd(tb, endOfSong());
+    apply(moveTime(arrangement, from, to, to, true).verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds: clipsOfSong().flatMap(({ id }) => (id === undefined || there.has(id) ? [] : id)) });
 };
 /** The clip whose notes are meant: the chosen one, else the one under the playhead, else the first, of the chosen track if there is one. */
 const clipToOpen = () => {
@@ -97,6 +103,22 @@ const zoomBy = (times: number) => {
     zoomTo(zoom * times, { x: canvasRect.width / 2, y: canvasRect.height / 2 });
 };
 
+/** The song fades out, and the lines that make it are shown: there it is made longer or shorter. */
+const fadeOut = () => {
+    const verbs = fadedOut(song().arrangement!, song().mintId);
+    song().apply(verbs);
+    const lanes = new Set(verbs.flatMap((verb) => (verb.kind === 'addAutomationLane' ? [verb.lane.id] : 'laneId' in verb ? [verb.laneId] : [])));
+    for (const track of song().arrangement!.tracks) {
+        const lane = track.automation?.find(({ id }) => lanes.has(id));
+        if (lane?.id) useTrackLaneViewStore.getState().showAutomationLane(track.id ?? track.ref, lane.id);
+    }
+};
+const hasSections = () => song().arrangement?.locations?.some(({ kind }) => kind === 'section') ?? false;
+/** Every track is heard again, in one step to undo. */
+const allIn = () => song().apply(song().arrangement!.tracks.flatMap(({ id, ref, mute, solo }): Verb[] => [
+    ...(mute ? [{ kind: 'setTrackMute' as const, trackId: id ?? ref, mute: false }] : []),
+    ...(solo ? [{ kind: 'setTrackSolo' as const, trackId: id ?? ref, solo: false }] : []),
+]));
 const command = (id: string, title: string, run: () => void, more: Pick<Action, 'aka' | 'enabled' | 'keywords'> = {}): Action =>
     ({ id, title, group: 'Song', targets: ['global'], surfaces: ['palette'], run, ...more });
 
@@ -115,12 +137,15 @@ export function songCommands(): Action[] {
         command('transport.next-bar', 'Next bar', () => goToBar(barNow() + 1), { aka: ['forward', 'skip ahead', 'go forward'] }),
         command('transport.previous-bar', 'Previous bar', () => goToBar(barNow() - 1), { aka: ['back a bar', 'go back a bar'] }),
         command('transport.record', 'Record', () => recordNow(), { aka: ['start recording'], enabled: () => !song().isRecording }),
-        command('transport.record-stop', 'Stop recording', () => recordNow(), { aka: ['record'], enabled: () => song().isRecording }),
+        command('transport.record-stop', 'Stop recording', () => {
+            endTakes();
+            if (song().isRecording) recordNow();
+        }, { aka: ['record', 'end the take'], enabled: () => song().isRecording || cardsTaking().length > 0 }),
         command('transport.silence', 'Stop all sound', silence, { aka: ['panic', 'silence', 'quiet', 'shut up', 'kill', 'all notes off', 'stop everything'] }),
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
             song().setClick(true);
-        }, { aka: ['click track', 'metronome on', 'click on', 'count in'], enabled: () => !song().clickEnabled }),
+        }, { aka: ['click track', 'metronome on', 'click on', 'count in', 'count me in'], enabled: () => !song().clickEnabled }),
         command('transport.metronome-off', 'Metronome off', () => song().setClick(false), { aka: ['metronome', 'click off', 'click track', 'no click'], enabled: () => song().clickEnabled }),
         command('transport.loop', 'Loop', () => {
             const now = performance.now();
@@ -129,14 +154,23 @@ export function songCommands(): Action[] {
             if (!song().loopEnabled) song().setLoopEnabled(true);
         }, { aka: ['loop what i played', 'loop what i just played', 'make a loop'], enabled: loops }),
         command('transport.loop-off', 'Loop off', () => song().setLoopEnabled(false), { aka: ['stop looping', 'stop the loop', 'stop loop', 'no loop', 'end the loop', 'unloop', 'go on', 'move on', 'carry on'], enabled: () => song().loopEnabled }),
+        command('section.next', 'Next section', () => goBySections(1), { aka: ['next part', 'on to the next part'], enabled: hasSections }),
+        command('section.previous', 'Previous section', () => goBySections(-1), { aka: ['previous part', 'last section', 'back a section'], enabled: hasSections }),
+        command('track.all-in', 'Unmute all', allIn, {
+            aka: ['unmute everything', 'everything in', 'all in', 'everybody in', 'solo off', 'unsolo', 'no solo', 'unsolo all'],
+            enabled: () => song().arrangement?.tracks.some(({ mute, solo }) => mute || solo) ?? false,
+        }),
         command('song.stay', 'Stay here', () => { if (!staying()) stayHere(); }, {
             aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part'],
-            enabled: () => song().arrangement?.locations?.some(({ kind }) => kind === 'section') ?? false,
+            enabled: hasSections,
         }),
-        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up', 'play slower', 'play faster'] }),
+        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'a bit slower', 'a bit faster', 'slower tempo', 'faster tempo', 'tempo up', 'tempo down', 'slow down', 'speed up', 'play slower', 'play faster'] }),
         command('song.slow-end', 'Slow down at the end', () => {
             song().apply(slowedAtEnd(song().arrangement!));
         }, { aka: ['ritardando', 'rit', 'slow the end down', 'slow down to the end', 'slower at the end', 'slow ending'], enabled: () => song().arrangement?.tracks.some(({ clips }) => clips.length) ?? false }),
+        command('song.fade-out', 'Fade the song out', fadeOut, {
+            aka: ['fade out at the end', 'fade the end', 'fade ending', 'end with a fade'], enabled: () => clipsOfSong().length > 0,
+        }),
         command('song.steady', 'One tempo all through', () => song().apply(steady(song().arrangement!)), { aka: ['steady tempo', 'same tempo', 'no tempo changes', 'one tempo', 'keep the tempo'], enabled: () => song().arrangement?.tempos !== undefined }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
@@ -150,6 +184,11 @@ export function songCommands(): Action[] {
             apply(addMarker(arrangement ?? beginSong(), currentTick(), mintId).verbs);
         }, { aka: ['marker', 'mark this', 'cue point', 'mark here'], keywords: ['cue', 'section', 'verse', 'chorus part'] }),
         ...[[4, 4], [3, 4], [6, 8], [5, 4], [7, 8]].map(([beats, unit]) => meter(beats!, unit!)),
+        command('midi.learn', 'MIDI learn', () => void midiLearn(), {
+            aka: ['midi map', 'midi mapping', 'map midi', 'learn midi', 'map a knob', 'assign a knob', 'assign a pad', 'map a pad', 'map controller', 'control mapping'],
+            keywords: ['controller', 'bind'], enabled: () => !useDevices.getState().learning,
+        }),
+        command('midi.learn-off', 'MIDI learn off', endMidiLearn, { aka: ['midi learn', 'midi map', 'stop learning', 'done'], enabled: () => useDevices.getState().learning }),
         command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load', 'import midi', 'import audio', 'import a song'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
         command('card.rename', 'Rename', () => nameCard([...useGraphStore.getState().selectedNodeIds][0]!), { aka: ['name'], enabled: oneCard }),
@@ -189,8 +228,8 @@ export function songCommands(): Action[] {
         command('song.swing', 'Swing notes', onAll(swingTunes), { aka: ['swing', 'shuffle', 'groove'], enabled: hasNotes }),
         command('song.humanize', 'Humanize', onAll(loosenTunes), { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: hasNotes }),
         ...([
-            ['Semitone up', 1, ['half step up', 'key up', 'transpose up']],
-            ['Semitone down', -1, ['half step down', 'key down', 'transpose down']],
+            ['Semitone up', 1, ['up a semitone', 'half step up', 'key up', 'transpose up']],
+            ['Semitone down', -1, ['down a semitone', 'half step down', 'key down', 'transpose down']],
             ['Octave up', 12, ['up an octave', 'octave higher']],
             ['Octave down', -12, ['down an octave', 'octave lower']],
         ] as const).map(([title, by, aka]) =>
@@ -222,8 +261,15 @@ export function trackCommands(tracks: Arrangement['tracks']): Action[] {
             if (there) does(there.id ?? there.ref);
         };
         return [
-            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute'] : ['silence'] }),
-            ...(track.shared ? [] : [command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })), { aka: track.solo ? ['solo'] : ['only', 'alone'] })]),
+            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })), { aka: track.mute ? ['mute', `${track.name} on`, `${track.name} back in`, `bring back ${track.name}`] : ['silence', `${track.name} off`, `${track.name} out`, `drop ${track.name}`] }),
+            ...(track.shared ? [] : [
+                // With another alone already, solo would add this one to it: then this comes first.
+                command(`track.only.${trackId}`, `Only ${track.name}`, on((trackId) => song().apply(song().arrangement!.tracks.flatMap(({ id, ref, solo }): Verb[] => {
+                    const one = id ?? ref;
+                    return Boolean(solo) === (one === trackId) ? [] : [{ kind: 'setTrackSolo', trackId: one, solo: one === trackId }];
+                }))), { aka: [`just ${track.name}`, `${track.name} only`, `${track.name} alone`], enabled: () => song().arrangement?.tracks.some((other) => other.solo && (other.id ?? other.ref) !== trackId) ?? false }),
+                command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, on((trackId) => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })), { aka: track.solo ? ['solo'] : ['only', 'alone', `only ${track.name}`, `just ${track.name}`, `${track.name} only`, `${track.name} alone`] }),
+            ]),
             ...([['Turn up', LOUDER_DB, 'louder'], ['Turn down', -LOUDER_DB, 'quieter']] as const).map(([does, by, word]) =>
                 command(`track.${word}.${trackId}`, `${does} ${track.name}`, on((trackId) => turnUp(trackId, by)), { aka: [word, `${word} ${track.name}`, `${track.name} ${word}`, `${by > 0 ? 'more' : 'less'} ${track.name}`] })),
             command(`track.remove.${trackId}`, `Remove track ${track.name}`, on((trackId) => song().apply(removeTracks(song().arrangement!, [trackId]))), { aka: ['delete track', `delete track ${track.name}`, `delete ${track.name} track`] }),
@@ -236,9 +282,17 @@ export function sectionCommands(locations: Arrangement['locations']): Action[] {
     const names = (locations ?? []).filter(({ kind }) => kind === 'section').flatMap(({ name }) => [name, plainName(name)]);
     const go = (name: string, now = false) => { const id = sectionNamed(name); if (id) goTo(id, now); };
     const ways = (name: string) => ['', 'jump to ', 'back to ', 'skip to '].map((how) => how + name);
+    const work = (name: string, does: (arrangement: Arrangement, part: SectionSpan) => Verb[]) => () => {
+        const { arrangement, apply } = song();
+        const part = sectionMeant(name);
+        if (arrangement && part) apply(does(arrangement, part));
+    };
     return [...new Set(names)].flatMap((name) => [
         command(`section.go.${name}`, `Go to ${name}`, () => go(name), { aka: ways(name) }),
         command(`section.now.${name}`, `Go to ${name} now`, () => go(name, true), { aka: ways(`${name} now`), enabled: () => song().isPlaying }),
+        command(`section.loop.${name}`, `Loop ${name}`, () => { const id = sectionMeant(name)?.location.id; if (id) stayIn(id); }, { aka: [`stay in ${name}`, `repeat ${name}`] }),
+        command(`section.double.${name}`, `Double ${name}`, work(name, (arrangement, part) => carryPart(arrangement, part, part.toTick, true)), { aka: [`copy ${name}`, `duplicate ${name}`, `${name} twice`] }),
+        command(`section.remove.${name}`, `Remove section ${name}`, work(name, (arrangement, { fromTick, toTick }) => deleteTime(arrangement, fromTick, toTick).verbs), { aka: [`remove ${name}`, `delete ${name}`, `delete section ${name}`, `cut ${name}`] }),
         command(`section.play.${name}`, `Play ${name}`, () => { go(name); if (!song().isPlaying) playSong(); }, { aka: [`play from ${name}`] }),
     ]);
 }
@@ -279,6 +333,23 @@ export function timeSaid(words: string): Action | undefined {
     }
     const bpm = bpmSaid(said);
     return bpm ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+}
+
+/** How far further to a side one goes at once, by how it is said. */
+const ASIDE: Readonly<Record<string, number>> = { hard: 2, 'all the way': 2, 'fully': 2, 'a little': 0.15, 'a bit': 0.15, slightly: 0.15 };
+
+/** "pan drums left", "bass a bit to the right", "guitar in the middle", and "pan left" for the tracks that are chosen. */
+export function panSaid(words: string): Action | undefined {
+    const [, pan, name, far, side] = new RegExp(`^(pan |move |put )?(?:(.+?) )??(?:(${Object.keys(ASIDE).join('|')}) )?(?:(?:to|in|on) )?(?:the )?(left|right|middle|cent(?:er|re))$`).exec(words.trim().toLowerCase()) ?? [];
+    if (!side || !(pan || name)) return undefined;
+    const tracks = name ? (song().arrangement?.tracks ?? []).filter((track) => track.name?.toLowerCase() === name).slice(0, 1) : chosenTracks();
+    const ids = tracks.map((track) => track.id ?? track.ref);
+    if (!ids.length) return undefined;
+    const way = { left: -1, right: 1 }[side] ?? 0;
+    // What is on the other side comes over to this one at once.
+    const to = Math.round(way * Math.min(1, Math.max(0, panOf(ids[0]!) * way) + (ASIDE[far ?? ''] ?? 0.3)) * 100) / 100;
+    const what = tracks.length > 1 ? `${tracks.length} tracks` : tracks[0]!.name;
+    return command('track.pan-said', `Pan ${what} ${to ? sayPan(to) : 'to the middle'}`, () => setPan(ids, to), { aka: [words] });
 }
 
 /** What a meter is called: "7/8", "in 3", "a bar of 5", which are as many beats of the kind the song has there. */

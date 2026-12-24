@@ -57,9 +57,9 @@ describe('what an instrument is played by', () => {
 });
 
 describe('the picker of an instrument', () => {
-    it('lists them by family, and finds one by any name for it', () => {
-        expect(instrumentRows('').map(({ label, rows }) => [label, rows.length])).toEqual([['Keys', 6], ['Guitar and bass', 5], ['Strings', 4], ['Brass', 3], ['Winds', 5], ['Mallets', 5], ['Synths', 7], ['Drums', 2]]);
-        const found = (query: string) => instrumentRows(query).flatMap(({ rows }) => rows.map(({ label }) => label));
+    it('lists them all, and finds one by any name for it', () => {
+        const found = (query: string) => instrumentRows(query).map(({ label }) => label);
+        expect(found('')).toEqual(RECORDED.map(({ name }) => name));
         expect(found('rhodes')).toEqual(['Electric piano']);
         expect(found('cello')).toEqual(['Strings']);
         expect(found('zzz')).toEqual([]);

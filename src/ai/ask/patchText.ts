@@ -15,10 +15,11 @@
 
 import type { Position } from '../../engine/types';
 import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize, type CoreModel } from '../../core/projection';
-import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
+import { afterStrip, backstage, seenCables, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { placeOfCable } from '../../core/morph';
 import { noteLabel } from '../../components/controls/noteNames';
+import { isSound } from '../../core/passes';
 import { recordedOf } from '../../core/recorded';
 import { fromCards } from '../../core/cards';
 import { restSockets, sidePort } from '../../core/restSockets';
@@ -31,6 +32,12 @@ const BLOB = /blob:([0-9a-f]{64})/g;
 /** How much of a stored file's hash an agent is shown. */
 const HASH_SHOWN = 12;
 
+/** The wires between what is shown: what mixes on the way, and what the timeline keeps backstage, is passed over. */
+function wiresAsRead(patch: CoreDoc, hidden = backstage(patch)): { from: string; to: string }[] {
+    const direct = [...patch.wires].flatMap(([to, from]) => (hidden.has(splitRef(to)[0]) || hidden.has(splitRef(from)[0]) ? [] : [{ from, to }]));
+    return [...direct, ...throughCables(patch, hidden)];
+}
+
 /**
  * The patch as the person sees it, one op a line: what the timeline keeps
  * backstage is left out, and a cable that goes through it is one wire.
@@ -38,8 +45,7 @@ const HASH_SHOWN = 12;
 export function printPatch({ patch, layout, song }: Pick<CoreModel, 'patch'> & Partial<Pick<CoreModel, 'layout' | 'song'>>): string {
     const hidden = backstage(patch, layout, song);
     const lines = [...patch.nodes].filter(([id]) => !hidden.has(id)).map(([id, node]) => [`node ${id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`), ...called(id, layout && givenName(layout, id))].join(' '));
-    for (const [to, from] of patch.wires) if (!hidden.has(splitRef(to)[0]) && !hidden.has(splitRef(from)[0])) lines.push(`wire ${from} -> ${to}`);
-    for (const { from, to } of throughCables(patch, hidden)) lines.push(`wire ${from} -> ${to}`);
+    for (const { from, to } of wiresAsRead(patch, hidden)) lines.push(`wire ${from} -> ${to}`);
     return lines.join('\n').replace(BLOB, (_, hash: string) => `blob:${hash.slice(0, HASH_SHOWN)}`);
 }
 
@@ -48,10 +54,6 @@ const called = (id: string, name: string | undefined) => (name && name !== words
 /** What a kind's name and ports do not say, and an agent gets wrong. */
 const REMARKS: Record<string, string> = {
     ...fromCards((card) => card.remark),
-    'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second. The letters are shortcuts until the person presses its number, 2 for the first: say so when they are to play',
-    'audio.duck': 'the sidechain: wire the sound that steps back through audio, and the kick or voice it makes room for into by, which also keeps its own wire to the speaker',
-    'audio.master': 'what the whole song goes through last, once, right before the speaker: gain makes the song louder and ceiling is what it never gets past, so put no limiter beside it',
-    'audio.compressor': 'makes up for the loudness it takes by itself, so put no gain behind it',
 };
 
 /** How to read a line of {@link printKinds}. */
@@ -128,8 +130,16 @@ export interface PlannedEdit {
     renamed: Map<string, string>;
     /** The patch as it will be. */
     after: CoreDoc;
+    /** The sounds that gave their place to what they go through now, as the text has the wire. */
+    gaveWay: { from: string; to: string }[];
     /** What it leaves inside the groups it is about, by their kinds. */
     groups?: ReadonlyMap<string, { kind: Kind; patch: CoreDoc }>;
+}
+
+/** Where new cards go, and those that make room for them. */
+interface Places {
+    placed: Map<string, CardBox>;
+    pushed: Map<string, CardBox>;
 }
 
 export interface EditPlace {
@@ -263,7 +273,9 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
             case 'unwire': {
                 const to = end(op.to);
                 const from = op.from && start(op.from);
-                const wires = from ? wiresInto(after, to).filter((wire) => wire.from === from).map((wire) => wire.to) : [to].filter((ref) => after.wires.has(ref));
+                const straight = from ? wiresInto(after, to).filter((wire) => wire.from === from).map((wire) => wire.to) : [to].filter((ref) => after.wires.has(ref));
+                // Past a group of tracks, which the text does not show, it is known by the wire the canvas would pull.
+                const wires = straight.length || !op.from ? straight : [...seenCables(after)].filter(([, cable]) => cable.from === named(op.from!) && cable.to === named(op.to)).map(([wire]) => wire);
                 for (const wire of wires) pull(`unwire ${wire}`);
                 if (wires.length) touch(to);
                 break;
@@ -307,17 +319,31 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     const hidden = backstage(after, model.layout, model.song);
     const added = [...names.values()].filter((id) => !hidden.has(id));
     const { placed, pushed } = tidy ? placeAll(model, after, place) : placeNew(model, after, added, place);
-    for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
     // A name is kept with the place.
-    if (placed.size || pushed.size || given.size || keepPlaces) {
-        // The others get the places they are seen at written too, or the next look at the patch would lay them out anew.
-        const there = new Map([...model.patch.nodes].filter(([id]) => after.nodes.has(id)));
-        const positions = new Map([...there.keys()].flatMap((id) => (place.placeOf(id) ? [[id, place.placeOf(id)!] as const] : [])));
-        lines.push(...moveLines({ ...model, patch: { ...model.patch, nodes: there } }, { ...emptyOverlay(), positions }, pushed));
-    }
+    lines.push(...placeLines(model, after, { placed, pushed }, place, given.size > 0 || keepPlaces));
     for (const [id, name] of given) lines.push(`layout set ${id}.text ${quoteText(name)}`);
-    return { lines, added, room: around([...placed.values(), ...pushed.values()]), touched: [...touched], renamed: new Map([...names].filter(([asked, given]) => asked !== given)), after };
+    // Asked for, a wire that goes is no news.
+    const askedOff = (from: string, to: string) => ops.some((op) => (op.op === 'unwire' && named(op.to) === to && (!op.from || named(op.from) === from)) || (op.op === 'kind' && [from, to].some((ref) => splitRef(ref)[0] === (names.get(op.id) ?? op.id))));
+    const still = new Set(wiresAsRead(after).map(({ from, to }) => `${from} ${to}`));
+    const gaveWay = wiresAsRead(model.patch).filter(({ from, to }) => {
+        const [[source], [target, port]] = [splitRef(from), splitRef(to)];
+        const kind = model.kinds.get(after.nodes.get(target)?.kind ?? '');
+        return !still.has(`${from} ${to}`) && after.nodes.has(source) && kind?.in.some((one) => one.name === port && isSound(one)) && !askedOff(from, to);
+    });
+    return { lines, added, gaveWay, room: around([...placed.values(), ...pushed.values()]), touched: [...touched], renamed: new Map([...names].filter(([asked, given]) => asked !== given)), after };
 }
+
+/** The lines that put cards at places. The others get the places they are seen at written too, or the next look at the patch would lay them out anew. */
+function placeLines(model: CoreModel, after: CoreDoc, { placed, pushed }: Places, place: EditPlace, all = false): string[] {
+    const lines = [...placed].map(([id, at]) => `layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
+    if (!lines.length && !pushed.size && !all) return [];
+    const there = new Map([...model.patch.nodes].filter(([id]) => after.nodes.has(id)));
+    const positions = new Map([...there.keys()].flatMap((id) => (place.placeOf(id) ? [[id, place.placeOf(id)!] as const] : [])));
+    return [...lines, ...moveLines({ ...model, patch: { ...model.patch, nodes: there } }, { ...emptyOverlay(), positions }, pushed)];
+}
+
+/** The lines that give the cards `added`, which `after` has and `model` lacks, their places. */
+export const newPlaces = (model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace): string[] => placeLines(model, after, placeNew(model, after, added, place), place);
 
 /** A value as the engine reads it: an agent forgets the quotes around a word. */
 function written(model: CoreModel, kind: string | undefined, port: string, value: string): string {
@@ -365,7 +391,7 @@ function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
  * they need, so that the sound still reads from left to right; and a node that
  * grew with its new kind or cables pushes away what it would lie on.
  */
-function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace): { placed: Map<string, CardBox>; pushed: Map<string, CardBox> } {
+function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace): Places {
     const boxes = new Map<string, CardBox>();
     const placed = new Map<string, CardBox>();
     const pushed = new Map<string, CardBox>();
@@ -449,7 +475,7 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
  * together, sound going from left to right, one such group under the other, and
  * what is wired to nothing in a row below. What stood higher stays higher.
  */
-function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): { placed: Map<string, CardBox>; pushed: Map<string, CardBox> } {
+function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): Places {
     const placed = new Map<string, CardBox>();
     const pushed = new Map<string, CardBox>();
     const hidden = backstage(after, model.layout, model.song);

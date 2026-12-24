@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CoreFace } from '../../components/Nodes/CoreFace';
 import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
 import { manifestForDynamic } from '../../engine/manifest';
+import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
@@ -27,9 +28,9 @@ import { _resetCoreAudioSettings, useCoreAudioSettings } from '../coreAudioSetti
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
 import { CoreValueHub } from '../coreValues';
-import { getBindingSets } from '../../keymap/registry';
 import { panelShows, voiceFamilyOf, VOICE_FAMILIES } from '../liveFaces';
 import { soundfontNumberOf } from '../coreInstruments';
+import { RECORDED } from '../recorded';
 import { CORE_PLUGIN_PREFIX, genericDefinition, settle as placeLoose } from '../projection';
 import { docFromLines, printConst, type Kind } from '../protocol';
 import { faceInputs } from '../faceInputs';
@@ -94,6 +95,7 @@ const say = (engine: FakeEngine, ref: string, value: string) => {
 
 afterEach(() => {
     cleanup();
+    useCanvasStore.setState({ openNodeId: null, roomNodeId: null });
     binding?.detach();
     binding = null;
     session?.close();
@@ -303,10 +305,10 @@ describe('the picker', () => {
         const { engine } = await served([`node v ${kind}`]);
         render(<CoreLivePanel kind={kind} node={node('v')} />);
         fireEvent.click(screen.getByRole('button', { name: /^v plays (Synth keys|Drums|Flute)/ }));
-        // The row it is now, where it is one.
-        expect([...document.querySelectorAll('[aria-current]')].map((row) => row.textContent)).toEqual(kind === 'instrument.flute' ? ['Flute'] : []);
-        fireEvent.change(screen.getByRole('textbox', { name: 'Search instruments' }), { target: { value: 'church' } });
-        fireEvent.click(screen.getByRole('menuitem', { name: 'Pipe organ' }));
+        // The one it is now, where it is one.
+        expect(screen.queryAllByRole('option', { selected: true }).map((row) => row.textContent)).toEqual(kind === 'instrument.flute' ? ['Flute'] : []);
+        fireEvent.change(screen.getByRole('combobox', { name: 'Search instruments' }), { target: { value: 'church' } });
+        fireEvent.click(screen.getByRole('option', { name: 'Pipe organ' }));
         await settle();
         expect(engine.patch.nodes.get('v')!.kind).toBe('instrument.pipe-organ');
         expect(useHistoryStore.getState().cursor).toBe(1);
@@ -327,40 +329,54 @@ describe('the picker', () => {
         const { engine } = await served(['node sf audio.soundfont']);
         const { rerender } = render(<CoreLivePanel kind="audio.soundfont" node={node('sf')} />);
         fireEvent.click(screen.getByRole('button', { name: /^sf plays Acoustic Grand Piano/ }));
-        fireEvent.click(screen.getByRole('menuitem', { name: 'Cello' }));
+        fireEvent.click(screen.getByRole('option', { name: 'Cello' }));
         await settle();
         expect(set(engine, 'sf.preset')).toBe('42');
         expect(useHistoryStore.getState().cursor).toBe(1);
         rerender(<CoreLivePanel kind="audio.soundfont" node={node('sf')} />);
         expect(screen.getByRole('button', { name: /^sf plays Cello/ })).toBeTruthy();
-        fireEvent.click(screen.getByRole('button', { name: /^sf plays Cello/ }));
-        fireEvent.click(screen.getByRole('menuitem', { name: /Drum kit/ }));
+        // The pictures are still there.
+        expect(screen.getByRole('option', { selected: true }).textContent).toBe('Cello');
+        fireEvent.click(screen.getByRole('option', { name: /Drum kit/ }));
         await settle();
         expect([set(engine, 'sf.bank'), set(engine, 'sf.preset')]).toEqual(['128', '0']);
         expect(useHistoryStore.getState().cursor).toBe(2);
     });
 
-    it('gives the canvas its keys back once a press or the focus goes elsewhere', async () => {
-        await served(['node v audio.voice']);
-        const modal = () => getBindingSets().filter((set) => set.scope === 'modal').length;
-        render(<><CoreLivePanel kind="audio.voice" node={node('v')} /><button type="button">elsewhere</button></>);
+    it('brings the card close for the pictures, and lets them go with it', async () => {
+        await served(['node v instrument.piano']);
+        render(<CoreLivePanel kind="instrument.piano" node={node('v')} />);
         const picker = () => screen.getByRole('button', { name: /^v plays / });
-        // A press on the canvas: closed, and no modal set keeps undo and the transport from their keys.
+        const close = () => useCanvasStore.getState().roomNodeId;
         fireEvent.click(picker());
-        expect(picker().getAttribute('aria-expanded')).toBe('true');
-        expect(modal()).toBe(1);
-        fireEvent.pointerDown(document.body);
+        expect([close(), picker().getAttribute('aria-expanded'), document.activeElement]).toEqual(['v', 'true', screen.getByRole('combobox')]);
+        act(() => useCanvasStore.getState().setOpenNode(null));
         expect(picker().getAttribute('aria-expanded')).toBe('false');
-        expect(modal()).toBe(0);
-        // A press inside it keeps it open.
+        // Another press on the name puts them away too.
         fireEvent.click(picker());
-        fireEvent.pointerDown(screen.getByRole('textbox', { name: 'Search instruments' }));
-        expect(picker().getAttribute('aria-expanded')).toBe('true');
-        // Focus that leaves it closes it too.
-        const search = screen.getByRole('textbox', { name: 'Search instruments' });
-        fireEvent.blur(search, { relatedTarget: screen.getByRole('button', { name: 'elsewhere' }) });
-        expect(picker().getAttribute('aria-expanded')).toBe('false');
-        expect(modal()).toBe(0);
+        fireEvent.click(picker());
+        expect(screen.queryByRole('listbox')).toBeNull();
+    });
+
+    it('is gone through with the arrows, and one that is chosen by hand gives the keys back', async () => {
+        const { engine } = await served(['node v instrument.piano']);
+        render(<CoreLivePanel kind="instrument.piano" node={node('v')} />);
+        fireEvent.click(screen.getByRole('button', { name: /^v plays Piano/ }));
+        const search = screen.getByRole('combobox', { name: 'Search instruments' });
+        const pointed = () => document.getElementById(search.getAttribute('aria-activedescendant')!)?.textContent;
+        expect(pointed()).toBe('Piano');
+        // One to the right, one row down.
+        fireEvent.keyDown(search, { key: 'ArrowRight' });
+        fireEvent.keyDown(search, { key: 'ArrowDown' });
+        expect(pointed()).toBe(RECORDED[6]!.name);
+        fireEvent.keyDown(search, { key: 'Enter' });
+        await settle();
+        expect(engine.patch.nodes.get('v')!.kind).toBe(RECORDED[6]!.kind);
+        expect(document.activeElement).toBe(search);
+        fireEvent.click(screen.getByRole('option', { name: 'Flute' }));
+        await settle();
+        expect(engine.patch.nodes.get('v')!.kind).toBe('instrument.flute');
+        expect(document.activeElement).toBe(document.body);
     });
 
     it('keeps any bank and preset of a font of its own reachable by number in the fold, and names them on the button', async () => {
@@ -389,17 +405,13 @@ describe('the picker', () => {
         expect(screen.getByRole('button', { name: new RegExp(`^v plays ${VOICE_FAMILIES[1]}`) })).toBeTruthy();
     });
 
-    it('hands focus back to its button after Escape or a choice', async () => {
+    it('hands focus back to its button after Escape', async () => {
         await served(['node sf audio.soundfont']);
         render(<CoreLivePanel kind="audio.soundfont" node={node('sf')} />);
         const picker = () => screen.getByRole('button', { name: /^sf plays / });
         fireEvent.click(picker());
-        fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search instruments' }), { key: 'Escape' });
+        fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search instruments' }), { key: 'Escape' });
         expect(picker().getAttribute('aria-expanded')).toBe('false');
-        expect(document.activeElement).toBe(picker());
-        fireEvent.click(picker());
-        fireEvent.click(screen.getByRole('menuitem', { name: 'Cello' }));
-        await settle();
         expect(document.activeElement).toBe(picker());
     });
 

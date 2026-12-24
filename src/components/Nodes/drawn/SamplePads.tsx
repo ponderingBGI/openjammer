@@ -96,6 +96,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         lift: ({ pad }) => { if (pad < zones.length) releaseKey(node, keyOf(pad)); },
     });
     const under = (event: DragEvent) => padAt(pads, ...placeOn(event, PADS_WIDTH, height));
+    if (!count) return null;
 
     return <svg
         ref={svgRef}

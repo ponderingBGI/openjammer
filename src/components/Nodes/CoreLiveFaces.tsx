@@ -27,6 +27,7 @@ import { useCoreValue } from '../../core/useCoreValue';
 import { turned } from '../../core/coreInstruments';
 import { DRUM_KITS, recordedOf } from '../../core/recorded';
 import { playInstrument } from '../../core/names';
+import { tryOut } from '../../core/tryOut';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
 import { capOf, useKeyCaps } from '../../core/keyCaps';
@@ -44,7 +45,8 @@ import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
 import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
-import { chooseInput, openInput, openInputFor } from '../../core/coreInput';
+import { chooseInput, openInput } from '../../core/coreInput';
+import { pressCard, RECORDER_KIND } from '../../core/takePress';
 import { hearYourself } from '../../core/hearYourself';
 import { InputString } from './drawn/InputString';
 import { MuteButton } from './MuteButton';
@@ -74,6 +76,7 @@ import { BODIES } from './drawn/bodies';
 import { PlayedBody } from './drawn/PlayedBody';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
+import { TakesPad } from './TakesPad';
 import './RecorderNode.css';
 import './SamplerNode.css';
 import './CoreLiveFaces.css';
@@ -304,7 +307,7 @@ function VoicePicture({ node, kind }: { node: GraphNode; kind: string }) {
                 className={`core-voice__turn core-voice__turn--${by > 0 ? 'on' : 'back'}`}
                 aria-label={`${nodeName(node)}: play ${next.name} instead`}
                 onMouseDown={(event) => event.stopPropagation()}
-                onClick={(event) => { event.stopPropagation(); void playInstrument(node.id, next); }}
+                onClick={(event) => { event.stopPropagation(); void playInstrument(node.id, next).then(() => tryOut(node.id, next)); }}
                 onDoubleClick={(event) => event.stopPropagation()}
             ><IconChevronRight /></button>
         </Hint>;
@@ -415,12 +418,8 @@ function RecorderPanel({ node }: { node: GraphNode }) {
     const press = async () => {
         if (!session) return;
         setSaid(null);
-        const port = recording ? 'stop' : 'start';
-        const shut = recording ? null : await openInputFor(session, node.id);
-        if (shut) setSaid(shut.why);
-        if (shut?.silent) return;
-        const answer = await session.fire(`${node.id}.${port}`);
-        if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
+        const { refused, shut } = await pressCard(session, recording ? 'Stop' : 'Record', RECORDER_KIND, node.id);
+        setSaid(refused.join('; ') || (shut?.why ?? null));
     };
     return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
@@ -428,16 +427,19 @@ function RecorderPanel({ node }: { node: GraphNode }) {
         <div className={`recorder-clock${recording ? ' is-recording' : ''}`}>
             <output className="recorder-clock__time" aria-label={`${node.id} take length`} aria-live="off">{formatClock(recording || takes.length ? length : 0)}</output>
         </div>
-        <Button
-            variant={recording ? 'node' : 'danger'}
-            className="recorder-arm"
-            aria-pressed={recording}
-            disabled={!session}
-            title={recording ? 'End the take' : fed ? `Record what reaches ${node.id} until Stop, or until its seconds run out` : 'Wire sound into its audio input, then Record'}
-            onClick={() => void press()}
-        >
-            {recording ? 'Stop' : 'Record'}
-        </Button>
+        {/* One pad begins the take and ends it. */}
+        <TakesPad node={node.id} port="gate">
+            <Button
+                variant={recording ? 'node' : 'danger'}
+                className="recorder-arm"
+                aria-pressed={recording}
+                disabled={!session}
+                title={recording ? 'End the take' : fed ? `Record what reaches ${node.id} until Stop, or until its seconds run out` : 'Wire sound into its audio input, then Record'}
+                onClick={() => void press()}
+            >
+                {recording ? 'Stop' : 'Record'}
+            </Button>
+        </TakesPad>
         {said && <p className="core-play__note core-play__note--problem" role="alert">{said}</p>}
         {takes.length > 0 && <List aria-label={`${node.id} takes`} className="recorder-takes">
             {takes.map((take, index) => {

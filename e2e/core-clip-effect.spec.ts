@@ -53,3 +53,76 @@ test('an effect added with a clip chosen is heard on that clip alone, and goes w
     await expect(page.locator('.arrangement-clip-effect')).toHaveCount(0);
     await expect.poll(() => has(page, 'filter')).toBe(false);
 });
+
+test('a clip pulled to another track takes its effect along, and undo puts both back', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await page.goto('/');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    expect(await edit(page, 'node second audio.poly\nwire second.audio -> out.audio\ntrack riff -> synth\nnotes riff 1 x2 C3+G3:4\ntrack low -> second\nnotes low 9 x2 C2:4')).toBe(true);
+    await showArrangement(page);
+    await expect(clips(page)).toHaveCount(2);
+    await settleField(page);
+    await clips(page).first().click({ position: { x: 40, y: 12 } });
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('filter');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => through(page)).toEqual(['filter', '']);
+    await expect.poll(() => has(page, 'filter')).toBe(true);
+    expect(await edit(page, 'set filter.cutoff 321')).toBe(true);
+
+    const [clip, other] = [(await clips(page).first().boundingBox())!, (await clips(page).nth(1).boundingBox())!];
+    // Below its line: above it the hand marks a stretch of time.
+    await page.mouse.move(clip.x + 100, clip.y + 44);
+    await page.mouse.down();
+    await page.mouse.move(clip.x + 100, other.y + 44, { steps: 8 });
+    await page.mouse.up();
+    const cutoff = (id: string) => page.evaluate((node) => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }>; wires: Map<string, string> } } } }).__ojCore.session.patch.nodes.get(node)?.sets.get('cutoff'), id);
+    await expect.poll(() => through(page)).toEqual([expect.stringMatching(/^filter_on_/), '']);
+    const [there] = await through(page);
+    await expect.poll(() => cutoff(there!)).toBe('321');
+    await expect.poll(() => has(page, 'filter')).toBe(false);
+    await expect(page.locator('.arrangement-clip-effect__name')).toHaveAccessibleName('Filter');
+
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => through(page)).toEqual(['filter', '']);
+    await expect.poll(() => cutoff('filter')).toBe('321');
+    await expect.poll(() => has(page, there!)).toBe(false);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect.poll(() => through(page)).toEqual([there, '']);
+    await expect.poll(() => cutoff(there!)).toBe('321');
+    await expect.poll(() => has(page, 'filter')).toBe(false);
+
+    // Cut, it is gone with its clip, and comes along to where that is pasted.
+    await clips(page).first().click({ position: { x: 100, y: 44 } });
+    await page.keyboard.press('ControlOrMeta+x');
+    await expect.poll(() => through(page)).toEqual(['']);
+    await expect.poll(() => has(page, there!)).toBe(false);
+    await page.locator('.arrangement-track__name', { hasText: 'Riff' }).click();
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect.poll(async () => (await through(page)).filter(Boolean)).toEqual([expect.stringMatching(/^filter_on_/)]);
+    const back = (await through(page)).find(Boolean)!;
+    expect(back).not.toBe(there);
+    await expect.poll(() => cutoff(back)).toBe('321');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => has(page, back)).toBe(false);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => through(page)).toEqual([there, '']);
+    await expect.poll(() => cutoff(there!)).toBe('321');
+
+    // A deleted track comes back with it.
+    await page.locator('.arrangement-track__name', { hasText: 'Low' }).click();
+    await page.keyboard.press('Delete');
+    await expect(page.locator('.arrangement-track__name', { hasText: 'Low' })).toHaveCount(0);
+    await expect.poll(() => has(page, there!)).toBe(false);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => through(page)).toEqual([there, '']);
+    await expect.poll(() => cutoff(there!)).toBe('321');
+    const heard = () => page.evaluate((node) => (window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires.get(`${node}.audio`), there);
+    await expect.poll(heard).toBe('low-gain.audio');
+    // And so soon that the engine has not answered yet.
+    await page.locator('.arrangement-track__name', { hasText: 'Low' }).click();
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => cutoff(there!)).toBe('321');
+    await expect.poll(heard).toBe('low-gain.audio');
+});

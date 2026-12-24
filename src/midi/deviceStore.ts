@@ -32,6 +32,8 @@ export interface DevicesState {
     /** The control a hand is on, by node: it has an output however many the device has (`outputsOf`). */
     first: Readonly<Record<string, number>>;
     access: MidiAccess;
+    /** Whether what is pressed on the screen stays held until a control is moved (`learnControls`). */
+    learning: boolean;
 }
 
 type Kept = Pick<DevicesState, 'learned' | 'drawn'>;
@@ -45,7 +47,7 @@ function kept(): Kept {
     }
 }
 
-export const useDevices = create<DevicesState>(() => ({ library: [], here: [], outputs: [], ...kept(), first: {}, access: 'unasked' }));
+export const useDevices = create<DevicesState>(() => ({ library: [], here: [], outputs: [], ...kept(), first: {}, access: 'unasked', learning: false }));
 
 let reading: Promise<readonly Device[]> | null = null;
 
@@ -106,7 +108,7 @@ export function undrawn({ library, learned, drawn, here }: DevicesState): string
 }
 
 /** What a pointer is on now, a dial or a button: a control moved on a device while it is held is joined to it. */
-let held: { node: string; port: string } | { button: string; at: HTMLElement } | null = null;
+let held: ({ node: string; port: string } | { button: string }) & { at: Element } | null = null;
 /** Whether a pad was joined to it meanwhile: to let go of it is no press then. */
 let joinedHeld = false;
 
@@ -117,7 +119,8 @@ export const heldButton = () => (held && 'button' in held ? held.button : null);
 /** A pad was joined to what is held. A dial has a cable to show for it; a button answers with a nod. */
 export function heldIsJoined(): void {
     joinedHeld = true;
-    if (held && 'at' in held && !matchMedia('(prefers-reduced-motion: reduce)').matches) held.at.animate([{ transform: 'scale(1.3)' }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
+    if (held && 'button' in held && !matchMedia('(prefers-reduced-motion: reduce)').matches) held.at.animate([{ transform: 'scale(1.3)' }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
+    if (useDevices.getState().learning) wait(null);
 }
 
 const noClick = (event: Event) => {
@@ -125,15 +128,36 @@ const noClick = (event: Event) => {
     event.stopPropagation();
 };
 
+/** While controls are learned: this waits for one, and what waited before does not. */
+function wait(what: typeof held): void {
+    held?.at.removeAttribute('data-waits');
+    held = what;
+    held?.at.setAttribute('data-waits', '');
+}
+
+/**
+ * Learn controls with one hand: what is pressed on the screen, a dial or a
+ * button, does nothing but wait for a control of a device, and then the next
+ * one is pressed. Without it, it is held while the control is moved.
+ */
+export function learnControls(on: boolean): void {
+    if (useDevices.getState().learning === on) return;
+    wait(null);
+    useDevices.setState({ learning: on });
+    document.documentElement.toggleAttribute('data-learning', on);
+}
+
 /** A pointer went down on something; it is held until the pointer comes up, wherever that is. */
 function hold(what: NonNullable<typeof held>): void {
-    held = what;
     joinedHeld = false;
+    const { learning } = useDevices.getState();
+    if (learning) wait(what);
+    else held = what;
     const letGo = (event: Event) => {
-        held = null;
+        if (!learning) held = null;
         window.removeEventListener('pointerup', letGo, true);
         window.removeEventListener('pointercancel', letGo, true);
-        if (!joinedHeld) return;
+        if (!joinedHeld && !learning) return;
         event.preventDefault();
         window.addEventListener('click', noClick, true);
         setTimeout(() => window.removeEventListener('click', noClick, true), 50);
@@ -160,12 +184,21 @@ export function pressedBy(state: DevicesState, cards: Iterable<{ name?: unknown;
     return by;
 }
 
-export const holdDial = (node: string, port: string): void => hold({ node, port });
+/** A pointer is on a dial. Whether that is all it does: a dial that waits for a control is not turned. */
+export function holdDial(node: string, port: string, at: Element): boolean {
+    hold({ node, port, at });
+    return useDevices.getState().learning;
+}
+
 /** A button says what it is with `data-press="loop"`: that is all it takes to be put on a pad. */
 export function followButtons(): () => void {
     const down = (event: PointerEvent) => {
         const at = event.button === 0 && (event.target as Element).closest?.<HTMLElement>('[data-press]');
-        if (at) hold({ button: at.dataset.press!, at });
+        if (!at) return;
+        hold({ button: at.dataset.press!, at });
+        if (!useDevices.getState().learning) return;
+        event.preventDefault();
+        event.stopPropagation();
     };
     window.addEventListener('pointerdown', down, true);
     return () => window.removeEventListener('pointerdown', down, true);

@@ -1212,13 +1212,16 @@ fn a_take_that_the_engine_ended_in_the_middle_of_is_kept_when_the_patch_is_opene
         assert!(ok, "{said}");
         assert_eq!(files(), 1);
         match killed {
-            true => drop(serving),
+            // It leaves its socket: taken away, so that the next one is waited for.
+            true => {
+                drop(serving);
+                std::fs::remove_file(format!("{patch}.sock")).unwrap();
+            }
             false => serving.stop(&patch),
         }
         assert_eq!(files(), 1);
         let text = std::fs::read_to_string(&patch).unwrap();
         std::fs::write(&patch, text.replace("rec.gate 1", "rec.gate 0")).unwrap();
-        // A killed engine leaves its socket, so this one may not listen yet.
         let serving = Serving::start(&patch, &["--device", "null"]);
         let started = Instant::now();
         while files() > 0 {

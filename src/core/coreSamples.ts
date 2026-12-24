@@ -18,6 +18,7 @@ import { refreshMissing, setSending } from './coreLiveStore';
 import { BLOB_DRAG_TYPE, isBlobConstant } from './nodeKeys';
 import { wavRoot } from './coreSampler';
 import { asStill } from './coreStills';
+import { readAiff } from './aiff';
 import { fromBase64 } from './base64';
 import { isComing } from './keptDrag';
 import { heldSounds } from '../utils/droppedFiles';
@@ -259,7 +260,7 @@ export async function asWav(raw: Uint8Array, fileName: string): Promise<{ bytes:
     const wav = readWav(raw);
     if (typeof wav !== 'string') return { bytes: raw, name, wav };
     try {
-        const decoded = await decode(raw.slice().buffer as ArrayBuffer);
+        const decoded = readAiff(raw) ?? await decode(raw.slice().buffer as ArrayBuffer);
         const bytes = writeWav(decoded.channels, decoded.rate);
         const written = readWav(bytes);
         if (typeof written === 'string') return `${fileName}: ${written}`;
@@ -267,6 +268,22 @@ export async function asWav(raw: Uint8Array, fileName: string): Promise<{ bytes:
     } catch (error) {
         return `${fileName} is ${wav}, and the browser could not decode it (${error instanceof Error ? error.message : String(error)})`;
     }
+}
+
+/** The same sound higher or lower by so many semitones, and as much shorter or longer: a WAV that says another rate of its frames. */
+export async function tunedWav(raw: Uint8Array, fileName: string, semitones: number): Promise<{ bytes: Uint8Array; name: string } | string> {
+    const made = await asWav(raw, fileName);
+    if (typeof made === 'string') return made;
+    const bytes = made.bytes.slice();
+    const view = new DataView(bytes.buffer);
+    const rate = Math.round(made.wav.rate * 2 ** (semitones / 12));
+    for (let at = 12; at + 8 <= bytes.length; at += 8 + view.getUint32(at + 4, true) + (view.getUint32(at + 4, true) & 1)) {
+        if (view.getUint32(at) !== 0x666d7420) continue;
+        view.setUint32(at + 12, rate, true);
+        view.setUint32(at + 16, rate * view.getUint16(at + 20, true), true);
+        return { bytes, name: `${made.name.replace(/\.[A-Za-z0-9]+$/, '')} ${semitones > 0 ? '+' : ''}${Number(semitones.toFixed(2))}.wav` };
+    }
+    return `${fileName}: a WAV that does not say its rate`;
 }
 
 /**

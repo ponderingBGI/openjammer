@@ -1,7 +1,7 @@
 /**
- * A page keeps no files (`?core=web`): the ring of tools of a track that
- * records sound has no "Record into it" there, and one that records notes
- * still does. An armed track says so on its head.
+ * A page (`?core=web`) records no sound through a recorder: the ring of tools
+ * of a track that has one has no "Record into it" there, and one of a
+ * microphone or of notes still does. An armed track says so on its head.
  */
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -50,7 +50,13 @@ describe('the arm of a track', () => {
         expect(arm()?.hint.hint).toBe('Record into it');
     });
 
-    it('is not offered for sound in a page, which keeps no files', () => {
+    it('is there for a microphone in a page', () => {
+        at('/?core=web');
+        lane('audio.in');
+        expect(arm()?.hint.hint).toBe('Record into it');
+    });
+
+    it('is not offered for a recorder in a page, which takes nothing there', () => {
         at('/?core=web');
         lane('audio.recorder');
         expect(arm()).toBeUndefined();
