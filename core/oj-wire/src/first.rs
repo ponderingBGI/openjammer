@@ -40,7 +40,7 @@ mod linux {
     use super::Carries;
     use signal_hook::{consts::SIGXCPU, iterator::Signals};
     use std::cell::Cell;
-    use std::io;
+    use std::io::{self, Write};
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
     use std::sync::{Mutex, OnceLock};
@@ -93,6 +93,7 @@ mod linux {
     impl Drop for Held {
         fn drop(&mut self) {
             if let Some(place) = self.0.get() {
+                place.raised.store(false, SeqCst);
                 place.thread.store(0, SeqCst);
             }
         }
@@ -192,7 +193,8 @@ mod linux {
                 RESTING.store(true, SeqCst);
                 for place in &PLACES {
                     let thread = place.thread.load(SeqCst);
-                    if place.raised.swap(false, SeqCst) {
+                    // For the kernel, 0 is the thread that asks: this one.
+                    if place.raised.swap(false, SeqCst) && thread != 0 {
                         let _ = schedule(thread, libc::SCHED_OTHER, 0);
                     }
                 }
@@ -204,7 +206,9 @@ mod linux {
                     true => "nothing that was asked of it".to_string(),
                     false => format!("'{at}'"),
                 };
-                eprintln!(
+                // Whoever reads it may be gone.
+                let _ = writeln!(
+                    io::stderr(),
                     "a thread that sound waits for ran {} ms without a pause, while the engine was at {at}: sound goes on at ordinary priority for {} s",
                     RUNS_MOST.as_millis(),
                     REST.as_secs()

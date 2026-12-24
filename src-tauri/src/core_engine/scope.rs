@@ -25,7 +25,10 @@ pub fn own(engine: u32) {
     let asked = std::thread::Builder::new()
         .name("oj-scope".into())
         .spawn(move || {
-            if let Err(e) = ask(engine, &slice) {
+            // A scope takes the rule for memory from systemd 253 on, and an
+            // older one refuses it all for a word it does not know.
+            let asked = ask(engine, &slice, true).or_else(|_| ask(engine, &slice, false));
+            if let Err(e) = asked {
                 tracing::warn!(target: "core", "the engine has no unit of its own: {e}");
             }
         });
@@ -35,7 +38,7 @@ pub fn own(engine: u32) {
 }
 
 /// The slice the app's unit is in, where the person's systemd started it: the
-/// engine stays in it, and ends with the session as the app does. None in a
+/// engine stays in it. None in a
 /// terminal's session, whose processes systemd leaves alone.
 fn slice_of(cgroups: &str) -> Option<String> {
     let path = cgroups.lines().find_map(|line| line.strip_prefix("0::"))?;
@@ -44,16 +47,18 @@ fn slice_of(cgroups: &str) -> Option<String> {
     Some(slice.unwrap_or("app.slice").to_string())
 }
 
-fn ask(engine: u32, slice: &str) -> zbus::Result<()> {
+fn ask(engine: u32, slice: &str, alone: bool) -> zbus::Result<()> {
     let name = format!("openjammer-engine-{engine}.scope");
-    let properties = [
+    let mut properties = vec![
         ("Description", Value::from("OpenJammer's sound")),
         ("PIDs", Value::from(vec![engine])),
         ("Slice", Value::from(slice)),
-        ("OOMPolicy", Value::from("continue")),
         // A name is free again when its engine failed.
         ("CollectMode", Value::from("inactive-or-failed")),
     ];
+    if alone {
+        properties.push(("OOMPolicy", Value::from("continue")));
+    }
     let others: [(&str, Vec<(&str, Value)>); 0] = [];
     Connection::session()?.call_method(
         Some("org.freedesktop.systemd1"),
