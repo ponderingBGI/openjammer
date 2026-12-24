@@ -297,7 +297,6 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
 export const KIND_NAMES: Readonly<Record<string, string>> = {
     ...fromCards((card) => card.name),
     'audio.organ': 'Drawbar organ',
-    'audio.multiply': 'Ring mod',
     'keys.in': 'Keys',
     'midi.in': 'MIDI in',
 };

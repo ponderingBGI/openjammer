@@ -35,11 +35,6 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'note.steps': { extraHeight: 190, width: 302 },
     'ctl.morph': { extraHeight: 130, width: 302 },
     'audio.looper': { extraHeight: 216, width: 304 },
-    'audio.gain': { extraHeight: 116, width: 258 },
-    'audio.filter': { extraHeight: 160, width: 258 },
-    'audio.compressor': { extraHeight: PICTURE_HEIGHT, width: 258 },
-    'audio.duck': { extraHeight: PICTURE_HEIGHT, width: 258 },
-    'audio.master': { extraHeight: PICTURE_HEIGHT, width: 258 },
 };
 
 /** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */
@@ -178,9 +173,6 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     ...portsFromCards((card) => card.folded),
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
-    'audio.gain': new Set(['glide']),
-    'audio.master': new Set(['compare']),
-    'audio.filter': new Set(['mode']),
     'audio.looper': new Set(['wet', 'dry']),
     'note.steps': new Set(['step', 'velocity', 'beats', 'swing']),
     'ctl.morph': new Set(['glide']),
@@ -200,13 +192,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     ...forRecorded(new Set(['attack', 'release', 'level']), new Set()),
     'audio.organ': new Set(ORGAN),
     'instrument.organ': new Set(ORGAN),
-    'audio.gain': new Set(['gain']),
-    'audio.filter': new Set(['cutoff', 'resonance']),
     'note.steps': new Set(['length']),
-    'audio.compressor': new Set(['threshold', 'ratio', 'attack', 'release']),
-    'audio.duck': new Set(['depth', 'release', 'level']),
-    'audio.master': new Set(['gain', 'ceiling']),
-    'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
 };
 
 /** Whether an input is seen in a kind's picture. */
