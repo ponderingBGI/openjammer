@@ -170,6 +170,8 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
         .filter((one) => shown.has(one))
         .map(({ action, named }) => ({ action, named }));
     const card = cardSaid(said);
+    // A track is muted by its own name where it has the card's.
+    if (card && fitting.some(({ action }) => action.title === card.action.title)) return fitting;
     if (!card) {
         const adding = (name: string) => queryActions(ctx, { surface: 'palette' }).find((action) => action.kind && !action.away && !action.disabledReason && whole(name, action));
         const pair = fitting.length ? undefined : dialSaid(said) ?? pairSaid(plain(said), adding) ?? keysSaid(plain(said), adding);

@@ -58,6 +58,7 @@ import { portWords, refWords } from '../../core/portWords';
 import { panelShows } from '../../core/liveFaces';
 import { restSockets, sidePort } from '../../core/restSockets';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { isSource } from '../../core/passes';
 import { coreParts } from '../../core/coreParts';
 import { useCoreWritten } from '../../core/coreWritten';
 import { inputShown } from '../../core/shownInputs';
@@ -757,7 +758,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                         Picture card has its own Make. */}
                     {nodePill}
                     {downstreamMake}
-                    {coreKind?.switched && <EffectSwitch node={node} />}
+                    {coreKind?.switched && <EffectSwitch node={node} mutes={isSource(coreKind)} />}
                     {hosted ? <Hint {...HINTS.pluginWindow} hint={corePlugin?.editor ? 'Close plugin window' : 'Open plugin window'}><button
                     type="button"
                     className="oj-node__window"
