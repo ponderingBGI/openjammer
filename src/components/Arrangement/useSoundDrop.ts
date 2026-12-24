@@ -11,7 +11,8 @@
  * A MIDI file is the other way round: over an instrument it is for that
  * instrument, and elsewhere its parts get tracks (`song/dropNotes.ts`). How
  * many they are shows once it is let go. So does a project of another program
- * (`song/dropProject.ts`), whose tracks are all its own.
+ * (`song/dropProject.ts`), whose tracks are all its own, and the folder of an
+ * Ableton Live project, or a zip of one (`song/files/liveFolders.ts`).
  */
 
 import { useRef, useState, type DragEvent } from 'react';
@@ -21,12 +22,13 @@ import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { holdsSound, newTracks, openLanes } from '../../song/beginSong';
 import { hearsOthers } from '../../song/groups';
 import { dropMusic, isMusicFile } from '../../song/dropProject';
+import { liveSetsIn } from '../../song/files/liveFolders';
 import { timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { dropSounds, songTakesSounds, soundName, useArrangementStore, type SoundDrop } from '../../store/arrangementStore';
 import { gridAt, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { LANE_HEIGHT } from '../../store/trackLaneViewStore';
-import { droppedFiles, heldSounds } from '../../utils/droppedFiles';
+import { droppedFiles, droppedFolders, heldSounds, looseFiles } from '../../utils/droppedFiles';
 import { filesToCanvas } from '../Canvas/filesToCanvas';
 
 /** Where sounds are held, or on their way to: on a track of sound, or on tracks to be made under one (`under`, or under them all). */
@@ -61,7 +63,7 @@ export function carriesSound({ dataTransfer }: DragEvent): boolean {
     if (dataTransfer.types.includes(BLOB_DRAG_TYPE) || heldSounds(dataTransfer).length) return true;
     if (!dataTransfer.types.includes('Files')) return false;
     const files = [...dataTransfer.items ?? []].filter((item) => item.kind === 'file');
-    return !files.length || files.some(({ type }) => !type || /^(audio|video)\/|^application\/(ogg|octet-stream)/.test(type));
+    return !files.length || files.some(({ type }) => !type || /^(audio|video)\/|^application\/(ogg|octet-stream|zip|x-zip-compressed)/.test(type));
 }
 
 /** The sounds let go: a row of the library, or files. */
@@ -172,12 +174,21 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             if (event.defaultPrevented || !carriesSound(event)) return;
             event.preventDefault();
             const blob = event.dataTransfer.getData(BLOB_DRAG_TYPE);
-            const files = [...event.dataTransfer.files];
+            const whole = blob ? [] : droppedFolders(event.dataTransfer);
+            const zips = blob ? [] : looseFiles(event.dataTransfer).filter(({ path }) => /\.zip$/i.test(path));
+            const files = looseFiles(event.dataTransfer).map(({ file }) => file).filter((file) => !zips.some((zip) => zip.file === file));
             const notes = blob ? [] : files.filter(isMusicFile);
             const shelf = heldSounds(event.dataTransfer);
             const sounds = soundsIn(event);
             letGo();
             if (!blob && sounds.length + notes.length < files.length) filesToCanvas(files.filter((file) => !isSoundFile(file) && !isMusicFile(file)));
+            if (whole.length || zips.length) {
+                const { tick, on, under = on } = placeAt(event, 1, true);
+                void Promise.all(whole.map((folder) => folder.files())).then((inside) => liveSetsIn([...zips, ...inside.flat()])).then(({ sets, folders, rest }) => {
+                    if (rest.length) filesToCanvas(rest);
+                    if (sets.length) void dropMusic(sets, tick, inSong(under) ? { under } : {}, folders).then(told);
+                });
+            }
             if (notes.length) {
                 const { tick, on, under } = placeAt(event, notes.length, true);
                 // The lane of an instrument that is in no track yet.

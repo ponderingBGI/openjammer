@@ -237,7 +237,7 @@ impl Segment {
             level.warp = None;
             return None;
         }
-        let mut warp = level.warp.unwrap_or_else(|| Warp::new(goal));
+        let mut warp = level.warp.unwrap_or_else(|| Warp::new(song, goal, rate));
         let (mut first, mut last) = ([0.0; 2], [0.0; 2]);
         let mut sound = [[0.0f32; 2]; GO];
         for from in (0..frames).step_by(GO) {
@@ -1069,11 +1069,26 @@ impl Conductor {
             let Some(Held { sound, song }) = self.sounds.get(&segment.sound) else {
                 continue;
             };
-            // One that follows the song's tempo is heard once all of it is here.
+            let ratio = sound.rate as f64 / rate.max(1.0) as f64;
+            let mut segment = segment;
+            // One that follows the song's tempo can be read at another than its
+            // own once all of it is here. At its own, what is here is heard.
             let course = match (segment.course, song) {
                 (None, _) => None,
                 (Some(course), Some(song)) => Some((course, song)),
-                (Some(_), None) => continue,
+                (Some(course), None) => {
+                    let long = 60.0 * sound.rate as f64 / course.bpm;
+                    if (course.per * long / ratio - 1.0).abs() > 1e-6 {
+                        continue;
+                    }
+                    segment.start += course.beat * long - segment.offset * ratio;
+                    if ratio == 1.0 {
+                        // On its own frames, as they are given once all are here.
+                        let here = segment.start + segment.offset;
+                        segment.start = here.round() - segment.offset;
+                    }
+                    None
+                }
             };
             let level = match levels.iter().position(|l| l.clip == segment.clip) {
                 Some(i) => i,
@@ -1090,7 +1105,6 @@ impl Conductor {
             };
             let level = &mut levels[level];
             level.heard = true;
-            let ratio = sound.rate as f64 / rate.max(1.0) as f64;
             let end = (segment.at as usize + segment.frames as usize).min(block);
             if let (Some((course, song)), Some(with)) = (course, &mut self.stretcher) {
                 let from = segment.at as usize;
