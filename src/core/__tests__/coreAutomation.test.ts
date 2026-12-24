@@ -237,6 +237,15 @@ describe('what a lane can move on the core', () => {
         expect(refs.filter((ref) => ref.startsWith('swing.'))).toEqual([]);
     });
 
+    it('offers what light holds on every track, for it sounds on none', () => {
+        const patch = docFromLines(['node lead timeline.track', 'node out audio.out', 'node show light.show', 'node lamps light.out', 'wire lead.audio -> out.audio', 'wire show.picture -> lamps.picture']);
+        const params = coreTrackParams(patch, KINDS, { ...SONG.tracks[0]!, automation: [] });
+        expect(params.map((p) => p.ref)).toEqual(expect.arrayContaining(['show.look', 'show.hue', 'show.singer', 'lamps.level']));
+        // Those that follow the clock are no dials.
+        expect(params.map((p) => p.ref)).not.toContain('show.position');
+        expect(params.find((p) => p.ref === 'show.look')?.choices).toContain('chase');
+    });
+
     it('leaves a dial that swings to the fader it is held by, and shares it with a knob of a device', () => {
         const held = (by: string, from: string) => docFromLines([
             'node lead timeline.track', 'node lp audio.lowpass', 'node out audio.out', 'node wave ctl.lfo', 'node swing ctl.sway rest=0.5 depth=0.3', `node ${by}`,

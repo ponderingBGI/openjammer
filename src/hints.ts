@@ -247,6 +247,9 @@ export const HINTS = {
     lyrics: { hint: 'The words of the song', explain: '[5] before a line is the bar it starts in, [5.3] its third beat, [0:12.5] a time. Lines without one follow on.' },
     wordsTap: { hint: 'Tap along', explain: 'Press Enter, a pad or anywhere as each line begins, and it has its time. Hold this button and hit a pad, and that pad does it from then on.' },
     wordsNext: { hint: 'Next line', explain: 'The down arrow does it too. Hold this button and hit a pad, and that pad does it from then on.' },
+    lightLook: { hint: 'How the lamps move', explain: 'Press one while the song plays, and it can stay in the song from there on.' },
+    lampsNone: { hint: 'Nothing to send', explain: 'Wire a light show or any picture into it.' },
+    lampsPage: { hint: 'In the desktop app', explain: 'A page reaches no lamps. It shows what they would do.' },
     videoName: { hint: 'Its name in other programs' },
     videoSeen: { hint: 'Another program shows it' },
     // Reference slots, above the words: each is the input socket of one reference.

@@ -25,6 +25,7 @@
  *   chosen: beside it, not in between.
  * - A tuner listens beside too, to the card that is chosen or to the microphone,
  *   and brings one where there is none.
+ * - A light show brings the lamps it lights, and lamps a light show.
  *
  * The instrument is the chosen one, or the one that is heard in the chosen effect.
  *
@@ -37,6 +38,7 @@
 import { afterStrip, backstage, TRACK_KIND } from './backstage';
 import { mixesOf } from './faderLast';
 import { controllerWithPads, PADS } from './drumPads';
+import { LAMPS, LIGHT_SHOW } from './lamps';
 import { hears as hearing, jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
 import { handLines, isEmptySampler, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
@@ -160,7 +162,24 @@ function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
     if (isInstrument(spec)) return instrumentJoins(model, id, spec, beside);
     if (waitsForSong(spec)) return sequencerJoins(model, id, spec, beside);
     if (spec.id === RECORDER) return recorderJoins(model, id, spec, beside);
+    if (spec.id === LIGHT_SHOW || spec.id === LAMPS) return lightJoins(model, id, spec, beside);
     return waits(spec) ? toSpeaker(model, id, spec) : [];
+}
+
+/** A light show has lamps, and lamps have light: each brings the other where there is none that is free. Lamps show the picture that is chosen. */
+function lightJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
+    const free = (kind: string, taken: (node: string) => boolean) => [...model.patch.nodes].find(([node, own]) => own.kind === kind && node !== id && !taken(node))?.[0];
+    if (spec.id === LIGHT_SHOW) {
+        const lamps = free(LAMPS, (node) => model.patch.wires.has(`${node}.picture`));
+        const to = lamps ?? freeId(model, LAMPS);
+        return [...(lamps ? [] : [`node ${to} ${LAMPS}`]), `wire ${id}.picture -> ${to}.picture`];
+    }
+    const chosen = beside === undefined ? undefined : kindOf(model, beside)?.out.find((port) => port.type === 'picture');
+    if (chosen) return [`wire ${beside}.${chosen.name} -> ${id}.picture`];
+    const given = new Set([...model.patch.wires.values()].map((from) => splitRef(from)[0]));
+    const show = free(LIGHT_SHOW, (node) => given.has(node));
+    const from = show ?? freeId(model, LIGHT_SHOW);
+    return [...(show ? [] : [`node ${from} ${LIGHT_SHOW}`]), `wire ${from}.picture -> ${id}.picture`];
 }
 
 /** Makes a sound, and nothing else, only when it is told to, by a trigger that nothing gives it by itself. */

@@ -1,0 +1,34 @@
+/* A dark stage in both themes: light is only seen in the dark. */
+.lamp-row {
+    display: flex;
+    height: 84px;
+    padding: 0 4%;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: #0b0b10;
+}
+
+/* A beam from the top edge, wider than its share, that adds up with its neighbours. */
+.lamp-row__lamp {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    mix-blend-mode: screen;
+}
+
+.lamp-row__lamp::before {
+    content: '';
+    position: absolute;
+    inset: 0 -45%;
+    background: linear-gradient(currentcolor, transparent 96%);
+    clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%);
+    opacity: 0.8;
+}
+
+.lamp-row__lamp::after {
+    content: '';
+    position: absolute;
+    inset: auto -45% -16px;
+    height: 34px;
+    background: radial-gradient(closest-side, currentcolor, transparent);
+}
