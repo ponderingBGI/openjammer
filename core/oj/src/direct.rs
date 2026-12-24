@@ -70,6 +70,10 @@ pub(crate) trait Lines: Send {
 /// given no more goes on with the last two milliseconds it had, over and over
 /// for 37: that must not be sound.
 const ENDS_ON: f64 = 0.01;
+/// And that one is given whose engine ended without a word, in milliseconds:
+/// less than the next engine needs to come to the card.
+#[cfg_attr(not(all(feature = "cpal", target_os = "linux")), allow(dead_code))]
+const HUSHES_MS: f32 = 20.0;
 /// How much longer than it takes a card is waited for to play that.
 const SPARE: Duration = Duration::from_millis(50);
 
@@ -880,7 +884,7 @@ fn usb_outputs(said: &str) -> Option<u16> {
 /// one lays the samples out as the card wants them and changes nothing else.
 #[cfg(all(feature = "cpal", target_os = "linux"))]
 pub(crate) mod alsa_card {
-    use super::{fits, Direct, Fault, Lines, Plan};
+    use super::{fits, Direct, Fault, Lines, Plan, HUSHES_MS};
     use crate::sound::{Bell, Sink};
     use alsa::pcm::{Access, Format, Frames, HwParams, PCM};
     use alsa::poll::{pollfd, Descriptors, Flags};
@@ -1076,7 +1080,7 @@ pub(crate) mod alsa_card {
         let opens = Box::new(move |plan: &Plan| {
             patiently(|| Card::open(&id, plan))
                 .map(|card| {
-                    let settles = kept.settles(plan.rate);
+                    let settles = kept.settles(&id, plan.rate, plan.channels);
                     Box::new(Card { settles, ..card }) as Box<dyn Lines>
                 })
                 .map_err(|e| match e.errno() {
@@ -1136,7 +1140,7 @@ pub(crate) mod alsa_card {
                 return kept;
             }
             let left = Left::find(number);
-            let reserved = Reserved::ask(&format!("Audio{number}"), left.as_ref());
+            let reserved = Reserved::ask(number, left.as_ref());
             // Nobody else had it since: it is as the engine before left it.
             let rate = left.filter(|_| reserved.is_some()).and_then(|left| {
                 let since = Instant::now().checked_sub(left.age)?;
@@ -1152,8 +1156,8 @@ pub(crate) mod alsa_card {
         }
 
         /// For how long the card may still hear noise, now that it was
-        /// opened at `rate`.
-        fn settles(&self, rate: u32) -> Duration {
+        /// opened as `id` at `rate`, to play `channels`.
+        fn settles(&self, id: &str, rate: u32, channels: usize) -> Duration {
             let mut was = self.rate.lock().unwrap_or_else(|e| e.into_inner());
             let since = match *was {
                 Some((had, since)) if had == rate => since,
@@ -1161,7 +1165,14 @@ pub(crate) mod alsa_card {
             };
             *was = Some((rate, since));
             if let Some(reserved) = &self.reserved {
-                Left::keep(&self.number, reserved.by, rate, since.elapsed());
+                let left = Left {
+                    by: reserved.by,
+                    rate,
+                    age: since.elapsed(),
+                    id: id.to_string(),
+                    channels,
+                };
+                left.keep(&self.number);
             }
             SETTLES_WITHIN.saturating_sub(since.elapsed())
         }
@@ -1170,13 +1181,23 @@ pub(crate) mod alsa_card {
     impl Reserved {
         /// Ask for a card, which `left` may hold still: it is told to go once
         /// this waits in line, so that nobody comes in between.
-        fn ask(name: &str, left: Option<&Left>) -> Option<Reserved> {
-            let asks = r#"pw-reserve -r -n "$0" -a OpenJammer -p 20 & echo "by $!"
-                exec >/dev/null; read -r _ || sleep 5; kill $!"#;
+        ///
+        /// When this engine ends without a word the card is hushed at once
+        /// ([`hush`]), and kept a while for the next one.
+        fn ask(number: &str, left: Option<&Left>) -> Option<Reserved> {
+            let asks = r#"pw-reserve -r -n "Audio$0" -a OpenJammer -p 20 & echo "by $!"
+                exec >/dev/null
+                read -r _ || { LD_LIBRARY_PATH="$OJ_LIBRARIES" "$1" hush "$0" $!; sleep 5; }
+                kill $!"#;
             let mut asks = Command::new("sh")
-                .args(["-c", asks, name])
+                .args(["-c", asks, number])
+                .arg(std::env::current_exe().unwrap_or_default())
                 // The libraries an AppImage brings are not the system's.
                 .env_remove("LD_LIBRARY_PATH")
+                .env(
+                    "OJ_LIBRARIES",
+                    std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default(),
+                )
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -1230,6 +1251,9 @@ pub(crate) mod alsa_card {
         rate: u32,
         /// How long the card had been at that rate.
         age: Duration,
+        /// How it was opened, and the channels it played.
+        id: String,
+        channels: usize,
     }
 
     impl Left {
@@ -1251,11 +1275,19 @@ pub(crate) mod alsa_card {
             says.split_whitespace().next()?.parse().ok()
         }
 
-        fn keep(number: &str, by: u32, rate: u32, age: Duration) {
+        fn keep(&self, number: &str) {
             if let (Some(file), Some(now)) = (Left::file(number), Left::now()) {
-                let since = now - age.as_secs_f64();
+                let since = now - self.age.as_secs_f64();
                 let place = Left::place(number);
-                let _ = std::fs::write(file, format!("{by} {rate} {since} {place}\n"));
+                let Left {
+                    by,
+                    rate,
+                    id,
+                    channels,
+                    ..
+                } = self;
+                let says = format!("{by} {rate} {since} {place} {id} {channels}\n");
+                let _ = std::fs::write(file, says);
             }
         }
 
@@ -1269,13 +1301,51 @@ pub(crate) mod alsa_card {
 
         fn read(says: &str, place: &str, now: f64) -> Option<Left> {
             let words: Vec<&str> = says.split_whitespace().collect();
-            let [by, rate, since, was] = words[..] else {
+            let [by, rate, since, was, id, channels] = words[..] else {
                 return None;
             };
             let age = Duration::try_from_secs_f64(now - since.parse::<f64>().ok()?).ok()?;
             let (by, rate) = (by.parse().ok()?, rate.parse().ok()?);
-            (was == place).then_some(Left { by, rate, age })
+            let (id, channels) = (id.to_string(), channels.parse().ok()?);
+            (was == place).then_some(Left {
+                by,
+                rate,
+                age,
+                id,
+                channels,
+            })
         }
+    }
+
+    /// Play a moment of silence on the card an engine left without a word:
+    /// a MOTU M4 goes on with the last two milliseconds it was given, over and
+    /// over, until somebody plays on it. `by` keeps the card since: when the
+    /// next engine keeps it already, it is left alone.
+    pub fn hush(number: &str, by: &str) -> Result<(), String> {
+        let left = Left::find(number).filter(|left| left.by.to_string() == by);
+        let left = left.ok_or("no engine left this card")?;
+        silence(&left.id, left.rate, left.channels)
+    }
+
+    /// The card is given all of it at once and let go after the time that
+    /// takes, whatever the card does: one that hangs is not waited for.
+    fn silence(id: &str, rate: u32, channels: usize) -> Result<(), String> {
+        let can = patiently(|| ask(id, Direction::Playback, rate)).map_err(|e| e.to_string())?;
+        let (turn, period, ahead, buffer) = fits(rate, HUSHES_MS, can.periods, can.most);
+        let plan = Plan {
+            rate,
+            channels,
+            hears: None,
+            period,
+            turn,
+            ahead,
+            buffer,
+        };
+        let mut card = patiently(|| Card::open(id, &plan)).map_err(|e| e.to_string())?;
+        let started = card.start(&vec![0; ahead * channels]);
+        started.map_err(|fault| format!("{fault:?}"))?;
+        std::thread::sleep(Duration::from_secs_f64(ahead as f64 / f64::from(rate)));
+        Ok(())
     }
 
     struct Card {
@@ -1439,16 +1509,28 @@ pub(crate) mod alsa_card {
 
         #[test]
         fn a_card_that_was_left_is_known_while_it_stays_plugged_in() {
-            let says = "4711 48000 100.5 001/005\n";
+            let says = "4711 48000 100.5 001/005 plughw:CARD=2,DEV=0 4\n";
             let left = Left {
                 by: 4711,
                 rate: 48_000,
                 age: Duration::from_secs(20),
+                id: "plughw:CARD=2,DEV=0".into(),
+                channels: 4,
             };
             assert_eq!(Left::read(says, "001/005", 120.5), Some(left));
             assert_eq!(Left::read(says, "001/006", 120.5), None, "unplugged since");
             assert_eq!(Left::read(says, "001/005", 3.0), None, "another start");
             assert_eq!(Left::read("4711 48000", "001/005", 120.5), None);
+        }
+
+        #[test]
+        #[ignore = "needs ALSA's own files"]
+        fn a_card_is_given_silence_and_let_go() {
+            let began = Instant::now();
+            assert_eq!(silence("null", 48_000, 4), Ok(()));
+            let took = began.elapsed();
+            assert!(took >= Duration::from_millis(20) && took < Duration::from_millis(500));
+            assert!(silence("plughw:CARD=77,DEV=0", 48_000, 4).is_err());
         }
 
         /// `XDG_RUNTIME_DIR` is a folder of the test's own, and
@@ -1467,7 +1549,7 @@ pub(crate) mod alsa_card {
                 String::from_utf8(asked.stdout).unwrap()
             };
             let first = Kept::card("77");
-            assert!(first.settles(48_000) > Duration::from_millis(2400));
+            assert!(first.settles("plughw:CARD=77,DEV=0", 48_000, 4) > Duration::from_millis(2400));
             let had = owner();
             // A crash: its end of the pipe is closed, and nothing is said.
             let mut first = Arc::into_inner(first).unwrap();
@@ -1478,7 +1560,7 @@ pub(crate) mod alsa_card {
             let next = Kept::card("77");
             assert!(began.elapsed() < Duration::from_millis(300));
             assert!(owner() != had && !owner().is_empty());
-            let left = next.settles(48_000);
+            let left = next.settles("plughw:CARD=77,DEV=0", 48_000, 4);
             assert!(left < SETTLES_WITHIN - Duration::from_millis(300));
             // One that ends as it should gives the card back at once.
             drop(next);

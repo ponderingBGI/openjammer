@@ -72,6 +72,17 @@ use kinds::Library;
 use oj_core::{compile, Patch};
 pub use oj_transport as transport;
 pub use oj_transport::tempo;
+
+/// Have the card with this number, whose engine ended without a word, fall
+/// silent (`direct.rs`).
+pub fn hush(card: &str, by: &str) -> Result<(), String> {
+    #[cfg(all(feature = "cpal", target_os = "linux"))]
+    return direct::alsa_card::hush(card, by);
+    #[cfg(not(all(feature = "cpal", target_os = "linux")))]
+    Err(format!(
+        "card {card}, kept by {by}, is not played directly here"
+    ))
+}
 use std::path::{Path, PathBuf};
 
 /// Whether this process holds back native code (Safe Mode): set once by
